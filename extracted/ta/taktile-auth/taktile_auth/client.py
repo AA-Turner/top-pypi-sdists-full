@@ -2,6 +2,7 @@ import datetime
 import json
 import time
 import typing as t
+from enum import Enum
 from hashlib import blake2b
 from urllib.parse import urljoin
 
@@ -35,6 +36,18 @@ def _get_auth_server_url(env: str) -> str:
     if env == "prod":
         return "https://taktile-api.taktile.com"
     return f"https://taktile-api.{env}.taktile.com"
+
+
+class RenewalOutcome(str, Enum):
+    FRESH = "fresh"
+    NOT_RENEWABLE = "not_renewable"
+    RENEWED = "renewed"
+    REFUSED = "refused"
+
+
+class TokenRenewal(t.NamedTuple):
+    outcome: RenewalOutcome
+    token: t.Optional[str] = None
 
 
 class AuthClient:
@@ -154,12 +167,7 @@ class AuthClient:
                 )
 
         try:
-            response = requests.get(
-                self.public_key_url,
-                timeout=settings.AUTH_SERVER_TIMEOUT_SECONDS,
-                cert=self.cert,
-            )
-            response.raise_for_status()
+            response = self._request_public_key()
         except requests.exceptions.RequestException:
             if jwks is not None:
                 logger.warning(
@@ -170,17 +178,91 @@ class AuthClient:
             raise TaktileAuthException("No public key found") from None
         else:
             jwks = response.json()
-            if self._cache is not None:
-                now = int(datetime.datetime.timestamp(datetime.datetime.utcnow()))
-                expires = datetime.datetime.utcnow() + datetime.timedelta(
-                    minutes=settings.CACHE_PUBLIC_KEY_FALLBACK_TIME_MINUTES
-                )
-                self._cache.put(
-                    PUBLIC_KEY_CACHE_KEY,
-                    json.dumps((now, jwks)),
-                    time_to_live=int(datetime.datetime.timestamp(expires)),
-                )
+            self._store_public_key(jwks)
             return self._extract_key(jwks, kid)
+
+    def _request_public_key(self) -> requests.Response:
+        response = requests.get(
+            self.public_key_url,
+            timeout=settings.AUTH_SERVER_TIMEOUT_SECONDS,
+            cert=self.cert,
+        )
+        response.raise_for_status()
+        return response
+
+    def _store_public_key(self, jwks: t.Any) -> None:
+        if self._cache is not None:
+            now = int(datetime.datetime.timestamp(datetime.datetime.utcnow()))
+            expires = datetime.datetime.utcnow() + datetime.timedelta(
+                minutes=settings.CACHE_PUBLIC_KEY_FALLBACK_TIME_MINUTES
+            )
+            self._cache.put(
+                PUBLIC_KEY_CACHE_KEY,
+                json.dumps((now, jwks)),
+                time_to_live=int(datetime.datetime.timestamp(expires)),
+            )
+
+    def refresh_public_key(self, *, max_age: datetime.timedelta, kid: str = "taktile-service") -> bool:
+        """Replace the public key set in the shared cache when it is unusable or older than ``max_age``.
+
+        Returns whether it stored a new set. A new set is stored only if the key ``kid`` can be read from it.
+        Raises ``TaktileAuthException`` when it cannot store one, and then the stored set stays as it is.
+        """
+        if self._cache is None:
+            raise TaktileAuthException("Public key refresh needs a cache")
+
+        stored_is_fresh = False
+        try:
+            stored_at, stored = json.loads(self._cache.get(PUBLIC_KEY_CACHE_KEY, skip_local_cache=True) or "null")
+            self._extract_key(stored, kid)
+            # The writer stores a naive UTC time read as local time, so read it back the same way.
+            stored_is_fresh = datetime.datetime.utcnow() - datetime.datetime.fromtimestamp(stored_at) < max_age
+        except Exception:
+            # No usable stored set. The fetch below replaces it.
+            pass
+        if stored_is_fresh:
+            return False
+
+        try:
+            jwks = self._request_public_key().json()
+            self._extract_key(jwks, kid)
+            self._store_public_key(jwks)
+        except Exception as exc:
+            raise TaktileAuthException("Public key refresh failed") from exc
+        return True
+
+    def renew_cached_token(self, token: str, *, max_age: datetime.timedelta) -> TokenRenewal:
+        """Exchange a cached token older than ``max_age`` for a new one with the same identity and scope.
+
+        Reads and writes no token entry: the caller applies the result. RENEWED carries the replacement,
+        REFUSED means taktile-api refused the token (401 or 403). Raises on any other failure.
+        """
+        try:
+            current = self.decode_id_token(token=token)
+        except InvalidAuthException:
+            return TokenRenewal(RenewalOutcome.NOT_RENEWABLE)
+        # Services with other scopes share the cache realm; this client's scope would narrow or widen their tokens.
+        if current.org_id != self._organization_id or current.workspace_id != self._workspace_id:
+            return TokenRenewal(RenewalOutcome.NOT_RENEWABLE)
+        if time.time() - current.iat < max_age.total_seconds():
+            return TokenRenewal(RenewalOutcome.FRESH)
+
+        response = self._refresh_jwt(session_state=SessionState(api_key=None, jwt=token))
+        if not isinstance(response, AuthClient.JWTResponseSuccess):
+            exc = response.exception
+            if isinstance(exc, requests.exceptions.HTTPError) and exc.response.status_code in (401, 403):
+                return TokenRenewal(RenewalOutcome.REFUSED)
+            raise TaktileAuthException("Token renewal failed") from exc
+
+        try:
+            renewed = self.decode_id_token(token=response.token)
+        except InvalidAuthException as exc:
+            raise TaktileAuthException("The renewed token does not decode") from exc
+        if any(
+            getattr(renewed, c) != getattr(current, c) for c in ("sub", "jti", "aud", "org_id", "workspace_id", "act")
+        ):
+            raise TaktileAuthException("The renewed token has another identity or scope")
+        return TokenRenewal(RenewalOutcome.RENEWED, response.token)
 
     def decode_id_token(
         self,
@@ -313,7 +395,7 @@ class AuthClient:
                     AuthClient.JWTResponseForbiddenFailure,
                 ):
                     # Purge so an outage cannot revive a revoked key. HTTPError only:
-                    # transport errors also land here and must keep the fallback.
+                    # other errors also land here and say nothing about the key.
                     if self._cache and isinstance(tapi_response.exception, requests.exceptions.HTTPError):
                         self._cache.delete(self._get_cache_key(str(session_state.api_key)))
                     raise InvalidAuthException(
@@ -440,7 +522,7 @@ class AuthClient:
             id_token = res.json()["id_token"]
             return AuthClient.JWTResponseSuccess(token=id_token)
 
-        except requests.exceptions.Timeout as exc:
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
             return AuthClient.JWTResponseAllowedFailure(exception=exc)
         except requests.exceptions.HTTPError as exc:
             if exc.response.status_code in (404, 429, 499) or exc.response.status_code >= 500:

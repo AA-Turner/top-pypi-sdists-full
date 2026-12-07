@@ -19,9 +19,11 @@ from setuptools import setup, find_packages  # noqa: H301
 # prerequisite: setuptools
 # http://pypi.python.org/pypi/setuptools
 NAME = "boat-sdk"
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 PYTHON_REQUIRES = ">= 3.10"
 REQUIRES = [
+    "pyrage >= 1.2.0",
+    "cryptography >= 42.0.0",
     "urllib3 >= 2.1.0, < 3.0.0",
     "python-dateutil >= 2.8.2",
     "pydantic >= 2.11",

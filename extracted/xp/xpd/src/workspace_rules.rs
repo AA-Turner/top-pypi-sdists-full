@@ -18,21 +18,20 @@ use sha2::{Digest as _, Sha256};
 use crate::catalog::Catalog;
 use crate::category::RuleCategory;
 use crate::embed::cache_folder;
-use crate::ledger::gix_source::Listing;
-use crate::ledger::{self, Tree};
+use crate::fix_safety::Applicability;
 use crate::pack::{EMBEDDED_RULES_DIGEST, Pack};
+use crate::repo_tree::gix_source::Listing;
+use crate::repo_tree::{self, Tree};
 use crate::report::{Issue, Position, RelatedLocation};
 use crate::rule::Rule;
 use crate::rule_id::RuleId;
 use crate::severity::Severity;
 use crate::source;
 use crate::suppression::FileSuppressions;
-use crate::untangle::{
-    self, WorkspaceFileFacts,
-    zones::{is_generated_content, is_minified_js},
-};
+use crate::untangle::{self, WorkspaceFileFacts};
+use crate::zones::{is_generated_content, is_minified_js};
 
-const CACHE_SUBDIR: &str = "workspace-facts-v2";
+const CACHE_SUBDIR: &str = "workspace-facts-v4";
 const MAX_FACT_ENTRIES: usize = 8192;
 
 /// Output of the Stage B workspace pass: emitted issues and suppression directive lines consumed.
@@ -50,8 +49,14 @@ struct CachedWorkspaceIssue {
     position: Option<Position>,
     severity: Severity,
     message: String,
+    #[serde(default)]
+    fix: Option<Applicability>,
+    #[serde(default)]
+    fix_plan: Option<crate::fix_spec::FixPlanKind>,
     help: Option<String>,
     related: Vec<RelatedLocation>,
+    #[serde(default)]
+    symbol: Option<String>,
 }
 
 impl From<&Issue> for CachedWorkspaceIssue {
@@ -63,8 +68,11 @@ impl From<&Issue> for CachedWorkspaceIssue {
             position: issue.position,
             severity: issue.severity,
             message: issue.message.clone(),
+            fix: issue.fix,
+            fix_plan: issue.fix_plan,
             help: issue.help.clone(),
             related: issue.related.clone(),
+            symbol: issue.symbol.clone(),
         }
     }
 }
@@ -78,10 +86,11 @@ impl From<CachedWorkspaceIssue> for Issue {
             position: cached.position,
             severity: cached.severity,
             message: cached.message,
-            fix: None,
-            fix_plan: None,
+            fix: cached.fix,
+            fix_plan: cached.fix_plan,
             help: cached.help,
             related: cached.related,
+            symbol: cached.symbol,
         }
     }
 }
@@ -235,7 +244,14 @@ pub(crate) fn run(
     }
 
     let first_target = root.join(&paths[0]);
-    let top = ledger::git_repository(&first_target);
+    let top = repo_tree::git_repository(&first_target).or_else(|| {
+        let base = if first_target.is_dir() {
+            first_target.clone()
+        } else {
+            root.to_path_buf()
+        };
+        fs::canonicalize(&base).ok().or(Some(base))
+    });
     let tree = Tree {
         top: top.as_deref(),
         shown_from: None,
@@ -525,6 +541,14 @@ fn build_workspace_issues(
                 }
             })
             .collect();
+        let fix = rule.workspace_fix.then_some(rule.fix).flatten();
+        let fix_plan = if fix.is_some() {
+            None
+        } else {
+            rule.fix_plan
+                .as_ref()
+                .map(crate::fix_spec::FixPlanSpec::kind)
+        };
         issues.push(Issue {
             id: rule.id.clone(),
             category: pack.rule_category(),
@@ -532,12 +556,13 @@ fn build_workspace_issues(
             position: primary_line.map(|line| Position { line, column: 1 }),
             severity: rule.severity_under(catalog.style),
             message: diagnostic.message,
-            fix: None,
-            fix_plan: None,
+            fix,
+            fix_plan,
             help: pack
                 .page(rule.id.name())
                 .or_else(|| rule.config.url.clone()),
             related,
+            symbol: diagnostic.symbol,
         });
     }
     (issues, consumed_suppressions)

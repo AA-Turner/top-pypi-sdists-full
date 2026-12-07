@@ -25,7 +25,9 @@ from .rendering.ansi import normalize_edge_attr_value as _normalize_edge_attr_va
 from .rendering.ansi import resolve_color_spec as _resolve_color_spec_impl
 from .rendering.ansi import xterm_index_to_hex as _xterm_index_to_hex_impl
 
-from .styles import LayoutOptions, NodeStyle
+from .annotations import Annotation, annotation_lines, visible_annotations
+from .edge_weights import WeightMapping, legend_text, map_edge_weights
+from .styles import LayoutOptions, NodeStyle, edge_glyph_preset_table
 from .style_rules import evaluate_style_rule_color, evaluate_style_rule_set
 
 
@@ -56,7 +58,7 @@ class ASCIIRenderer:
         Style for node representation
     node_spacing : int, optional (default=4)
         Minimum horizontal space between nodes
-    layer_spacing : int, optional (default=2)
+    layer_spacing : int, optional (default=3)
         Number of lines between layers
 
     Attributes
@@ -108,9 +110,9 @@ class ASCIIRenderer:
         self,
         graph: nx.DiGraph,
         *,  # Force keyword args after this
-        node_style: NodeStyle = NodeStyle.SQUARE,
-        node_spacing: int = 4,
-        layer_spacing: int = 2,
+        node_style: Optional[NodeStyle] = None,
+        node_spacing: Optional[int] = None,
+        layer_spacing: Optional[int] = None,
         use_ascii: Optional[bool] = None,
         custom_decorators: Optional[Dict[str, Tuple[str, str]]] = None,
         options: Optional[LayoutOptions] = None,
@@ -126,35 +128,30 @@ class ASCIIRenderer:
             use_ascii: Force ASCII output (must be passed as keyword arg)
             custom_decorators: Custom node decorations (must be passed as keyword arg)
             options: LayoutOptions instance (must be passed as keyword arg)
+            **kwargs: Any other LayoutOptions field, e.g. flow_direction="right".
+
+        Keyword arguments are applied on top of ``options`` when both are
+        given. An unknown keyword raises TypeError.
         """
+        options = self._apply_option_keywords(
+            options,
+            node_style=node_style,
+            node_spacing=node_spacing,
+            layer_spacing=layer_spacing,
+            custom_decorators=custom_decorators,
+            **kwargs,
+        )
         options = self._resolve_options(options=options)
         self.options = options
 
         self.graph = graph
 
-        if options is not None and options.use_ascii is not None:
+        if options.use_ascii is not None:
             use_ascii = options.use_ascii
         elif use_ascii is None:
             use_ascii = not self._can_use_unicode()
+        self.options.use_ascii = use_ascii
 
-        if options is not None:
-            self.options = options
-            self.options.use_ascii = use_ascii
-            if custom_decorators is not None:
-                self.options.custom_decorators = custom_decorators
-            # Make sure node_style is properly set to just the style enum
-            if isinstance(self.options, LayoutOptions):
-                self.options.node_style = self.options.node_style
-        elif self.default_options is not None:
-            self.options = self.default_options
-        else:
-            self.options = LayoutOptions(
-                node_style=node_style,
-                node_spacing=node_spacing,
-                layer_spacing=layer_spacing,
-                use_ascii=use_ascii,
-                custom_decorators=custom_decorators,
-            )
         self.layout_manager = LayoutManager(graph, self.options)
         self.canvas: List[List[str]] = []
         self._color_canvas: List[List[Optional[str]]] = []
@@ -210,9 +207,19 @@ class ASCIIRenderer:
             }
             glyph = self.options.get_edge_glyph(key, fallback_map[key])
             line_map.setdefault(glyph, set()).update(preset_dirs)
+        if self.options.edge_weight_attr:
+            for preset in ("thick", "double"):
+                table = edge_glyph_preset_table(preset, bool(self.options.use_ascii))
+                for key, glyph in table.items():
+                    line_map.setdefault(glyph, set()).update(key_to_dirs[key])
         for rule in getattr(self.options, "_compiled_style_rules", []):
             if rule.target != "edge":
                 continue
+            preset = rule.set_values.get("preset")
+            if preset:
+                table = edge_glyph_preset_table(preset, bool(self.options.use_ascii))
+                for key, glyph in table.items():
+                    line_map.setdefault(glyph, set()).update(key_to_dirs[key])
             for key, glyph in rule.set_values.items():
                 rule_dirs = key_to_dirs.get(key)
                 if rule_dirs is None:
@@ -236,6 +243,32 @@ class ASCIIRenderer:
                 if glyph:
                     arrows.add(glyph)
         return arrows
+
+    @staticmethod
+    def _apply_option_keywords(
+        options: Optional[LayoutOptions], **keywords: Any
+    ) -> Optional[LayoutOptions]:
+        """Turn renderer keyword arguments into LayoutOptions fields.
+
+        These keywords used to be dropped without a warning whenever a
+        LayoutOptions object existed, which was always.
+        """
+        from dataclasses import fields, replace
+
+        provided = {k: v for k, v in keywords.items() if v is not None}
+        if not provided:
+            return options
+
+        valid = {f.name for f in fields(LayoutOptions) if f.init}
+        unknown = sorted(set(provided) - valid)
+        if unknown:
+            raise TypeError(
+                "ASCIIRenderer got unexpected keyword argument(s): "
+                + ", ".join(unknown)
+            )
+        if options is None:
+            return LayoutOptions(**provided)
+        return replace(options, **provided)
 
     @classmethod
     def _resolve_options(cls, options: Optional[LayoutOptions]) -> LayoutOptions:
@@ -314,6 +347,31 @@ class ASCIIRenderer:
         edge_style = self._resolve_effective_edge_style_set(start, end)
         return edge_style.get("color")
 
+    def _edge_weight_mapping(self) -> Optional[WeightMapping]:
+        attr = self.options.edge_weight_attr
+        if not attr:
+            return None
+        key = (
+            attr,
+            bool(self.options.use_ascii),
+            self.options.edge_weight_scale,
+            self.options.edge_weight_thresholds,
+            self.graph.number_of_edges(),
+        )
+        cached = getattr(self, "_edge_weight_cache", None)
+        if cached is not None and cached[0] == key:
+            cached_mapping: WeightMapping = cached[1]
+            return cached_mapping
+        mapping = map_edge_weights(
+            self.graph,
+            attr,
+            use_ascii=bool(self.options.use_ascii),
+            scale=self.options.edge_weight_scale,
+            thresholds=self.options.edge_weight_thresholds,
+        )
+        self._edge_weight_cache = (key, mapping)
+        return mapping
+
     def _resolve_effective_edge_style_set(self, start: Any, end: Any) -> Dict[str, str]:
         edge_data = self.graph.get_edge_data(start, end) or {}
         context = {
@@ -322,16 +380,38 @@ class ASCIIRenderer:
             "u": self.graph.nodes.get(start, {}),
             "v": self.graph.nodes.get(end, {}),
         }
-        return evaluate_style_rule_set(
-            getattr(self.options, "_compiled_style_rules", []),
-            "edge",
-            context,
+        style_set: Dict[str, str] = {}
+        mapping = self._edge_weight_mapping()
+        if mapping is not None:
+            level = mapping.edge_level.get((start, end))
+            if level is None and not self.graph.is_directed():
+                level = mapping.edge_level.get((end, start))
+            if level is not None:
+                style_set["preset"] = mapping.levels[level]
+        # Explicit style rules win over the weight-based preset.
+        style_set.update(
+            evaluate_style_rule_set(
+                getattr(self.options, "_compiled_style_rules", []),
+                "edge",
+                context,
+            )
         )
+        return style_set
 
     def _edge_style_glyph(self, key: str, fallback: str) -> str:
+        # Precedence: a glyph a rule sets explicitly, then the edge's preset
+        # from a rule, then the global preset (options.get_edge_glyph).
         value = self._active_edge_style_set.get(key)
         if value:
             return value
+        preset = self._active_edge_style_set.get("preset")
+        if preset:
+            table = edge_glyph_preset_table(preset, bool(self.options.use_ascii))
+            if key in table:
+                return table[key]
+            if preset == "default" and not key.startswith("arrow_"):
+                # Plain lines for this edge, even under a global heavy preset.
+                return fallback
         return self.options.get_edge_glyph(key, fallback)
 
     def _edge_arrow_for_direction(self, direction: str) -> str:
@@ -2254,13 +2334,70 @@ class ASCIIRenderer:
 
         plan = self.layout_manager.partition_plan
         if self.options.constrained and plan is not None and len(plan.partitions) > 1:
-            return self._render_constrained_panels(markdown_safe=markdown_safe)
+            return self._with_annotations(
+                self._render_constrained_panels(markdown_safe=markdown_safe)
+            )
 
-        return self._render_single_canvas(
-            print_config=print_config,
-            markdown_safe=markdown_safe,
-            precomputed_layout=layout,
+        return self._with_annotations(
+            self._render_single_canvas(
+                print_config=print_config,
+                markdown_safe=markdown_safe,
+                precomputed_layout=layout,
+            )
         )
+
+    def _collect_annotations(self) -> List[Annotation]:
+        """Every annotation this graph and these options call for.
+
+        Computed from the graph and options, not from render state, so it
+        is the same whichever output format is produced.
+        """
+        annotations: List[Annotation] = []
+        mapping = self._edge_weight_mapping()
+        if mapping is not None and mapping.bins:
+            annotations.append(
+                Annotation(
+                    kind="weight_legend",
+                    text=legend_text(
+                        mapping,
+                        str(self.options.edge_weight_attr),
+                        use_ascii=bool(self.options.use_ascii),
+                    ),
+                    # Needed when one thickness stands for several weights.
+                    needed=mapping.merges_values,
+                )
+            )
+        return annotations
+
+    @property
+    def annotations(self) -> List[Annotation]:
+        """All annotations, whatever the annotations/hidden_annotations settings."""
+        return self._collect_annotations()
+
+    def _visible_annotation_lines(self) -> List[str]:
+        return annotation_lines(
+            visible_annotations(
+                self._collect_annotations(),
+                self.options.annotations,
+                self.options.hidden_annotations,
+            )
+        )
+
+    def _with_annotations(self, text: str) -> str:
+        lines = self._visible_annotation_lines()
+        if not lines:
+            return text
+        return text.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n"
+
+    def write_to_file(self, filename: str) -> None:
+        """Write the rendered graph to a file (UTF-8).
+
+        Kept for code written against phart 1.x; the implementation lives in
+        phart.io.output.write_to_file.
+        """
+        from .io.output import write_to_file
+
+        write_to_file(self, filename)
 
     def draw(self, file: Optional[TextIO] = None) -> None:
         """
@@ -2595,6 +2732,7 @@ def merge_layout_options(
         "panel_header_mode",
         "node_order_mode",
         "node_order_attr",
+        "layout_weight_attr",
         "node_order_reverse",
         "left_padding",
         "right_padding",
@@ -2613,6 +2751,7 @@ def merge_layout_options(
         "node_label_lines",
         "node_label_sep",
         "node_label_max_lines",
+        "node_label_max_width",
         "bbox_multiline_labels",
         "subgraph_fit_edge_labels",
         "ansi_colors",
@@ -2621,6 +2760,11 @@ def merge_layout_options(
         "edge_color_rules",
         "style_rules",
         "edge_glyph_preset",
+        "annotations",
+        "hidden_annotations",
+        "edge_weight_attr",
+        "edge_weight_scale",
+        "edge_weight_thresholds",
         "edge_arrow_style",
         "color_nodes",
         "node_color",

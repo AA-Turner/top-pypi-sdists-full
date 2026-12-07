@@ -18,7 +18,8 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
+from boat_sdk.models.command_logs_response_all_of_chunks import CommandLogsResponseAllOfChunks
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -35,9 +36,10 @@ class CommandLogsResponse(BaseModel):
     next_offset: StrictInt = Field(description="Pass as `offset` to read on.", alias="nextOffset")
     size: StrictInt = Field(description="Bytes the stream has so far.")
     encoding: StrictStr
-    data: StrictStr
+    data: StrictStr = Field(description="The output. Empty when `chunks` is set: the SDKs (customerKeyFetch, use_customer_key) open the chunks with your key and fill it.")
     done: StrictBool = Field(description="True when the command ended and this read reached the end of the stream.")
-    __properties: ClassVar[List[str]] = ["ok", "type", "commandId", "stream", "offset", "nextOffset", "size", "encoding", "data", "done"]
+    chunks: Optional[List[CommandLogsResponseAllOfChunks]] = Field(default=None, description="Only when the request has `include=chunks`. Sandbox owned by your customer key: the output as the sandbox sealed it, whole chunks in order. Each `data` is a `bk1.` value only your key opens. The first chunk may start before `offset`: skip `offset - chunks[0].offset` bytes of it. Without `include=chunks` such a read answers 409 `sealed_output`.")
+    __properties: ClassVar[List[str]] = ["ok", "type", "commandId", "stream", "offset", "nextOffset", "size", "encoding", "data", "done", "chunks"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -99,6 +101,13 @@ class CommandLogsResponse(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of each item in chunks (list)
+        _items = []
+        if self.chunks:
+            for _item_chunks in self.chunks:
+                if _item_chunks:
+                    _items.append(_item_chunks.to_dict())
+            _dict['chunks'] = _items
         return _dict
 
     @classmethod
@@ -120,7 +129,8 @@ class CommandLogsResponse(BaseModel):
             "size": obj.get("size"),
             "encoding": obj.get("encoding"),
             "data": obj.get("data"),
-            "done": obj.get("done")
+            "done": obj.get("done"),
+            "chunks": [CommandLogsResponseAllOfChunks.from_dict(_item) for _item in obj["chunks"]] if obj.get("chunks") is not None else None
         })
         return _obj
 

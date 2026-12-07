@@ -122,7 +122,7 @@ class SpanScopeTrace:
     owned: list[str]
     unextended: list[str]
     extent_free: list[str]
-    held_elsewhere: list[str]
+    absent: list[str]
 
 
 @dataclass(frozen=True)
@@ -290,7 +290,6 @@ class QdsTrace:
     nullable: list[str]
     region_spans: list[str]
     zero_filled: list[str]
-    extent_free_spans: list[str]
     joins: list[JoinTrace | UnnestTrace]
     datasources: list[QdsTrace | QdsRef | TableRef]
     inputs: list[str] = field(default_factory=list)
@@ -303,6 +302,7 @@ class QdsTrace:
     base_datasource: str | None = None
     region_zero_filled: list[str] = field(default_factory=list)
     distinct_counts: list[str] = field(default_factory=list)
+    at_grain_aggregates: list[str] = field(default_factory=list)
     partial_sources: dict[str, str] = field(default_factory=dict)
     presence_marker: str | None = None
     grouping_sets: Json = None
@@ -337,6 +337,7 @@ class CteTrace:
     region_zero_filled: list[str] | None = None
     zero_filled: list[str] | None = None
     distinct_counts: list[str] | None = None
+    at_grain_aggregates: list[str] | None = None
     partial_sources: dict[str, str] | None = None
     grouping_sets: Json = None
     collapsed_filters: list[str] | None = None
@@ -958,7 +959,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
         owned=sorted(scope.owned),
         unextended=sorted(scope.unextended),
         extent_free=sorted(scope.extent_free),
-        held_elsewhere=sorted(scope.held_elsewhere),
+        absent=sorted(scope.absent),
     )
 
 
@@ -1201,7 +1202,6 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         nullable=addresses(source.nullable_concepts),
         region_spans=sorted(source.region_spans),
         zero_filled=sorted(source.zero_filled),
-        extent_free_spans=sorted(source.extent_free_spans),
         joins=joins,
         datasources=[_qds(d, seen) for d in source.datasources],
         inputs=addresses(source.input_concepts),
@@ -1218,6 +1218,7 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         ),
         region_zero_filled=sorted(source.region_zero_filled),
         distinct_counts=sorted(source.distinct_counts),
+        at_grain_aggregates=sorted(source.at_grain_aggregates),
         partial_sources=_partial_sources(source.partial_sources),
         presence_marker=(
             source.presence_marker.address if source.presence_marker else None
@@ -1286,6 +1287,7 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
         region_zero_filled=sorted(c.region_zero_filled),
         zero_filled=sorted(c.zero_filled),
         distinct_counts=sorted(c.distinct_counts),
+        at_grain_aggregates=sorted(c.at_grain_aggregates),
         partial_sources=_partial_sources(c.partial_sources),
         grouping_sets=jsonable(c.grouping_sets),
         collapsed_filters=(

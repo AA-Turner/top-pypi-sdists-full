@@ -5,7 +5,7 @@ mod optimize_native;
 mod optimize_python;
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::Path;
 
 use ast_grep_language::SupportLang;
@@ -25,13 +25,20 @@ pub(crate) enum Kind {
     LinearScanInLoop,
 }
 
+/// Structured single-file optimization finding with exact AST spans when available.
+#[derive(Debug, Clone)]
+pub(crate) struct OptimizeFinding {
+    pub(crate) rule: &'static str,
+    pub(crate) lines: Vec<usize>,
+    pub(crate) spans: Vec<Range<usize>>,
+    pub(crate) message: String,
+}
+
 /// A source finding from a non-Python syntax analyzer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct SourceFinding {
     kind: Kind,
     line: usize,
-    function: Option<String>,
-    expression: String,
     evidence: Cow<'static, str>,
 }
 
@@ -40,7 +47,7 @@ pub(crate) fn check_file(
     path: &Path,
     language: SupportLang,
     root: &syntax::Root,
-) -> Vec<(&'static str, Vec<usize>, String)> {
+) -> Vec<OptimizeFinding> {
     let mut out = Vec::new();
     if language == SupportLang::Python {
         for local in optimize_python::facts(path, root).local {
@@ -51,13 +58,12 @@ pub(crate) fn check_file(
                 Kind::LoopInvariantCall => "loop-invariant-call",
                 Kind::LinearScanInLoop => "linear-scan-in-loop",
             };
-            let lines: Vec<usize> = local
-                .lines
-                .into_iter()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            out.push((rule, lines, local.evidence));
+            out.push(OptimizeFinding {
+                rule,
+                lines: local.lines,
+                spans: local.spans,
+                message: local.evidence,
+            });
         }
         return out;
     }
@@ -74,7 +80,12 @@ pub(crate) fn check_file(
             Kind::LinearScanInLoop => "linear-scan-in-loop",
             Kind::RepeatedCall | Kind::RepeatedMask | Kind::LoopInvariantCall => continue,
         };
-        out.push((rule, vec![item.line], item.evidence.into_owned()));
+        out.push(OptimizeFinding {
+            rule,
+            lines: vec![item.line],
+            spans: Vec::new(),
+            message: item.evidence.into_owned(),
+        });
     }
     out
 }

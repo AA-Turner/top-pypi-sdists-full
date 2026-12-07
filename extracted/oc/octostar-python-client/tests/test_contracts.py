@@ -200,6 +200,7 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/ui/return_channel": "UI return channel",
     # Ontology operations (partially SDK-wrapped)
     "/api/v1/ontology/query/stream": "Streaming query",
+    "/api/v1/ontology/query/cancel": "Scoped cancel of the caller's query groups (frontend)",
     "/api/v1/ontology/relationship_mappings": "Relationship mappings",
     "/api/v1/ontology/refresh_local_tables": "Refresh local tables",
     # Permissions (partially SDK-wrapped)

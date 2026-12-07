@@ -159,7 +159,18 @@ fn sql_body_literal() {
 
 #[test]
 fn null_literal() {
-    assert_snapshot!(goto("select null$0;"), @"no type definition");
+    assert_snapshot!(goto("select null$0;"), @"
+    info: goto type definition
+          ╭▸ file0.sql:1:8
+          │
+        1 │ select null;
+          │        ──── 1. source
+          │
+          ⸬  builtins.sql:32396:24
+          │
+    32396 │ create type pg_catalog.text (
+          ╰╴                       ──── 2. destination
+    ");
 }
 
 #[test]
@@ -636,9 +647,28 @@ select null::foo$0;
 #[test]
 fn unknown_type() {
     assert_snapshot!(goto("
+create table t (b text);
+insert into t select null a$0;
+"), @"no type definition");
+}
+
+#[test]
+fn cte_unknown_resolves_to_text() {
+    assert_snapshot!(goto("
 with t as (select null a)
 select a$0 from t;
-"), @"no type definition");
+"), @"
+    info: goto type definition
+          ╭▸ file0.sql:3:8
+          │
+        3 │ select a from t;
+          │        ─ 1. source
+          │
+          ⸬  builtins.sql:32396:24
+          │
+    32396 │ create type pg_catalog.text (
+          ╰╴                       ──── 2. destination
+    ");
 }
 
 #[test]
@@ -1380,7 +1410,7 @@ select p$0 from t;
 #[test]
 fn xmlexists_type() {
     assert_snapshot!(goto("
-with t as (select xmlexists('//town' passing '<town/>'::xml) as e)
+with t as (select xmlexists('//town' passing ('<town/>'::xml)) as e)
 select e$0 from t;
 "), @"
     info: goto type definition

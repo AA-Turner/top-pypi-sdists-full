@@ -53,6 +53,8 @@ class ClientWalletTopUp:
                 that drifts.
             purpose (ClientWalletTopUpPurpose | Unset):
             is_auto (bool | Unset): Whether a standing instruction created this, rather than a person.
+            ai_pack (None | str | Unset): ONE wallet (owner ruling 2026-12-06): the AI credit pack this top-up buys (the
+                `ai_pack` code sent on `POST /v1/wallet/top-ups`), or `null` for a plain top-up.
             replayed (bool | Unset): True when this answer is an EARLIER attempt on the same `idempotency_key`: this request
                 charged nothing. A client must not report it as a new payment. Absent or false on a new attempt and in the
                 history list.
@@ -87,6 +89,7 @@ class ClientWalletTopUp:
     shortfall_minor: int | None | Unset = UNSET
     purpose: ClientWalletTopUpPurpose | Unset = UNSET
     is_auto: bool | Unset = UNSET
+    ai_pack: None | str | Unset = UNSET
     replayed: bool | Unset = UNSET
     action_url: str | Unset = UNSET
     client_secret: str | Unset = UNSET
@@ -147,6 +150,12 @@ class ClientWalletTopUp:
 
         is_auto = self.is_auto
 
+        ai_pack: None | str | Unset
+        if isinstance(self.ai_pack, Unset):
+            ai_pack = UNSET
+        else:
+            ai_pack = self.ai_pack
+
         replayed = self.replayed
 
         action_url = self.action_url
@@ -196,6 +205,8 @@ class ClientWalletTopUp:
             field_dict["purpose"] = purpose
         if is_auto is not UNSET:
             field_dict["is_auto"] = is_auto
+        if ai_pack is not UNSET:
+            field_dict["ai_pack"] = ai_pack
         if replayed is not UNSET:
             field_dict["replayed"] = replayed
         if action_url is not UNSET:
@@ -289,6 +300,15 @@ class ClientWalletTopUp:
 
         is_auto = d.pop("is_auto", UNSET)
 
+        def _parse_ai_pack(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        ai_pack = _parse_ai_pack(d.pop("ai_pack", UNSET))
+
         replayed = d.pop("replayed", UNSET)
 
         action_url = d.pop("action_url", UNSET)
@@ -334,6 +354,7 @@ class ClientWalletTopUp:
             shortfall_minor=shortfall_minor,
             purpose=purpose,
             is_auto=is_auto,
+            ai_pack=ai_pack,
             replayed=replayed,
             action_url=action_url,
             client_secret=client_secret,

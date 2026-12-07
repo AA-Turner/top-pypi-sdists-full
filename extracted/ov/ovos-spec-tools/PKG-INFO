@@ -1,25 +1,26 @@
 Metadata-Version: 2.4
 Name: ovos-spec-tools
-Version: 1.18.2a1
+Version: 1.19.1a1
 Summary: Reference implementation of the OVOS formal specifications
 Author-email: jarbasai <jarbasai@mailfence.com>
 License: Apache-2.0
 Project-URL: Homepage, https://github.com/OpenVoiceOS/ovos-spec-tools
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.11
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
-Requires-Dist: linguatag>=0.4.0a1
+Requires-Dist: linguatag>=6.0.0a1
 Provides-Extra: langcodes
-Requires-Dist: linguatag[langcodes]>=0.4.0a1; extra == "langcodes"
+Requires-Dist: linguatag[langcodes]>=6.0.0a1; extra == "langcodes"
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
-Requires-Dist: linguatag[langcodes]>=0.4.0a1; extra == "test"
+Requires-Dist: linguatag[langcodes]>=6.0.0a1; extra == "test"
 Dynamic: license-file
 
 # ovos-spec-tools
@@ -39,7 +40,7 @@ see: docs/index.md
 uv pip install --prerelease=allow ovos-spec-tools
 ```
 
-The `langcodes` extra adds the full CLDR language distance. Python 3.11 or later.
+The `langcodes` extra adds the full CLDR language distance. Python 3.10 or later.
 
 ## Quickstart
 

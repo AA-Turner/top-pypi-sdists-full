@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -11,6 +11,10 @@ from ..models.site_smart_update_run_reason_type_1 import SiteSmartUpdateRunReaso
 from ..models.site_smart_update_run_reason_type_2_type_1 import SiteSmartUpdateRunReasonType2Type1
 from ..models.site_smart_update_run_reason_type_3_type_1 import SiteSmartUpdateRunReasonType3Type1
 from ..models.site_smart_update_run_status import SiteSmartUpdateRunStatus
+
+if TYPE_CHECKING:
+    from ..models.site_smart_update_run_items_item import SiteSmartUpdateRunItemsItem
+
 
 T = TypeVar("T", bound="SiteSmartUpdateRun")
 
@@ -21,6 +25,8 @@ class SiteSmartUpdateRun:
 
     Attributes:
         id (UUID):
+        items (list[SiteSmartUpdateRunItemsItem]): Each plugin or theme the run updates, with the version it went from
+            and to, as read when the run was queued (P3-067). Empty on runs queued before versions were recorded.
         status (SiteSmartUpdateRunStatus): `applied` = the copy was clean and live was updated; `held` = the copy broke
             or changed too much, live untouched; `failed` = the run could not finish, live untouched.
         plugins (list[str]):
@@ -38,6 +44,7 @@ class SiteSmartUpdateRun:
     """
 
     id: UUID
+    items: list[SiteSmartUpdateRunItemsItem]
     status: SiteSmartUpdateRunStatus
     plugins: list[str]
     themes: list[str]
@@ -54,6 +61,11 @@ class SiteSmartUpdateRun:
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
+
+        items = []
+        for items_item_data in self.items:
+            items_item = items_item_data.to_dict()
+            items.append(items_item)
 
         status = self.status.value
 
@@ -99,6 +111,7 @@ class SiteSmartUpdateRun:
         field_dict.update(
             {
                 "id": id,
+                "items": items,
                 "status": status,
                 "plugins": plugins,
                 "themes": themes,
@@ -117,8 +130,17 @@ class SiteSmartUpdateRun:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.site_smart_update_run_items_item import SiteSmartUpdateRunItemsItem  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
+
+        items = []
+        _items = d.pop("items")
+        for items_item_data in _items:
+            items_item = SiteSmartUpdateRunItemsItem.from_dict(items_item_data)
+
+            items.append(items_item)
 
         status = SiteSmartUpdateRunStatus(d.pop("status"))
 
@@ -217,6 +239,7 @@ class SiteSmartUpdateRun:
 
         site_smart_update_run = cls(
             id=id,
+            items=items,
             status=status,
             plugins=plugins,
             themes=themes,

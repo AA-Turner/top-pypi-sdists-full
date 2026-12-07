@@ -125,11 +125,13 @@ def sync_detailed(
     A site is deletable when something real stands behind it: a vendor hosting package, a placement on a
     fleet worker, an **edge-hosted project** (GitHub Pages, Cloudflare Pages and the other edge hosts —
     the teardown detaches the custom domain, deletes the project at the provider and withdraws the DNS
-    records the platform published for it), or a site whose provisioning failed before anything was
-    placed. Anything else — a Zinn® VPS, or an edge site with no project recorded — has no such
-    operation and returns `404`, exactly as an out-of-scope or unknown id does. Requires `sites.view`
-    **and** `sites.delete`; the site lookup is scoped on `sites.delete`, so holding it in one
-    organisation does not reach a site in another.
+    records the platform published for it), a site whose provisioning failed before anything was placed,
+    or a site imported from a connected server (only the dashboard row and our checks go; nothing on the
+    machine is touched, and disconnecting that server schedules the same deletion). Anything else — a
+    Zinn® VPS, or an edge site with no project recorded — has no such operation and returns `404`,
+    exactly as an out-of-scope or unknown id does. Requires `sites.view` **and** `sites.delete`; the
+    site lookup is scoped on `sites.delete`, so holding it in one organisation does not reach a site in
+    another.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -188,11 +190,13 @@ def sync(
     A site is deletable when something real stands behind it: a vendor hosting package, a placement on a
     fleet worker, an **edge-hosted project** (GitHub Pages, Cloudflare Pages and the other edge hosts —
     the teardown detaches the custom domain, deletes the project at the provider and withdraws the DNS
-    records the platform published for it), or a site whose provisioning failed before anything was
-    placed. Anything else — a Zinn® VPS, or an edge site with no project recorded — has no such
-    operation and returns `404`, exactly as an out-of-scope or unknown id does. Requires `sites.view`
-    **and** `sites.delete`; the site lookup is scoped on `sites.delete`, so holding it in one
-    organisation does not reach a site in another.
+    records the platform published for it), a site whose provisioning failed before anything was placed,
+    or a site imported from a connected server (only the dashboard row and our checks go; nothing on the
+    machine is touched, and disconnecting that server schedules the same deletion). Anything else — a
+    Zinn® VPS, or an edge site with no project recorded — has no such operation and returns `404`,
+    exactly as an out-of-scope or unknown id does. Requires `sites.view` **and** `sites.delete`; the
+    site lookup is scoped on `sites.delete`, so holding it in one organisation does not reach a site in
+    another.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -246,11 +250,13 @@ async def asyncio_detailed(
     A site is deletable when something real stands behind it: a vendor hosting package, a placement on a
     fleet worker, an **edge-hosted project** (GitHub Pages, Cloudflare Pages and the other edge hosts —
     the teardown detaches the custom domain, deletes the project at the provider and withdraws the DNS
-    records the platform published for it), or a site whose provisioning failed before anything was
-    placed. Anything else — a Zinn® VPS, or an edge site with no project recorded — has no such
-    operation and returns `404`, exactly as an out-of-scope or unknown id does. Requires `sites.view`
-    **and** `sites.delete`; the site lookup is scoped on `sites.delete`, so holding it in one
-    organisation does not reach a site in another.
+    records the platform published for it), a site whose provisioning failed before anything was placed,
+    or a site imported from a connected server (only the dashboard row and our checks go; nothing on the
+    machine is touched, and disconnecting that server schedules the same deletion). Anything else — a
+    Zinn® VPS, or an edge site with no project recorded — has no such operation and returns `404`,
+    exactly as an out-of-scope or unknown id does. Requires `sites.view` **and** `sites.delete`; the
+    site lookup is scoped on `sites.delete`, so holding it in one organisation does not reach a site in
+    another.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -307,11 +313,13 @@ async def asyncio(
     A site is deletable when something real stands behind it: a vendor hosting package, a placement on a
     fleet worker, an **edge-hosted project** (GitHub Pages, Cloudflare Pages and the other edge hosts —
     the teardown detaches the custom domain, deletes the project at the provider and withdraws the DNS
-    records the platform published for it), or a site whose provisioning failed before anything was
-    placed. Anything else — a Zinn® VPS, or an edge site with no project recorded — has no such
-    operation and returns `404`, exactly as an out-of-scope or unknown id does. Requires `sites.view`
-    **and** `sites.delete`; the site lookup is scoped on `sites.delete`, so holding it in one
-    organisation does not reach a site in another.
+    records the platform published for it), a site whose provisioning failed before anything was placed,
+    or a site imported from a connected server (only the dashboard row and our checks go; nothing on the
+    machine is touched, and disconnecting that server schedules the same deletion). Anything else — a
+    Zinn® VPS, or an edge site with no project recorded — has no such operation and returns `404`,
+    exactly as an out-of-scope or unknown id does. Requires `sites.view` **and** `sites.delete`; the
+    site lookup is scoped on `sites.delete`, so holding it in one organisation does not reach a site in
+    another.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

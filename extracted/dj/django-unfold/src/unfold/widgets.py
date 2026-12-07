@@ -359,6 +359,8 @@ class UnfoldAdminURLInputWidget(AdminURLFieldWidget):
 
 
 class UnfoldAdminColorInputWidget(AdminTextInputWidget):
+    template_name = "unfold/widgets/color.html"
+
     def __init__(self, attrs: dict[str, Any] | None = None) -> None:
         super().__init__(
             attrs={
@@ -369,6 +371,17 @@ class UnfoldAdminColorInputWidget(AdminTextInputWidget):
                 ),
             }
         )
+
+    def get_context(
+        self, name: str, value: Any, attrs: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        context = super().get_context(name, value, attrs)
+        context.update(
+            {
+                "text_classes": " ".join(INPUT_CLASSES),
+            }
+        )
+        return context
 
 
 class UnfoldAdminUUIDInputWidget(AdminUUIDInputWidget):
@@ -469,7 +482,7 @@ class UnfoldAdminDateWidget(AdminDateWidget):
         }
         super().__init__(attrs=attrs, format=format)
 
-    class Media:
+    class Media:  # ty: ignore[incompatible-attribute-override]
         js = [
             "admin/js/core.js",
             "admin/js/calendar.js",
@@ -516,7 +529,7 @@ class UnfoldAdminTimeWidget(AdminTimeWidget):
         }
         super().__init__(attrs=attrs, format=format)
 
-    class Media:
+    class Media:  # ty: ignore[incompatible-attribute-override]
         js = [
             "admin/js/core.js",
             "admin/js/calendar.js",
@@ -887,7 +900,7 @@ class UnfoldAdminPasswordToggleWidget(UnfoldAdminPasswordWidget):
     template_name = "unfold/widgets/password_toggle.html"
 
 
-class AutocompleteWidgetMixin:
+class AutocompleteWidgetMixin(Select):
     is_required: bool
 
     def __init__(

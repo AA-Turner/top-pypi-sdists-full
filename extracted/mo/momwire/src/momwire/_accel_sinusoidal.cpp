@@ -1,6 +1,7 @@
 #include "_accel_common.h"
 #include "_mw_nd_binding.h"
 #include "_sinusoidal_core.h"
+#include "_sinusoidal_far_core.h"
 #include "_sinusoidal_galerkin_core.h"
 
 #include <string>
@@ -279,6 +280,19 @@ sinusoidal_galerkin_far_fill_ek(
 // (`_mw_nd_binding.h`) through which the core allocates its outputs with
 // numpy and releases the GIL where it always did.
 
+// momwire#1905 item 2: the tensors' optional `a_rows`, None or row m's
+// observer radius as an (M,) float64 array; `keep` holds the converted array
+// for the call. Null means the scalar `a`.
+typedef py::array_t<double, py::array::c_style | py::array::forcecast> F64Rows;
+static const double *a_rows_of(const py::object &a_rows, const F64Rows &obs_centers,
+                               F64Rows &keep) {
+    if (a_rows.is_none()) return nullptr;
+    keep = a_rows.cast<F64Rows>();
+    if (keep.ndim() != 1 || obs_centers.ndim() != 2 || keep.shape(0) != obs_centers.shape(0))
+        throw std::runtime_error("a_rows must be (M,), one radius per observer row");
+    return keep.data();
+}
+
 static std::tuple<py::array_t<std::complex<double>>,
                   py::array_t<std::complex<double>>,
                   py::array_t<std::complex<double>>>
@@ -291,12 +305,15 @@ sinusoidal_field_tensor(
     double a, double k, double eta,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_t,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_w,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    py::object a_rows = py::none()
 ) {
+    F64Rows a_keep;
+    const double *a_p = a_rows_of(a_rows, obs_centers, a_keep);
     ndb::NumpyHost host;
     mw::nd::HostScope scope(host);
     return ndb::out_tuple(mw::sinusoidal::sinusoidal_field_tensor(
-        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), cancel_flag));
+        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), cancel_flag, a_p));
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -317,12 +334,15 @@ sinusoidal_field_tensor_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    py::object a_rows = py::none()
 ) {
+    F64Rows a_keep;
+    const double *a_p = a_rows_of(a_rows, obs_centers, a_keep);
     ndb::NumpyHost host;
     mw::nd::HostScope scope(host);
     return ndb::out_tuple(mw::sinusoidal::sinusoidal_field_tensor_refl(
-        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(cos_th), ndb::in(px), ndb::in(py_), ndb::in(tm_p), ndb::in(tn_p), eps_t, cancel_flag));
+        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(cos_th), ndb::in(px), ndb::in(py_), ndb::in(tm_p), ndb::in(tn_p), eps_t, cancel_flag, a_p));
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -340,12 +360,15 @@ sinusoidal_field_tensor_ek(
     py::array_t<double, py::array::c_style | py::array::forcecast> src_a,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind1,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind2,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    py::object a_rows = py::none()
 ) {
+    F64Rows a_keep;
+    const double *a_p = a_rows_of(a_rows, obs_centers, a_keep);
     ndb::NumpyHost host;
     mw::nd::HostScope scope(host);
     return ndb::out_tuple(mw::sinusoidal::sinusoidal_field_tensor_ek(
-        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(src_a), ndb::in(ind1), ndb::in(ind2), cancel_flag));
+        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(src_a), ndb::in(ind1), ndb::in(ind2), cancel_flag, a_p));
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -369,12 +392,15 @@ sinusoidal_field_tensor_ek_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    py::object a_rows = py::none()
 ) {
+    F64Rows a_keep;
+    const double *a_p = a_rows_of(a_rows, obs_centers, a_keep);
     ndb::NumpyHost host;
     mw::nd::HostScope scope(host);
     return ndb::out_tuple(mw::sinusoidal::sinusoidal_field_tensor_ek_refl(
-        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(src_a), ndb::in(ind1), ndb::in(ind2), ndb::in(cos_th), ndb::in(px), ndb::in(py_), ndb::in(tm_p), ndb::in(tn_p), eps_t, cancel_flag));
+        ndb::in(obs_centers), ndb::in(obs_tangents), ndb::in(src_centers), ndb::in(src_tangents), ndb::in(seg_h), a, k, eta, ndb::in(gl_t), ndb::in(gl_w), ndb::in(src_a), ndb::in(ind1), ndb::in(ind2), ndb::in(cos_th), ndb::in(px), ndb::in(py_), ndb::in(tm_p), ndb::in(tn_p), eps_t, cancel_flag, a_p));
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -423,7 +449,8 @@ static void sinusoidal_fill_rows(
     py::object img_c, py::object img_t, F64C seg_h, double k, double eta,
     F64C gl_t, F64C gl_w, py::object src_a, py::object ind1, py::object ind2,
     I64C ptr0, I64C ind0, py::array val0, I64C ptr1, I64C idx1, py::array val1,
-    I64C ptr2, I64C idx2, py::array val2, int n_threads, uintptr_t cancel_flag) {
+    I64C ptr2, I64C idx2, py::array val2, int n_threads, uintptr_t cancel_flag,
+    py::object far_r) {
     const auto cplx = py::dtype::of<std::complex<double>>();
     if (out.ndim() != 2 || !out.dtype().is(cplx))
         throw std::runtime_error("sinusoidal_fill_rows: out must be a 2-D complex128 array");
@@ -513,8 +540,18 @@ static void sinusoidal_fill_rows(
     A.out_cs = out.strides(1) / cs;
     A.n_threads = n_threads;
     A.cancel_flag = cancel_flag;
+    // momwire#2082 step 1: `far_r` (metres) is `nec2_far_approx`'s range, and
+    // the rows are then `_sinusoidal_far_core.cpp`'s far-aware twin.
+    const bool far = !far_r.is_none();
+    const double far_m = far ? far_r.cast<double>() : 0.0;
+    if (far && ek)
+        throw std::runtime_error(
+            "sinusoidal_fill_rows: far_r serves the reduced kernel only");
     py::gil_scoped_release nogil;
-    mw::sinusoidal::sinusoidal_fill_rows(A);
+    if (far)
+        mw::sinusoidal::sinusoidal_fill_rows_far(A, far_m);
+    else
+        mw::sinusoidal::sinusoidal_fill_rows(A);
 }
 
 void register_sinusoidal(py::module_ &m) {
@@ -539,7 +576,7 @@ void register_sinusoidal(py::module_ &m) {
           py::arg("seg_h"),
           py::arg("a"), py::arg("k"), py::arg("eta"),
           py::arg("gl_t"), py::arg("gl_w"),
-          py::arg("cancel_flag") = 0);
+          py::arg("cancel_flag") = 0, py::arg("a_rows") = py::none());
     m.def("sinusoidal_field_tensor_refl", &sinusoidal_field_tensor_refl,
           "Reflection-coefficient finite-ground variant of "
           "sinusoidal_field_tensor: src_* are the MIRRORED image sources, "
@@ -557,7 +594,7 @@ void register_sinusoidal(py::module_ &m) {
           py::arg("cos_th"), py::arg("px"), py::arg("py"),
           py::arg("tm_p"), py::arg("tn_p"),
           py::arg("eps_t"),
-          py::arg("cancel_flag") = 0);
+          py::arg("cancel_flag") = 0, py::arg("a_rows") = py::none());
     m.def("sinusoidal_field_tensor_ek", &sinusoidal_field_tensor_ek,
           "NEC extended-thin-wire-kernel variant of sinusoidal_field_tensor "
           "(EKSCX, nec2-1.2.1.2.f:3170-3234). Same (Phi_const, Phi_sin, "
@@ -578,7 +615,7 @@ void register_sinusoidal(py::module_ &m) {
           py::arg("a"), py::arg("k"), py::arg("eta"),
           py::arg("gl_t"), py::arg("gl_w"),
           py::arg("src_a"), py::arg("ind1"), py::arg("ind2"),
-          py::arg("cancel_flag") = 0);
+          py::arg("cancel_flag") = 0, py::arg("a_rows") = py::none());
     m.def("sinusoidal_field_tensor_ek_refl", &sinusoidal_field_tensor_ek_refl,
           "Extended-thin-wire-kernel (EKSCX) variant of "
           "sinusoidal_field_tensor_refl: the EK tables of "
@@ -598,7 +635,7 @@ void register_sinusoidal(py::module_ &m) {
           py::arg("cos_th"), py::arg("px"), py::arg("py"),
           py::arg("tm_p"), py::arg("tn_p"),
           py::arg("eps_t"),
-          py::arg("cancel_flag") = 0);
+          py::arg("cancel_flag") = 0, py::arg("a_rows") = py::none());
     m.def("sinusoidal_galerkin_far_fill", &sinusoidal_galerkin_far_fill,
           "Fused far fill for SinusoidalGalerkinSolver: the plainly-projected "
           "Eqs 76-79 tensor at each test segment's nq Gauss points, reduced "
@@ -763,7 +800,10 @@ void register_sinusoidal(py::module_ &m) {
           "(or `_ek` when src_a/ind1/ind2 are given) at observer m's radius "
           "a_rows[m], less the PEC image's (img_centers/img_tangents, or None), "
           "contracted in `reduce_phi_band`'s order: the two-pass bits, no Phi "
-          "band. out is any complex128 (M, cols) layout.",
+          "band. out is any complex128 (M, cols) layout. far_r (metres, or None) "
+          "is nec2_far_approx's range: the pairs beyond it take the lumped "
+          "source's field, the bits of sinusoidal_field_tensor_far (momwire#2082; "
+          "the reduced kernel only).",
           py::arg("out"), py::arg("obs_centers"), py::arg("obs_tangents"),
           py::arg("a_rows"), py::arg("src_centers"), py::arg("src_tangents"),
           py::arg("img_centers"), py::arg("img_tangents"), py::arg("seg_h"),
@@ -772,6 +812,11 @@ void register_sinusoidal(py::module_ &m) {
           py::arg("indptr0"), py::arg("indices0"), py::arg("data0"),
           py::arg("indptr1"), py::arg("indices1"), py::arg("data1"),
           py::arg("indptr2"), py::arg("indices2"), py::arg("data2"),
-          py::arg("n_threads") = 0, py::arg("cancel_flag") = 0);
+          py::arg("n_threads") = 0, py::arg("cancel_flag") = 0,
+          py::arg("far_r") = py::none());
     m.attr("sin_fill_rows_2069") = true;
+    // momwire#1905 item 2: the four real-k tensors take `a_rows`, one
+    // observer radius per row (`_sinusoidal_core.h`).
+    m.attr("sin_field_tensor_a_rows_1905") = true;
+    m.attr("sin_fill_rows_far_2082") = true;
 }

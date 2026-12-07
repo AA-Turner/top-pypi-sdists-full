@@ -1,21 +1,36 @@
 name: Publish to PyPI
 
+# Release model: bump `project.version` in pyproject.toml, merge/push to main.
+# This workflow runs on every push to main; it only releases when the version
+# in pyproject.toml has no matching `v<version>` git tag yet. The release then:
+#   1. runs the test suite,
+#   2. builds and validates sdist + wheel,
+#   3. publishes to PyPI via Trusted Publishing (pauses for the `pypi`
+#      environment approval),
+#   4. creates the `v<version>` tag and a GitHub Release from
+#      PYPI-RELEASE-NOTES.md, with the dist files attached.
+# `workflow_dispatch` is a manual re-run of the same logic (main only).
+
 on:
   push:
-    tags:
-      - "v*"
-      - "release-*"
-      - "[0-9]*"
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
 jobs:
-  build:
-    name: Build distributions
+  check:
+    name: Decide whether this commit is a release
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
 
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -27,60 +42,83 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Validate tag matches package version
+      - name: Compare pyproject version against git tags and PyPI
+        id: decide
         env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          case "$tag" in
-            v*) tag_version="${tag#v}" ;;
-            release-*) tag_version="${tag#release-}" ;;
-            *) tag_version="$tag" ;;
-          esac
-          pkg_version="$(python - <<'PY'
+          version="$(python - <<'PY'
           import tomllib
 
           with open("pyproject.toml", "rb") as pyproject_file:
               pyproject = tomllib.load(pyproject_file)
 
-          print(pyproject.get("project", {}).get("version", ""))
+          print(pyproject["project"]["version"])
           PY
           )"
-          if [ -z "$pkg_version" ]; then
-            echo "Could not resolve package version from pyproject.toml"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve project.version from pyproject.toml"
             exit 1
           fi
-          if [ "$tag_version" != "$pkg_version" ]; then
-            echo "Tag/version mismatch: tag=$tag_version package=$pkg_version"
+          tag="v${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            echo "Tag ${tag} already exists; pyproject version ${version} was already released. Nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if curl -fsSL "https://pypi.org/pypi/phart/${version}/json" >/dev/null 2>&1; then
+            echo "::error::phart ${version} is already on PyPI but tag ${tag} does not exist."
+            echo "Tag the commit that was published, then this workflow will go idle:"
+            echo "  git tag ${tag} <published-sha> && git push origin ${tag}"
             exit 1
           fi
-          echo "Tag/version check passed: $tag_version"
+
+          echo "Version ${version}: no ${tag} tag and not on PyPI. Releasing."
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Run test suite
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    uses: ./.github/workflows/test.yaml
+
+  build:
+    name: Build and validate distributions
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.check.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14"
 
       - name: Validate source module entrypoint version
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -e .
-          pkg_version="$(python - <<'PY'
-          import tomllib
-
-          with open("pyproject.toml", "rb") as pyproject_file:
-              pyproject = tomllib.load(pyproject_file)
-
-          print(pyproject.get("project", {}).get("version", ""))
-          PY
-          )"
           module_version="$(PYTHONPATH=src python -m phart --version)"
-          if [ "$module_version" != "$pkg_version" ]; then
-            echo "Module entrypoint/version mismatch: module=$module_version package=$pkg_version"
+          if [ "$module_version" != "$RELEASE_VERSION" ]; then
+            echo "::error::Module entrypoint/version mismatch: module=$module_version package=$RELEASE_VERSION"
             exit 1
           fi
           echo "Source module entrypoint check passed: $module_version"
 
       - name: Build sdist and wheel
         run: |
-          python -m pip install --upgrade pip
+          set -euo pipefail
           python -m pip install build twine
           python -m build
           twine check dist/*
@@ -89,15 +127,13 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
+          import os
           import tarfile
-          import tomllib
           from email.parser import Parser
           from pathlib import Path
           from zipfile import ZipFile
 
-          with open("pyproject.toml", "rb") as pyproject_file:
-              expected = tomllib.load(pyproject_file)["project"]["version"]
-
+          expected = os.environ["RELEASE_VERSION"]
           versions = {}
 
           for wheel in Path("dist").glob("*.whl"):
@@ -151,20 +187,42 @@ jobs:
           path: dist/
 
   publish:
-    name: Publish to PyPI (Twine Token)
-    needs: build
+    name: Publish to PyPI (Trusted Publishing)
+    needs: [check, test, build]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
     environment:
       name: pypi
+      url: https://pypi.org/project/phart/${{ needs.check.outputs.version }}/
     permissions:
-      contents: read
+      id-token: write
 
     steps:
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - name: Download dist artifacts
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          python-version: "3.14"
+          name: dist
+          path: dist/
+
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          attestations: true
+
+  release:
+    name: Tag and create GitHub Release
+    needs: [check, publish]
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.check.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
 
       - name: Download dist artifacts
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -172,27 +230,54 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Validate upload token is configured
-        env:
-          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
-          PHART_PYPI_API_TOKEN: ${{ secrets.PHART_PYPI_API_TOKEN }}
-        run: |
-          if [ -z "${PYPI_API_TOKEN}" ] && [ -z "${PYPI_TOKEN}" ] && [ -z "${PHART_PYPI_API_TOKEN}" ]; then
-            echo "Missing PyPI token secret."
-            echo "Configure one of: PYPI_API_TOKEN, PYPI_TOKEN, or PHART_PYPI_API_TOKEN."
-            exit 1
-          fi
-
-      - name: Publish package to PyPI
-        env:
-          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
-          PHART_PYPI_API_TOKEN: ${{ secrets.PHART_PYPI_API_TOKEN }}
+      - name: Extract release notes for this version
         run: |
           set -euo pipefail
-          TWINE_PASSWORD="${PYPI_API_TOKEN:-${PYPI_TOKEN:-${PHART_PYPI_API_TOKEN:-}}}"
-          export TWINE_USERNAME="__token__"
-          export TWINE_PASSWORD
-          python -m pip install --upgrade pip twine
-          python -m twine upload dist/*
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["RELEASE_VERSION"]
+          notes_path = Path("PYPI-RELEASE-NOTES.md")
+          heading = re.compile(r"^# PHART (\S+)", re.MULTILINE)
+          body = None
+
+          if notes_path.exists():
+              text = notes_path.read_text(encoding="utf-8")
+              matches = list(heading.finditer(text))
+              for index, match in enumerate(matches):
+                  if match.group(1) != version:
+                      continue
+                  start = text.index("\n", match.start()) + 1
+                  end = (
+                      matches[index + 1].start()
+                      if index + 1 < len(matches)
+                      else len(text)
+                  )
+                  body = text[start:end].strip()
+                  break
+
+          if not body:
+              body = (
+                  f"PHART {version}. No section for this version was found in "
+                  "PYPI-RELEASE-NOTES.md."
+              )
+              print(f"::warning::{body}")
+
+          Path("release-notes.md").write_text(body + "\n", encoding="utf-8")
+          print(body)
+          PY
+
+      - name: Create tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "v${RELEASE_VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "PHART ${RELEASE_VERSION}" \
+            --notes-file release-notes.md \
+            dist/*
+          echo "Created tag v${RELEASE_VERSION} and GitHub Release at ${GITHUB_SHA}"

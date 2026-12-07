@@ -1,0 +1,541 @@
+"""Execute committed Harness Actions and stage typed commands for Core."""
+
+import asyncio
+import itertools
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass
+
+from pydantic import JsonValue
+
+from ....core import protocol as core_protocol
+from ...completion.budget import CompletionBudget
+from ...completion.config import (
+    CompletionConfig,
+    completion_config_type,
+    completion_response_format,
+    response_format_mapper,
+)
+from ...completion.execution import (
+    ProgressWatchedProvider,
+    RestartableCompletionDeltaPublisher,
+    execute_observed_completion,
+)
+from ...completion.metadata import (
+    CompletionMetadata,
+    completion_metadata_reader,
+    with_host_completion_metadata,
+)
+from ...completion.models import (
+    CompletionError,
+    CompletionExecutionFailed,
+    CompletionExecutionResult,
+    CompletionExecutionSucceeded,
+    CompletionRequestVariant,
+    CompletionUsage,
+    ModelCompletionDelta,
+    ModelToolCallArgumentsDelta,
+    ModelToolCallStartedDelta,
+)
+from ...completion.policy import CompletionRequestPolicy
+from ...completion.profile.stream_guard import (
+    STREAM_IDLE_SECONDS,
+    StreamStalledError,
+    should_retry_stall,
+)
+from ...completion.provider import CompletionProvider
+from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
+from ...completion.route_catalogue import CompactionRoute
+from ...completion.state import CompletionCatalogueSnapshot
+from ...completion.structured_output import (
+    ResponseFormatMapper,
+    agent_request_response_format,
+    name_refused_output_type,
+)
+from ...observability import (
+    CompletionObservationContext,
+    ModelAttemptProgress,
+    ModelAttemptStarted,
+    ObservabilitySink,
+    ObservationContext,
+    guarded_sink,
+    model_attempt_started,
+    observation_context_factory,
+)
+from ...session.actions.execution import PendingLLMActionExecutor, execute_pending_action
+from ...session.actions.executor import (
+    ActionExecutor,
+    ActionLiveOutputPublisher,
+    CompletionRouteExecutor,
+    RestartableActionLiveOutputPublisher,
+    RetryReportingActionLiveOutputPublisher,
+)
+from ...session.actions.materialization import (
+    budget_stop_to_action_result,
+    completion_outcome_to_action_result,
+)
+from ...session.actions.models import ActionExecutionResult
+from ...session.state import PendingAction, PendingLLMAction
+from ...task_ownership import wait_for_owned_task
+from ...tools.handler import BuiltinToolHandler, FilesystemHandler
+
+
+async def _record_billed_usage(record: Coroutine[object, object, None]) -> None:
+    """Record usage the provider already billed, even when an interrupt cancels the Action.
+
+    The cancellation is raised once the record ends; a record that fails meanwhile is noted on
+    it.
+    """
+    _, cancellation = await wait_for_owned_task(
+        asyncio.create_task(record), failure_note="Recording the billed usage also failed"
+    )
+    if cancellation is not None:
+        raise cancellation
+
+
+def _estimated_usage(
+    reported: Sequence[CompletionUsage | None], outcome: CompletionExecutionResult
+) -> CompletionUsage | None:
+    """The estimate a budget records once a call ends, None when there is nothing to add.
+
+    ``reported`` is what each provider attempt reported when it finished, None for none; the
+    budget recorded each usage then. A call that succeeded without its last attempt's usage,
+    such as a compaction stopped at its reasoning limit, adds the estimate its result carries.
+    """
+    if not isinstance(outcome, CompletionExecutionSucceeded):
+        return None
+    if reported and reported[-1] is not None:
+        return None
+    usage = outcome.result.usage
+    return CompletionUsage(
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cache_read_tokens=usage.cached_input_tokens,
+        total_tokens=usage.total_tokens,
+    )
+
+
+def _finished_hook(
+    attempt: "_ModelAttempt",
+    record: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+) -> Callable[[CompletionUsage | None], Awaitable[None]]:
+    """Report a provider call's usage to the attempt, then to `record` (the budget's)."""
+
+    async def finished(usage: CompletionUsage | None) -> None:
+        attempt.record_finished(usage)
+        if record is not None:
+            await record(usage)
+
+    return finished
+
+
+class _ModelAttempt:
+    """Report one model attempt to the sink: its start, then exactly one end.
+
+    An attempt is one `execute_observed_completion` call, its retries from the start
+    included; a stall retry is a new attempt. The shared `ModelAttemptProgress` decides
+    how it ends, as on the Workflow host. Without a sink nothing is recorded.
+    """
+
+    def __init__(self, sink: ObservabilitySink | None, started: ModelAttemptStarted) -> None:
+        self._sink = sink
+        self._progress = ModelAttemptProgress(started) if sink is not None else None
+        if sink is not None:
+            sink.emit(started)
+
+    def watch(self, provider: CompletionProvider) -> CompletionProvider:
+        """Return `provider` with each of its calls recorded; as it is when nothing records."""
+        if self._progress is None:
+            return provider
+        # The local host has no activity retry: a close failure after a completed call must
+        # not fail the Turn, so it is logged, never raised.
+        return ProgressWatchedProvider(provider, self._progress, close_errors="log")
+
+    def record_finished(self, usage: CompletionUsage | None) -> None:
+        if self._progress is not None:
+            self._progress.record_finished(usage)
+
+    def finished(self, outcome: CompletionExecutionResult) -> None:
+        if self._sink is not None and self._progress is not None:
+            self._sink.emit(self._progress.finished(outcome))
+
+    def cancelled(self) -> None:
+        if self._sink is not None and self._progress is not None:
+            self._sink.emit(self._progress.cancelled())
+
+    def raised(self) -> None:
+        if self._sink is not None and self._progress is not None:
+            self._sink.emit(self._progress.raised())
+
+
+class _ActionCompletionOutput(RestartableCompletionDeltaPublisher, ModelCallRetryReporter):
+    def __init__(
+        self,
+        *,
+        action: core_protocol.LLMCallActionVariant,
+        publisher: ActionLiveOutputPublisher,
+        stall_retry_left: bool,
+    ) -> None:
+        self._action = action
+        self._publisher = publisher
+        self._stall_retry_left = stall_retry_left
+        self._published = False
+        self._published_text = False
+        self._muted = False
+
+    def restart(self) -> None:
+        if isinstance(self._publisher, RestartableActionLiveOutputPublisher):
+            self._publisher.restart_completion(self._action.action_id)
+            # The publisher now places the retry's output itself, so a stall before the
+            # retry's first output can still get its own retry.
+            self._published = False
+            self._published_text = False
+            return
+        self._muted = True
+
+    async def publish(self, delta: ModelCompletionDelta) -> None:
+        self._published = True
+        if not isinstance(delta, ModelToolCallStartedDelta | ModelToolCallArgumentsDelta):
+            self._published_text = True
+        if self._muted:
+            return
+        await self._publisher.publish(self._action.action_id, self._action.purpose, delta)
+
+    async def report_retry(self, retry: ModelCallRetry | None) -> None:
+        """Show the call's retry through a publisher that can; other publishers drop it."""
+        if isinstance(self._publisher, RetryReportingActionLiveOutputPublisher):
+            await self._publisher.publish_model_retry(self._action, retry)
+
+    def stall_ends_call(self) -> bool:
+        """Whether a stall ends the call: no retry is left, or one could not continue.
+
+        A retry cannot continue output shown live, unless a restart handed it back to the
+        publisher; a muted publisher still shows the failed attempt's output. A tool call
+        entry alone does not end the call where the publisher can restart: the retry
+        completes it when it makes the call, and closes it when it does not.
+        """
+        if not self._stall_retry_left or self._published_text:
+            return True
+        return self._published and not isinstance(
+            self._publisher, RestartableActionLiveOutputPublisher
+        )
+
+    def hand_back_stalled_attempt(self) -> None:
+        """Before the stall's retry: hand the tool call entries this attempt showed back."""
+        if self._published:
+            self.restart()
+
+
+type CompletionProviderFactory = Callable[
+    [CompletionConfig, CompletionCatalogueSnapshot | None], CompletionProvider
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CompactionProvider:
+    """The provider of a separate compaction model, the names its calls report, and its route.
+
+    A completion budget needs ``config``: it prices the compaction calls on it.
+    """
+
+    provider: CompletionProvider
+    provider_name: str
+    model: str
+    config: CompletionConfig | None = None
+
+    def __post_init__(self) -> None:
+        if self.config is not None and self.config.model != self.model:
+            raise ValueError("a compaction provider's model must be its route's model")
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletionRoute:
+    """The provider one model call runs on, and the names it reports."""
+
+    provider: CompletionProvider
+    provider_name: str
+    model: str
+
+
+class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionRouteExecutor):
+    """Run one previously committed Action through explicit effect ports.
+
+    With a provider factory, a refresh can move it to another completion route.
+    `compaction` runs the compaction calls on a separate model; None runs them on
+    `completion`. `structured_outputs` is what the model's catalogue says about structured
+    outputs, None when it says nothing. With a sink, each model attempt reports
+    `model_attempt.*` events that carry the `completion_observation_context` of its Turn. With
+    a `completion_budget`, a model call starts only once the budget admits it on the route the
+    call takes, the compaction model's for a compaction call; a refused call ends as
+    `budget_stop_to_action_result` says. `completion_metadata` is the Host's metadata for every
+    model call, merged as the Workflow host merges it.
+    """
+
+    def __init__(
+        self,
+        *,
+        completion: CompletionProvider,
+        runtime_builtin_tools: Mapping[
+            core_protocol.RuntimeBuiltinToolName,
+            BuiltinToolHandler,
+        ]
+        | None = None,
+        filesystem: FilesystemHandler | None = None,
+        completion_provider_name: str,
+        completion_model: str,
+        sink: ObservabilitySink | None = None,
+        first_output_timeout_seconds: float | None = None,
+        stream_idle_timeout_seconds: float = STREAM_IDLE_SECONDS,
+        response_format: dict[str, JsonValue] | None = None,
+        output_type_mapper: ResponseFormatMapper | None = None,
+        structured_outputs: bool | None = None,
+        completion_policy: CompletionRequestPolicy | None = None,
+        completion_factory: CompletionProviderFactory | None = None,
+        compaction: CompactionProvider | None = None,
+        completion_observation_context: CompletionObservationContext | None = None,
+        completion_metadata: CompletionMetadata | None = None,
+        completion_config: CompletionConfig | None = None,
+        completion_budget: CompletionBudget | None = None,
+    ) -> None:
+        if completion_budget is not None and completion_config is None:
+            raise ValueError("a completion budget needs the completion route")
+        # The budget prices calls on the route, so the model the calls report must be its own.
+        if completion_config is not None and completion_config.model != completion_model:
+            raise ValueError("completion_model must be the completion route's model")
+        if completion_budget is not None and compaction is not None and compaction.config is None:
+            raise ValueError("a completion budget needs the compaction model's route")
+        self._completion_config = completion_config
+        self._completion_budget = completion_budget
+        self._completion = completion
+        self._compaction = compaction
+        self._observation_context_for_turn = observation_context_factory(
+            completion_observation_context
+        )
+        self._read_completion_metadata = completion_metadata_reader(completion_metadata)
+        self._response_format = response_format
+        self._output_type_mapper = output_type_mapper
+        self._structured_outputs = structured_outputs
+        self._completion_factory = completion_factory
+        self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
+        self._filesystem = filesystem
+        self._completion_provider_name = completion_provider_name
+        self._completion_model = completion_model
+        self._sink = guarded_sink(sink)
+        self._first_output_timeout_seconds = first_output_timeout_seconds
+        self._stream_idle_timeout_seconds = stream_idle_timeout_seconds
+        self._completion_policy = completion_policy
+
+    async def execute(
+        self,
+        pending: PendingAction,
+        live_output: ActionLiveOutputPublisher,
+    ) -> ActionExecutionResult:
+        return await execute_pending_action(
+            pending,
+            live_output,
+            llm_executor=self,
+            runtime_builtin_tools=self._runtime_builtin_tools,
+            filesystem=self._filesystem,
+        )
+
+    async def execute_llm_action(
+        self,
+        pending: PendingLLMAction,
+        live_output: ActionLiveOutputPublisher,
+    ) -> ActionExecutionResult:
+        action = pending.action
+        request = pending.request
+        if request.purpose == "agent":
+            try:
+                response_format = agent_request_response_format(
+                    action.output_type,
+                    config_response_format=self._response_format,
+                    mapper=self._output_type_mapper,
+                    model=self._completion_model,
+                    structured_outputs=self._structured_outputs,
+                )
+            except CompletionError as error:
+                return completion_outcome_to_action_result(
+                    action,
+                    CompletionExecutionFailed(failure=error.failure),
+                    completion_events=live_output.completion_event_state(action.action_id),
+                )
+            request = request.model_copy(update={"response_format": response_format})
+        provider, provider_name, model, config = (
+            self._completion,
+            self._completion_provider_name,
+            self._completion_model,
+            self._completion_config,
+        )
+        if request.purpose == "compaction" and self._compaction is not None:
+            provider = self._compaction.provider
+            provider_name = self._compaction.provider_name
+            model = self._compaction.model
+            config = self._compaction.config
+        route = _CompletionRoute(provider=provider, provider_name=provider_name, model=model)
+        budget = self._completion_budget
+        if budget is not None:
+            assert config is not None
+            stop = await budget.admission(config)
+            if stop is not None:
+                return budget_stop_to_action_result(action, stop)
+        # Resolved once per model Action, as on the Workflow host, and only for a call that
+        # starts: admission reads the route alone.
+        observation_context = self._observation_context_for_turn(action.turn_id)
+        request = with_host_completion_metadata(
+            request,
+            self._read_completion_metadata(),
+            observation_context,
+        )
+        outcome = await self._run_completion(
+            pending, request, live_output, route, budget, config, observation_context
+        )
+        return completion_outcome_to_action_result(
+            action,
+            name_refused_output_type(outcome, request.response_format, action.output_type),
+            completion_events=live_output.completion_event_state(action.action_id),
+        )
+
+    async def _run_completion(
+        self,
+        pending: PendingLLMAction,
+        request: CompletionRequestVariant,
+        live_output: ActionLiveOutputPublisher,
+        route: "_CompletionRoute",
+        budget: CompletionBudget | None,
+        config: CompletionConfig | None,
+        observation_context: ObservationContext | None,
+    ) -> CompletionExecutionResult:
+        """Run the call, recording in `budget` the usage each provider attempt reports.
+
+        Each attempt's usage is recorded when it finishes, before a retry of it waits, so a
+        sibling call admitted during that wait sees it. A reply without usage adds nothing. A
+        reply whose usage is estimated, such as a compaction stopped at its reasoning limit,
+        adds the estimate once the call ends.
+        """
+        if budget is None:
+            return await self._attempt_completion(
+                pending, request, live_output, route, None, observation_context
+            )
+        assert config is not None
+        reported: list[CompletionUsage | None] = []
+
+        async def record(usage: CompletionUsage | None) -> None:
+            reported.append(usage)
+            if usage is not None:
+                await _record_billed_usage(budget.record(usage, config))
+
+        outcome = await self._attempt_completion(
+            pending, request, live_output, route, record, observation_context
+        )
+        estimate = _estimated_usage(reported, outcome)
+        if estimate is not None:
+            await _record_billed_usage(budget.record(estimate, config))
+        return outcome
+
+    async def _attempt_completion(
+        self,
+        pending: PendingLLMAction,
+        request: CompletionRequestVariant,
+        live_output: ActionLiveOutputPublisher,
+        route: "_CompletionRoute",
+        on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+        observation_context: ObservationContext | None,
+    ) -> CompletionExecutionResult:
+        action = pending.action
+        provider, provider_name, model = route.provider, route.provider_name, route.model
+        stall_retries = 0
+        # Every provider call of this action gets its own attempt number, stream retries included.
+        attempts = itertools.count(1)
+        while True:
+            attempt = _ModelAttempt(
+                self._sink,
+                model_attempt_started(
+                    request,
+                    model=model,
+                    provider=provider_name,
+                    context=observation_context,
+                ),
+            )
+
+            output = _ActionCompletionOutput(
+                action=action,
+                publisher=live_output,
+                stall_retry_left=should_retry_stall(stall_retries),
+            )
+            try:
+                outcome = await execute_observed_completion(
+                    request,
+                    attempt.watch(provider),
+                    output,
+                    sink=self._sink,
+                    provider_name=provider_name,
+                    model=model,
+                    next_attempt=attempts.__next__,
+                    on_finished=_finished_hook(attempt, on_finished),
+                    first_output_timeout_seconds=self._first_output_timeout_seconds,
+                    idle_timeout_seconds=self._stream_idle_timeout_seconds,
+                    showed_live_output=output.stall_ends_call,
+                    genai_parent=pending.genai_parent,
+                    policy=self._completion_policy,
+                    retry_reporter=output,
+                )
+            except StreamStalledError:
+                attempt.raised()
+                # The stall gets its own retry here, with a new request.
+                output.hand_back_stalled_attempt()
+                stall_retries += 1
+                continue
+            except asyncio.CancelledError:
+                attempt.cancelled()
+                raise
+            except Exception:
+                attempt.raised()
+                raise
+            attempt.finished(outcome)
+            return outcome
+
+    def prepare_completion_route(
+        self,
+        config: CompletionConfig,
+        catalogue: CompletionCatalogueSnapshot | None,
+        *,
+        compaction: CompactionRoute | None = None,
+    ) -> Callable[[], None]:
+        if self._completion_factory is None:
+            raise ValueError(
+                "refresh cannot change AgentConfig completion on this Host; "
+                "open a new Session to use another completion route"
+            )
+        completion = self._completion_factory(config, catalogue)
+        compaction_provider = (
+            None
+            if compaction is None
+            else CompactionProvider(
+                provider=self._completion_factory(compaction.config, compaction.catalogue),
+                provider_name=completion_config_type(compaction.config),
+                model=compaction.config.model,
+                config=compaction.config,
+            )
+        )
+
+        def switch() -> None:
+            self._completion = completion
+            self._response_format = completion_response_format(config)
+            self._output_type_mapper = response_format_mapper(config)
+            self._structured_outputs = (
+                catalogue.structured_output if catalogue is not None else None
+            )
+            self._completion_provider_name = completion_config_type(config)
+            self._completion_model = config.model
+            self._completion_config = config
+            self._compaction = compaction_provider
+
+        return switch
+
+    async def abandon(self, pending: PendingAction) -> None:
+        """Local completion and built-in adapters keep no semantic callback state."""
+
+        del pending
+
+
+__all__ = ["CompactionProvider", "DirectActionExecutor"]

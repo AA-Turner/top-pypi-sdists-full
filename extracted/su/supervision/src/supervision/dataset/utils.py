@@ -7,10 +7,10 @@ import copy
 import os
 import random
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -22,8 +22,8 @@ from supervision import _cv2 as cv2
 from supervision._cv2._image import _EXIF_ORIENTATION_TAG
 from supervision.config import CLASS_NAME_DATA_FIELD
 from supervision.detection.core import Detections
-from supervision.detection.utils.converters import mask_to_polygons
-from supervision.detection.utils.polygons import (
+from supervision.detection.shapes.converters import mask_to_polygons
+from supervision.detection.shapes.polygons import (
     approximate_polygon,
     filter_polygons_by_area,
 )
@@ -432,6 +432,54 @@ def approximate_mask_with_polygons(
     ]
 
 
+def _index_class_names(names: Iterable[str]) -> tuple[list[str], dict[str, int]]:
+    """Assign zero-based IDs in sorted, unique class-name order.
+
+    Args:
+        names: Labels collected from the annotations.
+
+    Returns:
+        The ordered class list and the index of each class name in it.
+
+    Example:
+        ```pycon
+        >>> _index_class_names(["dog", "cat", "dog"])[0]
+        ['cat', 'dog']
+
+        ```
+    """
+    classes = sorted(set(names))
+    return classes, {name: index for index, name in enumerate(classes)}
+
+
+def _check_class_index(
+    class_index: int | np.integer[Any], detection_index: int, class_count: int
+) -> None:
+    """Reject indices that cannot identify a class in the export list.
+
+    Args:
+        class_index: Class ID used as a zero-based list index.
+        detection_index: Position of the detection in the export batch.
+        class_count: Number of classes in the export list.
+
+    Raises:
+        ValueError:
+            - If the class ID is outside the export list's bounds.
+
+    Example:
+        ```pycon
+        >>> _check_class_index(class_index=1, detection_index=0, class_count=2)
+
+        ```
+    """
+    if class_index < 0 or class_index >= class_count:
+        class_id = int(class_index)
+        raise ValueError(
+            f"class_id {class_id} at detection index {detection_index} is out of "
+            f"range for classes list of length {class_count}."
+        )
+
+
 def merge_class_lists(class_lists: list[list[str]]) -> list[str]:
     """Merge multiple lists of class names into a single deduplicated, sorted list.
 
@@ -654,12 +702,9 @@ def save_dataset_images(
 ) -> None:
     """Save all images from a dataset to a directory.
 
-    Images already in memory are written with ``cv2.imwrite``; images stored
-    only as file paths are copied with ``shutil.copyfile``. An image file that is
+    Image files are copied with ``shutil.copyfile``. An image file that is
     already at its destination, because the images are exported into the folder
-    they were loaded from, is left where it is. A dataset that is lazy-only, such
-    as :class:`~supervision.dataset.core.KeyPointsDataset`, carries no in-memory
-    store and always takes the copy path.
+    they were loaded from, is left where it is.
 
     Args:
         dataset: The dataset whose images are saved.
@@ -668,47 +713,31 @@ def save_dataset_images(
         show_progress: If ``True``, display a tqdm progress bar while
             saving images.
 
-    Raises:
-        OSError: If an in-memory image cannot be written to its destination.
-
     Examples:
         ```pycon
         >>> from supervision.dataset.core import DetectionDataset
         >>> from supervision.dataset.utils import save_dataset_images
-        >>> dataset = DetectionDataset(classes=["cat"], images={}, annotations={})
+        >>> dataset = DetectionDataset(classes=["cat"], images=[], annotations={})
         >>> save_dataset_images(dataset, "/tmp/images")
 
         ```
     """
-    # Imported here because `supervision.dataset.core` imports this module.
-    from supervision.dataset.core import DetectionDataset
-
     check_no_basename_collisions(
         image_paths=dataset.image_paths,
         key=lambda image_path: Path(image_path).name,
         output_kind="image",
     )
     Path(images_directory_path).mkdir(parents=True, exist_ok=True)
-    # Only DetectionDataset keeps decoded images in memory; KeyPointsDataset is
-    # lazy-only, so its images always take the copy path below.
-    images_in_memory: dict[str, npt.NDArray[np.uint8]] = (
-        dataset._images_in_memory if isinstance(dataset, DetectionDataset) else {}
-    )
     for image_path in tqdm(
         dataset.image_paths,
         desc="Saving images",
         disable=not show_progress,
     ):
         final_path = os.path.join(images_directory_path, Path(image_path).name)
-        if image_path in images_in_memory:
-            image = images_in_memory[image_path]
-            if not cv2.imwrite(final_path, image):
-                raise OSError(f"Failed to save image to path: {final_path}")
-        else:
-            # Exporting into the folder the image was loaded from leaves it where it
-            # is, as `ClassificationDataset.as_folder_structure` does.
-            with contextlib.suppress(shutil.SameFileError):
-                shutil.copyfile(image_path, final_path)
+        # Exporting into the folder the image was loaded from leaves it where it
+        # is, as `ClassificationDataset.as_folder_structure` does.
+        with contextlib.suppress(shutil.SameFileError):
+            shutil.copyfile(image_path, final_path)
 
 
 def _train_split_index(length: int, train_ratio: float) -> int:

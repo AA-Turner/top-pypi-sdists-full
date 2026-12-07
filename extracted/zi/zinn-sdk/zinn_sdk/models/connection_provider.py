@@ -14,6 +14,7 @@ class ConnectionProvider(StrEnum):
     CDN_GCORE = "cdn_gcore"
     CDN_KEYCDN = "cdn_keycdn"
     CLOUDFLARE = "cloudflare"
+    COMPUTE_DIGITALOCEAN = "compute_digitalocean"
     DNS_AZURE = "dns_azure"
     DNS_BUNNY = "dns_bunny"
     DNS_CLOUDFLARE = "dns_cloudflare"

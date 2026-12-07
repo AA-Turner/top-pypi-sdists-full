@@ -239,6 +239,11 @@ class Deployment:
     Region of the deployment.
     """
 
+    srn: str
+    """
+    SRN of the deployment.
+    """
+
     error_message: Optional[str] = None
     """
     Displays information if your deployment is in error state.
@@ -315,6 +320,11 @@ class Model:
     size_bytes: int
     """
     Total size, in bytes, of the model files.
+    """
+
+    srn: str
+    """
+    SRN of the model.
     """
 
     error_message: Optional[str] = None

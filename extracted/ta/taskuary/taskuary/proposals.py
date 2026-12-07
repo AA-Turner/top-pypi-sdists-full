@@ -349,12 +349,16 @@ ASKS, ASKS_MIN, ASKS_MAX = 'questions', 1, 6
 def asks_of(p: dict) -> list:
     """A questions card's questions as given: [{question, choices}] - whatever was filed that is not one is left out. ITS CHOICE FOR HIS OWN
     WORDS (`other`, its label; the owner, 2026-11-30: "If you write change something it should be input box to type in what"): picked, the card
-    opens a box, and what he writes is the answer, said with its label (OTHER_SEP)."""
-    qs = (p or {}).get(ASKS)
-    flat = lambda x: ' '.join(str(x or '').split()) if not isinstance(x, (dict, list)) else ''
-    return [{'question': flat(q.get('question'))[:300], 'choices': [c for c in (flat(c)[:80] for c in q.get('choices') or [] if not isinstance(c, (dict, list))) if c][:6],
-             **({'other': o} if (o := flat(q.get('other'))[:80]) else {})}
-            for q in (qs if isinstance(qs, list) else []) if isinstance(q, dict) and flat(q.get('question'))]
+    opens a box, and what he writes is the answer, said with its label (OTHER_SEP). ITS SUGGESTED ANSWER (`recommend`) IS ONE OF ITS CHOICES,
+    first - one that is none is no pick (the walks, 2026-12-07: "Tell me the bakery's name" stood as pick 1, and `other` alone drew a lone "1.
+    Other"): a question with no real choices is answered in his own words, in the box."""
+    qs, flat = (p or {}).get(ASKS), lambda x: ' '.join(str(x or '').split()) if not isinstance(x, (dict, list)) else ''
+    def one(q):
+        o, cs = flat(q.get('other'))[:80], q.get('choices') if isinstance(q.get('choices'), list) else []
+        cs = [c for c in dict.fromkeys(flat(c)[:80] for c in cs) if c and c != o][:6]
+        cs = sorted(cs, key=lambda c: c != flat(q.get('recommend'))[:80])
+        return {'question': flat(q.get('question'))[:300], 'choices': cs, **({'other': o} if o and cs else {})}
+    return [one(q) for q in (qs if isinstance(qs, list) else []) if isinstance(q, dict) and flat(q.get('question'))]
 OTHER_SEP = ' - '
 def asks_card(question, qs) -> tuple:
     "(the card ask_owner's `questions` make, '') - or (None, what to give instead)."
@@ -383,9 +387,11 @@ def by_line(store, tid, text: str, actor: str = 'owner') -> list:
         qs, held = asks_of(_draft(r)), his_edit(r).get('answers') or []
         got = split_answers(text, [{'request_id': i} for i in range(len(qs))])
         pick = lambda i, q: str(held[i]).strip() if i < len(held) and str(held[i] or '').strip() in q['choices'] else ''
-        # ...`waited`: a call waits on this card (agenttools.held) - his line is that call's answer and goes nowhere else, so it is said whole here
+        # ...`waited`: a call waits on this card (agenttools.held) - his line is that call's answer and goes nowhere else, so it is said whole here:
+        # its split by number only marks each question's row on the card (the HIPAA walk, 2026-12-06: "1. No need to post it - just write it
+        # here, I will put it up myself" reached its agent cut at the comma)
         res = {'answers': [{'question': q['question'], **({'answer': p, 'picked': True} if (p := pick(i, q)) else {'answer': got[i][:2000]})}
-                           for i, q in enumerate(qs)], 'by_line': True, **({'waited': True} if presswait.holding(r['ReviewId']) else {})}
+                           for i, q in enumerate(qs)], 'by_line': True, **({'waited': True, 'line': {'text': ' '.join(str(text or '').split())[:4000]}} if presswait.holding(r['ReviewId']) else {})}
         store.audit('review', r['ReviewId'], TOLD, 'taskuary', 'system', {'by': BY_LINE})
         if store.decide_review(r['ReviewId'], 'approved', receipt(r, None, res), actor, note=BY_LINE): out.append(r['ReviewId'])
     return out
@@ -402,14 +408,18 @@ def files_of(fields) -> list:
     got = (fields or {}).get('files') if isinstance(fields, dict) else None
     return [str(f) for f in got if isinstance(f, str) and f.strip()][:10] if isinstance(got, list) else []
 def answered(result) -> str:
-    "What he answered, a line a question - as its agent is told it and its card keeps it (the receipt's result)."
-    rows = (result or {}).get('answers') if isinstance(result, dict) else None
-    if rows and result.get('by_line') and not result.get('waited'):
-        picked = [f"{i}. {a.get('question')} - {a.get('answer')}" for i, a in enumerate(rows, 1) if isinstance(a, dict) and a.get('picked')]
-        return 'answered by his line in the chat' + (', and on the card he picked:\n' + '\n'.join(picked) if picked else '')
-    said = '\n'.join(f"{i}. {a.get('question')} - {a.get('answer') or '(left empty)'}" for i, a in enumerate(rows or [], 1) if isinstance(a, dict))
-    fs = (result or {}).get('files') if isinstance(result, dict) else None
-    return said + (f"\nWith his answer he attached: {', '.join(map(str, fs))}" if said and fs else '')
+    """What he answered, in sentences of its own - as its agent is told it (events._card): his answer to each question, or that his line in the
+    chat answered them - whole where a call waits on the card, never as the card split it (by_line) - with what he picked on the card. Never a
+    question listed bare under "He answered" (the walks, 2026-12-07). His line is kept under `line` as an object, so the card's own receipt
+    (cardqueue._result) never says it a second time."""
+    rows = [a for a in (result.get('answers') or []) if isinstance(a, dict)] if isinstance(result, dict) else []
+    if not rows: return ''
+    picked = [f"{i}. {a.get('question')} - {a.get('answer')}" for i, a in enumerate(rows, 1) if a.get('picked')]
+    if result.get('by_line'):
+        line = (result.get('line') or {}).get('text') if result.get('waited') else ''
+        said = (f'He answered in his line: {line}' if line else 'He answered by his line in the chat') + ('\nOn the card he picked:\n' + '\n'.join(picked) if picked else '')
+    else: said = 'He answered:\n' + '\n'.join(f"{i}. {a.get('question')} - {a.get('answer') or '(left empty)'}" for i, a in enumerate(rows, 1))
+    return said + (f"\nWith his answer he attached: {', '.join(map(str, fs))}" if (fs := result.get('files')) else '')
 
 
 def as_left(p: dict, final_text, fields: dict = None) -> dict:
@@ -1008,7 +1018,7 @@ def passed(rv: dict | None) -> bool:
 
 
 def greyed_by_input(rv: dict | None) -> bool:
-    "Whether review `rv` was set aside by an input that moved the chat past it (his line, a message) - the input's doing, never its agent's."
+    "Whether review `rv` was set aside by an input that moved the chat past it (his line, his own mail) - the input's doing, never its agent's."
     return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') == SET_ASIDE
 
 
@@ -1065,28 +1075,18 @@ def set_aside_drafts(store, tid: int, before: float = 0., mails=(), said=None) -
 
 
 def bears(store, r: dict, m: dict | None, reach=None) -> bool:
-    """DOES AN INPUT BEAR ON CARD `r` - what it greys (the owner, 2026-11-23, narrowing 11-16's "any input greys every waiting card": a chat
-    line from one colleague greyed another's ready reply, and its agent redrafted it for nothing). His own line on the task (`m` None) bears on
-    every card - his answer to the agent's own question too (the owner, 2026-11-30: "never have action card open after we moved on.."; it
-    replaced walk 23's exception) - and what still applies is a new card of its agent's. A message of his own bears only on a card to
-    someone it went to, or on a card written on its own thread; anybody else's only on a reply draft to its own thread. Structure, never meaning. `reach`: the card's (reached)."""
+    """DOES AN INPUT MOVE THE CHAT PAST CARD `r` - THE ONE RULE, every road (the owner, 2026-12-06: "WHILE CARD AWAITS APPROVAL THE AGENT SHOULD
+    WAIT AND NOTHING SHOULD HAPPEN. NOTHING SHOULD BE WRITTEN ABOVE OR BELOW.. EVER"): only his own acts do. His line on the task (`m` None)
+    bears on every card - his answer to the agent's own question too (the owner, 2026-11-30: "never have action card open after we moved
+    on..") - and what still applies is a new card of its agent's. His own mail is his answer: it bears on a card to someone it went to, or on
+    one written on its own thread. Anybody else's message never does (the owner, 2026-12-03): it waits by the box while the card waits, the
+    card goes on his press as shown, and its agent hears it once the card is settled (ingest.asked, verdicts._row_ended). The chat's log
+    reads the same rule off its rows (chatlog.HIS). Structure, never meaning. `reach`: the card's (reached)."""
     if m is None: return _action(r) != ASKS           # ...a questions card he answers is answered by his line (by_line)
-    # ...AND NOBODY ELSE'S MESSAGE MOVES THE CHAT PAST A CARD (the owner, 2026-12-03: what comes in while a card waits is a pending input by
-    # the box, and the card goes on his press as shown - ingest.asked): it greyed the card it bore on while it waited by the box, so the
-    # card could not be pressed, its settling never came, and the agent was never woken. Only what he wrote himself moves it
-    # ...SAVE THE REPLY IT ANSWERS (walk 42: a reply draft stood lit under the sender's newer mail on HIPAA AI and Codex, and was set aside on
-    # Claude CLI alone): a reply written to a thread its sender has written on since answers what is no longer the last word - it is over,
-    # greyed with his edits kept, and its agent, woken by her mail, raises a new one if one is still owed (rules 10, 11). Set aside as the
-    # mail arrives (ingest._carry_on), on every road, so nothing waits and the mail is heard at once
-    from .conversation import DRAFTS
-    if not m.get('Own') and r.get('Kind') not in DRAFTS: return False
+    if not m.get('Own'): return False
     to, conv = reach or reached(store, r)
-    on_thread = bool(m.get('ConversationId')) and m['ConversationId'] == conv
-    if not m.get('Own'):           # ...her own, never another on it - and newer than the one it answers, never that one joined late
-        from .continuity import answers
-        return on_thread and str(m.get('FromEmail') or '').strip().lower() in to and int(m.get('MessageId') or 0) > int(answers(r) or 0)
     from .context import _recipients
-    return bool({a.lower() for a in _recipients(m)} & to) or on_thread
+    return bool({a.lower() for a in _recipients(m)} & to) or bool(m.get('ConversationId')) and m['ConversationId'] == conv
 def reached(store, r: dict) -> tuple:
     "(the addresses card `r` goes to, the thread of the message it answers) - what a message bears on it by (bears), read once a card."
     from .continuity import addressees, answers
@@ -1151,21 +1151,19 @@ def _older(store, tid: int, inputs) -> dict:
 
 
 def inputs_since(store, tid: int, after: float = 0.) -> list:
-    """THE INPUTS NO AGENT HAS HEARD YET, newer than `after`, as (when, the message - None for his line, his line's comment): a line he typed (waiting, or kept for
-    a turn not begun), a message that joined the thread - never his own Send come back from his Sent folder, nor a stranger's words held
-    behind trust (origin.hold), which moved nothing on (recorded on the real CLI, 2026-11-15)."""
-    from . import conversation, general, origin
+    """HIS OWN INPUTS NO AGENT HAS HEARD YET, newer than `after` - what can move the chat past a card (bears) - as (when, the message - None for
+    his line, his line's comment): a line he typed (waiting, or kept for a turn not begun), a mail of his own that joined the thread - never his
+    own Send come back from his Sent folder (recorded on the real CLI, 2026-11-15), nor anybody else's message."""
+    from . import conversation, general
     led = {(r['Kind'], r['Ref']) for r in store._rows("SELECT Kind, Ref FROM heard WHERE TaskId=?", (int(tid),))}
     out = [(t, None, x) for x in store.list_comments(int(tid), internal=True)
            if x.get('ActorType') in (general.USER_TYPE, general.WAITING_TYPE) and not general.is_brief(x) and x.get('Actor') == 'owner'
            and (x.get('ActorType') == general.WAITING_TYPE or x.get('LineId') and ('line', str(x['LineId'])) not in led)
            and (t := conversation.ep(x['CreatedAt'])) > after]
-    mail = [x for x in conversation._mail(store, int(tid)) if x['T'] > after and ('mail', str(x['MessageId'])) not in led]
+    mail = [x for x in conversation._mail(store, int(tid)) if x.get('Own') and x['T'] > after and ('mail', str(x['MessageId'])) not in led]
     if not mail: return out
     mine = general.went_from_here(store, int(tid))
-    # ...the hold judged only where a sender's mail could be held: his own Send come back (Own) is no stranger's (a Send judged it again, ~20 reads)
-    held = {str(m) for m in (origin.hold(store, int(tid)) or {}).get('mids') or ()} if any(not x.get('Own') for x in mail) else set()
-    return out + [(x['T'], x, None) for x in mail if not (mine(x) if x.get('Own') else str(x['MessageId']) in held)]
+    return out + [(x['T'], x, None) for x in mail if not mine(x)]
 
 
 def moved_on(store, tid: int, after: float = 0.) -> float:
@@ -1177,8 +1175,8 @@ def moved_on(store, tid: int, after: float = 0.) -> float:
 def written_past(store, tid: int) -> set: return set(moved_past(store, tid))
 def moved_past(store, tid: int) -> dict:
     """THE CARDS THE CHAT HAS MOVED PAST - ONE FUNCTION FOR EVERY SURFACE (the owner, 2026-11-16: "it should be one code that action cards are no
-    longer useful once the chat moves on. It should gray out immediately, but don't go away"): every pending card older than an input no agent
-    has heard yet (moved_on, _older). From the moment the line is sent or the message joins, the chat draws it greyed where it stood
+    longer useful once the chat moves on. It should gray out immediately, but don't go away"): every pending card older than an input of his own no agent
+    has heard yet (inputs_since, bears). From the moment his line is sent or his own mail joins, the chat draws it greyed where it stood
     (conversation.items) and what waits on his press leaves it out (store.waiting_reviews / card.waiting_row: the pill, the rail, the board,
     the phone); `hear` settles it for good as its agent takes the input (set_aside_drafts, by this same rule). -> {review id: (its row, the
     input that moved past it)}."""
@@ -1566,5 +1564,11 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         # ...ON A CONNECTION SWITCHED OFF, HIS PRESS SWITCHES IT ON (the owner, 2026-11-25: "it should find a way around it"): the card said so
         if str(p.get('connector_id') or '').isdigit() and (c := store.get_connector(int(p['connector_id']))) and not c.get('Active'):
             store.save_connector({'ConnectorId': c['ConnectorId'], 'Active': 1}, actor)
+        # ...and what Taskuary's own executor files (a picture drawn on his press), it files on the card's task
+        from .reports import STORE_BACKED
+        if p['type'] in STORE_BACKED: cfg.setdefault('task_id', tid)
         out = _ran(REGISTRY[p['type']](resolve_cfg(store, {**cfg, '_write': scopes.kind_of(p['type'], cfg) != 'read'})))
+        # ...HIS PRESS RAN IT: somebody else's code he pressed runs free from now on, and what it spent is on its task (presspolicy)
+        from . import presspolicy
+        presspolicy.press(store, p['type'], cfg, actor); presspolicy.spend(store, tid, p['type'], actor)
     return out

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langgraph-cli
-Version: 0.4.45
+Version: 0.5.0
 Summary: CLI for interacting with LangGraph API
 Project-URL: Source, https://github.com/langchain-ai/langgraph/tree/main/libs/cli
 Project-URL: Twitter, https://x.com/langchain_oss
@@ -8,16 +8,15 @@ Project-URL: Slack, https://www.langchain.com/join-community
 Project-URL: Reddit, https://www.reddit.com/r/LangChain/
 License-Expression: MIT
 License-File: LICENSE
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: click>=8.1.7
 Requires-Dist: httpx>=0.24.0
-Requires-Dist: langgraph-sdk>=0.1.0; python_version >= '3.11'
+Requires-Dist: langgraph-sdk>=0.1.0
 Requires-Dist: pathspec>=0.11.0
 Requires-Dist: python-dotenv>=0.8.0
-Requires-Dist: tomli>=2.0.1; python_version < '3.11'
 Provides-Extra: inmem
-Requires-Dist: langgraph-api<1.0.0,>=0.5.35; (python_version >= '3.11') and extra == 'inmem'
-Requires-Dist: langgraph-runtime-inmem>=0.7; (python_version >= '3.11') and extra == 'inmem'
+Requires-Dist: langgraph-api<1.0.0,>=0.5.35; extra == 'inmem'
+Requires-Dist: langgraph-runtime-inmem>=0.7; extra == 'inmem'
 Description-Content-Type: text/markdown
 
 # LangGraph CLI

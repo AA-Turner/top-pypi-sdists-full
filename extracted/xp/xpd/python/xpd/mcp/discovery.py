@@ -7,11 +7,9 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import InputRequiredResult
 
-from xpd.mcp.base import READS, rooted
 from xpd.mcp.binary import API, Xpd
-from xpd.mcp.models import Discovery, DiscoveryEntry, DiscoveryProof, Gate
-from xpd.mcp.names import ToolName
-from xpd.mcp.root import Project
+from xpd.mcp.models import Discovery, DiscoveryEntry, DiscoveryProof, Gate, ToolName
+from xpd.mcp.root import READS, Project, rooted
 
 
 def dotted(node: ast.expr) -> str | None:
@@ -91,7 +89,7 @@ async def inspect_calls(xpd: Xpd, root: Path, paths: list[str], discovery: Disco
             try:
                 entries = await xpd.run(API, root, [name])
             except ToolError:
-                failures.append(f"{place} {name} is not known to api.")
+                failures.append(f"{place} {name} is not known to xpd find --exact.")
                 continue
             named = (item for item in entries if item.name == name)
             entry = next(named, None)
@@ -111,7 +109,7 @@ async def inspect_calls(xpd: Xpd, root: Path, paths: list[str], discovery: Disco
         detail=" ".join(failures)
         or (
             f"Checked {checked} direct imported calls for indexed callable names and literal "
-            "keyword names in api's parameter lists. No code was run."
+            "keyword names in xpd find --exact parameter lists. No code was run."
         ),
     )
 
@@ -124,7 +122,7 @@ def register_discovery(mcp: FastMCP, xpd: Xpd, project: Project) -> None:
     ) -> DiscoveryProof | InputRequiredResult:
         """Read Python files and check direct imported calls in the chosen symbols' modules.
 
-        Resolve import aliases and ask the binary's api for each direct call's dotted name.
+        Resolve import aliases and ask `xpd find --exact` for each direct call's dotted name.
         Require every chosen symbol to be called and every literal keyword to occur in the
         index's parameter list. Fail on unknown names and ** arguments. Reject a keyword
         matching a positional-only parameter if the signature has no **kwargs. Run before equiv.
@@ -132,7 +130,7 @@ def register_discovery(mcp: FastMCP, xpd: Xpd, project: Project) -> None:
         instance methods, runtime aliases, shadowing, argument values, positional binding,
         required arguments, or dependency availability. The index may omit valid APIs and
         inherited or variadic parameters. It runs no project code and imports no library.
-        Pass its result as proof.discovery, and save discovery in the training contract.
+        Save the recorded discovery alongside the model training contract.
 
         Args:
             paths: The Python files or folders to check, inside the project root.

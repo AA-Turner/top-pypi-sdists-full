@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -103,7 +104,7 @@ class NaverNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "naver.blog_search", dict(input), options
         )
-        return RunResult[NaverBlogSearchData].model_validate(raw)
+        return parse_run_result(raw, NaverBlogSearchData)
 
     def iter_blog_search(
         self,
@@ -153,7 +154,7 @@ class AsyncNaverNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "naver.blog_search", dict(input), options
         )
-        return RunResult[NaverBlogSearchData].model_validate(raw)
+        return parse_run_result(raw, NaverBlogSearchData)
 
     def iter_blog_search(
         self,

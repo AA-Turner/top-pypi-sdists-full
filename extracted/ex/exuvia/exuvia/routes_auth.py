@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from . import about as about_mod, auth, dataapi, hosting
+from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
 from .sharing import LINK_COOKIE, looks_like_link
 from .users import UserStore, looks_like_token
@@ -45,7 +46,8 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # single project: what the page of a view as an app (``/?app=<view>``) loads
 # to draw it, and no more. GETs: the page and the UI's files, the project
 # (the graph the page draws the view from), the live updates, the views
-# runtime, and a view with its npm modules and the outputs it reads
+# runtime, a document (``useDoc``: the README and Markdown under ``docs/``,
+# all ``/docs/{path}`` reads), and a view with its npm modules and the outputs it reads
 # (``/views/{name}/data`` answers only for the nodes in its ``reads``).
 # POSTs: a view's SQL (read-only, over its ``reads``) and its refresh (its
 # live nodes re-run, as anyone's opening it does): what a hub's share link
@@ -53,7 +55,7 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # project, reports for a view, the agent, settings or another view's files.
 _RENDER_GETS = re.compile(
     r"^/(assets/[^/].*)?$"
-    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?)$"
+    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
 
@@ -124,6 +126,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     hosting.check()  # a malformed hosting setting stops the server here, not on a request
     # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
     tokens = users is not None and hosting.tokens_enabled()
+    # Each person's own code mirror (mirrors.py), on a hub where people sign in.
+    mirrors = command == "hub" and users is not None and mirrors_enabled()
 
     @app.get("/api/me")
     def me() -> dict[str, Any]:
@@ -131,11 +135,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         the API token (or on a server with no auth). ``auth`` is how this
         server identifies people: ``headers``, ``token`` or ``none``.
         ``tokens``: whether people can make agent tokens and data keys here
-        (/api/me/tokens, /api/data-keys). ``host``: what an app hosting
+        (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
+        can mirror their code (/api/mirror). ``host``: what an app hosting
         this server adds (hosting.py): a ``home`` link, project ``actions``
         and whether ``project_ids`` are ``chosen`` or ``generated``."""
         ident = auth.current()
-        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens,
+        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens, "mirrors": mirrors,
                 "host": hosting.described()}
 
     def token_owner() -> tuple[UserStore, str]:
@@ -327,9 +332,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         # the view's page and what it reads, as nobody in particular, like a
         # share link alone. Anything else it asks for is refused, as a hub
         # refuses a viewer (403: the page carries on without it, where a 401
-        # would have it ask the person to sign in again).
+        # would have it ask the person to sign in again). With an API token
+        # the browser gets a pass, not the token; a request that has the
+        # token too is the token's, as with a share link.
         given = request.headers.get(auth.RENDER_PASS_HEADER)
-        if render_passes is not None and given and render_passes.admits(given):
+        if render_passes is not None and given and render_passes.admits(given) and \
+                not (api_token and _token_ok(request, api_token)):
             if not _render_scope(request):
                 return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
             with auth.signed_in(auth.Identity(user=None, email=None, method="link")):

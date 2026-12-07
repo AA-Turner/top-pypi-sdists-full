@@ -9,7 +9,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from copy import copy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from struct import unpack_from
 from typing import Any
@@ -122,8 +122,7 @@ class InternalServer:
         for etype in (ua.ObjectIds.RefreshStartEventType, ua.ObjectIds.RefreshEndEventType):
             evgen = EventGenerator(self.isession)
             await evgen.init(etype, add_generates_event=False)
-            # don't use isinstance(int), it also matches bool
-            if isinstance(self.bind_condition_methods, int):
+            if type(self.bind_condition_methods) is int:
                 evgen.event.Severity = self.bind_condition_methods
             self.subscription_service.standard_events[etype] = evgen
 
@@ -163,7 +162,7 @@ class InternalServer:
             attr.Value = ua.DataValue(
                 ua.Variant(10000, ua.VariantType.UInt32),
                 StatusCode=ua.StatusCode(ua.StatusCodes.Good),
-                SourceTimestamp=datetime.now(timezone.utc),
+                SourceTimestamp=datetime.now(UTC),
             )
             params.NodesToWrite.append(attr)
         result = await self.isession.write(params)
@@ -226,7 +225,7 @@ class InternalServer:
             self._known_servers[edp.Server.ApplicationUri] = ServerDesc(edp.Server)
         status = copy(await self.server_status_node.read_value()) or ua.ServerStatusDataType()
         status.State = ua.ServerState.Running
-        status.StartTime = datetime.now(timezone.utc)
+        status.StartTime = datetime.now(UTC)
         await self.server_status_node.write_value(status)
         await Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_State)).write_value(
             ua.ServerState.Running, ua.VariantType.Int32
@@ -247,7 +246,7 @@ class InternalServer:
     async def _set_current_time_loop(self) -> None:
         while not self._time_task_stop:
             status = copy(await self.server_status_node.read_value())
-            status.CurrentTime = datetime.now(timezone.utc)
+            status.CurrentTime = datetime.now(UTC)
             await self.server_status_node.write_value(status)
             await self.current_time_node.write_value(status.CurrentTime)
             await asyncio.sleep(1)
@@ -274,7 +273,8 @@ class InternalServer:
             if netloc:
                 return url._replace(netloc=netloc).geturl()
         if self.match_discovery_source_ip and sockname:
-            return url._replace(netloc=sockname[0] + ":" + str(sockname[1])).geturl()
+            host = f"[{sockname[0]}]" if ":" in sockname[0] else sockname[0]
+            return url._replace(netloc=f"{host}:{sockname[1]}").geturl()
         return url.geturl()
 
     async def get_endpoints(
@@ -433,9 +433,7 @@ class InternalServer:
         """
         self.aspace.set_attribute_value_setter(nodeid, attr, setter)
 
-    def read_attribute_value(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value
-    ) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value) -> ua.DataValue:
         """
         directly read datavalue of the Attribute
         """

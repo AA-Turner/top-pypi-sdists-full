@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = [
+    "pathlib",
+]
+
 # only import built-ins at top level to avoid interpreter startup overhead
 import os
 import pathlib
@@ -32,16 +36,11 @@ def patch() -> None:
 
         _ORIGINAL_MAIN, main.main = main.main, _new_main  # ty: ignore[invalid-assignment] pre-commit exposes main as a plain function we patch on purpose
         if "--version" in sys.argv:
-            from importlib.metadata import version as _metadata_version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
+            from importlib.metadata import version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
 
             from pre_commit import constants  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
 
-            constants.VERSION = (
-                f"{constants.VERSION} ("
-                f"pre-commit-uv={_metadata_version('pre-commit-uv')}, "
-                f"uv={_metadata_version('uv')}"
-                f")"
-            )
+            constants.VERSION = f"{constants.VERSION} (pre-commit-uv={version('pre-commit-uv')}, uv={version('uv')})"
 
 
 def _is_calling_pre_commit() -> bool:
@@ -117,15 +116,15 @@ def _new_main(argv: Sequence[str] | None = None) -> int:
 
     @cache
     def self_version() -> str:
-        from importlib.metadata import version as _metadata_version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
+        from importlib.metadata import version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
 
-        return _metadata_version("pre-commit-uv")
+        return version("pre-commit-uv")
 
     @cache
     def uv_version() -> str:
-        from importlib.metadata import version as _metadata_version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
+        from importlib.metadata import version  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
 
-        return _metadata_version("uv")
+        return version("uv")
 
     patched = cast("_PatchablePython", python)
     patched.install_environment = _install_environment
@@ -166,9 +165,9 @@ def _health_check(prefix: Prefix, version: str) -> str | None:
 def _version_info(exe: str) -> str:
     from pre_commit.util import CalledProcessError, cmd_output  # ruff:ignore[import-outside-top-level] loaded only when pre-commit runs, keeping startup cheap
 
-    prog = 'import sys;print(".".join(str(p) for p in sys.version_info[0:3]))'
     try:
-        return cmd_output(exe, "-S", "-c", prog)[1].strip()
+        # uv writes this string as version_info: a pre-release keeps its tag (3.15.0rc1), a local build loses its "+"
+        return cmd_output(exe, "-S", "-c", 'import platform;print(platform.python_version().rstrip("+"))')[1].strip()
     except CalledProcessError:
         return f"<<error retrieving version from {exe}>>"
 

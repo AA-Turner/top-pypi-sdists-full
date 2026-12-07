@@ -350,7 +350,6 @@ class JdbcPreview(APIObject):
             5
         """
 
-        path = "jdbcPreviewQuery/"
         payload = {
             "jdbc_url": jdbc_url,
             "sql": sql,
@@ -359,7 +358,9 @@ class JdbcPreview(APIObject):
         }
         if parameters is not None:
             payload["parameters"] = cast(Dict[str, str], rawdict(parameters))
-        response = cls._client.post(path, data=to_api(payload), timeout=(cls._client.connect_timeout, read_timeout))
+        response = cls._client.post(
+            cls._path, data=to_api(payload), timeout=(cls._client.connect_timeout, read_timeout)
+        )
         return JdbcPreviewData.from_server_data(response.json())
 
     @classmethod

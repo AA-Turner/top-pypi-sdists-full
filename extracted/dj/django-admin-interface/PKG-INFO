@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-admin-interface
-Version: 0.32.0
+Version: 0.33.1
 Summary: django's default admin interface with superpowers - customizable themes, popup windows replaced by modals and many other features.
 Author-email: Fabio Caccamo <fabio.caccamo@gmail.com>
 Maintainer-email: Fabio Caccamo <fabio.caccamo@gmail.com>
@@ -36,28 +36,27 @@ Keywords: django,admin,interface,responsive,flat,theme,custom,ui
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Django
-Classifier: Framework :: Django :: 4.0
-Classifier: Framework :: Django :: 4.1
 Classifier: Framework :: Django :: 4.2
 Classifier: Framework :: Django :: 5.0
 Classifier: Framework :: Django :: 5.1
 Classifier: Framework :: Django :: 5.2
 Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Build Tools
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: django-colorfield<1.0.0,>=0.8.0
-Requires-Dist: python-slugify<9.0.0,>=7.0.0
 Dynamic: license-file
 
 [![](https://img.shields.io/pypi/pyversions/django-admin-interface.svg?color=3776AB&logo=python&logoColor=white)](https://www.python.org/)
@@ -74,6 +73,7 @@ Dynamic: license-file
 [![](https://img.shields.io/codacy/grade/21cb657283c04e70b56fb935277a1ad1?logo=codacy)](https://www.codacy.com/app/fabiocaccamo/django-admin-interface)
 [![](https://img.shields.io/badge/code%20style-black-000000.svg?logo=python&logoColor=black)](https://github.com/psf/black)
 [![](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fabiocaccamo/django-admin-interface/badge)](https://securityscorecards.dev/viewer/?uri=github.com/fabiocaccamo/django-admin-interface)
 
 # django-admin-interface
 django-admin-interface is a modern **responsive flat admin interface customizable by the admin itself**.
@@ -322,6 +322,18 @@ You just need to add `_popup=1` query-string parameter to the urls:
 url = reverse(f"admin:myapp_mymodel_change", args=[mymodel_instance.pk])
 url = f"{url}?_popup=1"
 ```
+
+### Show validation errors in a related modal
+
+To keep the modal open when an input is invalid, raise a
+`django.core.exceptions.ValidationError` in your admin form's
+`clean_<field>()` method, or in `clean()` for checks involving multiple fields.
+Set `ModelAdmin.form` to your custom `ModelForm`. Django then redisplays the
+form in the modal with the validation errors.
+
+An error added with `messages.error()` inside `ModelAdmin.save_model()` does
+not invalidate the form. At that point Django has already validated the form
+and will still send the popup response that closes the modal.
 
 ## Testing
 ```bash

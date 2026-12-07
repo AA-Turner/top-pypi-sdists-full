@@ -1,6 +1,6 @@
 //! The rule catalog of one project: the packs that ship with xpd, the project's own rules, and
-//! xpd's rule about suppression comments. `xpd check`, `xpd rules`, the hook and the language
-//! server all read their rules from it.
+//! xpd's rule about suppression comments. `xpd check` and the language server both read their
+//! rules from it.
 
 mod local;
 
@@ -34,8 +34,8 @@ pub(crate) fn current_categories() -> Result<Categories> {
     load_categories(config.as_deref())
 }
 use crate::fix_safety::Applicability;
+pub(crate) use crate::pack::names;
 use crate::pack::{self, Pack, PackageCheck};
-use crate::package_check;
 use crate::rule::Rule;
 use crate::rule_id::RuleId;
 use crate::style::{Mark, Style};
@@ -105,13 +105,6 @@ impl Filters {
             }
         }
         Some(modules)
-    }
-}
-
-pub(crate) fn names(selector: &str, package: &str, id: &str) -> bool {
-    match selector.split_once('/') {
-        Some((in_package, rule)) => in_package == package && rule == id,
-        None => selector == package || selector == id,
     }
 }
 
@@ -246,7 +239,9 @@ impl Catalog {
         for selector in &filters.rules {
             let modules = pack::selector_modules(selector, installed)?;
             if modules.is_empty() && !catalog.knows_selector(selector) {
-                bail!("no rule or package is named {selector}. `xpd rules` lists them");
+                bail!(
+                    "no rule or package is named {selector}. Run `xpd find \"<query>\" --kind rule` to search rules"
+                );
             }
             selected.extend(modules);
         }
@@ -450,7 +445,7 @@ impl Catalog {
     ) -> impl Iterator<Item = &'a PackageCheck> {
         pack.package_checks.iter().filter(|check| {
             self.filters
-                .keeps(&pack.module, &check.id, package_check::SEVERITY)
+                .keeps(&pack.module, &check.id, pack::PACKAGE_CHECK_SEVERITY)
         })
     }
 
@@ -478,7 +473,9 @@ impl Catalog {
             .retain(|pack| pack.unused_suppression().is_none());
         for selector in &filters.rules {
             if !self.knows_selector(selector) {
-                bail!("no rule or package is named {selector}. `xpd rules` lists them");
+                bail!(
+                    "no rule or package is named {selector}. Run `xpd find \"<query>\" --kind rule` to search rules"
+                );
             }
         }
         self.filters = filters.clone();
@@ -496,7 +493,7 @@ impl Catalog {
                 .iter()
                 .any(|rule| rule_matches(pack, rule, version, style, active_filters))
                 || pack.package_checks.iter().any(|check| {
-                    active_filters.keeps(&pack.module, &check.id, package_check::SEVERITY)
+                    active_filters.keeps(&pack.module, &check.id, pack::PACKAGE_CHECK_SEVERITY)
                 })
         });
         Ok(())
@@ -685,9 +682,9 @@ impl Catalog {
             entries.extend(self.active_package_checks(pack).map(|check| Entry {
                 id: RuleId::qualified(&pack.module, &check.id),
                 category: RuleCategory::Default(pack.default_category),
-                severity: package_check::SEVERITY,
+                severity: pack::PACKAGE_CHECK_SEVERITY,
                 style: None,
-                by_style: [package_check::SEVERITY, package_check::SEVERITY],
+                by_style: [pack::PACKAGE_CHECK_SEVERITY, pack::PACKAGE_CHECK_SEVERITY],
                 message: &check.message,
                 fix: None,
                 since: None,

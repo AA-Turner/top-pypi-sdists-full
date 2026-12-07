@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -51,18 +52,6 @@ std::string refuse_zero_length_line(const std::string &first, const std::string 
            "NEC's zero-length rule to resolve it to";
 }
 
-std::string refuse_probe_at_network_point(const std::string &at, const std::string &card) {
-    return "the EX 0 at " + at +
-           " is one of EZNEC's 1e-10 V load probes beside an EX 4, but that node is also an end "
-           "of " + card +
-           ", so it is a network CONNECTION POINT - and a set voltage there is not a passive "
-           "probe: NEC-5 applies it as a port-voltage constraint, which moves the drive rows by "
-           "ohms rather than by nothing (adding one to capture 0120 moves both of its rows by "
-           "about 10 ohms). A probe OFF the network is served (momwire#1110) because there the "
-           "printout cannot tell it from a deck without it - move the EX 0 to the load's own "
-           "node, or drop it and read the load current out of the CURRENTS table";
-}
-
 std::string refuse_mixed_drive_kinds(long long count, long long voltages, long long currents,
                                      const std::string &at, const std::string &why) {
     return "this deck carries " + std::to_string(count) + " EX cards writing BOTH kinds - " +
@@ -83,20 +72,22 @@ std::string refuse_duplicate_ex(const std::string &at) {
            "set currents share one path";
 }
 
-std::string refuse_series_ex_at_network_point(const std::string &at, const std::string &card) {
-    return "two EX 0 cards address " + at + ", which is also an end of " + card +
-           ", so it is a network CONNECTION POINT - and there NEC-5 does not answer repeated "
-           "set voltages as generators in series: two 0.5 V cards print a different current "
-           "from one 1 V card, and not half of it either. Off the network the repeat is served "
-           "as the sum of its volts; here, write the one EX 0 with the summed voltage";
-}
-
-std::string refuse_two_drives_one_port(const std::string &first, const std::string &second) {
+std::string refuse_two_drives_one_port(const std::string &first, const std::string &second,
+                                      const std::string &why) {
     return first + " and " + second +
            " are the two sides of ONE cut and an EX card drives each; the antenna presents a "
-           "single port to both, so the two set currents are one boundary condition written "
-           "twice - no captured deck writes that, and this seam will not decide which of them "
-           "wins";
+           "single port to both, and set voltages there are served as generators in series "
+           "across it, as NEC-5 answers them - but " + why;
+}
+
+const char *const TWO_DRIVES_WITH_A_CURRENT =
+    "an EX 4 among them makes the set currents one boundary condition written twice, and this "
+    "seam will not decide which of them wins (NEC-5 prints NaN for two EX 4 there)";
+
+std::string two_drives_at_a_network(const std::string &at, const std::string &card) {
+    return at + " is also an end of " + card +
+           ", so it is a network CONNECTION POINT, and no printout says how a series pair across "
+           "one cut meets a network there";
 }
 
 std::string refuse_unpinned_phantom(const std::string &card, const std::string &at,
@@ -228,7 +219,6 @@ std::vector<std::pair<Node, std::string>> network_points(const Deck &d) {
 std::string load_probe_refusal(const Deck &d) {
     std::vector<Node> loaded;
     for (const Load &l : d.loads) loaded.push_back(l.at);
-    const std::vector<std::pair<Node, std::string>> network = network_points(d);
     long long voltages = 0;
     for (const Source &s : d.sources)
         if (s.kind.is_zero()) voltages++;
@@ -248,8 +238,6 @@ std::string load_probe_refusal(const Deck &d) {
         }
         if (!why.empty())
             return refuse_mixed_drive_kinds(count, voltages, count - voltages, at, why);
-        for (const auto &kv : network)
-            if (same_node(kv.first, s.at)) return refuse_probe_at_network_point(at, kv.second);
     }
     return "";
 }
@@ -303,19 +291,14 @@ std::string drive_refusal(const Deck &d) {
         std::string mixed = load_probe_refusal(d);
         if (!mixed.empty()) return mixed;
     }
-    // A repeated address is served when every card at it is an EX 0 off the
-    // network: generators in series across one gap, driven by their sum
-    // (`_drive_refusal` has the oracle evidence). An EX 4 at it, or a TL/NT
-    // end under it, stays refused.
-    const std::vector<std::pair<Node, std::string>> network = network_points(d);
+    // A repeated address is served when every card at it is an EX 0:
+    // generators in series across one gap (`_drive_refusal` has the oracle
+    // evidence, and `_multi_drive_state` the split at a TL/NT end). An EX 4
+    // at it stays refused.
     std::map<Node, bool, NodeLess> seen;  // address -> its first card is an EX 0
     for (const Source &s : d.sources) {
         auto it = seen.find(s.at);
-        if (it != seen.end()) {
-            if (!(it->second && s.kind.is_zero())) return refuse_duplicate_ex(at_of(s.at));
-            for (const auto &kv : network)
-                if (same_node(kv.first, s.at)) return refuse_series_ex_at_network_point(at_of(s.at), kv.second);
-        }
+        if (it != seen.end() && !(it->second && s.kind.is_zero())) return refuse_duplicate_ex(at_of(s.at));
         seen.emplace(s.at, s.kind.is_zero());
     }
     return "";
@@ -617,11 +600,50 @@ const char *const REFUSE_BURIED_WITH_CONTACT_TAIL =
     "above-ground wire clear of z = 0 (an elevated feed over a buried "
     "counterpoise is served), or model the buried structure alone";
 
+// `_wire_shape_refusal` (momwire#2099): the first wire whose radius is not
+// above zero, or whose ends (a bent wire's edges, one by one) coincide to
+// within the solver's own 1e-15 floor, in Python's words.
+std::string wire_shape_refusal(const Deck &d) {
+    for (const Wire &w : d.wires) {
+        if (!(w.radius > 0.0)) {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%g", w.radius);
+            return "wire " + w.tag.str() +
+                   " has no radius to speak of: a wire's radius (GW field 8) must be greater than "
+                   "zero, and this deck writes " +
+                   (w.radius == 0.0 ? std::string("0") : std::string(buf));
+        }
+        std::vector<std::array<double, 3>> pts;
+        if (w.path.empty()) {
+            pts.push_back({w.end1[0], w.end1[1], w.end1[2]});
+            pts.push_back({w.end2[0], w.end2[1], w.end2[2]});
+        } else {
+            pts = w.path;
+        }
+        for (std::size_t i = 0; i + 1 < pts.size(); i++) {
+            double s = 0.0;
+            for (int k = 0; k < 3; k++) {
+                const double q = pts[i + 1][k] - pts[i][k];
+                s += q * q;
+            }
+            if (std::sqrt(s) < 1e-15)
+                return "wire " + w.tag.str() +
+                       " has zero length: its two ends are the same point, so there is no conductor "
+                       "to mesh - give the GW card two different end points, or delete the wire";
+        }
+    }
+    return "";
+}
+
 // `_geometry_refusal`, over the spans: the first span refusing (buried with
 // no lower medium under GN 1 / GD, or in the plane), then over GN 0 / GN 2 a
 // buried span on a deck that also stands an above span's END in the plane
 // that is not a crossing node.
 std::string geometry_refusal(const Deck &d) {
+    {
+        const std::string shape = wire_shape_refusal(d);
+        if (!shape.empty()) return shape;
+    }
     if (!has_interface(d)) return "";
     for (const Wire &w : d.wires) {
         if (w.path.empty()) continue;
@@ -731,6 +753,19 @@ bool names_a_grazing_floor(const std::string &message) {
     for (const char *p : prefixes)
         if (message.compare(0, std::strlen(p), p) == 0) return true;
     return false;
+}
+
+// `_medium_spec.is_ends_in_plane_refusal` (momwire#2057): "wire <index> ends
+// in the ground plane with no crossing junction there (", the solver's
+// sentence for a buried wire whose end stands in the plane with no junction
+// earning it, which `_prepare` refuses by name.
+bool names_an_end_in_the_plane(const std::string &message) {
+    static const char head[] = "wire ";
+    static const char tail[] = " ends in the ground plane with no crossing junction there (";
+    if (message.compare(0, sizeof head - 1, head) != 0) return false;
+    std::size_t i = sizeof head - 1, digits = 0;
+    while (i < message.size() && message[i] >= '0' && message[i] <= '9') ++i, ++digits;
+    return digits > 0 && message.compare(i, sizeof tail - 1, tail) == 0;
 }
 
 double np_pairwise_sum(const double *a, long long n) {
@@ -1507,19 +1542,44 @@ Prepared prepare(const Deck &d, const SeamEngine &engine) {
     assign_columns(mesh);
 
     // --- `_check_one_port_per_drive` ---------------------------------------
+    // Two addresses on one cut: set voltages are served (generators in series
+    // across the one port); an EX 4 among the cards, or a network end on
+    // either side, is refused by name.
     {
-        std::map<long long, Node> seen;
+        const std::vector<std::pair<Node, std::string>> network = network_points(d);
+        std::vector<long long> columns;  // in first-appearance order
+        std::map<long long, std::vector<const Source *>> on_column;
         for (const Source &s : d.sources) {
             const SeamSite *site = nullptr;
             for (const SeamSite &x : mesh.sites)
                 if (same_node(x.at, s.at)) site = &x;
             if (site == nullptr || site->column < 0) continue;
-            auto it = seen.find(site->column);
-            // the same address twice is `drive_refusal`'s served repeated
-            // set voltage (generators in series); this is two addresses on one cut
-            if (it != seen.end() && !same_node(it->second, s.at))
-                throw Refusal{refuse_two_drives_one_port(at_of(it->second), at_of(s.at))};
-            seen[site->column] = s.at;
+            if (on_column.find(site->column) == on_column.end()) columns.push_back(site->column);
+            on_column[site->column].push_back(&s);
+        }
+        for (long long column : columns) {
+            const std::vector<const Source *> &sources = on_column[column];
+            std::vector<Node> addresses;
+            for (const Source *s : sources) {
+                bool known = false;
+                for (const Node &a : addresses)
+                    if (same_node(a, s->at)) known = true;
+                if (!known) addresses.push_back(s->at);
+            }
+            if (addresses.size() < 2) continue;
+            std::string why;
+            for (const Source *s : sources)
+                if (!s->kind.is_zero()) why = TWO_DRIVES_WITH_A_CURRENT;
+            if (why.empty())
+                for (const Node &a : addresses) {
+                    for (const auto &kv : network)
+                        if (same_node(kv.first, a)) {
+                            why = two_drives_at_a_network(at_of(a), kv.second);
+                            break;
+                        }
+                    if (!why.empty()) break;
+                }
+            if (!why.empty()) throw Refusal{refuse_two_drives_one_port(at_of(addresses[0]), at_of(addresses[1]), why)};
         }
     }
     // --- `_check_pinned_phantoms` (momwire#1314) ----------------------------
@@ -1686,7 +1746,8 @@ RunOutcome run_one(const Deck &d, const SeamEngine &engine, SeamResult &r,
         const SeamEngine::Built built = engine.build(p);
         if (built.kind == SeamEngine::Built::refused || built.kind == SeamEngine::Built::raised) {
             const bool refused = built.kind == SeamEngine::Built::refused ||
-                                 (built.error_kind == "ValueError" && names_a_grazing_floor(built.message));
+                                 (built.error_kind == "ValueError" &&
+                                  (names_an_end_in_the_plane(built.message) || names_a_grazing_floor(built.message)));
             o.kind = refused ? RunOutcome::refused : RunOutcome::raised;
             o.error_kind = built.error_kind;
             o.message = built.message;

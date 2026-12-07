@@ -1304,11 +1304,6 @@ class GetServerTypesAvailabilityResponseAvailability:
 
 @dataclass
 class ServerType:
-    hourly_price: float
-    """
-    Hourly price in Euro.
-    """
-
     alt_names: list[str]
     """
     Alternative Instance name, if any.
@@ -1339,9 +1334,19 @@ class ServerType:
     True if this Instance type has reached end of service.
     """
 
+    sku: str
+    """
+    The billing SKU for this server type.
+    """
+
     monthly_price: Optional[float] = None
     """
     Estimated monthly price, for a 30 days month, in Euro.
+    """
+
+    hourly_price: Optional[float] = None
+    """
+    Hourly price in Euro.
     """
 
     per_volume_constraint: Optional[ServerTypeVolumeConstraintsByType] = None
@@ -2480,6 +2485,10 @@ class ListIpsRequest:
     """
     Filter on the IP Mobility IP type (whose value should be either 'routed_ipv4' or 'routed_ipv6').
     """
+
+    server: Optional[str] = None
+
+    detached: Optional[bool] = None
 
 
 @dataclass

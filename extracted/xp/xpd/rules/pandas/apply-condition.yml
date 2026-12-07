@@ -118,3 +118,8 @@ rule:
                 field: body
                 kind: call
                 has: { field: function, regex: ^(min|max)$ }
+metadata:
+  fixPlan:
+    kind: replaceNode
+    target: call
+    example: "np.where(cond, a, b)"

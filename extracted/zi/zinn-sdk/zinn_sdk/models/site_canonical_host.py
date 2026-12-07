@@ -17,9 +17,15 @@ class SiteCanonicalHost:
     """
     Attributes:
         canonical_host (SiteCanonicalHostCanonicalHost):
+        www_choice_applies (bool): `false` when the site's primary domain is a deeper subdomain
+            (`shop.blog.example.com`), which has no www counterpart. Then `serves_on` is that hostname, `redirects_from` is
+            `null`, `certificate_hosts` is that one name, and a PATCH is refused with
+            `refusal.cdnCommerce.canonicalHostDeepSubdomain`: HTTPS on such a site follows the zone of the domain it belongs
+            to.
         force_https (bool): Redirect http to https at the edge. Defaults to true on every new site.
         serves_on (str): The hostname that actually serves.
-        redirects_from (str): The hostname that permanently redirects to `serves_on`.
+        redirects_from (None | str): The hostname that permanently redirects to `serves_on`; `null` when
+            `www_choice_applies` is `false`.
         redirect_status (int): Always 301. A 302 tells search engines to keep indexing the alias, which leaves the
             duplicate-content problem unsolved while looking correct in a browser.
         certificate_hosts (list[str]): **Both** hostnames, always. TLS is negotiated on the name being redirected from,
@@ -38,9 +44,10 @@ class SiteCanonicalHost:
     """
 
     canonical_host: SiteCanonicalHostCanonicalHost
+    www_choice_applies: bool
     force_https: bool
     serves_on: str
-    redirects_from: str
+    redirects_from: None | str
     redirect_status: int
     certificate_hosts: list[str]
     apex_delivery: SiteCanonicalHostApexDelivery
@@ -50,10 +57,13 @@ class SiteCanonicalHost:
     def to_dict(self) -> dict[str, Any]:
         canonical_host = self.canonical_host.value
 
+        www_choice_applies = self.www_choice_applies
+
         force_https = self.force_https
 
         serves_on = self.serves_on
 
+        redirects_from: None | str
         redirects_from = self.redirects_from
 
         redirect_status = self.redirect_status
@@ -69,6 +79,7 @@ class SiteCanonicalHost:
         field_dict.update(
             {
                 "canonical_host": canonical_host,
+                "www_choice_applies": www_choice_applies,
                 "force_https": force_https,
                 "serves_on": serves_on,
                 "redirects_from": redirects_from,
@@ -86,11 +97,18 @@ class SiteCanonicalHost:
         d = dict(src_dict)
         canonical_host = SiteCanonicalHostCanonicalHost(d.pop("canonical_host"))
 
+        www_choice_applies = d.pop("www_choice_applies")
+
         force_https = d.pop("force_https")
 
         serves_on = d.pop("serves_on")
 
-        redirects_from = d.pop("redirects_from")
+        def _parse_redirects_from(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        redirects_from = _parse_redirects_from(d.pop("redirects_from"))
 
         redirect_status = d.pop("redirect_status")
 
@@ -102,6 +120,7 @@ class SiteCanonicalHost:
 
         site_canonical_host = cls(
             canonical_host=canonical_host,
+            www_choice_applies=www_choice_applies,
             force_https=force_https,
             serves_on=serves_on,
             redirects_from=redirects_from,

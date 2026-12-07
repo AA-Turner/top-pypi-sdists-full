@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: customerio
-Version: 3.6.0
+Version: 3.7.0
 Summary: Customer.io Python bindings.
 Author-email: "Peaberry Software Inc." <support@customerio.com>
 License-Expression: MIT
@@ -513,6 +513,191 @@ Only people who already exist get devices. Rows for unknown people are skipped, 
 `error_download_url` is an App API route. Request it with your app key as a Bearer token to get a link to the file. The response is JSON with a `url` field, a short-lived link to a CSV of the skipped rows and the reasons.
 
 With the one key `Client`, the same calls are on `cio.api_client`, for example `cio.api_client.create_import(...)`.
+
+## Look up customers
+
+The `APIClient` reads people and their data with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+people = client.get_customers_by_email("jane@example.com")["results"]
+
+found = client.search_customers({"and": [{"segment": {"id": 4}}]}, limit=100)
+for person in found["identifiers"]:
+    print(person["cio_id"], person["id"], person["email"])
+
+customer = client.get_customer_attributes("jane@example.com", id_type="email")["customer"]
+profiles = client.get_customers_attributes(["1", "2"])["customers"]
+```
+
+* For one person: `get_customer_attributes`, `get_customer_activities`, `get_customer_messages`, `get_customer_relationships`, `get_customer_segments`, `get_customer_subscription_preferences` and `get_customer_optouts`.
+* `id_type` says what kind of identifier you pass: `"id"`, `"email"`, `"phone"` or `"cio_id"`; without it, the value is read as an `id` (or a `cio_id`). `email` and `phone` work only when they are identifiers in your workspace. `get_customer_optouts` takes an `id` or `cio_id` only.
+* Paged calls (`search_customers`, `get_customer_activities`, `get_customer_messages`, `get_customer_relationships`) return `next`; pass it back as `start` for the next page.
+* `get_customers_attributes` takes up to 100 identifiers and leaves out people who don't exist.
+
+To opt a person out of a sender, or back in, pass one entry per sender and channel to `update_customer_optouts`. `channel` is `"sms"` (the default) or `"whatsapp"`. It returns `None`, and the change shows up in `get_customer_optouts` a moment later.
+
+```python
+client.update_customer_optouts("1", [{"from": "+15551234567", "optout": True, "channel": "sms"}])
+```
+
+With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Look up and manage segments
+
+The `APIClient` also reads segments by their numeric id. Each call returns the API's JSON as a dict.
+
+```python
+segments = client.list_segments()["segments"]
+
+segment = client.get_segment(4)["segment"]
+count = client.get_segment_customer_count(4)["count"]
+used_by = client.get_segment_used_by(4)["used_by"]
+
+page = client.get_segment_membership(4, limit=500)
+while True:
+    for person in page["identifiers"] or []:
+        print(person["cio_id"], person["id"], person["email"])
+    if not page["next"]:
+        break
+    page = client.get_segment_membership(4, start=page["next"], limit=500)
+```
+
+* `get_segment_membership` returns up to `limit` people per page (1000 by default, at most 30000) and a `next` cursor, empty on the last page.
+* `get_segment_used_by` lists the ids of the automations (`campaigns`) and one-time sends (`sent_newsletters`, `draft_newsletters`) that use the segment.
+
+Create and delete manual segments with the `APIClient`, and add or remove people with the Track client (`CustomerIO`, or `cio.track_client` on the one key `Client`):
+
+```python
+segment_id = client.create_segment("VIPs", description="Top buyers")["segment"]["id"]
+
+cio.add_customers_to_segment(segment_id, ["1", "2"])
+cio.remove_customers_from_segment(segment_id, ["jane@example.com"], id_type="email")
+
+client.delete_segment(segment_id)
+```
+
+* `add_customers_to_segment` and `remove_customers_from_segment` take up to 1000 identifiers per call, all of the kind `id_type` names (`"id"` by default, `"email"`, `"cio_id"` or `"phone"`). The API doesn't check that the people exist and doesn't create profiles.
+* Only manual segments can be created, changed or deleted this way. `delete_segment` returns `None`; the API refuses to delete a segment that something still uses (see `get_segment_used_by`).
+
+## Export data
+
+Use the `APIClient` with an [app key](https://customer.io/docs/managing-credentials#app-api-keys) to export people or deliveries to a CSV file. An export runs in the background: start it, poll `get_export` until its `status` is `"done"`, then ask `download_export` for a link to the file. Each call returns the API's JSON as a dict.
+
+```python
+import time
+
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+export = client.create_customers_export(
+    {"and": [{"segment": {"id": 3}}]}, attributes=["email", "plan"]
+)["export"]
+
+while export["status"] == "pending":
+    time.sleep(10)
+    export = client.get_export(export["id"])["export"]
+
+if export["status"] == "done":
+    print(client.download_export(export["id"])["url"])
+```
+
+* `create_customers_export(filters, attributes=None)` exports the people who match `filters`, built like the filter in `search_customers`. `attributes` adds columns.
+* `create_deliveries_export(...)` exports messages. It takes keyword arguments only: one of `newsletter_id`, `campaign_id`, `action_id`, `template_id` or `transactional_message_id` to pick the source (with several, only the first of `action_id`, `campaign_id`, `template_id`, `newsletter_id`, `transactional_message_id` counts), and `start`, `end`, `attributes`, `metric` and `drafts`. Without `start` it covers the last 6 months, or all of a one-time send; ranges over 1 year are refused.
+* `download_export` returns a link that expires after 15 minutes; it doesn't fetch the file.
+* `list_exports()` returns the recent exports, newest first.
+
+```python
+response = client.create_deliveries_export(campaign_id=46, metric="delivered", start=1717200000)
+export = response["export"]
+```
+
+With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Read objects
+
+The `APIClient` also reads objects, such as companies or accounts, with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Each call returns the API's JSON as a dict. Object type ids are integers passed as strings; `list_object_types` gives you them.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+types = client.list_object_types()["types"]
+type_id = types[0]["id"]
+
+condition = {"field": "name", "operator": "exists", "type_id": type_id}
+found = client.find_objects(type_id, {"object_attribute": condition}, limit=100)
+for object_id in found["ids"]:
+    attributes = client.get_object_attributes(type_id, object_id)["object"]["attributes"]
+
+people = client.get_object_relationships(type_id, "acme")["cio_relationships"]
+```
+
+* `find_objects(object_type_id, filter)` takes `object_attribute` conditions combined with `and`, `or` and `not`; each condition needs a `type_id` matching `object_type_id`. It only reads, and returns `identifiers` (`object_id` and `cio_object_id`), `ids` and `next`.
+* `id_type` on `get_object_attributes` and `get_object_relationships` says what kind of identifier you pass: `"object_id"` (the default) or `"cio_object_id"`.
+* Paged calls (`find_objects`, `get_object_relationships`) return `next`, empty on the last page; pass it back as `start` for the next page. Pages hold 50 entries by default and up to 1000 with `limit`.
+
+With the one key `Client`, the same calls are on `cio.api_client`.
+
+## List activities
+
+The `APIClient` also lists the activities across your workspace, like its activity log, with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). The call returns the API's JSON as a dict, newest activity first.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+page = client.list_activities(type="event", name="purchase", limit=100)
+for activity in page["activities"]:
+    print(activity["type"], activity["timestamp"])
+
+more = client.list_activities(type="event", name="purchase", limit=100, start=page["next"])
+
+mine = client.list_activities(customer_id="jane@example.com", id_type="email")
+```
+
+* Every filter is optional and passed by keyword: `start`, `limit`, `type`, `name`, `deleted`, `customer_id` and `id_type`.
+* `name` (an event or attribute name) works only together with `type`.
+* `deleted=True` adds the activities of people who were deleted.
+* `customer_id` keeps one person's activities; `id_type` works as in [Look up customers](#look-up-customers).
+* The call returns `next`; pass it back as `start` for the next page. Pages hold 10 activities by default and up to 100 with `limit`. Activity from the past 30 days is always there; older activity may not be.
+
+With the one key `Client`, the same call is on `cio.api_client`.
+
+## Read messages
+
+The `APIClient` also reads the deliveries (individual messages) sent across your workspace, with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+page = client.list_messages(campaign_id=23, metric="delivered", limit=100)
+for message in page["messages"]:
+    print(message["id"], message["type"], message["metrics"])
+
+more = client.list_messages(campaign_id=23, metric="delivered", limit=100, start=page["next"])
+
+message = client.get_message(page["messages"][0]["id"])["message"]
+archived = client.get_archived_message(message["id"])["archived_message"]
+```
+
+* Every `list_messages` filter is optional and passed by keyword: `start`, `limit`, `type`, `metric`, `drafts`, `campaign_id`, `newsletter_id`, `action_id`, `start_ts`, `end_ts` and `get_tracked_responses`.
+* Send at most one of `campaign_id`, `newsletter_id` and `action_id`.
+* `drafts=True` returns drafts instead of sent messages.
+* `start_ts` and `end_ts` are Unix timestamps. The API searches 6 months at most, the most recent 6 months by default.
+* The call returns `next`; pass it back as `start` for the next page. Pages hold 50 messages by default and up to 1000 with `limit`.
+* `get_tracked_responses=True` adds in-app survey responses, on `list_messages` and `get_message`.
+* `get_archived_message` returns the copy of what was sent. The API allows 100 of these calls a day by default.
+
+With the one key `Client`, the same calls are on `cio.api_client`.
 
 ## Notes
 - The Customer.io Python SDK depends on the [`Requests`](https://pypi.org/project/requests/) library which includes [`urllib3`](https://pypi.org/project/urllib3/) as a transitive dependency.  The [`Requests`](https://pypi.org/project/requests/) library leverages connection pooling defined in [`urllib3`](https://pypi.org/project/urllib3/).  [`urllib3`](https://pypi.org/project/urllib3/) only attempts to retry invocations of `HTTP` methods which are understood to be idempotent (See: [`Retry.DEFAULT_ALLOWED_METHODS`](https://github.com/urllib3/urllib3/blob/main/src/urllib3/util/retry.py#L184)).  Since the `POST` method is not considered to be idempotent, any invocations which require `POST` are not retried.

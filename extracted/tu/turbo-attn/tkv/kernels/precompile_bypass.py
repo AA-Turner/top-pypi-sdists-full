@@ -18,7 +18,9 @@ What a bypass boot requests, and so what is planned here:
 * MTP verify (``--num-spec-tokens K > 0``): the verify module at ``block_m = 1 + K`` for each
   window kind a layer of the shape has (full always, sliding where the model has sliding layers);
 * the shape-independent helpers the launches run from (``precompile`` builds them for every
-  deployment: page metadata, prefill split-combine).
+  deployment: page metadata, prefill split-combine);
+* the sparse top-k selection of a model whose config declares a block-sparse (QSA) indexer: the
+  indexer selects pages the same way whatever the KV dtype.
 
 The bypass runtime attaches no recent ring and no codec fusion, so neither is a planned axis. Its
 prefill is the CuTeDSL kernel the boot warms, which no manifest names.

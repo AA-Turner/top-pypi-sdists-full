@@ -27,7 +27,7 @@ Three properties matter enough to state outright, because each is load-bearing:
   the instance and cannot be read without building it. What is contained is the failure, not
   the import: a driver whose module raises (a missing optional dependency, most often) is
   skipped with a warning while every other driver registers normally. Discovery happens on
-  the first non-NetCDF read, so a pyramids install with no plugins never pays for it.
+  the first non-NetCDFBase read, so a pyramids install with no plugins never pays for it.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ MESH_DRIVER_API_VERSION = 1
 ENTRY_POINT_GROUP = "pyramids.mesh_drivers"
 
 #: The suffixes pyramids' own UGRID NetCDF reader claims. A path ending in one of these
-#: never reaches the registry, so a NetCDF read performs no entry-point discovery.
+#: never reaches the registry, so a NetCDFBase read performs no entry-point discovery.
 #:
 #: Every user-facing message derives its built-in list from this set rather than restating
 #: one: three separate strings advertised `.nc .nc4 .cdf` while dispatch actually accepted
@@ -116,7 +116,7 @@ class UnsupportedMeshFormatError(FileFormatNotSupportedError):
 
 
 class NoMeshTopologyError(ValueError):
-    """A file opened as NetCDF but declares no UGRID mesh topology.
+    """A file opened as NetCDFBase but declares no UGRID mesh topology.
 
     Raised by the built-in reader when GDAL opens a file but it carries no UGRID topology at
     all — as a 3Di or TUFLOW FV ``.nc`` result does. Its own subtype rather than a bare
@@ -169,7 +169,12 @@ class MeshDriver(Protocol):
         ...  # pragma: no cover - protocol
 
     def read(
-        self, path: str, *, mesh_name: str | None = None, lazy: bool = True
+        self,
+        path: str,
+        *,
+        mesh_name: str | None = None,
+        lazy: bool = True,
+        **options: Any,
     ) -> MeshDataset | Mesh1d:
         """Read a file that carries its own topology.
 
@@ -180,6 +185,18 @@ class MeshDriver(Protocol):
             path: The file to read.
             mesh_name: Which topology to read, for a multi-mesh file. ``None`` takes the first.
             lazy: Defer reading variable values until first access.
+            **options: Format-specific read settings, passed through by pyramids
+                uninterpreted -- the read counterpart of :meth:`write`'s ``**options``
+                (issue #1749). A driver opts into the names it documents and ignores the
+                rest.
+
+                A driver written before this parameter existed keeps working **at runtime**:
+                when the caller supplies no options pyramids splats an empty mapping, which
+                passes no keyword at all, so such a ``read`` is called exactly as before. It does **not** still
+                satisfy this protocol **statically** -- a driver annotated
+                ``MeshDriver`` and checked with mypy reports ``read`` as an incompatible member
+                until it accepts ``**options`` (measured; ``read`` is the only member that
+                conflicts). Adding ``**options: Any`` to ``read`` resolves it.
 
         Returns:
             A dataset, or a :class:`Mesh1d` for a file whose topology dimension is 1.
@@ -299,7 +316,7 @@ def mesh_drivers() -> dict[str, MeshDriver]:
 
     Discovery walks every installed distribution, so it runs on the first call only. Nothing on
     the UGRID read path calls it: a ``.nc`` read, a ``/vsi`` path and a plain
-    :meth:`MeshDataset.info` all short-circuit first. An explicit ``driver=``, a non-NetCDF
+    :meth:`MeshDataset.info` all short-circuit first. An explicit ``driver=``, a non-NetCDFBase
     suffix or ``info(drivers=True)`` does reach it.
 
     Returns:

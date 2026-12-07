@@ -268,6 +268,7 @@ if TYPE_CHECKING:
     from chalk.client._chalkdf_import import ChalkDfDataFrame
     from chalk.client._internal_models.check import Result
     from chalk.client.client_grpc import ChalkGRPCClient
+    from chalk.integrations import IcebergWriteTo
     from chalk.queries.named_query import NamedQuery
     from chalk.testing import FeatureAssertion, StreamMessage, UploadFeatures
     from chalk.workflows import WorkflowDefinition
@@ -2937,11 +2938,17 @@ https://docs.chalk.ai/cli/apply
         use_metaplanner: bool | None = None,
         unload_resolvers: UnloadResolvers = None,
         feature_for_lower_upper_bound: Optional[FeatureReference] = None,
-        write_to: str | None = None,
+        write_to: str | IcebergWriteTo | None = None,
         input_checks: Collection[Union[str, DataQualityCheck]] = (),
         output_checks: Collection[Union[str, DataQualityCheck]] = (),
         namespace_filters: Mapping[str, NamespaceFilter | Mapping[str, datetime | None]] | None = None,
     ) -> DatasetImpl:
+        from chalk.integrations.iceberg import IcebergWriteTo, iceberg_write_to_source_name
+
+        if isinstance(write_to, IcebergWriteTo):
+            write_to = write_to.to_write_to_uri()
+        iceberg_write_to_source_name(write_to)
+
         parsed_namespace_filters: Mapping[str, NamespaceFilter] | None = None
         if namespace_filters is not None:
             parsed_namespace_filters = {

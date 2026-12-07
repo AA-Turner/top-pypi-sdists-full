@@ -24,6 +24,7 @@ from .content import PURGE_REQUEST_TRANSIENT_STATUSES
 from .types import RuleHttpMatchHostFilterHostFilterType
 from .types import RuleHttpMatchMethodFilter
 from .types import RuleHttpMatchPathFilterPathFilterType
+from .types import ScalewayLbBackendConfigHealthCheckMode
 from .types import SearchBackendStagesRequestOrderBy
 from .types import SearchRouteRulesRequestOrderBy
 from .types import SearchWafStagesRequestOrderBy
@@ -38,6 +39,7 @@ from .types import ScalewayServerlessContainerBackendConfig
 from .types import ScalewayServerlessFunctionBackendConfig
 from .types import PipelineError
 from .types import TLSSecret
+from .types import WafExclusionRule
 from .types import RuleHttpMatch
 from .types import BackendStage
 from .types import CacheStage
@@ -49,10 +51,12 @@ from .types import WafStage
 from .types import SetRouteRulesRequestRouteRule
 from .types import RouteRule
 from .types import CheckPEMChainRequestSecretChain
+from .types import WafExclusionRules
 from .types import PlanDetails
 from .types import PlanUsageDetails
 from .types import HeadStageResponseHeadStage
 from .types import ListHeadStagesResponseHeadStage
+from .types import Node
 from .types import PipelineStages
 from .types import PurgeRequest
 from .types import VPCEndpoint
@@ -107,6 +111,7 @@ from .types import ListDNSStagesRequest
 from .types import ListDNSStagesResponse
 from .types import ListHeadStagesRequest
 from .types import ListHeadStagesResponse
+from .types import ListNodesResponse
 from .types import ListPipelinesRequest
 from .types import ListPipelinesResponse
 from .types import ListPipelinesWithStagesRequest
@@ -168,6 +173,7 @@ __all__ = [
     "RuleHttpMatchHostFilterHostFilterType",
     "RuleHttpMatchMethodFilter",
     "RuleHttpMatchPathFilterPathFilterType",
+    "ScalewayLbBackendConfigHealthCheckMode",
     "SearchBackendStagesRequestOrderBy",
     "SearchRouteRulesRequestOrderBy",
     "SearchWafStagesRequestOrderBy",
@@ -182,6 +188,7 @@ __all__ = [
     "ScalewayServerlessFunctionBackendConfig",
     "PipelineError",
     "TLSSecret",
+    "WafExclusionRule",
     "RuleHttpMatch",
     "BackendStage",
     "CacheStage",
@@ -193,10 +200,12 @@ __all__ = [
     "SetRouteRulesRequestRouteRule",
     "RouteRule",
     "CheckPEMChainRequestSecretChain",
+    "WafExclusionRules",
     "PlanDetails",
     "PlanUsageDetails",
     "HeadStageResponseHeadStage",
     "ListHeadStagesResponseHeadStage",
+    "Node",
     "PipelineStages",
     "PurgeRequest",
     "VPCEndpoint",
@@ -251,6 +260,7 @@ __all__ = [
     "ListDNSStagesResponse",
     "ListHeadStagesRequest",
     "ListHeadStagesResponse",
+    "ListNodesResponse",
     "ListPipelinesRequest",
     "ListPipelinesResponse",
     "ListPipelinesWithStagesRequest",

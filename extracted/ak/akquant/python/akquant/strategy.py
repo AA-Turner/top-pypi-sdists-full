@@ -340,6 +340,12 @@ class Strategy:
     策略基类 (Base Strategy Class).
 
     采用事件驱动设计
+
+    :ivar bars_deadline_seconds: 实盘 ``on_bars`` 的截止时间(秒): 时间片时刻之后最多
+        等这么久, 未到齐也派发; 回测不使用
+    :ivar state_variables: 实盘要保存的策略属性名, 配合 ``run_live(state_store=...)``:
+        每批成交回调之后与会话结束时保存, 下一次会话在 ``on_start`` 之后恢复。取值须能
+        无损写入 JSON(数、字符串、布尔、None、列表、字符串键的字典); 回测里不起作用
     """
 
     ctx: Optional[StrategyContext]
@@ -2208,6 +2214,8 @@ class Strategy:
             and active_start_time_ns is not None
             and int(getattr(bar, "timestamp", active_start_time_ns))
             < int(active_start_time_ns)
+            # 引导只覆盖基础周期指标; 窗口 bar 驱动的 freq 指标没有被引导过。
+            and getattr(bar, "freq", None) is None
         ):
             return
         is_tick_payload = isinstance(bar, Tick)
@@ -3120,8 +3128,9 @@ class Strategy:
 
         必须在 ``__init__`` 里调用。回测与实盘同一份代码。
 
-        :param freq: ``"5min"`` / ``"15min"`` / ``"1h"`` / ``"1d"``
-            (整数分钟、整数小时或 1d)
+        :param freq: ``"5min"`` / ``"15min"`` / ``"1h"`` / ``"1d"`` / ``"1w"`` /
+            ``"1mon"``(整数分钟、整数小时、1d、1w 或 1mon)。周线、月线按交易日
+            所在的自然周、自然月分组, 时间戳为该周/月最后一个交易日的收盘时刻
         :param callback: 窗口闭合时的回调; 省略则调用 :meth:`on_window_bar`
         :param symbols: 只对这些标的聚合; 省略覆盖本次运行的全部标的
         :param session_windows: 本地交易时段

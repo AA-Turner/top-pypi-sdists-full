@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 from chalk.features import Feature
 from chalk.sql._internal.chalk_query import ChalkQuery
+from chalk.sql._internal.integrations.iceberg import ICEBERG_WRITE_ONLY_MESSAGE, IcebergSource
 from chalk.sql._internal.query_execution_parameters import QueryExecutionParameters
 from chalk.sql._internal.sql_source import _ENABLE_ADD_TO_SQL_SOURCE_REGISTRIES  # pyright: ignore[reportPrivateUsage]
 from chalk.sql._internal.sql_source import BaseSQLSource
@@ -37,6 +38,12 @@ class SQLSourceGroup(BaseSQLSourceProtocol):
 
     def __init__(self, name: str, default: BaseSQLSource, tagged_sources: Mapping[str, BaseSQLSource]):
         super().__init__()
+
+        for source in (default, *tagged_sources.values()):
+            if isinstance(source, IcebergSource):
+                raise ValueError(
+                    f"SQLSourceGroup '{name}' cannot include source '{source.name}'. {ICEBERG_WRITE_ONLY_MESSAGE}"
+                )
 
         if hasattr(default, "kind"):
             self.kind = default.kind

@@ -3,12 +3,63 @@ from bisect import bisect_right
 from .constants import PS_CHARNAMES
 from .native import HexString
 
+_REPLACEMENT_CHARACTER = "\ufffd"
+
+# Largest number of codes ``CodespaceRanges.as_list`` builds.
+MAX_LISTED_CODES = 1 << 20
+
+
+def _utf16_units(hex_code: str):
+    """Split a hexadecimal ``ToUnicode`` destination into UTF-16 code units.
+
+    >>> _utf16_units("D835DC00")
+    [55349, 56320]
+    >>> _utf16_units("0041")
+    [65]
+    >>> _utf16_units("41")
+    [65]
+    """
+    return [int(hex_code[i:i + 4], 16) for i in range(0, len(hex_code), 4)]
+
+
+def _utf16_to_str(units):
+    """Decode a list of UTF-16 code units into a string.
+
+    Surrogate pairs give one character. A surrogate that is not part of a
+    pair cannot be represented in text, so it gives U+FFFD.
+
+    >>> _utf16_to_str([0xD83D, 0xDE00]) == "\U0001F600"
+    True
+    >>> _utf16_to_str([0x66, 0x69])
+    'fi'
+    >>> _utf16_to_str([0xD83D, 0x41]) == "\ufffdA"
+    True
+    >>> _utf16_to_str([0xDE00]) == "\ufffd"
+    True
+    """
+    result = []
+    i = 0
+    count = len(units)
+    while i < count:
+        unit = units[i]
+        i += 1
+        if 0xD800 <= unit <= 0xDBFF and i < count and 0xDC00 <= units[i] <= 0xDFFF:
+            unit = 0x10000 + ((unit - 0xD800) << 10) + (units[i] - 0xDC00)
+            i += 1
+            result.append(chr(unit))
+        elif 0xD800 <= unit <= 0xDFFF:
+            result.append(_REPLACEMENT_CHARACTER)
+        else:
+            result.append(chr(unit))
+    return "".join(result)
+
 
 class Range(object):
 
     def __init__(self, begin: str, end: str):
         if len(begin) != len(end):
-            raise AssertionError
+            raise ValueError(
+                "Range bounds have different lengths: {!r} and {!r}".format(str(begin), str(end)))
         begin = HexString(begin)
         end = HexString(end)
         self.int_begin = begin.as_int
@@ -36,12 +87,24 @@ class Range(object):
         False
         >>> HexString("000C") in Range("000a", "000f")
         True
+        >>> "ZZ" in Range("0A", "0F")
+        False
         >>> Range("000f", "000a")
         Traceback (most recent call last):
         ...
         ValueError: 000f
+        >>> Range("00", "000a")
+        Traceback (most recent call last):
+        ...
+        ValueError: Range bounds have different lengths: '00' and '000a'
         """
-        return len(item) == self.size and self.int_begin <= HexString(item).as_int <= self.int_end
+        if len(item) != self.size:
+            return False
+        try:
+            return self.int_begin <= HexString(item).as_int <= self.int_end
+        except ValueError:
+            # not a hexadecimal number: it is simply not in the range
+            return False
 
     def __repr__(self):
         return "<Range:{self.begin}-{self.end}>".format(self=self)
@@ -68,7 +131,11 @@ class MapRange(Range):
 
     def __init__(self, begin: str, end: str, map_to_start: [int,str]):
         super(MapRange, self).__init__(begin, end)
+        self._units = None
         if isinstance(map_to_start, str):
+            # ToUnicode destination: UTF-16BE code units, the last one
+            # increases along the range
+            self._units = _utf16_units(map_to_start)
             map_to_start = HexString(map_to_start).as_int
         self.map_to_start = map_to_start
 
@@ -81,16 +148,38 @@ class MapRange(Range):
         Traceback (most recent call last):
         ...
         KeyError: '05'
+        >>> r["ZZ"]
+        Traceback (most recent call last):
+        ...
+        KeyError: 'ZZ'
         >>> r = MapRange("00", "04", 0x10FFFF)
         >>> r["00"]
         '\U0010ffff'
         >>> r["01"], r["02"], r["03"], r["04"]
         ('�', '�', '�', '�')
+
+        A hexadecimal destination is UTF-16BE: the last code unit increases.
+
+        >>> r = MapRange("10", "12", "D83DDE00")
+        >>> r["10"] == "\U0001F600", r["11"] == "\U0001F601", r["12"] == "\U0001F602"
+        (True, True, True)
+        >>> r = MapRange("0001", "0002", "00660069")
+        >>> r["0001"], r["0002"]
+        ('fi', 'fj')
         """
         if item not in self:
             raise KeyError(item)
 
-        code = self.map_to_start + (HexString(item).as_int - self.int_begin)
+        offset = HexString(item).as_int - self.int_begin
+        if self._units is not None:
+            if not self._units:
+                return ""
+            units = self._units[:-1] + [self._units[-1] + offset]
+            if units[-1] > 0xFFFF:
+                return _REPLACEMENT_CHARACTER
+            return _utf16_to_str(units)
+
+        code = self.map_to_start + offset
         if 0 <= code <= 0x10FFFF:
             # valid unicode range
             val = chr(code)
@@ -178,6 +267,14 @@ class BFChar(object):
         >>> r["1E"]
         'fi'
 
+        The destination is UTF-16BE: a surrogate pair is one character and a
+        lone surrogate, which is not text, gives U+FFFD.
+
+        >>> BFChar("01", "D83DDE00")["01"] == "\U0001F600"
+        True
+        >>> BFChar("01", "D83D")["01"] == "\ufffd"
+        True
+
         It also may contain PostScript character names
 
         >>> r = BFChar("00", "/yen")
@@ -203,7 +300,7 @@ class BFChar(object):
             val = PS_CHARNAMES.get(self.mapped[1:], self.mapped)
         else:
             # decode
-            val = "".join([chr(HexString(self.mapped[i:i+4]).as_int) for i in range(0, len(self.mapped), 4)])
+            val = _utf16_to_str(_utf16_units(self.mapped))
         return val
 
     def get(self, item, default=None):
@@ -273,28 +370,80 @@ class CodespaceRanges(object):
 
     @property
     def as_list(self):
-        """
+        """List every code of the ranges, sorted and without duplicates.
+
+        A list is only built for at most ``MAX_LISTED_CODES`` codes, because
+        a range such as ``<00000000> <FFFFFFFF>`` has billions of them; use
+        ``len()`` and ``in`` for large ranges.
+
         >>> cr = CodespaceRanges()
         >>> cr.add(Range('02', '05'))
         >>> cr.add(Range(HexString("FA"), HexString("FF")))
         >>> cr.as_list
         ['02', '03', '04', '05', 'FA', 'FB', 'FC', 'FD', 'FE', 'FF']
+        >>> cr.add(Range('00000000', 'FFFFFFFF'))
+        >>> cr.as_list
+        Traceback (most recent call last):
+        ...
+        ValueError: 4294967306 codes are too many to list (maximum 1048576): use len() and "in"
         """
-        res = set()
-        for r in self.ranges:
-            int_range = sorted(list(range(r.int_begin, r.int_end + 1)))
-            res.update([HexString(hex(n)[2:].upper().zfill(r.size)) for n in int_range])
+        count = len(self)
+        if count > MAX_LISTED_CODES:
+            raise ValueError(
+                '{} codes are too many to list (maximum {}): '
+                'use len() and "in"'.format(count, MAX_LISTED_CODES))
+        res = []
+        for size, intervals in sorted(self._merged_intervals().items()):
+            for begin, end in intervals:
+                res.extend(
+                    HexString(hex(n)[2:].upper().zfill(size))
+                    for n in range(begin, end + 1)
+                )
         return sorted(res)
 
     def __len__(self):
-        """
+        """Number of distinct codes, computed without listing them.
+
         >>> cr = CodespaceRanges()
         >>> cr.add(Range("02", "05"))
         >>> cr.add(Range(HexString("FA"), HexString("FF")))
         >>> len(cr)
         10
+
+        Overlapping ranges count once; codes of different lengths are
+        different codes.
+
+        >>> cr.add(Range("04", "07"))
+        >>> cr.add(Range("0004", "0007"))
+        >>> len(cr)
+        16
+        >>> cr.add(Range("00000000", "FFFFFFFF"))
+        >>> len(cr)
+        4294967312
         """
-        return len(self.as_list)
+        return sum(
+            end - begin + 1
+            for intervals in self._merged_intervals().values()
+            for begin, end in intervals
+        )
+
+    def _merged_intervals(self):
+        """ ``{code length: [(first, last), ...]}`` with overlapping and adjacent ranges joined """
+        by_size = {}
+        for r in self.ranges:
+            by_size.setdefault(r.size, []).append((r.int_begin, r.int_end))
+        merged = {}
+        for size, intervals in by_size.items():
+            intervals.sort()
+            joined = [intervals[0]]
+            for begin, last in intervals[1:]:
+                start, end = joined[-1]
+                if begin > end + 1:
+                    joined.append((begin, last))
+                elif last > end:
+                    joined[-1] = (start, last)
+            merged[size] = joined
+        return merged
 
     def __repr__(self):
         rr = repr(self.ranges)
@@ -369,7 +518,10 @@ class MappedCodespaceRanges(CodespaceRanges):
         if not values:
             return None
 
-        value = HexString(item).as_int
+        try:
+            value = HexString(item).as_int
+        except ValueError:
+            return None
         starts = self._interval_starts[len(item)]
         max_ends = self._interval_max_ends[len(item)]
         index = bisect_right(starts, value) - 1

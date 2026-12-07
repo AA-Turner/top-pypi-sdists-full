@@ -32,7 +32,7 @@ from lovia.web.config import (  # noqa: E402
     WebConfig,
     storage,
 )
-from lovia.web.config import runtime as runtime_module  # noqa: E402
+from lovia.web.config import models as models_module  # noqa: E402
 from lovia.web.default import default_app  # noqa: E402
 from lovia.web.originals import (  # noqa: E402
     FileOriginals,
@@ -44,7 +44,7 @@ from lovia.web.originals import (  # noqa: E402
     run_facts,
 )
 from lovia.web.store import ChatStore  # noqa: E402
-from lovia.workspace import Workspace  # noqa: E402
+from lovia.workspace import Workspace, workspace_of  # noqa: E402
 from lovia.workspace.types import DirEntry, FileBytes  # noqa: E402
 
 from ..scripted_provider import call, text  # noqa: E402
@@ -81,8 +81,7 @@ def _served_bot(
     agent = Agent(
         name="bot",
         model=_Flaky(script),
-        workspace=Workspace.local(str(ws), mode=mode),
-        plugins=[plugin],
+        plugins=[Workspace.local(str(ws), mode=mode), plugin],
     )
     app = _app(agent, **kw)
     deps.append(app.state.deps)
@@ -91,7 +90,7 @@ def _served_bot(
 
 def _key(app: Any, path: str) -> str:
     (agent,) = app.state.deps.agents.values()
-    return file_key(Path(agent.workspace.root).resolve().as_posix(), path)
+    return file_key(Path(workspace_of(agent).root).resolve().as_posix(), path)
 
 
 # --------------------------------------------------------------------------- #
@@ -353,9 +352,7 @@ def served(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     (tmp_path / "a.txt").write_text("old")
     models: dict[str, _Model] = {}
     clients: list[TestClient] = []
-    monkeypatch.setattr(
-        runtime_module, "provider_from_string", lambda m, **_: models[m]
-    )
+    monkeypatch.setattr(models_module, "provider_from_string", lambda m, **_: models[m])
 
     def serve(
         parent: list[Any], task: list[Any], customize: Any = None, **assistant: Any

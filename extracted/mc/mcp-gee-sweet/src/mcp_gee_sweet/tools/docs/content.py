@@ -1,4 +1,5 @@
 import asyncio
+import codecs
 import logging
 import re
 from dataclasses import dataclass, field
@@ -14,10 +15,12 @@ from mcp.types import ToolAnnotations
 from ...auth import SpreadsheetContext, after_abandoned_calls, execute_in_thread, invalidating
 from ...auth import is_rejection as _was_rejected
 from ...cache import CACHE_VALIDATE_MODIFIED_TIME
+from ...deprecation import deprecated_tool
 from ...local_files import LocalFileAccessError, check_read, check_write
 from ..drive import _FolderInvalidation, _quota_error_text
 from ..drive.transfer import _GOOGLE_DOC_MIME
-from ..http_errors import http_error_has_reason, is_storage_quota_error
+from ..http_errors import http_error_has_reason, is_rate_limit_403, is_storage_quota_error
+from ..params import NullableRef, NullableText
 from ..response_limits import enforce_response_size_cap, write_capped_result_to_disk
 from .anchors import compute_scheme_slugs, resolve_heading_anchor
 from .ast import (
@@ -36,11 +39,13 @@ from .emitter import (
     CellImages,
     ImageFallbacks,
     ast_to_requests,
+    drop_image_style_requests,
     extract_images,
     fill_tables,
     heading_image_ids,
     iter_cell_leaves,
-    unstorable_link_urls,
+    list_item_image_ids,
+    unstorable_links,
     without_paragraph_gaps,
 )
 from .html_parser import html_to_ast
@@ -53,7 +58,7 @@ from .images import (
     share_image_file,
     upload_and_share_local_image,
 )
-from .indices import _collect_doc_paragraphs, decode_code_run_text, utf16_len
+from .indices import _collect_doc_paragraphs, decode_code_run_text, element_spans, utf16_len
 from .markdown_export import _discard_temp_doc
 from .md_to_html import _md_to_html
 from .style import _add_or_clear_field, _own_paragraph_spacing_fields
@@ -95,20 +100,23 @@ class ConvertedContent:
     which ones resolve isn't known until _apply_doc_content's upload and share step.
     That step swaps a resolved image's placeholder for its real URI and replaces an
     unresolved one's request with its fallback text (emitter.image_fallback_requests,
-    #1099), dropping its link request (`image_links`), since the fallback carries the
-    link. Its request sits in the descending-position tail, where text at the
-    image's own position shifts none of the requests still to come. An image in a
-    heading (`heading_image_ids`, emitter.heading_image_ids) gets no fallback text:
-    its request is dropped, with its link request. `images` keeps every Image alive,
-    so each id(image) stays valid."""
+    #1099), dropping the image's style requests (`image_styles`), since the fallback
+    text carries its own (with a marker guard for an image in a list item's text,
+    `list_item_image_ids`). Its request sits in the descending-position tail, where
+    text at the image's own position shifts none of the requests still to come. An
+    image in a heading (`heading_image_ids`, emitter.heading_image_ids) gets no
+    fallback text: its request is dropped, with its style requests. `images` keeps
+    every Image alive, so each id(image) stays valid."""
 
     images: list[Image]
     requests: list[dict]
     tables: list[Table]
-    image_links: dict[int, dict]
+    image_styles: dict[int, list[dict]]
     placeholder_uris: dict[int, str]
-    unstorable_urls: list[str]
+    # (target, reason) of each link written as plain text (emitter.unstorable_links).
+    unstorable_links: list[tuple[str, str]]
     heading_image_ids: set[int] = field(default_factory=set)
+    list_item_image_ids: set[int] = field(default_factory=set)
     # id(request) -> field of each paragraph gap beside a table (#1427), for
     # without_paragraph_gaps.
     table_gaps: dict[int, str] = field(default_factory=dict)
@@ -125,28 +133,37 @@ def _convert_doc_content(
     html_content = (
         _md_to_html(content, autolink_urls=autolink_urls)
         if content_format == "markdown"
-        else content
+        # One leading U+FEFF — a byte-order mark pasted into an HTML string —
+        # rides along as a stray character in the Doc's first paragraph
+        # otherwise. Markdown drops its own inside _md_to_html (which
+        # upload_file's raw-Markdown path calls too), and the file readers
+        # drop one through utf-8-sig, so this strip is what makes every entry
+        # point agree on the same start (#1607, #1637). One only: authored
+        # ZWNBSPs inside the text are content, and a second mark is one of
+        # those.
+        else content.removeprefix("\ufeff")
     )
     nodes = html_to_ast(html_content)
     images = extract_images(nodes)
     placeholder_uris = {id(img): f"urn:mcp-gee-sweet:pending-image:{id(img)}" for img in images}
-    image_links: dict[int, dict] = {}
+    image_styles: dict[int, list[dict]] = {}
     table_gaps: dict[int, str] = {}
     requests, tables = ast_to_requests(
         nodes,
         start_index=1,
         image_uris=placeholder_uris,
-        image_links=image_links,
+        image_styles=image_styles,
         table_gaps=table_gaps,
     )
     return ConvertedContent(
         images=images,
         requests=requests,
         tables=tables,
-        image_links=image_links,
+        image_styles=image_styles,
         placeholder_uris=placeholder_uris,
-        unstorable_urls=unstorable_link_urls(nodes),
+        unstorable_links=unstorable_links(nodes),
         heading_image_ids=heading_image_ids(nodes),
+        list_item_image_ids=list_item_image_ids(nodes),
         table_gaps=table_gaps,
     )
 
@@ -219,22 +236,25 @@ def _record_embed_failure(entry: dict[str, Any], e: HttpError) -> None:
 
 def _positional_insert_tail_start(
     requests: list[dict],
-    image_links: dict[int, dict] | None = None,
+    image_styles: dict[int, list[dict]] | None = None,
     fallback_ids: set[int] | None = None,
 ) -> int:
     """Index where ast_to_requests's trailing stage-3 pass (the descending-position
     insertTable + insertInlineImage requests — see its docstring) begins: the start
-    of the maximal suffix made up only of those two request kinds, plus each linked
-    image's own link request (#977), each table's placeholder delete (#1097), and
-    the fallback-text requests that replaced an image (#1099). `image_links` is the
-    id(insert) -> link request map ast_to_requests filled; a link request counts by
-    identity, and so does a fallback request (`fallback_ids`). A placeholder delete
-    counts by its position, right after its own insertTable."""
-    link_ids = {id(link) for link in (image_links or {}).values()} | (fallback_ids or set())
+    of the maximal suffix made up only of those two request kinds, each image's own
+    style requests (#977, #1334, a marker guard's included), each table's
+    placeholder delete (#1097), and the fallback-text requests that replaced an
+    image (#1099). `image_styles` is the id(insert) -> style requests map
+    ast_to_requests filled; a style request counts only by identity, and so does a
+    fallback request (`fallback_ids`). A placeholder delete counts by its position,
+    right after its own insertTable."""
+    tail_ids = {id(style) for styles in (image_styles or {}).values() for style in styles} | (
+        fallback_ids or set()
+    )
 
     def in_tail(i: int) -> bool:
         request = requests[i]
-        if id(request) in link_ids or any(key in request for key in _POSITIONAL_INSERT_KEYS):
+        if id(request) in tail_ids or any(key in request for key in _POSITIONAL_INSERT_KEYS):
             return True
         return "deleteContentRange" in request and i > 0 and "insertTable" in requests[i - 1]
 
@@ -412,7 +432,11 @@ def _read_doc_source_file(
     """Shared file reading for create_doc_from_file / update_doc_from_file (#567):
     returns (content, content_format), or {"error": ...} for a missing file, a path
     that isn't a regular file, an unreadable or non-UTF-8 file, or an extension with
-    no inferable format. content_format=None infers it from the extension.
+    no inferable format. A leading byte-order mark is dropped (utf-8-sig),
+    where a plain utf-8 read would keep it and break the first Markdown
+    heading (#1581). A file that isn't UTF-8 gets its byte positions counted from
+    the file's true start, mark included, and a UTF-16 or UTF-32 file is told to be
+    re-saved as UTF-8 (#1607, #1637). content_format=None infers it from the extension.
     format_overridable says whether the calling tool takes a content_format
     parameter, so the error only suggests one when it exists.
 
@@ -434,9 +458,45 @@ def _read_doc_source_file(
             return {"error": f"Unsupported file extension '{ext}'. Use .md or .html/.htm{hint}"}
         content_format = inferred
     try:
-        content = path.read_text(encoding="utf-8")
+        # utf-8-sig drops a leading byte-order mark (some editors write one),
+        # which would otherwise break the first Markdown heading or ride along
+        # at the start of an HTML source (#1581) — the same fix
+        # import_csv_to_sheet took in #1575.
+        content = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as e:
-        return {"error": f"File is not valid UTF-8: {local_path} ({e.reason} at byte {e.start})"}
+        # utf-8-sig's error positions count from after a byte-order mark, so a
+        # file that starts with one reports a byte 3 too low; the file-position
+        # wording needs the mark added back (#1607). A UTF-16 file's mark (FF FE /
+        # FE FF) makes the first byte itself invalid, which reads as "invalid
+        # start byte at byte 0" — name the encoding instead, and suggest the
+        # re-save that makes the file readable.
+        try:
+            with path.open("rb") as f:
+                head = f.read(4)
+        except OSError:
+            head = b""
+        if head[:4] in (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE):
+            # A UTF-32 file's mark starts with the UTF-16 LE one (FF FE) or the
+            # UTF-16 BE one read backwards (FE FF at the end), so the 32-bit
+            # marks are tested first — head[:2] alone would name every UTF-32
+            # file UTF-16 (#1637).
+            return {
+                "error": (
+                    f"File is not valid UTF-8: {local_path} (its first bytes are a UTF-32 "
+                    "byte-order mark; re-save the file as UTF-8)"
+                )
+            }
+        if head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+            return {
+                "error": (
+                    f"File is not valid UTF-8: {local_path} (its first bytes are a UTF-16 "
+                    "byte-order mark; re-save the file as UTF-8)"
+                )
+            }
+        offset = len(codecs.BOM_UTF8) if head.startswith(codecs.BOM_UTF8) else 0
+        return {
+            "error": f"File is not valid UTF-8: {local_path} ({e.reason} at byte {e.start + offset})"
+        }
     except OSError as e:
         return {"error": f"Could not read file {local_path}: {e.strerror or e}"}
     return content, content_format
@@ -561,9 +621,6 @@ async def _doc_parents(drive_service, doc_id: str) -> tuple[list[str] | None, Ex
     return metadata.get("parents"), None
 
 
-_RATE_LIMIT_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
-
-
 def _doc_unreachable(e: Exception) -> bool:
     """True when a Drive read of the doc failed because the doc isn't there or this
     account can't read it: a 404, or a 403 that isn't a rate limit. That's the doc's
@@ -573,9 +630,7 @@ def _doc_unreachable(e: Exception) -> bool:
         return False
     if e.resp.status == 404:
         return True
-    return e.resp.status == 403 and not any(
-        http_error_has_reason(e, 403, reason) for reason in _RATE_LIMIT_REASONS
-    )
+    return e.resp.status == 403 and not is_rate_limit_403(e)
 
 
 async def _create_doc_file(
@@ -1060,8 +1115,8 @@ async def _discard_backup(lc: SpreadsheetContext, backup: dict[str, Any]) -> str
     )
 
 
-# dropped_links "reason" values (#1180).
-_DROPPED_NO_SCHEME = "no_scheme"
+# dropped_links "reason" value for an anchor the anchor pass strips (#1180); a
+# target the Docs API can't store takes links.link_refusal's reason.
 _DROPPED_NO_MATCHING_HEADING = "no_matching_heading"
 
 
@@ -1071,8 +1126,8 @@ class AppliedContent:
 
     images is the per-image outcome list (None if the content had no images).
     dropped_links lists each link written as plain text instead (#1180), as
-    {"url", "reason"}: "no_scheme" for a target the Docs API can't store
-    (emitter._storable_link_url), "no_matching_heading" for a "#slug" anchor
+    {"url", "reason"}: "no_scheme" or "unsafe_scheme" for a target that isn't
+    storable (links.link_refusal), "no_matching_heading" for a "#slug" anchor
     _resolve_heading_anchors found no heading for."""
 
     images: list[dict[str, Any]] | None = None
@@ -1163,9 +1218,7 @@ async def _apply_doc_content(
     created/found before a subsequent sharing failure — #649). Mirrors
     insert_local_images's own outcome shape for consistency.
     """
-    dropped_links = [
-        {"url": url, "reason": _DROPPED_NO_SCHEME} for url in converted.unstorable_urls
-    ]
+    dropped_links = [{"url": url, "reason": reason} for url, reason in converted.unstorable_links]
     # Filled by the anchor pass before it sends its write, so a write that raises
     # after it may have landed still reports the anchors it strips.
     stripped_anchors: list[str] = []
@@ -1196,9 +1249,17 @@ async def _apply_doc_content(
     image_by_id = {id(img): img for img in images}
     # The fallback text written in place of images that aren't embedded (#1099),
     # shared by the body below and the table fill (CellImages).
-    fallbacks = ImageFallbacks()
+    fallbacks = ImageFallbacks(converted.list_item_image_ids)
 
     if images:
+        # Each drive: file is held against concurrent image edits until its revoke
+        # has landed (images._hold_file). Only synchronous bookkeeping runs between
+        # here and lifecycle.edit(), which releases it.
+        await lifecycle.hold(
+            img.src[len("drive:") :]
+            for img in images
+            if image_source_kind(img.src) == IMAGE_SOURCE_DRIVE and img.src[len("drive:") :]
+        )
         results = await lifecycle.resolve(
             _resolve_image_source(
                 drive_service, img.src, target_folder_id, auto_downscale, source_dir
@@ -1265,7 +1326,7 @@ async def _apply_doc_content(
 
     try:
         async with lifecycle.edit():
-            image_links = converted.image_links
+            image_styles = converted.image_styles
             tables = converted.tables
 
             # Swap each resolved image's placeholder URI for the real one, recording
@@ -1273,7 +1334,7 @@ async def _apply_doc_content(
             # retry below can trace a failure back to the right image without relying
             # on URI or position, both of which two images can share (see the comment
             # above). An unresolved image's request is replaced by its fallback text
-            # (#1099), and its link request goes, since the fallback carries the link:
+            # (#1099), and its style request goes, since the fallback carries its own:
             # in the descending-position tail, text at the image's position moves no
             # request still to come, just as dropping it wouldn't (ConvertedContent).
             # An image in a heading gets no fallback text, so its request is just
@@ -1286,7 +1347,7 @@ async def _apply_doc_content(
             }
             request_id_to_img_id: dict[int, int] = {}
             unresolved_img_by_request: dict[int, int] = {}
-            unresolved_link_ids: set[int] = set()
+            unresolved_style_ids: set[int] = set()
             for req in converted.requests:
                 inline = req.get("insertInlineImage")
                 if inline is None:
@@ -1299,12 +1360,10 @@ async def _apply_doc_content(
                     inline["uri"] = real_uri_by_id[img_id]
                 else:
                     unresolved_img_by_request[id(req)] = img_id
-                    link = image_links.get(id(req))
-                    if link is not None:
-                        unresolved_link_ids.add(id(link))
+                    unresolved_style_ids.update(id(r) for r in image_styles[id(req)])
             content_requests: list[dict] = []
             for req in converted.requests:
-                if id(req) in unresolved_link_ids:
+                if id(req) in unresolved_style_ids:
                     continue
                 img_id = unresolved_img_by_request.get(id(req))
                 if img_id is None:
@@ -1392,10 +1451,11 @@ async def _apply_doc_content(
                 def _drop_failed_image(requests: list[dict], e: Exception) -> int | None:
                     """Replace the insertInlineImage request `e` names in `requests`
                     (the batch that raised `e`) with its image's fallback text
-                    (#1099), or pop it for an image in a heading, drop its link
-                    request if the image was linked (#977), record the failure on
-                    its image's outcome entry, and return the index it was at. None
-                    if `e` isn't an image-fetch failure, so the caller re-raises."""
+                    (#1099), or pop it for an image in a heading, drop the image's
+                    style requests (the fallback text carries its own), record the
+                    failure on its image's outcome entry, and return the index it
+                    was at. None if `e` isn't an image-fetch failure, so the caller
+                    re-raises."""
                     if not isinstance(e, HttpError):
                         return None
                     bad_index = _failed_insert_image_request_index(e)
@@ -1404,6 +1464,12 @@ async def _apply_doc_content(
                     bad_request = requests[bad_index]
                     if "insertInlineImage" not in bad_request:
                         return None
+                    # Left in place, the image's style would land on whatever
+                    # character now sits at its position. Matched by identity: the
+                    # list holds the same dict objects ast_to_requests recorded.
+                    bad_index = drop_image_style_requests(
+                        requests, bad_index, image_styles[id(bad_request)]
+                    )
                     img_id = request_id_to_img_id.get(id(bad_request))
                     if img_id is None or img_id in converted.heading_image_ids:
                         requests.pop(bad_index)
@@ -1414,13 +1480,6 @@ async def _apply_doc_content(
                         requests[bad_index : bad_index + 1] = fallbacks.requests(
                             image_by_id[img_id], position
                         )
-                    # Left in place, the link would land on whatever character now
-                    # sits at the image's position. Matched by identity: the list
-                    # holds the same dict objects ast_to_requests recorded.
-                    link = image_links.get(id(bad_request))
-                    if link is not None:
-                        link_index = next(i for i, r in enumerate(requests) if r is link)
-                        requests.pop(link_index)
                     entry = entry_by_id.get(img_id) if img_id is not None else None
                     if entry is not None:
                         _record_embed_failure(entry, e)
@@ -1428,7 +1487,7 @@ async def _apply_doc_content(
 
                 def _body_split_point(remaining: list[dict], _index: int) -> int:
                     tail_start = _positional_insert_tail_start(
-                        remaining, image_links, fallbacks.request_ids
+                        remaining, image_styles, fallbacks.request_ids
                     )
                     # Fail-safe: split only if every image request really is in the
                     # tail. If ast_to_requests ever emits something after its
@@ -1503,11 +1562,10 @@ def _walk_headings_and_anchor_runs(
 
     Mirrors _collect_doc_paragraphs's two correctness properties: it recurses
     into table cells (a heading or an anchor link living inside a table cell
-    is otherwise invisible), and it carries the running offset forward when a
-    ParagraphElement's own startIndex is absent rather than dropping that
-    element — the Docs API omits startIndex on a document's very first
-    element (observed, not merely a defensive guess; see
-    _collect_doc_paragraphs's own docstring for the same note)."""
+    is otherwise invisible), and it reads element offsets through
+    indices.element_spans, which carries the running offset forward when a
+    ParagraphElement's own startIndex is absent (the Docs API omits it on a
+    document's very first element) rather than dropping that element."""
     headings: list[tuple[str, str]] = []
     anchor_runs: list[tuple[str, int, int]] = []
 
@@ -1518,26 +1576,13 @@ def _walk_headings_and_anchor_runs(
             is_heading = pstyle.get("namedStyleType", "NORMAL_TEXT") != "NORMAL_TEXT"
             heading_id = pstyle.get("headingId")
 
-            offset = elem.get("startIndex", 1)
             text_parts: list[str] = []
-            for pe in para.get("elements", []):
-                start = pe.get("startIndex")
-                if start is not None:
-                    offset = start
-                run_start = offset
+            for run_start, run_end, pe in element_spans(para, elem.get("startIndex", 1)):
                 tr = pe.get("textRun")
                 if tr and tr.get("content"):
-                    run_text = tr["content"]
-                    text_parts.append(run_text)
-                    for ch in run_text:
-                        offset += utf16_len(ch)
+                    text_parts.append(tr["content"])
                     link_url = tr.get("textStyle", {}).get("link", {}).get("url", "")
-                    if link_url.startswith("#"):
-                        anchor_runs.append((link_url, run_start, offset))
                 else:
-                    end = pe.get("endIndex")
-                    if end is not None:
-                        offset = end
                     # A linked image carries its link on the inlineObjectElement's
                     # own textStyle (#977).
                     link_url = (
@@ -1546,8 +1591,8 @@ def _walk_headings_and_anchor_runs(
                         .get("link", {})
                         .get("url", "")
                     )
-                    if link_url.startswith("#") and end is not None:
-                        anchor_runs.append((link_url, run_start, end))
+                if link_url.startswith("#"):
+                    anchor_runs.append((link_url, run_start, run_end))
 
             if is_heading and heading_id:
                 # A list item's stand-in (#1118) has its number in the heading's text.
@@ -1645,11 +1690,11 @@ async def _resolve_heading_anchors(
 
 
 def register(tool):
-    @tool(annotations=ToolAnnotations(title="Create Document", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Create Document", destructiveHint=True), default=True)
     async def create_doc(
         title: str,
-        content: str | None = None,
-        folder_id: str | None = None,
+        content: NullableText = None,
+        folder_id: NullableRef = None,
         content_format: str = "html",
         autolink_urls: bool = True,
         revoke_sharing: bool = True,
@@ -1661,82 +1706,70 @@ def register(tool):
 
         Content is interpreted as HTML by default. Pass content_format='markdown' to supply
         Markdown instead (headings, bold, italic, lists, links, tables, fenced code blocks,
-        task list items, and images are all supported). Each table is inserted where it
-        appears in the content. A table nested inside a table cell needs HTML content;
-        Markdown has no syntax for one. In HTML, a line break inside a tag's text is a
+        task list items, and images are all supported). A table nested inside a table
+        cell needs HTML. In HTML, a line break inside a tag's text is a
         space, as a browser shows it: use <p> or <br> (or Markdown) for line structure.
         Plain text with no tags at all keeps each line as its own paragraph.
 
-        Images: a markdown "![alt](src)" (or an HTML <img src=...>) is embedded inline.
-        `src` may be a local filesystem path (uploaded to Drive automatically), a
-        "drive:<file_id>" reference to an already-uploaded file, or a public http(s) URL
-        (used directly). A local-path or drive: image is temporarily shared anyone-with-
-        link/reader — required, since the Docs backend fetches inline images as an
-        anonymous HTTP request — then, by default, that share is revoked again once the
-        image is actually embedded (revoke_sharing=False leaves it shared instead; see
-        insert_local_images for the same tradeoff). Images inside table cells, nested
-        tables included, are embedded the same way. A local-path image is uploaded to
-        folder_id, else the server's default folder, else the new doc's own folder.
-        Per-image outcomes (including any resolution or sharing failure) are returned
-        under "images" when the content had any.
+        Images: a markdown "![alt](src)" (or an HTML <img src=...>) is embedded inline,
+        table cells included. `src` may be a local filesystem path (uploaded to Drive:
+        to folder_id, else the server's default folder, else the new doc's own folder),
+        a "drive:<file_id>" reference to an already-uploaded file, or a public http(s)
+        URL. A local-path or drive: image is temporarily shared anyone-with-link/reader,
+        since Docs fetches inline images anonymously, and that share is revoked once
+        the image is embedded (see revoke_sharing).
 
-        An image that can't be embedded (Docs can't fetch it, e.g. an SVG badge or an
-        unreachable URL, or its source couldn't be resolved) is written as its alt
-        text instead, keeping its link, or as its file name when the alt is empty. Its
-        "images" entry then has an "error" and a "fallback_text" with that text. In a
-        heading it's left out instead, so the heading's text, and a "#slug" link to
-        it, stay as written; its entry has only the "error". A data: URI image can't
-        be embedded (Docs takes an image only by URL).
+        An image that can't be embedded (an SVG badge, an unreachable URL, a data:
+        URI, a source that couldn't be resolved) is written as its alt text, keeping
+        its link, or as its file name when the alt is empty; its "images" entry has
+        an "error" and that "fallback_text". In a heading it's left out instead, so
+        the heading and a "#slug" link to it stay as written.
 
-        A local-path or drive: image over Google Docs' ~25-megapixel or ~50MB
-        inline-image limit fails with a clear error naming the limit it exceeds and
-        its actual dimensions or file size, before any upload/share happens — set
-        auto_downscale=True to resize it instead (see that arg's own docs). A public http(s) image can't be pre-validated this way; an
-        oversized one instead fails at the embed step with a rewritten error explaining
-        the likely cause.
+        Google Docs refuses an inline image over ~25 megapixels or ~50MB. A local-path
+        or drive: image over either fails before any upload or share, with an error
+        naming the limit and its actual size, unless auto_downscale=True. An oversized
+        public http(s) image can't be checked first; it fails at the embed step.
 
         Args:
-            title: The title of the new document
+            title: The new doc's title
             content: Optional content for the document body
-            folder_id: Optional Google Drive folder ID where the document should be created.
-                      If not provided, creates in the root of My Drive.
+            folder_id: Google Drive folder to create the document in. Defaults to the
+                server's default folder, else the root of My Drive.
             content_format: 'html' (default) or 'markdown'
             autolink_urls: When content_format='markdown', whether a bare http(s)://
-                URL, www. address or email address (not already wrapped in a Markdown
-                link or angle brackets) becomes a real hyperlink, as in GitHub Markdown
-                (default True). Set False to leave them as plain text; to suppress just
-                one instead of the whole call, wrap it in backticks.
-            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
-                share is revoked again after it's embedded (default True). An
-                image file that was already link-shared before the call keeps its
-                link and is reported with already_shared: true.
+                URL, www. address or email address becomes a hyperlink, as in GitHub
+                Markdown (default True). To keep just one as text, wrap it in backticks.
+            revoke_sharing: Whether a local-path/drive: image's temporary share is
+                revoked after it's embedded (default True). A file already link-shared
+                before the call keeps its link and is reported already_shared: true.
             auto_downscale: Resize an oversized local-path/drive: image instead of
                 failing it (default False). A drive: source gets a new " (resized)"
-                copy created alongside the original (left untouched); a local-path
-                source uploads the resized bytes directly instead of the original file.
-                No effect on a public http(s) image source (see above).
+                copy next to the untouched original, or where local images go
+                when its folder isn't visible (a Shared Drive folder, for a
+                service identity). A local-path source uploads resized bytes.
 
         Returns:
-            Information about the newly created document including its ID and web link.
+            docId, title, folder (its folder's ID) and web_link.
             Includes "images" (per-image outcomes) when content contained any images.
             Includes "dropped_links" when a link was written as plain text instead:
-            a list of {"url", "reason"}, where reason is "no_scheme" for a target
-            Docs can't store as a link (a relative path such as ./guide.md or
-            /guide.md), or "no_matching_heading" for a "#slug" anchor that no
-            heading matches. A scheme-less target that names a host is linked
-            over https instead: //host/x as https://host/x, www.host as
-            https://www.host.
+            a list of {"url", "reason"}, where reason is "no_scheme" (a relative
+            path such as ./guide.md, C:/x.pdf, or localhost:3000), "unsafe_scheme"
+            (javascript:, vbscript:, data:), or "no_matching_heading" (a "#slug" no
+            heading matches). A scheme-less //host/x or www.host links over https.
             If the content can't be converted, returns {"error"} and creates no doc.
             If writing the content fails after the doc was created, returns
-            {"error", "docId", "images", "dropped_links"} instead, with any temporary image share
-            already revoked.
+            {"error", "docId"} instead, plus "images" and "dropped_links" when
+            present, with any temporary image share already revoked.
 
         Note:
-            Requires OAuth or ADC auth. Service accounts cannot create files in personal
-            Drive (no storage quota). Works on Shared Drives regardless of auth method.
-            Workaround for service accounts: create the file manually in Drive, then use
-            write_doc_content to populate it. Check server://auth-status for your current
+            A service identity (a service account, or ADC that resolves to one)
+            has no My Drive storage, so a file it creates must go in a Shared
+            Drive. A user identity (OAuth, or ADC with user credentials) can use
+            My Drive or a Shared Drive. server://auth-status shows the current
             auth method.
+
+            With a service identity, pass a Shared Drive folder_id, or have a
+            user create the doc in Drive and fill it with write_doc_content.
         """
         lc = ctx.request_context.lifespan_context
         return await _create_doc_with_content(
@@ -1756,8 +1789,8 @@ def register(tool):
     )
     async def create_doc_from_file(
         local_path: str,
-        title: str | None = None,
-        folder_id: str | None = None,
+        title: NullableText = None,
+        folder_id: NullableRef = None,
         autolink_urls: bool = True,
         revoke_sharing: bool = True,
         auto_downscale: bool = False,
@@ -1794,26 +1827,28 @@ def register(tool):
                 or email address becomes a real hyperlink (default True). Set False to
                 leave them as plain text; to suppress just one, wrap it in backticks
                 instead. No effect on .html files.
-            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
-                share is revoked again after it's embedded (default True). An
-                image file that was already link-shared before the call keeps its
-                link and is reported with already_shared: true.
+            revoke_sharing: Whether a local-path/drive: image's temporary share is
+                revoked after it's embedded (default True). A file already link-shared
+                before the call keeps its link and is reported already_shared: true.
             auto_downscale: Resize an oversized local-path/drive: image instead of
-                failing it (default False) — see create_doc's own docstring.
+                failing it (default False) — see create_doc.
 
         Returns:
-            Information about the newly created document including its ID and web link.
+            docId, title, folder (its folder's ID) and web_link.
             Includes "images" (per-image outcomes) when the file contained any images.
             Includes "dropped_links" when a link was written as plain text instead
             (see create_doc).
             If the content can't be converted, returns {"error"} and creates no doc.
             If writing the content fails after the doc was created, returns
-            {"error", "docId", "images", "dropped_links"} instead, with any temporary image share
-            already revoked.
+            {"error", "docId"} instead, plus "images" and "dropped_links" when
+            present, with any temporary image share already revoked.
 
         Note:
-            Requires OAuth or ADC auth. Service accounts cannot create files in personal
-            Drive (no storage quota). Check server://auth-status for your current auth method.
+            A service identity (a service account, or ADC that resolves to one)
+            has no My Drive storage, so a file it creates must go in a Shared
+            Drive. A user identity (OAuth, or ADC with user credentials) can use
+            My Drive or a Shared Drive. server://auth-status shows the current
+            auth method.
         """
         source = await asyncio.to_thread(
             _read_doc_source_file, local_path, None, format_overridable=False
@@ -1836,8 +1871,15 @@ def register(tool):
         )
 
     @tool(annotations=ToolAnnotations(title="Get Document Content", readOnlyHint=True))
+    @deprecated_tool(
+        use="`get_doc_as_markdown` for the Doc's content (with `local_path` for a large "
+        "Doc); `export_file` with `export_format='txt'` for plain text, or "
+        "`download_file` with `export_format='txt'` to write it to disk; and "
+        "`get_file_metadata` for its name, modified time and web link",
+        removed_in="the next feature release",
+    )
     async def get_doc_content(
-        file_id: str, local_path: str | None = None, ctx: Context = None
+        file_id: str, local_path: NullableRef = None, ctx: Context = None
     ) -> dict[str, Any]:
         """
         Get the plain text content of a Google Doc.
@@ -1856,8 +1898,8 @@ def register(tool):
             Dictionary with the document's text content and metadata. Results are
             cached; call refresh_cache(doc_id=file_id) to invalidate, or
             refresh_cache() to clear all caches. Raises ValueError if the response
-            exceeds a safety cap (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md
-            for the configured default) and local_path is not set. If local_path is set, returns
+            exceeds a safety cap (set by the server's MAX_TOOL_RESPONSE_CHARS) and local_path is not
+            set. If local_path is set, returns
             {local_path, id, bytes_written} instead.
         """
         if local_path:
@@ -1930,7 +1972,10 @@ def register(tool):
         enforce_response_size_cap(result, tool_name="get_doc_content")
         return result
 
-    @tool(annotations=ToolAnnotations(title="Write Document Content", destructiveHint=True))
+    @tool(
+        annotations=ToolAnnotations(title="Write Document Content", destructiveHint=True),
+        default=True,
+    )
     async def write_doc_content(
         doc_id: str,
         content: str,
@@ -1939,7 +1984,7 @@ def register(tool):
         revoke_sharing: bool = True,
         auto_downscale: bool = False,
         allow_no_backup: bool = False,
-        folder_id: str | None = None,
+        folder_id: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -1971,15 +2016,13 @@ def register(tool):
             content: Content to write into the document body.
             content_format: 'html' (default) or 'markdown'
             autolink_urls: When content_format='markdown', whether a bare http(s):// URL,
-                www. address or email address becomes a real hyperlink (default True). Set
-                False to leave them as plain text; to suppress just one, wrap it in
-                backticks instead.
-            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
-                share is revoked again after it's embedded (default True). An
-                image file that was already link-shared before the call keeps its
-                link and is reported with already_shared: true.
+                www. address or email address becomes a hyperlink (default True). To
+                keep just one as text, wrap it in backticks.
+            revoke_sharing: Whether a local-path/drive: image's temporary share is
+                revoked after it's embedded (default True). A file already link-shared
+                before the call keeps its link and is reported already_shared: true.
             auto_downscale: Resize an oversized local-path/drive: image instead of
-                failing it (default False) — see create_doc's own docstring.
+                failing it (default False) — see create_doc.
             allow_no_backup: Replace the content even when Drive refuses the backup
                 copy (below) because the doc's sharing settings don't allow this
                 account to copy it, or the account is at its item-creation limit
@@ -1996,22 +2039,19 @@ def register(tool):
             (see create_doc).
             Includes "warning" if the backup copy (below) couldn't be removed, or
             if the content was replaced without one.
-            Before clearing a doc that has content, a full copy of it is made in Drive,
-            next to the doc, and deleted again once the new content is in. If the copy
-            fails, nothing is changed and an error is returned, except when Drive
-            refuses it for storage quota, because the account can't add a file to the
-            doc's folder, or because the folder or Shared Drive is at its item limit:
-            the replace then goes ahead without a backup. When sharing settings
-            don't allow copying or the account is at its item-creation limit, it
-            goes ahead without a backup only with allow_no_backup=True. If writing the
-            new content fails, returns {"error", "docId", "backupId", "images", "dropped_links"}
-            instead, with any temporary image share already revoked: the doc may be
-            empty or partly written, and backupId is the kept copy of its previous
-            content. When the replace went ahead without a backup there's no
-            backupId, and the error says the previous content couldn't be backed
-            up: it can't be recovered. The content is converted before any of
-            this, so if it can't be converted, the doc is left unchanged and
-            {"error", "docId"} is returned.
+            Before clearing a doc that has content, a copy of it is made next to it in
+            Drive and deleted once the new content is in. If the copy fails, nothing
+            changes and an error is returned, except for storage quota, no permission
+            to add a file to the doc's folder, or a folder or Shared Drive item limit,
+            where the replace goes ahead without a backup. When sharing settings don't
+            allow copying or the account is at its item-creation limit, it goes ahead
+            without a backup only with allow_no_backup=True. If writing the new content
+            fails, returns {"error", "docId", "backupId"}, plus "images" and
+            "dropped_links" when there are any, with any temporary image share
+            revoked: the doc may be empty or partly written, and
+            backupId is the kept copy of its previous content (absent when there was
+            no backup, so it can't be recovered). Content that can't be converted
+            leaves the doc unchanged and returns {"error", "docId"}.
         """
         lc = ctx.request_context.lifespan_context
         return await _replace_doc_content(
@@ -2033,25 +2073,21 @@ def register(tool):
     async def update_doc_from_file(
         doc_id: str,
         local_path: str,
-        content_format: str | None = None,
+        content_format: NullableRef = None,
         autolink_urls: bool = True,
         revoke_sharing: bool = True,
         auto_downscale: bool = False,
         allow_no_backup: bool = False,
-        folder_id: str | None = None,
+        folder_id: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
         Replace an existing Google Doc's content in place from a local .md or .html file.
         Not available when the server runs with LOCAL_FILE_ACCESS=off.
 
-        Reads local_path server-side the same way create_doc_from_file does (file
-        format inferred from extension, or pass content_format to override), then
-        replaces the doc's content the same way write_doc_content does — preserving
-        the doc's ID, URL, permissions, and Drive location. Unlike calling
-        create_doc_from_file again, this never mints a duplicate Doc, and unlike
-        write_doc_content, the caller never has to read the file into its own
-        context — the server reads it directly.
+        The server reads local_path itself, as create_doc_from_file does, then
+        replaces the doc's content as write_doc_content does, keeping the doc's ID,
+        URL, permissions, and Drive location.
 
         Images referenced from the file (markdown "![alt](src)" or HTML <img src=...>)
         are embedded inline the same way create_doc's own content_format='markdown'
@@ -2074,15 +2110,13 @@ def register(tool):
                 local_path's extension (.md -> markdown, .html/.htm -> html); pass
                 explicitly to override the extension-based guess.
             autolink_urls: For markdown content, whether a bare http(s):// URL, www.
-                address or email address becomes a real hyperlink (default True). Set
-                False to leave them as plain text; to suppress just one, wrap it in
-                backticks instead. No effect on HTML content.
-            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
-                share is revoked again after it's embedded (default True). An
-                image file that was already link-shared before the call keeps its
-                link and is reported with already_shared: true.
+                address or email address becomes a hyperlink (default True). To keep
+                just one as text, wrap it in backticks.
+            revoke_sharing: Whether a local-path/drive: image's temporary share is
+                revoked after it's embedded (default True). A file already link-shared
+                before the call keeps its link and is reported already_shared: true.
             auto_downscale: Resize an oversized local-path/drive: image instead of
-                failing it (default False) — see create_doc's own docstring.
+                failing it (default False) — see create_doc.
             allow_no_backup: Replace the content even when Drive refuses the backup
                 copy (below) because the doc's sharing settings don't allow this
                 account to copy it, or the account is at its item-creation limit
@@ -2099,22 +2133,19 @@ def register(tool):
             (see create_doc).
             Includes "warning" if the backup copy (below) couldn't be removed, or
             if the content was replaced without one.
-            Before clearing a doc that has content, a full copy of it is made in Drive,
-            next to the doc, and deleted again once the new content is in. If the copy
-            fails, nothing is changed and an error is returned, except when Drive
-            refuses it for storage quota, because the account can't add a file to the
-            doc's folder, or because the folder or Shared Drive is at its item limit:
-            the replace then goes ahead without a backup. When sharing settings
-            don't allow copying or the account is at its item-creation limit, it
-            goes ahead without a backup only with allow_no_backup=True. If writing the
-            new content fails, returns {"error", "docId", "backupId", "images", "dropped_links"}
-            instead, with any temporary image share already revoked: the doc may be
-            empty or partly written, and backupId is the kept copy of its previous
-            content. When the replace went ahead without a backup there's no
-            backupId, and the error says the previous content couldn't be backed
-            up: it can't be recovered. The content is converted before any of
-            this, so if it can't be converted, the doc is left unchanged and
-            {"error", "docId"} is returned.
+            Before clearing a doc that has content, a copy of it is made next to it in
+            Drive and deleted once the new content is in. If the copy fails, nothing
+            changes and an error is returned, except for storage quota, no permission
+            to add a file to the doc's folder, or a folder or Shared Drive item limit,
+            where the replace goes ahead without a backup. When sharing settings don't
+            allow copying or the account is at its item-creation limit, it goes ahead
+            without a backup only with allow_no_backup=True. If writing the new content
+            fails, returns {"error", "docId", "backupId"}, plus "images" and
+            "dropped_links" when there are any, with any temporary image share
+            revoked: the doc may be empty or partly written, and
+            backupId is the kept copy of its previous content (absent when there was
+            no backup, so it can't be recovered). Content that can't be converted
+            leaves the doc unchanged and returns {"error", "docId"}.
         """
         source = await asyncio.to_thread(
             _read_doc_source_file, local_path, content_format, format_overridable=True
@@ -2137,7 +2168,9 @@ def register(tool):
             source_dir=Path(local_path).parent,
         )
 
-    @tool(annotations=ToolAnnotations(title="Get Document Structure", readOnlyHint=True))
+    @tool(
+        annotations=ToolAnnotations(title="Get Document Structure", readOnlyHint=True), default=True
+    )
     async def get_doc_structure(doc_id: str, ctx: Context = None) -> dict[str, Any]:
         """
         Return the full structural map of a Google Doc body with element indices.
@@ -2154,8 +2187,8 @@ def register(tool):
             - type: "paragraph" | "table" | "sectionBreak" | "tableOfContents"
             - startIndex, endIndex
             Paragraphs also include namedStyleType, text, headingId (Google's internal
-            ID for this heading, present only when namedStyleType is HEADING_1..6 —
-            e.g. "h.abc123"; null otherwise), a runs list (each run has text,
+            ID for this heading, present only when namedStyleType is HEADING_1..6,
+            TITLE or SUBTITLE — e.g. "h.abc123"; null otherwise), a runs list (each run has text,
             bold, italic, underline, strikethrough, font_size, link_url; an
             inline image is a run with type "inlineObject", its inlineObjectId,
             and its own startIndex/endIndex, and empty text), and
@@ -2165,7 +2198,8 @@ def register(tool):
             every list paragraph reports a level). Use this to detect a
             markdown-to-Doc conversion that flattened an intended nested list —
             sibling paragraphs that should differ in depth but share
-            the same nestingLevel — then fix it with create_paragraph_bullets.
+            the same nestingLevel — then fix it with create_paragraph_bullets
+            (if it isn't listed, through run_tool where available).
             Tables include rows, columns, and a cells list (each cell has row, col,
             startIndex, endIndex, paragraphStartIndex, text).
 
@@ -2173,8 +2207,7 @@ def register(tool):
             headingId is the piece needed to build a working in-doc jump link: set
             link_url via style_doc_range to
             f"https://docs.google.com/document/d/{doc_id}/edit?tab=t.0#heading={heading_id}"
-            — an ordinary URL, no special Link-object field required. Confirmed live
-            2026-07-24 (issue #409).
+            — an ordinary URL, no special Link-object field required.
         """
         lc = ctx.request_context.lifespan_context
         try:
@@ -2315,14 +2348,14 @@ def register(tool):
             "elements": elements,
         }
 
-    @tool(annotations=ToolAnnotations(title="Find in Document", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="Find in Document", readOnlyHint=True), default=True)
     async def find_in_doc(
         doc_id: str,
         query: str,
         regex: bool = False,
         case_sensitive: bool = False,
         max_results: int = 50,
-        local_path: str | None = None,
+        local_path: NullableRef = None,
         ctx: Context = None,
     ) -> list[dict[str, Any]] | dict[str, Any]:
         """
@@ -2361,9 +2394,9 @@ def register(tool):
             if query is an invalid regex, or if the Docs API call itself fails
             (e.g. doc_id doesn't exist). max_results bounds match count, not
             response size — matched context can still be large. Raises
-            ValueError if the response exceeds a safety cap (see
-            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured
-            default) and local_path is not set — lower max_results, or pass local_path. If
+            ValueError if the response exceeds a safety cap (set by the server's
+            MAX_TOOL_RESPONSE_CHARS) and local_path is not set — lower max_results, or pass
+            local_path. If
             local_path is set, returns {local_path, doc_id, query, match_count,
             bytes_written} instead.
         """

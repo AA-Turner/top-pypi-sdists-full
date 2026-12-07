@@ -1,6 +1,7 @@
 use insta::assert_snapshot;
 
 use super::hover;
+use crate::test_utils::Fixture;
 
 #[test]
 fn abs_string_argument() {
@@ -285,6 +286,13 @@ select b'10$010';
 }
 
 #[test]
+fn bit_string_non_ascii() {
+    let fixture = Fixture::new_allow_errors("select b'é$0 é';");
+    let hover = crate::hover::hover(fixture.db(), fixture.marker().offset_before());
+    assert_snapshot!(hover.map(|hover| hover.snippet).unwrap_or_default(), @"");
+}
+
+#[test]
 fn bit_string_keeps_width() {
     assert_snapshot!(hover(r"
 select b'0$00';
@@ -315,7 +323,7 @@ select b'$0';
 }
 
 #[test]
-fn byte_string() {
+fn hex_string() {
     assert_snapshot!(hover(r"
 select x'1A$03F';
 "), @"
@@ -330,7 +338,7 @@ select x'1A$03F';
 }
 
 #[test]
-fn byte_string_keeps_width() {
+fn hex_string_keeps_width() {
     assert_snapshot!(hover(r"
 select x'0F$0F';
 "), @"
@@ -345,7 +353,7 @@ select x'0F$0F';
 }
 
 #[test]
-fn byte_string_empty() {
+fn hex_string_empty() {
     assert_snapshot!(hover(r"
 select x'$0';
 "), @"

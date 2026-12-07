@@ -256,6 +256,7 @@ setup(
     maintainer_email="pavol@rusnak.io",
     url="https://github.com/trezor/cython-hidapi",
     package_dir={"hid": "hidapi/*"},
+    python_requires=">=3.10",
     classifiers=[
         "Operating System :: MacOS :: MacOS X",
         "Operating System :: Microsoft :: Windows",
@@ -267,6 +268,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
     ],
     ext_modules=cythonize(modules, language_level=3),
     setup_requires=["setuptools>=19.0"],

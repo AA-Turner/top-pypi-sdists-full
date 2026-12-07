@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import starmap
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, final, override
 
@@ -11,20 +12,23 @@ from sarj_python_lint.rule_base import (
     Diagnostic,
     ExampleFile,
     ExampleOutcome,
-    Rule,
+    ProjectRule,
     RuleCategory,
     RuleDocumentation,
     RuleExample,
     Severity,
 )
+from sarj_python_lint.rules._ast_names import root_node as _root
 from sarj_python_lint.rules._imports import ImportIndex
 from sarj_python_lint.rules._logging import LOG_METHODS
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._project_index import SymbolRef
 from sarj_python_lint.rules.prefer_class_row import PreferClassRow
 
 
 if TYPE_CHECKING:
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rules._project_index import ClassSummary, ProjectIndexSet
 
 
 _BASE_MODELS = frozenset({"pydantic.BaseModel", "pydantic.main.BaseModel"})
@@ -32,6 +36,15 @@ _VALIDATION_ERRORS = frozenset({"pydantic.ValidationError", "pydantic_core.Valid
 _SEQUENCES = frozenset({"typing.List", "typing.Tuple", "typing.Sequence", "collections.abc.Sequence"})
 _ROW_FACTORIES = frozenset({"psycopg.rows.dict_row", "psycopg.rows.class_row"})
 _SCOPES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_ROOT_MODELS = frozenset({"pydantic.RootModel", "pydantic.root_model.RootModel"})
+_PROJECT_MODEL_BASES = frozenset(
+    starmap(SymbolRef, (qualified.rpartition(".")[::2] for qualified in _BASE_MODELS | _ROOT_MODELS))
+)
+_MAX_ANCESTRY = 8
+_BATCH_SAFE_OPTIONS = frozenset({("from_attributes", True), ("strict", False)})
+_MIN_POSITIONAL_FIELDS = 2
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+type _Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 
 
 @dataclass(frozen=True)
@@ -53,11 +66,11 @@ class _ValidatedAppend:
 
 
 @final
-class PreferDeclarativeBatchValidation(Rule):
+class PreferDeclarativeBatchValidation(ProjectRule):
     id = "prefer-declarative-batch-validation"
     code = "SARJ494"
     documentation: ClassVar[RuleDocumentation | None] = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Validate a homogeneous Pydantic batch with a declared collection contract.",
         rationale=(
             "Per-record validation comprehensions and catch/log/drop builders spread a collection contract "
@@ -65,17 +78,21 @@ class PreferDeclarativeBatchValidation(Rule):
             "makes the batch's error policy explicit."
         ),
         remediation=(
-            "Use class_row(Model) for unchanged Psycopg model rows, or a named RootModel[list[Model]] for "
-            "collection validation. Declare whether invalid records reject the batch or are intentionally omitted "
-            "(for example with OnErrorOmit). Preserve required logging and rejection reports."
+            "Use class_row(Model) for unchanged Psycopg model rows, or validate the collection once with a "
+            "module-level TypeAdapter(list[Model]) or a named RootModel[list[Model]]. Declare whether invalid records "
+            "reject the batch or are intentionally omitted (for example with OnErrorOmit). Preserve required logging "
+            "and rejection reports. When each item is another model's dump, give both models one shared field type so "
+            "no per-item conversion is needed. When rows are unpacked by position, declare a row model with named "
+            "fields (nested models for inner rows) and validate the rows once."
         ),
         category=RuleCategory.MAINTAINABILITY,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Only locally proven, undecorated Pydantic BaseModel classes, local inheritance and unique aliases are recognized; imported application models and dynamic ancestry remain unreported.",
-            "Inputs must be a literal collection, an unambiguous list/tuple/Sequence declaration, or materialized rows from a locally bound Psycopg dict_row/class_row cursor. Unknown and streaming iterables are excluded.",
-            "Comprehensions must have one synchronous generator and no filter. Loops require an adjacent fresh list and one validation-only try block with a proven ValidationError handler that only logs and drops a record.",
-            "Changing models or context, preprocessing, rejection reports, secondary effects, observable loop locals, and validation options other than literal from_attributes=True are excluded.",
+            "Locally proven, undecorated Pydantic BaseModel classes, local inheritance and unique aliases are recognized, as are first-party models imported (absolutely or relatively) under an unrebound name whose project-indexed ancestry reaches BaseModel or RootModel. Dynamic ancestry and third-party models remain unreported.",
+            "The homogeneous-batch form remains a warning because a batch can change error aggregation and omission. Two per-item shapes are errors in any comprehension: re-validating each item's model_dump() as another proven model, and building a proven model from two or more positional fields of each row (or unpacking a proven RootModel's rows into names). Merged dumps, preprocessing and extra per-item data abstain.",
+            "Inputs must be a literal collection, an unambiguous list/tuple/Sequence declaration, materialized rows from a locally bound Psycopg dict_row/class_row cursor, a slice of one of these, or a decoded JSON body (a no-argument .json() call, optionally awaited and subscripted with string keys). Unknown and streaming iterables are excluded.",
+            "Comprehensions must have one synchronous generator and no filter: a list comprehension, or a generator expression passed as the only argument to builtin list() or tuple(). Loops require an adjacent fresh list and one validation-only try block with a proven ValidationError handler that only logs and drops a record.",
+            "Changing models or context, preprocessing, rejection reports, secondary effects, observable loop locals, and validation options other than literal from_attributes=True and strict=False are excluded; strict=True also rejects a non-list batch.",
             "Simple append loops remain owned by Ruff PERF401; its resulting model-validation comprehension is checked here. Proven SARJ013 cursor conversions take precedence over this warning.",
             "There is no autofix: collection validation can change error aggregation, record omission, logging, evaluation after the first invalid record, and failure timing. Tests, generated files and vendor sources are excluded.",
         ),
@@ -92,6 +109,22 @@ class PreferDeclarativeBatchValidation(Rule):
                     ),
                 ),
                 focus_path=PurePosixPath("app/batches.py"),
+                expected_count=1,
+            ),
+            RuleExample(
+                example_id="per-item-dump-revalidation",
+                title="Each item is dumped and re-validated as another model",
+                outcome=ExampleOutcome.MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/sinks.py",
+                        "from pydantic import BaseModel\nclass Update(BaseModel):\n    name: str\n"
+                        "class Field(BaseModel):\n    name: str\n"
+                        "def convert(updates: list[Update]):\n"
+                        "    return [Field.model_validate(update.model_dump()) for update in updates]\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/sinks.py"),
                 expected_count=1,
                 public=True,
             ),
@@ -125,15 +158,44 @@ class PreferDeclarativeBatchValidation(Rule):
             or context.tree is None
         ):
             return []
-        candidates = [node for node in context.nodes(ast.ListComp, ast.For) if _may_validate_batch(node)]
-        if not candidates:
+        candidates = [
+            node for node in context.nodes(ast.ListComp, ast.GeneratorExp, ast.For) if _may_validate_batch(node)
+        ]
+        shaped = [node for node in context.nodes(*_COMPREHENSIONS) if _may_reshape(node)]
+        if not candidates and not shaped:
             return []
         facts = _Facts(context)
         if facts.provenance.wildcard or facts.provenance.dynamic_namespace:
             return []
+        findings = [
+            *self._reshape_findings(context, shaped, facts),
+            *self._batch_findings(context, candidates, facts),
+        ]
+        return sorted(findings, key=lambda finding: (finding.line, finding.col))
+
+    def _reshape_findings(
+        self, context: PythonFileContext, shaped: list[_Comprehension], facts: _Facts
+    ) -> list[Diagnostic]:
+        return [
+            Diagnostic(
+                path=context.path,
+                line=node.lineno,
+                col=node.col_offset + 1,
+                code=self.code,
+                severity=Severity.ERROR,
+                message=message,
+            )
+            for node in shaped
+            if (message := _reshape_message(node, facts)) is not None
+            and not context.suppressions.is_suppressed(node.lineno, self.code)
+        ]
+
+    def _batch_findings(
+        self, context: PythonFileContext, candidates: list[ast.ListComp | ast.GeneratorExp | ast.For], facts: _Facts
+    ) -> list[Diagnostic]:
         findings: list[Diagnostic] = []
         for node in candidates:
-            matched = _comprehension(node, facts) if isinstance(node, ast.ListComp) else _drop_loop(node, facts)
+            matched = _drop_loop(node, facts) if isinstance(node, ast.For) else _comprehension(node, facts)
             if matched is None:
                 continue
             model, batch = matched
@@ -153,12 +215,13 @@ class PreferDeclarativeBatchValidation(Rule):
                     severity=Severity.WARNING,
                     message=(
                         f"per-record validation of `{model}` builds a homogeneous batch; use class_row({model}) "
-                        "for unchanged database rows, or a named RootModel collection with an explicit reject-or-omit "
-                        "policy; preserve required error reporting and logging"
+                        f"for unchanged database rows, or validate the collection once with a module-level "
+                        f"TypeAdapter(list[{model}]) or a named RootModel collection with an explicit reject-or-omit policy; "
+                        "preserve required error reporting and logging"
                     ),
                 )
             )
-        return sorted(findings, key=lambda finding: (finding.line, finding.col))
+        return findings
 
 
 class _Facts:
@@ -234,6 +297,8 @@ class _Facts:
                 return reference in bases
             case ast.Subscript():
                 return True
+            case ast.BinOp(op=ast.BitOr()) | ast.Tuple():
+                return _in_annotation(reference, self)
             case (
                 ast.arg(annotation=slot)
                 | ast.AnnAssign(annotation=slot)
@@ -263,6 +328,8 @@ class _Facts:
         if not isinstance(expression, ast.Name) or expression.id in self.provenance.external_bindings:
             return False
         bindings = self.bindings(expression.id, expression)
+        if len(bindings) == 1 and isinstance(bindings[0], ast.alias):
+            return self.project_model(expression)
         if len(bindings) != 1 or bindings[0] in seen or not self._safe_type_binding(bindings[0], seen):
             return False
         binding = bindings[0]
@@ -279,6 +346,41 @@ class _Facts:
             return False
         base = binding.bases[0]
         return self.qualified(base) in _BASE_MODELS or self.model(base, seen | {binding})
+
+    def project_model(self, expression: ast.Name) -> bool:
+        project = self.context.session.project
+        tree = self.context.tree
+        if project is None or tree is None or expression.id in self.provenance.mutated:
+            return False
+        if (unit := project.unit_or_source(self.context.path, self.context.source, tree)) is None:
+            return False
+        summary = project.class_for(unit, expression)
+        if summary is None and (symbol := project.resolve(unit, expression)) is not None:
+            target = project.source_unit(symbol.module)
+            summary = project.class_for(target, ast.Name(id=symbol.name, ctx=ast.Load())) if target else None
+        return summary is not None and _pydantic_ancestry(project, summary, _MAX_ANCESTRY)
+
+    def declared_model(
+        self, expression: ast.expr, bases: frozenset[str] = _BASE_MODELS | _ROOT_MODELS, depth: int = _MAX_ANCESTRY
+    ) -> bool:
+        match expression:
+            case ast.Name(id=name) if depth and name not in self.provenance.external_bindings:
+                pass
+            case _:
+                return False
+        match self.bindings(name, expression):
+            case (ast.alias(),):
+                return self.project_model(expression)
+            case (ast.ClassDef(decorator_list=[]) as binding,) if not any(
+                _binds_validation(member) for member in binding.body
+            ):
+                return any(
+                    self.qualified(base.value if isinstance(base, ast.Subscript) else base) in bases
+                    or self.declared_model(base, bases, depth - 1)
+                    for base in binding.bases
+                )
+            case _:
+                return False
 
     def _safe_type_binding(self, binding: ast.AST, seen: frozenset[ast.AST]) -> bool:
         name = (
@@ -303,7 +405,7 @@ class _Facts:
                 return read in bases
             case ast.Call():
                 return parent.func is read or self._class_row_consumer(parent, read)
-            case ast.Subscript() | ast.arg():
+            case ast.Subscript() | ast.Tuple() | ast.BinOp(op=ast.BitOr()) | ast.arg():
                 return _in_annotation(read, self)
             case ast.Assign() | ast.AnnAssign():
                 return _in_annotation(read, self) or self._type_alias(parent, read, seen)
@@ -327,6 +429,10 @@ class _Facts:
                 return _Batch()
             case ast.Name():
                 return self._named_batch(expression, seen)
+            case ast.Subscript(value=value, slice=ast.Slice()):
+                return self.batch(value, seen)
+            case _ if _decoded_json(expression):
+                return _Batch()
             case _:
                 pass
         value = expression.value if isinstance(expression, ast.Await) else expression
@@ -424,10 +530,106 @@ class _Facts:
         return not any(keyword.arg is None for keyword in call.keywords)
 
 
-def _root(expression: ast.expr) -> ast.Name | None:
-    while isinstance(expression, ast.Attribute):
-        expression = expression.value
-    return expression if isinstance(expression, ast.Name) else None
+def _pydantic_ancestry(project: ProjectIndexSet, summary: ClassSummary, depth: int) -> bool:
+    if depth == 0:
+        return False
+    for base in summary.bases:
+        if base in _PROJECT_MODEL_BASES:
+            return True
+        unit = project.source_unit(base.module)
+        parent = project.class_for(unit, ast.Name(id=base.name, ctx=ast.Load())) if unit is not None else None
+        if parent is not None and _pydantic_ancestry(project, parent, depth - 1):
+            return True
+    return False
+
+
+def _may_reshape(node: _Comprehension) -> bool:
+    generator = node.generators[0]
+    return (
+        len(node.generators) == 1
+        and not generator.is_async
+        and (isinstance(generator.target, ast.Tuple) or _is_validation_call(_element(node)))
+    )
+
+
+def _element(node: _Comprehension) -> ast.expr:
+    return node.value if isinstance(node, ast.DictComp) else node.elt
+
+
+def _reshape_message(node: _Comprehension, facts: _Facts) -> str | None:
+    generator = node.generators[0]
+    if isinstance(generator.target, ast.Tuple):
+        return _unpacked_root_rows(generator, facts)
+    if not isinstance(generator.target, ast.Name):
+        return None
+    call = _element(node)
+    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or len(call.args) != 1:
+        return None
+    target = generator.target.id
+    model = call.func.value
+    if call.keywords or not facts.declared_model(model):
+        return None
+    name = ast.unparse(model)
+    argument = call.args[0]
+    if _dump_of(argument, target) is not None:
+        return (
+            f"each `{target}` is dumped and re-validated as `{name}`; give both models one shared field type so no "
+            f"per-item conversion is needed, or validate the dumped list once with a module-level "
+            f"TypeAdapter(list[{name}])"
+        )
+    if _positional_fields(argument, target) >= _MIN_POSITIONAL_FIELDS:
+        return (
+            f"`{name}` is built from positional fields of each `{target}`; read named rows and validate them once "
+            f"with a module-level TypeAdapter(list[{name}]) so the loop stops re-deriving structure"
+        )
+    return None
+
+
+def _unpacked_root_rows(generator: ast.comprehension, facts: _Facts) -> str | None:
+    rows = generator.iter
+    if not (
+        isinstance(rows, ast.Attribute)
+        and rows.attr == "root"
+        and isinstance(rows.value, ast.Call)
+        and isinstance(rows.value.func, ast.Attribute)
+        and rows.value.func.attr in {"model_validate", "model_validate_json"}
+        and facts.declared_model(rows.value.func.value, _ROOT_MODELS)
+    ):
+        return None
+    name = ast.unparse(rows.value.func.value)
+    return (
+        f"rows of `{name}` are unpacked by position; declare a row model with named fields (nested models for inner "
+        "rows) and validate the rows once, so the loop reads fields by name"
+    )
+
+
+def _dump_of(argument: ast.expr, target: str) -> ast.Call | None:
+    match argument:
+        case ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr="model_dump"), args=[]) if name == target:
+            return argument
+        case _:
+            return None
+
+
+def _positional_fields(argument: ast.expr, target: str) -> int:
+    match argument:
+        case ast.Dict(keys=keys, values=values) if all(isinstance(key, ast.Constant) for key in keys):
+            return sum(_positional_read(value, target) for value in values)
+        case ast.Call(func=ast.Name(id="dict"), args=[ast.Call(func=ast.Name(id="zip"), args=[_, ast.Name(id=name)])]):
+            return _MIN_POSITIONAL_FIELDS if name == target else 0
+        case _:
+            return 0
+
+
+def _positional_read(value: ast.expr, target: str) -> bool:
+    return any(
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == target
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, int)
+        for node in ast.walk(value)
+    )
 
 
 def _import_name(expression: ast.expr, index: ImportIndex) -> str | None:
@@ -501,18 +703,18 @@ def _validation(value: ast.expr, item: str, facts: _Facts) -> str | None:
         or not facts.model(value.func.value)
     ):
         return None
-    if value.keywords and not (
-        len(value.keywords) == 1
-        and value.keywords[0].arg == "from_attributes"
-        and isinstance(value.keywords[0].value, ast.Constant)
-        and value.keywords[0].value.value is True
+    if not all(
+        isinstance(keyword.value, ast.Constant)
+        and isinstance(keyword.value.value, bool)
+        and (keyword.arg, keyword.value.value) in _BATCH_SAFE_OPTIONS
+        for keyword in value.keywords
     ):
         return None
     return ast.unparse(value.func.value)
 
 
-def _comprehension(node: ast.ListComp, facts: _Facts) -> tuple[str, _Batch] | None:
-    if len(node.generators) != 1:
+def _comprehension(node: ast.ListComp | ast.GeneratorExp, facts: _Facts) -> tuple[str, _Batch] | None:
+    if len(node.generators) != 1 or (isinstance(node, ast.GeneratorExp) and not _collected(node, facts)):
         return None
     generator = node.generators[0]
     if generator.is_async or generator.ifs or not isinstance(generator.target, ast.Name):
@@ -524,8 +726,26 @@ def _comprehension(node: ast.ListComp, facts: _Facts) -> tuple[str, _Batch] | No
     return (model, batch) if model is not None else None
 
 
-def _may_validate_batch(node: ast.ListComp | ast.For) -> bool:
-    if isinstance(node, ast.ListComp):
+def _collected(node: ast.GeneratorExp, facts: _Facts) -> bool:
+    match facts.context.parents.get(node):
+        case ast.Call(func=ast.Name(id="list" | "tuple") as builtin, args=[argument], keywords=[]):
+            return argument is node and facts.builtin(builtin.id, builtin)
+        case _:
+            return False
+
+
+def _decoded_json(expression: ast.expr) -> bool:
+    match expression:
+        case ast.Subscript(value=value, slice=ast.Constant(value=str())) | ast.Await(value=value):
+            return _decoded_json(value)
+        case ast.Call(func=ast.Attribute(attr="json"), args=[], keywords=[]):
+            return True
+        case _:
+            return False
+
+
+def _may_validate_batch(node: ast.ListComp | ast.GeneratorExp | ast.For) -> bool:
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
         return _is_validation_call(node.elt)
     if not node.body or not isinstance(node.body[0], ast.Try):
         return False

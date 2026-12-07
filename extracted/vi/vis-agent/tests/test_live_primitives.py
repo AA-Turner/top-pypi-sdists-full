@@ -2,11 +2,11 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor, wait
-from pathlib import Path
 
 import blockether.vis as vis
 import pytest
 from blockether.vis import _contracts, _outside
+from sdk_paths import CONTRACT, VIS
 
 
 @pytest.fixture(autouse=True)
@@ -134,8 +134,7 @@ def test_operator_presses_wake_the_producer_and_are_counted(backend):
 
 def test_shared_fixture_covers_every_primitive_and_spinner():
     fixture = (
-        Path(__file__).parents[2]
-        / "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
+        CONTRACT / "fixtures/live-primitives.json"
     )
     from blockether.vis._contracts import definition
 
@@ -165,7 +164,7 @@ def test_shared_fixture_covers_every_primitive_and_spinner():
 def test_documented_review_example_accepts_a_real_operator_press(monkeypatch, backend):
     import re
 
-    document = Path(__file__).parents[3] / "resources/vis-docs/live-views.md"
+    document = VIS / "resources/vis-docs/live-views.md"
     example = next(
         block
         for block in re.findall(r"```python\n(.*?)\n```", document.read_text(), re.S)
@@ -336,9 +335,7 @@ def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
 
 
 def _canvas_fixture():
-    path = Path(__file__).parents[2] / (
-        "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
-    )
+    path = CONTRACT / "fixtures/live-primitives.json"
     return next(
         node for node in json.loads(path.read_text())["nodes"] if node["id"] == "canvas"
     )
@@ -975,7 +972,7 @@ def test_an_empty_layout_is_refused_where_it_was_written():
 def test_stat_and_step_updates_carry_the_label_the_schema_requires(
     monkeypatch, host_kind
 ):
-    # The evals watch view sent a counter update without its label, and the host
+    # The watch view sent a counter update without its label, and the host
     # refused it. The recorder now refuses the same patch, as the View schema says.
     nodes = [
         vis.ui.stat(
@@ -1168,8 +1165,7 @@ def test_a_panel_view_pushes_events_to_its_open_callback(backend):
 
 def _fixture_timeline():
     fixture = (
-        Path(__file__).parents[2]
-        / "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
+        CONTRACT / "fixtures/live-primitives.json"
     )
     nodes = json.loads(fixture.read_text())["nodes"]
     return next(node for node in nodes if node["type"] == "timeline")
@@ -1339,8 +1335,7 @@ def test_a_datetime_input_holds_a_value_to_its_mode_and_bounds(monkeypatch, host
 
 LOG_CASES = json.loads(
     (
-        Path(__file__).parents[2]
-        / "vis-contract/resources/vis-contract/fixtures/app-log.json"
+        CONTRACT / "fixtures/app-log.json"
     ).read_text()
 )["cases"]
 

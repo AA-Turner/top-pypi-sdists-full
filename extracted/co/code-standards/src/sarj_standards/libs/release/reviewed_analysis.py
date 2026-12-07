@@ -19,9 +19,11 @@ import typer
 from sarj_standards.libs.json_boundary import parse_unique_json
 from sarj_standards.libs.release.ci_artifacts import (
     RepositoryId,
+    SourceCommit,
     TestedArtifact,
     WorkflowRunAttempt,
     WorkflowRunId,
+    github_api as _api,
 )
 from sarj_standards.libs.release.process import (
     ProcessFailureError,
@@ -67,7 +69,7 @@ class AnalysisProof(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True, strict=True)
     schema_version: Literal[1]
     repository: str
-    source_commit: str = Field(pattern=_SHA_PATTERN, min_length=40, max_length=40)
+    source_commit: SourceCommit = Field(pattern=_SHA_PATTERN, min_length=40, max_length=40)
     comparison_base: str = Field(pattern=_SHA_PATTERN, min_length=40, max_length=40)
     tree: str = Field(pattern=_SHA_PATTERN, min_length=40, max_length=40)
     run_id: WorkflowRunId = Field(gt=0)
@@ -97,7 +99,7 @@ class VerifiedReviewedAnalysis:
     reason: ClassVar[str] = "verified identical reviewed Git tree"
     source_run: WorkflowRunId
     run_attempt: WorkflowRunAttempt
-    source_commit: str
+    source_commit: SourceCommit
     tree: str
     comparison_base: str
     checks: tuple[CheckKind, *tuple[CheckKind, ...]]
@@ -417,7 +419,7 @@ def _reuse(
     return VerifiedReviewedAnalysis(
         source_run=run.run_id,
         run_attempt=run.run_attempt,
-        source_commit=sha,
+        source_commit=SourceCommit(sha),
         tree=tree,
         comparison_base=base,
         checks=(checks[0], *checks[1:]),
@@ -481,12 +483,6 @@ def _verified_checks(
             )
         verified.append(kind)
     return tuple(verified)
-
-
-def _api(root: Path, endpoint: str, runner: ProcessRunner) -> str:
-    document = runner(("gh", "api", "--method", "GET", endpoint), cwd=root, capture_output=True).stdout
-    parse_unique_json(document)
-    return document
 
 
 def main(argv: Sequence[str] | None = None) -> int:

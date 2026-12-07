@@ -174,7 +174,7 @@ class API:
 
         if response.headers.get("x-total-count"):
             b = response.json()
-            b["total_count"] = response.headers.get("x-total-count")
+            b["total_count"] = int(response.headers["x-total-count"])
             b = json.dumps(b)
             response._content = bytes(b, "utf-8")
 
@@ -186,7 +186,11 @@ class API:
 
     def _throw_on_error(self, res: requests.Response) -> None:
         if res.status_code is not None and res.status_code >= 400:
-            data = res.json()
+            data = None
+            try:
+                data = res.json()
+            except requests.exceptions.JSONDecodeError:
+                pass
 
             if data:
                 if "message" in data:

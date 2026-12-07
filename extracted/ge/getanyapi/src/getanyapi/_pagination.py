@@ -36,6 +36,7 @@ from typing import (
 
 from pydantic import BaseModel
 
+from ._hydrate import hydrate_model, parse_bare_run_result, parse_run_result
 from ._idempotency import page_idempotency_key
 from ._transport import as_dict, validate_run_result
 from .types import (
@@ -90,21 +91,21 @@ def _validate_page(
     data_model: type[BaseModel] | None,
     bare: bool,
 ) -> RunResult[Any] | BareRunResult[Any]:
-    """Validate a raw run dict into the typed page result (found-data or bare)."""
+    """Parse a raw run dict into the typed page result (found-data or bare)."""
     if bare:
         if data_model is None:
             return AnyBareRunResult.model_validate(raw)
-        return BareRunResult[data_model].model_validate(raw)  # type: ignore[valid-type]
+        return parse_bare_run_result(raw, data_model)
     if data_model is None:
         return validate_run_result(raw)
-    return RunResult[data_model].model_validate(raw)  # type: ignore[valid-type]
+    return parse_run_result(raw, data_model)
 
 
 def _validate_item(item: object, item_model: type[BaseModel] | None) -> Any:
-    """Validate one page item into its pydantic model (or pass scalars through)."""
+    """Hydrate one page item into its pydantic model (or pass scalars through)."""
     if item_model is None:
         return item
-    return item_model.model_validate(item)
+    return hydrate_model(item_model, item)
 
 
 class Paginator(Generic[Item, Data]):

@@ -32,6 +32,13 @@ from .ua_utils import data_type_to_variant_type, value_to_datavalue
 
 _logger = logging.getLogger(__name__)
 
+_SIGNED_INTEGER_BITS = {
+    ua.VariantType.SByte: 8,
+    ua.VariantType.Int16: 16,
+    ua.VariantType.Int32: 32,
+    ua.VariantType.Int64: 64,
+}
+
 
 def _check_results(results: list[ua.StatusCode], reqlen: int = 1) -> None:
     if not len(results) == reqlen:
@@ -50,6 +57,16 @@ def _to_nodeid(nodeid: Node | ua.NodeId | str | int) -> ua.NodeId:
     if isinstance(nodeid, str):
         return ua.NodeId.from_string(nodeid)
     raise ua.UaError(f"Could not resolve '{nodeid}' to a type id")
+
+
+def _wrap_signed(value: int, variant_type: ua.VariantType) -> int:
+    bits = _SIGNED_INTEGER_BITS.get(variant_type)
+    if bits is None:
+        return value
+    value &= (1 << bits) - 1
+    if value >= 1 << (bits - 1):
+        value -= 1 << bits
+    return value
 
 
 class Node:
@@ -299,14 +316,14 @@ class Node:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = ua.ua_binary.set_bit(dv.Value.Value, bit)
+        val = _wrap_signed(ua.ua_binary.set_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def unset_attr_bit(self, attr: ua.AttributeIds, bit: ua.AccessLevel | int) -> None:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = ua.ua_binary.unset_bit(dv.Value.Value, bit)
+        val = _wrap_signed(ua.ua_binary.unset_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def set_read_only(self) -> None:
@@ -725,16 +742,7 @@ class Node:
         Read raw history of a node, low-level function
         result code from server is checked and an exception is raised in case of error
         """
-        valueid = ua.HistoryReadValueId()
-        valueid.NodeId = self.nodeid
-        valueid.IndexRange = ""
-        valueid.ContinuationPoint = continuation_point
-        params = ua.HistoryReadParameters()
-        params.HistoryReadDetails = details
-        params.TimestampsToReturn = ua.TimestampsToReturn.Both
-        params.ReleaseContinuationPoints = False
-        params.NodesToRead.append(valueid)
-        return (await self.session.history_read(params))[0]
+        return await self._history_read(details, continuation_point)
 
     async def history_update(self, details: ua.HistoryUpdateDetails) -> ua.HistoryUpdateResult:
         """
@@ -775,11 +783,17 @@ class Node:
         evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
         evfilter = await get_filter_from_event_type(evtype_nodes)
         details.Filter = evfilter
-        result = await self.history_read_events(details)
-        result.StatusCode.check()
         event_res = []
-        for res in result.HistoryData.Events:  # type: ignore[attr-defined]
-            event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+        continuation_point = None
+        while True:
+            previous_continuation_point = continuation_point
+            result = await self._history_read(details, continuation_point)
+            result.StatusCode.check()
+            continuation_point = result.ContinuationPoint
+            for res in result.HistoryData.Events:  # type: ignore[attr-defined]
+                event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+            if continuation_point is None or continuation_point == previous_continuation_point or numvalues > 0:
+                break
         return event_res
 
     async def history_read_events(self, details: ua.ReadEventDetails) -> ua.HistoryReadResult:
@@ -787,9 +801,15 @@ class Node:
         Read event history of a node, low-level function
         result code from server is checked and an exception is raised in case of error
         """
+        return await self._history_read(details)
+
+    async def _history_read(
+        self, details: ua.ReadRawModifiedDetails | ua.ReadEventDetails, continuation_point: bytes | None = None
+    ) -> ua.HistoryReadResult:
         valueid = ua.HistoryReadValueId()
         valueid.NodeId = self.nodeid
         valueid.IndexRange = ""
+        valueid.ContinuationPoint = continuation_point
         params = ua.HistoryReadParameters()
         params.HistoryReadDetails = details
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
@@ -818,7 +838,11 @@ class Node:
         return ditem
 
     async def delete_reference(
-        self, target: Node | ua.NodeId | str | int, reftype: Node | ua.NodeId | str | int, forward: bool = True, bidirectional: bool = True
+        self,
+        target: Node | ua.NodeId | str | int,
+        reftype: Node | ua.NodeId | str | int,
+        forward: bool = True,
+        bidirectional: bool = True,
     ) -> None:
         """
         Delete given node's references from address space

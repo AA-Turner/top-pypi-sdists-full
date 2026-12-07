@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: aiounifi
-Version: 103
+Version: 104
 Summary: Python library for communicating with UniFi Network Controller API
 Author-email: Robert Svensson <Kane610@users.noreply.github.com>
 License: MIT
@@ -17,27 +17,31 @@ Classifier: Topic :: Home Automation
 Requires-Python: >=3.13.0
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: aiohttp>3.9
-Requires-Dist: orjson>3.9
-Requires-Dist: pyotp>=2.9
-Requires-Dist: segno>=1.5.2
+Requires-Dist: aiohttp>=3.14.5
+Requires-Dist: orjson>=3.13.0
+Requires-Dist: pyotp>=2.12.2
+Requires-Dist: segno>=1.6.6
 Provides-Extra: requirements
 Requires-Dist: aiohttp==3.14.5; extra == "requirements"
 Requires-Dist: orjson==3.13.0; extra == "requirements"
-Requires-Dist: pyotp==2.11.2; extra == "requirements"
+Requires-Dist: pyotp==2.12.2; extra == "requirements"
 Requires-Dist: segno==1.6.6; extra == "requirements"
 Provides-Extra: requirements-test
 Requires-Dist: aioresponses==0.7.9; extra == "requirements-test"
 Requires-Dist: mypy==2.4.1; extra == "requirements-test"
+Requires-Dist: packaging==26.4; extra == "requirements-test"
 Requires-Dist: pytest==9.2.0; extra == "requirements-test"
 Requires-Dist: pytest-aiohttp==1.1.1; extra == "requirements-test"
 Requires-Dist: pytest-asyncio==1.5.0; extra == "requirements-test"
 Requires-Dist: pytest-cov==7.1.0; extra == "requirements-test"
 Requires-Dist: ruff==0.17.6; extra == "requirements-test"
+Requires-Dist: tomlkit==0.15.3; extra == "requirements-test"
 Requires-Dist: trustme==1.2.1; extra == "requirements-test"
+Requires-Dist: ty==0.0.115; extra == "requirements-test"
 Requires-Dist: types-orjson==3.6.2; extra == "requirements-test"
 Provides-Extra: requirements-dev
-Requires-Dist: pre-commit==4.7.0; extra == "requirements-dev"
+Requires-Dist: prek==0.5.12; extra == "requirements-dev"
+Requires-Dist: uv==0.13.10; extra == "requirements-dev"
 Dynamic: license-file
 
 # aiounifi
@@ -90,7 +94,58 @@ Try it from the command line:
 aiounifi 10.0.0.1 -p 443 -k <api-key>
 ```
 
+## Two-factor authentication
+
+When using `Configuration.totp_secret`, pyotp 2.12.2 and later require a
+Base32 secret of at least 112 bits after decoding. Previously accepted shorter
+secrets will fail during 2FA login; reconfigure 2FA on the controller to obtain
+a compliant secret.
+
 ## Publishing
+
+Repository maintenance commands:
+
+```sh
+./script/setup.sh
+./script/bump_dependencies.sh       # Update direct dependencies locally
+./script/bump_dependencies.sh --pr  # Validate and publish dependency updates
+./script/bump_version.sh           # Update dependencies and open a release PR
+./script/check.sh                   # Run CI checks in an isolated environment
+uv run --locked python script/check_install.py  # Check the built wheel and CLI
+```
+
+Setup installs `uv` for the current user if needed, upgrades the Python 3.13
+installation in this checkout's `.uv-python` directory to the latest patch
+available to that version of `uv`, syncs `.venv` from `uv.lock`, and installs
+the configured prek hooks. It preserves extra packages in an existing
+compatible `.venv` and refuses to replace an environment using another
+interpreter. The hooks use the locked environment for Ruff, mypy, and advisory
+`ty` checks; rerun setup after dependency changes to refresh `.venv`.
+CI also reports `ty` diagnostics as an advisory check. The installed-package
+check builds a wheel in a temporary copy and tests it in a separate environment.
+
+Dependency updates select stable direct releases compatible with the minimum
+supported Python. Review the resulting changes, especially major-version
+upgrades. The dependency updater also refreshes `uv.lock`.
+
+Publishing from an up-to-date default branch creates a new branch and PR.
+Dependency publication can also update the current branch's existing open,
+same-repository PR targeting the default branch. The branch must include both
+the latest default branch and its remote counterpart. Only `pyproject.toml`
+and `uv.lock` may have uncommitted changes, and partially staged edits must be
+resolved first.
+
+Version bumps require a clean, up-to-date default branch and increment its
+integer version; pass a higher integer to select a version explicitly, for
+example `./script/bump_version.sh 105`. Publication runs isolated checks and
+reports their results in the PR, but failed checks do not prevent publication.
+If validation fails, project check hooks are skipped for the maintenance
+commit; other Git hooks and publication safeguards still apply.
+`./script/check.sh` remains strict and fails if a check fails. Publication
+requires Python 3.13 or newer, `uv`, Git, and an authenticated GitHub CLI,
+with `origin` pointing to the GitHub repository. If a required step fails,
+completed changes remain in place for inspection. Creating a PR does not
+publish a release or upload to PyPI.
 
 The GitHub release workflow publishes to PyPI using Trusted Publishing and
 generates PEP 740 publish attestations for each distribution.

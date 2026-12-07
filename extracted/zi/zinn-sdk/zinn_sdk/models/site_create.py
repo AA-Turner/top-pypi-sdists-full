@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -13,6 +13,10 @@ from ..models.site_create_canonical_host import SiteCreateCanonicalHost
 from ..models.site_source import SiteSource
 from ..models.stack_type import StackType
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.set_site_mode_request import SetSiteModeRequest
+
 
 T = TypeVar("T", bound="SiteCreate")
 
@@ -183,6 +187,9 @@ class SiteCreate:
         site_tagline (str | Unset): The WordPress **Tagline** (`blogdescription`). Read for a WordPress stack only.
             Omitted or blank leaves WordPress's own tagline. With `site_blueprint_id` it is the COPY's tagline, one line:
             omitted or blank means a fresh one is chosen.
+        site_mode (None | SetSiteModeRequest | Unset): COMINGSOON r1: "add a coming-soon page" on the deploy form, off
+            by default. Same body as `setSiteMode`; validated before anything is created (a refused value is a 422), stored
+            with the site and put on the box when the site first goes live. `mode: live` or omitted = no page.
         force_https (bool | Unset): Redirect http to https at the edge. **Omitted means `true`** — the insecure choice
             has to be asked for and is never reached by leaving the field out.
         plugins (list[str] | Unset): WordPress.org plugin slugs to install and activate while the site is built, on top
@@ -289,6 +296,7 @@ class SiteCreate:
     create_mailbox: bool | Unset = UNSET
     site_title: str | Unset = UNSET
     site_tagline: str | Unset = UNSET
+    site_mode: None | SetSiteModeRequest | Unset = UNSET
     force_https: bool | Unset = UNSET
     plugins: list[str] | Unset = UNSET
     theme: str | Unset = UNSET
@@ -305,6 +313,8 @@ class SiteCreate:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.set_site_mode_request import SetSiteModeRequest  # noqa: PLC0415
+
         product_line = self.product_line
 
         org_id: None | str | Unset
@@ -405,6 +415,14 @@ class SiteCreate:
 
         site_tagline = self.site_tagline
 
+        site_mode: dict[str, Any] | None | Unset
+        if isinstance(self.site_mode, Unset):
+            site_mode = UNSET
+        elif isinstance(self.site_mode, SetSiteModeRequest):
+            site_mode = self.site_mode.to_dict()
+        else:
+            site_mode = self.site_mode
+
         force_https = self.force_https
 
         plugins: list[str] | Unset = UNSET
@@ -504,6 +522,8 @@ class SiteCreate:
             field_dict["site_title"] = site_title
         if site_tagline is not UNSET:
             field_dict["site_tagline"] = site_tagline
+        if site_mode is not UNSET:
+            field_dict["site_mode"] = site_mode
         if force_https is not UNSET:
             field_dict["force_https"] = force_https
         if plugins is not UNSET:
@@ -535,6 +555,8 @@ class SiteCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.set_site_mode_request import SetSiteModeRequest  # noqa: PLC0415
+
         d = dict(src_dict)
         product_line = d.pop("product_line")
 
@@ -705,6 +727,23 @@ class SiteCreate:
 
         site_tagline = d.pop("site_tagline", UNSET)
 
+        def _parse_site_mode(data: object) -> None | SetSiteModeRequest | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                site_mode_type_1 = SetSiteModeRequest.from_dict(data)
+
+                return site_mode_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SetSiteModeRequest | Unset, data)
+
+        site_mode = _parse_site_mode(d.pop("site_mode", UNSET))
+
         force_https = d.pop("force_https", UNSET)
 
         plugins = cast(list[str], d.pop("plugins", UNSET))
@@ -789,6 +828,7 @@ class SiteCreate:
             create_mailbox=create_mailbox,
             site_title=site_title,
             site_tagline=site_tagline,
+            site_mode=site_mode,
             force_https=force_https,
             plugins=plugins,
             theme=theme,

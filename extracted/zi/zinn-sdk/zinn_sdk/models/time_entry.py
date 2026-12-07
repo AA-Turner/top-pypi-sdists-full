@@ -31,6 +31,7 @@ class TimeEntry:
         task_id (None | Unset | UUID):
         task_name (str | Unset):
         client_id (None | Unset | UUID):
+        board_card_id (None | Unset | UUID): The Boards card this time was logged against, if any.
         description (str | Unset):
         billing_run_id (None | Unset | UUID): The run that invoiced this entry. `null` means it is still outstanding.
         billed_rate_minor_per_hour (int | None | Unset):
@@ -59,6 +60,7 @@ class TimeEntry:
     task_id: None | Unset | UUID = UNSET
     task_name: str | Unset = UNSET
     client_id: None | Unset | UUID = UNSET
+    board_card_id: None | Unset | UUID = UNSET
     description: str | Unset = UNSET
     billing_run_id: None | Unset | UUID = UNSET
     billed_rate_minor_per_hour: int | None | Unset = UNSET
@@ -111,6 +113,14 @@ class TimeEntry:
             client_id = str(self.client_id)
         else:
             client_id = self.client_id
+
+        board_card_id: None | str | Unset
+        if isinstance(self.board_card_id, Unset):
+            board_card_id = UNSET
+        elif isinstance(self.board_card_id, UUID):
+            board_card_id = str(self.board_card_id)
+        else:
+            board_card_id = self.board_card_id
 
         description = self.description
 
@@ -179,6 +189,8 @@ class TimeEntry:
             field_dict["task_name"] = task_name
         if client_id is not UNSET:
             field_dict["client_id"] = client_id
+        if board_card_id is not UNSET:
+            field_dict["board_card_id"] = board_card_id
         if description is not UNSET:
             field_dict["description"] = description
         if billing_run_id is not UNSET:
@@ -272,6 +284,23 @@ class TimeEntry:
 
         client_id = _parse_client_id(d.pop("client_id", UNSET))
 
+        def _parse_board_card_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                board_card_id_type_0 = UUID(data)
+
+                return board_card_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        board_card_id = _parse_board_card_id(d.pop("board_card_id", UNSET))
+
         description = d.pop("description", UNSET)
 
         def _parse_billing_run_id(data: object) -> None | Unset | UUID:
@@ -356,6 +385,7 @@ class TimeEntry:
             task_id=task_id,
             task_name=task_name,
             client_id=client_id,
+            board_card_id=board_card_id,
             description=description,
             billing_run_id=billing_run_id,
             billed_rate_minor_per_hour=billed_rate_minor_per_hour,

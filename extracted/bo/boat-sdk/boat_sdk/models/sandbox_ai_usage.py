@@ -34,7 +34,7 @@ class SandboxAiUsage(BaseModel):
     blocked: StrictBool
     usage: List[AiUsageRow]
     totals: AiUsageTotals
-    dollars: Union[StrictFloat, StrictInt] = Field(description="Request charge for the period, at the price per 1,000 requests.")
+    dollars: Union[StrictFloat, StrictInt] = Field(description="Always 0. The proxy is free. Kept for released clients.")
     __properties: ClassVar[List[str]] = ["sandboxId", "name", "blocked", "usage", "totals", "dollars"]
 
     model_config = ConfigDict(

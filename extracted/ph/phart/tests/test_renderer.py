@@ -350,6 +350,58 @@ class TestASCIIRenderer(unittest.TestCase):
         self.assertIn("Alpha Beta", result)
         self.assertNotIn("Alpha\nBeta", result)
 
+    def test_node_label_max_width_wraps_long_label_within_bbox(self):
+        graph = nx.DiGraph()
+        graph.add_node("n1", label="alpha beta gamma delta epsilon")
+
+        renderer = ASCIIRenderer(
+            graph,
+            options=LayoutOptions(
+                bboxes=True,
+                use_labels=True,
+                node_label_max_width=20,
+                use_ascii=True,
+            ),
+        )
+        lines = renderer.render().splitlines()
+        self.assertTrue(any("alpha" in line for line in lines))
+        self.assertTrue(any("epsilon" in line for line in lines))
+        for line in lines:
+            self.assertLessEqual(len(line.rstrip()), 20)
+
+    def test_node_label_max_width_preserves_explicit_newlines(self):
+        graph = nx.DiGraph()
+        graph.add_node("n1", label="Alpha\nBeta")
+
+        renderer = ASCIIRenderer(
+            graph,
+            options=LayoutOptions(
+                bboxes=True,
+                use_labels=True,
+                node_label_max_width=40,
+                use_ascii=True,
+            ),
+        )
+        lines = renderer.render().splitlines()
+        # Budget is wide enough to hold both words, but the author's break wins.
+        self.assertFalse(any("Alpha Beta" in line for line in lines))
+        self.assertTrue(any("Alpha" in line for line in lines))
+        self.assertTrue(any("Beta" in line for line in lines))
+
+    def test_node_label_max_width_is_inert_without_bboxes(self):
+        graph = nx.DiGraph()
+        graph.add_node("n1", label="alpha beta gamma delta epsilon")
+
+        renderer = ASCIIRenderer(
+            graph,
+            options=LayoutOptions(
+                use_labels=True,
+                node_label_max_width=12,
+                use_ascii=True,
+            ),
+        )
+        self.assertIn("alpha beta gamma delta epsilon", renderer.render())
+
     def test_dot_escaped_newline_label_renders_multiline_in_bbox_mode(self):
         dot_string = r'digraph { n1 [label="Alpha\nBeta"]; }'
         renderer = ASCIIRenderer.from_dot(
@@ -1004,6 +1056,114 @@ class TestASCIIRenderer(unittest.TestCase):
 
         self.assertIn("v", down)
         self.assertIn("^", up)
+
+    def test_labels_fall_back_to_node_id_not_arbitrary_attrs(self):
+        """Issue #35: subset=0 used to be shown as the label of node 'display.md'."""
+        renderer = ASCIIRenderer.from_dot(
+            'digraph { "display.md" [subset=0]; x [color=red]; x -> "display.md"; }',
+            use_ascii=True,
+            use_labels=True,
+            node_label_attr="label",
+        )
+        text = renderer.render()
+        self.assertIn("[display.md]", text)
+        self.assertIn("[x]", text)
+        self.assertNotIn("subset", text)
+        self.assertNotIn("color", text)
+
+    def test_labels_still_use_name_attribute(self):
+        graph = nx.DiGraph()
+        graph.add_node("I1", name="Ada Lovelace", subset=0)
+        renderer = ASCIIRenderer(
+            graph, use_ascii=True, use_labels=True, node_label_attr="label"
+        )
+        self.assertIn("[Ada Lovelace]", renderer.render())
+
+    def test_write_to_file_method_still_works(self):
+        """renderer.write_to_file() was removed in 1.5 by accident; 1.x code uses it."""
+        import os
+        import tempfile
+
+        renderer = ASCIIRenderer(nx.DiGraph([("a", "b")]), use_ascii=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out.txt")
+            renderer.write_to_file(path)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), renderer.render())
+
+    def test_renderer_keywords_are_applied(self):
+        """Keyword arguments used to be dropped whenever options existed (always)."""
+        graph = nx.DiGraph([("a", "b")])
+        renderer = ASCIIRenderer(
+            graph, node_style=NodeStyle.ROUND, node_spacing=9, layer_spacing=6
+        )
+        self.assertEqual(renderer.options.node_style, NodeStyle.ROUND)
+        self.assertEqual(renderer.options.node_spacing, 9)
+        self.assertEqual(renderer.options.layer_spacing, 6)
+
+    def test_renderer_keywords_override_options(self):
+        graph = nx.DiGraph([("a", "b")])
+        base = LayoutOptions(node_spacing=7, layer_spacing=3)
+        renderer = ASCIIRenderer(graph, options=base, layer_spacing=5)
+        self.assertEqual(renderer.options.node_spacing, 7)
+        self.assertEqual(renderer.options.layer_spacing, 5)
+        # The caller's options object is not modified.
+        self.assertEqual(base.layer_spacing, 3)
+
+    def test_renderer_passes_any_layout_option_keyword(self):
+        result = ASCIIRenderer.from_dot(
+            "digraph { a -> b }", flow_direction="right", use_ascii=True
+        ).render()
+        self.assertEqual(result.strip(), "[a]->[b]")
+
+    def test_renderer_rejects_unknown_keyword(self):
+        with self.assertRaises(TypeError):
+            ASCIIRenderer(nx.DiGraph([("a", "b")]), flow_dirction="right")
+
+    def test_horizontal_flow_layers_leave_room_for_node_width(self):
+        """Left/right flow must space layers by node width, not node height.
+
+        Layers used to be spaced by node height and then rotated, so nodes
+        wider than the gap overwrote each other ("[3]]]]") and, even when
+        they fit, no edge could be drawn between them.
+        """
+        chain = nx.DiGraph([("A", "B"), ("B", "C"), ("C", "D")])
+        for flow in (FlowDirection.RIGHT, FlowDirection.LEFT):
+            for spacing in (2, 3, 5):
+                with self.subTest(flow=flow, spacing=spacing):
+                    # The gap between layers is layer_spacing - 1 columns,
+                    # mirroring vertical flow: one arrowhead plus a line.
+                    line = "-" * (spacing - 2)
+                    if flow == FlowDirection.RIGHT:
+                        expected = f"[A]{line}>[B]{line}>[C]{line}>[D]"
+                    else:
+                        expected = f"[D]<{line}[C]<{line}[B]<{line}[A]"
+                    result = ASCIIRenderer(
+                        chain,
+                        options=LayoutOptions(
+                            use_ascii=True,
+                            flow_direction=flow,
+                            layer_spacing=spacing,
+                        ),
+                    ).render()
+                    self.assertEqual(result.strip(), expected)
+
+    def test_horizontal_flow_columns_fit_their_widest_node(self):
+        graph = nx.DiGraph([("root", "a_much_longer_name"), ("root", "b")])
+        for flow in (FlowDirection.RIGHT, FlowDirection.LEFT):
+            with self.subTest(flow=flow):
+                renderer = ASCIIRenderer(
+                    graph,
+                    options=LayoutOptions(use_ascii=True, flow_direction=flow),
+                )
+                positions, _w, _h = renderer.layout_manager.calculate_layout()
+                root_x = positions["root"][0]
+                root_end = root_x + renderer.layout_manager._get_node_width("root")
+                for child in ("a_much_longer_name", "b"):
+                    child_x = positions[child][0]
+                    child_end = child_x + renderer.layout_manager._get_node_width(child)
+                    # The root's column and the children's column never overlap.
+                    self.assertTrue(child_x >= root_end or child_end <= root_x)
 
     def test_upward_arrow_is_placed_at_destination_terminal(self):
         edge = nx.DiGraph([("A", "B")])

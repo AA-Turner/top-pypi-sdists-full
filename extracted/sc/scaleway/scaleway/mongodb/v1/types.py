@@ -97,6 +97,7 @@ class MaintenanceStatus(str, Enum, metaclass=StrEnumMeta):
     DONE = "done"
     CANCELLED = "cancelled"
     ONGOING = "ongoing"
+    ERROR = "error"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -151,6 +152,11 @@ class EngineUpgrade:
 
 
 @dataclass
+class InfrastructureUpdate:
+    kubernetes_version_name: str
+
+
+@dataclass
 class ServiceUpdate:
     service_name: str
 
@@ -181,6 +187,8 @@ class Workflow:
     engine_upgrade: Optional[EngineUpgrade] = None
 
     service_update: Optional[ServiceUpdate] = None
+
+    infrastructure_update: Optional[InfrastructureUpdate] = None
 
 
 @dataclass
@@ -258,6 +266,16 @@ class Maintenance:
     reason: str
     """
     Reason of the maintenance.
+    """
+
+    region: ScwRegion
+    """
+    Region of the maintenance.
+    """
+
+    srn: str
+    """
+    SRN of the maintenance.
     """
 
     created_at: Optional[datetime] = None
@@ -428,6 +446,11 @@ class Instance:
     List of MongoDB® versions the Database Instance can be upgraded to.
     """
 
+    srn: str
+    """
+    Scaleway Resource Name of the Database Instance.
+    """
+
     volume: Optional[Volume] = None
     """
     Volumes of the Database Instance.
@@ -532,6 +555,11 @@ class Snapshot:
     region: ScwRegion
     """
     Region of the snapshot.
+    """
+
+    srn: str
+    """
+    Scaleway Resource Name of the snapshot.
     """
 
     instance_id: Optional[str] = None
@@ -972,6 +1000,10 @@ class ListNodeTypesRequest:
 
     page: Optional[int] = 0
     page_size: Optional[int] = 0
+    project_id: Optional[str] = None
+    """
+    ID of a project to get a personalized view of the stock.
+    """
 
 
 @dataclass

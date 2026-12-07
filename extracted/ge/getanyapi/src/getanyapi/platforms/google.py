@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -47,7 +48,7 @@ class GoogleAiOverviewInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     prompt: Required[str]
     """The question or prompt to answer with a Google AI Overview."""
-    requireFields: NotRequired[list[Literal["language", "scrapedAt"]]]
+    requireFields: NotRequired[list[Literal["language", "scrapedAt"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `scrapedAt`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -192,6 +193,7 @@ class GoogleLocalServicesInput(TypedDict, total=False):
                 "responseTime",
                 "yearsInBusiness",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `yearsInBusiness` or `hours`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be null on a business that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -386,7 +388,7 @@ class GoogleVideosInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """The video search query."""
-    requireFields: NotRequired[list[Literal["source"]]]
+    requireFields: NotRequired[list[Literal["source"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `source`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -1047,7 +1049,7 @@ class GoogleTrendsRegionsData(BaseModel):
     timeframe: str = Field(
         description="The window measured: the timeframe you sent, or 12m when you sent none."
     )
-    value_type: Literal["index", "share"] = Field(
+    value_type: Literal["index", "share"] | str = Field(
         alias="valueType",
         description="What each value means. index (one term): the place's search interest on a 0-100 scale, where 100 is the place where the term is most popular as a fraction of all its searches. share (several terms): the percentage of the place's searches for these terms that each term took, so a place's values add up to about 100.",
     )
@@ -1130,7 +1132,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_mode", dict(input), options
         )
-        return RunResult[GoogleAiModeData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiModeData)
 
     def ai_overview(
         self,
@@ -1151,7 +1153,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_overview", dict(input), options
         )
-        return RunResult[GoogleAiOverviewData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiOverviewData)
 
     def ai_overview_preview(
         self,
@@ -1173,7 +1175,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_overview_preview", dict(input), options
         )
-        return RunResult[GoogleAiOverviewPreviewData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiOverviewPreviewData)
 
     def autocomplete(
         self,
@@ -1192,7 +1194,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.autocomplete", dict(input), options
         )
-        return RunResult[GoogleAutocompleteData].model_validate(raw)
+        return parse_run_result(raw, GoogleAutocompleteData)
 
     def images(
         self,
@@ -1211,7 +1213,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.images", dict(input), options
         )
-        return RunResult[GoogleImagesData].model_validate(raw)
+        return parse_run_result(raw, GoogleImagesData)
 
     def job(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobInput]
@@ -1230,7 +1232,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.job", dict(input), options
         )
-        return RunResult[GoogleJobData].model_validate(raw)
+        return parse_run_result(raw, GoogleJobData)
 
     def jobs(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobsInput]
@@ -1251,7 +1253,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.jobs", dict(input), options
         )
-        return RunResult[GoogleJobsData].model_validate(raw)
+        return parse_run_result(raw, GoogleJobsData)
 
     def iter_jobs(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobsInput]
@@ -1286,7 +1288,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.lens", dict(input), options
         )
-        return RunResult[GoogleLensData].model_validate(raw)
+        return parse_run_result(raw, GoogleLensData)
 
     def local_services(
         self,
@@ -1307,7 +1309,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.local_services", dict(input), options
         )
-        return RunResult[GoogleLocalServicesData].model_validate(raw)
+        return parse_run_result(raw, GoogleLocalServicesData)
 
     def news(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleNewsInput]
@@ -1323,7 +1325,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.news", dict(input), options
         )
-        return RunResult[GoogleNewsData].model_validate(raw)
+        return parse_run_result(raw, GoogleNewsData)
 
     def patents(
         self,
@@ -1342,7 +1344,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.patents", dict(input), options
         )
-        return RunResult[GooglePatentsData].model_validate(raw)
+        return parse_run_result(raw, GooglePatentsData)
 
     def resolve_links(
         self,
@@ -1366,7 +1368,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.resolve_links", dict(input), options
         )
-        return RunResult[GoogleResolveLinksData].model_validate(raw)
+        return parse_run_result(raw, GoogleResolveLinksData)
 
     def scholar(
         self,
@@ -1385,7 +1387,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.scholar", dict(input), options
         )
-        return RunResult[GoogleScholarData].model_validate(raw)
+        return parse_run_result(raw, GoogleScholarData)
 
     def search(
         self,
@@ -1404,7 +1406,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.search", dict(input), options
         )
-        return RunResult[GoogleSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleSearchData)
 
     def iter_search(
         self,
@@ -1451,7 +1453,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.search_100", dict(input), options
         )
-        return RunResult[GoogleSearch100Data].model_validate(raw)
+        return parse_run_result(raw, GoogleSearch100Data)
 
     def trends(
         self,
@@ -1475,7 +1477,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.trends", dict(input), options
         )
-        return RunResult[GoogleTrendsData].model_validate(raw)
+        return parse_run_result(raw, GoogleTrendsData)
 
     def trends_regions(
         self,
@@ -1500,7 +1502,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.trends_regions", dict(input), options
         )
-        return RunResult[GoogleTrendsRegionsData].model_validate(raw)
+        return parse_run_result(raw, GoogleTrendsRegionsData)
 
     def videos(
         self,
@@ -1519,7 +1521,7 @@ class GoogleNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google.videos", dict(input), options
         )
-        return RunResult[GoogleVideosData].model_validate(raw)
+        return parse_run_result(raw, GoogleVideosData)
 
 
 class AsyncGoogleNamespace:
@@ -1546,7 +1548,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_mode", dict(input), options
         )
-        return RunResult[GoogleAiModeData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiModeData)
 
     async def ai_overview(
         self,
@@ -1567,7 +1569,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_overview", dict(input), options
         )
-        return RunResult[GoogleAiOverviewData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiOverviewData)
 
     async def ai_overview_preview(
         self,
@@ -1589,7 +1591,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.ai_overview_preview", dict(input), options
         )
-        return RunResult[GoogleAiOverviewPreviewData].model_validate(raw)
+        return parse_run_result(raw, GoogleAiOverviewPreviewData)
 
     async def autocomplete(
         self,
@@ -1608,7 +1610,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.autocomplete", dict(input), options
         )
-        return RunResult[GoogleAutocompleteData].model_validate(raw)
+        return parse_run_result(raw, GoogleAutocompleteData)
 
     async def images(
         self,
@@ -1627,7 +1629,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.images", dict(input), options
         )
-        return RunResult[GoogleImagesData].model_validate(raw)
+        return parse_run_result(raw, GoogleImagesData)
 
     async def job(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobInput]
@@ -1646,7 +1648,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.job", dict(input), options
         )
-        return RunResult[GoogleJobData].model_validate(raw)
+        return parse_run_result(raw, GoogleJobData)
 
     async def jobs(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobsInput]
@@ -1667,7 +1669,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.jobs", dict(input), options
         )
-        return RunResult[GoogleJobsData].model_validate(raw)
+        return parse_run_result(raw, GoogleJobsData)
 
     def iter_jobs(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleJobsInput]
@@ -1702,7 +1704,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.lens", dict(input), options
         )
-        return RunResult[GoogleLensData].model_validate(raw)
+        return parse_run_result(raw, GoogleLensData)
 
     async def local_services(
         self,
@@ -1723,7 +1725,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.local_services", dict(input), options
         )
-        return RunResult[GoogleLocalServicesData].model_validate(raw)
+        return parse_run_result(raw, GoogleLocalServicesData)
 
     async def news(
         self, *, options: RequestOptions | None = None, **input: Unpack[GoogleNewsInput]
@@ -1739,7 +1741,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.news", dict(input), options
         )
-        return RunResult[GoogleNewsData].model_validate(raw)
+        return parse_run_result(raw, GoogleNewsData)
 
     async def patents(
         self,
@@ -1758,7 +1760,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.patents", dict(input), options
         )
-        return RunResult[GooglePatentsData].model_validate(raw)
+        return parse_run_result(raw, GooglePatentsData)
 
     async def resolve_links(
         self,
@@ -1782,7 +1784,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.resolve_links", dict(input), options
         )
-        return RunResult[GoogleResolveLinksData].model_validate(raw)
+        return parse_run_result(raw, GoogleResolveLinksData)
 
     async def scholar(
         self,
@@ -1801,7 +1803,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.scholar", dict(input), options
         )
-        return RunResult[GoogleScholarData].model_validate(raw)
+        return parse_run_result(raw, GoogleScholarData)
 
     async def search(
         self,
@@ -1820,7 +1822,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.search", dict(input), options
         )
-        return RunResult[GoogleSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleSearchData)
 
     def iter_search(
         self,
@@ -1867,7 +1869,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.search_100", dict(input), options
         )
-        return RunResult[GoogleSearch100Data].model_validate(raw)
+        return parse_run_result(raw, GoogleSearch100Data)
 
     async def trends(
         self,
@@ -1891,7 +1893,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.trends", dict(input), options
         )
-        return RunResult[GoogleTrendsData].model_validate(raw)
+        return parse_run_result(raw, GoogleTrendsData)
 
     async def trends_regions(
         self,
@@ -1916,7 +1918,7 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.trends_regions", dict(input), options
         )
-        return RunResult[GoogleTrendsRegionsData].model_validate(raw)
+        return parse_run_result(raw, GoogleTrendsRegionsData)
 
     async def videos(
         self,
@@ -1935,4 +1937,4 @@ class AsyncGoogleNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google.videos", dict(input), options
         )
-        return RunResult[GoogleVideosData].model_validate(raw)
+        return parse_run_result(raw, GoogleVideosData)

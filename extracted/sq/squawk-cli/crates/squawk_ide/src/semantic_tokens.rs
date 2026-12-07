@@ -202,7 +202,9 @@ impl Highlighter<'_> {
             Resolution::Source(_) | Resolution::Cte(_) | Resolution::GraphElement(_) => {
                 Some(SemanticTokenType::Table)
             }
-            Resolution::Column { .. } => Some(SemanticTokenType::Column),
+            Resolution::Column { .. } | Resolution::SystemColumn { .. } => {
+                Some(SemanticTokenType::Column)
+            }
             Resolution::Table(table) => Some(self.table_type(table)),
             Resolution::Function(_) => Some(SemanticTokenType::Function),
             Resolution::Param(_) => Some(SemanticTokenType::Parameter),
@@ -581,7 +583,7 @@ fn lexical_token_type(kind: SyntaxKind) -> Option<SemanticTokenType> {
     match kind {
         SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW => Some(SemanticTokenType::Bool),
         SyntaxKind::BIT_STRING
-        | SyntaxKind::BYTE_STRING
+        | SyntaxKind::HEX_STRING
         | SyntaxKind::DOLLAR_QUOTED_STRING
         | SyntaxKind::ESC_STRING
         | SyntaxKind::NATIONAL_STRING

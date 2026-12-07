@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -197,6 +198,7 @@ class RealtorSearchItem(BaseModel):
         Literal[
             "for_sale", "ready_to_build", "sold", "pending", "contingent", "coming_soon"
         ]
+        | str
         | None
     ) = Field(
         default=None,
@@ -260,7 +262,7 @@ class RealtorNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "realtor.search", dict(input), options
         )
-        return RunResult[RealtorSearchData].model_validate(raw)
+        return parse_run_result(raw, RealtorSearchData)
 
 
 class AsyncRealtorNamespace:
@@ -287,4 +289,4 @@ class AsyncRealtorNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "realtor.search", dict(input), options
         )
-        return RunResult[RealtorSearchData].model_validate(raw)
+        return parse_run_result(raw, RealtorSearchData)

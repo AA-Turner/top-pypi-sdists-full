@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.180
+Version: 2.4.183
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai
@@ -54,6 +54,7 @@ Requires-Dist: django-tailwind[reload]<5.0.0,>=4.2.0
 Requires-Dist: django<6.2,>=6.1.4
 Requires-Dist: djangorestframework-simplejwt<6.0,>=5.5.1
 Requires-Dist: djangorestframework<4.0,>=3.18.3
+Requires-Dist: dnspython<3.0,>=2.9.2
 Requires-Dist: drf-nested-routers<1.0,>=0.95.0
 Requires-Dist: drf-spectacular-sidecar<2026.0,>=2025.8.0
 Requires-Dist: drf-spectacular<1.0,>=0.28.0
@@ -90,6 +91,7 @@ Requires-Dist: remove-ai-watermarks<1.0,>=0.58.1
 Requires-Dist: requests<3.0,>=2.33.0
 Requires-Dist: rich<15.0,>=14.0.0
 Requires-Dist: setuptools>=75.0.0; python_version >= '3.13'
+Requires-Dist: soupsieve<5.0,>=4.1.4
 Requires-Dist: sqlparse<0.7,>=0.6.1
 Requires-Dist: tenacity<10.0.0,>=9.1.2
 Requires-Dist: tiktoken<1.0,>=0.12.0

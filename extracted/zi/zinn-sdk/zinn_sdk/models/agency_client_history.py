@@ -11,6 +11,8 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.agency_client_history_invoiced_by_currency import AgencyClientHistoryInvoicedByCurrency
+    from ..models.agency_client_history_outstanding_by_currency import AgencyClientHistoryOutstandingByCurrency
     from ..models.agency_invoice import AgencyInvoice
 
 
@@ -38,8 +40,16 @@ class AgencyClientHistory:
         archived (bool | Unset):
         created_at (datetime.datetime | Unset):
         invoices (list[AgencyInvoice] | Unset):
-        outstanding_minor (int | Unset): What this client still owes, in minor units.
-        invoiced_total_minor (int | Unset): Everything ever billed to them, void invoices excluded.
+        outstanding_minor (int | Unset): What this client still owes in THEIR OWN `currency`, in minor units. ⛔ Only
+            invoices in that currency count; never a sum across currencies (§2.8). Use `outstanding_by_currency` for the
+            full picture.
+        invoiced_total_minor (int | Unset): Everything billed to them in their own `currency`, void invoices excluded.
+            Use `invoiced_by_currency` for every currency.
+        outstanding_by_currency (AgencyClientHistoryOutstandingByCurrency | Unset): What this client still owes, one
+            integer minor-unit total per ISO currency code (e.g. `{"EUR": 5000, "GBP": 20000}`). Currencies are never added
+            together.
+        invoiced_by_currency (AgencyClientHistoryInvoicedByCurrency | Unset): Everything billed to them, void invoices
+            excluded, one minor-unit total per ISO currency code.
     """
 
     id: UUID
@@ -59,6 +69,8 @@ class AgencyClientHistory:
     invoices: list[AgencyInvoice] | Unset = UNSET
     outstanding_minor: int | Unset = UNSET
     invoiced_total_minor: int | Unset = UNSET
+    outstanding_by_currency: AgencyClientHistoryOutstandingByCurrency | Unset = UNSET
+    invoiced_by_currency: AgencyClientHistoryInvoicedByCurrency | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,6 +119,14 @@ class AgencyClientHistory:
 
         invoiced_total_minor = self.invoiced_total_minor
 
+        outstanding_by_currency: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.outstanding_by_currency, Unset):
+            outstanding_by_currency = self.outstanding_by_currency.to_dict()
+
+        invoiced_by_currency: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.invoiced_by_currency, Unset):
+            invoiced_by_currency = self.invoiced_by_currency.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -144,11 +164,17 @@ class AgencyClientHistory:
             field_dict["outstanding_minor"] = outstanding_minor
         if invoiced_total_minor is not UNSET:
             field_dict["invoiced_total_minor"] = invoiced_total_minor
+        if outstanding_by_currency is not UNSET:
+            field_dict["outstanding_by_currency"] = outstanding_by_currency
+        if invoiced_by_currency is not UNSET:
+            field_dict["invoiced_by_currency"] = invoiced_by_currency
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agency_client_history_invoiced_by_currency import AgencyClientHistoryInvoicedByCurrency  # noqa: PLC0415
+        from ..models.agency_client_history_outstanding_by_currency import AgencyClientHistoryOutstandingByCurrency  # noqa: PLC0415
         from ..models.agency_invoice import AgencyInvoice  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -205,6 +231,20 @@ class AgencyClientHistory:
 
         invoiced_total_minor = d.pop("invoiced_total_minor", UNSET)
 
+        _outstanding_by_currency = d.pop("outstanding_by_currency", UNSET)
+        outstanding_by_currency: AgencyClientHistoryOutstandingByCurrency | Unset
+        if isinstance(_outstanding_by_currency, Unset):
+            outstanding_by_currency = UNSET
+        else:
+            outstanding_by_currency = AgencyClientHistoryOutstandingByCurrency.from_dict(_outstanding_by_currency)
+
+        _invoiced_by_currency = d.pop("invoiced_by_currency", UNSET)
+        invoiced_by_currency: AgencyClientHistoryInvoicedByCurrency | Unset
+        if isinstance(_invoiced_by_currency, Unset):
+            invoiced_by_currency = UNSET
+        else:
+            invoiced_by_currency = AgencyClientHistoryInvoicedByCurrency.from_dict(_invoiced_by_currency)
+
         agency_client_history = cls(
             id=id,
             name=name,
@@ -223,6 +263,8 @@ class AgencyClientHistory:
             invoices=invoices,
             outstanding_minor=outstanding_minor,
             invoiced_total_minor=invoiced_total_minor,
+            outstanding_by_currency=outstanding_by_currency,
+            invoiced_by_currency=invoiced_by_currency,
         )
 
         agency_client_history.additional_properties = d

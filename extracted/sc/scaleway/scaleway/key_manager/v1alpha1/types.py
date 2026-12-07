@@ -23,13 +23,23 @@ class DataKeyAlgorithmSymmetricEncryption(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class GenerateKeyMaterialImportParametersRequestWrappingAlgorithm(
+    str, Enum, metaclass=StrEnumMeta
+):
+    UNKNOWN_WRAPPING_ALGORITHM = "unknown_wrapping_algorithm"
+    RSA_OAEP_2048_SHA256 = "rsa_oaep_2048_sha256"
+    RSA_OAEP_3072_SHA256 = "rsa_oaep_3072_sha256"
+    RSA_OAEP_4096_SHA256 = "rsa_oaep_4096_sha256"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class KeyAlgorithmAsymmetricEncryption(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_ASYMMETRIC_ENCRYPTION = "unknown_asymmetric_encryption"
     RSA_OAEP_2048_SHA256 = "rsa_oaep_2048_sha256"
     RSA_OAEP_3072_SHA256 = "rsa_oaep_3072_sha256"
     RSA_OAEP_4096_SHA256 = "rsa_oaep_4096_sha256"
-    ML_KEM_768 = "ml_kem_768"
-    ML_KEM_1024 = "ml_kem_1024"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -48,6 +58,16 @@ class KeyAlgorithmAsymmetricSigning(str, Enum, metaclass=StrEnumMeta):
     ML_DSA_44 = "ml_dsa_44"
     ML_DSA_65 = "ml_dsa_65"
     ML_DSA_87 = "ml_dsa_87"
+    EC_SECP256K1_SHA256 = "ec_secp256k1_sha256"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class KeyAlgorithmKeyEncapsulation(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_KEY_ENCAPSULATION = "unknown_key_encapsulation"
+    ML_KEM_768 = "ml_kem_768"
+    ML_KEM_1024 = "ml_kem_1024"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -70,6 +90,24 @@ class KeyOrigin(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class KeyProtectionLevel(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_PROTECTION_LEVEL = "unknown_protection_level"
+    SOFTWARE = "software"
+    HSM = "hsm"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class KeyRotationStatus(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_STATUS = "unknown_status"
+    ENABLED = "enabled"
+    DELETED = "deleted"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class KeyState(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_STATE = "unknown_state"
     ENABLED = "enabled"
@@ -86,6 +124,15 @@ class ListAlgorithmsRequestUsage(str, Enum, metaclass=StrEnumMeta):
     SYMMETRIC_ENCRYPTION = "symmetric_encryption"
     ASYMMETRIC_ENCRYPTION = "asymmetric_encryption"
     ASYMMETRIC_SIGNING = "asymmetric_signing"
+    KEY_ENCAPSULATION = "key_encapsulation"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class ListKeyRotationsRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
+    CREATED_AT_ASC = "created_at_asc"
+    CREATED_AT_DESC = "created_at_desc"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -108,6 +155,7 @@ class ListKeysRequestUsage(str, Enum, metaclass=StrEnumMeta):
     SYMMETRIC_ENCRYPTION = "symmetric_encryption"
     ASYMMETRIC_ENCRYPTION = "asymmetric_encryption"
     ASYMMETRIC_SIGNING = "asymmetric_signing"
+    KEY_ENCAPSULATION = "key_encapsulation"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -140,6 +188,23 @@ class KeyUsage:
         KeyAlgorithmAsymmetricSigning.UNKNOWN_ASYMMETRIC_SIGNING
     )
 
+    key_encapsulation: Optional[KeyAlgorithmKeyEncapsulation] = (
+        KeyAlgorithmKeyEncapsulation.UNKNOWN_KEY_ENCAPSULATION
+    )
+
+
+@dataclass
+class ImportKeyMaterialRequestEncryptedKeyMaterial:
+    data: str
+    """
+    This material must be encrypted using the public key and the exact wrapping algorithm returned by the `GetKeyMaterialImportParameters` method.
+    """
+
+    import_token: str
+    """
+    The secure import token returned by the `GetKeyMaterialImportParameters` method.
+    """
+
 
 @dataclass
 class ListAlgorithmsResponseAlgorithm:
@@ -149,10 +214,53 @@ class ListAlgorithmsResponseAlgorithm:
 
 
 @dataclass
+class KeyRotation:
+    key_id: str
+    """
+    ID of the associated key.
+    """
+
+    index: int
+    """
+    The rotation index tracks the specific version of the key material.
+    """
+
+    status: KeyRotationStatus
+    """
+    See the `KeyRotation.Status` enum for a description of possible values.
+    """
+
+    manually_rotated: bool
+    """
+    Returns `true` if the key was rotated manually, or `false` if it was rotated automatically by a rotation policy.
+    """
+
+    created_at: Optional[datetime] = None
+    """
+    Key rotation creation date.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Key rotation last modification date.
+    """
+
+    deleted_at: Optional[datetime] = None
+    """
+    Key rotation deletion date.
+    """
+
+
+@dataclass
 class Key:
     id: str
     """
     ID of the key.
+    """
+
+    srn: str
+    """
+    The SRN of the key.
     """
 
     project_id: str
@@ -193,6 +301,11 @@ class Key:
     origin: KeyOrigin
     """
     Refer to the `Key.Origin` enum for a description of values.
+    """
+
+    protection_level: KeyProtectionLevel
+    """
+    Refer to the `Key.ProtectionLevel` enum for a description of values.
     """
 
     region: ScwRegion
@@ -283,6 +396,13 @@ class CreateKeyRequest:
     Refer to the `Key.Origin` enum for a description of values.
     """
 
+    protection_level: Optional[KeyProtectionLevel] = (
+        KeyProtectionLevel.UNKNOWN_PROTECTION_LEVEL
+    )
+    """
+    Refer to the `Key.Protection` enum for a description of values.
+    """
+
 
 @dataclass
 class DataKey:
@@ -363,6 +483,11 @@ class DeleteKeyMaterialRequest:
     region: Optional[ScwRegion] = None
     """
     Region to target. If none is passed will use default region from the config.
+    """
+
+    key_rotation_index: Optional[int] = 0
+    """
+    Default to latest rotation if not set.
     """
 
 
@@ -468,6 +593,44 @@ Set it to `true` if you do not wish the plaintext to be returned in the response
 
 
 @dataclass
+class GenerateKeyMaterialImportParametersRequest:
+    key_id: str
+    """
+    ID of the key into which to import the key material.
+    """
+
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    wrapping_algorithm: Optional[
+        GenerateKeyMaterialImportParametersRequestWrappingAlgorithm
+    ] = GenerateKeyMaterialImportParametersRequestWrappingAlgorithm.UNKNOWN_WRAPPING_ALGORITHM
+    """
+    Supported values are: `rsa_oaep_2048_sha256`, `rsa_oaep_3072_sha256`, `rsa_oaep_4096_sha256`.
+    """
+
+
+@dataclass
+class GenerateKeyMaterialImportParametersResponse:
+    key_id: str
+    """
+    ID of the target key.
+    """
+
+    public_key: str
+    """
+    The public key to wrap the key material.
+    """
+
+    import_token: str
+    """
+    The token generated to authorize the import operation.
+    """
+
+
+@dataclass
 class GetKeyRequest:
     key_id: str
     """
@@ -500,11 +663,6 @@ class ImportKeyMaterialRequest:
     The key's origin must be `external`.
     """
 
-    key_material: str
-    """
-    The key material is a random sequence of bytes used to derive a cryptographic key.
-    """
-
     region: Optional[ScwRegion] = None
     """
     Region to target. If none is passed will use default region from the config.
@@ -514,6 +672,12 @@ class ImportKeyMaterialRequest:
     """
     A salt is random data added to key material to ensure unique derived keys, even if the input is similar. It helps strengthen security when the key material has low randomness (low entropy).
     """
+
+    key_material: Optional[str] = None
+
+    encrypted_key_material: Optional[ImportKeyMaterialRequestEncryptedKeyMaterial] = (
+        None
+    )
 
 
 @dataclass
@@ -534,6 +698,42 @@ class ListAlgorithmsResponse:
     algorithms: list[ListAlgorithmsResponseAlgorithm]
     """
     Returns a list of algorithms matching the requested criteria.
+    """
+
+
+@dataclass
+class ListKeyRotationsRequest:
+    key_id: str
+    """
+    ID of the key to list rotations for.
+    """
+
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    order_by: Optional[ListKeyRotationsRequestOrderBy] = (
+        ListKeyRotationsRequestOrderBy.CREATED_AT_ASC
+    )
+    page: Optional[int] = 0
+    page_size: Optional[int] = 0
+    status: Optional[list[KeyRotationStatus]] = field(default_factory=list)
+    """
+    See the `KeyRotation.Status` enum for a description of possible values.
+    """
+
+
+@dataclass
+class ListKeyRotationsResponse:
+    rotations: list[KeyRotation]
+    """
+    Single page of key rotations matching the requested criteria.
+    """
+
+    total_count: int
+    """
+    Total count of key rotations matching the requested criteria.
     """
 
 
@@ -574,7 +774,14 @@ class ListKeysRequest:
 
     usage: Optional[ListKeysRequestUsage] = ListKeysRequestUsage.UNKNOWN_USAGE
     """
-    Select from symmetric encryption, asymmetric encryption, or asymmetric signing.
+    Select from symmetric encryption, asymmetric encryption, asymmetric signing or key_encapsulation.
+    """
+
+    protection_level: Optional[KeyProtectionLevel] = (
+        KeyProtectionLevel.UNKNOWN_PROTECTION_LEVEL
+    )
+    """
+    Select from software or hsm.
     """
 
 
@@ -638,15 +845,16 @@ class SignRequest:
     ID of the key to use for signing.
     """
 
-    digest: str
-    """
-    The digest must be generated using the same algorithm defined in the key’s algorithm settings.
-    """
-
     region: Optional[ScwRegion] = None
     """
     Region to target. If none is passed will use default region from the config.
     """
+
+    digest: Optional[str] = None
+
+    msg: Optional[str] = None
+
+    external_mu: Optional[str] = None
 
 
 @dataclass
@@ -733,11 +941,6 @@ class VerifyRequest:
     ID of the key to use for signature verification.
     """
 
-    digest: str
-    """
-    Must be generated using the same algorithm specified in the key’s configuration.
-    """
-
     signature: str
     """
     The message signature to verify.
@@ -747,6 +950,10 @@ class VerifyRequest:
     """
     Region to target. If none is passed will use default region from the config.
     """
+
+    digest: Optional[str] = None
+
+    msg: Optional[str] = None
 
 
 @dataclass

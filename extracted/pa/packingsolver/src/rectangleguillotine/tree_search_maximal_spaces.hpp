@@ -446,6 +446,32 @@ private:
     mutable std::vector<double> insertion_resource_consumption_;
 
     /**
+     * For each block of the bin type, an upper bound of the guide of its
+     * insertions (see 'insertion_guide'), wherever it is inserted. Empty if
+     * the guide has no such bound: without 'Parameters::use_loss_factor',
+     * with non-positive exponents, or with negative resource penalties.
+     *
+     * The greedy skips the blocks whose bound doesn't exceed the guide of the
+     * best insertion found so far, without computing their guide: they can't
+     * be better.
+     */
+    std::vector<double> guide_upper_bounds_;
+
+    /**
+     * For each item type, the blocks of the bin type which contain copies of
+     * it, as pairs (number of copies, block id), by decreasing number of
+     * copies.
+     *
+     * Used by 'apply_insertion' to find the blocks which become invalid: the
+     * ones with more copies of an item type of the inserted block than its
+     * remaining copies.
+     */
+    std::vector<std::vector<std::pair<ItemPos, ItemPos>>> item_type_blocks_;
+
+    /** Buffer of 'apply_insertion': 1 for the blocks which became invalid. */
+    mutable std::vector<uint8_t> invalid_blocks_;
+
+    /**
      * Consumption of each resource of the bin type by the items of 'block'
      * if it is inserted in 'node': 'Block::resource_consumption', shifted
      * for the item types whose consumption depends on the number of their

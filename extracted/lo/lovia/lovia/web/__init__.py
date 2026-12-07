@@ -39,11 +39,10 @@ from __future__ import annotations
 
 try:
     from .app import create_app, serve
-    from .auth import generate_token, is_loopback
+    from .auth import generate_token, is_loopback, require_token
     from .charts import show_chart, validate_chart_option
-    from .components import put_ui_data, ui_result
+    from .components import keep_ui_data, put_ui_data, ui_result
     from .default import default_app
-    from .followups import FollowupFn, FollowupRequest, generate_followups
     from .goal import Goal
     from .html import show_html
     from .introspection import Introspection
@@ -62,8 +61,6 @@ __all__ = [
     "ChatMeta",
     "ChatStore",
     "ChatUI",
-    "FollowupFn",
-    "FollowupRequest",
     "Goal",
     "Introspection",
     "RunDepsFn",
@@ -74,10 +71,11 @@ __all__ = [
     "chat_project",
     "create_app",
     "default_app",
-    "generate_followups",
     "generate_token",
     "is_loopback",
+    "keep_ui_data",
     "put_ui_data",
+    "require_token",
     "serve",
     "show_chart",
     "show_html",

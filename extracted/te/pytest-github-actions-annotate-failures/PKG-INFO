@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pytest-github-actions-annotate-failures
-Version: 0.4.2
+Version: 0.4.3
 Summary: pytest plugin to annotate failed tests with a workflow command for GitHub Actions
 Author-email: utgwkk <utagawakiki@gmail.com>
-Maintainer-email: utgwkk <utagawakiki@gmail.com>
+Maintainer-email: utgwkk <utagawakiki@gmail.com>, Henry Schreiner <henryschreineriii@gmail.com>, Edgar Ramírez-Mondragón <edgarrm358@gmail.com>
 License-Expression: MIT
 Project-URL: changelog, https://github.com/pytest-dev/pytest-github-actions-annotate-failures/releases
 Project-URL: homepage, https://github.com/pytest-dev/pytest-github-actions-annotate-failures
@@ -23,6 +23,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Topic :: Software Development :: Testing
 Classifier: Topic :: System :: Systems Administration

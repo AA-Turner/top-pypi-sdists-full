@@ -30,9 +30,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .errors import HwpxError, HwpxTypeError
-from .oxml.table_sizes import COLUMN_FLOOR_EXTRA, GridPositions, effective_cell_margin_source
-from .opc.security import guard_zip_file, read_member, read_zip_members
+from . import _xml_text as xt
+from .errors import HwpxError, HwpxTypeError, HwpxValueError
+from .oxml.table_sizes import (COLUMN_FLOOR_EXTRA, MAX_TABLE_GRID_POSITIONS, GridPositions, check_copies,
+                                effective_cell_margin_source)
+from .opc.security import MAX_ZIP_MEMBER_BYTES, ArchiveReader
 from .mutation_report import MutationReport, project_byte_splice
 from .patch import (
     _RUN_OPEN_RE,
@@ -356,12 +358,17 @@ def _header_part_name(parts: Mapping[str, bytes]) -> str | None:
     return next((n for n in parts if n.endswith("header.xml")), None)
 
 def _charpr_height(header: bytes, cid: str) -> int | None:
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + re.escape(cid.encode()) + rb'"[^>]*?\bheight="(\d+)"', header)
-    return int(m.group(1)) if m else None
+    """The ``height`` of charPr *cid*, its attributes in any order."""
+    text = header.decode("utf-8")
+    found = xt.find_element(text, "charPr", attribute=("id", cid))
+    if found is None:
+        return None
+    height = xt.attributes(text[found[0]:found[1]]).get("height", "")
+    return int(height) if height.isdigit() else None
 
 def _cell_run_charpr(cell: bytes) -> str | None:
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?run\b[^>]*?\bcharPrIDRef="(\d+)"', cell)
-    return m.group(1).decode() if m else None
+    """The charPr of the first run of *cell* (comments and CDATA are not runs)."""
+    return next((run.char_pr for run in xt.runs(cell.decode("utf-8")) if run.char_pr is not None), None)
 
 _ATTR_RE = re.compile(rb'\b([A-Za-z_][\w.:-]*)="([^"]*)"')
 
@@ -397,32 +404,19 @@ def _iattr_value(attrs: Mapping[str, str], name: str) -> int:
 
 def _materialize_charpr(header: bytes, base_id: str, new_height: int, cache: dict[tuple[str, int], str]) -> tuple[bytes, str]:
     """Clone charPr *base_id* with *new_height*, append it to the charProperties
-    list (itemCnt bumped), return (new_header, new_charpr_id). Deduped via *cache*."""
+    list (itemCnt bumped), return (new_header, new_charpr_id). Deduped via *cache*.
+    A self-closing charPr is copied as it is, and a height it lacks is put in."""
     key = (base_id, new_height)
     if key in cache:
         return header, cache[key]
-    bid = re.escape(base_id.encode())
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + rb'".*?</(?:[A-Za-z_][\w.-]*:)?charPr>', header, re.DOTALL)
-    if m is None:
-        m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + rb'"[^>]*/>', header)
-    if m is None:
-        raise KeyError(f"base charPr {base_id} not found")
-    ids = [int(x) for x in re.findall(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="(\d+)"', header)]
-    new_id = str((max(ids) + 1) if ids else 0)
-    clone = re.sub(rb'(\bid=")\d+(")', rb'\g<1>' + new_id.encode() + rb'\g<2>', m.group(0), count=1)
-    if re.search(rb'\bheight="\d+"', clone):
-        clone = re.sub(rb'(\bheight=")\d+(")', rb'\g<1>' + str(new_height).encode() + rb'\g<2>', clone, count=1)
-    close = re.search(rb'</(?:[A-Za-z_][\w.-]*:)?charProperties>', header)
-    if close is None:
-        raise KeyError("charProperties close tag not found")
-    header = header[:close.start()] + clone + header[close.start():]
-    header = re.sub(
-        rb'(<(?:[A-Za-z_][\w.-]*:)?charProperties\b[^>]*?\bitemCnt=")(\d+)(")',
-        lambda mm: mm.group(1) + str(int(mm.group(2)) + 1).encode() + mm.group(3),
-        header, count=1,
-    )
+
+    def resized(copy: str) -> str:
+        tag = next(xt.iter_tags(copy))
+        return xt.set_attribute(copy[:tag.end], "height", str(new_height)) + copy[tag.end:]
+
+    text, new_id = xt.clone_list_item(header.decode("utf-8"), "charProperties", "charPr", base_id, resized)
     cache[key] = new_id
-    return header, new_id
+    return text.encode("utf-8"), new_id
 
 def _shrunk_font_id(header: bytes, table_bytes: bytes, cell_bytes: bytes, text: str, target_lines: int,
                     min_font_pt: float, cache: dict[tuple[str, int], str]) -> tuple[bytes, str, str] | None:
@@ -575,12 +569,11 @@ class CellFillResult:
 def _norm_anchor(s: str) -> str:
     return re.sub(r"[\s\[\]().·,:/\-]+", "", str(s)).lower()
 
-_ANCHOR_T = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?t>(.*?)</(?:[A-Za-z_][\w.-]*:)?t>", re.DOTALL)
 _ANCHOR_TR = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?tr\b")
 
 def _text_of(chunk: bytes) -> str:
-    txt = "".join(m.group(1).decode("utf-8", "replace") for m in _ANCHOR_T.finditer(chunk))
-    return re.sub(r"<[^>]+>", "", txt)  # strip inline run markup (markpenEnd, tab, ...)
+    """The decoded text of the ``t`` elements in *chunk* (inline marks, tabs and comments left out)."""
+    return xt.text_of(chunk.decode("utf-8", "replace"))
 
 def _phys_row_count(table: bytes) -> int:
     return len(_ANCHOR_TR.findall(_mask_nested_tables(table[_open_tag_end(table):])))
@@ -744,16 +737,9 @@ def resolve_cell_target(
     """
 
     source_bytes = _read_source_bytes(source)
-    import io
-    import zipfile
 
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        parts = {
-            info.filename: read_member(archive, info)
-            for info in archive.infolist()
-            if not info.is_dir()
-        }
+    with ArchiveReader(source_bytes) as archive:
+        parts = archive.read_all()
 
     # _resolve_anchor_cells also accepts concrete coordinates.  A placeholder
     # text value is supplied only because its historical fill-cell record shape
@@ -835,11 +821,8 @@ def fill_cells(
         open_safety, _ = _finalize(source_bytes, output_path, source=source)
         return CellFillResult(source_bytes, (), (), (), True, "none", open_safety)
 
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as zf:
-        guard_zip_file(zf)
-        parts = read_zip_members(zf)
+    with ArchiveReader(source_bytes) as zf:
+        parts = zf.read_all()
 
     # FR-002: resolve table/cell anchors to concrete (table_index,row,col) first.
     resolved_cells, anchor_skips = _resolve_anchor_cells(parts, cells)
@@ -1268,7 +1251,7 @@ def _collapse_zone_line(prefix: str, axis: str, removed: int) -> str:
         start, end = _si(zone, "cellzone", f"start{axis}Addr"), _si(zone, "cellzone", f"end{axis}Addr")
         if start is None or end is None:
             return zone
-        start = start - 1 if start > removed else start
+        start = start - 1 if start >= removed and start > 0 else start
         end = max(end - 1 if end >= removed and end > 0 else end, start)
         return _ss(_ss(zone, "cellzone", f"start{axis}Addr", start), "cellzone", f"end{axis}Addr", end)
 
@@ -1350,6 +1333,33 @@ def _delete_rows(table: str, del_rows: Iterable[int]) -> str:
     return _rebuild(_drop_zone_lines(prefix, "Row", del_rows), rows, suffix, rowcnt=len(rows))
 
 
+def _reorder_zone_rows(prefix: str, order: Sequence[int]) -> str:
+    """Remap ``hp:cellzone`` row addresses under row permutation *order*.
+
+    Raises :class:`TableStructureError` (a :class:`ValueError`) if *order*
+    splits any contiguous ``hp:cellzone`` across non-adjacent rows.
+    """
+    new_row = {src: dest for dest, src in enumerate(order)}
+
+    def remap(match: re.Match[str]) -> str:
+        zone = match.group(0)
+        start = _si(zone, "cellzone", "startRowAddr")
+        end = _si(zone, "cellzone", "endRowAddr")
+        if start is None or end is None:
+            return zone
+        if not (0 <= start <= end < len(order)):
+            return zone
+        dests = sorted(new_row[r] for r in range(start, end + 1))
+        if dests[-1] - dests[0] + 1 != len(dests):
+            raise TableStructureError(
+                f"reorder_rows: order {list(order)} splits cellzone rows {start}..{end}"
+            )
+        zone = _ss(zone, "cellzone", "startRowAddr", dests[0])
+        return _ss(zone, "cellzone", "endRowAddr", dests[-1])
+
+    return re.sub(r"<hp:cellzone\b[^>]*>", remap, prefix)
+
+
 def _reorder_rows(table: str, order: Sequence[int]) -> str:
     """물리 행 재배열 — 편집기 [표>정렬…] 대응의 엔진 프리미티브.
 
@@ -1371,6 +1381,7 @@ def _reorder_rows(table: str, order: Sequence[int]) -> str:
                 raise TableStructureError(
                     "reorder_rows: vertical merge (rowSpan>1) present — refuse"
                 )
+    prefix = _reorder_zone_rows(prefix, order)
     new_rows = [
         _map_cells(rows[src], lambda tc, dest=dest: _ss(tc, "cellAddr", "rowAddr", dest))
         for dest, src in enumerate(order)
@@ -1658,113 +1669,25 @@ def _fresh_ids(table: str, used_ids: set[int] | None) -> Callable[[re.Match[str]
     return fresh_id
 
 
-_OPENING_RE = re.compile(r'''<([\w:.-]+)\b((?:"[^"]*"|'[^']*'|[^'">])*)>''')
-_CLONE_ATTR_RE = re.compile(r'''(\s([\w:.-]+)\s*=\s*)(["'])(.*?)\3''', re.S)
-_MEMO_PARAMS_RE = re.compile(
-    r'(<hp:fieldBegin\b[^>]*\btype=(["\'])MEMO\2[^>]*>)(.*?</hp:parameters>)', re.S)
-#: Marks a number a clone must not share with what it copies; :func:`_number_clones` fills it in.
-_CLONE_MARK_RE = re.compile(r"hwpx-clone:(\d+):([oizfm]):([^\"'<:]*):")
-_clone_serial = iter(range(1, 1 << 62))
+def _clone_refused(what: str) -> Exception:
+    return TableStructureError(
+        f"cannot copy cell content with local identities or references ({what}); insert blank cells instead",
+        suggestion="빈 칸으로 넣으세요: table.insert_rows(...) / table.insert_columns(...)는 기본이 빈 칸이다"
+        "(copy_content=True 를 빼세요). apply_table_ops 는 \"blank\": True.",
+    )
 
 
 def _clone_content(content: str, fresh_id: Callable[[re.Match[str]], str]) -> str:
-    """Copy cell content as Hancom pastes a copy: fresh paragraph ids here; objects (pictures,
-    shapes, equations, notes), fields and memos marked for fresh numbers (:func:`_number_clones`).
-    A field keeps its ``fieldid`` and name and a bookmark its name, as Hancom's copy does; a
-    connector copied loses its ends (``subjectIDRef="0"``). A table copied takes a fresh ``id`` and
-    a ``zOrder`` on top, as Hancom numbers a pasted table. Content that points into another part
-    or definition (a chart, linked text boxes, a header or footer) refuses. A nested table's
-    marker is copied as is; its table is copied on restore."""
-    serial = next(_clone_serial)
-
-    def mark(kind: str, value: str) -> str:
-        return f"hwpx-clone:{serial}:{kind}:{value}:"
-
-    def opening(match: re.Match[str]) -> str:
-        tag, body = match.group(1), match.group(2)
-        attrs = {m.group(2): m.group(4) for m in _CLONE_ATTR_RE.finditer(body)}
-        linked = any(attrs.get(name) not in (None, "", "0") for name in ("linkListIDRef", "linkListNextIDRef"))
-        if linked or "chartIDRef" in attrs or tag in ("hp:header", "hp:footer"):
-            raise TableStructureError(
-                "cannot copy cell content with local identities or references (a header, footer, chart "
-                "or linked text box); insert blank cells instead",
-                suggestion="빈 칸으로 넣으세요: table.insert_rows(...) / table.insert_columns(...)는 기본이 빈 칸이다"
-                "(copy_content=True 를 빼세요). apply_table_ops 는 \"blank\": True.",
-            )
-        if tag == "hp:p":
-            return match.group(0)
-        memo = tag == "hp:fieldBegin" and attrs.get("type") == "MEMO"
-        # Hancom saves the shapes inside a group with zOrder 0 and ids of 0 or shared within the
-        # group; only the group is numbered, so a copied shape keeps both.
-        grouped = attrs.get("groupLevel") not in (None, "", "0")
-
-        def attr(m: re.Match[str]) -> str:
-            name, value = m.group(2), m.group(4)
-            if name == "subjectIDRef":
-                value = "0"
-            elif tag == "hp:fieldBegin" and name == "id" and value:
-                value = mark("f", value)
-            elif tag == "hp:fieldEnd" and name == "beginIDRef" and value:
-                value = mark("f", value)
-            elif memo and name == "zorder":
-                value = mark("m", attrs.get("id", ""))
-            elif tag not in ("hp:fieldBegin", "hp:fieldEnd") and name == "id" and value not in ("", "0") and not grouped:
-                value = mark("o", value)
-            elif name in ("instid", "instId") and value not in ("", "0"):
-                value = mark("i", value)
-            elif name == "zOrder" and value and not grouped:
-                value = mark("z", value)
-            return m.group(1) + m.group(3) + value + m.group(3)
-
-        return "<" + tag + _CLONE_ATTR_RE.sub(attr, body) + ">"
-
-    def memo_params(match: re.Match[str]) -> str:
-        found = re.search(r'''\sid\s*=\s*["']([^"']*)["']''', match.group(1))
-        memo_mark = mark("m", found.group(1) if found else "")
-        params = re.sub(r'(<hp:integerParam name="Number">)[^<]*', lambda m: m.group(1) + memo_mark, match.group(3))
-        params = re.sub(r'(<hp:stringParam name="ID">memo)\d+', lambda m: m.group(1) + memo_mark, params)
-        params = re.sub(r'(<hp:stringParam name="Command">MEMO/[^/<]*/)\d+', lambda m: m.group(1) + memo_mark, params)
-        return match.group(1) + params
-
-    content = _MEMO_PARAMS_RE.sub(memo_params, content)
-    content = _OPENING_RE.sub(opening, content)
-    return _PARA_ID_RE.sub(fresh_id, content)
+    """Copy cell content as Hancom pastes a copy: fresh paragraph ids here; objects, fields and
+    memos marked for fresh numbers (:func:`hwpx._xml_text.mark_clone`, filled in by
+    :func:`_number_clones`). Content that points into another part or definition refuses. A nested
+    table's marker is copied as is; its table is copied on restore."""
+    return _PARA_ID_RE.sub(fresh_id, xt.mark_clone(content, refuse=_clone_refused))
 
 
 def _number_clones(table: str, context: str) -> str:
-    """Fill in the numbers :func:`_clone_content` marked, as Hancom numbers what it pastes: each
-    copied object a fresh ``id`` and ``instid`` used nowhere in *context* (the document), a
-    ``zOrder`` above the document's, each copied field a fresh ``id`` its end follows, and each
-    copied memo the next memo number (its ``Number``, ``zorder``, ``memoN`` id and command)."""
-    if "hwpx-clone:" not in table:
-        return table
-    text = context + table
-    occupied = {int(v) for v in re.findall(r'''\s(?:id|instid|instId|beginIDRef)\s*=\s*["'](\d+)["']''', text)}
-    z_order = max((int(v) for v in re.findall(r'''\szOrder\s*=\s*["'](-?\d+)["']''', text)), default=-1)
-    memo = max((int(v) for v in re.findall(r'<hp:integerParam name="Number">(\d+)<', "".join(
-        m.group(0) for m in _MEMO_PARAMS_RE.finditer(text)))), default=0)
-    assigned: dict[tuple[str, str, str], int] = {}
-    next_number = 1
-
-    def number(match: re.Match[str]) -> str:
-        nonlocal next_number, z_order, memo
-        serial, kind, original = match.groups()
-        key = (serial, kind, original)
-        if key not in assigned:
-            if kind == "z":
-                z_order += 1
-                assigned[key] = z_order
-            elif kind == "m":
-                memo += 1
-                assigned[key] = memo
-            else:
-                while next_number in occupied:
-                    next_number += 1
-                occupied.add(next_number)
-                assigned[key] = next_number
-        return str(assigned[key])
-
-    return _CLONE_MARK_RE.sub(number, table)
+    """Fill in the numbers :func:`_clone_content` marked (:func:`hwpx._xml_text.number_clones`)."""
+    return xt.number_clones(table, context)
 
 
 def _insert_row_by_clone(
@@ -2231,6 +2154,27 @@ _CLONE_OPS = {
 }
 
 
+def _check_grid_copies(table: str, op: Mapping[str, Any]) -> None:
+    """Refuse a row, column or row-block copy whose count would take the table past
+    :data:`MAX_TABLE_GRID_POSITIONS`, before a copy is made (:func:`check_copies`)."""
+    name = op.get("op")
+    if name not in ("insert_row_by_clone", "insert_column_by_clone", "insert_block_by_clone"):
+        return
+    count = int(op.get("count", 1))
+    if count < 1:
+        return  # the op refuses it
+    _grid, report = build_grid(table.encode("utf-8"))
+    rows, cols = report.row_count, report.col_count
+    if name == "insert_column_by_clone":
+        each = rows
+    elif name == "insert_block_by_clone":
+        each = (abs(int(op["ref_rows"][1]) - int(op["ref_rows"][0])) + 1) * cols
+    else:
+        each = cols
+    check_copies(str(name), count=count, each=each, held=rows * cols, limit=MAX_TABLE_GRID_POSITIONS,
+                 unit="grid positions")
+
+
 def _restructure_table(
     table: str, op: Mapping[str, Any], *, used_ids: set[int] | None = None, context: str = "",
 ) -> str:
@@ -2239,6 +2183,7 @@ def _restructure_table(
     table nor in *used_ids*; copied objects, fields and memos take numbers not in *context*
     (the document's sections) either. A refused edit raises :class:`TableStructureError`."""
     name = op.get("op")
+    _check_grid_copies(table, op)
     if name in _CLONE_OPS:
         new_table = _with_nested_hidden(table, lambda t: _CLONE_OPS[name](t, op, set(used_ids or ())),
                                         used_ids=set(used_ids or ()))
@@ -2350,11 +2295,8 @@ def _apply_cell_line_spacing(
     각 문단 paraPr을 lineSpacing 변형으로 재매핑하고 linesegarray를 제거한다
     (stale 캐시 줄겹침 방지). 표를 품은 셀은 셀 자신의 문단만 바꾸고 안쪽 표·글상자는
     바이트 그대로 둔다."""
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as zf:
-        guard_zip_file(zf)
-        parts = read_zip_members(zf)
+    with ArchiveReader(source_bytes) as zf:
+        parts = zf.read_all()
     header_name = _header_part_name(parts)
     header = parts.get(header_name) if header_name else None
     transcript: list[dict[str, Any]] = []
@@ -2548,6 +2490,8 @@ def _clone_table(section: bytes, ts: int, te: int, count: int, *, used_ids: set[
         block = section[ps:pe].decode("utf-8")
     else:
         block = _paragraph_for(section, ps, ts, section[ts:te].decode("utf-8"))
+    check_copies("clone_table", count=count, each=len(block.encode("utf-8")), held=len(section),
+                 limit=MAX_ZIP_MEMBER_BYTES, unit="bytes in the section")
     fresh_id = _fresh_ids(section.decode("utf-8"), used_ids)
     clones = _number_clones("".join(_clone_content(block, fresh_id) for _ in range(count)), context)
     return section[:pe] + clones.encode("utf-8") + section[pe:]
@@ -2620,25 +2564,17 @@ def _merge_tables(section: bytes, spans: list[tuple[int, int]], ti: int) -> tupl
     return new_section, _table_dims(merged_table)
 
 
-_TEXT_SPAN_RE = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?t\b[^>]*>(.*?)</(?:[A-Za-z_][\w.-]*:)?t>", re.DOTALL)
-
-
 def _blank_region(section: bytes, start: int, end: int) -> bool:
     """True if ``section[start:end]`` carries no non-whitespace ``hp:t`` text
     -- used by merge_table to refuse silently eating real content that sits
     between the two tables being joined."""
-    for m in _TEXT_SPAN_RE.finditer(section[start:end]):
-        if m.group(1).strip():
-            return False
-    return True
+    return not _text_of(section[start:end]).strip()
 
 
 def _sections(data: bytes) -> dict[str, bytes]:
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        guard_zip_file(z)
-        return {n: read_member(z, n) for n in z.namelist() if re.search(r"section\d+\.xml$", n)}
+    with ArchiveReader(data) as z:
+        section_names = list(dict.fromkeys(n for n in z.zipfile.namelist() if re.search(r"section\d+\.xml$", n)))
+        return z.read_all(section_names)
 
 
 def _table_dims(table: str | bytes) -> str:
@@ -2812,10 +2748,19 @@ def apply_table_ops(
                 skipped.append(CellSkipped(sp, ti, -1, -1, f"unknown op {name!r}"))
                 _log(name, sp, ti, f"refused: unknown op {name!r}", resolvedBy=resolved_by)
                 continue
-        except TableStructureError as exc:
+        except (TableStructureError, HwpxValueError) as exc:  # a refused size is a refused edit
             skipped.append(CellSkipped(sp, ti, -1, -1, f"{name}: {exc}"))
             _log(name, sp, ti, f"refused: {exc}", resolvedBy=resolved_by, dims=dims_before)
             continue
+        if new_section != section:
+            # A field or tracked change running over paragraphs stays begin-then-end whatever the op.
+            before = xt.broken_pairs(section.decode("utf-8"))
+            added = xt.broken_pairs(new_section.decode("utf-8")) - before
+            if added:
+                reason = xt.describe_broken_pairs(added)
+                skipped.append(CellSkipped(sp, ti, -1, -1, f"{name}: {reason}"))
+                _log(name, sp, ti, f"refused: {reason}", resolvedBy=resolved_by, dims=dims_before)
+                continue
         sections[sp] = new_section
         changed.add(sp)
         _log(name, sp, ti, "would_apply" if dry_run else "applied",
@@ -3058,16 +3003,16 @@ def _strip_trailing_table_text(
     import html
 
     source_bytes = _read_source_bytes(source)
-    import io
-    import zipfile
 
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        section_names = [
-            info.filename for info in archive.infolist()
-            if not info.is_dir() and re.search(r"section\d+\.xml$", info.filename)
-        ]
-        sections = {name: read_member(archive, name).decode("utf-8") for name in section_names}
+    with ArchiveReader(source_bytes) as archive:
+        section_names = list(
+            dict.fromkeys(
+                info.filename for info in archive.zipfile.infolist()
+                if not info.is_dir() and re.search(r"section\d+\.xml$", info.filename)
+            )
+        )
+        raw_sections = archive.read_all(section_names)
+        sections = {name: raw_sections[name].decode("utf-8") for name in section_names if name in raw_sections}
 
     applied: list[CellApplied] = []
     changed_parts: dict[str, bytes] = {}

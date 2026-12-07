@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: django-jazzmin
-Version: 4.0.0
+Version: 4.1.1
 Summary: Drop-in theme for Django admin, built on AdminLTE 4 and Bootstrap 5 to make yo' admin look jazzy
 Project-URL: Homepage, https://github.com/farridav/django-jazzmin
 Project-URL: Repository, https://github.com/farridav/django-jazzmin
@@ -74,7 +74,7 @@ Live demo https://django-jazzmin-test.onrender.com
 
 **Password**: test
 
-*Note: Data resets nightly*
+*Note: Data resets whenever the demo restarts*
 
 *Note: ☕ If the app seems sleepy, give it a minute - it's just having its power nap on the free tier.*
 

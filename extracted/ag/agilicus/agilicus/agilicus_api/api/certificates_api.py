@@ -1652,7 +1652,7 @@ class CertificatesApi(object):
         ):
             """list certificate signing requests  # noqa: E501
 
-            List certificate signing requests.   # noqa: E501
+            List certificate signing requests. Perform keyset pagination by setting the page_at_id parameter to the id for the next page to fetch. Set it to `\"\"` to start from the beginning. Unpaged results are ordered by organisation and creation time. When page_at_id is supplied, results are ordered by csr id so that the cursor walks a stable sequence.   # noqa: E501
 
             This method makes a synchronous HTTP request by default. To make an
             asynchronous HTTP request, please pass async_req=True
@@ -1663,6 +1663,7 @@ class CertificatesApi(object):
 
             Keyword Args:
                 limit (int): limit the number of rows in the response. [optional] if omitted the server will use the default value of 500
+                page_at_id (str): Pagination based query with the id as the key. To get the initial entries supply an empty string. On subsequent requests, supply the `page_at_id` field from the list response. . [optional]
                 org_id (str): Organisation Unique identifier. Tenant-scoped roles (owner, supervisor, agent_connector) must supply it. It may be omitted only where the operation's authorisation model has a creator rule that permits it. . [optional]
                 reason (CSRReasonEnum): Query a CSR based on its certificate reason status. This option is deprecated, as all csr queries will return only issued certificates. . [optional]
                 not_valid_after (str): Search criteria for finding expired certificates * In UTC. * Supports human-friendly values. * Example, find all expired certificates in 30 days: not_after_after=\"in 30 days\" * Example, find all expired certificates today:  not_valid_after=\"tomorrow\" * Example, find all expired now:  not_valid_after=\"now\" . [optional]
@@ -1734,6 +1735,7 @@ class CertificatesApi(object):
                 params_map={
                     'all': [
                         'limit',
+                        'page_at_id',
                         'org_id',
                         'reason',
                         'not_valid_after',
@@ -1782,6 +1784,8 @@ class CertificatesApi(object):
                     'openapi_types': {
                         'limit':
                             (int,),
+                        'page_at_id':
+                            (str,),
                         'org_id':
                             (str,),
                         'reason':
@@ -1803,6 +1807,7 @@ class CertificatesApi(object):
                     },
                     'attribute_map': {
                         'limit': 'limit',
+                        'page_at_id': 'page_at_id',
                         'org_id': 'org_id',
                         'reason': 'reason',
                         'not_valid_after': 'not_valid_after',
@@ -1815,6 +1820,7 @@ class CertificatesApi(object):
                     },
                     'location_map': {
                         'limit': 'query',
+                        'page_at_id': 'query',
                         'org_id': 'query',
                         'reason': 'query',
                         'not_valid_after': 'query',

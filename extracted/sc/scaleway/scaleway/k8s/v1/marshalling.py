@@ -107,6 +107,12 @@ def unmarshal_Version(data: Any) -> Version:
     else:
         args["name"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("label", None)
     if field is not None:
         args["label"] = field
@@ -124,14 +130,6 @@ def unmarshal_Version(data: Any) -> Version:
         args["available_cnis"] = [CNI(v) for v in field] if field is not None else None
     else:
         args["available_cnis"] = []
-
-    field = data.get("available_container_runtimes", None)
-    if field is not None:
-        args["available_container_runtimes"] = (
-            [Runtime(v) for v in field] if field is not None else None
-        )
-    else:
-        args["available_container_runtimes"] = []
 
     field = data.get("available_feature_gates", None)
     if field is not None:
@@ -384,6 +382,12 @@ def unmarshal_Cluster(data: Any) -> Cluster:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("type", None)
     if field is not None:
         args["type_"] = field
@@ -474,6 +478,42 @@ def unmarshal_Cluster(data: Any) -> Cluster:
     else:
         args["admission_plugins"] = []
 
+    field = data.get("apiserver_cert_sans", None)
+    if field is not None:
+        args["apiserver_cert_sans"] = field
+    else:
+        args["apiserver_cert_sans"] = []
+
+    field = data.get("iam_nodes_group_id", None)
+    if field is not None:
+        args["iam_nodes_group_id"] = field
+    else:
+        args["iam_nodes_group_id"] = None
+
+    field = data.get("iam_control_plane_application_id", None)
+    if field is not None:
+        args["iam_control_plane_application_id"] = field
+    else:
+        args["iam_control_plane_application_id"] = None
+
+    field = data.get("pod_cidr", None)
+    if field is not None:
+        args["pod_cidr"] = field
+    else:
+        args["pod_cidr"] = None
+
+    field = data.get("service_cidr", None)
+    if field is not None:
+        args["service_cidr"] = field
+    else:
+        args["service_cidr"] = None
+
+    field = data.get("service_dns_ip", None)
+    if field is not None:
+        args["service_dns_ip"] = field
+    else:
+        args["service_dns_ip"] = None
+
     field = data.get("created_at", None)
     if field is not None:
         args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
@@ -503,36 +543,6 @@ def unmarshal_Cluster(data: Any) -> Cluster:
         args["open_id_connect_config"] = unmarshal_ClusterOpenIDConnectConfig(field)
     else:
         args["open_id_connect_config"] = None
-
-    field = data.get("apiserver_cert_sans", None)
-    if field is not None:
-        args["apiserver_cert_sans"] = field
-    else:
-        args["apiserver_cert_sans"] = []
-
-    field = data.get("iam_nodes_group_id", None)
-    if field is not None:
-        args["iam_nodes_group_id"] = field
-    else:
-        args["iam_nodes_group_id"] = None
-
-    field = data.get("pod_cidr", None)
-    if field is not None:
-        args["pod_cidr"] = field
-    else:
-        args["pod_cidr"] = None
-
-    field = data.get("service_cidr", None)
-    if field is not None:
-        args["service_cidr"] = field
-    else:
-        args["service_cidr"] = None
-
-    field = data.get("service_dns_ip", None)
-    if field is not None:
-        args["service_dns_ip"] = field
-    else:
-        args["service_dns_ip"] = None
 
     field = data.get("private_network_id", None)
     if field is not None:
@@ -571,6 +581,12 @@ def unmarshal_Node(data: Any) -> Node:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("pool_id", None)
     if field is not None:
         args["pool_id"] = field
@@ -607,6 +623,12 @@ def unmarshal_Node(data: Any) -> Node:
     else:
         args["conditions"] = {}
 
+    field = data.get("status", None)
+    if field is not None:
+        args["status"] = field
+    else:
+        args["status"] = NodeStatus.UNKNOWN
+
     field = data.get("public_ip_v4", None)
     if field is not None:
         args["public_ip_v4"] = field
@@ -618,12 +640,6 @@ def unmarshal_Node(data: Any) -> Node:
         args["public_ip_v6"] = field
     else:
         args["public_ip_v6"] = None
-
-    field = data.get("status", None)
-    if field is not None:
-        args["status"] = field
-    else:
-        args["status"] = NodeStatus.UNKNOWN
 
     field = data.get("error_message", None)
     if field is not None:
@@ -814,6 +830,18 @@ def unmarshal_Pool(data: Any) -> Pool:
     else:
         args["root_volume_type"] = PoolVolumeType.DEFAULT_VOLUME_TYPE
 
+    field = data.get("public_ip_disabled", None)
+    if field is not None:
+        args["public_ip_disabled"] = field
+    else:
+        args["public_ip_disabled"] = False
+
+    field = data.get("security_group_id", None)
+    if field is not None:
+        args["security_group_id"] = field
+    else:
+        args["security_group_id"] = None
+
     field = data.get("placement_group_id", None)
     if field is not None:
         args["placement_group_id"] = field
@@ -831,18 +859,6 @@ def unmarshal_Pool(data: Any) -> Pool:
         args["root_volume_size"] = field
     else:
         args["root_volume_size"] = 0
-
-    field = data.get("public_ip_disabled", None)
-    if field is not None:
-        args["public_ip_disabled"] = field
-    else:
-        args["public_ip_disabled"] = False
-
-    field = data.get("security_group_id", None)
-    if field is not None:
-        args["security_group_id"] = field
-    else:
-        args["security_group_id"] = None
 
     field = data.get("labels", None)
     if field is not None:
@@ -865,6 +881,12 @@ def unmarshal_Pool(data: Any) -> Pool:
         )
     else:
         args["startup_taints"] = []
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("region", None)
     if field is not None:
@@ -906,6 +928,12 @@ def unmarshal_ACLRule(data: Any) -> ACLRule:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("description", None)
     if field is not None:
@@ -1014,6 +1042,12 @@ def unmarshal_ClusterType(data: Any) -> ClusterType:
         args["name"] = field
     else:
         args["name"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("availability", None)
     if field is not None:

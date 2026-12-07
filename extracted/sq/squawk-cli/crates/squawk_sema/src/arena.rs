@@ -185,6 +185,25 @@ impl<K: Copy + Eq + Hash, V: Copy + Ord> LayeredMultimap<K, V> {
         }
     }
 
+    pub(crate) fn insert_keys(&mut self, id: V, keys: impl IntoIterator<Item = K>) {
+        for key in keys {
+            self.insert(key, id);
+        }
+    }
+
+    pub(crate) fn remove_keys(&mut self, id: V, keys: impl IntoIterator<Item = K>) {
+        for key in keys {
+            self.remove(key, id);
+        }
+    }
+
+    pub(crate) fn replace_key(&mut self, id: V, previous: Option<K>, current: Option<K>) {
+        if previous != current {
+            self.remove_keys(id, previous);
+            self.insert_keys(id, current);
+        }
+    }
+
     pub(crate) fn take(&mut self, key: K) -> SmallVec<[V; 1]> {
         self.local.remove(&key).unwrap_or_default()
     }
@@ -230,6 +249,14 @@ impl<T> IdxRange<T> {
 
     pub fn is_empty(self) -> bool {
         self.range.is_empty()
+    }
+
+    pub(crate) fn without_last(self, count: usize) -> Self {
+        let count = u32::try_from(count.min(self.len())).unwrap();
+        IdxRange {
+            range: Range::from(self.range.start..self.range.end - count),
+            _ty: PhantomData,
+        }
     }
 
     pub fn iter(self) -> <Self as IntoIterator>::IntoIter {

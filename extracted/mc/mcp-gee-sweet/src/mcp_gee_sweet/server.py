@@ -79,13 +79,17 @@ from httplib2 import HttpLib2Error  # noqa: E402
 from mcp import UrlElicitationRequiredError  # noqa: E402
 from mcp.server.mcpserver import Context, MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError  # noqa: E402
-from mcp.types import ToolAnnotations  # noqa: E402
+from mcp.types import InputRequiredResult, ToolAnnotations  # noqa: E402
 from starlette.requests import Request  # noqa: E402
 
 from . import (  # noqa: E402
+    client_views,
+    deprecation,
     http_auth,
     local_files,
     reauth,
+    tool_groups,
+    tool_search,
 )
 from .auth import (  # noqa: E402
     MissingOAuthScopesError,
@@ -103,40 +107,49 @@ from .http_auth import BearerAuth  # noqa: E402
 from .http_transport import track_refresh_failures  # noqa: E402
 from .sse_shutdown import SingleResponseGuard  # noqa: E402
 
-# In ENABLED_TOOLS / --include-tools, registers every tool, whatever else is listed.
-_ALL_TOOLS = "all"
-_SMALLER_DEFAULT_WARNING = (
-    "An upcoming release loads a smaller default tool set when ENABLED_TOOLS is unset. "
-    "To keep every tool, set ENABLED_TOOLS=all."
-)
 
-
-def _configured_tool_names() -> set[str]:
-    """What --include-tools / ENABLED_TOOLS name, `all` included; empty if neither names any."""
-    enabled_tools_str = None
+def _configured_value() -> str | None:
+    """The raw --include-tools / ENABLED_TOOLS value; the CLI wins when it names one."""
     for i, arg in enumerate(sys.argv):
         if arg == "--include-tools" and i + 1 < len(sys.argv):
-            enabled_tools_str = sys.argv[i + 1]
+            value = sys.argv[i + 1]
             break
         if arg.startswith("--include-tools="):
-            enabled_tools_str = arg.split("=", 1)[1]
+            value = arg.split("=", 1)[1]
             break
-    if not enabled_tools_str:
-        enabled_tools_str = os.environ.get("ENABLED_TOOLS")
-    if not enabled_tools_str:
-        return set()
-    return {t.strip() for t in enabled_tools_str.split(",") if t.strip()}
+    else:
+        value = None
+    return value or os.environ.get("ENABLED_TOOLS")
 
 
-def _parse_enabled_tools() -> set | None:
-    """The tools to register, or None for every tool."""
-    tools = _configured_tool_names()
-    if not tools or _ALL_TOOLS in tools:
-        return None
-    return tools
+def _parse_selection() -> tool_groups.Selection:
+    """What --include-tools / ENABLED_TOOLS select: tool names and groups, or `default`
+    when neither names any entry (#1364)."""
+    return tool_groups.Selection.from_entries(tool_groups.parse_entries(_configured_value()))
 
 
-ENABLED_TOOLS = _parse_enabled_tools()
+SELECTION = _parse_selection()
+# ENABLED_TOOLS unset: register every tool and choose what each connection lists
+# from its client name (#1751, client_views). Set, every client sees what it names.
+PER_CLIENT_DEFAULT = not SELECTION.configured
+
+
+def _configured_tool_search() -> str | None:
+    """The raw --tool-search / TOOL_SEARCH value; the CLI wins when it names one."""
+    for i, arg in enumerate(sys.argv):
+        if arg == "--tool-search" and i + 1 < len(sys.argv):
+            value = sys.argv[i + 1]
+            break
+        if arg.startswith("--tool-search="):
+            value = arg.split("=", 1)[1]
+            break
+    else:
+        value = None
+    return value or os.environ.get("TOOL_SEARCH")
+
+
+# `auto` or `off` (#1750), and the startup warning for a value that's neither.
+TOOL_SEARCH, _TOOL_SEARCH_PROBLEM = tool_search.parse_setting(_configured_tool_search())
 
 # Loopback by default: any other address needs MCP_SERVER_TOKEN (http_auth.check_startup).
 _resolved_host = os.environ.get("HOST") or os.environ.get("FASTMCP_HOST") or "127.0.0.1"
@@ -146,7 +159,30 @@ try:
 except ValueError:
     _resolved_port = 8000
 
-mcp = MCPServer(
+
+class ViewFilteredServer(MCPServer):
+    """MCPServer that lists and calls only the tools in the request's client view
+    (#1751). Without a view (ENABLED_TOOLS set) it's MCPServer unchanged.
+
+    A tool outside the view fails with the ToolError mcp's own ToolManager raises
+    for an unregistered name, from inside `call_tool` as that one is, so the client
+    gets the same result, before any argument validation could tell the two apart.
+    The one lookup that runs before middleware, the Mcp-Param header check on
+    2026-07-28 HTTP, is sent through tools/list instead (CLIENT_VIEWS, below)."""
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        if (view := client_views.current()) is None:
+            return tools
+        return [t for t in tools if view.shows(t.name)]
+
+    async def call_tool(self, name, arguments, context=None):
+        if (view := client_views.current()) is not None and not view.shows(name):
+            raise ToolError(f"Unknown tool: {name}")
+        return await super().call_tool(name, arguments, context)
+
+
+mcp = ViewFilteredServer(
     "Google Spreadsheet",
     dependencies=["google-auth", "google-auth-oauthlib", "google-api-python-client"],
     lifespan=spreadsheet_lifespan,
@@ -270,7 +306,12 @@ def _timed(func):
         request = getattr(getattr(kwargs.get("ctx"), "request_context", None), "request", None)
         over_http = local_files.request_over_http.set(isinstance(request, Request))
         try:
-            return await _run_tracking_reauth(func, args, kwargs)
+            result = await _run_tracking_reauth(func, args, kwargs)
+            if isinstance(result, InputRequiredResult):
+                # A 2026-07-28 round that asks the user and is re-sent with the
+                # answer (#1235): logged 202, so a confirmed send reads as one 200.
+                status = 202
+            return result
         except UrlElicitationRequiredError:
             # A protocol error, not a tool result: mcp sends it as-is (#873).
             status = 401
@@ -326,33 +367,147 @@ def _enforce_strict_tool_args(tool_name: str) -> None:
 # Modules that registered at least one tool, so auth can request a domain's scopes
 # only when that domain has a registered tool (#790).
 _registered_tool_modules: set[str] = set()
-# Local-only tools that LOCAL_FILE_ACCESS=off kept from registering, though
-# ENABLED_TOOLS would have allowed them (#796). Reported by server://auth-status.
+# Local-only tools LOCAL_FILE_ACCESS=off kept out that a caller could otherwise
+# have reached (#796, #1778): registered (the selection selects it, or
+# PER_CLIENT_DEFAULT registers every tool) or run through run_tool (TOOL_SEARCH
+# auto). Reported by server://auth-status; the startup warning names the ones the
+# selection asked for.
 _unregistered_local_only_tools: list[str] = []
+# Every tool the decorator saw, registered or not, with its groups (#1364): the
+# unknown-entry check and the counts in the startup log and `instructions` need it.
+_known_tools: dict[str, frozenset[str]] = {}
+# The tools actually registered, aliases aside, with their groups, and the aliases
+# registered: what `instructions`, the startup line and auth-status report.
+_registered_tools: dict[str, frozenset[str]] = {}
+_registered_aliases: list[str] = []
+# The registered tools the selection itself selects. Under PER_CLIENT_DEFAULT that's
+# `default`, the view of a client off the lazy-loading list (#1751); otherwise every
+# registered tool.
+_default_view_tools: set[str] = set()
+# Registered tools marked with deprecation.deprecated_tool, for the startup warning
+# and auth-status (#1209).
+_deprecated_tools: dict[str, deprecation.ToolDeprecation] = {}
 
 
-def tool(annotations: ToolAnnotations | None = None, *, local_only: bool = False):
-    """Register a tool unless ENABLED_TOOLS leaves it out. `local_only` marks a tool
-    that can only work on local files, which LOCAL_FILE_ACCESS=off doesn't register;
-    it's set at the tool's own decorator so a rename can't drop it from a list."""
+def _alias_of(func, old_name: str, renamed: tool_groups.Renamed):
+    """A callable alias of the tool `func` under its old name (#1209)."""
+
+    @functools.wraps(func)
+    async def alias(*args, **kwargs):
+        return await func(*args, **kwargs)
+
+    alias.__name__ = alias.__qualname__ = old_name
+    alias.__doc__ = deprecation.deprecation_doc(
+        f"Deprecated: use `{func.__name__}`. Removed in {renamed.removed_in}.", func.__doc__
+    )
+    return alias
+
+
+def _register(func, annotations: ToolAnnotations | None):
+    """Register `func` under its own name and return the wrapper mcp calls."""
+    timed = _timed(func)
+    if annotations:
+        mcp.tool(annotations=annotations)(timed)
+    else:
+        mcp.tool()(timed)
+    _enforce_strict_tool_args(func.__name__)
+    return timed
+
+
+def tool(
+    annotations: ToolAnnotations | None = None,
+    *,
+    local_only: bool = False,
+    default: bool = False,
+    groups: tuple[str, ...] = (),
+):
+    """Register a tool when ENABLED_TOOLS selects it, by name or through a group.
+
+    Every flag is set at the tool's own decorator so a rename can't drop it from a
+    list. `local_only` marks a tool that can only work on local files, which
+    LOCAL_FILE_ACCESS=off doesn't register, and puts it in `local-files`; `default`
+    puts it in `default`, the set a client off the lazy-loading list sees when
+    ENABLED_TOOLS is unset (#1751; set, a tool registers only when selected); `groups`
+    names any other group
+    (tool_groups.DECLARED_GROUPS, or a second service group, #1511). Its own service
+    group comes from its module (#1364)."""
 
     def decorator(func):
         tool_name = func.__name__
-        if ENABLED_TOOLS is not None and tool_name not in ENABLED_TOOLS:
-            return func
-        if local_only and not local_files.registers_local_only_tools():
+        member_of = tool_groups.tool_groups(
+            func.__module__, default=default, local_only=local_only, groups=groups
+        )
+        _known_tools[tool_name] = member_of
+        deprecated = deprecation.tool_deprecation(func)
+        if deprecated and (
+            old_names := sorted(o for o, r in SELECTION.renamed_items if r.new == tool_name)
+        ):
+            # The alias would point callers at a tool that is itself going away (#1209).
+            raise TypeError(
+                f"{tool_name} is marked deprecated_tool and is also the new name of "
+                f"{', '.join(old_names)} in RENAMED_TOOLS; a rename and a removal can't "
+                "overlap, so drop the RENAMED_TOOLS entry"
+            )
+        excluded = local_only and not local_files.registers_local_only_tools()
+        # Under PER_CLIENT_DEFAULT the selection is `default`, the view a client off
+        # the lazy-loading list gets: a tool outside it is hidden from that view
+        # (for search_tools and the runners) and still registered for the rest.
+        in_selection = SELECTION.selects(tool_name, member_of)
+        if not in_selection:
+            # Hidden, for search_tools and the runners to reach (#1750). A tool
+            # LOCAL_FILE_ACCESS=off excludes is absent instead: never found or run.
+            if excluded:
+                tool_search.HIDDEN.excluded_local_only.add(tool_name)
+                # Outside the selection it would still have been listed (every tool
+                # registers under PER_CLIENT_DEFAULT) or run through run_tool, so
+                # LOCAL_FILE_ACCESS=off is what keeps it out (#1778).
+                if PER_CLIENT_DEFAULT or TOOL_SEARCH == tool_search.AUTO:
+                    _unregistered_local_only_tools.append(tool_name)
+            else:
+                tool_search.HIDDEN.add(
+                    tool_search.HiddenTool(
+                        func,
+                        annotations,
+                        member_of,
+                        deprecated=deprecated is not None,
+                        local_only=local_only,
+                        old_names=tuple(
+                            sorted(o for o, r in SELECTION.renamed_items if r.new == tool_name)
+                        ),
+                    )
+                )
+            if excluded or not PER_CLIENT_DEFAULT:
+                return _registered_mark(func)
+        elif excluded:
             _unregistered_local_only_tools.append(tool_name)
-            return func
-        _registered_tool_modules.add(func.__module__)
-        timed = _timed(func)
-        if annotations:
-            mcp.tool(annotations=annotations)(timed)
+            tool_search.HIDDEN.excluded_local_only.add(tool_name)
+            return _registered_mark(func)
         else:
-            mcp.tool()(timed)
-        _enforce_strict_tool_args(tool_name)
-        return timed
+            # Registered and in the selection's view: the runners refuse it as one to
+            # call directly. Under PER_CLIENT_DEFAULT that's the default view, the
+            # only one the runners are listed in.
+            tool_search.HIDDEN.registered.add(tool_name)
+            _default_view_tools.add(tool_name)
+        _registered_tool_modules.add(func.__module__)
+        timed = _register(func, annotations)
+        _registered_tools[tool_name] = member_of
+        if deprecated:
+            _deprecated_tools[tool_name] = deprecated
+        for old_name in SELECTION.aliases_for(tool_name):
+            _register(_alias_of(func, old_name, SELECTION.renamed[old_name]), annotations)
+            _registered_aliases.append(old_name)
+            # Callable directly, so a runner says so (PR #1754 QA round 1).
+            tool_search.HIDDEN.registered.add(old_name)
+        return _registered_mark(timed)
 
     return decorator
+
+
+def _registered_mark(func):
+    """Mark what `tool()` returns, registered or not, so a deprecation decorator
+    written above `@tool()` raises at import instead of doing nothing (#1209)."""
+    setattr(func, deprecation.REGISTERED_MARK, True)
+    return func
 
 
 # Register all tools
@@ -360,17 +515,168 @@ from .tools import gmail as _gmail_tools  # noqa: E402
 from .tools import register_all  # noqa: E402
 
 register_all(tool)
-# An operator who named these in ENABLED_TOOLS should learn why they're missing, and
-# `all` beside a name doesn't change that. `all` itself names none of them.
-_named_but_unregistered = _configured_tool_names().intersection(_unregistered_local_only_tools)
-if _named_but_unregistered:
-    logger.warning(
-        "LOCAL_FILE_ACCESS=off: not registering local-only tools named in ENABLED_TOOLS: %s",
-        ", ".join(sorted(_named_but_unregistered)),
+
+
+def _register_tool_search() -> bool:
+    """Register search_tools and the two runners when TOOL_SEARCH is `auto` and the
+    selection hides a tool they can reach (#1750). Under `all` nothing is hidden, so
+    they never register there."""
+    if TOOL_SEARCH != tool_search.AUTO or not tool_search.HIDDEN.runnable():
+        return False
+    for func, annotations in tool_search.SEARCH_TOOLS:
+        _register(func, annotations)
+        tool_search.HIDDEN.registered.add(func.__name__)
+    return True
+
+
+TOOL_SEARCH_REGISTERED = _register_tool_search()
+
+
+def _client_views() -> client_views.ClientViews | None:
+    """The two views PER_CLIENT_DEFAULT gives connections (#1751), or None when
+    ENABLED_TOOLS is set and every client sees the same list."""
+    if not PER_CLIENT_DEFAULT:
+        return None
+    search = tool_search.SEARCH_TOOL_NAMES if TOOL_SEARCH_REGISTERED else ()
+    return client_views.ClientViews.build(
+        (t.name for t in mcp._tool_manager.list_tools()), _default_view_tools, search
     )
+
+
+CLIENT_VIEWS = _client_views()
+if CLIENT_VIEWS is not None:
+    # Logged through the always-on startup logger, which DEBUG_LEVEL doesn't gate.
+    mcp.middleware.append(client_views.ClientViewMiddleware(CLIENT_VIEWS, _version_logger))
+    # mcp's Mcp-Param header check on 2026-07-28 HTTP reads a tool's schema before
+    # middleware runs. Without this lookup it reads the schema from a tools/list run
+    # through serve_one, so through the middleware, and a tool outside the caller's
+    # view has none, as an unregistered one has none (PR #1756 QA round 1).
+    mcp._lowlevel_server.get_tool_input_schema = None
+
+
+def _local_only_tools_named(selection: tool_groups.Selection, dropped) -> list[str]:
+    """The tools LOCAL_FILE_ACCESS=off dropped that the operator asked for by name or
+    through `local-files`. Through `all`, `default` or a service group they're just
+    not part of the set, so there's nothing to warn about."""
+    if tool_groups.LOCAL_FILES in selection.entries:
+        return sorted(dropped)
+    return sorted(name for name in dropped if selection.names(name))
+
+
+def _log_selection_problems(selection: tool_groups.Selection) -> None:
+    """Startup warnings for ENABLED_TOOLS entries that don't do what they say."""
+    if unknown := selection.unknown_entries(_known_tools):
+        logger.warning(
+            "ENABLED_TOOLS: ignoring %s, which name%s no tool or tool group. "
+            "Names are case-sensitive; see docs/tools.md for tool names.",
+            ", ".join(unknown),
+            "s" if len(unknown) == 1 else "",
+        )
+    for old_name in selection.old_names():
+        renamed = selection.renamed[old_name]
+        logger.warning(
+            "ENABLED_TOOLS: %s was renamed %s; loading %s. The old name is removed in %s.",
+            old_name,
+            renamed.new,
+            renamed.new,
+            renamed.removed_in,
+        )
+    for name, deprecated in sorted(_deprecated_tools.items()):
+        if selection.names(name):
+            logger.warning(
+                "ENABLED_TOOLS: %s is deprecated; use %s instead. It is removed in %s.",
+                name,
+                deprecated.use,
+                deprecated.removed_in,
+            )
+    if _TOOL_SEARCH_PROBLEM:
+        logger.warning(_TOOL_SEARCH_PROBLEM)
+    if named := _local_only_tools_named(selection, _unregistered_local_only_tools):
+        logger.warning(
+            "LOCAL_FILE_ACCESS=off: not registering local-only tools named in ENABLED_TOOLS: %s",
+            ", ".join(named),
+        )
+
+
+_log_selection_problems(SELECTION)
 # Runs before the lifespan (i.e. before auth), so Gmail's mailbox scope is only
-# requested when an ENABLED_TOOLS filter leaves at least one Gmail tool in (#790).
+# requested when ENABLED_TOOLS leaves at least one Gmail tool in (#790).
 set_gmail_enabled(_gmail_tools.__name__ in _registered_tool_modules)
+# Under PER_CLIENT_DEFAULT the line is set once for every client, whether it lists
+# every tool or `default` plus the search tools, so it states no count (#1751).
+PER_CLIENT_INSTRUCTIONS = (
+    "Tools: which tools are listed depends on the client and on ENABLED_TOOLS. If a "
+    "tool you need isn't listed and `search_tools` is available, use it to find and run "
+    "the tool; otherwise set ENABLED_TOOLS (tool names, groups, or all) and restart."
+)
+# Read by each client at initialize, so it must be set before serving.
+mcp._lowlevel_server.instructions = (
+    PER_CLIENT_INSTRUCTIONS
+    if PER_CLIENT_DEFAULT
+    else SELECTION.describe(_registered_tools, len(_known_tools), len(_registered_aliases))
+    + (tool_search.INSTRUCTIONS if TOOL_SEARCH_REGISTERED else "")
+)
+
+
+def _startup_tools_line(selection: tool_groups.Selection) -> str:
+    """The startup log line: how many tools, from which entries, and how to get all."""
+    if not selection.configured:
+        # Unset always builds the per-client views (#1751). No client exists yet: each
+        # connection's set is logged when it connects.
+        assert CLIENT_VIEWS is not None, "an unset ENABLED_TOOLS builds the client views"
+        line = (
+            f"ENABLED_TOOLS is unset, so the tool set is chosen per client: every tool "
+            f"({len(CLIENT_VIEWS.every_tool.tools)} of {len(_known_tools)}) for a client "
+            f"that usually loads tools lazily ({', '.join(sorted(client_views.LAZY_LOADING_CLIENTS))}), "
+            f"the default tool group for any other "
+            f"({len(CLIENT_VIEWS.default.tools)} listed). Set ENABLED_TOOLS to give every "
+            "client the same set."
+        )
+        if TOOL_SEARCH_REGISTERED:
+            line += (
+                f" The {len(tool_search.HIDDEN.tools)} tools outside the default group are "
+                "reachable there through search_tools, run_read_tool and run_tool "
+                "(TOOL_SEARCH=off turns them off)."
+            )
+        return line
+    source = f"ENABLED_TOOLS={','.join(selection.entries)}"
+    line = f"Registered {len(_registered_tools)} of {len(_known_tools)} tools"
+    if _registered_aliases:
+        line += f" plus {len(_registered_aliases)} deprecated aliases"
+    line += f" from {source}."
+    if not selection.selects_all:
+        line += " Set ENABLED_TOOLS=all to register every tool."
+    if TOOL_SEARCH_REGISTERED:
+        line += (
+            f" The {len(tool_search.HIDDEN.tools)} hidden tools are reachable through "
+            "search_tools, run_read_tool and run_tool (TOOL_SEARCH=off turns them off)."
+        )
+    return line
+
+
+def _tool_selection_status() -> dict:
+    """ENABLED_TOOLS as server://auth-status reports it (#1364).
+
+    With ENABLED_TOOLS unset, `registered_tools` is every tool the process registered,
+    `hidden_tools` the ones hidden from the default view, and `per_client_views` what
+    each view lists (#1751). Which view this connection got is #1753's."""
+    status = {
+        "entries": list(SELECTION.entries),
+        "configured": SELECTION.configured,
+        "registered_tools": len(_registered_tools),
+        "deprecated_aliases": sorted(_registered_aliases),
+        "deprecated_tools": sorted(_deprecated_tools),
+        "tool_search": TOOL_SEARCH,
+        "tool_search_registered": TOOL_SEARCH_REGISTERED,
+        "hidden_tools": len(tool_search.HIDDEN.tools),
+    }
+    if CLIENT_VIEWS is not None:
+        status["per_client_views"] = {
+            "lazy_loading_clients": sorted(client_views.LAZY_LOADING_CLIENTS),
+            "every_tool": len(CLIENT_VIEWS.every_tool.tools),
+            "default": len(CLIENT_VIEWS.default.tools),
+        }
+    return status
 
 
 # Service-account restrictions fall into distinct failure classes with their own
@@ -504,6 +810,7 @@ def _auth_status_json(
     the auth *method* used to reach it was ADC.
     """
     local_file_access = _local_file_access_status()
+    tool_selection = _tool_selection_status()
     if oauth_unauthorized:
         return json.dumps(
             {
@@ -511,6 +818,7 @@ def _auth_status_json(
                 "is_service_account_identity": False,
                 "can_create_in_personal_drive": False,
                 "local_file_access": local_file_access,
+                "tool_selection": tool_selection,
                 "limited_tools": ["*"],
                 "limitations": [
                     {
@@ -533,6 +841,7 @@ def _auth_status_json(
                 "is_service_account_identity": True,
                 "can_create_in_personal_drive": False,
                 "local_file_access": local_file_access,
+                "tool_selection": tool_selection,
                 "limited_tools": [t for lim in limitations for t in lim["tools"]],
                 "limitations": limitations,
             },
@@ -556,6 +865,7 @@ def _auth_status_json(
             "is_service_account_identity": False,
             "can_create_in_personal_drive": True,
             "local_file_access": local_file_access,
+            "tool_selection": tool_selection,
             "limited_tools": [t for lim in limitations for t in lim["tools"]],
             "limitations": limitations,
         },
@@ -572,7 +882,9 @@ def get_auth_status() -> str:
     restricted. Useful for deciding which tools to attempt before calling them.
     `local_file_access` gives the LOCAL_FILE_ACCESS policy: its mode, whether it
     was set explicitly, the allowed directories in roots mode, and the local-only
-    tools off mode left unregistered.
+    tools off mode kept out of a caller's reach. `tool_selection` gives the ENABLED_TOOLS
+    entries in effect (`default` when it's unset), whether it was set, and how many
+    tools (aliases aside) and which deprecated aliases are registered.
     """
     # mcp v2 dropped get_context() with no replacement for a static (non-templated)
     # resource — Context injection isn't supported there at all (confirmed live
@@ -629,7 +941,7 @@ async def get_spreadsheet_info(spreadsheet_id: str, ctx: Context) -> str:
 
 
 # Server options that take a value, so their value isn't mistaken for a subcommand.
-_VALUE_OPTIONS = {"--include-tools", "--transport"}
+_VALUE_OPTIONS = {"--include-tools", "--tool-search", "--transport"}
 
 
 def _is_auth_command(argv: list[str]) -> bool:
@@ -655,7 +967,7 @@ def _auth_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="mcp-gee-sweet auth",
         description="Authorize OAuth access and save the token to TOKEN_PATH.",
-        # An abbreviated --include-tools would pass here, but _configured_tool_names
+        # An abbreviated --include-tools would pass here, but _configured_value
         # wouldn't read it, so the consent would ask for every scope.
         allow_abbrev=False,
     )
@@ -667,8 +979,11 @@ def _auth_main(argv: list[str]) -> int:
     )
     parser.add_argument(
         "--include-tools",
-        help="comma-separated tools the server will register; narrows the scopes",
+        help="comma-separated tools and tool groups the server will register; narrows the scopes",
     )
+    # Accepted so a server's own launch line still works with `auth` added. It changes
+    # no scope: the runners never reach a scope the selection didn't request.
+    parser.add_argument("--tool-search", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     return run_auth_command(open_browser=not args.no_browser)
 
@@ -715,15 +1030,11 @@ def main():
         version = "unknown"
     _version_logger.info("mcp-gee-sweet version %s", version)
 
-    if ENABLED_TOOLS is not None:
-        logger.debug("Tool filtering enabled. Active tools: %s", ", ".join(sorted(ENABLED_TOOLS)))
-    else:
-        logger.debug("Tool filtering disabled. All tools are enabled.")
-
     # Here, not at import or in the lifespan: this runs once per server, and `auth`
     # and the doc generator never reach it. An SSE lifespan runs per connection.
-    if not _configured_tool_names():
-        logger.warning(_SMALLER_DEFAULT_WARNING)
+    # Always shown, like the version: which tools a server offers is basic
+    # operational info, and the root logger's WARNING default would swallow INFO.
+    _version_logger.info(_startup_tools_line(SELECTION))
 
     # The same parse the local-file policy made at import, so they agree (#796).
     transport = local_files.cli_transport(sys.argv)

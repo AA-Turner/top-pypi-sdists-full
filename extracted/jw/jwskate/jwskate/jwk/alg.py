@@ -5,21 +5,29 @@ from __future__ import annotations
 import warnings
 from typing import TYPE_CHECKING, TypeVar
 
+from jwskate.exceptions import JwskateError
 from jwskate.jwa import BaseAlg
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
 
-class UnsupportedAlg(ValueError):
-    """Raised when a unsupported alg is requested."""
+class UnsupportedAlg(JwskateError):
+    """Raised when an unsupported alg is requested."""
+
+    def __init__(self, alg: str, supported_algs: Sequence[str] | None = None) -> None:
+        super().__init__(
+            f"Alg '{alg}' is not supported. Supported algs are: {', '.join(supported_algs)}."
+            if supported_algs
+            else f"Alg '{alg}' is not supported."
+        )
 
 
-class ExpectedAlgRequired(ValueError):
+class ExpectedAlgRequired(JwskateError):
     """Raised when the expected signature alg(s) must be provided."""
 
 
-class MismatchingAlg(ValueError):
+class MismatchingAlg(JwskateError):
     """Raised when attempting a cryptographic operation with an unexpected algorithm.
 
     Signature verification or a decryption operation with an algorithm that does not match the
@@ -78,7 +86,7 @@ def select_alg_class(
         msg = "No possible algorithms to choose from!"
         raise ValueError(msg)
 
-    choosen_alg: str
+    chosen_alg: str
     if jwk_alg is not None:
         if alg is not None:
             if jwk_alg != alg:
@@ -89,11 +97,11 @@ def select_alg_class(
                     f" but requested algorithm is '{alg}'.",
                     stacklevel=3,
                 )
-            choosen_alg = alg
+            chosen_alg = alg
         else:
-            choosen_alg = jwk_alg
+            chosen_alg = jwk_alg
     elif alg is not None:
-        choosen_alg = alg
+        chosen_alg = alg
     else:
         msg = (
             "This key doesn't have an 'alg' parameter specifying which algorithm to use with that key, "
@@ -102,10 +110,9 @@ def select_alg_class(
         raise ExpectedAlgRequired(msg)
 
     try:
-        return supported_algs[choosen_alg]
+        return supported_algs[chosen_alg]
     except KeyError:
-        msg = f"Alg '{choosen_alg}' is not supported by this key. Supported algs are: {', '.join(supported_algs)}."
-        raise UnsupportedAlg(msg) from None
+        raise UnsupportedAlg(alg=chosen_alg, supported_algs=tuple(supported_algs)) from None
 
 
 def select_alg_classes(

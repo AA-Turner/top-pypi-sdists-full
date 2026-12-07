@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 
 from ..models.word_press_snapshot_health_status import WordPressSnapshotHealthStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.word_press_health_finding import WordPressHealthFinding
@@ -75,6 +76,13 @@ class WordPressSnapshot:
             platform_plugin_expected (str): The version this build of the platform ships. ⛔ Blank when the running image did
                 not ship the plugin at all, in which case **no comparison is made** — otherwise every site in the estate would
                 report the plugin as outdated because of how the image was built.
+            hardening_passed (int | None | Unset): P3-073: how many Security card measures were in place at the last read of
+                the site's card. `null` = never read, which is not the same as `0`.
+            hardening_total (int | None | Unset): How many measures the Security card checked at that read; `null` = never
+                read.
+            hardening_fixable (int | None | Unset): How many more the one-click fixes could still apply; `null` = never
+                read.
+            hardening_read_at (datetime.datetime | None | Unset): When the Security card was last read; `null` = never.
     """
 
     collected_at: datetime.datetime
@@ -103,6 +111,10 @@ class WordPressSnapshot:
     vulnerability_unchecked_count: int | None
     platform_plugin_version: str
     platform_plugin_expected: str
+    hardening_passed: int | None | Unset = UNSET
+    hardening_total: int | None | Unset = UNSET
+    hardening_fixable: int | None | Unset = UNSET
+    hardening_read_at: datetime.datetime | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         collected_at = self.collected_at.isoformat()
@@ -172,6 +184,32 @@ class WordPressSnapshot:
 
         platform_plugin_expected = self.platform_plugin_expected
 
+        hardening_passed: int | None | Unset
+        if isinstance(self.hardening_passed, Unset):
+            hardening_passed = UNSET
+        else:
+            hardening_passed = self.hardening_passed
+
+        hardening_total: int | None | Unset
+        if isinstance(self.hardening_total, Unset):
+            hardening_total = UNSET
+        else:
+            hardening_total = self.hardening_total
+
+        hardening_fixable: int | None | Unset
+        if isinstance(self.hardening_fixable, Unset):
+            hardening_fixable = UNSET
+        else:
+            hardening_fixable = self.hardening_fixable
+
+        hardening_read_at: None | str | Unset
+        if isinstance(self.hardening_read_at, Unset):
+            hardening_read_at = UNSET
+        elif isinstance(self.hardening_read_at, datetime.datetime):
+            hardening_read_at = self.hardening_read_at.isoformat()
+        else:
+            hardening_read_at = self.hardening_read_at
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -204,6 +242,14 @@ class WordPressSnapshot:
                 "platform_plugin_expected": platform_plugin_expected,
             }
         )
+        if hardening_passed is not UNSET:
+            field_dict["hardening_passed"] = hardening_passed
+        if hardening_total is not UNSET:
+            field_dict["hardening_total"] = hardening_total
+        if hardening_fixable is not UNSET:
+            field_dict["hardening_fixable"] = hardening_fixable
+        if hardening_read_at is not UNSET:
+            field_dict["hardening_read_at"] = hardening_read_at
 
         return field_dict
 
@@ -322,6 +368,50 @@ class WordPressSnapshot:
 
         platform_plugin_expected = d.pop("platform_plugin_expected")
 
+        def _parse_hardening_passed(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        hardening_passed = _parse_hardening_passed(d.pop("hardening_passed", UNSET))
+
+        def _parse_hardening_total(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        hardening_total = _parse_hardening_total(d.pop("hardening_total", UNSET))
+
+        def _parse_hardening_fixable(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        hardening_fixable = _parse_hardening_fixable(d.pop("hardening_fixable", UNSET))
+
+        def _parse_hardening_read_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                hardening_read_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return hardening_read_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        hardening_read_at = _parse_hardening_read_at(d.pop("hardening_read_at", UNSET))
+
         word_press_snapshot = cls(
             collected_at=collected_at,
             installed=installed,
@@ -349,6 +439,10 @@ class WordPressSnapshot:
             vulnerability_unchecked_count=vulnerability_unchecked_count,
             platform_plugin_version=platform_plugin_version,
             platform_plugin_expected=platform_plugin_expected,
+            hardening_passed=hardening_passed,
+            hardening_total=hardening_total,
+            hardening_fixable=hardening_fixable,
+            hardening_read_at=hardening_read_at,
         )
 
         return word_press_snapshot

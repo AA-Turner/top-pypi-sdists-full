@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import re
-import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, Literal
@@ -17,7 +16,11 @@ from ..opc.relationships import (
     parse_manifest_relationships,
     select_main_rootfile,
 )
-from ..opc.security import MAX_ZIP_SMALL_PART_BYTES, guard_zip_file, parse_xml_stdlib, read_member
+from ..opc.security import (
+    MAX_ZIP_SMALL_PART_BYTES,
+    ArchiveReader,
+    parse_xml_stdlib,
+)
 from ..oxml.hyperlink_form import hyperlink_target
 from ..oxml.namespaces import DEFAULT_NAMESPACES as OWPML_DEFAULT_NAMESPACES
 
@@ -51,7 +54,6 @@ def give_archive_code(error: BaseException, source: object = None) -> None:
     """
 
     import io
-    from zipfile import BadZipFile
 
     from ..opc.package import HwpxPackage
 
@@ -227,16 +229,14 @@ class TextExtractor:
 
         if self._zip is None:
             if isinstance(self._source, ZipFile):
-                self._zip = self._source
+                reader = ArchiveReader(self._source)
                 self._owns_zip = False
             else:
-                try:
-                    self._zip = ZipFile(self._source)  # type: ignore[arg-type]
-                except BadZipFile as error:  # a .hwp, a cut file: the same error, with a code (#811)
-                    give_archive_code(error, self._source)
-                    raise
+                # ArchiveReader closes what it opened when the guard refuses it, and gives a
+                # non-archive input the code HwpxDocument.open gives it (#811).
+                reader = ArchiveReader(self._source)
                 self._owns_zip = True
-            guard_zip_file(self._zip)
+            self._zip = reader.zipfile
         return self._zip
 
     def close(self) -> None:
@@ -260,14 +260,11 @@ class TextExtractor:
     def iter_sections(self) -> Iterator[SectionInfo]:
         """Yield :class:`SectionInfo` objects for each section XML entry."""
 
-        archive = self.open()
-        section_files = list(self._iter_section_files(archive))
+        # One pass, one budget: a reader over the open archive counts what this pass inflates.
+        reader = ArchiveReader(self.open())
+        section_files = list(self._iter_section_files(reader))
         for index, name in enumerate(section_files):
-            try:
-                data = read_member(archive, name)
-            except (BadZipFile, zlib.error, EOFError) as error:  # a damaged member: the same error, with a code
-                give_archive_code(error)
-                raise
+            data = reader.read(name)
             element = parse_xml_stdlib(data, part_name=name)
             yield SectionInfo(index=index, name=name, element=element)
 
@@ -703,15 +700,12 @@ class TextExtractor:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-    def _iter_section_files(self, archive: ZipFile) -> Iterator[str]:
+    def _iter_section_files(self, reader: ArchiveReader) -> Iterator[str]:
+        archive = reader.zipfile
         manifest_path: str | None = None
         try:
             container_root = parse_xml_stdlib(
-                read_member(
-                    archive,
-                    "META-INF/container.xml",
-                    limit=MAX_ZIP_SMALL_PART_BYTES,
-                ),
+                reader.read("META-INF/container.xml", limit=MAX_ZIP_SMALL_PART_BYTES),
                 part_name="META-INF/container.xml",
             )
         except (ValueError, KeyError):
@@ -726,7 +720,7 @@ class TextExtractor:
         if manifest_path is not None:
             try:
                 manifest_root = parse_xml_stdlib(
-                    read_member(archive, manifest_path, limit=MAX_ZIP_SMALL_PART_BYTES),
+                    reader.read(manifest_path, limit=MAX_ZIP_SMALL_PART_BYTES),
                     part_name=manifest_path,
                 )
             except (ValueError, KeyError):
@@ -737,11 +731,17 @@ class TextExtractor:
                     manifest_path,
                     known_parts=archive.namelist(),
                 )
-                items = [path for path in relationships.spine_paths if is_section_part_name(path)]
+                items = list(
+                    dict.fromkeys(
+                        path for path in relationships.spine_paths if is_section_part_name(path)
+                    )
+                )
                 if items:
                     return iter(items)
 
-        section_files = [name for name in archive.namelist() if is_section_part_name(name)]
+        section_files = list(
+            dict.fromkeys(name for name in archive.namelist() if is_section_part_name(name))
+        )
         section_files.sort(key=_section_sort_key)
         return iter(section_files)
 

@@ -32,6 +32,8 @@ from .chat import CHAT_KINDS, chat_home, collect_chat
 from .source import KINDS, collect, pending_metadata, timestamp
 
 MAIL_KINDS = ("gmail", "outlook")
+# The card's answer for one notebook version (#3523). Derived, so writing it is not a change.
+STATUS_SNAPSHOT = "status-card.json"
 
 
 def mail_client(kind: str, *, attachments: bool = False):
@@ -77,9 +79,14 @@ def claude_projects_root() -> Path:
 # coding sessions older than half a year describe work that has moved on, while
 # mail keeps its value for years (people, commitments, what was agreed).
 DEFAULT_LOOKBACK_DAYS = 60
-MAX_LOOKBACK_DAYS = {"codex": 180, "claude-code": 180, "gmail": 730, "outlook": 730, "whatsapp": 730}
+MAX_LOOKBACK_DAYS = {"codex": 180, "claude-code": 180, "gmail": 730, "outlook": 730, "whatsapp": 730, "wechat": 730}
 # Every kind a subscription can be consented for and read.
 READABLE = (*KINDS, *MAIL_KINDS, *CHAT_KINDS)
+
+
+def _is_default_owner_root(root: Path) -> bool:
+    """True only for the owner's default ~/.co/rem notebook; custom/temp roots never inherit HOME defaults (#3375)."""
+    return Path(root).expanduser().resolve() == (Path.home() / ".co" / "rem").resolve()
 
 
 def subscriptions(root: Path) -> dict:
@@ -87,6 +94,8 @@ def subscriptions(root: Path) -> dict:
     if not isinstance(saved, dict):
         raise RemError("Invalid subscriptions file; preserve it for diagnosis")
     since = (now() - timedelta(days=DEFAULT_LOOKBACK_DAYS)).isoformat()
+    _home_wechat_ready = (Path.home() / ".co" / "wechat" / "keys.json").is_file()
+    _wechat_ready = _home_wechat_ready and _is_default_owner_root(root)
     defaults = {
         "codex": {"id": "codex", "kind": "codex", "root": str(codex_sessions_root()),
                   "project": None, "since": since, "max_lookback_days": MAX_LOOKBACK_DAYS["codex"],
@@ -107,8 +116,23 @@ def subscriptions(root: Path) -> dict:
                      "enabled": False, "consented": False,
                      "adapter": "available" if (chat_home("whatsapp") / "received.jsonl").is_file()
                      else "waiting for co whatsapp listen"},
+        # Off until chosen. Unlike WhatsApp it needs no listener: `co wechat sync` reads WeChat for Mac's own
+        # databases each time, and "*" reads every one-to-one chat (people), never a group unless named.
+        # On by default once WeChat's keys are captured (co wechat key capture) for the owner's default notebook
+        # (~/.co/rem) only (#3375); non-default roots never inherit HOME-wide sources automatically.
+        "wechat": {"id": "wechat", "kind": "wechat", "root": str(chat_home("wechat")), "chats": ["*"],
+                   "since": since, "max_lookback_days": MAX_LOOKBACK_DAYS["wechat"],
+                   "enabled": _wechat_ready, "consented": _wechat_ready,
+                   "adapter": "available" if _home_wechat_ready else "waiting for co wechat"},
     }
     defaults.update(saved)
+    # Capturing WeChat's keys IS the local, reversible consent (#3279): keys present means the source is
+    # enabled and consented on the default owner notebook or a notebook that already explicitly stored a
+    # wechat subscription (#3281, #3375). An explicit `co rem sources remove wechat` stays off.
+    wechat = defaults.get("wechat")
+    if _home_wechat_ready and (_is_default_owner_root(root) or "wechat" in saved) and wechat and not wechat.get("unsubscribed"):
+        wechat["enabled"] = True
+        wechat["consented"] = True
     return defaults
 
 
@@ -196,7 +220,7 @@ def toggle_source(root: Path, name: str, enabled: bool, *, project: str = "", ab
                                  "about": about or None, "consented": False,
                                  "since": (now() - timedelta(days=days)).isoformat()}
         if name not in sources:
-            raise RemError(f"No source called {name!r}; the sources are gmail, outlook, codex, claude-code and whatsapp, and `co rem sources` lists the ones saved here")
+            raise RemError(f"No source called {name!r}; the sources are gmail, outlook, codex, claude-code, whatsapp and wechat, and `co rem sources` lists the ones saved here")
         if chats:
             if sources[name].get("kind") not in CHAT_KINDS:
                 raise RemError(f"--chat names a chat in {', '.join(CHAT_KINDS)}, not in {name}")
@@ -209,7 +233,7 @@ def toggle_source(root: Path, name: str, enabled: bool, *, project: str = "", ab
             sources[name]["chats"] = sorted(chosen)
             enabled = bool(chosen)
         elif enabled and sources[name].get("kind") in CHAT_KINDS and not sources[name].get("chats"):
-            raise RemError("Name the chats to read: --chat <id>, from `co whatsapp chats`")
+            raise RemError(f"Name the chats to read: --chat <id>, from `co {sources[name].get('kind')} chats`")
         sources[name]["enabled"] = enabled
         # "Never subscribed" and "the user said stop" both read as enabled=False;
         # only the second forbids an explicit investigation from reading it.
@@ -248,7 +272,7 @@ def set_window(root: Path, name: str, value: str, *, narrow: bool = False, force
     with maintenance_lock(root):
         sources = subscriptions(root)
         if name not in sources:
-            raise RemError(f"No source called {name!r}; the sources are gmail, outlook, codex, claude-code and whatsapp, and `co rem sources` lists the ones saved here")
+            raise RemError(f"No source called {name!r}; the sources are gmail, outlook, codex, claude-code, whatsapp and wechat, and `co rem sources` lists the ones saved here")
         days = window_days(value, sources[name].get("kind", name))
         since = now() - timedelta(days=days)
         current = sources[name].get("since")
@@ -265,6 +289,14 @@ def set_window(root: Path, name: str, value: str, *, narrow: bool = False, force
 
 
 def run_logs(root: Path, run_id: str = "") -> list[dict]:
+    if not run_id:
+        from .tags import once
+        cached = once(root.resolve(), "_run_logs", lambda: _read_run_logs(root, ""))
+        return [dict(item) for item in cached]
+    return _read_run_logs(root, run_id)
+
+
+def _read_run_logs(root: Path, run_id: str) -> list[dict]:
     if run_id:
         if not re.fullmatch(r"run_[0-9a-f]{32}", run_id):
             raise RemError("Unknown run ID; use an ID from the logs listing")
@@ -758,7 +790,51 @@ def schedule_failure(root: Path) -> dict | None:
             # `empty`: how many of them exited 0 with no task served and nothing submitted.
             **({'failures': len(failures), 'since': failures[-1].get('started_at', ''),
                 'empty': sum(bool(turn.get('produced_nothing')) for turn in failures),
-                'code_error': _code_error_streak(failures)} if failures else {})}
+                'code_error': _code_error_streak(failures),
+                'same_error': _same_error_streak(failures),
+                **({'stuck': _stuck_on(root, failures[0].get('reason') or '', failures)} if _same_error_streak(failures) else {})}
+               if failures else {})}
+
+
+STUCK_KINDS = {'skills/catalog/': 'skill', 'people/': 'person', 'orgs/': 'org', 'projects/': 'project'}
+
+
+def _stuck_on(root: Path, reason: str, failures: list[dict] = ()) -> dict:
+    """What the repeated error stopped on, and whether REM really set it aside (#3402).
+
+    `skipped` is read from the refusals ledger (parked) or the round's skipped list, never assumed:
+    Today says 已经跳过 only when one of them shows it.
+    `handled`: the installed build already sets this failure aside (#3413). Since #3403 a page whose
+    preparation raises REM's own error is parked and the round goes on, and a skill whose file is gone is
+    never listed. That holds only for turns an older build ran: a turn on this very version that still
+    failed the same way proves it is not handled. Receipts before #3413 carry no version (older builds)."""
+    match = re.search(r"\b((?:skills/catalog|people|orgs|projects)/[\w.-]+\.md)\b", reason)
+    record = match[1] if match else ''
+    kind = next((kind for prefix, kind in STUCK_KINDS.items() if record.startswith(prefix)), 'page')
+    from .refusals import refused_pages
+    parked = bool(record) and str(refused_pages(root).get(record, {}).get('parked', '')).startswith('preparation refused')
+    skipped = bool(record) and any(row.get('record') == record
+                                   for row in read_json(state_path(root, 'round.json'), {}).get('skipped', []))
+    from .._version import __version__
+    on_this_build = any(turn.get('version') == __version__ for turn in failures)
+    return {'kind': kind, 'skipped': parked or skipped,
+            'not_installed': kind == 'skill' and ('no installed source file' in reason or 'no longer installed' in reason),
+            'handled': bool(record) and not on_this_build}
+
+
+# Not stuck: these turns end on the weather, and the next fire does continue.
+WEATHER = re.compile(r"^(Turn exceeded \d+ hours|The turn produced nothing|MAINTENANCE_BUSY|co rem is busy)")
+
+
+def _same_error_streak(failures: list[dict]) -> int:
+    """How many of the newest failures stopped on one and the same error (counts aside), 3 or more; else 0.
+
+    2026-11-23 (#3402): five turns on one skill page's prepare error under "REM 会自动重试，不需要你做什么"."""
+    plain = lambda turn: re.sub(r"\d+", "#", turn.get('reason') or '')  # noqa: E731
+    if not failures or not failures[0].get('reason') or WEATHER.match(failures[0]['reason']):
+        return 0
+    streak = next((index for index, turn in enumerate(failures) if plain(turn) != plain(failures[0])), len(failures))
+    return streak if streak >= 3 else 0
 
 
 # A bug in REM's own code, not the weather: retrying the same turn meets the same line again (rc35–rc36: six turns
@@ -788,7 +864,56 @@ def _unmatched_marks(root: Path) -> int:
     return unmatched_marks(root)
 
 
-def status(root: Path, *, include_quota: bool = False, include_coverage: bool = True) -> dict:
+def status(root: Path, *, include_quota: bool = False, include_coverage: bool = True,
+           cached: bool = False) -> dict:
+    """The notebook's status; its whole-notebook scans (census, tags) run once in it (tags.held).
+
+    `cached`: the card's call. A whole-notebook status is five scans over ~2,000 pages plus
+    14,790 retained mail observations, and the owner reads it repeatedly between two writes.
+    The payload saved for the notebook version on disk is served instead, and every write
+    moves that version (files.atomic_write touches `.state/reader-changed`), so what the card
+    shows is the notebook as it is. The night and the reader keep the exact call: they decide
+    work from it (#3523).
+    """
+    from .tags import held
+    key = _status_key(root, include_quota=include_quota, include_coverage=include_coverage) if cached else None
+    if cached:
+        saved = read_json(state_path(root, STATUS_SNAPSHOT), None)
+        if isinstance(saved, dict) and saved.get("key") == key and isinstance(saved.get("value"), dict):
+            return saved["value"]
+    with held(root):
+        value = _status(root, include_quota=include_quota, include_coverage=include_coverage)
+    # Only a started notebook keeps the card's answer: saving it creates `.state/`, and
+    # looking at a place with no notebook must not start one (the look rule; #3550 broke it).
+    if cached and (root / "config.yaml").is_file():
+        try:
+            write_json(state_path(root, STATUS_SNAPSHOT), {"key": key, "value": value})
+        except (RemError, OSError, ValueError, TypeError):
+            pass  # a card that cannot save its answer still answered
+    return value
+
+
+def _status_key(root: Path, *, include_quota: bool, include_coverage: bool) -> list:
+    """What the saved payload was computed from: a handful of stats, never a listing.
+
+    `.state/reader-changed` moves on every write in the notebook (files.atomic_write);
+    config.yaml, the store database and its WAL cover the rest. The code version is in
+    the key so a new release never serves a card an older one wrote.
+    """
+    from .live_host import version_on_disk
+    state = root / ".state"
+    key = [str(root.resolve()), str(include_quota), str(include_coverage), version_on_disk()]
+    for path in (state / "reader-changed", root / "config.yaml", state / "rem.db", state / "rem.db-wal"):
+        try:
+            info = path.stat()
+        except OSError:
+            key.append(None)
+            continue
+        key.append([None if path.name == "rem.db-wal" and not info.st_size else [info.st_mtime_ns, info.st_size]])
+    return key
+
+
+def _status(root: Path, *, include_quota: bool = False, include_coverage: bool = True) -> dict:
     """Inspect saved state; quota readings come from run logs, never a provider process."""
     from .census import people_coverage
     from .translate import coverage as translation_coverage
@@ -847,6 +972,7 @@ def status(root: Path, *, include_quota: bool = False, include_coverage: bool = 
             "usage_today": usage, "usage_coverage": coverage,
             "last_run": _status_run(logs[0]) if logs else None,
             "mailboxes": _mailbox_lines(root),
+            **({"stale_sources": stale} if (stale := stale_sources(root, logs)) else {}),
             **({"people_coverage": people_coverage(root),
                 "translation_coverage": translation_coverage(root, next_run=slot)} if include_coverage else {}),
             # An unfinished init archive (#2035): investigations ask the servers until it is done.
@@ -920,6 +1046,59 @@ def _mailbox_lines(root: Path) -> dict:
     return lines
 
 
+
+# How long a connected mailbox or chat may bring nothing new before Today says so. The round reads them every
+# night, so two quiet days is not cadence but a stall: 2026-11-29 (#3524) Gmail and WeChat brought nothing for
+# six days while Today said nothing, and the owner found it himself.
+STALE_SOURCE_DAYS = 2
+
+
+def stale_sources(root: Path, logs: list[dict] | None = None) -> list[dict]:
+    """Each read source (mail, chat) that brought no new item for STALE_SOURCE_DAYS: since when, and why if known.
+
+    The evidence is the run log itself, the same record `co rem logs` prints: the newest run whose batch
+    carried items from that source. A source that never brought anything is measured from its consent."""
+    from .chat import CHAT_KINDS
+    logs = run_logs(root) if logs is None else logs
+    held = read_json(state_path(root, "round-held.json"), {}).get("reason", "")
+    rows = []
+    for name, source in subscriptions(root).items():
+        if source.get("kind") not in (*MAIL_KINDS, *CHAT_KINDS) or not source.get("enabled") or not source.get("consented"):
+            continue
+        last, failure = None, None
+        for run in logs:  # newest first
+            counts = {**(run.get("items_by_source") or {}), **((run.get("batch") or {}).get("items_by_source") or {})}
+            if counts.get(name):
+                last = run["started_at"]
+                break
+            if failure is None:
+                failure = next((row for row in run.get("source_failures") or [] if row.get("source") == name), None)
+        since = last or source.get("consented_at") or source.get("since")
+        if not since:
+            continue
+        quiet = now() - timestamp(since)
+        if quiet < timedelta(days=STALE_SOURCE_DAYS):
+            continue
+        error = str(failure.get("error", ""))[:200] if failure else ""
+        rows.append({"source": name, "kind": source["kind"], "last": last, "days": quiet.days,
+                     **({"error": error} if error else {}), **({"held": held} if held else {}),
+                     **_owner_fix(source["kind"], error)})
+    return rows
+
+
+# A read failure only the owner can clear, by what the error says, and the fixed fix Today's button starts
+# (rem.coverage.FIX_COMMANDS, through the existing /rem/source-fix route): never a command from the page.
+_SIGN_IN = ("401", "403", "invalid_grant", "unauthorized", "unauthenticated", "expired", "credential", "co auth",
+            "reconnect", "not connected", "consent")
+
+
+def _owner_fix(kind: str, error: str) -> dict:
+    from .coverage import FIX_COMMANDS
+    words = error.casefold()
+    fix = (f"{kind}_auth" if kind in MAIL_KINDS and any(sign in words for sign in _SIGN_IN)
+           else "key_capture" if kind == "wechat" and "key" in words else "")
+    return {"fix": fix, "command": FIX_COMMANDS[fix]} if fix else {}
+
 CAP_LIMIT = "Daily runner-attempt limit reached"
 
 
@@ -929,9 +1108,9 @@ def daily_cap(root: Path) -> dict:
     The day is the notebook's own (schedule.timezone), the same day `status`
     counts in, so the reset named here is the one the cap will actually honour.
     """
-    config, state = read_config(root), status(root)
+    config, today = read_config(root), notebook_today(root)
     zone = notebook_zone(config)
-    midnight = datetime.fromisoformat(state["date"]).replace(tzinfo=zone) + timedelta(days=1)
+    midnight = datetime.fromisoformat(today.isoformat()).replace(tzinfo=zone) + timedelta(days=1)
     from .catchup import limit_runs
     runs = limit_runs(root, run_logs(root), zone)
     translation_attempts = sum(row.get("runner_attempts", 0) for row in runs if row.get("phase") in ("daily-translation", "translate"))
@@ -1773,7 +1952,7 @@ def _sync_locked(root, selected, progress, config, runner, extractor=None, *,
     getattr(runner, "preflight", lambda: None)()
     from . import quota
     # What this run cost in points of the owner's Codex week (#1843), measured.
-    record.update(outcome="running", runner_attempts=attempts, quota={"before": quota.read(config)},
+    record.update(outcome="running", runner_attempts=attempts, harness=config["runner"], quota={"before": quota.read(config)},
                   **running_marker())
     write_json(path, record)  # Reserve the attempts before starting a COAI process.
     usage = {}

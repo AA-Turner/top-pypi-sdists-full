@@ -21,7 +21,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
-from . import attach
+from . import attach, destinations
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -136,6 +136,9 @@ class Node:
     # What a SQL node attaches before it runs (attach.py), by the name its
     # SQL reads it under: a DuckDB attach target or a connector.
     attach: dict[str, str] = field(default_factory=dict)
+    # "<destination>:<table>": where each new output is published after it
+    # is stored (publishing.py, destinations.py).
+    publish: str | None = None
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
     # of the node file so arranging nodes in stages never changes their code hash.
@@ -597,6 +600,9 @@ class Project:
         existing = self.path_for(name)
         if kind is None:
             kind = NODE_SUFFIXES[existing.suffix] if existing else "python"
+        if kind not in NODE_SUFFIXES.values():
+            # Not .sql by default: write_node(name, "python", source) once wrote the word python as SQL (#442).
+            raise ValueError(f"A node's kind is python or sql, not {str(kind)[:40]!r}.")
         suffix = ".py" if kind == "python" else ".sql"
         target = self.nodes_dir / f"{name}{suffix}"
         if existing and existing != target:
@@ -1119,6 +1125,8 @@ def _parse_python(node: Node, text: str) -> None:
                 node.on_duplicate = on_duplicate_value(value)
             elif kw.arg == "merge":
                 node.merge = _merge_value(value)
+            elif kw.arg == "publish":
+                node.publish = destinations.check_target(value) if value not in (None, "") else None
             elif kw.arg == "attach":
                 raise ValueError(
                     "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
@@ -1139,6 +1147,11 @@ def _check_key(node: Node) -> None:
         raise ValueError("`merge` merges a run's rows into the partitions they hold: declare `partition_by` too.")
     if node.merge and not node.key:
         raise ValueError("`merge` updates or inserts rows by their key: declare the `key` too.")
+    if node.publish and node.params and not node.partition_by:
+        raise ValueError(
+            "`publish` sends a node's output to one table, but this node keeps an output per value of its `params`. "
+            "Partition it (`partition_by`), so every run fills one history, or drop `publish`."
+        )
 
 
 def _merge_value(value: Any) -> bool:
@@ -1312,6 +1325,8 @@ def _parse_sql(node: Node, text: str) -> None:
             node.on_duplicate = on_duplicate_value(val.strip())
         elif key == "merge":
             node.merge = _merge_value(val)
+        elif key == "publish":
+            node.publish = destinations.check_target(val) if val.strip() else None
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
         elif key == "attach":
@@ -1614,7 +1629,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

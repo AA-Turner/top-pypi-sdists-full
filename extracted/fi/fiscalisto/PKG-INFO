@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: fiscalisto
-Version: 0.1.236
+Version: 0.1.237
 Summary: SDK de la API de facturación electrónica (CFDI 4.0) de Fiscalisto, para Python.
 Project-URL: Homepage, https://fiscalisto.com/docs/api/sdk
 Project-URL: Documentation, https://fiscalisto.com/docs/api

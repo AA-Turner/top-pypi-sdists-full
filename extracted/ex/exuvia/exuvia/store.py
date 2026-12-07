@@ -65,6 +65,7 @@ TABLES = {
     unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
     emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
+    cascade_from text,      -- a cascade's: json {node, id, trigger} of the run that set it off (trigger as timeline.as_trigger resolves it)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -165,6 +166,49 @@ TABLES = {
     until integer,
     primary key (project, node, params_key, file, since)
 )""",
+    # What a node keeps between its runs (exuvia.state()): a cursor, a work
+    # queue, when each item was last checked. Written only when the run that
+    # changed it succeeds.
+    "node_state": """create table if not exists node_state (
+    project text not null default '',
+    node text not null,
+    data text not null,           -- json object
+    run_id text,                  -- the run that wrote it; null when set through the API
+    updated_at double precision not null,
+    updated_by text,              -- the signed-in person who set it through the API, by name
+    primary key (project, node)
+)""",
+    # What a node's output put in a destination table (destinations.py),
+    # one row per partition (value '' for an output that isn't partitioned):
+    # the digest of its rows when it was published, so a run publishes only
+    # the partitions whose rows changed since.
+    "published": """create table if not exists published (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,         -- <destination>:<table>, as the node's `publish` names it
+    value text not null,          -- the partition, as text; '' for an output that isn't partitioned
+    digest text not null,         -- the partition's digest (partitioned.py), or the output's artifact_id
+    rows integer not null,
+    commit_id text,               -- the destination's own id of the commit that wrote it
+    published_at double precision not null,
+    primary key (project, node, params_key, target, value)
+)""",
+    # The last time each node's output was published, or tried to be.
+    "publish_status": """create table if not exists publish_status (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,
+    run_id text,                  -- the run whose output it was
+    artifact_id text,             -- that output's id
+    attempted_at double precision not null,
+    ok integer not null,
+    error text,                   -- why it failed; null when it worked
+    commit_id text,               -- the destination's id of the last commit that worked
+    published_at double precision,  -- when the output last reached the destination in full
+    primary key (project, node, params_key, target)
+)""",
     "posts": """create table if not exists posts (
     project text not null default '',
     id text not null,
@@ -226,7 +270,7 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
 # One changed file for ``Store.record_code``: (path, node, view, hash,
@@ -368,6 +412,9 @@ def _upgrade_legacy(db: Database) -> None:
 # first (a new one already has it), e.g.
 #   def _runs_add_note(db): "note" in db.columns("runs") or db.query("alter table runs add column note text")
 # A new table or index is one ``create ... if not exists`` from TABLES/INDEXES.
+# Never only in TABLES or _upgrade_legacy: step 1 has already run on every
+# existing database (#476). tests/test_schema_upgrade.py upgrades databases
+# made by earlier releases and fails when one ends up unlike a new one.
 def _add_posts(db: Database) -> None:
     """Step 2: the timeline's posts (timeline.py)."""
     db.query(TABLES["posts"])
@@ -392,7 +439,31 @@ def _add_indexes(db: Database) -> None:
             db.query(ddl)
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes)
+def _runs_add_cascade_from(db: Database) -> None:
+    """Step 5: the run a cascade follows (#447)."""
+    if "cascade_from" not in db.columns("runs"):
+        db.query("alter table runs add column cascade_from text")
+
+
+def _add_state_and_publishing(db: Database) -> None:
+    """Step 6: what nodes keep between runs (#464) and what they published (#463)."""
+    for table in ("node_state", "published", "publish_status"):
+        db.query(TABLES[table])
+
+
+def _agent_sessions_add_seen(db: Database) -> None:
+    """Step 7: what a conversation's agent last read of each file (agent.py).
+    The column went into the new table and the legacy upgrade in step 1 only
+    (0.4.59), so a database that had run step 1 before then lacked it (#476).
+    tests/test_schema_upgrade.py compares upgraded databases with new ones."""
+    if "seen" not in db.columns("agent_sessions"):
+        db.query("alter table agent_sessions add column seen text")
+
+
+STEPS: tuple[Migration, ...] = (
+    _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
+    _agent_sessions_add_seen,
+)
 
 
 def open_store(project: "Project") -> "Store":
@@ -452,14 +523,18 @@ class Store:
         params_key: str = "",
         started_by: str | None = None,
         started_by_user: str | None = None,
+        cascade_from: dict[str, Any] | None = None,
     ) -> str:
+        """A queued run. ``cascade_from``: for a cascade, the run that set it
+        off, ``{node, id, trigger}``."""
         run_id = uuid.uuid4().hex[:12]
         self._q(
             "insert into runs (project, id, node, batch_id, trigger, status, queued_at, params, params_key, "
-            "started_by, started_by_user) values (?,?,?,?,?,?,?,?,?,?,?)",
+            "started_by, started_by_user, cascade_from) values (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
                 json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
+                json.dumps(cascade_from, sort_keys=True) if cascade_from else None,
             ),
         )
         return run_id
@@ -854,6 +929,88 @@ class Store:
             (self.scope, node, cron, last_fired),
         )
 
+    # -- node state (exuvia.state()) ---------------------------------------
+    def node_state(self, node: str) -> dict[str, Any] | None:
+        """``{data, run_id, updated_at, updated_by}``, or None when ``node`` keeps none."""
+        rows = self._q(
+            "select data, run_id, updated_at, updated_by from node_state where project=? and node=?", (self.scope, node)
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return {**r, "data": json.loads(r["data"])}
+
+    def set_node_state(
+        self, node: str, data: dict[str, Any], *, run_id: str | None = None, updated_by: str | None = None
+    ) -> None:
+        self._q(
+            "insert into node_state(project, node, data, run_id, updated_at, updated_by) values(?,?,?,?,?,?) "
+            "on conflict(project, node) do update set data=excluded.data, run_id=excluded.run_id, "
+            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (self.scope, node, json.dumps(data, sort_keys=True), run_id, time.time(), updated_by),
+        )
+
+    # -- publishing (destinations.py) ----------------------------------------
+    def published(self, node: str, params_key: str, target: str) -> dict[str, tuple[str, int]]:
+        """What ``node``'s output put in ``target``: {value: (digest, rows)}."""
+        rows = self._q(
+            "select value, digest, rows from published where project=? and node=? and params_key=? and target=?",
+            (self.scope, node, params_key, target),
+        )
+        return {r["value"]: (r["digest"], r["rows"]) for r in rows}
+
+    def record_published(
+        self, node: str, params_key: str, target: str, wrote: dict[str, tuple[str, int]], dropped: Iterable[str],
+        commit_id: str | None,
+    ) -> None:
+        """After a commit to ``target``: the partitions it wrote, and those it removed."""
+        now = time.time()
+        with self.db.transaction():
+            for value in dropped:
+                self._q(
+                    "delete from published where project=? and node=? and params_key=? and target=? and value=?",
+                    (self.scope, node, params_key, target, value),
+                )
+            for value, (digest, n) in wrote.items():
+                self._q(
+                    "insert into published(project, node, params_key, target, value, digest, rows, commit_id, "
+                    "published_at) values(?,?,?,?,?,?,?,?,?) on conflict(project, node, params_key, target, value) "
+                    "do update set digest=excluded.digest, rows=excluded.rows, commit_id=excluded.commit_id, "
+                    "published_at=excluded.published_at",
+                    (self.scope, node, params_key, target, value, digest, n, commit_id, now),
+                )
+
+    def forget_published(self, node: str, params_key: str, target: str) -> None:
+        """Forget what was published to ``target``, so the next publish sends the whole output."""
+        self._q(
+            "delete from published where project=? and node=? and params_key=? and target=?",
+            (self.scope, node, params_key, target),
+        )
+
+    def set_publish_status(
+        self, node: str, params_key: str, target: str, *, run_id: str | None, artifact_id: str | None,
+        ok: bool, error: str | None, commit_id: str | None,
+    ) -> None:
+        now = time.time()
+        self._q(
+            "insert into publish_status(project, node, params_key, target, run_id, artifact_id, attempted_at, ok, "
+            "error, commit_id, published_at) values(?,?,?,?,?,?,?,?,?,?,?) "
+            "on conflict(project, node, params_key, target) do update set run_id=excluded.run_id, "
+            "artifact_id=excluded.artifact_id, attempted_at=excluded.attempted_at, ok=excluded.ok, "
+            "error=excluded.error, commit_id=coalesce(excluded.commit_id, publish_status.commit_id), "
+            "published_at=coalesce(excluded.published_at, publish_status.published_at)",
+            (self.scope, node, params_key, target, run_id, artifact_id, now, int(ok), error, commit_id,
+             now if ok else None),
+        )
+
+    def publish_status(self, node: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            "select params_key, target, run_id, artifact_id, attempted_at, ok, error, commit_id, published_at "
+            "from publish_status where project=? and node=? order by target, params_key",
+            (self.scope, node),
+        )
+        return [{**r, "ok": bool(r["ok"])} for r in rows]
+
     # -- agent sessions ----------------------------------------------------
     def agent_session(self, session_id: str) -> dict[str, Any] | None:
         rows = self._q(
@@ -1047,6 +1204,15 @@ class Store:
         )
         return [_revision(r) for r in rows]
 
+    def code_head(self) -> dict[str, Any]:
+        """The latest revision's id (None: no code saved yet) and every tag
+        with its revision: what changes when the code or its tags do."""
+        latest = self._q(
+            "select id from code_revisions where project=? order by saved_at desc, id desc limit 1", (self.scope,)
+        )
+        tags = self._q("select name, revision from code_tags where project=?", (self.scope,))
+        return {"revision": latest[0]["id"] if latest else None, "tags": tags}
+
     def code_source(self, digest: str) -> str | None:
         """The text with this content hash, if any revision recorded it."""
         rows = self._q("select source from code_blobs where project=? and hash=?", (self.scope, digest))
@@ -1143,7 +1309,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

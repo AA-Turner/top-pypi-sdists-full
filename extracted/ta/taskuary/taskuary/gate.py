@@ -46,6 +46,19 @@ def deny(why: str) -> dict:
 def reason(out: dict) -> str: return ((out or {}).get('hookSpecificOutput') or {}).get('permissionDecisionReason') or ''
 
 
+# A HELD CALL HIS PRESS DID IS ANSWERED NO, WITH WHAT CAME OF IT (hooks.pressed, _settled): the CLI then flags the call an error, and the chat drew
+# a push that went as a failed step. Its answer opens with Taskuary's own marker, so the step's state is read from what came of his press
+# (press_state, at chatlog.step - the one place a step's state is written, every road): done, or failed where the act failed
+PRESS_DID, PRESS_FAILED = 'Not run by you - ', 'It failed:'
+def press_did(step: str, said: str, failed: bool = False) -> str:
+    "The answer to a held call `step` (its command, or 'That step') his press did: what came of it, `failed` where the act failed."
+    return f"{PRESS_DID}{step} was the owner's card, and Taskuary did it at his press. {PRESS_FAILED if failed else 'What came of it:'}\n{said}"
+def press_state(text) -> str | None:
+    "A step answered with press_did: 'failed' or 'completed' as its act went - None for any other answer."
+    if (i := str(text or '').find(PRESS_DID)) < 0: return None
+    return 'failed' if PRESS_FAILED in str(text)[i:] else 'completed'
+
+
 # ── THE ONE CHECK POINT ──────────────────────────────────────────────────────────────────────────────────────────────────
 def check(store, tid: int, sid: str, cmd: str = '', cwd: str = '', shell: str = 'Bash', about: str = '', argv: list = None,
           paths: list = None, run: bool = False, brain=None, write: bool = False, replaces: bool = False, waits: bool = False) -> dict:
@@ -62,7 +75,7 @@ def check(store, tid: int, sid: str, cmd: str = '', cwd: str = '', shell: str = 
     reads, never = readgate.judge(store, tid, paths, cwd, write, replaces=replaces) if paths is not None else readgate.of_command(store, tid, cmd, cwd)
     if never: return deny(wall(never, instead(never)))
     reads = [*reads, *outside(tid, cmd, cwd)]
-    if pp.decide([*reads, *(shellgate.acts(cmd, cwd, shellgate.began(store, tid)) if cmd else [])])[0] == pp.RUN: return {}
+    if pp.decide([*reads, *(shellgate.acts(cmd, cwd, shellgate.began(store, tid)) if cmd else [])])[0] == pp.RUN: return shellgate.walled(store, tid, cmd, cwd)
     return shellgate.check(store, tid, sid, cmd, shell, cwd, about=about, reads=reads, argv=argv, waits=waits)
 
 
@@ -194,7 +207,8 @@ ALLOWED, REFUSED, HELD = 'allowed', 'refused', 'held'
 def tool_of(tc: dict) -> dict:
     """{'name', 'server', 'tool', 'command', 'kind', 'argv', 'shell'} of an ACP toolCall, in either adapter's spelling (and a native CLI's)."""
     import re
-    from .shellgate import unwrap, _name
+    from .shellgate import unwrap
+    from .shellparse import name as _name
     raw = tc.get('rawInput') if isinstance(tc.get('rawInput'), dict) else {}
     name = str(((tc.get('_meta') or {}).get('claudeCode') or {}).get('toolName') or tc.get('name') or '')
     server, tool = '', ''
@@ -289,9 +303,17 @@ def _paths(tc: dict, cwd: str):
     return readgate.listed(ps) if t['name'] in readgate.LIST_TOOLS else ps
 
 
+def _front(store, tid):
+    from .agenttools import front
+    return front(store, tid)
 def tool_call(tc: dict, ctx: dict) -> tuple:
     "(answer, why) for one ACP toolCall. ctx: store, task_id, cli, cwd, sid - a line its CLI asks to run outside its sandbox is judged as any other."
     t, store = tool_of(tc), ctx.get('store')
+    # ...WHILE A CARD WAITS FOR HIS PRESS NOTHING RUNS (the owner, 2026-12-06: "WHILE CARD AWAITS APPROVAL THE AGENT SHOULD WAIT AND NOTHING
+    # SHOULD HAPPEN"; locked rule 3): the CLI's own command, edit or outside tool is answered that the card waits - Taskuary's own tools say it
+    # themselves (agenttools.on_him)
+    if not own_tool(t['server'] or '') and store is not None and (c := _front(store, ctx.get('task_id'))):
+        return REFUSED, f"card {c['id']} ({c['what'] or 'a card'}) waits for his press - nothing runs until he settles it"
     if t['server']:
         raw = _raw(tc)
         return _mcp(store, ctx.get('cli') or '', t['server'], t['tool'], ctx.get('task_id'), raw.get('arguments') if 'arguments' in raw else raw)
@@ -306,7 +328,7 @@ def tool_call(tc: dict, ctx: dict) -> tuple:
     if never: return REFUSED, wall(never, instead(never))
     out_ = outside(tid, t['command'], cwd)
     todo = pp.held((shellgate.acts(t['command'], cwd, shellgate.began(store, tid)) if t['command'] else []) + reads + out_)
-    if not todo: return ALLOWED, ''
+    if not todo: return did(shellgate.walled(store, tid, t['command'], cwd)) if store is not None and str(tid or '').isdigit() else (ALLOWED, '')
     if store is None or not str(tid or '').isdigit():
         return REFUSED, wall(f"{'; '.join(dict.fromkeys(a['what'] for a in todo))} waits for the owner's press, and this session has no task to "
                              "put his card on", 'Run it from a task, where it is his one card.')
@@ -319,8 +341,16 @@ def tool_call(tc: dict, ctx: dict) -> tuple:
                 waits=bool(ctx.get('waits')) and not out_)
     if not out: return ALLOWED, {'trusted': 'a repo the owner trusts to act on its own'}.get(
         how, 'the owner approved the same earlier in this task')
+    if press_state(r := reason(out)) or shellgate.LONE in r: return did(out)
     if out.get('wait'): ctx['wait'] = out['wait']             # ...the call waits at the call for his press (answerer)
     return HELD, reason(out)
+
+
+DID = 'did'                      # ...a walled agent's push Taskuary ran as him (shellgate.walled): the call answered with what came of it
+def did(out: dict) -> tuple:
+    "tool_call's (answer, why) for shellgate.walled's answer: ALLOWED where it let the step run, DID where it ran the push, else REFUSED."
+    r = reason(out)
+    return (ALLOWED, '') if not out else (DID if press_state(r) else REFUSED, r)
 
 
 def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
@@ -335,6 +365,7 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
         finally: presswait.RAISED.reset(tok)
         out = acp.pick(params.get('options'), answer == ALLOWED)
         iid, t = str(tc.get('toolCallId') or ''), tool_of(tc)
+        if answer == DID: return _no(params, iid, held, told, ctx, why)
         # ...A CALL THAT RAISED HIS CARD WAITS AT IT (hooks.browser says why): a held click, an outside tool - his press does it, once
         if answer == HELD and not c.get('wait') and raised and str(ctx.get('task_id') or '').isdigit() and ctx.get('store') is not None:
             if held is not None: held[iid] = why
@@ -376,7 +407,8 @@ def _settled(rid, gone, params, iid, t, held, told, ctx, trace, why) -> dict:
     if not said:
         if told is not None: told.append({'words': f'{step} was not run yet - {why}', 'tell': False})
         return acp.pick(params.get('options'), False)
-    return _no(params, iid, held, told, ctx, f"{step} was the owner's card, and Taskuary did it at his press - you do not run it. What came of it:\n{said}")
+    from .card import failed
+    return _no(params, iid, held, told, ctx, press_did(step, said, failed(ctx['store'].get_review(rid) or {})))
 
 
 def _no(params, iid, held, told, ctx, words: str) -> dict:
@@ -410,6 +442,7 @@ def _pressed(token, gone, params, iid, t, held, told, ctx, trace) -> dict:
         if t['kind'] == 'edit' or t['name'] in readgate.WRITE_TOOLS:     # ...what it was let write is its own work (readgate.wrote)
             readgate.wrote(ctx.get('task_id'), readgate.tool_paths(_raw(tc), tc.get('locations'), str(_raw(tc).get('cwd') or ctx.get('cwd') or '')))
         return acp.pick(params.get('options'), True)
+    if got == presswait.RAN: return _no(params, iid, held, told, ctx, said)
     if got == presswait.DISMISSED and said:
         return _no(params, iid, held, told, ctx, f"`{t['command'][:200]}` was not run - {said}" if t['command'] else f'That step was not run - {said}')
     return acp.pick(params.get('options'), False)

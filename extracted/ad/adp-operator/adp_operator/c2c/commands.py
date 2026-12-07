@@ -6,6 +6,8 @@ import logging
 import uuid
 from pathlib import Path
 
+from adp_operator.c2c.file_stream import pull_file_contents
+
 
 def output_event(event, prefix=""):
     text = event.get("message", event)
@@ -242,6 +244,29 @@ class C2CCommands:
             Path(path),
             filename,
             route=target.get("route"),
+        )
+
+    def pull_file(
+        self, operator_name: str, filename: str, output, *,
+        cancelled=lambda: False, on_progress=None, on_retry=None, on_connection=None,
+        parallelism: int = 1,
+    ) -> dict:
+        """通过 file_stream 拉取远端开放的文件，写入空的二进制输出。"""
+        return pull_file_contents(
+            self.transport.open_file_pull,
+            {
+                "type": "file_stream",
+                "direction": "pull",
+                "operator_name": operator_name,
+                "session_id": self.session_id,
+                "filename": filename,
+            },
+            output,
+            cancelled=cancelled,
+            on_progress=on_progress,
+            on_retry=on_retry,
+            on_connection=on_connection,
+            parallelism=parallelism,
         )
 
     def sync_files(

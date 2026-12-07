@@ -119,12 +119,13 @@ staff_org_admin/org_id:
     - r+w:user_groups/org_id
     - w+d:infrastructure/org_id
     - w:workspace_lifecycle/org_id,*
-# Sees how a workspace is set up: flows, connections, jobs. No decisions, records, files or cases.
+# Sees how a workspace is set up: flows, connections, Triggers, jobs. No decisions, records, files or cases.
 staff_ws_inspector/org_id,ws_id:
     - staff_org_viewer/org_id
     - ws_member/org_id,ws_id
     - flow_viewer/org_id,ws_id,*
     - connection_viewer/org_id,ws_id
+    - trigger_viewer/org_id,ws_id
     - r:workspace_job/org_id,ws_id
 # Reads customer data: decisions, history, records, files and cases. Sensitive fields stay masked.
 staff_ws_data_viewer/org_id,ws_id:
@@ -138,8 +139,12 @@ staff_ws_data_viewer/org_id,ws_id:
     - r:workspace_record/org_id,ws_id,{env=*,type=*}
     - r:workspace_case/org_id,ws_id
     - r:workspace_review_case/org_id,ws_id,{env=*}
+    # sees what only staff see in the workspace: all case queues, other users' Taktile AI sessions
+    - r:workspace_staff_only/org_id,ws_id
 # Everything the customer's workspace admin can do, plus workspace config. No workspace_release.
 staff_ws_admin/org_id,ws_id:
     - staff_ws_data_viewer/org_id,ws_id
     - ws_admin/org_id,ws_id
     - w:workspace_config/org_id,ws_id
+    # uses the staff-only tools of the workspace: internal-only MCP tools, optimization, evals
+    - w:workspace_staff_only/org_id,ws_id

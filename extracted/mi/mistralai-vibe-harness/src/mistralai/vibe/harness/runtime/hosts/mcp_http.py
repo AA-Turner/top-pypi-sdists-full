@@ -1,0 +1,598 @@
+"""Streamable HTTP MCP effects shared by complete Harness hosts.
+
+`StreamableHttpMcpClient` accepts transient endpoint access and returns Runtime
+MCP catalogs and results. Raw MCP SDK models do not cross this adapter.
+"""
+
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from http import HTTPStatus
+from typing import Annotated, Any, Literal, Protocol, cast
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, InitializeResult
+from pydantic import AnyHttpUrl, Field, JsonValue, TypeAdapter, field_validator
+
+from .._mcp_before_call import BeforeCallStep, before_call_note
+from ..capabilities.mcp_credentials import HeaderCredentialProblem, read_header_credential
+from ..capabilities.models import (
+    McpHttpSourceConfiguration,
+    McpSourceConfiguration,
+    McpToolCallResult,
+    McpToolCatalog,
+)
+from ..capabilities.plugins.mcp import (
+    McpCapabilityHost,
+    McpCredentialRejectedError,
+    McpCredentialUnavailableError,
+    McpOAuthRequiredError,
+    McpRequestTimeoutError,
+    McpServerUnreachableError,
+    McpSourceUnavailableError,
+    McpToolCallRequest,
+)
+from ..http import shown_origin
+from ..http_pool import HttpTransportPool
+from ..logging import get_logger
+from ..model import RuntimeModel
+from .mcp import (
+    MCP_ERROR_NAMES,
+    MCP_HTTP,
+    build_mcp_remote_tool_definition,
+    build_mcp_tool_call_result,
+    mcp_streamable_http_options,
+    mcp_timeout,
+)
+
+logger = get_logger(__name__)
+
+_HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
+# The statuses of a server that refuses the credential a request sent, or the lack of one.
+_CREDENTIAL_REFUSALS = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
+# `WWW-Authenticate` grammar (RFC 9110 section 11.6.1): comma-separated challenges, each a scheme
+# followed by a token68 or by `name=value` parameters, where a value is a token or a quoted string.
+_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_QUOTED_STRING = r'"(?:[^"\\]|\\.)*"'
+_AUTH_HEADER = re.compile(rf"(?:[^\",]|{_QUOTED_STRING}|,)*")
+_AUTH_ELEMENT = re.compile(rf"(?:[^\",]|{_QUOTED_STRING})+")
+_TOKEN68 = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
+_AUTH_PARAM = re.compile(rf"({_TOKEN})[ \t]*=[ \t]*(?:{_TOKEN}|{_QUOTED_STRING})")
+_AUTH_CHALLENGE = re.compile(rf"({_TOKEN})(?:[ \t]+(.*))?", re.DOTALL)
+
+
+class McpHttpEndpoint(RuntimeModel):
+    """Transient MCP endpoint access resolved by a complete host."""
+
+    url: Annotated[str, Field(min_length=1)]
+    headers: Annotated[dict[str, str], Field(repr=False)] = {}
+
+    @field_validator("url")
+    @classmethod
+    def validate_http_url(cls, value: str) -> str:
+        return str(_HTTP_URL_ADAPTER.validate_python(value))
+
+
+class McpHttpListToolsRequest(RuntimeModel):
+    endpoint: McpHttpEndpoint
+    startup_timeout_seconds: Annotated[float, Field(gt=0)]
+
+
+class McpHttpToolCallRequest(RuntimeModel):
+    endpoint: McpHttpEndpoint
+    tool_name: Annotated[str, Field(min_length=1)]
+    arguments: dict[str, JsonValue]
+    startup_timeout_seconds: Annotated[float, Field(gt=0)]
+    tool_timeout_seconds: Annotated[float, Field(gt=0)]
+
+
+class McpHttpClient(Protocol):
+    """Perform HTTP MCP effects and return Runtime-owned values."""
+
+    async def list_tools(
+        self,
+        request: McpHttpListToolsRequest,
+    ) -> McpToolCatalog: ...
+
+    async def call_tool(
+        self,
+        request: McpHttpToolCallRequest,
+    ) -> McpToolCallResult: ...
+
+
+class StreamableHttpMcpClient(McpHttpClient):
+    """Perform MCP operations through the SDK's Streamable HTTP transport."""
+
+    def __init__(self, *, http_transport_pool: HttpTransportPool | None = None) -> None:
+        self._http_transport_pool = http_transport_pool
+
+    async def list_tools(
+        self,
+        request: McpHttpListToolsRequest,
+    ) -> McpToolCatalog:
+        async with _open_mcp_session(
+            request.endpoint,
+            startup_timeout_seconds=request.startup_timeout_seconds,
+            read_timeout_seconds=request.startup_timeout_seconds,
+            http_transport_pool=self._http_transport_pool,
+        ) as (session, initialized):
+            result = await session.list_tools()
+            return McpToolCatalog(
+                tools=[build_mcp_remote_tool_definition(tool) for tool in result.tools],
+                instructions=initialized.instructions,
+            )
+
+    async def call_tool(
+        self,
+        request: McpHttpToolCallRequest,
+    ) -> McpToolCallResult:
+        step: _McpCallStep = "initialize"
+        try:
+            async with _open_mcp_session(
+                request.endpoint,
+                startup_timeout_seconds=request.startup_timeout_seconds,
+                read_timeout_seconds=request.tool_timeout_seconds,
+                http_transport_pool=self._http_transport_pool,
+            ) as (session, _initialized):
+                # The MCP SDK checks a result against its tool's output schema, and lists the
+                # tools to learn the schema when this session has not. Listing first keeps that
+                # request before the call: when it fails, the tool has not run and a retry is
+                # safe. Listed after the call, its failure would report a tool that ran, and its
+                # side effects, as failed. Outside the `try`: a listing error is named by its
+                # code only.
+                step = "tools/list"
+                await session.list_tools()
+                step = "tools/call"
+                try:
+                    result = await session.call_tool(
+                        request.tool_name,
+                        cast(dict[str, object], request.arguments),
+                        read_timeout_seconds=mcp_timeout(request.tool_timeout_seconds),
+                    )
+                except Exception as error:
+                    rejected = _tool_call_rejection(error)
+                    if rejected is None:
+                        raise
+                    raise rejected from error
+                return build_mcp_tool_call_result(CallToolResult.model_validate(result))
+        except McpSourceUnavailableError as error:
+            # `_open_mcp_session` raises every error of this client as `McpSourceUnavailableError`.
+            raise _at_step(error, step) from error.__cause__
+
+
+@asynccontextmanager
+async def _open_mcp_session(
+    endpoint: McpHttpEndpoint,
+    *,
+    startup_timeout_seconds: float,
+    read_timeout_seconds: float,
+    http_transport_pool: HttpTransportPool | None = None,
+) -> AsyncIterator[tuple[ClientSession, InitializeResult]]:
+    client_kwargs: dict[str, Any] = {
+        # HTTPX strips Authorization across origins but forwards every other header, so a
+        # redirect would hand a header credential to whatever host the server names.
+        "follow_redirects": not endpoint.headers,
+        "headers": endpoint.headers,
+        "event_hooks": {"response": [_raise_for_refusal]},
+        "timeout": MCP_HTTP.Timeout(
+            startup_timeout_seconds,
+            read=read_timeout_seconds,
+        ),
+    }
+    try:
+        if http_transport_pool is not None:
+            async with (
+                http_transport_pool.borrow_transport(
+                    pool_class="mcp", http_module=MCP_HTTP
+                ) as transport,
+                MCP_HTTP.AsyncClient(
+                    **client_kwargs,
+                    transport=transport,
+                    trust_env=False,
+                ) as http_client,
+                # MCP 1 also yields a session-id getter; MCP 2 yields the two streams only.
+                streamable_http_client(
+                    endpoint.url,
+                    http_client=http_client,
+                    **mcp_streamable_http_options(),
+                ) as streams,
+                ClientSession(
+                    streams[0],
+                    streams[1],
+                    read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
+                ) as session,
+            ):
+                initialized = await session.initialize()
+                yield session, initialized
+        else:
+            async with (
+                MCP_HTTP.AsyncClient(**client_kwargs) as http_client,
+                streamable_http_client(
+                    endpoint.url,
+                    http_client=http_client,
+                    **mcp_streamable_http_options(),
+                ) as streams,
+                ClientSession(
+                    streams[0],
+                    streams[1],
+                    read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
+                ) as session,
+            ):
+                initialized = await session.initialize()
+                yield session, initialized
+    except ExceptionGroup as group:
+        # The MCP SDK runs its transport in task groups, whose message names none of the
+        # errors inside, so a caller reporting it would hide the failure from the model.
+        raise _request_error(group, sent_credentials=bool(endpoint.headers)) from group
+
+
+# `Any`: `MCP_HTTP` is `httpx` or `httpx2`, picked at import, so no one response type fits.
+async def _raise_for_refusal(response: Any) -> None:
+    # MCP 2 turns a 401 or 403 into a JSON-RPC error, which drops the status and the
+    # `WWW-Authenticate` challenge that tell a rejected credential from an OAuth server. Raising
+    # before the transport reads the response keeps both, as MCP 1 does with its own raise. The
+    # text names the status alone: the MCP SDK logs it, and `raise_for_status()` would quote the
+    # request URL, which can carry a credential, and the server's reason phrase.
+    if response.status_code in _CREDENTIAL_REFUSALS or _serves_no_mcp_here(response):
+        raise MCP_HTTP.HTTPStatusError(
+            f"HTTP {response.status_code}", request=response.request, response=response
+        )
+
+
+def _serves_no_mcp_here(response: Any) -> bool:
+    # Both MCP SDKs turn a 404 into a JSON-RPC error, as for a session the server ended. Without
+    # a session id, the request named no session: the server does not serve MCP at this URL.
+    return (
+        response.status_code == HTTPStatus.NOT_FOUND
+        and "mcp-session-id" not in response.request.headers
+    )
+
+
+type _McpCallStep = BeforeCallStep | Literal["tools/call"]
+
+_STEP_ATTRIBUTE = "_mcp_call_step"
+
+
+def _at_step(error: McpSourceUnavailableError, step: _McpCallStep) -> McpSourceUnavailableError:
+    """Name the step a tool call failed at, and say when the tool did not run.
+
+    The same type keeps the reason for this process's log. A Workflow keeps only the message of
+    a failed call, so the step and the advice go in the text.
+    """
+    if step == "tools/call":
+        named = error
+    else:
+        note = before_call_note(step, retry_cannot_help=_fails_until_the_user_acts(error))
+        named = type(error)(f"{error}. {note}")
+    setattr(named, _STEP_ATTRIBUTE, step)
+    return named
+
+
+def _fails_until_the_user_acts(error: McpSourceUnavailableError) -> bool:
+    # A refused credential, OAuth sign-in included, or a URL the server does not serve.
+    if isinstance(error, McpCredentialRejectedError):
+        return True
+    cause = error.__cause__
+    return cause is not None and any(
+        _status_code(leaf) == HTTPStatus.NOT_FOUND for leaf in _leaf_errors(cause)
+    )
+
+
+def _step_of(error: McpSourceUnavailableError) -> _McpCallStep | None:
+    # None for an error no `StreamableHttpMcpClient` raised, such as a missing credential or an
+    # injected client's.
+    return getattr(error, _STEP_ATTRIBUTE, None)
+
+
+def _rejected_for_its_arguments(error: McpSourceUnavailableError) -> bool:
+    group = error.__cause__
+    return isinstance(group, BaseExceptionGroup) and any(
+        isinstance(leaf, _ToolCallRejectedError) and leaf.code == _INVALID_PARAMS
+        for leaf in _leaf_errors(group)
+    )
+
+
+def _logged_error(error: McpSourceUnavailableError) -> str:
+    # A `tools/call` error keeps the server's message for the model, and a server's message can
+    # echo a credential: the log names it by its code only, as every other request error.
+    group = error.__cause__
+    if _step_of(error) != "tools/call" or not isinstance(group, BaseExceptionGroup):
+        return str(error)
+    return "MCP request failed: " + "; ".join(
+        f"McpError {leaf.code}"
+        if isinstance(leaf, _ToolCallRejectedError)
+        else _describe_error(leaf)
+        for leaf in _leaf_errors(group)
+    )
+
+
+class _ToolCallRejectedError(Exception):
+    """A JSON-RPC error the server returned for `tools/call`, named with the server's message.
+
+    Only this error keeps the server's text: the model needs it to fix its arguments, and that
+    server's tool results already reach the model as they are. Errors while opening or
+    initializing the session, or listing its tools before the call, stay named by code only,
+    with the step that failed.
+    """
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(f"McpError {code}: {message}")
+        self.code = code
+
+
+# JSON-RPC's code for invalid params, which MCP servers also return for an unknown tool.
+_INVALID_PARAMS = -32602
+
+
+def _tool_call_rejection(error: Exception) -> _ToolCallRejectedError | None:
+    if type(error).__name__ not in MCP_ERROR_NAMES or isinstance(error.__context__, TimeoutError):
+        return None
+    data = getattr(error, "error", None)
+    code = getattr(data, "code", None)
+    message = getattr(data, "message", None)
+    if not isinstance(code, int) or not isinstance(message, str) or not message:
+        return None
+    return _ToolCallRejectedError(code, message)
+
+
+# The Host's earlier name for the error, now owned by the Runtime so a Workflow can rebuild it.
+McpRequestError = McpSourceUnavailableError
+
+
+class McpHttpCapabilityHost(McpCapabilityHost):
+    """Execute caller-authored HTTP MCP sources without product resolution."""
+
+    def __init__(
+        self,
+        client: McpHttpClient | None = None,
+        *,
+        http_transport_pool: HttpTransportPool | None = None,
+    ) -> None:
+        self._client = (
+            client
+            if client is not None
+            else (
+                StreamableHttpMcpClient(http_transport_pool=http_transport_pool)
+                if http_transport_pool is not None
+                else StreamableHttpMcpClient()
+            )
+        )
+
+    async def list_tools(
+        self,
+        source: McpSourceConfiguration,
+    ) -> McpToolCatalog:
+        http_source = _require_http_source(source)
+        try:
+            return await self._client.list_tools(
+                McpHttpListToolsRequest(
+                    endpoint=_endpoint(http_source),
+                    startup_timeout_seconds=http_source.startup_timeout_seconds,
+                )
+            )
+        except McpSourceUnavailableError as error:
+            # One warning per failed attempt, so a retried listing can log again before it works.
+            # Not logged where the source is dropped: that code also runs as Workflow code, which
+            # a replay would run again.
+            logger.warning(
+                "mcp_source_list_failed",
+                source_id=http_source.id,
+                source_name=http_source.name,
+                # The source's id and name tell apart two sources on one server.
+                server=shown_origin(http_source.url),
+                reason=error.reason,
+                error=str(error),
+                error_type=type(error).__name__,
+            )
+            raise
+
+    async def call_tool(
+        self,
+        request: McpToolCallRequest,
+    ) -> McpToolCallResult:
+        source = _require_http_source(request.source)
+        try:
+            return await self._client.call_tool(
+                McpHttpToolCallRequest(
+                    endpoint=_endpoint(source),
+                    tool_name=request.remote_tool_name,
+                    arguments=dict(request.arguments),
+                    startup_timeout_seconds=source.startup_timeout_seconds,
+                    tool_timeout_seconds=source.tool_timeout_seconds,
+                )
+            )
+        except McpSourceUnavailableError as error:
+            # The model reads the failure in its tool result; operators see it only here, such
+            # as a server that starts refusing the listing before each call. A call the server
+            # rejects for its arguments is the model's to fix; any other error is the server's.
+            log = logger.info if _rejected_for_its_arguments(error) else logger.warning
+            log(
+                "mcp_tool_call_failed",
+                source_id=source.id,
+                source_name=source.name,
+                server=shown_origin(source.url),
+                tool=request.remote_tool_name,
+                step=_step_of(error),
+                reason=error.reason,
+                error=_logged_error(error),
+                error_type=type(error).__name__,
+            )
+            raise
+
+
+def _require_http_source(
+    source: McpSourceConfiguration,
+) -> McpHttpSourceConfiguration:
+    if not isinstance(source, McpHttpSourceConfiguration):
+        raise ValueError(f"HTTP MCP Host cannot resolve {source.transport!r} source {source.id!r}")
+    return source
+
+
+def _endpoint(source: McpHttpSourceConfiguration) -> McpHttpEndpoint:
+    return McpHttpEndpoint(url=source.url, headers=_resolved_headers(source))
+
+
+def _resolved_headers(source: McpHttpSourceConfiguration) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    missing: list[str] = []
+    illegal: list[str] = []
+    for header, variable in source.auth_header_env_vars.items():
+        match read_header_credential(variable):
+            case HeaderCredentialProblem.UNSET:
+                missing.append(variable)
+            case HeaderCredentialProblem.ILLEGAL:
+                illegal.append(variable)
+            case str() as value:
+                resolved[header] = value
+    reasons: list[str] = []
+    if missing:
+        reasons.append(f"{_variables(missing)} {_plural(missing, 'is', 'are')} unset or empty here")
+    if illegal:
+        values = _plural(illegal, "holds a value", "hold values")
+        reasons.append(f"{_variables(illegal)} {values} that cannot be sent as a header")
+    if reasons:
+        # Named, never quoted, and raised before the value reaches the transport: HTTPX puts an
+        # illegal header value in its exception text, which a Workflow would persist in history.
+        raise McpCredentialUnavailableError(f"MCP source {source.name!r}: {'; '.join(reasons)}")
+    return resolved
+
+
+def _variables(variables: list[str]) -> str:
+    noun = _plural(variables, "environment variable", "environment variables")
+    return f"{noun} {', '.join(sorted(set(variables)))}"
+
+
+def _plural(variables: list[str], one: str, several: str) -> str:
+    # Two headers can read the same variable, which is still one variable to set.
+    return several if len(set(variables)) > 1 else one
+
+
+def _request_error(
+    group: ExceptionGroup[Exception], *, sent_credentials: bool
+) -> McpSourceUnavailableError:
+    leaves = _leaf_errors(group)
+    message = "MCP request failed: " + "; ".join(_describe_error(error) for error in leaves)
+    if not any(_requires_oauth(error) for error in leaves):
+        return _request_error_type(leaves)(message)
+    if sent_credentials:
+        # An MCP server names its OAuth metadata in every 401, also when it rejects a wrong or
+        # expired static token, so a sent credential is reported as rejected first.
+        return McpCredentialRejectedError(f"{message}; the server also accepts OAuth sign-in")
+    return McpOAuthRequiredError(message)
+
+
+def _request_error_type(leaves: list[BaseException]) -> type[McpSourceUnavailableError]:
+    # A failed request can raise several errors at once; the most specific explains the rest.
+    if any(_status_code(error) in _CREDENTIAL_REFUSALS for error in leaves):
+        return McpCredentialRejectedError
+    if any(isinstance(error, MCP_HTTP.ConnectError) for error in leaves):
+        return McpServerUnreachableError
+    if any(_is_timeout(error) for error in leaves):
+        return McpRequestTimeoutError
+    return McpSourceUnavailableError
+
+
+def _is_timeout(error: BaseException) -> bool:
+    if isinstance(error, (MCP_HTTP.TimeoutException, TimeoutError)):
+        return True
+    # The MCP SDK raises its own error from the TimeoutError of a wait for a response, which can
+    # fire before the HTTP read timeout does.
+    return isinstance(error.__context__, TimeoutError)
+
+
+def _status_code(error: BaseException) -> int | None:
+    if not isinstance(error, MCP_HTTP.HTTPStatusError):
+        return None
+    # `MCP_HTTP` is picked at import, so the type checker cannot narrow `error` here.
+    return cast(Any, error).response.status_code
+
+
+def _requires_oauth(error: BaseException) -> bool:
+    if _status_code(error) != HTTPStatus.UNAUTHORIZED:
+        return False
+    # A server may split one challenge across repeated fields, which HTTP joins with commas.
+    headers = cast(Any, error).response.headers.get_list("www-authenticate")
+    return _names_oauth_metadata(", ".join(headers))
+
+
+def _names_oauth_metadata(header: str) -> bool:
+    # MCP authorization has an OAuth server name its metadata in its Bearer challenge (RFC 9728),
+    # which tells it from a server that only wants a static token. Only a parameter of a Bearer
+    # challenge counts, not text inside another parameter's quoted value or another scheme.
+    if _AUTH_HEADER.fullmatch(header) is None:
+        return False
+    scheme: str | None = None
+    # A challenge's parameters follow its scheme after a space, and a challenge holds a token68 or
+    # parameters, never both: a parameter after a bare scheme or a token68 is malformed.
+    takes_params = False
+    # The whole header is checked before it counts, so malformed text after the metadata is caught.
+    names_metadata = False
+    for match in _AUTH_ELEMENT.finditer(header):
+        element = match.group().strip(" \t")
+        if not element:
+            continue
+        param = _AUTH_PARAM.fullmatch(element)
+        if param is not None and not takes_params:
+            return False
+        if param is None:
+            challenge = _AUTH_CHALLENGE.fullmatch(element)
+            if challenge is None:
+                return False
+            scheme = challenge.group(1).lower()
+            rest = challenge.group(2)
+            param = _AUTH_PARAM.fullmatch(rest or "")
+            takes_params = param is not None
+            if param is None:
+                if rest is not None and _TOKEN68.fullmatch(rest) is None:
+                    return False
+                # A bare scheme or a token68, neither of which names the metadata.
+                continue
+        if scheme == "bearer" and param.group(1).lower() == "resource_metadata":
+            names_metadata = True
+    return names_metadata
+
+
+def _leaf_errors(error: BaseException) -> list[BaseException]:
+    if isinstance(error, BaseExceptionGroup):
+        return [leaf for nested in error.exceptions for leaf in _leaf_errors(nested)]
+    return [error]
+
+
+def _describe_error(error: BaseException) -> str:
+    # This text reaches the model, Session history and logs, so it names only facts this code
+    # chose: an error's own text can quote the request URL, a header value, or whatever the
+    # server put in a JSON-RPC error, any of which can carry a credential.
+    if isinstance(error, _ToolCallRejectedError):
+        return str(error)
+    status_code = _status_code(error)
+    if status_code is not None:
+        # The phrase comes from the status code, not the response: an HTTP/1.1 server writes
+        # its own reason phrase, which can hold anything.
+        try:
+            return f"HTTP {status_code} {HTTPStatus(status_code).phrase}"
+        except ValueError:
+            return f"HTTP {status_code}"
+    name = type(error).__name__
+    if name not in MCP_ERROR_NAMES:
+        return name
+    if isinstance(error.__context__, TimeoutError):
+        return "McpError: the request timed out"
+    code = getattr(getattr(error, "error", None), "code", None)
+    return f"McpError {code}" if isinstance(code, int) else "McpError"
+
+
+__all__ = [
+    "McpCredentialRejectedError",
+    "McpCredentialUnavailableError",
+    "McpHttpCapabilityHost",
+    "McpHttpClient",
+    "McpHttpEndpoint",
+    "McpHttpListToolsRequest",
+    "McpHttpToolCallRequest",
+    "McpOAuthRequiredError",
+    "McpRequestError",
+    "McpRequestTimeoutError",
+    "McpServerUnreachableError",
+    "StreamableHttpMcpClient",
+]

@@ -4264,6 +4264,7 @@ async def lifespan(app: FastAPI):
         graph=knowledge_graph,
     )
     app.state.people = people_service
+    time_service.attach_people(people_service)
     # Boot reconcile: an EXISTING contacts collection gains any card fields
     # the people-manage YAML added since it was created (additive; a vault
     # with no contacts collection is untouched).

@@ -29,6 +29,8 @@ class SiteCdnOffer:
             price_per_gb_micros (int | Unset): Present only on a `metered` offer. Micros of USD per gigabyte — a millionth
                 of a dollar, because a per-GB rate does not fit in cents without rounding error.
             price_region (str | Unset): Which region band `price_per_gb_micros` is quoted for.
+            monthly_from_minor (int | Unset): Present only on the create wizard's Enterprise-grade CDN (CloudFront) offer:
+                the cheapest monthly rung on sale to this organisation, in USD minor units.
     """
 
     kind: SiteCdnOfferKind
@@ -37,6 +39,7 @@ class SiteCdnOffer:
     label: str | Unset = UNSET
     price_per_gb_micros: int | Unset = UNSET
     price_region: str | Unset = UNSET
+    monthly_from_minor: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +54,8 @@ class SiteCdnOffer:
         price_per_gb_micros = self.price_per_gb_micros
 
         price_region = self.price_region
+
+        monthly_from_minor = self.monthly_from_minor
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -68,6 +73,8 @@ class SiteCdnOffer:
             field_dict["price_per_gb_micros"] = price_per_gb_micros
         if price_region is not UNSET:
             field_dict["price_region"] = price_region
+        if monthly_from_minor is not UNSET:
+            field_dict["monthly_from_minor"] = monthly_from_minor
 
         return field_dict
 
@@ -86,6 +93,8 @@ class SiteCdnOffer:
 
         price_region = d.pop("price_region", UNSET)
 
+        monthly_from_minor = d.pop("monthly_from_minor", UNSET)
+
         site_cdn_offer = cls(
             kind=kind,
             included=included,
@@ -93,6 +102,7 @@ class SiteCdnOffer:
             label=label,
             price_per_gb_micros=price_per_gb_micros,
             price_region=price_region,
+            monthly_from_minor=monthly_from_minor,
         )
 
         site_cdn_offer.additional_properties = d

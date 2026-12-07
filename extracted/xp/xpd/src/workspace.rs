@@ -1,3 +1,5 @@
+//! Project workspace discovery, rule catalog loading, caching, and parallel file scanning.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,22 +28,6 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn open(root: PathBuf, config: Option<&Path>, filters: &Filters) -> Result<Self> {
-        Self::open_with_local_languages(root, config, filters, LocalRuleLanguages::All)
-    }
-
-    /// Opens a rule workspace without compiling excluded local rule languages.
-    pub(crate) fn open_with_local_languages(
-        root: PathBuf,
-        config: Option<&Path>,
-        filters: &Filters,
-        languages: LocalRuleLanguages,
-    ) -> Result<Self> {
-        let settings = Settings::find(&root)?;
-        let venv = Venv::find_from(&root);
-        Self::load_with_local_languages(root, config, settings, venv, filters, languages)
-    }
-
     /// Reviews proposed fixes lazily, compiling only packs referenced by cache-miss files.
     pub(crate) fn scan_check_with_review(
         root: PathBuf,
@@ -352,23 +338,6 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn load(
-        root: PathBuf,
-        config: Option<&Path>,
-        settings: Settings,
-        venv: Option<Venv>,
-        filters: &Filters,
-    ) -> Result<Self> {
-        Self::load_with_local_languages(
-            root,
-            config,
-            settings,
-            venv,
-            filters,
-            LocalRuleLanguages::All,
-        )
-    }
-
     fn load_with_local_languages(
         root: PathBuf,
         config: Option<&Path>,
@@ -527,7 +496,7 @@ impl CheckContext {
     }
 }
 
-fn attach_workspace_rules(
+pub(crate) fn attach_workspace_rules(
     root: &Path,
     paths: &[PathBuf],
     catalog: &Catalog,

@@ -81,6 +81,14 @@ class ListCertSigningReqResponse(ModelNormal):
     def limit(self, new_value):
        self.limit = new_value
 
+    @property
+    def page_at_id(self):
+       return self.get("page_at_id")
+
+    @page_at_id.setter
+    def page_at_id(self, new_value):
+       self.page_at_id = new_value
+
     @cached_property
     def additional_properties_type():
         """
@@ -106,6 +114,7 @@ class ListCertSigningReqResponse(ModelNormal):
         return {
             'certificate_signing_requests': ([CertSigningReq],),  # noqa: E501
             'limit': (int,),  # noqa: E501
+            'page_at_id': (str,),  # noqa: E501
         }
 
     @cached_property
@@ -117,6 +126,7 @@ class ListCertSigningReqResponse(ModelNormal):
     attribute_map = {
         'certificate_signing_requests': 'certificate_signing_requests',  # noqa: E501
         'limit': 'limit',  # noqa: E501
+        'page_at_id': 'page_at_id',  # noqa: E501
     }
 
     read_only_vars = {
@@ -164,6 +174,7 @@ class ListCertSigningReqResponse(ModelNormal):
                                 Animal class but this time we won't travel
                                 through its discriminator because we passed in
                                 _visited_composed_classes = (Animal,)
+            page_at_id (str): The id to request in the pagination query to get the next page.. [optional]  # noqa: E501
         """
 
         _check_type = kwargs.pop('_check_type', True)
@@ -254,6 +265,7 @@ class ListCertSigningReqResponse(ModelNormal):
                                 Animal class but this time we won't travel
                                 through its discriminator because we passed in
                                 _visited_composed_classes = (Animal,)
+            page_at_id (str): The id to request in the pagination query to get the next page.. [optional]  # noqa: E501
         """
 
         _check_type = kwargs.pop('_check_type', True)

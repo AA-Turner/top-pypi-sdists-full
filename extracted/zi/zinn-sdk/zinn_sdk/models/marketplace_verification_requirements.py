@@ -25,11 +25,15 @@ class MarketplaceVerificationRequirements:
                 country items `dac7:country_invalid`, `dac7:tin_issued_in_invalid`, `kyc:payout_bank_country`,
                 `kyc:payout_bank_country_invalid`, `kyc:residence_country_invalid`). Never documents. On an approved file these
                 hold the payout until supplied.
+            identity_carryover_available (bool | Unset): Whether the seller may reuse a verified Zinn Hub® Stripe Identity
+                check (`carryMarketplaceVendorIdentityCheck`) instead of starting a new one. False while the asking side is
+                switched off.
     """
 
     missing: list[str]
     can_submit: bool
     information_needed: list[str] | Unset = UNSET
+    identity_carryover_available: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +45,8 @@ class MarketplaceVerificationRequirements:
         if not isinstance(self.information_needed, Unset):
             information_needed = self.information_needed
 
+        identity_carryover_available = self.identity_carryover_available
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -51,6 +57,8 @@ class MarketplaceVerificationRequirements:
         )
         if information_needed is not UNSET:
             field_dict["information_needed"] = information_needed
+        if identity_carryover_available is not UNSET:
+            field_dict["identity_carryover_available"] = identity_carryover_available
 
         return field_dict
 
@@ -63,10 +71,13 @@ class MarketplaceVerificationRequirements:
 
         information_needed = cast(list[str], d.pop("information_needed", UNSET))
 
+        identity_carryover_available = d.pop("identity_carryover_available", UNSET)
+
         marketplace_verification_requirements = cls(
             missing=missing,
             can_submit=can_submit,
             information_needed=information_needed,
+            identity_carryover_available=identity_carryover_available,
         )
 
         marketplace_verification_requirements.additional_properties = d

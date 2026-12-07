@@ -34,6 +34,7 @@ ws_member/org_id,ws_id:
 ws_viewer/org_id,ws_id:
     - agent_viewer/org_id,ws_id
     - connection_viewer/org_id,ws_id
+    - trigger_viewer/org_id,ws_id
     - flow_viewer/org_id,ws_id,*
     - ws_member/org_id,ws_id
     - r:workspace/org_id,ws_id
@@ -50,6 +51,7 @@ ws_reviewer/org_id,ws_id:
     - flow_viewer/org_id,ws_id,*
     - ws_member/org_id,ws_id
     - r:workspace/org_id,ws_id
+    - trigger_viewer/org_id,ws_id
     - r+w:workspace_data/org_id,ws_id
     - file_user/org_id,ws_id
     - copilot_user/org_id,ws_id
@@ -65,6 +67,7 @@ ws_editor/org_id,ws_id:
     - dh_deleter_sandbox/org_id,ws_id
     - chart_editor_live/org_id,ws_id
     - w:workspace/org_id,ws_id
+    - trigger_editor/org_id,ws_id
     - w:workspace_routing_sandbox/org_id,ws_id
     # env=* kept as the catch-all; the dh_viewer_* sub-roles above cover today's envs (sandbox+test, live)
     - r:decision_history/org_id,ws_id,{env=*}

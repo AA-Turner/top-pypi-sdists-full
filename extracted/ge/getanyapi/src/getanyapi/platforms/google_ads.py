@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -316,7 +317,7 @@ class GoogleAdsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.ad_details", dict(input), options
         )
-        return RunResult[GoogleAdsAdDetailsData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsAdDetailsData)
 
     def advertiser_search(
         self,
@@ -335,7 +336,7 @@ class GoogleAdsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.advertiser_search", dict(input), options
         )
-        return RunResult[GoogleAdsAdvertiserSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsAdvertiserSearchData)
 
     def company_ads(
         self,
@@ -355,7 +356,7 @@ class GoogleAdsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.company_ads", dict(input), options
         )
-        return RunResult[GoogleAdsCompanyAdsData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsCompanyAdsData)
 
     def iter_company_ads(
         self,
@@ -400,7 +401,7 @@ class GoogleAdsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.search", dict(input), options
         )
-        return RunResult[GoogleAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsSearchData)
 
 
 class AsyncGoogleAdsNamespace:
@@ -427,7 +428,7 @@ class AsyncGoogleAdsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.ad_details", dict(input), options
         )
-        return RunResult[GoogleAdsAdDetailsData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsAdDetailsData)
 
     async def advertiser_search(
         self,
@@ -446,7 +447,7 @@ class AsyncGoogleAdsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.advertiser_search", dict(input), options
         )
-        return RunResult[GoogleAdsAdvertiserSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsAdvertiserSearchData)
 
     async def company_ads(
         self,
@@ -466,7 +467,7 @@ class AsyncGoogleAdsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.company_ads", dict(input), options
         )
-        return RunResult[GoogleAdsCompanyAdsData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsCompanyAdsData)
 
     def iter_company_ads(
         self,
@@ -511,4 +512,4 @@ class AsyncGoogleAdsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_ads.search", dict(input), options
         )
-        return RunResult[GoogleAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleAdsSearchData)

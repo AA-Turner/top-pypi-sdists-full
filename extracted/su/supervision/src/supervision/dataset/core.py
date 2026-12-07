@@ -63,8 +63,8 @@ from supervision.dataset.utils import (
     train_test_split,
 )
 from supervision.detection.core import Detections
+from supervision.io.file import save_yaml_file
 from supervision.key_points.core import KeyPoints
-from supervision.utils.file import save_yaml_file
 from supervision.utils.internal import (
     _DEPRECATION_TEMPLATE_KEYWORD,
     _DEPRECATION_WARNING_STREAM,
@@ -331,6 +331,68 @@ def _inherit_yolo_mapping(
     )
 
 
+def _copy_yolo_mapping(
+    source: DetectionDataset | KeyPointsDataset,
+    targets: Sequence[DetectionDataset | KeyPointsDataset],
+) -> None:
+    """Carry the source's YOLO mapping, paths, and ambiguity to each split subset.
+
+    Args:
+        source: Dataset being split.
+        targets: Subsets that receive the source metadata.
+
+    Example:
+        ```pycon
+        >>> source = DetectionDataset(classes=[], images=[], annotations={})
+        >>> target = DetectionDataset(classes=[], images=[], annotations={})
+        >>> source._yolo_mapping_ambiguous = True
+        >>> _copy_yolo_mapping(source, (target,))
+        >>> target._yolo_mapping_ambiguous
+        True
+
+        ```
+    """
+    for subset in targets:
+        subset._yolo_source_mapping = source._yolo_source_mapping
+        subset._yolo_source_paths = source._yolo_source_paths
+        subset._yolo_mapping_ambiguous = source._yolo_mapping_ambiguous
+
+
+def _unique_image_paths(
+    dataset_list: Sequence[DetectionDataset | KeyPointsDataset],
+) -> list[str]:
+    """Collect image paths in dataset order and reject repeated paths before merging.
+
+    Args:
+        dataset_list: Datasets to check for repeated image paths.
+
+    Returns:
+        The combined paths in their original order.
+
+    Raises:
+        ValueError:
+            - If an image path occurs more than once in the combined paths.
+
+    Example:
+        ```pycon
+        >>> dataset = DetectionDataset(
+        ...     classes=[], images=["a.png"], annotations={"a.png": Detections.empty()}
+        ... )
+        >>> _unique_image_paths([dataset])
+        ['a.png']
+
+        ```
+    """
+    image_paths = list(
+        chain.from_iterable(dataset.image_paths for dataset in dataset_list)
+    )
+    image_paths_unique = list(dict.fromkeys(image_paths))
+    if len(image_paths) != len(image_paths_unique):
+        duplicates = find_duplicates(image_paths)
+        raise ValueError(f"Image paths {duplicates} are not unique across datasets.")
+    return image_paths_unique
+
+
 def _save_source_yolo_yaml(
     dataset: DetectionDataset | KeyPointsDataset, data_yaml_path: str
 ) -> None:
@@ -356,26 +418,34 @@ class DetectionDataset(BaseDataset):
     Handles lazy image loading and annotation retrieval, dataset splitting, conversions
     into multiple formats.
 
+    Args:
+        classes: List containing dataset class names.
+        images: List of image paths. Images are loaded lazily on demand.
+        annotations: Dictionary mapping image paths to annotations. The dictionary
+            keys match the entries in `images`.
+
     Attributes:
         classes: List containing dataset class names.
-        images:
-            Accepts a list of image paths. Passing a dict
-            (``Dict[str, np.ndarray]``) is deprecated in ``0.30.0`` and will
-            be removed in ``0.33.0``; use a list of paths instead.
-            When a list of paths is provided, images are loaded lazily on
-            demand, which is more memory-efficient.
-        annotations: Dictionary mapping
-            image path to annotations. The dictionary keys match
-            match the keys in `images` or entries in the list of
-            image paths.
+        image_paths: List of unique image paths in their original order.
+        annotations: Dictionary mapping image paths to annotations.
+
+    Raises:
+        TypeError: If `images` is a dict of in-memory images.
+        ValueError: If `images` and the keys of `annotations` do not match.
     """
 
     def __init__(
         self,
         classes: list[str],
-        images: list[str] | dict[str, npt.NDArray[np.uint8]],
+        images: list[str],
         annotations: dict[str, Detections],
     ) -> None:
+        if isinstance(images, dict):
+            # Iterating a dict would keep its keys as paths and drop the pixels.
+            raise TypeError(
+                "Passing a `Dict[str, np.ndarray]` into `DetectionDataset` was "
+                "removed in `0.33.0`. Pass a list of image paths `List[str]` instead."
+            )
         self.classes = classes
         self._yolo_source_mapping: tuple[tuple[str, ...], tuple[int, ...]] | None = None
         self._yolo_source_paths: tuple[str, ...] = ()
@@ -399,26 +469,15 @@ class DetectionDataset(BaseDataset):
         # Eliminate duplicates while preserving order
         self.image_paths = list(dict.fromkeys(images))
 
-        self._images_in_memory: dict[str, npt.NDArray[np.uint8]] = {}
-        if isinstance(images, dict):
-            self._images_in_memory = images
-            warn_deprecated(
-                "Passing a `Dict[str, np.ndarray]` into `DetectionDataset` is "
-                "deprecated in `0.30.0` and will be removed in `0.33.0`. Use "
-                "a list of paths `List[str]` instead."
-            )
-
     def _get_image(self, image_path: str) -> npt.NDArray[np.uint8]:
         """Assumes that image is in dataset."""
-        if self._images_in_memory:
-            return self._images_in_memory[image_path]
         image = cv2.imread(image_path)
         if image is None:
             raise ValueError(f"Could not read image from path: {image_path}")
         return cast(npt.NDArray[np.uint8], image)
 
     def __len__(self) -> int:
-        return len(self._images_in_memory) or len(self.image_paths)
+        return len(self.image_paths)
 
     def __getitem__(self, i: int) -> tuple[str, npt.NDArray[np.uint8], Detections]:
         """
@@ -449,9 +508,6 @@ class DetectionDataset(BaseDataset):
             return False
 
         if self.image_paths != other.image_paths:
-            return False
-
-        if not _in_memory_images_equal(self._images_in_memory, other._images_in_memory):
             return False
 
         if self.annotations != other.annotations:
@@ -491,10 +547,7 @@ class DetectionDataset(BaseDataset):
             >>> import supervision as sv
             >>> ds = sv.DetectionDataset(
             ...     classes=['dog', 'person'],
-            ...     images={
-            ...         'img1.jpg': np.zeros((100, 100, 3), dtype=np.uint8),
-            ...         'img2.jpg': np.zeros((100, 100, 3), dtype=np.uint8),
-            ...     },
+            ...     images=['img1.jpg', 'img2.jpg'],
             ...     annotations={
             ...         'img1.jpg': sv.Detections(xyxy=np.array([[10, 10, 20, 20]])),
             ...         'img2.jpg': sv.Detections(xyxy=np.array([[30, 30, 40, 40]])),
@@ -527,17 +580,7 @@ class DetectionDataset(BaseDataset):
             images=test_paths,
             annotations=test_annotations,
         )
-        for subset in (train_dataset, test_dataset):
-            subset._yolo_source_mapping = self._yolo_source_mapping
-            subset._yolo_source_paths = self._yolo_source_paths
-            subset._yolo_mapping_ambiguous = self._yolo_mapping_ambiguous
-        if self._images_in_memory:
-            train_dataset._images_in_memory = {
-                path: self._images_in_memory[path] for path in train_paths
-            }
-            test_dataset._images_in_memory = {
-                path: self._images_in_memory[path] for path in test_paths
-            }
+        _copy_yolo_mapping(self, (train_dataset, test_dataset))
         return train_dataset, test_dataset
 
     @classmethod
@@ -560,11 +603,10 @@ class DetectionDataset(BaseDataset):
 
         Examples:
             ```pycon
-            >>> import numpy as np
             >>> import supervision as sv
             >>> ds_1 = sv.DetectionDataset(
             ...     classes=['dog', 'person'],
-            ...     images={'img1.jpg': np.zeros((100, 100, 3), dtype=np.uint8)},
+            ...     images=['img1.jpg'],
             ...     annotations={'img1.jpg': sv.Detections.empty()}
             ... )
             >>> len(ds_1)
@@ -573,7 +615,7 @@ class DetectionDataset(BaseDataset):
             ['dog', 'person']
             >>> ds_2 = sv.DetectionDataset(
             ...     classes=['cat'],
-            ...     images={'img2.jpg': np.zeros((100, 100, 3), dtype=np.uint8)},
+            ...     images=['img2.jpg'],
             ...     annotations={'img2.jpg': sv.Detections.empty()}
             ... )
             >>> len(ds_2)
@@ -589,33 +631,7 @@ class DetectionDataset(BaseDataset):
             ```
         """
 
-        def is_in_memory(dataset: DetectionDataset) -> bool:
-            return len(dataset._images_in_memory) > 0 or len(dataset.image_paths) == 0
-
-        def is_lazy(dataset: DetectionDataset) -> bool:
-            return len(dataset._images_in_memory) == 0
-
-        all_in_memory = all([is_in_memory(dataset) for dataset in dataset_list])
-        all_lazy = all([is_lazy(dataset) for dataset in dataset_list])
-        if not all_in_memory and not all_lazy:
-            raise ValueError(
-                "Merging lazy and in-memory DetectionDatasets is not supported."
-            )
-
-        images_in_memory = {}
-        for dataset in dataset_list:
-            images_in_memory.update(dataset._images_in_memory)
-
-        image_paths = list(
-            chain.from_iterable(dataset.image_paths for dataset in dataset_list)
-        )
-        image_paths_unique = list(dict.fromkeys(image_paths))
-        if len(image_paths) != len(image_paths_unique):
-            duplicates = find_duplicates(image_paths)
-            raise ValueError(
-                f"Image paths {duplicates} are not unique across datasets."
-            )
-        image_paths = image_paths_unique
+        image_paths = _unique_image_paths(dataset_list)
 
         classes = merge_class_lists(
             class_lists=[dataset.classes for dataset in dataset_list]
@@ -641,10 +657,112 @@ class DetectionDataset(BaseDataset):
             images=image_paths,
             annotations=annotations,
         )
-        if all_in_memory:
-            merged_dataset._images_in_memory = images_in_memory
         _inherit_yolo_mapping(merged_dataset, dataset_list)
         return merged_dataset
+
+    @classmethod
+    def empty(cls, classes: list[str]) -> DetectionDataset:
+        """Create a :class:`~supervision.dataset.core.DetectionDataset` with no images.
+
+        Use it with :meth:`~supervision.dataset.core.DetectionDataset.add` to build a
+        dataset image by image, for example from model predictions.
+
+        Args:
+            classes: Dataset class names, indexed by the `class_id` of the
+                annotations added later.
+
+        Returns:
+            A dataset with the given classes and no images or annotations.
+
+        Examples:
+            ```pycon
+            >>> import supervision as sv
+            >>> ds = sv.DetectionDataset.empty(classes=['dog', 'person'])
+            >>> len(ds)
+            0
+            >>> ds.classes
+            ['dog', 'person']
+
+            ```
+        """
+        return cls(classes=classes, images=[], annotations={})
+
+    def add(self, image_path: str, annotation: Detections) -> None:
+        """Add an image and its annotation to the dataset in place.
+
+        The image is not read: like the rest of the dataset, it is loaded lazily from
+        `image_path` when accessed or exported, so the file must exist by then. The
+        dataset stores an independent copy of `annotation` and fills in class names
+        only when `annotation.class_id` is not `None`.
+
+        Args:
+            image_path: Path of the image file. It must not already be in the dataset.
+            annotation: Detections for the image. Its `class_id` values index
+                :attr:`~supervision.dataset.core.DetectionDataset.classes`.
+
+        Raises:
+            ValueError: If `image_path` is already in the dataset, or if
+                `annotation` has a non-integer `class_id` or one outside the range
+                of `classes`.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> ds = sv.DetectionDataset.empty(classes=['dog', 'person'])
+            >>> ds.add(
+            ...     image_path='img1.jpg',
+            ...     annotation=sv.Detections(
+            ...         xyxy=np.array([[10, 10, 20, 20]]),
+            ...         class_id=np.array([1]),
+            ...     ),
+            ... )
+            >>> len(ds)
+            1
+            >>> ds.annotations['img1.jpg'].data['class_name']
+            array(['person'], dtype='<U6')
+            >>> ds.add(
+            ...     image_path='img2.jpg',
+            ...     annotation=sv.Detections(xyxy=np.array([[10, 10, 20, 20]])),
+            ... )
+            >>> 'class_name' in ds.annotations['img2.jpg'].data
+            False
+
+            ```
+
+            Collect model predictions for semi-automatic annotation, then export:
+
+            ```python
+            from pathlib import Path
+
+            import supervision as sv
+            from ultralytics import YOLO
+
+            model = YOLO("yolo11n.pt")
+            ds = sv.DetectionDataset.empty(classes=list(model.names.values()))
+
+            for image_path in sorted(Path("images").glob("*.jpg")):
+                result = model(str(image_path))[0]
+                ds.add(str(image_path), sv.Detections.from_ultralytics(result))
+
+            ds.as_yolo(
+                images_directory_path="dataset/images",
+                annotations_directory_path="dataset/labels",
+                data_yaml_path="dataset/data.yaml",
+            )
+            ```
+        """
+        if image_path in self.annotations:
+            raise ValueError(f"Image path {image_path!r} is already in the dataset.")
+
+        annotation = deepcopy(annotation)
+        _validate_and_name_class_ids(
+            annotations={image_path: annotation},
+            classes=self.classes,
+            kind="Detection",
+        )
+        self.annotations[image_path] = annotation
+        self.image_paths.append(image_path)
 
     def as_pascal_voc(
         self,
@@ -806,6 +924,10 @@ class DetectionDataset(BaseDataset):
         label id is mapped to the name declared for it, so label id `1` loads
         as class `0`.
 
+        Images load in sorted path order, so `image_paths` and seeded
+        :meth:`~supervision.dataset.core.DetectionDataset.split` results do not
+        depend on the order in which the filesystem lists files.
+
         Args:
             images_directory_path: The path to the
                 directory containing the images.
@@ -822,7 +944,7 @@ class DetectionDataset(BaseDataset):
                 where pairs of [x, y] are box corners.
             show_progress: If True, display a progress bar during loading.
             compact_masks: If True, store segmentation masks as
-                :class:`~supervision.detection.compact_mask.CompactMask` instead
+                :class:`~supervision.detection.shapes.compact_mask.CompactMask` instead
                 of dense NumPy arrays. Each mask is rasterized full-frame and
                 immediately encoded within its rounded polygon bounds without
                 changing pixels. This usually reduces retained memory, but
@@ -1700,10 +1822,7 @@ class KeyPointsDataset(BaseDataset):
                 flip_idx=self.flip_idx,
             ),
         )
-        for subset in (train_dataset, test_dataset):
-            subset._yolo_source_mapping = self._yolo_source_mapping
-            subset._yolo_source_paths = self._yolo_source_paths
-            subset._yolo_mapping_ambiguous = self._yolo_mapping_ambiguous
+        _copy_yolo_mapping(self, (train_dataset, test_dataset))
         return train_dataset, test_dataset
 
     @classmethod
@@ -1753,15 +1872,7 @@ class KeyPointsDataset(BaseDataset):
                 f"{sorted(map(str, flip_indices))}."
             )
 
-        image_paths = list(
-            chain.from_iterable(dataset.image_paths for dataset in dataset_list)
-        )
-        image_paths_unique = list(dict.fromkeys(image_paths))
-        if len(image_paths) != len(image_paths_unique):
-            duplicates = find_duplicates(image_paths)
-            raise ValueError(
-                f"Image paths {duplicates} are not unique across datasets."
-            )
+        image_paths = _unique_image_paths(dataset_list)
 
         classes = merge_class_lists(
             class_lists=[dataset.classes for dataset in dataset_list]
@@ -1785,7 +1896,7 @@ class KeyPointsDataset(BaseDataset):
 
         merged_dataset = cls(
             classes=classes,
-            images=image_paths_unique,
+            images=image_paths,
             annotations=annotations,
             keypoint_count=keypoint_counts.pop(),
             value_dim=value_dims.pop(),
@@ -1812,6 +1923,10 @@ class KeyPointsDataset(BaseDataset):
         Loaded ``class_id`` values index ``classes``. When ``names`` is a dict
         whose keys start above ``0`` or skip values, such as ``{1: person}``,
         each label id is mapped to the name declared for it.
+
+        Images load in sorted path order, so ``image_paths`` and seeded
+        :meth:`~supervision.dataset.core.KeyPointsDataset.split` results do not
+        depend on the order in which the filesystem lists files.
 
         Args:
             images_directory_path: Directory holding the images.

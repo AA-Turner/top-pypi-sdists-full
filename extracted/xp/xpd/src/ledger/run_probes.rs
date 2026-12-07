@@ -1,9 +1,11 @@
 //! Workspace probes, shell checks, benchmarks, and git queries for recorded ledger runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
@@ -12,13 +14,11 @@ use rayon::prelude::*;
 use crate::git;
 
 use super::ChecklistOwners;
-use super::chart_evidence::ChartEvidence;
-use super::feature_evidence::FeatureEvidence;
-use super::model_evidence::ModelEvidence;
+use super::domain_evidence::DomainEvidence;
 use super::run_journal::{
     BenchTiming, JournalBench, JournalCheck, RunJournal, Timing, WorkloadSource,
 };
-use super::workflow_registry::{CheckDeterminismPolicy, WorkflowId};
+use super::workflow_registry::WorkflowId;
 use super::{git_repository, walk_code_files};
 
 /// How much of the output of a failed check the journal keeps.
@@ -27,9 +27,7 @@ const OUTPUT_KEPT: usize = 1500;
 /// Optional workflow-specific evidence captured during a recorded ledger survey.
 #[derive(Debug, Default)]
 pub(super) struct StageEvidence {
-    pub(super) feature: Option<FeatureEvidence>,
-    pub(super) model: Option<ModelEvidence>,
-    pub(super) chart: Option<ChartEvidence>,
+    pub(super) domain: Option<DomainEvidence>,
     /// The ids among the surveyed findings that are advice: a fix may cite one, and no stage
     /// counts one against the run.
     pub(super) advice: BTreeSet<String>,
@@ -285,64 +283,81 @@ fn measure_bench_in(folder: &Path, command: &str, runs: usize) -> Result<Timing>
     })
 }
 
-/// Tracked files changed between `current` and `head` in `top`, memoized through Salsa.
+const COMMIT_DIFF_CAP: usize = 2048;
+
+struct CommitDiffCache {
+    order: VecDeque<String>,
+    entries: BTreeMap<String, Arc<[String]>>,
+}
+
+impl CommitDiffCache {
+    fn new() -> Self {
+        Self {
+            order: VecDeque::new(),
+            entries: BTreeMap::new(),
+        }
+    }
+
+    fn get_or_insert(
+        &mut self,
+        key: &str,
+        load: impl FnOnce() -> Result<Vec<String>>,
+    ) -> Result<Arc<[String]>> {
+        if let Some(cached) = self.entries.get(key) {
+            return Ok(Arc::clone(cached));
+        }
+        let changed: Arc<[String]> = Arc::from(load()?);
+        if self.entries.len() >= COMMIT_DIFF_CAP
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.to_owned());
+        self.entries.insert(key.to_owned(), Arc::clone(&changed));
+        Ok(changed)
+    }
+}
+
+thread_local! {
+    static COMMIT_DIFF_CACHE: RefCell<CommitDiffCache> = RefCell::new(CommitDiffCache::new());
+}
+
+/// Tracked files changed between `current` and `head` in `top`, memoized in a bounded thread-local cache.
 pub(super) fn diff_changed_files(
     top: &Path,
     current: &str,
     head: &str,
 ) -> Result<BTreeSet<String>> {
     let key = format!("{}:{current}..{head}", top.display());
-    let changed = super::salsa_db::cached_commit_diff(&key, || {
-        let diff = git::output(top, &["diff", "--name-only", current, head])?;
-        Ok(diff
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|line| line.replace('\\', "/"))
-            .collect())
+    let changed = COMMIT_DIFF_CACHE.with(|cell| {
+        cell.borrow_mut().get_or_insert(&key, || {
+            let diff = git::output(top, &["diff", "--name-only", current, head])?;
+            Ok(diff
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(|line| line.replace('\\', "/"))
+                .collect())
+        })
     })?;
     Ok(changed.iter().cloned().collect())
 }
 
 pub(super) fn broken_checks_in<'a>(
     folder: &Path,
-    workflow: WorkflowId,
+    _workflow: WorkflowId,
     checks: impl IntoIterator<Item = (&'a str, bool)>,
 ) -> Vec<String> {
-    let repeat_first =
-        workflow.spec().check_determinism == CheckDeterminismPolicy::RepeatFirstStdoutHash;
     let mut broken = Vec::new();
-    let mut first = None;
-    for (index, (command, passed)) in checks.into_iter().enumerate() {
-        if passed || (repeat_first && index == 0) {
+    for (command, passed) in checks {
+        if passed {
             match check_output(folder, command) {
-                Ok(output) => {
-                    if passed && !output.status.success() {
-                        broken.push(format!("{command}\n{}", check_text(&output)));
-                    }
-                    if repeat_first && index == 0 {
-                        first = Some((command, output));
-                    }
+                Ok(output) if !output.status.success() => {
+                    broken.push(format!("{command}\n{}", check_text(&output)));
                 }
+                Ok(_) => {}
                 Err(error) => broken.push(format!("{command}\ncannot start: {error}")),
             }
-        }
-    }
-    if broken.is_empty()
-        && let Some((command, output)) = first
-    {
-        use sha2::{Digest as _, Sha256};
-
-        match check_output(folder, command) {
-            Ok(repeat)
-                if repeat.status == output.status
-                    && Sha256::digest(&repeat.stdout) == Sha256::digest(&output.stdout) => {}
-            Ok(_) => broken.push(format!(
-                "determinism repeat disagreed for {command}: exit status or stdout changed"
-            )),
-            Err(error) => broken.push(format!(
-                "determinism repeat could not run {command}: {error}"
-            )),
         }
     }
     broken
@@ -355,13 +370,11 @@ pub(super) struct RunWorkspace {
 }
 
 impl RunWorkspace {
-    /// The repository that holds the working folder. The process moves to its top, so that
-    /// the paths of the journal and the checks start there.
+    /// The repository that holds the working folder. Commands and path lookups resolve against
+    /// `top` explicitly without mutating process-global working directory state.
     pub(super) fn find(workflow: WorkflowId) -> Result<Self> {
         let top = git_repository(Path::new("."))
             .context("this folder is in no git repository, which a run needs")?;
-        std::env::set_current_dir(&top)
-            .with_context(|| format!("cannot enter {}", top.display()))?;
         let journal = resolve_git_path(&top, &format!("xpd-{}.json", workflow.as_str()))?;
         Ok(Self { top, journal })
     }
@@ -399,12 +412,8 @@ pub(super) fn resolve_git_path(top: &Path, name: &str) -> Result<PathBuf> {
     Ok(top.join(path.trim()))
 }
 
-/// Whether `command` exits 0 in the working folder, with the end of what it printed.
-pub(super) fn shell_check_passes(command: &str) -> (bool, String) {
-    shell_check_passes_in(Path::new("."), command)
-}
-
-fn shell_check_passes_in(folder: &Path, command: &str) -> (bool, String) {
+/// Whether `command` exits 0 in `folder`, with the end of what it printed.
+pub(super) fn shell_check_passes_in(folder: &Path, command: &str) -> (bool, String) {
     match check_output(folder, command) {
         Ok(output) => (output.status.success(), check_text(&output)),
         Err(error) => (false, format!("cannot start: {error}")),
@@ -508,7 +517,7 @@ pub(super) enum ModuleReviewScope {
     reason = "Start stage captures CLI flags and probes before creating the initial RunJournal."
 )]
 pub(super) fn build_initial_journal(
-    workflow: WorkflowId,
+    _workflow: WorkflowId,
     workspace: &RunWorkspace,
     here: &Path,
     paths: &[PathBuf],
@@ -538,20 +547,14 @@ pub(super) fn build_initial_journal(
         .collect::<Result<Vec<_>>>()?;
     let (adapter, target) = adapter;
     let adapter = normalize_adapter(workspace, here, adapter)?;
-    let adapter = crate::data_prep::record_target(adapter, target)?;
+    let adapter = super::adapter_runner::record_target(adapter, target)?;
     let head = workspace.head()?;
     let base = match mode {
         StartMode::CleanHead => head,
         StartMode::WorkingTree => snapshot_working_tree(&workspace.top, &head, &paths)?,
     };
     let lines = count_lines(&paths);
-    let workload = match (bench, adapter.as_ref()) {
-        (Some((command, runs)), _) => Some((WorkloadSource::BenchCommand, command, runs)),
-        (None, Some(adapter_spec)) if workflow.spec().benchmark.requires_workload() => {
-            Some((WorkloadSource::Adapter, adapter_spec.clone(), 1))
-        }
-        _ => None,
-    };
+    let workload = bench.map(|(command, runs)| (WorkloadSource::BenchCommand, command, runs));
     let bench = workload
         .map(|(source, command, runs)| -> Result<JournalBench> {
             let timing = measure_workload_in(&workspace.top, source, &command, runs)?;
@@ -572,16 +575,14 @@ pub(super) fn build_initial_journal(
         paths,
         checks: (checks.into_iter())
             .map(|command| JournalCheck {
-                passed: shell_check_passes(&command).0,
+                passed: shell_check_passes_in(&workspace.top, &command).0,
                 command,
             })
             .collect(),
         bench,
         adapter,
         review_all_modules: review_scope == ModuleReviewScope::AllModules,
-        feature_evidence: None,
-        model_evidence: None,
-        chart_evidence: None,
+        domain_evidence: None,
         was: 0,
         was_lines: lines,
         current_lines: lines,
@@ -593,9 +594,7 @@ pub(super) fn build_initial_journal(
     };
     let (findings, _, evidence) = found(&journal, None)?;
     journal.was = findings.len();
-    journal.feature_evidence = evidence.feature;
-    journal.model_evidence = evidence.model;
-    journal.chart_evidence = evidence.chart;
+    journal.domain_evidence = evidence.domain;
     Ok(journal)
 }
 
@@ -604,9 +603,13 @@ pub(super) fn require_locked_feature_head(
     journal: &RunJournal,
     workspace: &RunWorkspace,
 ) -> Result<()> {
-    if journal.feature_evidence.is_some() && journal.working_tree {
+    let is_feature = journal
+        .domain_evidence
+        .as_ref()
+        .is_some_and(DomainEvidence::is_feature);
+    if is_feature && journal.working_tree {
         require_current_tree(journal, workspace)?;
-    } else if journal.feature_evidence.is_some() {
+    } else if is_feature {
         workspace.clean()?;
         ensure!(
             workspace.head()? == journal.current,

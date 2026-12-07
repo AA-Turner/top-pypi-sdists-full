@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-import json
-import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+
+from tkv.route_spec import model_config, text_config
 
 #: Group width of the latent's FP8 E4M3 round trip, and of the indexer
 #: query's FP4 E2M1 round trip. Both are fixed by the checkpoint's training
@@ -104,6 +104,7 @@ def latent_mqa_geometry(
     cfg: Mapping[str, Any], *, tensor_parallel_size: int
 ) -> LatentMqaGeometry | None:
     "Return latent-MQA geometry from an HF config, or None for unsupported shapes."
+    cfg = text_config(cfg)
     if not detect_latent_mqa_geometry(
         cfg.get("num_attention_heads"),
         cfg.get("num_key_value_heads"),
@@ -161,11 +162,9 @@ def latent_mqa_geometry_from_model(
     model_path: str, *, tensor_parallel_size: int
 ) -> LatentMqaGeometry | None:
     "Return latent-MQA geometry from the model's config.json, or None if unavailable or unsupported."
-    cfg_path = os.path.join(model_path, "config.json")
-    if not os.path.isfile(cfg_path):
+    cfg = model_config(model_path)
+    if cfg is None:
         return None
-    with open(cfg_path) as fh:
-        cfg = json.load(fh)
     return latent_mqa_geometry(cfg, tensor_parallel_size=tensor_parallel_size)
 
 

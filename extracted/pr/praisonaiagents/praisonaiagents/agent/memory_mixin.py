@@ -229,12 +229,14 @@ class MemoryMixin:
         return _active_turn_owned.set(owned)
 
     def _end_turn_tracking(self, token):
-        """Stop recording for the current turn and drop its ownership list."""
-        _unregister_live_turn(_active_turn_owned.get())
+        """Stop recording and return the messages owned by the completed turn."""
+        owned = _active_turn_owned.get()
+        _unregister_live_turn(owned)
         try:
             _active_turn_owned.reset(token)
         except (ValueError, LookupError):
             _active_turn_owned.set(None)
+        return owned
 
     def _clear_turn_tracking(self):
         """Drop any per-turn ownership list from a prior turn on this context.
@@ -648,10 +650,7 @@ class MemoryMixin:
             # (kwarg only when set: custom stores may not accept max_messages).
             limit = self._history_limit if getattr(self, "_history_enabled", False) else None
             kw = {"max_messages": limit} if limit else {}
-            if hasattr(self._session_store, "get_working_history"):
-                history = self._session_store.get_working_history(self._session_id, **kw)
-            else:
-                history = self._session_store.get_chat_history(self._session_id, **kw)
+            history = self._read_session_view(self._session_id, **kw)
             if not history and info_saved is False:
                 raise OSError("session could not be read")
             if history:
@@ -665,6 +664,13 @@ class MemoryMixin:
                     # The store returns LLM-shaped dicts (to_llm_message), so
                     # keep tool_calls / tool_call_id intact (#6217).
                     self.chat_history[:0] = [dict(msg) for msg in history]
+                    # Restored turns already live in the auto-save session:
+                    # move the cursor past them so they are not re-appended.
+                    auto_save = getattr(self, "auto_save", None)
+                    if auto_save and auto_save == self._session_id:
+                        self._auto_save_last_index = (
+                            getattr(self, "_auto_save_last_index", 0) + len(history)
+                        )
                     logger.info(f"Restored session {self._session_id} with {len(history)} messages from JSON store")
             self._session_resume_pending = False
         except OSError as e:
@@ -1212,7 +1218,9 @@ class MemoryMixin:
         except Exception as e:
             logger.warning("Auto-learning extraction failed for agent %s: %s", getattr(self, "name", None), e)
 
-    def _maybe_emit_nudge(self, user_message: str) -> Optional[str]:
+    def _maybe_emit_nudge(
+        self, user_message: str, *, tool_calls_count: Optional[int] = None,
+    ) -> Optional[str]:
         """Return a system note to append to the next user turn, or None.
         
         Implements the nudge mechanism for self-improving agents.
@@ -1238,7 +1246,8 @@ class MemoryMixin:
         # work" behaviour for task-oriented agents.
         min_iters = getattr(self._learn_config, 'nudge_min_tool_iters', 3)
         if min_iters > 0:
-            tool_calls_count = getattr(self, '_recent_tool_calls_count', 0)
+            if tool_calls_count is None:
+                tool_calls_count = getattr(self, '_recent_tool_calls_count', 0)
             if tool_calls_count < min_iters:
                 return None
             

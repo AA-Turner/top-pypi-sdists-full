@@ -1,18 +1,17 @@
-"""Your own Pro subscription (customer-facing).
+"""Your plan and Pro subscription (customer-facing).
 
-A user pays for Pro, never an org. `cmpnd billing show` shows your plan, your
+`cmpnd billing show` shows the plan you work under and where it comes from, your
 subscription (its status, whether it is cancelling and when the paid period
-ends), the organizations whose plan your subscription sets, and whether you may
-upgrade (/api/v1/account/billing). You buy and manage Pro with the rest of
-`cmpnd billing`: `accept` shows the price and terms and records your explicit
-acceptance (with `--no-auto-renew` to buy one paid period that ends without
-renewing), `checkout` prints the URL of Stripe's payment page, `portal` prints
-a link to Stripe's customer portal, and `cancel` and `resume` stop or restore
-renewal at the end of the paid period. Serve records each change once Stripe
-confirms it, so `show` reflects it a moment later.
+ends), and whether you may upgrade (/api/v1/account/billing). You buy and manage
+Pro with the rest of `cmpnd billing`: `accept` shows the price and terms and
+records your explicit acceptance (with `--no-auto-renew` to buy one paid period
+that ends without renewing), `checkout` prints the URL of Stripe's payment page,
+`portal` prints a link to Stripe's customer portal, and `cancel` and `resume`
+stop or restore renewal at the end of the paid period. Serve records each change
+once Stripe confirms it, so `show` reflects it a moment later.
 
-These routes act on the key's user, whichever organization the key belongs to.
-Always registered (no env gate); the server is the authority.
+These commands act on your account and name no organization. Always registered
+(no env gate); the server is the authority.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from .. import api_client
 def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     parser = subparsers.add_parser("billing", help="Your plan and Pro subscription")
     sub = parser.add_subparsers(dest="billing_action")
-    show = sub.add_parser("show", help="Show your plan, your subscription and the organizations it pays for")
+    show = sub.add_parser("show", help="Show your plan, your subscription and whether you may upgrade")
     show.set_defaults(func=handle_billing_show)
     accept = sub.add_parser("accept", help="Show the Pro price and terms and accept them, before checkout")
     accept.add_argument(
@@ -42,7 +41,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     accept.set_defaults(func=handle_billing_accept)
     checkout = sub.add_parser("checkout", help="Print the URL of Stripe's payment page for Pro")
     checkout.set_defaults(func=handle_billing_checkout)
-    portal = sub.add_parser("portal", help="Print a link to Stripe's portal: card, invoices, cancellation")
+    portal = sub.add_parser("portal", help="Print a link to Stripe's portal for your card and invoices")
     portal.set_defaults(func=handle_billing_portal)
     cancel = sub.add_parser("cancel", help="Cancel Pro at the end of the paid period")
     cancel.set_defaults(func=handle_billing_cancel)
@@ -51,7 +50,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def handle_billing_show(client: api_client.ApiClient, _args: Any) -> Any:
-    """Your plan, your subscription or null, the orgs it pays for, and whether you may upgrade."""
+    """Your plan and where it comes from, your subscription or null, and whether you may upgrade."""
     return client.get("/api/v1/account/billing")
 
 
@@ -70,7 +69,7 @@ def describe_offer(offer: dict[str, Any], auto_renew: bool = True) -> str:
     lines.extend(str(d) for d in offer.get("disclosures") or [])
     terms = f"Terms version: {offer.get('terms_version', '')}"
     if offer.get("terms_provisional"):
-        terms += " (provisional: the Terms are a draft)"
+        terms += " (provisional until Cmpnd publishes its Terms of Service)"
     lines.append(terms)
     return "\n".join(lines)
 

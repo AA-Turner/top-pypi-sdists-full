@@ -554,6 +554,9 @@ constexpr int CONE_P = 12;
 constexpr int CONE_FAN_PS[6] = {2, 3, 4, 6, 8, 12};
 constexpr double CONE_FAN_E[6] = {0.12, 0.018, 2.5e-3, 1e-4, 4e-6, 0.0};
 constexpr double CONE_FAN_TOL = 2e-10;
+// `_CONE_INDEX_BINS`, `_CONE_INDEX_SLACK` (momwire#2234, `_ConeIndex`).
+constexpr int CONE_INDEX_BINS = 64;
+constexpr double CONE_INDEX_SLACK = 1e-9;
 
 // `_use_cone`'s switch: MOMWIRE_NEAR_INTERFACE_CONE=0 is the exact route
 // for every cone row, as on the Python side.
@@ -2074,7 +2077,8 @@ void census(const std::vector<Side> &sides, bool height, double k_p, cd k_m, dou
 }
 
 // `_cone_census(sides, k_p, k_m, a, planes)` (momwire#1595 option A), with
-// `_cone_candidates`, `_cone_fans` and `_cone_distinct_rows`, step for step.
+// `_cone_candidates`, `_cone_fans` and `_ConeIndex` (momwire#2234), step for
+// step.
 std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m, double a,
                               const std::vector<double> &planes) {
     std::vector<Cone> taken;
@@ -2161,56 +2165,143 @@ std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m
         i = j;
     }
     const double w = CONE_ROW_WORTH;
-    // `claimed`: the nodes a taken fan holds, per side and group.
-    std::vector<std::vector<std::vector<char>>> claimed;
-    for (const Per &P : per)
-        claimed.emplace_back(P.g.gx.size(), std::vector<char>(P.below.size() / 3, 0));
+    // The fans the census costs, each (zf, w_lo, w_hi) (`_cone_window`).
+    std::vector<std::tuple<double, double, double>> fans;
     for (const Seed &sd : seeds) {
         if (sd.n < 2) continue;
-        const double zf = sd.zf, d0 = cone_d(zf, a);
-        const double wlo = sd.bmin - CONE_FAN_REL * std::fabs(sd.bmin);
-        const double whi = sd.bmax + CONE_FAN_REL * std::fabs(sd.bmin);
+        fans.emplace_back(sd.zf, sd.bmin - CONE_FAN_REL * std::fabs(sd.bmin),
+                          sd.bmax + CONE_FAN_REL * std::fabs(sd.bmin));
+    }
+    if (fans.empty()) return taken;
+    // `_ConeIndex` (momwire#2234): every (side, group, node) pair a fan could
+    // hold, sorted by (u bin, z' / u); a fan reads its per-bin key ranges and
+    // cuts them with the per-group test (the same rho, u and slope). Pairs
+    // outside every fan's reach are not indexed.
+    double z_lo = std::get<0>(fans[0]), z_hi = z_lo;
+    double w_lo = std::get<1>(fans[0]), w_hi = std::get<2>(fans[0]);
+    for (const auto &f : fans) {
+        z_lo = std::min(z_lo, std::get<0>(f));
+        z_hi = std::max(z_hi, std::get<0>(f));
+        w_lo = std::min(w_lo, std::get<1>(f));
+        w_hi = std::max(w_hi, std::get<2>(f));
+    }
+    const double z_abs = std::max(std::fabs(z_lo), std::fabs(z_hi));
+    // A pair as its key, its (group, node) over every side, and its u bin
+    // (`_ConeIndex._pairs`): 24 bytes; rho, u and the slope are recomputed for
+    // a fan's candidates by the per-group test's own operations.
+    struct Pair {
+        double key;
+        uint32_t group, node;
+        int32_t bin;
+    };
+    std::vector<double> gx, gy, bx, by, bz;
+    std::vector<char> lone;
+    std::vector<std::vector<double>> zs_of;
+    for (const Per &P : per) {
+        for (size_t g = 0; g < P.g.gx.size(); g++) {
+            std::vector<double> zs;
+            for (double zv : P.g.vals[g])
+                if (zv >= 0.0) zs.push_back(zv);
+            zs_of.push_back(std::move(zs));
+        }
+    }
+    std::vector<Pair> pairs;
+    for (const Per &P : per) {
+        const size_t nb = P.below.size() / 3;
+        const uint32_t g_at = static_cast<uint32_t>(gx.size()), n_at = static_cast<uint32_t>(bx.size());
+        for (size_t i = 0; i < nb; i++) {
+            bx.push_back(P.below[3 * i]);
+            by.push_back(P.below[3 * i + 1]);
+            bz.push_back(P.below[3 * i + 2]);
+            lone.push_back(P.lone[i]);
+        }
+        for (size_t g = 0; g < P.g.gx.size(); g++) {
+            gx.push_back(P.g.gx[g]);
+            gy.push_back(P.g.gy[g]);
+            if (zs_of[g_at + g].empty()) continue;
+            for (size_t i = 0; i < nb; i++) {
+                const double rho_b =
+                    std::hypot(std::hypot(P.below[3 * i] - P.g.gx[g], P.below[3 * i + 1] - P.g.gy[g]), a);
+                if (!(rho_b > a)) continue;
+                const double u = cone_u(rho_b, a);
+                if (!(u > 0.0)) continue;
+                const double key = P.below[3 * i + 2] / u;
+                const double s = CONE_INDEX_SLACK * (std::fabs(w_lo) + std::fabs(w_hi) + 2.0 * z_abs / u);
+                if (!(key - z_lo / u >= w_lo - s && key - z_hi / u <= w_hi + s)) continue;
+                int e = 0;
+                const double m = std::frexp(u, &e);
+                pairs.push_back(Pair{key, g_at + static_cast<uint32_t>(g), n_at + static_cast<uint32_t>(i),
+                                     e * CONE_INDEX_BINS + static_cast<int32_t>(std::floor((m - 0.5) * (2 * CONE_INDEX_BINS)))});
+            }
+        }
+    }
+    std::sort(pairs.begin(), pairs.end(), [](const Pair &x, const Pair &y) {
+        return x.bin != y.bin ? x.bin < y.bin : x.key < y.key;
+    });
+    // Bin b = e B + j holds u in [(1/2 + j / 2B) 2^e, (1/2 + (j + 1) / 2B) 2^e).
+    struct Bin {
+        size_t i0, i1;
+        double u_lo, u_hi;
+    };
+    std::vector<Bin> bins;
+    for (size_t k = 0; k < pairs.size(); k++) {
+        if (bins.empty() || pairs[k].bin != pairs[bins.back().i0].bin) {
+            const int32_t b = pairs[k].bin;
+            const int32_t e = b >= 0 ? b / CONE_INDEX_BINS : -((-b + CONE_INDEX_BINS - 1) / CONE_INDEX_BINS);
+            const int32_t jb = b - e * CONE_INDEX_BINS;
+            bins.push_back(Bin{k, k, std::ldexp(0.5 + jb / (2.0 * CONE_INDEX_BINS), e),
+                               std::ldexp(0.5 + (jb + 1) / (2.0 * CONE_INDEX_BINS), e)});
+        }
+        bins.back().i1 = k + 1;
+    }
+    const auto key_less = [](const Pair &x, double v) { return x.key < v; };
+    const auto less_key = [](double v, const Pair &x) { return v < x.key; };
+    // `claimed`: the pairs a taken fan holds.
+    std::vector<char> claimed(pairs.size(), 0);
+    for (const auto &fan : fans) {
+        const double zf = std::get<0>(fan), wlo = std::get<1>(fan), whi = std::get<2>(fan);
+        const double d0 = cone_d(zf, a);
         double blo = std::numeric_limits<double>::infinity(), bhi = -blo, u_reach = 0.0;
         bool hit = false;
         std::set<double> zset;
         // distinct (rho, z) rows and credited rho: sorted and deduplicated
         // once below (a set of ~1e5 pairs was most of the census's time)
         std::vector<std::pair<double, double>> credit;  // (rho, u) of lone supporters
-        // the hits' (rho, heights) blocks; distinct rows are counted after,
-        // per distinct rho as flags over the fan's heights (no pair sort)
+        // the hits' (rho, heights) blocks, one per group; distinct rows are
+        // counted after, per distinct rho as flags over the fan's heights (no
+        // pair sort)
         std::vector<std::pair<std::vector<double>, std::vector<double>>> blocks;
-        std::vector<std::tuple<size_t, size_t, size_t>> held;  // (side, group, node)
-        for (size_t si = 0; si < per.size(); si++) {
-            const Per &P = per[si];
-            const size_t nb = P.below.size() / 3;
-            for (size_t g = 0; g < P.g.gx.size(); g++) {
-                std::vector<double> zs;
-                for (double zv : P.g.vals[g])
-                    if (zv >= 0.0) zs.push_back(zv);
-                std::vector<double> on_rho;
-                bool any_on = false;
-                for (size_t i = 0; i < nb; i++) {
-                    const double rho_b =
-                        std::hypot(std::hypot(P.below[3 * i] - P.g.gx[g], P.below[3 * i + 1] - P.g.gy[g]), a);
-                    if (!(rho_b > a)) continue;
-                    const double u = cone_u(rho_b, a);
-                    if (!(u > 0.0)) continue;
-                    const double sl = (P.below[3 * i + 2] - zf) / u;
-                    if (!(sl >= wlo && sl <= whi)) continue;
-                    if (claimed[si][g][i]) continue;
-                    if (zs.empty()) continue;
-                    any_on = true;
-                    held.emplace_back(si, g, i);
-                    blo = std::min(blo, sl);
-                    bhi = std::max(bhi, sl);
-                    u_reach = std::max(u_reach, u);
-                    on_rho.push_back(rho_b);
-                    if (P.lone[i]) credit.emplace_back(rho_b, u);
-                }
-                if (!any_on) continue;
+        std::map<uint32_t, size_t> block_of;
+        std::vector<size_t> held;
+        for (const Bin &b : bins) {
+            const double t1 = zf / b.u_lo, t2 = zf / b.u_hi;
+            const double s = CONE_INDEX_SLACK * (std::fabs(wlo) + std::fabs(whi) + 2.0 * std::fabs(t1));
+            const double lo = wlo + std::min(t1, t2) - s, hi = whi + std::max(t1, t2) + s;
+            if (!(lo <= hi)) continue;
+            const size_t k0 = static_cast<size_t>(
+                std::lower_bound(pairs.begin() + b.i0, pairs.begin() + b.i1, lo, key_less) - pairs.begin());
+            const size_t k1 = static_cast<size_t>(
+                std::upper_bound(pairs.begin() + b.i0, pairs.begin() + b.i1, hi, less_key) - pairs.begin());
+            for (size_t k = k0; k < k1; k++) {
+                if (claimed[k]) continue;
+                const uint32_t g = pairs[k].group, i = pairs[k].node;
+                // the per-group test's operations
+                const double rho_b = std::hypot(std::hypot(bx[i] - gx[g], by[i] - gy[g]), a);
+                const double u = cone_u(rho_b, a);
+                const double sl = (bz[i] - zf) / u;
+                if (!(sl >= wlo && sl <= whi)) continue;
                 hit = true;
-                for (double zv : zs) zset.insert(zv + 0.0);
-                blocks.emplace_back(std::move(on_rho), zs);
+                held.push_back(k);
+                blo = std::min(blo, sl);
+                bhi = std::max(bhi, sl);
+                u_reach = std::max(u_reach, u);
+                if (lone[i]) credit.emplace_back(rho_b, u);
+                const auto at = block_of.emplace(g, blocks.size());
+                if (at.second) {
+                    for (double zv : zs_of[g]) zset.insert(zv + 0.0);
+                    blocks.emplace_back(std::vector<double>(), zs_of[g]);
+                }
+                blocks[at.first->second].first.push_back(rho_b);
             }
         }
         if (!hit) continue;
@@ -2282,7 +2373,7 @@ std::vector<Cone> cone_census(const std::vector<Side> &sides, double k_p, cd k_m
         }
         d = best_d;
         if (best_rows < SHEET_MIN_ROWS || best_net < 0.0 || fan_err > CONE_FAN_ERR) continue;
-        for (const auto &h : held) claimed[std::get<0>(h)][std::get<1>(h)][std::get<2>(h)] = 1;
+        for (size_t k : held) claimed[k] = 1;
         taken.push_back(Cone{zf, blo, bhi, d, zv, p_fan});
     }
     return taken;

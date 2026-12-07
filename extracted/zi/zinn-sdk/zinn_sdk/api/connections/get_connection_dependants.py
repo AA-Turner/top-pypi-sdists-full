@@ -109,6 +109,10 @@ def sync_detailed(
             itself when that site is deployed. Without it the domain screen still shows the exact
             nameservers to set, and the customer sets them at their registrar.
 
+            `compute_digitalocean` is the customer's own cloud server account (bring-your-own cloud).
+            Connecting it reads the account only (`GET /account`); nothing is created and nothing is
+            billed. The token is stored in Vault, never in the database.
+
             The `dns_*` values are **bring-your-own DNS** providers. `dns_cloudflare` is distinct from
             `cloudflare` (and `cdn_cloudflare` from both): the same customer may bring one Cloudflare
             account for their CDN and a different one for DNS, and each is stored and used separately,
@@ -180,6 +184,10 @@ def sync(
             itself when that site is deployed. Without it the domain screen still shows the exact
             nameservers to set, and the customer sets them at their registrar.
 
+            `compute_digitalocean` is the customer's own cloud server account (bring-your-own cloud).
+            Connecting it reads the account only (`GET /account`); nothing is created and nothing is
+            billed. The token is stored in Vault, never in the database.
+
             The `dns_*` values are **bring-your-own DNS** providers. `dns_cloudflare` is distinct from
             `cloudflare` (and `cdn_cloudflare` from both): the same customer may bring one Cloudflare
             account for their CDN and a different one for DNS, and each is stored and used separately,
@@ -245,6 +253,10 @@ async def asyncio_detailed(
             operation is refused. Connecting one lets the platform point a domain at a new site by
             itself when that site is deployed. Without it the domain screen still shows the exact
             nameservers to set, and the customer sets them at their registrar.
+
+            `compute_digitalocean` is the customer's own cloud server account (bring-your-own cloud).
+            Connecting it reads the account only (`GET /account`); nothing is created and nothing is
+            billed. The token is stored in Vault, never in the database.
 
             The `dns_*` values are **bring-your-own DNS** providers. `dns_cloudflare` is distinct from
             `cloudflare` (and `cdn_cloudflare` from both): the same customer may bring one Cloudflare
@@ -314,6 +326,10 @@ async def asyncio(
             operation is refused. Connecting one lets the platform point a domain at a new site by
             itself when that site is deployed. Without it the domain screen still shows the exact
             nameservers to set, and the customer sets them at their registrar.
+
+            `compute_digitalocean` is the customer's own cloud server account (bring-your-own cloud).
+            Connecting it reads the account only (`GET /account`); nothing is created and nothing is
+            billed. The token is stored in Vault, never in the database.
 
             The `dns_*` values are **bring-your-own DNS** providers. `dns_cloudflare` is distinct from
             `cloudflare` (and `cdn_cloudflare` from both): the same customer may bring one Cloudflare

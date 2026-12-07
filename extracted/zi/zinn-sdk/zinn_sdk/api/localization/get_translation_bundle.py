@@ -19,6 +19,7 @@ def _get_kwargs(
     object_ref: str | Unset = UNSET,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    if_generation: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -36,6 +37,8 @@ def _get_kwargs(
     params["limit"] = limit
 
     params["cursor"] = cursor
+
+    params["if_generation"] = if_generation
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -109,6 +112,7 @@ def sync_detailed(
     object_ref: str | Unset = UNSET,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    if_generation: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Response[Any | Error | TranslationBundle]:
     """Get every translated string for one locale.
@@ -145,6 +149,7 @@ def sync_detailed(
         object_ref (str | Unset):
         limit (int | Unset):
         cursor (str | Unset):
+        if_generation (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -162,6 +167,7 @@ def sync_detailed(
         object_ref=object_ref,
         limit=limit,
         cursor=cursor,
+        if_generation=if_generation,
         if_none_match=if_none_match,
     )
 
@@ -181,6 +187,7 @@ def sync(
     object_ref: str | Unset = UNSET,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    if_generation: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Any | Error | TranslationBundle | None:
     """Get every translated string for one locale.
@@ -217,6 +224,7 @@ def sync(
         object_ref (str | Unset):
         limit (int | Unset):
         cursor (str | Unset):
+        if_generation (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -235,6 +243,7 @@ def sync(
         object_ref=object_ref,
         limit=limit,
         cursor=cursor,
+        if_generation=if_generation,
         if_none_match=if_none_match,
     ).parsed
 
@@ -248,6 +257,7 @@ async def asyncio_detailed(
     object_ref: str | Unset = UNSET,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    if_generation: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Response[Any | Error | TranslationBundle]:
     """Get every translated string for one locale.
@@ -284,6 +294,7 @@ async def asyncio_detailed(
         object_ref (str | Unset):
         limit (int | Unset):
         cursor (str | Unset):
+        if_generation (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -301,6 +312,7 @@ async def asyncio_detailed(
         object_ref=object_ref,
         limit=limit,
         cursor=cursor,
+        if_generation=if_generation,
         if_none_match=if_none_match,
     )
 
@@ -318,6 +330,7 @@ async def asyncio(
     object_ref: str | Unset = UNSET,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    if_generation: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Any | Error | TranslationBundle | None:
     """Get every translated string for one locale.
@@ -354,6 +367,7 @@ async def asyncio(
         object_ref (str | Unset):
         limit (int | Unset):
         cursor (str | Unset):
+        if_generation (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -373,6 +387,7 @@ async def asyncio(
             object_ref=object_ref,
             limit=limit,
             cursor=cursor,
+            if_generation=if_generation,
             if_none_match=if_none_match,
         )
     ).parsed

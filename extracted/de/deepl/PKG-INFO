@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: deepl
-Version: 2.0.0
+Version: 2.0.1
 Summary: Python library for the DeepL API.
 License: MIT
 Author: DeepL SE
@@ -22,16 +22,16 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: keyring
 Requires-Dist: keyring (>=25.7.0,<26.0.0) ; extra == "keyring"
 Requires-Dist: requests (>=2.32.5)
-Project-URL: Bug Tracker, https://github.com/DeepLcom/deepl-python/issues
+Project-URL: Bug Tracker, https://github.com/DeepL/deepl-python/issues
 Project-URL: Documentation, https://www.deepl.com/docs-api/
-Project-URL: Repository, https://github.com/DeepLcom/deepl-python
+Project-URL: Repository, https://github.com/DeepL/deepl-python
 Description-Content-Type: text/markdown
 
 # DeepL Python Library
 
 [![PyPI version](https://img.shields.io/pypi/v/deepl.svg)](https://pypi.org/project/deepl/)
 [![Supported Python versions](https://img.shields.io/pypi/pyversions/deepl.svg)](https://pypi.org/project/deepl/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blueviolet.svg)](https://github.com/DeepLcom/deepl-python/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blueviolet.svg)](https://github.com/DeepL/deepl-python/blob/main/LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/deepl)](https://pypistats.org/packages/deepl)
 
 The [DeepL API][api-docs] is a language AI API that allows other computer programs
@@ -1842,7 +1842,7 @@ real-API tests make DeepL API requests that contribute toward your API usage.
 
 [create-account]: https://www.deepl.com/pro?utm_source=github&utm_medium=github-python-readme#developer
 
-[issues]: https://www.github.com/DeepLcom/deepl-python/issues
+[issues]: https://github.com/DeepL/deepl-python/issues
 
 [pypi-project]: https://pypi.org/project/deepl/
 

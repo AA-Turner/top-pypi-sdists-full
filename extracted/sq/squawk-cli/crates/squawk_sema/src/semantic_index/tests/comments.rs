@@ -206,3 +206,63 @@ security label on schema nope is 'x';
        ╰╴                         ━━━━
     ");
 }
+
+#[test]
+fn comment_on_table_row_type() {
+    assert_snapshot!(check("
+create table t (a int);
+comment on type t is 'x';
+create sequence s;
+comment on type s is 'x';
+"), @"
+    error: type `s` does not exist
+      ╭▸ 
+    5 │ comment on type s is 'x';
+      ╰╴                ━
+    ");
+}
+
+#[test]
+fn comment_on_standard_type_name() {
+    assert_snapshot!(check("
+comment on type boolean is 'x';
+comment on type smallint is 'x';
+comment on type double precision is 'x';
+comment on type character varying(3) is 'x';
+comment on type int[] is 'x';
+comment on type nosuch is 'x';
+"), @"
+    error: type `nosuch` does not exist
+      ╭▸ 
+    7 │ comment on type nosuch is 'x';
+      ╰╴                ━━━━━━
+    ");
+}
+
+#[test]
+fn comment_on_missing_database() {
+    assert_snapshot!(check("
+comment on database nosuch is 'x';
+"), @"no diagnostics");
+}
+
+#[test]
+fn comment_on_prefix_operator_and_array_types() {
+    assert_snapshot!(check("
+comment on operator - (none, interval) is 'c';
+comment on type _int4 is 'array';
+
+create type e as enum ('x');
+comment on type _e is 'array';
+
+create table t (a int);
+comment on type _t is 'x';
+
+create domain d as int;
+comment on type _d is 'x';
+
+create type _f as enum ('y');
+create type f as enum ('z');
+comment on type __f is 'x';
+"), @"no diagnostics");
+}

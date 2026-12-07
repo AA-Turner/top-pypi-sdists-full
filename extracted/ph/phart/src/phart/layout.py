@@ -689,17 +689,37 @@ class LayoutManager:
             for node, (x, y) in positions.items():
                 transformed[node] = (x, max_y - y)
 
-        elif self.options.flow_direction == FlowDirection.RIGHT:
-            # Rotate 90 deg clockwise: (x, y) -> (y, x)
-            # Root moves from top to left
-            for node, (x, y) in positions.items():
-                transformed[node] = (y, x)
+        elif self.options.flow_direction in (FlowDirection.RIGHT, FlowDirection.LEFT):
+            # Rotate 90 degrees: each DOWN-orientation row (y) becomes a
+            # column, and the in-layer x offset becomes the row. Layers were
+            # spaced vertically by node *height*, so the columns can't reuse
+            # those y values: nodes are wider than they are tall. Give each
+            # column the width of its widest node plus the same gap vertical
+            # flow leaves between layers (layer_spacing - 1).
+            # RIGHT puts the root on the left; LEFT puts it on the right.
+            gap = max(1, self.options.layer_spacing - 1)
+            layer_keys = sorted({y for _, y in positions.values()})
+            if self.options.flow_direction == FlowDirection.LEFT:
+                layer_keys.reverse()
 
-        elif self.options.flow_direction == FlowDirection.LEFT:
-            # Rotate 90 deg counter-clockwise: (x, y) -> (max_y - y, x)
-            # Root moves from top to right
+            column_width: Dict[int, int] = {}
+            for node, (_x, y) in positions.items():
+                column_width[y] = max(
+                    column_width.get(y, 0), self._get_node_width(node)
+                )
+
+            column_x: Dict[int, int] = {}
+            next_x = 0
+            for key in layer_keys:
+                column_x[key] = next_x
+                next_x += column_width[key] + gap
+
             for node, (x, y) in positions.items():
-                transformed[node] = (max_y - y, x)
+                col = column_x[y]
+                if self.options.flow_direction == FlowDirection.LEFT:
+                    # Right-align, so every node's edge side faces its parent.
+                    col += column_width[y] - self._get_node_width(node)
+                transformed[node] = (col, x)
 
         return transformed
 
@@ -1260,7 +1280,9 @@ class LayoutManager:
         self, graph: nx.DiGraph, spacing: int, seed: int = 42
     ) -> Dict[str, Tuple[int, int]]:
         """Fruchterman-Reingold spring layout."""
-        coord_map = nx.spring_layout(nx.Graph(graph), seed=seed)
+        coord_map: Dict[Any, Any] = nx.spring_layout(
+            nx.Graph(graph), seed=seed, weight=self.options.layout_weight_attr
+        )
         return self._layout_from_coordinate_map(coord_map, spacing)
 
     def _layout_arf(
@@ -1307,11 +1329,15 @@ class LayoutManager:
     ) -> Dict[str, Tuple[int, int]]:
         """Kamada-Kawai force-directed layout."""
         try:
-            coord_map = nx.kamada_kawai_layout(nx.Graph(graph), weight=None)
+            coord_map: Dict[Any, Any] = nx.kamada_kawai_layout(
+                nx.Graph(graph), weight=self.options.layout_weight_attr
+            )
         except ModuleNotFoundError, ImportError:
             # NetworkX's Kamada-Kawai solver depends on SciPy; fallback keeps
             # the strategy usable in minimal environments.
-            coord_map = nx.spring_layout(nx.Graph(graph), seed=42)
+            coord_map = nx.spring_layout(
+                nx.Graph(graph), seed=42, weight=self.options.layout_weight_attr
+            )
         return self._layout_from_coordinate_map(coord_map, spacing)
 
     def _layout_random(
@@ -1334,11 +1360,20 @@ class LayoutManager:
         if len(subset_map) == len(graph.nodes()):
             return subset_map
 
-        layers = self._build_layers_bfs(nx.DiGraph(graph))
+        # No (or incomplete) partition attribute. For a DAG use longest-path
+        # layering, so every node sits below all of its predecessors: BFS
+        # depth put c beside b in a->b->c plus s->c, drawing b->c sideways
+        # (issue #36). Cyclic and undirected graphs keep BFS depth.
         depth_map: Dict[Any, int] = {}
-        for depth, layer in enumerate(layers):
-            for node in layer:
-                depth_map[node] = depth
+        if graph.is_directed() and nx.is_directed_acyclic_graph(graph):
+            for depth, generation in enumerate(nx.topological_generations(graph)):
+                for node in generation:
+                    depth_map[node] = depth
+        else:
+            layers = self._build_layers_bfs(nx.DiGraph(graph))
+            for depth, layer in enumerate(layers):
+                for node in layer:
+                    depth_map[node] = depth
 
         for node in graph.nodes():
             subset_map.setdefault(node, depth_map.get(node, 0))

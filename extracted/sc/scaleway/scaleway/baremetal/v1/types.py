@@ -18,6 +18,18 @@ from scaleway_core.utils import (
 )
 
 
+class CommitmentPeriod(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_PERIOD = "unknown_period"
+    ONE_MONTH = "one_month"
+    SIX_MONTHS = "six_months"
+    ONE_YEAR = "one_year"
+    TWO_YEARS = "two_years"
+    THREE_YEARS = "three_years"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class IPReverseStatus(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN = "unknown"
     PENDING = "pending"
@@ -93,6 +105,18 @@ class OfferSubscriptionPeriod(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_SUBSCRIPTION_PERIOD = "unknown_subscription_period"
     HOURLY = "hourly"
     MONTHLY = "monthly"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class OptionType(str, Enum, metaclass=StrEnumMeta):
+    OPTION_TYPE_UNKNOWN = "option_type_unknown"
+    PRIVATE_NETWORK = "private_network"
+    LICENSE = "license"
+    REMOTE_ACCESS = "remote_access"
+    PUBLIC_BANDWIDTH = "public_bandwidth"
+    CERTIFICATION = "certification"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -345,6 +369,16 @@ class CreateServerRequestInstall:
     Partitioning schema.
     """
 
+    network_boot_url: Optional[str] = None
+    """
+    URL of the network service to which the server should forward its boot request.
+    """
+
+    network_boot_persistent: Optional[bool] = False
+    """
+    Defines whether the network boot forwarding should be applied at every reboot or only once.
+    """
+
 
 @dataclass
 class IP:
@@ -376,6 +410,39 @@ class IP:
     reverse_status_message: str
     """
     A message related to the reverse status, e.g. in case of an error.
+    """
+
+
+@dataclass
+class ServerCommitment:
+    period: CommitmentPeriod
+    """
+    Commitment period subscribed.
+    """
+
+    discount_rate_percent: int
+    """
+    Discount rate for the commitment period.
+    """
+
+    auto_renewal: bool
+    """
+    Flag for automatic renewal commitment.
+    """
+
+    started_at: Optional[datetime] = None
+    """
+    Start of commitment subscribed.
+    """
+
+    renew_at: Optional[datetime] = None
+    """
+    Next renew of commitment subscribed.
+    """
+
+    end_at: Optional[datetime] = None
+    """
+    End of commitment subscribed.
     """
 
 
@@ -416,6 +483,16 @@ class ServerInstall:
     Address of the installed service.
     """
 
+    network_boot_url: str
+    """
+    URL of the network service to which the server should forward its boot request.
+    """
+
+    network_boot_persistent: bool
+    """
+    Defines whether the network boot forwarding should be applied at every reboot or only once.
+    """
+
     partitioning_schema: Optional[Schema] = None
     """
     Partitioning schema.
@@ -442,6 +519,11 @@ class ServerOption:
     manageable: bool
     """
     Defines whether the option can be managed (added or removed).
+    """
+
+    type_: OptionType
+    """
+    Type of the option on this server.
     """
 
     expires_at: Optional[datetime] = None
@@ -563,6 +645,24 @@ class Memory:
 
 
 @dataclass
+class OfferCommitment:
+    period: CommitmentPeriod
+    """
+    Commitment period.
+    """
+
+    discount_rate_percent: int
+    """
+    Discount rate for the commitment period.
+    """
+
+    no_fee: bool
+    """
+    Fee not mandatory.
+    """
+
+
+@dataclass
 class OfferOptionOffer:
     id: str
     """
@@ -588,6 +688,11 @@ If false the option is available for the offer but not included by default.
     manageable: bool
     """
     Boolean to know if option could be managed.
+    """
+
+    type_: OptionType
+    """
+    Type of the option offered.
     """
 
     price: Optional[Money] = None
@@ -689,6 +794,11 @@ class CreateServerRequest:
     Configuration data to pass to cloud-init such as a YAML cloud config data or a user-data script.
     """
 
+    commitment_period: Optional[CommitmentPeriod] = CommitmentPeriod.UNKNOWN_PERIOD
+    """
+    Commitment period to subscribe.
+    """
+
     project_id: Optional[str] = None
 
     organization_id: Optional[str] = None
@@ -776,6 +886,16 @@ class Server:
     If enabled, the server can not be deleted.
     """
 
+    scheduled_deletion: bool
+    """
+    True if a deletion is scheduled.
+    """
+
+    srn: str
+    """
+    The SRN of the server.
+    """
+
     updated_at: Optional[datetime] = None
     """
     Last modification date of the server.
@@ -799,6 +919,16 @@ class Server:
     user_data: Optional[str] = None
     """
     Optional configuration data passed to cloud-init.
+    """
+
+    commitment: Optional[ServerCommitment] = None
+    """
+    Commitment subscribed for the server.
+    """
+
+    scheduled_deletion_at: Optional[datetime] = None
+    """
+    Date on which the server will be deleted.
     """
 
 
@@ -849,9 +979,19 @@ class OS:
     Defines if cloud-init is supported by this OS.
     """
 
+    network_boot_persistent_editable: bool
+    """
+    Defines if the network boot can be persisted or not.
+    """
+
     zone: ScwZone
     """
     Zone in which is the OS is available.
+    """
+
+    srn: str
+    """
+    The SRN of the OS.
     """
 
     ssh: Optional[OSOSField] = None
@@ -882,6 +1022,11 @@ class OS:
     cloud_init_version: Optional[str] = None
     """
     Defines the cloud-init API version used by this OS.
+    """
+
+    network_boot: Optional[OSOSField] = None
+    """
+    Object defining the network boot requirements for booting server.
     """
 
 
@@ -992,9 +1137,19 @@ class Offer:
     GPU specifications of the offer.
     """
 
+    commitments_available: list[OfferCommitment]
+    """
+    List all available commitments on the offer.
+    """
+
     zone: ScwZone
     """
     Zone in which is the offer is available.
+    """
+
+    srn: str
+    """
+    The SRN of the offer.
     """
 
     price_per_hour: Optional[Money] = None
@@ -1017,6 +1172,11 @@ class Offer:
     Exist only for hourly offers, to migrate to the monthly offer.
     """
 
+    dual_attach: Optional[bool] = False
+    """
+    Describe the network topology of the offer.
+    """
+
 
 @dataclass
 class Option:
@@ -1033,6 +1193,21 @@ class Option:
     manageable: bool
     """
     Defines whether the option is manageable (could be added or removed).
+    """
+
+    type_: OptionType
+    """
+    Type of the option.
+    """
+
+    zone: ScwZone
+    """
+    Zone in which is the option is available.
+    """
+
+    srn: str
+    """
+    The SRN of the option.
     """
 
     license: Optional[LicenseOption] = None
@@ -1134,6 +1309,16 @@ class Setting:
     Defines whether the setting is enabled.
     """
 
+    zone: ScwZone
+    """
+    Zone in which is the setting is located.
+    """
+
+    srn: str
+    """
+    The SRN of the setting.
+    """
+
 
 @dataclass
 class AddOptionServerRequest:
@@ -1173,6 +1358,21 @@ class BMCAccess:
     password: str
     """
     The password to use for the BMC (Baseboard Management Controller) access authentication.
+    """
+
+    server_id: str
+    """
+    ID of the server.
+    """
+
+    zone: ScwZone
+    """
+    Zone in which the server is located.
+    """
+
+    srn: str
+    """
+    The SRN of the BMC access.
     """
 
     expires_at: Optional[datetime] = None
@@ -1396,6 +1596,16 @@ class InstallServerRequest:
     user_data: Optional[ScwFile] = None
     """
     Configuration data to pass to cloud-init such as a YAML cloud config data or a user-data script.
+    """
+
+    network_boot_url: Optional[str] = None
+    """
+    URL of the network service to which the server should forward its boot request.
+    """
+
+    network_boot_persistent: Optional[bool] = False
+    """
+    Defines whether the network boot forwarding should be applied at every reboot or only once.
     """
 
 
@@ -1910,6 +2120,16 @@ class UpdateIPRequest:
 
 
 @dataclass
+class UpdateServerCommitmentRequest:
+    server_id: str
+    auto_renewal: bool
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
 class UpdateServerRequest:
     server_id: str
     """
@@ -1946,6 +2166,11 @@ class UpdateServerRequest:
     Configuration data to pass to cloud-init such as a YAML cloud config data or a user-data script.
     """
 
+    scheduled_deletion: Optional[bool] = False
+    """
+    Set false to cancel the scheduled deletion of the server.
+    """
+
 
 @dataclass
 class UpdateSettingRequest:
@@ -1963,6 +2188,17 @@ class UpdateSettingRequest:
     """
     Defines whether the setting is enabled.
     """
+
+
+@dataclass
+class UpgradeServerCommitmentRequest:
+    server_id: str
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    period: Optional[CommitmentPeriod] = None
 
 
 @dataclass

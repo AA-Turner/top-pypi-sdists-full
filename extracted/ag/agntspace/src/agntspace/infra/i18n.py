@@ -65,6 +65,27 @@ def get_locale() -> str:
     return _CURRENT_LOCALE
 
 
+def t_in(locale: str, key: str, **kwargs: str) -> str:
+    """Translate into a named locale, for a document whose language is not the
+    app's (a report for a client). Falls back to English, then to the key."""
+    code = (locale or "en").split("-")[0].lower()
+    if code not in _TRANSLATIONS:
+        _TRANSLATIONS[code] = _load_locale(code)
+    if "en" not in _TRANSLATIONS:
+        _TRANSLATIONS["en"] = _load_locale("en")
+    value = _TRANSLATIONS.get(code, {}).get(key)
+    if value is None:
+        value = _TRANSLATIONS["en"].get(key)
+    if value is None:
+        return key
+    if kwargs:
+        try:
+            return value.format(**kwargs)
+        except (KeyError, IndexError):
+            return value
+    return value
+
+
 def t(key: str, **kwargs: str) -> str:
     """Translate a key. Falls back to English, then to the key itself.
 

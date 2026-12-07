@@ -8,17 +8,23 @@ platforms = [
   "osx-64",
   "osx-arm64",
   "win-64",
-  { platform = "linux-64", cuda = "12.9" },
-  { platform = "win-64", cuda = "12.9" },
+  { subdir = "linux-64", cuda = "12.9" },
+  { subdir = "win-64", cuda = "12.9" },
 ]
 preview = ["pixi-build"]
-requires-pixi = ">=0.82.1"  # security update
-exclude-newer = "7d"
+requires-pixi = ">=0.86.0"
 
-[exclude-newer]
-certifi = "0d"
-ca-certificates = "0d"
-brotli-python = "2d"
+[workspace.build-variants]
+python = ["3.12.*", "3.14.* *_cp314", "3.15.* *_cp315", "3.15.* *_cp315t"]
+
+[workspace.exclude-newer]
+cutoff = "7d"
+exemptions = {
+  jaxlib = { version = "==0.12.1", build-number = "3" },
+  libtorch = { version = "==2.15.0" },
+  pytorch = { version = "==2.15.0" },
+  scipy = { version = "==1.18.1", build-number = "5" },
+}
 
 ### array-api-extra package definition ###
 
@@ -26,53 +32,71 @@ brotli-python = "2d"
 build = {
   backend.name = "pixi-build-python",
   config.ignore-pypi-mapping = false,
+  # While non-editable builds are indeed noarch (and python-version-independent),
+  # editable builds are assumed to be specific to the host env,
+  # so set `noarch` here and `workspace.build-variants.python` above
+  # to enforce that as a blanket workaround.
+  config.noarch = false,
 }
+
+[package.host-dependencies]
+python = "*"
 
 ### workspace environments ###
 
 [environments]
 default = {
-  features = ["py314"],
-  solve-group = "py314",
+  features = ["py315"],
+  solve-group = "py315",
 }
 lint = {
-  features = ["py311", "lint"],
-  solve-group = "py311",
+  features = ["py312", "lint"],
+  solve-group = "py312",
 }
 docs = {
-  features = ["py314", "docs"],
-  solve-group = "py314",
+  features = ["py315", "docs"],
+  solve-group = "py315",
 }
 
 tests = {
+  features = ["py315", "tests"],
+  solve-group = "py315",
+}
+tests-py315 = {  # alias of tests
+  features = ["py315", "tests"],
+  solve-group = "py315",
+}
+tests-py314 = {
   features = ["py314", "tests"],
   solve-group = "py314",
 }
-tests-py314 = {  # alias of tests
-  features = ["py314", "tests"],
-  solve-group = "py314",
-}
-tests-py311 = {
-  features = ["py311", "tests"],
-  solve-group = "py311",
+tests-py312 = {
+  features = ["py312", "tests"],
+  solve-group = "py312",
 }
 tests-run-deps = {
-  features = ["py314", "tests-run-deps"],
-  solve-group = "py314",
+  features = ["py315", "tests-run-deps"],
+  solve-group = "py315",
+}
+tests-python-optimized = {
+  features = ["py315", "tests", "python-optimized"],
+  solve-group = "py315",
 }
 
 # Some backends may pin numpy; use separate solve-group
 dev = {
-  features = ["py314", "lint", "tests", "docs", "dev", "backends"],
+  features = ["py315", "lint", "tests", "docs", "dev", "backends"],
   solve-group = "backends",
 }
 tests-backends = {
-  features = ["py314", "tests", "backends"],
+  features = ["py315", "tests", "backends"],
   solve-group = "backends",
 }
-tests-backends-py311.features = ["py311", "tests", "backends"]
+tests-backends-py312.features = ["py312", "tests", "backends"]
 
 # CUDA not available on free github actions and on some developers' PCs
+# TODO: move to py315 once cupy supports SciPy 1.18 (the only SciPy with
+# Python 3.15 builds): https://github.com/cupy/cupy/issues/10293
 dev-cuda = {
   features = ["py314", "lint", "tests", "docs", "dev", "backends", "cuda-backends"],
   solve-group = "cuda",
@@ -81,47 +105,45 @@ tests-cuda = {
   features = ["py314", "tests", "backends", "cuda-backends"],
   solve-group = "cuda",
 }
-tests-cuda-py311.features = ["py311", "tests", "backends", "cuda-backends"]
+tests-cuda-py312.features = ["py312", "tests", "backends", "cuda-backends"]
 
 # Ungrouped environments
-tests-numpy1 = ["py311", "tests", "numpy1"]
-tests-nogil = ["py314t", "nogil", "tests"]
+tests-numpy1 = ["py312", "tests", "numpy1"]
+tests-nogil = ["py315t", "nogil", "tests"]
 
 ### default feature definition ###
 
-# this pulls in array-api-extra's host dependencies
-[dev]
-array-api-extra.path = "."
-
+# TODO: use `[dev]` once https://github.com/prefix-dev/pixi/issues/7400 is resolved
 [dependencies]
 array-api-extra.path = "."
+meson-python = ">=0.22.1"
 
 ### non-default feature definitions ###
 
 [feature.lint.dependencies]
 typing-extensions = ">=4.16.0"
-pylint = ">=4.1.2"
-mypy = ">=2.4.0"
+pylint = ">=4.1.4"
+mypy = ">=2.4.1"
 basedpyright = ">=1.40.2"
 numpydoc = ">=1.11.0"
-# import dependencies for mypy:
+# import dependencies for typechecking:
 array-api-strict = ">=2.6.1"
 numpy = ">=2.1.3"
-hypothesis = ">=6.168.1"
+hypothesis = ">=6.170.12"
 dask-core = ">=2026.8.0"  # No distributed, tornado, etc.
 dprint = ">=0.50.0"
-lefthook = ">=2.2.1"
-ruff = ">=0.17.0"
-typos = ">=1.51.1"
+lefthook = ">=2.2.2"
+ruff = ">=0.17.6"
+typos = ">=1.52.2"
 actionlint-with-all = ">=1.7.12"
 blacken-docs = ">=1.20.0"
-pytest = ">=9.1.1"
+pytest = ">=9.2.0"
 validate-pyproject = ">=0.25"
-pyrefly = ">=1.3.2"
-zizmor = ">=1.30.1"
-tombi = ">=1.8.0"
+pyrefly = ">=1.5.0"
+zizmor = ">=1.33.1"
+tombi = ">=1.11.3"
 # NOTE: don't add cupy, jax, pytorch, or sparse here,
-# as they slow down mypy and are not portable across target OSs
+# as they slow down typechecking and are not portable across target OSs
 
 [feature.lint.tasks]
 lefthook = {
@@ -219,9 +241,9 @@ lint = {
 }
 
 [feature.tests.dependencies]
-pytest = ">=9.1.1"
+pytest = ">=9.2.0"
 pytest-cov = ">=7.1.0"
-hypothesis = ">=6.168.1"
+hypothesis = ">=6.155.7"  # waiting for https://github.com/conda-forge/hypothesis-feedstock/pull/1273
 array-api-strict = ">=2.6.1"
 numpy = ">=1.22.0"
 scipy = ">=1.15.2"
@@ -294,7 +316,7 @@ tests-ci = {
 
 # tests with only run dependencies
 [feature.tests-run-deps.dependencies]
-pytest = ">=9.1.1"
+pytest = ">=9.2.0"
 pytest-cov = ">=7.1.0"
 
 [feature.tests-run-deps.tasks]
@@ -312,12 +334,12 @@ tests-run-deps-cov = {
 [feature.docs.dependencies]
 sphinx = ">=7.4.7"
 furo = ">=2025.12.19"
-myst-parser = ">=5.1.0"
+myst-parser = ">=5.2.0"
 sphinx-copybutton = ">=0.5.2"
 sphinx-autodoc-typehints = ">=3.11.1"
 # Needed to import parsed modules with autodoc
 dask-core = ">=2026.8.0"  # No distributed, tornado, etc.
-pytest = ">=9.1.1"
+pytest = ">=9.2.0"
 typing-extensions = ">=4.16.0"
 numpy = ">=2.1.3"
 
@@ -346,7 +368,7 @@ open-docs = {
 }
 
 [feature.dev.dependencies]
-ipython = ">=9.17.1"
+ipython = ">=9.18.1"
 
 [feature.dev.tasks]
 ipython = {
@@ -355,30 +377,34 @@ ipython = {
   default-environment = "dev",
 }
 
-[feature.py311.dependencies]
-python = "~=3.11.0"
+[feature.py312.dependencies]
+python = "~=3.12.16"
 
 [feature.py314.dependencies]
-python = "~=3.14.0"
+python = "~=3.14.10"
 
-[feature.py314t.dependencies]
-python-freethreading = "~=3.14.0"
+[feature.py315.dependencies]
+python = "~=3.15.1"
+
+[feature.py315t.dependencies]
+python-freethreading = "~=3.15.1"
 
 [feature.numpy1.dependencies]
 # Oldest NumPy version supported by scikit-learn.
 # Note that this is older than what SPEC0 recommends.
-numpy = "=1.24.1"
+numpy = "=1.26.0"
+scipy = "1.16.*"  # compatible with the pinned numpy version
 
 # Backends that can run on CPU-only hosts
 # Note: JAX and PyTorch will install CPU variants.
 [feature.backends.dependencies]
-pytorch = ">=2.12.0"
+pytorch = ">=2.14.1"
 dask-core = ">=2026.8.0"  # No distributed, tornado, etc.
-sparse = ">=0.19.2"
+sparse = ">=0.19.3"
 mparray = ">=0.2.2"
 
 [feature.backends.target.unix.dependencies]
-jax = ">=0.10.2"  # waiting for conda-forge/jaxlib-feedstock#326
+jax = ">=0.12.1"
 
 # Backends that require a GPU host and a CUDA driver.
 [feature.cuda-backends]
@@ -387,19 +413,22 @@ platforms = ["linux-64-cuda-12-9", "win-64-cuda-12-9"]
 [feature.cuda-backends.dependencies]
 cuda-version = "==12.9"
 cupy = ">=14.2.0"
-pytorch = ">=2.12.0"
+pytorch = ">=2.14.1"
 
 [feature.cuda-backends.target.linux.dependencies]
-jaxlib = ">=0.10.2"
+jaxlib = ">=0.12.0.1"
 
 [feature.nogil.dependencies]
 pytest-run-parallel = ">=0.10.0"
 numpy = ">=2.3.5"
 dask-core = ">=2026.8.0"  # No distributed, tornado, etc.
 # sparse = ">=0.19.1"  # flaky, see data-apis/array-api-extra#900
-# pytorch = "*"  # Not available on Python 3.14t yet
+# pytorch = "*"  # Not available on Python 3.15t yet
 # jax = "*"  # waiting for conda-forge/jaxlib-feedstock#351
 
+[feature.python-optimized.activation.env]
+PYTHONOPTIMIZE = "1"  # https://docs.python.org/3/using/cmdline.html#envvar-PYTHONOPTIMIZE
+PYTEST_ADDOPTS = "-W ignore:assertions:pytest.PytestConfigWarning"
+
 [tool.pixi-audit]
-# TODO: remove these ignores — they were added to let admit autofixes
-ignore = [{ package = "python" }, { package = "pytorch" }]
+ignore = [{ package = "python" }]  # to allow autofixes

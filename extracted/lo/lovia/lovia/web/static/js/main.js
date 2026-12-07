@@ -24,8 +24,9 @@ import { initFiles } from './files/files.js';
 import { initBackground } from './background/background.js';
 import { initConfig } from './settings/config.js';
 import { initModelChip } from './chat/composer/model-chip.js';
-import { initWorkspaceMode } from './chat/composer/workspace-mode.js';
-import { initWorkspaces } from './core/workspaces.js';
+import { composerModel } from './chat/composer/chat-context.js';
+import { composerMode, initWorkspaceMode } from './chat/composer/workspace-mode.js';
+import { composerRoot, initWorkspaces } from './core/workspaces.js';
 import { initWorkspaceChip } from './workspaces/chip.js';
 import { initAgentChip } from './chat/composer/agent-chip.js';
 import { initProjectMcp } from './settings/project-mcp.js';
@@ -34,7 +35,7 @@ import { initSettings } from './settings/settings.js';
 import { toast } from './ui/toast.js';
 import { createBuildCheck } from './core/build-check.js';
 import { loadExtensions } from './core/extensions.js';
-import { configureLovia, emitLovia, lovia, markReady } from './core/lovia.js';
+import { checkState, configureLovia, emitLovia, lovia, markReady } from './core/lovia.js';
 import {
   configureViews,
   currentView,
@@ -245,6 +246,9 @@ configureLovia({
     lang: currentLang(),
     busy: !!store.streaming,
     view: currentView(),
+    workspaceRoot: composerRoot(),
+    mode: composerMode(),
+    model: composerModel(),
   }),
   send: (text) => void sendText(text),
   setDraft,
@@ -265,6 +269,9 @@ store.on('agent-changed', (agent) => emitLovia('agent', { agent }));
 store.on('theme-changed', (theme) => emitLovia('theme', { theme }));
 store.on('run-start', (payload) => emitLovia('run-start', payload));
 store.on('run-end', (payload) => emitLovia('run-end', payload));
+store.on('lifecycle', (payload) => emitLovia('lifecycle', payload));
+// What lovia.state reads changes with an internal event: each one may have.
+store.emitted = checkState;
 
 // ---- Bootstrap ----------------------------------------------------------
 window.lovia = lovia;
@@ -272,12 +279,20 @@ window.lovia = lovia;
 (async function () {
   configureApi({ base: basePath, onUnauthorized });
   adoptTokenFromURL(); // before the first API call
+  if (pageConfig.unknown_blocks?.length) {
+    console.warn(
+      `lovia: index.html fills blocks the page doesn't have: ${pageConfig.unknown_blocks.join(', ')}`,
+    );
+  }
   applyStaticI18n(); // before init code reads/sets any labels
   // Extensions register before anything renders, so the first render has them.
   await loadExtensions(pageConfig.scripts ?? [], {
-    onFailure: (url) => {
+    onFailure: (url, err) => {
       const name = url.split('/').pop() || url;
-      toast(t('toast.extensionFailed', { name }), { type: 'error' });
+      // The start of the reason: the console has the whole of it.
+      const full = err instanceof Error ? err.message : String(err);
+      const reason = full.length > 100 ? `${full.slice(0, 100)}…` : full;
+      toast(t('toast.extensionFailed', { name, reason }), { type: 'error' });
     },
   });
   initTheme();
@@ -299,12 +314,12 @@ window.lovia = lovia;
   const info = await infoPromise;
   if (info) enableSchedules(); // every server has schedules
   if (info) store.canRewind = !!info.features?.rewind;
-  if (info) store.canSuggest = !!info.features?.followups;
   if (info) {
     store.serverInfo = info;
     store.canConfigure = !!info.features?.settings;
+    store.hasModels = !!info.features?.chat_model;
     store.configured = info.configured !== false;
-    // The model chip + first-run setup; a no-op on embedder servers.
+    // The model chip + first-run setup; a no-op unless Settings configures models.
     initModelChip();
     initConfig();
     // The permission-mode chip, where chats may pick one, then the agent's.
@@ -318,7 +333,7 @@ window.lovia = lovia;
     initProjectMcp();
     // The welcome view rendered before /api/info resolved; an unconfigured
     // server replaces it with the setup hero (no session exists yet).
-    if (store.canConfigure && !store.configured) renderEmptyState();
+    if (store.hasModels && !store.configured) renderEmptyState();
   } else {
     initAgentChip(); // an opened chat still syncs to its own agent
   }

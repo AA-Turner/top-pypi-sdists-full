@@ -1,0 +1,444 @@
+"""Write files into a Workflow sandbox from a named source.
+
+A write request carries a ``FileSource``: the name of a resolver registered in the worker's
+memory and opaque references. The driver resolves the source inside its own activity, so the
+file bytes never enter Workflow history. The built-in inline resolver is the exception: it
+carries content the Workflow already holds. The resolver may report what it resolved, and the
+driver returns that report unchanged; neither the Harness nor the driver reads it.
+"""
+
+import io
+import os
+import posixpath
+import shutil
+import stat
+import tarfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Protocol
+
+from pydantic import Field, JsonValue, TypeAdapter, field_validator
+
+from ...core import protocol as core_protocol
+from ..logging import get_logger
+from ..model import RuntimeModel
+from ..sandbox_loss import (
+    SandboxLostError,
+    is_sandbox_lost_error,
+    sandbox_lost_message,
+)
+
+logger = get_logger(__name__)
+
+
+class FileSource(RuntimeModel):
+    resolver: Annotated[str, Field(min_length=1)]
+    refs: JsonValue = None
+
+
+class SandboxWriteFilesRequest(RuntimeModel):
+    """Write the files of one source under an absolute sandbox root."""
+
+    root: str
+    """The absolute folder to write the files under."""
+    source: FileSource
+    """References to the files: ``resolve_file_source()`` in an activity reads the bytes."""
+    replace: bool = False
+    """Whether to delete what ``root`` holds before writing."""
+
+    @field_validator("root")
+    @classmethod
+    def _validate_root(cls, value: str) -> str:
+        return normalized_sandbox_root(value)
+
+
+class SandboxWriteFilesResult(RuntimeModel):
+    """Where one write put the files."""
+
+    root: str
+    """Where the files are. A driver may place them elsewhere than the requested root."""
+
+    source_result: JsonValue = None
+    """The ``result`` of ``resolve_file_source()``, unchanged."""
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFile:
+    path: str
+    """POSIX path relative to the root."""
+
+    content: bytes
+    executable: bool = False
+    read_only: bool = False
+    """Write the file without write permission: ``0o444``, or ``0o555`` when also executable.
+
+    Drivers write over an existing read-only file at the same path. A process in the sandbox that
+    runs as the file owner or as root can still change the mode, so this marks content the agent
+    should not edit; it does not protect it.
+    """
+
+    @property
+    def mode(self) -> int:
+        """The permission bits drivers give the written file."""
+
+        mode = 0o755 if self.executable else 0o644
+        return mode & ~0o222 if self.read_only else mode
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFiles:
+    files: tuple[ResolvedFile, ...]
+    result: JsonValue = None
+
+
+class FileResolver(Protocol):
+    async def __call__(self, refs: JsonValue) -> ResolvedFiles: ...
+
+
+_RESOLVERS: dict[str, FileResolver] = {}
+
+INLINE_FILE_RESOLVER = "inline"
+"""Resolve files whose content travels in the references themselves.
+
+Use it only for content the Workflow already holds: the references enter Workflow history.
+"""
+
+
+class InlineFile(RuntimeModel):
+    path: str
+    content: str
+
+
+_INLINE_FILES = TypeAdapter(list[InlineFile])
+
+
+async def _resolve_inline_files(refs: JsonValue) -> ResolvedFiles:
+    return ResolvedFiles(
+        files=tuple(
+            ResolvedFile(path=file.path, content=file.content.encode())
+            for file in _INLINE_FILES.validate_python(refs)
+        )
+    )
+
+
+_BUILTIN_RESOLVERS: dict[str, FileResolver] = {INLINE_FILE_RESOLVER: _resolve_inline_files}
+
+
+def register_file_resolver(name: str, resolver: FileResolver) -> None:
+    """Make ``resolver`` available to every sandbox driver that runs in this process.
+
+    A name keeps one resolver for the life of the process, so a pending write never changes
+    resolver. Registering the same resolver again does nothing.
+    """
+
+    if name in _BUILTIN_RESOLVERS:
+        raise ValueError(f"{name!r} names a built-in file resolver")
+    current = _RESOLVERS.get(name)
+    if current is not None and current is not resolver:
+        raise ValueError(f"another file resolver is already registered as {name!r}")
+    _RESOLVERS[name] = resolver
+
+
+async def resolve_file_source(source: FileSource) -> ResolvedFiles:
+    """Read the files that ``source`` references. Call it in an activity: it reads the bytes.
+
+    Args:
+        source: The ``source`` of a ``SandboxWriteFilesRequest``.
+    """
+    resolver = _BUILTIN_RESOLVERS.get(source.resolver) or _RESOLVERS.get(source.resolver)
+    if resolver is None:
+        raise RuntimeError(
+            f"no file resolver named {source.resolver!r} is registered on this worker"
+        )
+    resolved = await resolver(source.refs)
+    files: dict[str, ResolvedFile] = {}
+    for file in resolved.files:
+        path = normalized_relative_path(file.path)
+        if path in files:
+            raise ValueError(f"file source {source.resolver!r} returned {path!r} twice")
+        files[path] = ResolvedFile(
+            path=path, content=file.content, executable=file.executable, read_only=file.read_only
+        )
+    return ResolvedFiles(files=tuple(files.values()), result=resolved.result)
+
+
+HARNESS_FILES_ROOT = "/harness-files"
+SANDBOX_FILES_ROOT = "/tmp/agent-files"  # noqa: S108
+"""The sandbox folder that holds the folder a container driver resolves for each files namespace.
+
+The file tools reach only the workspace and ``/tmp``, so it is a folder of ``/tmp``.
+"""
+# SANDBOX_FILES_ROOT before it moved. Skill catalogs saved then name it: a Session keeps its catalog
+# across Continue-As-New, and its children inherit it. A driver writes the folder of it that such a
+# catalog names as it is named, so the skills are where the catalog says.
+# TODO(previous-files-root): remove it, with each use tagged so, once no Session started on a build
+# that wrote here (mistralai-agents 1.2.0rc2 or earlier, or a worker built from this repo before
+# the move) can still run. Its lifetime limit, counted from its first run, ends it: within 7 days
+# on a managed worker, a year on a self-hosted one. A worker still on such a build must drain its
+# Sessions before it upgrades past the release that removes this; that release's changelog says so.
+_PREVIOUS_SANDBOX_FILES_ROOT = "/tmp/vibe-harness-files"  # noqa: S108
+MAX_INLINE_FILE_BYTES = 1024 * 1024
+"""Inline files enter an activity input, which must stay under Temporal's payload limit.
+
+The limit applies to the encoded references: JSON content is escaped again there.
+"""
+
+
+def inline_file_source(path: str, content: str) -> FileSource:
+    """Carry one text file in the write request itself.
+
+    ``path`` must come from ``normalized_relative_path``. Raise ``ValueError`` before any write
+    when the encoded request exceeds ``MAX_INLINE_FILE_BYTES``.
+    """
+
+    files = [InlineFile(path=path, content=content)]
+    size = len(_INLINE_FILES.dump_json(files))
+    if size > MAX_INLINE_FILE_BYTES:
+        raise ValueError(
+            f"{size} encoded bytes exceed the {MAX_INLINE_FILE_BYTES}-byte limit "
+            "for a file carried in the write request"
+        )
+    return FileSource(
+        resolver=INLINE_FILE_RESOLVER, refs=_INLINE_FILES.dump_python(files, mode="json")
+    )
+
+
+class SandboxFileWriter(Protocol):
+    async def write_files(self, request: SandboxWriteFilesRequest) -> SandboxWriteFilesResult: ...
+
+
+class LossAwareSandboxFileWriter(SandboxFileWriter, Protocol):
+    """A file writer that also says whether it replaces its sandbox after a confirmed loss."""
+
+    @property
+    def replaces_on_loss(self) -> bool: ...
+
+
+class SandboxFilesFilesystemHandler:
+    """Write Core filesystem Actions as sandbox files under a root outside the workspace.
+
+    The driver chooses where the root lives, so the returned path is the one the model can read.
+    """
+
+    def __init__(
+        self, sandbox: LossAwareSandboxFileWriter, *, root: str = HARNESS_FILES_ROOT
+    ) -> None:
+        self._sandbox = sandbox
+        self._root = normalized_sandbox_root(root)
+
+    async def execute(self, action: core_protocol.FilesystemAction) -> str:
+        path = normalized_relative_path(action.operation.workspace_path)
+        try:
+            written = await self._sandbox.write_files(
+                SandboxWriteFilesRequest(
+                    root=self._root,
+                    source=inline_file_source(path, action.operation.content),
+                )
+            )
+        except BaseException as error:
+            # The driver re-raises its own loss error; give the caller the host-neutral
+            # `SandboxLostError` with the shared loss text, as `SandboxFilesystemHandler` does.
+            if is_sandbox_lost_error(error):
+                replaces_on_loss = self._sandbox.replaces_on_loss
+                raise SandboxLostError(
+                    sandbox_lost_message(replaces_on_loss=replaces_on_loss),
+                    retryable=replaces_on_loss,
+                ) from error
+            raise
+        return posixpath.join(written.root, path)
+
+
+def normalized_relative_path(path: str) -> str:
+    if not path or "\0" in path or "\\" in path or path.startswith("/"):
+        raise ValueError(f"file path must be relative to the root: {path!r}")
+    if ".." in path.split("/"):
+        raise ValueError(f"file path must stay under the root: {path!r}")
+    normalized = posixpath.normpath(path)
+    if normalized in {"", "."}:
+        raise ValueError(f"file path must name a file: {path!r}")
+    return normalized
+
+
+def normalized_sandbox_root(root: str) -> str:
+    if "\0" in root or not root.startswith("/") or ".." in root.split("/"):
+        raise ValueError(f"sandbox root must be an absolute path without '..': {root!r}")
+    normalized = "/" + posixpath.normpath(root).lstrip("/")
+    if normalized == "/":
+        raise ValueError("sandbox root must not be '/'")
+    return normalized
+
+
+def sandbox_paths_overlap(first: str, second: str) -> bool:
+    return first == second or first.startswith(f"{second}/") or second.startswith(f"{first}/")
+
+
+# TODO(previous-files-root): remove once no Session from before the files root moved can run.
+def previous_sandbox_files_path(path: str) -> str:
+    """Where ``path``, under ``SANDBOX_FILES_ROOT``, was before that root moved.
+
+    Any other path is returned unchanged.
+    """
+
+    if not path.startswith(f"{SANDBOX_FILES_ROOT}/"):
+        return path
+    return _PREVIOUS_SANDBOX_FILES_ROOT + path.removeprefix(SANDBOX_FILES_ROOT)
+
+
+# TODO(previous-files-root): remove once no Session from before the files root moved can run.
+def previous_sandbox_files_folder(path: str) -> str | None:
+    """The folder directly under the root ``SANDBOX_FILES_ROOT`` moved from that holds ``path``.
+
+    A skill catalog saved before the move names such a folder. None for any other path.
+    """
+
+    if not path.startswith(f"{_PREVIOUS_SANDBOX_FILES_ROOT}/"):
+        return None
+    name = path.removeprefix(f"{_PREVIOUS_SANDBOX_FILES_ROOT}/").split("/", 1)[0]
+    if name in {"", ".", ".."}:
+        return None
+    return f"{_PREVIOUS_SANDBOX_FILES_ROOT}/{name}"
+
+
+def write_files_to_folder(folder: Path, files: Sequence[ResolvedFile]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        target = folder / file.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # An earlier write may have left a read-only file here, which cannot be opened for writing.
+        # Windows also refuses to delete it, so make it writable first; POSIX needs only the unlink.
+        if target.is_file() and not target.is_symlink():
+            target.chmod(0o600)
+        target.unlink(missing_ok=True)
+        target.write_bytes(file.content)
+        target.chmod(file.mode)
+
+
+def _make_writable_and_retry(
+    function: Callable[..., object], failed_path: str, error: BaseException
+) -> None:
+    if isinstance(error, FileNotFoundError):
+        return
+    if not isinstance(error, PermissionError) or function not in (os.unlink, os.rmdir):
+        raise error
+    # `os.chmod` follows a link, and the sandbox may own this one: it would change the mode of
+    # whatever the link points to, outside the tree.
+    if os.path.islink(failed_path) or os.path.isjunction(failed_path):
+        raise error
+    os.chmod(failed_path, stat.S_IRWXU if function is os.rmdir else stat.S_IREAD | stat.S_IWRITE)
+    function(failed_path)
+
+
+# The extended-length form of a Windows path is not limited to 260 characters. A workspace can
+# hold deeper trees than that, `node_modules` for instance, and unless long paths are enabled
+# machine-wide, Windows refuses to delete their entries by their ordinary path.
+def _windows_long_path(absolute_path: str) -> str:
+    if absolute_path.startswith("\\\\?\\"):
+        return absolute_path
+    if absolute_path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absolute_path.removeprefix("\\\\")
+    return "\\\\?\\" + absolute_path
+
+
+def _deletable(path: Path) -> str:
+    if os.name != "nt":
+        return os.fspath(path)
+    return _windows_long_path(os.path.abspath(path))
+
+
+def remove_file(path: Path) -> None:
+    """Delete ``path``, a read-only file included. A missing path is fine.
+
+    Windows refuses to delete a read-only file, so on such a refusal this makes the file writable
+    and deletes it again. Any other error, or a second refusal, propagates: the caller decides
+    whether a leftover is acceptable.
+    """
+
+    target = _deletable(path)
+    try:
+        os.unlink(target)
+    except OSError as error:
+        _make_writable_and_retry(os.unlink, target, error)
+
+
+def remove_tree(path: Path) -> None:
+    """Delete ``path`` and everything under it, read-only files included. A missing path is fine.
+
+    Windows refuses to delete a read-only file or folder, and drivers write session files read-only,
+    so on such a refusal this makes the entry writable and deletes it again. An entry it still
+    cannot delete does not stop it: it deletes all it can, then raises the first error, so the
+    caller decides whether a leftover is acceptable.
+    """
+
+    errors: list[OSError] = []
+
+    def keep_going(function: Callable[..., object], failed_path: str, error: BaseException) -> None:
+        try:
+            _make_writable_and_retry(function, failed_path, error)
+        except OSError as failure:
+            errors.append(failure)
+
+    shutil.rmtree(_deletable(path), onexc=keep_going)
+    if errors:
+        raise errors[0]
+
+
+def remove_file_root(path: Path) -> None:
+    """Delete a sandbox file root at teardown, best effort: a leftover is logged, not raised.
+
+    Agent commands can leave entries there that the worker cannot delete, and a failed delete
+    must not fail the Session it ends.
+    """
+
+    try:
+        remove_tree(path)
+    except OSError as error:
+        logger.warning(
+            "Sandbox file root was not removed", path=str(path), error_type=type(error).__name__
+        )
+
+
+def files_to_tar(files: Sequence[ResolvedFile]) -> bytes:
+    """Archive ``files`` for a driver to extract, dated now: an undated entry reads as 1970."""
+    buffer = io.BytesIO()
+    written_at = int(time.time())
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for file in files:
+            info = tarfile.TarInfo(file.path)
+            info.size = len(file.content)
+            info.mode = file.mode
+            info.mtime = written_at
+            archive.addfile(info, io.BytesIO(file.content))
+    return buffer.getvalue()
+
+
+__all__ = [
+    "HARNESS_FILES_ROOT",
+    "INLINE_FILE_RESOLVER",
+    "MAX_INLINE_FILE_BYTES",
+    "SANDBOX_FILES_ROOT",
+    "FileResolver",
+    "FileSource",
+    "InlineFile",
+    "LossAwareSandboxFileWriter",
+    "ResolvedFile",
+    "ResolvedFiles",
+    "SandboxFileWriter",
+    "SandboxFilesFilesystemHandler",
+    "SandboxWriteFilesRequest",
+    "SandboxWriteFilesResult",
+    "files_to_tar",
+    "inline_file_source",
+    "normalized_relative_path",
+    "normalized_sandbox_root",
+    "previous_sandbox_files_folder",
+    "previous_sandbox_files_path",
+    "register_file_resolver",
+    "remove_file",
+    "remove_file_root",
+    "remove_tree",
+    "resolve_file_source",
+    "sandbox_paths_overlap",
+    "write_files_to_folder",
+]

@@ -169,7 +169,12 @@ class UASocketProtocol(asyncio.Protocol):
             raise ua.UaError(f"Unsupported message type: {msg}")
 
     def _send_request(
-        self, request: Any, timeout: float = 1, message_type: ua.MessageType = ua.MessageType.SecureMessage
+        self,
+        request: Any,
+        timeout: float = 1,
+        message_type: ua.MessageType = ua.MessageType.SecureMessage,
+        *,
+        authentication_token: ua.NodeId | None = None,
     ) -> asyncio.Future[Any]:
         """
         Send request to server, lower-level method.
@@ -181,7 +186,10 @@ class UASocketProtocol(asyncio.Protocol):
         """
         if self.transport is None:
             raise ConnectionError("Connection is not open")
-        self._setup_request_header(request.RequestHeader, timeout)
+        if authentication_token is None:
+            self._setup_request_header(request.RequestHeader, timeout)
+        else:
+            self._setup_request_header(request.RequestHeader, timeout, authentication_token=authentication_token)
         self.logger.debug("Sending: %s", request)
         next_request_id = self._request_id + 1
         try:
@@ -199,8 +207,27 @@ class UASocketProtocol(asyncio.Protocol):
         self.transport.write(msg)
         return future
 
+    def attach_transport(self, transport: asyncio.Transport, leftover_data: bytes) -> None:
+        """Attach self to a new transport, feeding in the leftover data."""
+        transport.set_protocol(self)
+        self.connection_made(transport)
+        if not leftover_data:
+            return
+        f = asyncio.get_running_loop().create_future()
+        self._callbackmap[-1] = f
+        self.data_received(leftover_data)
+        if f.done() and (ex := f.exception()):
+            raise ex
+        self._callbackmap.pop(-1, None)
+
     async def send_request(
-        self, request: Any, timeout: float | None = None, message_type: ua.MessageType = ua.MessageType.SecureMessage
+        self,
+        request: Any,
+        timeout: float | None = None,
+        message_type: ua.MessageType = ua.MessageType.SecureMessage,
+        *,
+        authentication_token: ua.NodeId | None = None,
+        skip_pre_request_hook: bool = False,
     ) -> Buffer:
         """
         Send a request to the server.
@@ -208,15 +235,17 @@ class UASocketProtocol(asyncio.Protocol):
         Returns response object if no callback is provided.
         """
         timeout = self.timeout if timeout is None else timeout
-        if self.pre_request_hook:
-            # This will propagate exceptions from background tasks to the library user before calling a request which will
-            # time out then.
+        if not skip_pre_request_hook and self.pre_request_hook is not None:
             await self.pre_request_hook()
         try:
-            data = await wait_for(self._send_request(request, timeout, message_type), timeout if timeout else None)
+            if authentication_token is None:
+                future = self._send_request(request, timeout, message_type)
+            else:
+                future = self._send_request(request, timeout, message_type, authentication_token=authentication_token)
+            data = await wait_for(future, timeout if timeout else None)
         except UaError:
             raise
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise
         except Exception as ex:
             if self.state is not UASocketState.OPEN:
@@ -265,12 +294,17 @@ class UASocketProtocol(asyncio.Protocol):
             else:
                 self.logger.warning("Future for request id %s is already done", request_id)
 
-    def _setup_request_header(self, hdr: ua.RequestHeader, timeout: float = 1) -> None:
+    def _setup_request_header(
+        self, hdr: ua.RequestHeader, timeout: float = 1, *, authentication_token: ua.NodeId | None = None
+    ) -> None:
         """
         :param hdr: Request header
         :param timeout: Timeout in seconds
         """
-        hdr.AuthenticationToken = self.authentication_token
+        if authentication_token is not None:
+            hdr.AuthenticationToken = authentication_token
+        else:
+            hdr.AuthenticationToken = self.authentication_token
         self._request_handle += 1
         hdr.RequestHandle = self._request_handle
         hdr.TimeoutHint = int(timeout * 1000)
@@ -415,7 +449,85 @@ class UaClient:
         self._state_listeners: list[Callable[[UaClientState], None]] = []
         self._disconnect_requested: bool = False
         self.observer: Observer = NULL_OBSERVER
-        self.session: UaSession = UaSession(self)
+        self._default_session_id = ua.NodeId()
+        self._sessions: dict[ua.NodeId, UaSession] = {self._default_session_id: UaSession(self)}
+        self._session_lock = asyncio.Lock()
+
+    @property
+    def session(self) -> UaSession:
+        """Return the default session."""
+        return self._sessions[self._default_session_id]
+
+    @property
+    def sessions(self) -> tuple[UaSession, ...]:
+        """Snapshot of owned server-side sessions, including the live default session."""
+        return tuple(session for session in self._sessions.values() if session.has_session)
+
+    def get_session(self, session_id: ua.NodeId) -> UaSession:
+        """Find an owned session by its server-assigned SessionId."""
+        session = self._sessions[session_id]
+        if not session.has_session:
+            raise KeyError(session_id)
+        return session
+
+    async def create_session_object(self, parameters: ua.CreateSessionParameters) -> UaSession:
+        """Create an additional session; the caller must activate it with its own credentials."""
+        async with self._session_lock:
+            session = UaSession(self)
+            await session.create_session(parameters)
+            return session
+
+    async def close_session_object(self, session_id: ua.NodeId, delete_subscriptions: bool = True) -> None:
+        """Close one owned session without closing its channel."""
+        await self.get_session(session_id).close_session(delete_subscriptions)
+
+    async def close_all_sessions(self, delete_subscriptions: bool = True) -> None:
+        """Attempt every session close, then propagate the first failure."""
+        async with self._session_lock:
+            error: Exception | None = None
+            for session in tuple(self._sessions.values()):
+                try:
+                    await session.close_session(delete_subscriptions)
+                except Exception as exc:
+                    if error is None:
+                        error = exc
+            if error is not None:
+                raise error
+
+    async def disconnect(self, delete_subscriptions: bool = True) -> None:
+        """Close owned sessions, then close the channel and socket even if cleanup fails."""
+        try:
+            await self.close_all_sessions(delete_subscriptions)
+        finally:
+            try:
+                await self.close_secure_channel()
+            finally:
+                self.disconnect_socket()
+
+    def _session_state_changed(self, session: UaSession) -> None:
+        is_default = session is self.session
+        if session.state is SessionState.CREATED:
+            assert session.session_id is not None
+            for session_id, owned in tuple(self._sessions.items()):
+                if owned is session:
+                    del self._sessions[session_id]
+            self._sessions[session.session_id] = session
+            if is_default:
+                self._default_session_id = session.session_id
+        if not is_default and self._sessions.get(session.session_id) is not session:
+            return
+        if session.state is SessionState.CLOSED:
+            if is_default:
+                del self._sessions[self._default_session_id]
+                self._default_session_id = ua.NodeId()
+                self._sessions[self._default_session_id] = session
+            else:
+                self._sessions.pop(session.session_id, None)
+        active = any(item.state is SessionState.ACTIVATED for item in self.sessions)
+        if active and self._state is UaClientState.CHANNEL_OPEN:
+            self._set_state(UaClientState.CONNECTED)
+        elif not active and self._state is UaClientState.CONNECTED:
+            self._set_state(UaClientState.CHANNEL_OPEN)
 
     @property
     def state(self) -> UaClientState:
@@ -541,12 +653,13 @@ class UaClient:
     def _make_protocol(self) -> UASocketProtocol:
         self.protocol = UASocketProtocol(self._timeout, security_policy=self.security_policy)
         self.protocol.pre_request_hook = self._pre_request_hook
+        self.session.rebind_authentication_token()
         self.protocol.on_connection_lost = self._on_transport_lost
         self.protocol.is_session_closing = self._is_session_closing
         return self.protocol
 
     def _is_session_closing(self) -> bool:
-        return self.session.state in (SessionState.CLOSING, SessionState.CLOSED)
+        return all(session.state in (SessionState.CLOSING, SessionState.CLOSED) for session in self._sessions.values())
 
     @property
     def pre_request_hook(self) -> Callable[[], Awaitable[None]] | None:
@@ -555,12 +668,12 @@ class UaClient:
     @pre_request_hook.setter
     def pre_request_hook(self, hook: Callable[[], Awaitable[None]] | None) -> None:
         self._pre_request_hook = hook
-        if self.protocol:
-            self.protocol.pre_request_hook = self._pre_request_hook
+        if self.protocol is not None:
+            self.protocol.pre_request_hook = hook
 
     async def connect_socket(self, host: str, port: int) -> None:
         """Connect to server socket."""
-        self.logger.info("opening connection")
+        self.logger.debug("opening connection")
         self._set_state(UaClientState.CONNECTING)
         try:
             await asyncio.wait_for(
@@ -570,6 +683,29 @@ class UaClient:
             self._set_state(UaClientState.DISCONNECTED)
             raise
         self._set_state(UaClientState.SOCKET_OPEN)
+
+    def attach_socket(self, transport: asyncio.Transport, *, leftover_data: bytes = b"") -> None:
+        """Attach to an existing socket.
+
+        :param transport: Transport to attach to.
+        :param leftover_data: Data received from the transport, but to be processed by the UA protocol.
+        """
+        self.logger.debug("attaching to an existing connection")
+        if transport.is_closing():
+            self._set_state(UaClientState.DISCONNECTED)
+            raise ConnectionError("Transport was already closing before it could be attached")
+
+        self._set_state(UaClientState.CONNECTING)
+        try:
+            p = self._make_protocol()
+            transport.set_protocol(p)
+            p.attach_transport(transport, leftover_data)
+            self._set_state(UaClientState.SOCKET_OPEN)
+            transport.resume_reading()
+        except BaseException:
+            self._set_state(UaClientState.DISCONNECTED)
+            transport.close()
+            raise
 
     def disconnect_socket(self) -> None:
         if self._state is UaClientState.DISCONNECTED:
@@ -598,21 +734,41 @@ class UaClient:
         return result
 
     async def close_secure_channel(self) -> None:
+        for session in self.sessions:
+            await session._stop_publish_loop()
         if not self.protocol or self.protocol.state is UASocketState.CLOSED:
             self.logger.warning("close_secure_channel was called but connection is closed")
             return
         await self.protocol.close_secure_channel()
-        if self._state is UaClientState.CHANNEL_OPEN:
+        if self._state in (UaClientState.CHANNEL_OPEN, UaClientState.CONNECTED):
             self._set_state(UaClientState.SOCKET_OPEN)
 
     async def _send_request(
-        self, request: Any, timeout: float | None = None, message_type: ua.MessageType = ua.MessageType.SecureMessage
+        self,
+        request: Any,
+        timeout: float | None = None,
+        message_type: ua.MessageType = ua.MessageType.SecureMessage,
+        *,
+        session: UaSession | None = None,
     ) -> Buffer:
         with self.observer.observe_request(request):
             async with self._request_semaphore:
+                if session is None:
+                    if self.protocol is None:
+                        raise ConnectionError("Connection is not open")
+                    return await self.protocol.send_request(request, timeout, message_type)
+                hook = self.protocol.pre_request_hook if self.protocol is not None else self._pre_request_hook
+                if hook is not None:
+                    await hook()
                 if self.protocol is None:
                     raise ConnectionError("Connection is not open")
-                return await self.protocol.send_request(request, timeout, message_type)
+                return await self.protocol.send_request(
+                    request,
+                    timeout,
+                    message_type,
+                    authentication_token=session.authentication_token,
+                    skip_pre_request_hook=True,
+                )
 
     # --- back-compat: properties that previously lived on UaClient ---
 
@@ -639,7 +795,9 @@ class UaClient:
 
     async def close_session(self, delete_subscriptions: bool) -> None:
         await self.session.close_session(delete_subscriptions)
-        if self._state is UaClientState.CONNECTED:
+        if self._state is UaClientState.CONNECTED and not any(
+            session.state is SessionState.ACTIVATED for session in self.sessions
+        ):
             self._set_state(UaClientState.CHANNEL_OPEN)
 
     # --- sessionless services ---

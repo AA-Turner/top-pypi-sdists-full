@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: inspect_sandboxes
-Version: 0.6.1
+Version: 0.6.2
 Summary: Collection of sandboxes for Inspect AI
 Project-URL: Source Code, https://github.com/meridianlabs-ai/inspect_sandboxes
 Project-URL: Issue Tracker, https://github.com/meridianlabs-ai/inspect_sandboxes/issues
@@ -13,12 +13,32 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.12
-Requires-Dist: daytona>=0.201.0
+Requires-Dist: daytona<1,>=0.201.0
 Requires-Dist: e2b>=2.20
-Requires-Dist: inspect-ai>=0.3.211
+Requires-Dist: inspect-ai>=0.3.275
 Requires-Dist: modal>=1.5.0
 Requires-Dist: tenacity>=9.1.4
+Provides-Extra: dev
+Requires-Dist: inspect-ai>=0.3.261; extra == 'dev'
+Requires-Dist: mypy>=1.19.1; extra == 'dev'
+Requires-Dist: pre-commit; extra == 'dev'
+Requires-Dist: pyright; extra == 'dev'
+Requires-Dist: pytest; extra == 'dev'
+Requires-Dist: pytest-asyncio; extra == 'dev'
+Requires-Dist: pytest-cov; extra == 'dev'
+Requires-Dist: pyyaml; extra == 'dev'
+Requires-Dist: ruff; extra == 'dev'
+Requires-Dist: types-pyyaml; extra == 'dev'
+Provides-Extra: doc
+Requires-Dist: griffe>=2; extra == 'doc'
+Requires-Dist: jupyter; extra == 'doc'
+Requires-Dist: markdown; extra == 'doc'
+Requires-Dist: panflute; extra == 'doc'
+Requires-Dist: pyyaml; extra == 'doc'
+Requires-Dist: quarto-cli>=1.9; extra == 'doc'
+Requires-Dist: rich; extra == 'doc'
 Description-Content-Type: text/markdown
 
 # Inspect Sandboxes

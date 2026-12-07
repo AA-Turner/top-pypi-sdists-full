@@ -342,6 +342,7 @@ class ProjectService:
                 "linked_kbs": meta.get("linked_kbs", []) or [],
                 "cluster": str(meta.get("cluster") or ""),
                 "parent": str(meta.get("parent") or ""),
+                "client": str(meta.get("client") or ""),
                 "updated_at": updated_at,
             })
         return results
@@ -394,8 +395,13 @@ class ProjectService:
         related_goals: list[str] | None = None,
         assigned_agents: list[str] | None = None,
         linked_kbs: list[str] | None = None,
+        client: str | None = None,
     ) -> None:
         """Update project fields.
+
+        ``client`` is the slug of a card in the contacts collection; ``""``
+        clears it. A sub-project without a client of its own reports under its
+        parent's. The caller checks the card exists.
 
         Every frontmatter field goes through the YAML emitter. These were
         regex substitutions that only matched the quoted form this service
@@ -422,6 +428,8 @@ class ProjectService:
             fields["assigned_agents"] = list(assigned_agents)
         if linked_kbs is not None:
             fields["linked_kbs"] = list(linked_kbs)
+        if client is not None:
+            fields["client"] = client.strip()
         if fields:
             content = set_frontmatter_fields(content, fields)
         if description is not None:
@@ -462,6 +470,7 @@ class ProjectService:
             "linked_kbs": meta.get("linked_kbs", []) or [],
             "cluster": str(meta.get("cluster") or ""),
             "parent": str(meta.get("parent") or ""),
+            "client": str(meta.get("client") or ""),
             "description": self._extract_section(doc.content, "Description"),
             "milestones": self._extract_section(doc.content, "Milestones"),
             "log": self._extract_section(doc.content, "Log"),

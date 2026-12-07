@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "scaleway"
-version = "2.12.0"
+version = "2.15.0"
 description = "Scaleway SDK for Python"
 authors = ["Scaleway <opensource@scaleway.com>"]
 license = "BSD"
@@ -23,17 +23,17 @@ classifiers = [
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.10"
-scaleway-core = "2.12.0"
+python = ">=3.11"
+scaleway-core = "2.15.0"
 
 [tool.poetry.group.dev.dependencies]
 scaleway-core = { path = "../scaleway-core", develop = true }
-ruff = ">=0.5.0,<0.16.1"
+ruff = ">=0.17.3,<0.18.0"
 mypy = ">=1.5.1,<3.0.0"
-ty = ">=0.0.1,<0.0.66"
+ty = ">=1.2.0,<1.2.1"
 pytest = ">=8.4.1,<10.0.0"
-pyrefly = ">=0.36.1,<1.2.0"
-vcrpy = ">=7,<9"
+pyrefly = ">=1.5.0,<2.0.0"
+vcrpy = ">=9,<10"
 pytest-timeout = "^2.4.0"
 pytest-cov = ">=6.3,<8.0"
 
@@ -58,6 +58,7 @@ ignore = [
     "INP",# flake8-no-pep420
     "N",# pep8-naming
     "PIE",# flake8-pie
+    "PGH004", # allow file-wide nolint (for generated code)
     "PL",# Pylint
     "PT",# flake8-pytest-style
     "RUF",# Ruff-specific rules

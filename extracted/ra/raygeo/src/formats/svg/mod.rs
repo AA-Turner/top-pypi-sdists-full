@@ -367,6 +367,33 @@ pub enum GroupKey {
     Color,
 }
 
+/// One shape of an SVG document: the leaf of the group tree.
+///
+/// A shape carries the identity the file gives it, so a caller can name
+/// the object it builds after the element the shape came from instead of
+/// after the group it happens to sit in.
+#[derive(Clone, Debug)]
+pub struct SvgShape {
+    /// The `id` attribute, or an empty string when the shape has none.
+    pub id: String,
+    /// The Inkscape label, else the `id`.
+    pub label: String,
+    /// The shape's geometry, in the document's own units.
+    pub geometry: Geometry,
+    /// The color of the shape's fill, as lowercase `#rrggbb`, or `None`
+    /// when it is absent or `none`.
+    pub fill_color: Option<String>,
+    /// The color of the shape's stroke, as lowercase `#rrggbb`, or
+    /// `None` when it is absent or `none`.
+    ///
+    /// Fill and stroke are reported apart because a path can be painted
+    /// with two colors, and a color-keyed import makes each of them its
+    /// own layer. Which of the two a layer is built from is the caller's
+    /// choice, so the shape states both rather than a mode-dependent
+    /// list of keys.
+    pub stroke_color: Option<String>,
+}
+
 /// One `<g>` element of an SVG document.
 #[derive(Clone, Debug)]
 pub struct SvgGroup {
@@ -378,14 +405,14 @@ pub struct SvgGroup {
     /// grouped by layer key and sorted by key. Each entry is one shape,
     /// so a caller can make each one its own object; a key appears only
     /// when it has shapes.
-    pub buckets: Vec<(String, Vec<Geometry>)>,
+    pub buckets: Vec<(String, Vec<SvgShape>)>,
     /// The groups directly inside it, in document order.
     pub children: Vec<SvgGroup>,
 }
 
 /// The shapes outside every `<g>`, and the groups directly inside the
 /// document root, in document order.
-pub type GroupTreeOutput = (Vec<(String, Vec<Geometry>)>, Vec<SvgGroup>);
+pub type GroupTreeOutput = (Vec<(String, Vec<SvgShape>)>, Vec<SvgGroup>);
 
 /// Extracts the group structure of an SVG document.
 ///

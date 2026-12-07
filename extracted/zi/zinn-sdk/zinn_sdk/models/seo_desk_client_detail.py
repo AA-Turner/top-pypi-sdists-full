@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.seo_client_period import SeoClientPeriod
     from ..models.seo_client_report_row import SeoClientReportRow
     from ..models.seo_client_work_row import SeoClientWorkRow
+    from ..models.seo_desk_client_detail_latest_ranks_type_0 import SeoDeskClientDetailLatestRanksType0
     from ..models.seo_desk_price import SeoDeskPrice
 
 
@@ -49,6 +50,9 @@ class SeoDeskClientDetail:
         tasks (list[SeoClientDetailTasksItem]):
         rank_check_price (SeoDeskPrice): What rank checks cost you, in micros of USD Zinn® credit, from the `rank_check`
             price row. `null` when no price is set (no report is started then).
+        latest_ranks (None | SeoDeskClientDetailLatestRanksType0): The positions frozen into the newest ready report,
+            one row per keyword per search engine (Google, plus Bing or Naver when the client is tracked there). `null`
+            until a report is ready. Read from the report, never a new (billed) check.
         country (str | Unset):
         payment_method (SeoClientSummaryPaymentMethod | Unset):
         client_org_id (None | Unset | UUID): The customer org linked to this client (client portal), or null.
@@ -94,6 +98,7 @@ class SeoDeskClientDetail:
     reports: list[SeoClientReportRow]
     tasks: list[SeoClientDetailTasksItem]
     rank_check_price: SeoDeskPrice
+    latest_ranks: None | SeoDeskClientDetailLatestRanksType0
     country: str | Unset = UNSET
     payment_method: SeoClientSummaryPaymentMethod | Unset = UNSET
     client_org_id: None | Unset | UUID = UNSET
@@ -124,6 +129,8 @@ class SeoDeskClientDetail:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.seo_desk_client_detail_latest_ranks_type_0 import SeoDeskClientDetailLatestRanksType0  # noqa: PLC0415
+
         id = str(self.id)
 
         name = self.name
@@ -165,6 +172,12 @@ class SeoDeskClientDetail:
             tasks.append(tasks_item)
 
         rank_check_price = self.rank_check_price.to_dict()
+
+        latest_ranks: dict[str, Any] | None
+        if isinstance(self.latest_ranks, SeoDeskClientDetailLatestRanksType0):
+            latest_ranks = self.latest_ranks.to_dict()
+        else:
+            latest_ranks = self.latest_ranks
 
         country = self.country
 
@@ -289,6 +302,7 @@ class SeoDeskClientDetail:
                 "reports": reports,
                 "tasks": tasks,
                 "rank_check_price": rank_check_price,
+                "latest_ranks": latest_ranks,
             }
         )
         if country is not UNSET:
@@ -358,6 +372,7 @@ class SeoDeskClientDetail:
         from ..models.seo_client_period import SeoClientPeriod  # noqa: PLC0415
         from ..models.seo_client_report_row import SeoClientReportRow  # noqa: PLC0415
         from ..models.seo_client_work_row import SeoClientWorkRow  # noqa: PLC0415
+        from ..models.seo_desk_client_detail_latest_ranks_type_0 import SeoDeskClientDetailLatestRanksType0  # noqa: PLC0415
         from ..models.seo_desk_price import SeoDeskPrice  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -410,6 +425,21 @@ class SeoDeskClientDetail:
             tasks.append(tasks_item)
 
         rank_check_price = SeoDeskPrice.from_dict(d.pop("rank_check_price"))
+
+        def _parse_latest_ranks(data: object) -> None | SeoDeskClientDetailLatestRanksType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                latest_ranks_type_0 = SeoDeskClientDetailLatestRanksType0.from_dict(data)
+
+                return latest_ranks_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoDeskClientDetailLatestRanksType0, data)
+
+        latest_ranks = _parse_latest_ranks(d.pop("latest_ranks"))
 
         country = d.pop("country", UNSET)
 
@@ -582,6 +612,7 @@ class SeoDeskClientDetail:
             reports=reports,
             tasks=tasks,
             rank_check_price=rank_check_price,
+            latest_ranks=latest_ranks,
             country=country,
             payment_method=payment_method,
             client_org_id=client_org_id,

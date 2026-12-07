@@ -4,9 +4,11 @@
 #include "packingsolver/rectangle/optimize.hpp"
 
 #include "algorithms/item_copies_hash.hpp"
+#include "algorithms/invalid_blocks.hpp"
 
 #include "optimizationtools/utils/utils.hpp"
 
+#include <array>
 #include <functional>
 #include <sstream>
 
@@ -396,6 +398,25 @@ private:
      * type depends on the number of its copies already in the bin.
      */
     std::vector<bool> copy_dependent_resource_consumptions_;
+
+    /** True iff the bin type has a resource which is not penalized. */
+    bool has_hard_resources_ = false;
+
+    /** Blocks which become invalid after an insertion; see 'apply_insertion'. */
+    mutable InvalidBlocks invalid_blocks_;
+
+    /**
+     * For each set of parameters of the fitness (see
+     * 'Parameters::configuration_switch_threshold') and each block of the
+     * bin type, an upper bound of the fitness of its insertions, wherever it
+     * is inserted. Empty if the fitness has no such bound: with negative
+     * exponents or with negative resource penalties.
+     *
+     * 'best_insertion' skips the blocks whose bound doesn't exceed the
+     * fitness of the best insertion found so far, without computing their
+     * fitness: they can't be better.
+     */
+    std::array<std::vector<double>, 2> guide_upper_bounds_;
 
     /** Buffer of 'insertion_resource_consumption'. */
     mutable std::vector<double> insertion_resource_consumption_;

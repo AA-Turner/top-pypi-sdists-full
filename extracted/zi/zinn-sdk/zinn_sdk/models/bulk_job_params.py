@@ -51,11 +51,16 @@ class BulkJobParams:
                 archive on the server for 30 days. Example: wp-content/uploads/old.php.
             version (str | Unset): `php_version` only. The PHP version to switch to (`8.3`). Each site's line decides
                 whether it is allowed, exactly as the single-site switch does. Example: 8.3.
-            enabled (bool | Unset): `force_https` only. `true` forces HTTPS, `false` stops forcing it.
+            enabled (bool | Unset): `force_https`: `true` forces HTTPS, `false` stops forcing it. `security_policy` (P3-074
+                bulk, required): automatic security fixes on or off, exactly as `PUT /v1/sites/{siteId}/wordpress/security-
+                fixes` `enabled`.
+            deactivate_unfixed (bool | Unset): `security_policy` only, required. Switch off a vulnerable plugin that has no
+                fix yet, once per plugin version. `true` needs `enabled: true`; otherwise the plan is refused
+                `refusal.bulk.securityPolicyInvalid`.
             canonical_host (BulkJobParamsCanonicalHost | Unset): `canonical_www` only. Serve on the bare domain or on `www`.
-            mode (BulkJobParamsMode | Unset): `country_lock` only. `allow` lets in only `countries`, `block` refuses them,
-                `off` removes the rule. Sent together with `countries`, never alone — one flipped in isolation would invert who
-                can reach the site.
+            mode (BulkJobParamsMode | Unset): `country_lock`: `allow` lets in only `countries`, `block` refuses them, `off`
+                removes the rule. Sent together with `countries`, never alone — one flipped in isolation would invert who can
+                reach the site. `site_mode_set`: `live`, `coming_soon` or `maintenance`; each site keeps its own page design.
             countries (list[str] | Unset): `country_lock` only. ISO 3166-1 alpha-2 codes. Example: ['GB', 'IE'].
             exempt_search_engines (bool | Unset): `country_lock` only. Verified search-engine crawlers stay exempt by
                 default, because a one-country allow-list otherwise de-indexes the site it exists to rank. Default: True.
@@ -64,6 +69,9 @@ class BulkJobParams:
             themes (bool | Unset): `wp_auto_updates` only. Theme automatic updates on or off.
             ring (BulkJobParamsRing | Unset): `wp_auto_updates` only. The update ring; `general` unless opted in early.
                 Default: BulkJobParamsRing.GENERAL.
+            measures (list[str] | Unset): `hardening_apply` / `hardening_revert` only. The Security card measures to act on
+                (the keys `GET /v1/sites/{siteId}/wordpress/hardening` returns); empty or absent means every measure that can be
+                applied (or reverted) on each site.
     """
 
     slug: str | Unset = UNSET
@@ -75,6 +83,7 @@ class BulkJobParams:
     path: str | Unset = UNSET
     version: str | Unset = UNSET
     enabled: bool | Unset = UNSET
+    deactivate_unfixed: bool | Unset = UNSET
     canonical_host: BulkJobParamsCanonicalHost | Unset = UNSET
     mode: BulkJobParamsMode | Unset = UNSET
     countries: list[str] | Unset = UNSET
@@ -83,6 +92,7 @@ class BulkJobParams:
     plugins: bool | Unset = UNSET
     themes: bool | Unset = UNSET
     ring: BulkJobParamsRing | Unset = BulkJobParamsRing.GENERAL
+    measures: list[str] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         slug = self.slug
@@ -106,6 +116,8 @@ class BulkJobParams:
         version = self.version
 
         enabled = self.enabled
+
+        deactivate_unfixed = self.deactivate_unfixed
 
         canonical_host: str | Unset = UNSET
         if not isinstance(self.canonical_host, Unset):
@@ -133,6 +145,10 @@ class BulkJobParams:
         if not isinstance(self.ring, Unset):
             ring = self.ring.value
 
+        measures: list[str] | Unset = UNSET
+        if not isinstance(self.measures, Unset):
+            measures = self.measures
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -154,6 +170,8 @@ class BulkJobParams:
             field_dict["version"] = version
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if deactivate_unfixed is not UNSET:
+            field_dict["deactivate_unfixed"] = deactivate_unfixed
         if canonical_host is not UNSET:
             field_dict["canonical_host"] = canonical_host
         if mode is not UNSET:
@@ -170,6 +188,8 @@ class BulkJobParams:
             field_dict["themes"] = themes
         if ring is not UNSET:
             field_dict["ring"] = ring
+        if measures is not UNSET:
+            field_dict["measures"] = measures
 
         return field_dict
 
@@ -198,6 +218,8 @@ class BulkJobParams:
         version = d.pop("version", UNSET)
 
         enabled = d.pop("enabled", UNSET)
+
+        deactivate_unfixed = d.pop("deactivate_unfixed", UNSET)
 
         _canonical_host = d.pop("canonical_host", UNSET)
         canonical_host: BulkJobParamsCanonicalHost | Unset
@@ -235,6 +257,8 @@ class BulkJobParams:
         else:
             ring = BulkJobParamsRing(_ring)
 
+        measures = cast(list[str], d.pop("measures", UNSET))
+
         bulk_job_params = cls(
             slug=slug,
             slugs=slugs,
@@ -245,6 +269,7 @@ class BulkJobParams:
             path=path,
             version=version,
             enabled=enabled,
+            deactivate_unfixed=deactivate_unfixed,
             canonical_host=canonical_host,
             mode=mode,
             countries=countries,
@@ -253,6 +278,7 @@ class BulkJobParams:
             plugins=plugins,
             themes=themes,
             ring=ring,
+            measures=measures,
         )
 
         return bulk_job_params

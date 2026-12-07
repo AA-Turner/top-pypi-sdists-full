@@ -1,5 +1,7 @@
 """Canonical JSON Schemas validate payloads, not parallel vocabulary catalogs."""
 
+from __future__ import annotations
+
 import ast
 import asyncio
 import inspect
@@ -12,6 +14,7 @@ from pathlib import Path
 import pytest
 from blockether.vis import AsyncClient, Client, Session, _contracts, aio
 from jsonschema import Draft202012Validator
+from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
 
@@ -46,12 +49,108 @@ def test_gateway_schema_has_no_duplicate_object_keys():
 
 def test_store_codec_accepts_the_engine_fixture():
     fixture_path = (
-        Path(__file__).resolve().parents[2]
-        / "vis-contract/resources/vis-contract/fixtures/storage-codec.json"
+        CONTRACT / "fixtures/storage-codec.json"
     )
     value = json.loads(fixture_path.read_text(encoding="utf-8"))
     assert _contracts.problems("codec", None, value) == []
     assert _contracts.problems("codec", None, {**value, "version": 2})
+
+
+def test_extension_package_v2_uses_the_shared_schema():
+    fixtures = (
+        CONTRACT / "fixtures"
+    )
+    valid = json.loads((fixtures / "extension-v2.json").read_text(encoding="utf-8"))
+    invalid = json.loads(
+        (fixtures / "extension-v2-invalid.json").read_text(encoding="utf-8")
+    )
+    runtime = json.loads(
+        (fixtures / "extension-declaration.json").read_text(encoding="utf-8")
+    )
+    assert _contracts.problems("extension", None, valid) == []
+    assert _contracts.problems("extension", None, runtime) == []
+    for label, descriptor in invalid.items():
+        assert _contracts.problems("extension", None, descriptor), label
+
+
+def test_extension_package_definitions():
+    path = (CONTRACT / "fixtures/extension-definitions.json")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    assert _contracts.problems("extension", None, value) == []
+    value["tools"][0]["result"]["$ref"] = "#/$defs/Absent"
+    assert any("lookup" in msg and "#/$defs/Absent" in msg
+               for msg in _contracts.problems("extension", None, value))
+    value["tools"][0]["result"]["$ref"] = "#/$defs/LookupResult"
+    value["$defs"]["LookupResult"] = {"allOf": [{"$ref": "#/$defs/UserName"}]}
+    value["$defs"]["UserName"] = {"$ref": "#/$defs/LookupResult"}
+    assert any("cycle" in msg for msg in _contracts.problems("extension", None, value))
+
+
+def test_python_extension_emits_a_json_declaration():
+    from blockether import vis
+
+    ext = vis.Extension("greeter", description="Say hello.", prompt="Use greet.")
+
+    @ext.tool
+    def greet(name: str) -> str:
+        """Greet a person."""
+        return f"Hello, {name}!"
+
+    @ext.slash("hello")
+    def slash(args):
+        return args
+
+    value = ext.to_declaration()
+    assert _contracts.problems("extension", None, value) == []
+    assert json.loads(json.dumps(value)) == value
+    assert ext.to_declaration() == value
+    assert value["prompt"] == "Use greet."
+    assert value["tools"][0]["id"] == "greet"
+    assert value["tools"][0]["parameters"] == [
+        {"name": "name", "type": "string", "required": True}
+    ]
+    assert "handler" not in value["tools"][0]
+    assert isinstance(value["slash_commands"][0]["handler"], str)
+
+
+def _open_fixture_app(payload):
+    return payload
+
+
+def test_python_contributions_use_the_shared_callback_rows():
+    from blockether import vis
+
+    ext = vis.Extension("fixture", description="Describe the extension.")
+
+    def callback(*args):
+        """Run the fixture callback."""
+
+    ext.hook(when="before", op="eval")(callback)
+    ext.app(placement="session", key="home", title="Home", roles=["leader"])(
+        _open_fixture_app
+    )
+    ext.keybinding("h", label="Hello")(callback)
+    ext.keybinding("n", action="new-session")
+    ext.automation("daily", triggers=[{"kind": "every", "seconds": 86400}])(callback)
+    ext.provider("demo", "Demo")(callback)
+    ext.network_filter(callback)
+    ext.setting(
+        "theme", label="Theme", type="string", default="dark", on_change=callback
+    )
+
+    value, callbacks = ext._declaration()
+    assert _contracts.problems("extension", None, value) == []
+    assert json.loads(json.dumps(value)) == value
+    assert value["apps"][0]["handler"].endswith(":_open_fixture_app")
+    ids = [
+        value[field][0]["handler"]
+        for field in ("hooks", "keybindings", "automations", "network_filters")
+    ] + [
+        value["providers"][0]["callbacks"]["get_token_fn"],
+        value["settings"][0]["on_change"],
+    ]
+    assert len(set(ids)) == len(ids)
+    assert all(callable(callbacks[handler]) for handler in ids)
 
 
 def test_native_preload_accepts_names_but_not_qualified_vars():
@@ -498,6 +597,20 @@ class _Renderer:
                 self.document = outer
         return self.written(title)
 
+    def object_fields(self, node):
+        """Collect fields from the object and its local allOf schemas."""
+        required = set(node.get("required", []))
+        properties = dict(node.get("properties", {}))
+        for member in node.get("allOf", ()):
+            if "$ref" in member and not member["$ref"].startswith("#/"):
+                continue
+            part = self.target(member["$ref"]) if "$ref" in member else member
+            fields, keys = self.object_fields(part)
+            required.update(keys)
+            for key, value in fields.items():
+                properties.setdefault(key, value)
+        return properties, required
+
     def typed_dict(self, title, node):
         # Use the same record for a provider and model pair across the schemas.
         agents = self.documents["agents.json"]["$defs"]
@@ -511,15 +624,7 @@ class _Renderer:
         if self.blocks.get(title):
             return name
         self.blocks[title] = "pending"
-        required = set(node.get("required", []))
-        properties = dict(node["properties"])
-        for member in node.get("allOf", ()):
-            if "$ref" in member and not member["$ref"].startswith("#/"):
-                continue
-            part = self.target(member["$ref"]) if "$ref" in member else member
-            required.update(part.get("required", ()))
-            for key, value in part.get("properties", {}).items():
-                properties.setdefault(key, value)
+        properties, required = self.object_fields(node)
         rows = []
         for key, value in properties.items():
             kind = self.type_of(value, title + _camel(key))
@@ -615,10 +720,12 @@ def render_types(gateway, documents):
                 if status.startswith("2") and "schema" in variant:
                     renderer.named(variant["schema"])
     renderer.named("client_call_result")
+    renderer.named("subscription_ready")
+    renderer.named("parameter", "extension.json")
     head = (
-        '"""Generated gateway wire types. Do not edit.\n\n'
-        "These types come from `vis-contract/schema/gateway.json`.\n"
-        "Run `python tests/test_contracts.py` in `packages/vis-agent` to\n"
+        '"""Generated wire types. Do not edit.\n\n'
+        "These types come from the schemas in `vis-contract/schema/`.\n"
+        "Run `python tests/test_contracts.py` in `sdk/` to\n"
         'write this file again.\n"""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import (\n"
@@ -708,10 +815,22 @@ class _EventRenderer:
         return title, "turn_id" in (required_of(node) & set(properties))
 
     def render(self):
-        variants = self.renderer.gateway["$defs"]["session_event_type"]["oneOf"]
+        definitions = self.renderer.gateway["$defs"]
+        variants = definitions["session_event_type"]["oneOf"]
         classes, names = [], []
         for variant in variants:
             event_type = variant["const"]
+            name = event_type.replace(".", "_")
+            envelope = definitions.get(name, {})
+            if (
+                event_type != "subscription.ready"
+                and envelope.get("properties", {}).get("type", {}).get("const")
+                == event_type
+                and "schema" not in envelope["required"]
+            ):
+                # A control frame has its own envelope. It is not a raw event.
+                self.renderer.named(name)
+                continue
             data, has_turn = self.data_type(event_type, variant["x-vis-payload"])
             name = _camel(event_type) + "Event"
             assert name not in self.renderer.blocks, name
@@ -769,7 +888,7 @@ def _rendered_types():
 def test_response_types_are_current_with_the_gateway_schema():
     # A route response schema that changes without this module gives the SDK stale types.
     assert _TYPES.read_text(encoding="utf-8") == _rendered_types(), (
-        "Run `python tests/test_contracts.py` in packages/vis-agent."
+        "Run `python tests/test_contracts.py` in sdk/."
     )
 
 

@@ -7,6 +7,7 @@ from dateutil import parser
 from scaleway_core.profile import ProfileDefaults
 from .types import (
     GatewayNetworkStatus,
+    GatewayRoutingType,
     GatewayStatus,
     PatRuleProtocol,
     GatewayNetwork,
@@ -51,6 +52,12 @@ def unmarshal_GatewayNetwork(data: Any) -> GatewayNetwork:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("gateway_id", None)
     if field is not None:
@@ -129,6 +136,12 @@ def unmarshal_IP(data: Any) -> IP:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("organization_id", None)
     if field is not None:
         args["organization_id"] = field
@@ -200,6 +213,12 @@ def unmarshal_Gateway(data: Any) -> Gateway:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("organization_id", None)
     if field is not None:
         args["organization_id"] = field
@@ -211,6 +230,18 @@ def unmarshal_Gateway(data: Any) -> Gateway:
         args["project_id"] = field
     else:
         args["project_id"] = None
+
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
 
     field = data.get("type", None)
     if field is not None:
@@ -236,18 +267,6 @@ def unmarshal_Gateway(data: Any) -> Gateway:
     else:
         args["name"] = None
 
-    field = data.get("created_at", None)
-    if field is not None:
-        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
-    else:
-        args["created_at"] = None
-
-    field = data.get("updated_at", None)
-    if field is not None:
-        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
-    else:
-        args["updated_at"] = None
-
     field = data.get("tags", None)
     if field is not None:
         args["tags"] = field
@@ -261,12 +280,6 @@ def unmarshal_Gateway(data: Any) -> Gateway:
         )
     else:
         args["gateway_networks"] = []
-
-    field = data.get("bastion_enabled", None)
-    if field is not None:
-        args["bastion_enabled"] = field
-    else:
-        args["bastion_enabled"] = False
 
     field = data.get("ipv4", None)
     if field is not None:
@@ -285,6 +298,12 @@ def unmarshal_Gateway(data: Any) -> Gateway:
         args["can_upgrade_to"] = field
     else:
         args["can_upgrade_to"] = None
+
+    field = data.get("bastion_enabled", None)
+    if field is not None:
+        args["bastion_enabled"] = field
+    else:
+        args["bastion_enabled"] = False
 
     field = data.get("bastion_port", None)
     if field is not None:
@@ -310,6 +329,12 @@ def unmarshal_Gateway(data: Any) -> Gateway:
     else:
         args["bastion_allowed_ips"] = []
 
+    field = data.get("routing_type", None)
+    if field is not None:
+        args["routing_type"] = field
+    else:
+        args["routing_type"] = GatewayRoutingType.UNKNOWN_ROUTING_TYPE
+
     field = data.get("zone", None)
     if field is not None:
         args["zone"] = field
@@ -332,6 +357,12 @@ def unmarshal_PatRule(data: Any) -> PatRule:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("gateway_id", None)
     if field is not None:
@@ -650,6 +681,9 @@ def marshal_CreateGatewayRequest(
 
     if request.bastion_port is not None:
         output["bastion_port"] = request.bastion_port
+
+    if request.routing_type is not None:
+        output["routing_type"] = request.routing_type
 
     return output
 

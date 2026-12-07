@@ -15,8 +15,9 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import auth, hosting
+from . import auth, hosting, locks
 from .agent_mcp import enabled as agent_mcp_enabled
+from .backup import BackupRefused
 from .envvars import EnvError, public as envvars_public
 from .routes_auth import _auth_method
 from .routes_base import EnvVarReq, _origin
@@ -220,6 +221,7 @@ def _hub_routes(
         sharing, group and outputs. Anyone who can edit it; the change is a
         save in its code history (``exuvia.json``)."""
         await asyncio.to_thread(require, project, "editor")
+        locks.refuse(hub.locks, project)
         ctx = await hub.get(project)
         try:
             await asyncio.to_thread(ctx.ws.set_settings, name=body.name)
@@ -231,9 +233,10 @@ def _hub_routes(
     @app.delete("/api/projects/{project}")
     async def project_delete(project: str) -> dict[str, Any]:
         require(project, "owner")
+        locks.refuse(hub.locks, project)
         try:
             await hub.delete(project)
-        except StillInUse as e:
+        except (StillInUse, BackupRefused) as e:
             raise HTTPException(409, str(e)) from e
         return {"ok": True}
 

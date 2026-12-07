@@ -345,6 +345,22 @@ class C2CNodeTransport:
             raise
         return response["path"]
 
+    def open_file_pull(self, message: dict, reconnecting: bool):
+        operator_name = message["operator_name"]
+        route = None
+        if reconnecting:
+            route = discover_route(
+                self.client.node_id, self.client.instance_id, operator_name,
+                self.client.registry, self.client.request_tracker, force_probe=True,
+            )
+        route = route or self._route(operator_name)
+        if route is None:
+            raise ConnectionError(f"探测不到节点 {operator_name}")
+        self._validate_local_route(route)
+        return self.client.registry.open_stream(
+            route[1], {**message, "route": route[1:], "force_probe": reconnecting},
+        )
+
     def close(self) -> None:
         pass
 

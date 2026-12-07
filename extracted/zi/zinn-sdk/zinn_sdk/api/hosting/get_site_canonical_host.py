@@ -93,6 +93,9 @@ def sync_detailed(
     covering only the canonical host puts a full-page security interstitial in front of the alias and
     the visitor never reaches the redirect at all. Requires `sites.view`.
 
+    A site on a deeper subdomain answers `200` with `www_choice_applies: false` rather than `422`:
+    reading the plan is not choosing www.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -133,6 +136,9 @@ def sync(
     covering only the canonical host puts a full-page security interstitial in front of the alias and
     the visitor never reaches the redirect at all. Requires `sites.view`.
 
+    A site on a deeper subdomain answers `200` with `www_choice_applies: false` rather than `422`:
+    reading the plan is not choosing www.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -167,6 +173,9 @@ async def asyncio_detailed(
     testing in a browser. TLS is negotiated on the name being redirected *from*, so a certificate
     covering only the canonical host puts a full-page security interstitial in front of the alias and
     the visitor never reaches the redirect at all. Requires `sites.view`.
+
+    A site on a deeper subdomain answers `200` with `www_choice_applies: false` rather than `422`:
+    reading the plan is not choosing www.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -205,6 +214,9 @@ async def asyncio(
     testing in a browser. TLS is negotiated on the name being redirected *from*, so a certificate
     covering only the canonical host puts a full-page security interstitial in front of the alias and
     the visitor never reaches the redirect at all. Requires `sites.view`.
+
+    A site on a deeper subdomain answers `200` with `www_choice_applies: false` rather than `422`:
+    reading the plan is not choosing www.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

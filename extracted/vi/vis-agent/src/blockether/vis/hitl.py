@@ -106,7 +106,11 @@ def _validate_ask(args: dict[str, Any]) -> None:
 
 @operation("hitl.ask", result=_answer, validate=_validate_ask)
 def ask(title: str, *nodes: Mapping[str, Any], **options: Any) -> Answer:
-    """Show an input form and wait for its answer."""
+    """Show an input form and wait for its answer.
+
+    A field can use a synchronous validator that accepts its value and,
+    optionally, all values in the form.
+    """
     ...
 
 

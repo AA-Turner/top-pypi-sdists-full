@@ -11,8 +11,8 @@ from uuid import uuid4, UUID
 
 import pytz
 
-from edn_format import edn_lex, edn_parse, \
-    loads, dumps, Keyword, Symbol, ImmutableDict, ImmutableList, Char, \
+from edn_format import edn_dump, edn_lex, edn_parse, \
+    loads, dumps, to_python, Keyword, Symbol, ImmutableDict, ImmutableList, Char, \
     MetadataValue, TaggedElement, add_tag, remove_tag, tag, \
     EDNDecodeError
 from edn_format.compat import _PY3, unicode
@@ -661,6 +661,63 @@ class EdnTest(unittest.TestCase):
         self.assertIsInstance(cat, Cat)
         self.assertEqual("Alex", cat.name)
 
+    def test_legacy_ply_kwargs_ignored(self):
+        self.assertEqual([1, 2], loads("[1 2]", debug=True, write_ply_tables=False))
+        self.assertEqual([[1], [2]], edn_parse.parse_all("[1] [2]", debug=True, write_ply_tables=False))
+
+    def test_lexer_input_and_token_interface(self):
+        lexer = edn_lex.lex()
+        lexer.input(":a 1")
+        self.assertEqual("LexToken(KEYWORD,Keyword(a),1,0)", repr(lexer.token()))
+        self.assertEqual("LexToken(INTEGER,1,1,3)", repr(lexer.token()))
+        self.assertIsNone(lexer.token())
+
+    def test_parser_edge_cases(self):
+        import decimal
+
+        self.check_parse_all([0, 1], "01")
+        self.check_parse(-26, "-0x1a")
+        self.check_parse(255, "+0xFF")
+        self.check_parse(decimal.Decimal("1e-5"), "1e-5M")
+        self.check_parse(decimal.Decimal("1.5e+2"), "1.5e+2M")
+        self.check_parse(decimal.Decimal("0"), "0M")
+        self.check_parse([1, 2], "[1 ; comment\n 2] ; eof comment")
+        self.check_parse([Keyword("a"), 1], b"[:a 1]")
+        self.check_parse(datetime.date(2020, 1, 1), '#inst #_ "bad" "2020-01-01"')
+        self.check_parse(
+            MetadataValue(ImmutableDict({Keyword("a"): 1}), Keyword("keep")),
+            "^{:a 1} #_ :skip :keep",
+        )
+
+    def test_malformed_inputs(self):
+        for bad_input in (
+            "[1 2)", "{1 2]", "(1 2}",
+            "]", "}", ")",
+            "[", "{", "(", "#{",
+            "{:a}", '"abc', r'"abc\"',
+            "`", "#1", "#:ns 1",
+        ):
+            with self.assertRaises(EDNDecodeError, msg=bad_input):
+                loads(bad_input)
+
+    def test_deep_nesting(self):
+        n = 500
+        nested_vec = loads("[" * n + "]" * n)
+        cur = nested_vec
+        for _ in range(n - 1):
+            self.assertEqual(1, len(cur))
+            cur = cur[0]
+        self.assertEqual(ImmutableList([]), cur)
+
+        nested_list = loads("(" * n + ")" * n)
+        cur = nested_list
+        for _ in range(n - 1):
+            self.assertEqual(1, len(cur))
+            cur = cur[0]
+        self.assertEqual((), cur)
+
+        self.assertEqual([1], loads("[" + "#_ " * n + "0 " * n + "1]"))
+
 
 class EdnInstanceTest(unittest.TestCase):
     def test_hashing(self):
@@ -754,6 +811,282 @@ class MetadataTest(unittest.TestCase):
         # transparent comparison with the raw value
         self.assertEqual(a, [1, 2])
         self.assertNotEqual(a, [1, 2, 3])
+
+
+class ToPythonTest(unittest.TestCase):
+    def test_nested_maps_vectors_lists_and_keywords(self):
+        result = to_python(loads("{:a [1 {:b :c}] :d (:e 2)}"))
+        self.assertEqual(result, {'a': [1, {'b': 'c'}], 'd': ('e', 2)})
+        self.assertIs(type(result), dict)
+        self.assertIs(type(result['a']), list)
+        self.assertIs(type(result['a'][1]), dict)
+        self.assertIs(type(result['d']), tuple)
+
+    def test_preserve_keyword_namespaces(self):
+        result = to_python(loads("#:ns {:a :other/b}"))
+        self.assertEqual(result, {'ns/a': 'other/b'})
+        self.assertIs(type(result), dict)
+
+    def test_sets_converted_with_hashable_elements(self):
+        simple = to_python(loads("#{:a :b}"))
+        self.assertEqual(simple, {'a', 'b'})
+        self.assertIs(type(simple), set)
+
+        compound = to_python(loads("#{[1 2]}"))
+        self.assertEqual(compound, {ImmutableList([1, 2])})
+        self.assertIs(type(compound), set)
+
+    def test_compound_map_keys_stay_hashable(self):
+        result = to_python(loads("{{:x 1} :y (:k 1) :z}"))
+        self.assertIs(type(result), dict)
+        self.assertEqual(result[ImmutableDict({Keyword('x'): 1})], 'y')
+        self.assertEqual(result[('k', 1)], 'z')
+
+    def test_unwrap_metadata_value(self):
+        result = to_python(loads('^{:doc "hi"} {:a :b}'))
+        self.assertEqual(result, {'a': 'b'})
+        self.assertIs(type(result), dict)
+
+    def test_plain_python_containers_and_scalars(self):
+        obj = {
+            Keyword('list'): [Keyword('k'), Symbol('foo'), Char('x'), None, 42],
+            'set': {Keyword('s')},
+        }
+        result = to_python(obj)
+        self.assertEqual(result, {
+            'list': ['k', Symbol('foo'), Char('x'), None, 42],
+            'set': {'s'},
+        })
+        self.assertIs(type(result), dict)
+        self.assertIs(type(result['list']), list)
+        self.assertIs(type(result['set']), set)
+        self.assertIsInstance(result['list'][1], Symbol)
+        self.assertIsInstance(result['list'][2], Char)
+
+    def test_lossy_key_collision_last_wins(self):
+        result = to_python(loads('{:a 1 "a" 2}'))
+        self.assertEqual(result, {'a': 2})
+        self.assertIs(type(result), dict)
+
+
+class DumpDefaultTest(unittest.TestCase):
+    def test_top_level_custom_object(self):
+        class Point(object):
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+            def __str__(self):
+                return "Point({}, {})".format(self.x, self.y)
+
+        p = Point(1, 2)
+        result = dumps(p, default=lambda o: [o.x, o.y])
+        self.assertEqual(result, "[1 2]")
+        self.assertEqual(
+            edn_dump.udump(p, default=lambda o: [o.x, o.y]),
+            "[1 2]",
+        )
+
+    def test_falsy_and_primitive_values_returned_by_default(self):
+        class Box(object):
+            def __init__(self, value):
+                self.value = value
+
+        cases = (
+            ("nil", None, "nil"),
+            ("false", False, "false"),
+            ("zero", 0, "0"),
+            ("empty string", "", '""'),
+            ("empty vector", [], "[]"),
+            ("empty map", {}, "{}"),
+        )
+        for label, value, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(
+                    dumps(Box(value), default=lambda o: o.value),
+                    expected,
+                )
+
+    def test_nested_custom_objects_in_containers_and_metadata(self):
+        class Token(object):
+            def __init__(self, value):
+                self.value = value
+
+            def __hash__(self):
+                return hash(self.value)
+
+            def __eq__(self, other):
+                return isinstance(other, Token) and self.value == other.value
+
+        def encode(o):
+            if isinstance(o, Token):
+                return o.value
+            raise TypeError(o)
+
+        self.assertEqual(dumps([Token(1), Token(2)], default=encode), "[1 2]")
+        self.assertEqual(
+            dumps(ImmutableList([Token(1)]), default=encode), "[1]"
+        )
+        self.assertEqual(dumps((Token(1), Token(2)), default=encode), "(1 2)")
+        self.assertEqual(dumps({Token(1)}, default=encode), "#{1}")
+        self.assertEqual(dumps(frozenset([Token(1)]), default=encode), "#{1}")
+        self.assertEqual(
+            dumps({Token(Keyword("k")): Token("v")}, default=encode),
+            '{:k "v"}',
+        )
+        self.assertEqual(
+            dumps(ImmutableDict({Token(Keyword("k")): Token(1)}), default=encode),
+            "{:k 1}",
+        )
+        meta_obj = MetadataValue(
+            Token({Keyword("tag"): Token("custom")}),
+            Token([Token(1)]),
+        )
+        self.assertEqual(
+            dumps(meta_obj, default=encode),
+            '^{:tag "custom"} [1]',
+        )
+
+    def test_preserves_formatting_options(self):
+        class Record(object):
+            def __init__(self, data):
+                self.data = data
+
+        raw = [{"b": 2, "a": 1}]
+        wrapped = [Record({"b": 2, "a": 1})]
+        opts = dict(indent=2, keyword_keys=True, sort_keys=True)
+        self.assertEqual(
+            dumps(wrapped, default=lambda o: o.data, **opts),
+            dumps(raw, **opts),
+        )
+        self.assertEqual(
+            dumps(Record({3, 1, 2}), default=lambda o: o.data, sort_sets=True),
+            "#{1 2 3}",
+        )
+        self.assertEqual(
+            dumps(
+                Record(b"caf\xe9"),
+                default=lambda o: o.data,
+                string_encoding="latin-1",
+            ),
+            u'"caf\xe9"',
+        )
+
+    def test_chained_conversions_and_tagged_element(self):
+        class Outer(object):
+            def __init__(self, inner):
+                self.inner = inner
+
+        class Inner(object):
+            def __init__(self, value):
+                self.value = value
+
+        class TaggedPoint(TaggedElement):
+            def __init__(self, coords):
+                self.coords = coords
+
+            def __str__(self):
+                return "#pt [{} {}]".format(self.coords[0], self.coords[1])
+
+        def encode(o):
+            if isinstance(o, Outer):
+                return o.inner
+            if isinstance(o, Inner):
+                return o.value
+            raise TypeError(o)
+
+        self.assertEqual(dumps(Outer(Inner([1, 2])), default=encode), "[1 2]")
+        self.assertEqual(
+            dumps(Inner((3, 4)), default=lambda o: TaggedPoint(o.value)),
+            "#pt [3 4]",
+        )
+
+    def test_repeated_shared_object_not_treated_as_cycle(self):
+        class Point(object):
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        class Pair(object):
+            def __init__(self, item):
+                self.item = item
+
+        p = Point(1, 2)
+
+        def encode(o):
+            if isinstance(o, Point):
+                return [o.x, o.y]
+            if isinstance(o, Pair):
+                return [o.item, o.item]
+            raise TypeError(o)
+
+        self.assertEqual(dumps([p, p], default=encode), "[[1 2] [1 2]]")
+        self.assertEqual(dumps(Pair(p), default=encode), "[[1 2] [1 2]]")
+
+    def test_builtin_types_and_tagged_element_bypass_default(self):
+        class CustomTag(TaggedElement):
+            def __str__(self):
+                return '#custom "ok"'
+
+        def fail_if_called(o):
+            raise AssertionError("default should not be called for {!r}".format(o))
+
+        payload = {
+            Keyword("nil"): None,
+            Keyword("bool"): True,
+            Keyword("num"): [1, 1.5, fractions.Fraction(1, 2)],
+            Keyword("str"): "hello",
+            Keyword("sym"): Symbol("foo"),
+            Keyword("char"): Char("a"),
+            Keyword("tuple"): (1, 2),
+            Keyword("set"): {3},
+            Keyword("meta"): MetadataValue({Keyword("m"): 1}, [2]),
+            Keyword("tag"): CustomTag(),
+        }
+        result = dumps(payload, default=fail_if_called)
+        self.assertIn('#custom "ok"', result)
+
+    def test_raises_not_implemented_without_default(self):
+        class Unsupported(object):
+            pass
+
+        with self.assertRaises(NotImplementedError):
+            dumps(Unsupported())
+        with self.assertRaises(NotImplementedError):
+            dumps(Unsupported(), default=None)
+
+    def test_propagates_exception_from_default(self):
+        class Unsupported(object):
+            pass
+
+        def reject(o):
+            raise TypeError("cannot serialize {!r}".format(type(o).__name__))
+
+        with self.assertRaises(TypeError) as ctx:
+            dumps(Unsupported(), default=reject)
+        self.assertIn("Unsupported", str(ctx.exception))
+
+    def test_detects_circular_references(self):
+        class Node(object):
+            def __init__(self, target=None):
+                self.target = target
+
+        self_node = Node()
+        node_a = Node()
+        node_b = Node(node_a)
+        node_a.target = node_b
+        list_node = Node()
+
+        cases = (
+            ("self-return", self_node, lambda o: o),
+            ("mutual two-object loop", node_a, lambda o: o.target),
+            ("nested container loop", list_node, lambda o: [o]),
+        )
+        for cycle_kind, obj, encoder in cases:
+            with self.subTest(cycle_kind=cycle_kind):
+                with self.assertRaises(ValueError) as ctx:
+                    dumps(obj, default=encoder)
+                self.assertIn("Circular reference", str(ctx.exception))
 
 
 if __name__ == "__main__":

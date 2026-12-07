@@ -69,7 +69,10 @@ split    propose the build issues of an approved spec, for the criteria its Issu
           until they are filed: replace {Bk} with each issue's number as it is created.
           --milestone T puts each in milestone T (a "milestone:" line, and a "milestone"
           key in --json); without it none has one. --json prints the same as one JSON object.
-          Before it prints any, it runs contradictions on the spec at --base REF (default
+          It splits the spec as merged at --base REF (default origin/main), the approved
+          text: a spec REF lacks, or a working copy that differs from it, exits 2 naming
+          the file and prints no build issue (#2343).
+          Before it prints any, it runs contradictions on that text at --base REF (default
           origin/main), since the code may have moved since the spec merged: a finding
           prints each on stderr, no build issue, and exits 1; a REF git can't read exits 2
 same-approval
@@ -83,7 +86,9 @@ same-approval
           at REF, or the built-in one), the same D-n ids in another shape under
           Decisions relied on, and a D-n the pull request claims (a heading its change to
           the decisions log adds, matched by its title) renumbered, with the lines citing
-          it. Exit 1 prints each remaining difference by section: what changed since the
+          it, and so a criterion id the change adds at ANSWERED_HEAD, S-NNN-k, renumbered at
+          HEAD because HEAD's merge-base holds S-NNN-k with other text, its text after the
+          id the same (S-122-11). Exit 1 prints each remaining difference by section: what changed since the
           answer. Run it in the repo's checkout
 contradictions
           what one spec's Behaviour and Acceptance criteria name in code spans that the
@@ -952,8 +957,11 @@ def split(
         print(f"{spec.id}: every criterion is in a build issue already")
         return 0
     issues = task_graph(spec, groups, after, repo, milestone)
+    # #2343: the approved text is the spec as merged at base, so a working copy edited since
+    # (an approval nobody gave) stops the split before anything is printed
+    approved = approved_text(spec.path, base)
     # S-099-10: the code may have moved since the spec merged, so contradictions runs again at base
-    findings = find_contradictions(spec.path, base, None)
+    findings = find_contradictions(spec.path, base, None, text=approved)
     if findings:
         for finding in findings:
             print(finding_line(spec.path.as_posix(), finding), file=sys.stderr)
@@ -1086,6 +1094,36 @@ def renumbering(answered: dict[int, str], now: dict[int, str]) -> dict[int, int]
     return moved
 
 
+def criteria_in(text: str, spec_id: str) -> dict[int, str]:
+    """The spec's criteria, k to the text after `S-NNN-k`, for its own id"""
+    found = {}
+    for line in text.splitlines():
+        m = CRITERION.match(line)
+        if m is not None and f"S-{m.group(1)}" == spec_id:
+            found[int(m.group(2))] = m.group(3).strip()
+    return found
+
+
+def forced_renumbering(spec_id: str, answered_base: str, answered: str, head_base: str, head: str) -> dict[int, int]:
+    """S-122-11, D-140: each criterion id the pull request's change adds at the answered head,
+    k, that the judged head's merge-base holds with other text, to the id the judged head adds
+    the same text under instead, a k' its merge-base hasn't: a renumbering the base forced. A
+    text one of a kind on both sides only, as renumbering() maps a claimed D-n"""
+    before, then = criteria_in(answered_base, spec_id), criteria_in(answered, spec_id)
+    base_now, now = criteria_in(head_base, spec_id), criteria_in(head, spec_id)
+    added_then = {k: t for k, t in then.items() if k not in before}
+    added_now = {k: t for k, t in now.items() if k not in base_now}
+    moved = {}
+    for k, text in added_then.items():
+        if k not in base_now or base_now[k] == text:
+            continue  # the base didn't take k, or took it with this very text: nothing forced
+        same_then = [n for n, t in added_then.items() if t == text]
+        later = [n for n, t in added_now.items() if t == text]
+        if len(same_then) == len(later) == 1 and later[0] != k:
+            moved[k] = later[0]
+    return moved
+
+
 def change(before: list[str], after: list[str]) -> tuple[list[str], list[str]]:
     """The blocks a patch from before to after removes, and the ones it adds"""
     removed: list[str] = []
@@ -1129,6 +1167,17 @@ def same_approval(path: str, answered_ref: str, head_ref: str, base_ref: str) ->
     placeholder = blocks(template_text.replace("S-NNN", spec_id))
     moved = renumbering(claimed(answered_base, answered), claimed(head_base, head))
     answered_text = DECISION_ID.sub(lambda m: f"D-{moved.get(int(m.group(1)), int(m.group(1)))}", texts[answered_ref])
+    # S-122-11: a criterion the base forced to another id reads as format, mapped as a claimed D-n is
+    forced = forced_renumbering(
+        spec_id,
+        file_at(answered_base, path) or "",
+        texts[answered_ref],
+        file_at(head_base, path) or "",
+        texts[head_ref],
+    )
+    if forced:
+        own = re.compile(rf"(?<![\w-]){spec_id}-(\d+)(?!\d)")
+        answered_text = own.sub(lambda m: f"{spec_id}-{forced.get(int(m.group(1)), int(m.group(1)))}", answered_text)
     then = (format_free(file_at(answered_base, path) or "", placeholder), format_free(answered_text, placeholder))
     now = (format_free(file_at(head_base, path) or "", placeholder), format_free(texts[head_ref], placeholder))
     names = [s for s in (PREAMBLE, *SECTIONS) if any(s in side for side in (*then, *now))]
@@ -1451,13 +1500,34 @@ def repo_path(path: Path) -> str | None:
         return None
 
 
-def find_contradictions(path: Path, base: str, decisions: str | None, new_only: bool = False) -> list[Finding]:
+def approved_text(path: Path, base: str) -> str:
+    """The spec's text as merged at base (`git show <base>:<path>`, the path relative to the
+    repo's top level in posix form); a spec base lacks, or a working copy that differs from
+    it, raises (#2343)"""
+    rel = repo_path(path)
+    if rel is None:
+        raise SpecError(f"{path.as_posix()} is outside the git repository; split reads the spec at {base}")
+    text = file_at(commit_of(base), rel)
+    if text is None:
+        raise SpecError(f"{rel} is not at {base}; only a spec merged there is split")
+    if path.read_text(encoding="utf-8") != text:
+        raise SpecError(
+            f"{rel} differs from its copy at {base}; split reads the approved text there, "
+            "so revert the working copy's edits or land them through a pull request first"
+        )
+    return text
+
+
+def find_contradictions(
+    path: Path, base: str, decisions: str | None, new_only: bool = False, text: str | None = None
+) -> list[Finding]:
     """The spec's findings against the code at base and the decisions log, by line; a missing
     spec file, a spec parse refuses, or a base git can't read raises. With new_only, only the
-    findings the spec's copy at base doesn't also yield (S-099-14)"""
+    findings the spec's copy at base doesn't also yield (S-099-14). With text, the spec's text
+    is that (split's, read at base) instead of the file's"""
     if not path.is_file():
         raise SpecError(f"no spec file {path.as_posix()}")
-    spec, problems = parse(path)
+    spec, problems = parse(path, text)
     if spec is None:
         raise SpecError(problems[0])
     tree = Tree(commit_of(base), base)

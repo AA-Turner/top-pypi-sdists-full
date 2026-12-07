@@ -60,6 +60,7 @@ from .types import (
     PublicCatalogProductPropertiesApacheKafka,
     PublicCatalogProductPropertiesAppleSilicon,
     PublicCatalogProductPropertiesBlockStorage,
+    PublicCatalogProductPropertiesCockpit,
     PublicCatalogProductPropertiesDedibox,
     PublicCatalogProductPropertiesElasticMetal,
     PublicCatalogProductPropertiesFileStorage,
@@ -82,6 +83,7 @@ from .types import (
     PublicCatalogProductPropertiesServerlessFunctions,
     PublicCatalogProductPropertiesServerlessJobs,
     PublicCatalogProductPropertiesServerlessSqlDatabase,
+    PublicCatalogProductPropertiesSupportPlan,
     PublicCatalogProductEnvironmentalImpactEstimation,
     PublicCatalogProductLocality,
     PublicCatalogProductPrice,
@@ -1015,6 +1017,19 @@ def unmarshal_PublicCatalogProductPropertiesBlockStorage(
     return PublicCatalogProductPropertiesBlockStorage(**args)
 
 
+def unmarshal_PublicCatalogProductPropertiesCockpit(
+    data: Any,
+) -> PublicCatalogProductPropertiesCockpit:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'PublicCatalogProductPropertiesCockpit' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    return PublicCatalogProductPropertiesCockpit(**args)
+
+
 def unmarshal_PublicCatalogProductPropertiesDedibox(
     data: Any,
 ) -> PublicCatalogProductPropertiesDedibox:
@@ -1696,6 +1711,19 @@ def unmarshal_PublicCatalogProductPropertiesServerlessSqlDatabase(
     return PublicCatalogProductPropertiesServerlessSqlDatabase(**args)
 
 
+def unmarshal_PublicCatalogProductPropertiesSupportPlan(
+    data: Any,
+) -> PublicCatalogProductPropertiesSupportPlan:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'PublicCatalogProductPropertiesSupportPlan' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    return PublicCatalogProductPropertiesSupportPlan(**args)
+
+
 def unmarshal_PublicCatalogProductEnvironmentalImpactEstimation(
     data: Any,
 ) -> PublicCatalogProductEnvironmentalImpactEstimation:
@@ -1970,6 +1998,20 @@ def unmarshal_PublicCatalogProductProperties(
         )
     else:
         args["file_storage"] = None
+
+    field = data.get("cockpit", None)
+    if field is not None:
+        args["cockpit"] = unmarshal_PublicCatalogProductPropertiesCockpit(field)
+    else:
+        args["cockpit"] = None
+
+    field = data.get("support_plan", None)
+    if field is not None:
+        args["support_plan"] = unmarshal_PublicCatalogProductPropertiesSupportPlan(
+            field
+        )
+    else:
+        args["support_plan"] = None
 
     return PublicCatalogProductProperties(**args)
 

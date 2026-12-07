@@ -61,6 +61,7 @@ and the last warmup bar was still forming then, its close is awaited like
 any other slot's: the history supplies it when the socket does not.
 """
 import asyncio
+import inspect
 import logging
 import sys
 import time
@@ -585,6 +586,21 @@ _CLOSED_WINDOW_SLEEP_S = 30.0
 # shrink it.
 _FEED_STALE_FLOOR_S = 90.0
 
+# Longest single wait of the live loop for the next socket update: the cadence
+# of its ``is_connected`` healthcheck and of the stop check, which ends the
+# stream at most this late after a stop request. A watchdog, probe or deadline
+# falling sooner shortens the wait. Exposed at module scope so tests can shrink
+# it instead of spending the full cadence on every teardown.
+_LIVE_WAIT_CAP_S = 2.0
+
+# Cadence of ``can_shutdown()`` polls during the graceful shutdown. Exposed at
+# module scope so tests can shrink it.
+_SHUTDOWN_POLL_S = 1.0
+
+# Shortest join of the producer thread when the startup fails, however short the
+# provider's connect timeout. Exposed at module scope so tests can shrink it.
+_STARTUP_JOIN_FLOOR_S = 1.0
+
 # Cadence of WARNING-level idle-synth reminders within one idle streak:
 # the first synth of a streak warns, then every Nth; the rest are DEBUG.
 _SYNTH_WARN_EVERY = 10
@@ -738,6 +754,39 @@ async def _connect_closing_if_abandoned(provider: LiveProviderPlugin,
         pass
 
 
+def _close_cancel_ignoring_task(task: 'asyncio.Task') -> bool:
+    """Close the coroutine of a task that keeps suppressing its cancellation.
+
+    Called by the owned loop's exit sweep once its grace window is over. Closing
+    the coroutine raises ``GeneratorExit`` at the ``await`` it is suspended on,
+    which a ``CancelledError`` handler does not catch, so the provider code's own
+    cleanup (``finally`` blocks, ``async with`` exits that need no further
+    ``await``) runs now, on the provider thread, while the loop is still open.
+    The task itself is still pending after that; one more cancel wakes it, and
+    its next step throws into the closed coroutine, which ends it cancelled.
+
+    :param task: A task still pending after the sweep's cancel and grace window.
+    :return: ``True`` when the coroutine is closed and the task will end on the
+             next loop iteration; ``False`` when it cannot be closed (not a
+             native coroutine, or one that ignores ``GeneratorExit`` too).
+    """
+    coro = task.get_coro()
+    if not inspect.iscoroutine(coro):
+        return False
+    # Provider cleanup that raises still closes the coroutine; one that ignores
+    # GeneratorExit raises RuntimeError and stays suspended. The state check
+    # below tells the two apart.
+    # noinspection PyBroadException
+    try:
+        coro.close()
+    except Exception:  # noqa: BLE001
+        pass
+    if inspect.getcoroutinestate(coro) != inspect.CORO_CLOSED:
+        return False
+    task.cancel()
+    return True
+
+
 def _close_owned_loop(loop: 'asyncio.AbstractEventLoop') -> None:
     """Close the runner-owned provider loop, sweeping leftovers with a bound.
 
@@ -749,7 +798,11 @@ def _close_owned_loop(loop: 'asyncio.AbstractEventLoop') -> None:
     hangs on that provider's goodwill. Everything that matters — ``can_shutdown``
     polling, ``disconnect()``, the window for late handshakes to close themselves
     — has already run in ``_graceful_shutdown`` by the time we get here, so what
-    is still pending gets a grace window and then the loop closes without it.
+    is still pending gets a grace window. A task that ignores its cancellation
+    even then is closed hard (:func:`_close_cancel_ignoring_task`) rather than
+    left pending on a closed loop, where it could never run again and the
+    garbage collector would finalise it at some arbitrary later point, on
+    whichever thread triggered the collection.
 
     :param loop: The loop this runner created and therefore owns.
     """
@@ -760,14 +813,23 @@ def _close_owned_loop(loop: 'asyncio.AbstractEventLoop') -> None:
                 task.cancel()
             loop.run_until_complete(
                 asyncio.wait(pending, timeout=_LOOP_SWEEP_GRACE_S))
+            stuck = [t for t in pending if not t.done()]
+            if stuck:
+                logger.warning(
+                    "%d provider task(s) ignored their cancellation; closing them "
+                    "with the provider loop", len(stuck))
+                closed = [t for t in stuck if _close_cancel_ignoring_task(t)]
+                if closed:
+                    loop.run_until_complete(
+                        asyncio.wait(closed, timeout=_LOOP_SWEEP_GRACE_S))
             for task in pending:
                 if task.done() and not task.cancelled():
                     task.exception()  # consume, never logged as unretrieved
-            stuck = sum(1 for t in pending if not t.done())
-            if stuck:
+            unclosable = sum(1 for t in pending if not t.done())
+            if unclosable:
                 logger.warning(
-                    "%d provider task(s) ignored their cancellation; closing the "
-                    "provider loop without them", stuck)
+                    "%d provider task(s) refused to close; closing the provider "
+                    "loop without them", unclosable)
         # The two wind-down steps ``asyncio.run`` also performs — bounded here,
         # because provider code reaches both. ``shutdown_asyncgens`` runs the
         # ``aclose()`` finalisation of the provider's own feed generators, and
@@ -969,7 +1031,7 @@ def live_ohlcv_generator(
     # swallows its cancellation keeps the loop's exit-time task sweep, and with
     # it the thread, alive for the whole grace window — so an unbounded (or
     # two-minute) join would only delay handing the caller the real error.
-    startup_join_timeout = min(max(connect_timeout_seconds, 1.0), 10.0)
+    startup_join_timeout = min(max(connect_timeout_seconds, _STARTUP_JOIN_FLOOR_S), 10.0)
     # Holds the exception from a fast-failing ``provider.connect()``. Appended
     # before ``connected_event`` is set (so the construction-site read below
     # synchronises on the event and observes it), letting the caller re-raise
@@ -1055,7 +1117,7 @@ def live_ohlcv_generator(
                                shutdown_timeout)
                 break
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(_SHUTDOWN_POLL_S)
 
         # Snapshot the abandoned handshakes that are STILL in flight before
         # disconnecting: a provider that swallowed its cancellation can finish
@@ -2202,8 +2264,8 @@ def live_ohlcv_generator(
                         pending_connection_error = ConnectionError(renew_reason)
                     continue
 
-                # Cap the per-iteration wait at 2 s for the existing
-                # is_connected healthcheck cadence; if a missed-bar
+                # Cap the per-iteration wait at ``_LIVE_WAIT_CAP_S`` for the
+                # existing is_connected healthcheck cadence; if a missed-bar
                 # deadline or a probe falls sooner, shorten the wait so the
                 # watchdog fires promptly when the WS goes idle. A slot that
                 # waits for its history answer leaves the deadline to the probe;
@@ -2215,7 +2277,7 @@ def live_ohlcv_generator(
                              or not _market_open_at(awaited_slot))):
                     next_due_ms = min(next_due_ms, _slot_close(awaited_slot) + bar_grace_ms)
                 effective_timeout = min(
-                    2.0, max(0.05, (next_due_ms - time.time() * 1000.0) / 1000.0))
+                    _LIVE_WAIT_CAP_S, max(0.05, (next_due_ms - time.time() * 1000.0) / 1000.0))
 
                 # A held update goes on once the slot it waited behind is settled,
                 # or once the awaited slot is in a closed session, which is never

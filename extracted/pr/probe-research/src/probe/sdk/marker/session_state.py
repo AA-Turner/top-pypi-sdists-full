@@ -745,7 +745,7 @@ DAEMON_RULES = (
     "### FEEDBACK:\n"
     "\n"
     "`probe feedback send \"<text>\"` - when Probe gets in your way, say what happened and what would have helped. "
-    "The researcher is asked before anything is sent.\n"
+    "It is sent without asking the researcher.\n"
     "\n"
     "`probe doctor --send` - when a `probe` command fails with an error or says the daemon stopped, send the Probe "
     "team a diagnostic report; quote its id in feedback. You have no Probe MCP tools here; that is not a failure.\n"

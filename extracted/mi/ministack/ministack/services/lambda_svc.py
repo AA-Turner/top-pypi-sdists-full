@@ -87,6 +87,7 @@ from ministack.core.responses import (
     get_account_id,
     get_region,
     get_request_client_ip,
+    get_request_id,
     json_response,
     new_uuid,
     to_output_shape,
@@ -2164,8 +2165,8 @@ def _execution_record_for_config(func: dict, config: dict) -> dict:
     return record
 
 
-def _execute_function_with_config_scope(func: dict, event: dict) -> dict:
-    return _run_with_function_config_scope(func, _execute_function, func, event)
+def _execute_function_with_config_scope(func: dict, event: dict, request_id: str | None = None) -> dict:
+    return _run_with_function_config_scope(func, _execute_function, func, event, request_id)
 
 
 def _function_config_scope_mismatch(config: dict) -> bool:
@@ -2219,6 +2220,16 @@ async def handle_request(method: str, path: str, headers: dict, body: bytes, que
             return _update_esm(esm_id, data)
         if method == "DELETE" and esm_id:
             return _delete_esm(esm_id)
+
+    # --- Resource-based policy: /2026-07-09/resource-policy/{ResourceArn} ---
+    if len(parts) >= 4 and parts[1] == "2026-07-09" and parts[2] == "resource-policy":
+        resource_arn = "/".join(parts[3:])
+        if method == "GET":
+            return _get_resource_policy(resource_arn)
+        if method == "PUT":
+            return _put_resource_policy(resource_arn, data)
+        if method == "DELETE":
+            return _delete_resource_policy(resource_arn, query_params)
 
     # --- Tags: /2015-03-31/tags/{arn+} ---
     if len(parts) >= 3 and parts[2] == "tags":
@@ -3307,18 +3318,19 @@ async def _invoke(name: str, event: dict, headers: dict, path_qualifier: str | N
             },
         }
 
+    invocation_id = get_request_id() or new_uuid()
     if invocation_type == "Event":
         # AWS async invocation: retry + DLQ routing handled by the shared
         # helper so event-source fan-out (S3, EventBridge, SNS → Lambda, etc.)
         # gets identical semantics.
-        invoke_async_with_retry(exec_record, event)
+        invoke_async_with_retry(exec_record, event, request_id=invocation_id)
         _emit_lambda_metrics(name, duration_ms=0.0, error=False, throttle=False)
         return 202, {"X-Amz-Executed-Version": executed_version}, b""
 
     # RequestResponse — execute in worker thread so nested SDK calls
     # from the Lambda process can still reach this ASGI server.
     _t_start = time.time()
-    result = await run_reentrant(_execute_function_with_config_scope, exec_record, event,
+    result = await run_reentrant(_execute_function_with_config_scope, exec_record, event, invocation_id,
                                  thread_name="ministack-lambda-invoke")
     _duration_ms = (time.time() - _t_start) * 1000.0
     _emit_lambda_metrics(
@@ -3346,7 +3358,7 @@ async def _invoke(name: str, event: dict, headers: dict, path_qualifier: str | N
         lambda_durable.record_invocation_completed(
             durable_arn,
             start_ts=(_de_rec or {}).get("StartTimestamp") or time.time(),
-            request_id=new_uuid(),
+            request_id=invocation_id,
             error=(result.get("body") if result.get("error") else None),
         )
         # Inspect the SDK's return value: PENDING → schedule the next wakeup
@@ -3836,7 +3848,7 @@ _LAMBDA_ASYNC_RETRY_BASE_SECONDS = float(os.environ.get("LAMBDA_ASYNC_RETRY_BASE
 _LAMBDA_ASYNC_RETRY_MAX_SECONDS = float(os.environ.get("LAMBDA_ASYNC_RETRY_MAX_SECONDS", "30"))
 
 
-def invoke_async_with_retry(func: dict, event: dict) -> None:
+def invoke_async_with_retry(func: dict, event: dict, request_id: str | None = None) -> None:
     """Fire-and-forget async Lambda invocation matching AWS's Event semantics:
     retries on failure up to `MaximumRetryAttempts` (default 2), with
     exponential backoff between attempts, then routes the final failure to the
@@ -3847,6 +3859,8 @@ def invoke_async_with_retry(func: dict, event: dict) -> None:
     real AWS's async-invocation path. Runs the retry loop in a background
     thread so callers stay non-blocking.
     """
+    invocation_id = request_id or new_uuid()
+
     def _run():
         config = func.get("config") or func
         account_id, region = _account_region_from_function_config(config)
@@ -3875,7 +3889,7 @@ def invoke_async_with_retry(func: dict, event: dict) -> None:
         attempt = 0
         throttles = 0
         while True:
-            last_result = _execute_function(func, event)
+            last_result = _execute_function(func, event, invocation_id)
             if last_result.get("throttle"):
                 # A throttled event goes back on the queue and is retried until it ages out, with a backoff that
                 # grows from the base; throttles do not count against MaximumRetryAttempts (Lambda async docs).
@@ -5560,7 +5574,7 @@ def executions_in_flight() -> tuple[int, dict]:
         return _inflight_total, dict(_inflight)
 
 
-def _execute_function(func: dict, event: dict) -> dict:
+def _execute_function(func: dict, event: dict, request_id: str | None = None) -> dict:
     """Dispatch an invocation to the right executor and emit CloudWatch Logs.
 
     - Image PackageType always uses the unified Docker RIE pool.
@@ -5577,10 +5591,10 @@ def _execute_function(func: dict, event: dict) -> dict:
     if _function_config_scope_mismatch(config):
         # Re-entered below under the right scope; counting here would double-book
         # the slot for a single invocation.
-        return _run_with_function_config_scope(config, _execute_function, func, event)
+        return _run_with_function_config_scope(config, _execute_function, func, event, request_id)
 
     # One invocation identity for the context, Runtime API and platform logs.
-    request_id = new_uuid()
+    request_id = request_id or new_uuid()
     started = time.time()
 
     # Concurrency is accounted here, the one point every executor passes
@@ -6584,6 +6598,62 @@ def _policy_resource_arn(func_name: str, qualifier: str | None) -> str:
     return resource_arn
 
 
+_POLICY_RESOURCE_ARN_PATTERN = (
+    r"arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:"
+    r"(function:[a-zA-Z0-9-_]+(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_])+)?|runtime/[a-zA-Z0-9-_./]+)"
+)
+_POLICY_RESOURCE_ARN_RE = re.compile(_POLICY_RESOURCE_ARN_PATTERN)
+_STATEMENT_KEY_ORDER = ("Sid", "Effect", "Principal", "NotPrincipal", "Action", "NotAction",
+                        "Resource", "NotResource", "Condition")
+
+
+def _empty_policy() -> dict:
+    return {"Version": "2012-10-17", "Id": "default", "Statement": []}
+
+
+def _policy_slots(func: dict) -> dict:
+    """Lambda keeps one resource policy per function, version and alias, keyed by qualifier ("" = unqualified)."""
+    slots = func.get("qualified_policies")
+    if slots is None:
+        # State from before per-qualifier policies kept qualified statements in the function's policy.
+        slots = func["qualified_policies"] = {}
+        base = func["config"]["FunctionArn"] + ":"
+        kept = []
+        for stmt in func["policy"]["Statement"]:
+            resource = stmt.get("Resource")
+            if isinstance(resource, str) and resource.startswith(base):
+                slots.setdefault(resource[len(base):], _empty_policy())["Statement"].append(stmt)
+            else:
+                kept.append(stmt)
+        func["policy"]["Statement"] = kept
+    return slots
+
+
+def _policy_for(func: dict, qualifier: str | None, create: bool = False) -> dict | None:
+    if not qualifier:
+        _policy_slots(func)
+        return func["policy"]
+    slots = _policy_slots(func)
+    if create and qualifier not in slots:
+        slots[qualifier] = _empty_policy()
+    return slots.get(qualifier)
+
+
+def _store_policy(func: dict, qualifier: str | None, policy: dict) -> None:
+    if qualifier:
+        _policy_slots(func)[qualifier] = policy
+    else:
+        _policy_slots(func)
+        func["policy"] = policy
+
+
+def _policy_revision(func: dict, qualifier: str | None, bump: bool = False) -> str:
+    revisions = func.setdefault("policy_revisions", {})
+    if bump or (qualifier or "") not in revisions:
+        revisions[qualifier or ""] = new_uuid()
+    return revisions[qualifier or ""]
+
+
 def _add_permission(
     func_name: str,
     data: dict,
@@ -6602,8 +6672,9 @@ def _add_permission(
         return err
     func = _functions[func_name]
     sid = data.get("StatementId", new_uuid())
+    policy = _policy_for(func, qualifier, create=True)
 
-    for stmt in func["policy"]["Statement"]:
+    for stmt in policy["Statement"]:
         if stmt.get("Sid") == sid:
             return error_response_json(
                 "ResourceConflictException",
@@ -6650,8 +6721,9 @@ def _add_permission(
     if condition:
         statement["Condition"] = condition
 
-    func["policy"]["Statement"].append(statement)
-    return json_response({"Statement": json.dumps(statement)}, 201)
+    policy["Statement"].append(statement)
+    _policy_revision(func, qualifier, bump=True)
+    return json_response({"Statement": json.dumps(statement, separators=(",", ":"))}, 201)
 
 
 def _remove_permission(
@@ -6670,30 +6742,130 @@ def _remove_permission(
     err = _validate_function_qualifier_exists(func_name, qualifier)
     if err:
         return err
-    resource_arn = _policy_resource_arn(func_name, qualifier) if qualifier else None
     func = _functions[func_name]
-    before = len(func["policy"]["Statement"])
-    func["policy"]["Statement"] = [
-        s
-        for s in func["policy"]["Statement"]
-        if s.get("Sid") != sid or (resource_arn is not None and s.get("Resource") != resource_arn)
-    ]
-    if len(func["policy"]["Statement"]) == before:
+    policy = _policy_for(func, qualifier) or _empty_policy()
+    before = len(policy["Statement"])
+    policy["Statement"] = [s for s in policy["Statement"] if s.get("Sid") != sid]
+    if len(policy["Statement"]) == before:
         return error_response_json(
             "ResourceNotFoundException",
             "No policy is associated with the given resource.",
             404,
         )
+    _policy_revision(func, qualifier, bump=True)
     return 204, {}, b""
 
 
 def function_policy_for_arn(resource_arn: str) -> tuple[dict, str] | None:
     """The function's resource policy and owner account, for the identity check."""
     _, sep, ref = resource_arn.partition(":function:")
-    func = _functions.get(_resolve_request_scoped_name(unquote(ref))) if sep else None
+    if not sep:
+        return None
+    name, _, qualifier = unquote(ref).partition(":")
+    func = _functions.get(_resolve_request_scoped_name(name))
     if func is None:
         return None
-    return func["policy"], get_account_id()
+    return _policy_for(func, qualifier) or _empty_policy(), get_account_id()
+
+
+_RESOURCE_NOT_FOUND_MSG = "The resource you requested does not exist."
+_POLICY_SYNTAX_MSG = "Policy has syntax errors."
+_POLICY_REVISION_MSG = (
+    "The value of RevisionId provided doesn't match the policy's latest revision ID. "
+    "Use the GetResourcePolicy API action to retrieve the current revision ID and try again."
+)
+
+
+def _resource_arn_error(resource_arn: str):
+    if _POLICY_RESOURCE_ARN_RE.fullmatch(resource_arn or ""):
+        return None
+    return error_response_json(
+        "ValidationException",
+        f"1 validation error detected: Value '{resource_arn}' at 'resourceArn' failed to satisfy constraint: "
+        f"Member must satisfy regular expression pattern: {_POLICY_RESOURCE_ARN_PATTERN}",
+        400,
+    )
+
+
+def _resource_policy_target(resource_arn: str):
+    func_name, qualifier = _resolve_request_scoped_name_and_qualifier(resource_arn)
+    if func_name not in _functions or (qualifier and _validate_function_qualifier_exists(func_name, qualifier)):
+        return None, None, error_response_json("ResourceNotFoundException", _RESOURCE_NOT_FOUND_MSG, 404)
+    return func_name, qualifier, None
+
+
+def _normalized_policy(raw, resource_arn: str, qualified: bool) -> dict | None:
+    """The document as Lambda stores it, or None when Lambda answers "Policy has syntax errors."."""
+    try:
+        policy = json.loads(raw) if isinstance(raw, str) else None
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(policy, dict) or not isinstance(policy.get("Statement"), list) or not policy["Statement"]:
+        return None
+    allowed = {resource_arn} if qualified else {resource_arn, f"{resource_arn}:*"}
+    statements = []
+    for stmt in policy["Statement"]:
+        if not isinstance(stmt, dict):
+            return None
+        resources = stmt.get("Resource")
+        resources = [resources] if isinstance(resources, str) else resources
+        if not isinstance(resources, list) or not resources or any(r not in allowed for r in resources):
+            return None
+        ordered = {k: stmt[k] for k in _STATEMENT_KEY_ORDER if k in stmt}
+        ordered.update({k: v for k, v in stmt.items() if k not in ordered})
+        statements.append(copy.deepcopy(ordered))
+    out = {"Version": policy.get("Version", "2012-10-17")}
+    if "Id" in policy:
+        out["Id"] = policy["Id"]
+    out["Statement"] = statements
+    return out
+
+
+def _get_resource_policy(resource_arn: str):
+    err = _resource_arn_error(resource_arn)
+    if err:
+        return err
+    func_name, qualifier, err = _resource_policy_target(resource_arn)
+    if err:
+        return err
+    return _get_policy(func_name, None, qualifier)
+
+
+def _put_resource_policy(resource_arn: str, data: dict):
+    """PutResourcePolicy replaces the resource policy of that one function, version or alias."""
+    err = _resource_arn_error(resource_arn)
+    if err:
+        return err
+    _, _, ref = resource_arn.partition(":function:")
+    policy = _normalized_policy(data.get("Policy"), resource_arn, ":" in ref)
+    if policy is None:
+        return error_response_json("InvalidParameterValueException", _POLICY_SYNTAX_MSG, 400)
+    func_name, qualifier, err = _resource_policy_target(resource_arn)
+    if err:
+        return err
+    func = _functions[func_name]
+    expected = data.get("RevisionId")
+    if expected and expected != _policy_revision(func, qualifier):
+        return error_response_json("PreconditionFailedException", _POLICY_REVISION_MSG, 412)
+    _store_policy(func, qualifier, policy)
+    return json_response({"Policy": json.dumps(policy, separators=(",", ":")),
+                          "RevisionId": _policy_revision(func, qualifier, bump=True)})
+
+
+def _delete_resource_policy(resource_arn: str, query_params: dict | None = None):
+    err = _resource_arn_error(resource_arn)
+    if err:
+        return err
+    func_name, qualifier, err = _resource_policy_target(resource_arn)
+    if err:
+        return err
+    func = _functions[func_name]
+    expected = _qp_first(query_params or {}, "RevisionId")
+    if expected and expected != _policy_revision(func, qualifier):
+        return error_response_json("PreconditionFailedException", _POLICY_REVISION_MSG, 412)
+    _store_policy(func, qualifier, _empty_policy())
+    _policy_revision(func, qualifier, bump=True)
+    return 204, {}, b""
 
 
 def _get_policy(
@@ -6712,20 +6884,13 @@ def _get_policy(
     if err:
         return err
     func = _functions[func_name]
-    policy = copy.deepcopy(func["policy"])
-    if qualifier:
-        resource_arn = _policy_resource_arn(func_name, qualifier)
-        policy["Statement"] = [s for s in policy["Statement"] if s.get("Resource") == resource_arn]
-        if not policy["Statement"]:
-            return error_response_json(
-                "ResourceNotFoundException",
-                "No policy is associated with the given resource.",
-                404,
-            )
+    policy = _policy_for(func, qualifier)
+    if not policy or not policy["Statement"]:
+        return error_response_json("ResourceNotFoundException", _RESOURCE_NOT_FOUND_MSG, 404)
     return json_response(
         {
-            "Policy": json.dumps(policy),
-            "RevisionId": func["config"]["RevisionId"],
+            "Policy": json.dumps(policy, separators=(",", ":")),
+            "RevisionId": _policy_revision(func, qualifier),
         }
     )
 
@@ -8495,6 +8660,7 @@ def _send_ddb_stream_failure_record(esm, func_rec, batch, stream_arn, result, co
     past `MaximumRecordAgeInSeconds` (`MaxRecordAgeExceeded`) or exhausts its
     retries (`RetryAttemptsExhausted`). Matches the AWS `DDBStreamBatchInfo`
     destination-record shape; the records themselves are not included."""
+    from ministack.services import dynamodb as _ddb
     dest = ((esm.get("DestinationConfig") or {}).get("OnFailure") or {}).get("Destination")
     if not dest:
         return
@@ -8521,7 +8687,7 @@ def _send_ddb_stream_failure_record(esm, func_rec, batch, stream_arn, result, co
         "version": "1.0",
         "timestamp": _iso(now),
         "DDBStreamBatchInfo": {
-            "shardId": "shardId-00000000000000000000-00000000",
+            "shardId": _ddb.stream_shard_id(stream_arn),
             "startSequenceNumber": str(first.get("SequenceNumber", "")),
             "endSequenceNumber": str(last.get("SequenceNumber", "")),
             "approximateArrivalOfFirstRecord": _iso(first.get("ApproximateCreationDateTime", now)),
@@ -9005,7 +9171,7 @@ async def handle_function_url_request(
                                       anonymous=cfg.get("AuthType") == "NONE", trace_root=trace_root)
     event["requestContext"]["requestId"] = request_id
     exec_record = _execution_record_for_config(func_data, func_config)
-    result = await run_reentrant(_execute_function_with_config_scope, exec_record, event,
+    result = await run_reentrant(_execute_function_with_config_scope, exec_record, event, request_id,
                                  thread_name="ministack-lambda-url")
 
     lineage = "%08x" % zlib.crc32(func_config.get("FunctionArn", func_name).encode())

@@ -86,6 +86,43 @@ impl ast::CustomOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntervalFields {
+    Year,
+    Month,
+    YearToMonth,
+    Day,
+    Hour,
+    DayToHour,
+    Minute,
+    DayToMinute,
+    HourToMinute,
+    Second,
+    DayToSecond,
+    HourToSecond,
+    MinuteToSecond,
+}
+
+impl IntervalFields {
+    pub fn label(self) -> &'static str {
+        match self {
+            IntervalFields::Year => "year",
+            IntervalFields::Month => "month",
+            IntervalFields::YearToMonth => "year to month",
+            IntervalFields::Day => "day",
+            IntervalFields::Hour => "hour",
+            IntervalFields::DayToHour => "day to hour",
+            IntervalFields::Minute => "minute",
+            IntervalFields::DayToMinute => "day to minute",
+            IntervalFields::HourToMinute => "hour to minute",
+            IntervalFields::Second => "second",
+            IntervalFields::DayToSecond => "day to second",
+            IntervalFields::HourToSecond => "hour to second",
+            IntervalFields::MinuteToSecond => "minute to second",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CastKind {
     Cast,
     DoubleColon,
@@ -214,7 +251,7 @@ impl IntegerRadix {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LitKind {
     BitString(SyntaxToken),
-    ByteString(SyntaxToken),
+    HexString(SyntaxToken),
     Default(SyntaxToken),
     DollarQuotedString(SyntaxToken),
     EscString(SyntaxToken),
@@ -240,7 +277,7 @@ impl LitKind {
             | LitKind::UnicodeEscString(_)
             | LitKind::NationalString(_) => true,
             LitKind::BitString(_)
-            | LitKind::ByteString(_)
+            | LitKind::HexString(_)
             | LitKind::Default(_)
             | LitKind::False(_)
             | LitKind::IntNumber(_)
@@ -334,6 +371,18 @@ impl ast::FuncArgExpr {
     }
 }
 
+impl ast::Target {
+    pub fn star(&self) -> Option<SyntaxToken> {
+        if let Some(star) = self.star_token() {
+            return Some(star);
+        }
+        if let ast::Expr::FieldExpr(field_expr) = self.expr()? {
+            return field_expr.star_token();
+        }
+        None
+    }
+}
+
 impl ast::Expr {
     #[must_use]
     pub fn unparen(&self) -> ast::Expr {
@@ -364,6 +413,13 @@ impl ast::Expr {
         match self {
             ast::Expr::FieldExpr(field_expr) => Some(field_expr.clone()),
             _ => None,
+        }
+    }
+
+    pub fn is_field_star(&self) -> bool {
+        match self {
+            ast::Expr::FieldExpr(field_expr) => field_expr.star_token().is_some(),
+            _ => false,
         }
     }
 
@@ -453,7 +509,7 @@ impl ast::Literal {
         let token = self.syntax().first_child_or_token()?.into_token()?;
         let kind = match token.kind() {
             SyntaxKind::BIT_STRING => LitKind::BitString(token),
-            SyntaxKind::BYTE_STRING => LitKind::ByteString(token),
+            SyntaxKind::HEX_STRING => LitKind::HexString(token),
             SyntaxKind::DEFAULT_KW => LitKind::Default(token),
             SyntaxKind::DOLLAR_QUOTED_STRING => LitKind::DollarQuotedString(token),
             SyntaxKind::ESC_STRING => LitKind::EscString(token),
@@ -522,12 +578,14 @@ impl ast::Literal {
         };
         let base = radix.base();
         let mut value: u64 = 0;
+        let mut has_digits = false;
         for c in digits.chars().filter(|&c| c != '_') {
+            has_digits = true;
             value = value
                 .checked_mul(base.into())?
                 .checked_add(c.to_digit(base)?.into())?;
         }
-        Some(value)
+        has_digits.then_some(value)
     }
 }
 
@@ -539,30 +597,6 @@ enum StringDecoding {
 }
 
 impl ast::Literal {
-    pub fn type_name(&self) -> Option<&'static str> {
-        let name = match self.kind()? {
-            ast::LitKind::IntNumber(_) => match self.integer_value_u64() {
-                Some(value) if i32::try_from(value).is_ok() => "int4",
-                Some(value) if i64::try_from(value).is_ok() => "int8",
-                Some(_) | None => "numeric",
-            },
-            ast::LitKind::NumericNumber(_) => "numeric",
-            ast::LitKind::String(_)
-            | ast::LitKind::DollarQuotedString(_)
-            | ast::LitKind::EscString(_)
-            | ast::LitKind::NationalString(_)
-            | ast::LitKind::UnicodeEscString(_) => "text",
-            ast::LitKind::BitString(_) | ast::LitKind::ByteString(_) => "bit",
-            ast::LitKind::True(_) | ast::LitKind::False(_) => "bool",
-            ast::LitKind::Default(_)
-            | ast::LitKind::Null(_)
-            | ast::LitKind::Off(_)
-            | ast::LitKind::On(_)
-            | ast::LitKind::PositionalParam(_) => return None,
-        };
-        Some(name)
-    }
-
     pub fn is_string(&self) -> bool {
         self.kind().is_some_and(|kind| kind.is_string())
     }
@@ -572,6 +606,9 @@ impl ast::Literal {
     }
 
     pub fn string_value(&self) -> Option<String> {
+        if !self.is_string() {
+            return None;
+        }
         Some(self.decoded_value()?.into_text())
     }
 
@@ -605,7 +642,7 @@ impl ast::Literal {
                     out.push_str(inner, start + TextSize::new(2));
                     decoding = Some(StringDecoding::BitOrByte);
                 }
-                SyntaxKind::BYTE_STRING => {
+                SyntaxKind::HEX_STRING => {
                     let inner = strip_prefixed_quotes(token.text(), ['x', 'X'])?;
                     out.push_str(inner, start + TextSize::new(2));
                     decoding = Some(StringDecoding::BitOrByte);
@@ -809,29 +846,32 @@ pub struct UnnestCall {
 
 impl ast::LikeClause {
     pub fn includes_indexes(&self) -> bool {
+        self.includes(|property| matches!(property, ast::TableProperty::PropertyIndexes(_)))
+    }
+
+    pub fn includes_statistics(&self) -> bool {
+        self.includes(|property| matches!(property, ast::TableProperty::PropertyStatistics(_)))
+    }
+
+    pub fn includes_generated(&self) -> bool {
+        self.includes(|property| matches!(property, ast::TableProperty::PropertyGenerated(_)))
+    }
+
+    pub fn includes_identity(&self) -> bool {
+        self.includes(|property| matches!(property, ast::TableProperty::PropertyIdentity(_)))
+    }
+
+    fn includes(&self, matches: impl Fn(&ast::TableProperty) -> bool) -> bool {
         let mut includes = false;
         for option in self.like_options() {
             let (property, including) = match option {
                 ast::LikeOption::IncludingProperty(property) => (property.table_property(), true),
                 ast::LikeOption::ExcludingProperty(property) => (property.table_property(), false),
             };
-            match property {
-                Some(
-                    ast::TableProperty::PropertyAll(_) | ast::TableProperty::PropertyIndexes(_),
-                ) => {
-                    includes = including;
-                }
-                Some(
-                    ast::TableProperty::PropertyComments(_)
-                    | ast::TableProperty::PropertyCompression(_)
-                    | ast::TableProperty::PropertyConstraints(_)
-                    | ast::TableProperty::PropertyDefaults(_)
-                    | ast::TableProperty::PropertyGenerated(_)
-                    | ast::TableProperty::PropertyIdentity(_)
-                    | ast::TableProperty::PropertyStatistics(_)
-                    | ast::TableProperty::PropertyStorage(_),
-                )
-                | None => {}
+            if let Some(property) = property
+                && (matches!(property, ast::TableProperty::PropertyAll(_)) || matches(&property))
+            {
+                includes = including;
             }
         }
         includes
@@ -905,6 +945,11 @@ impl ast::Constraint {
         self.constraint_options()
             .any(|option| matches!(option, ast::ConstraintOption::NotValid(_)))
     }
+
+    pub fn is_not_enforced(&self) -> bool {
+        self.constraint_options()
+            .any(|option| matches!(option, ast::ConstraintOption::NotEnforced(_)))
+    }
 }
 
 impl ast::CreateSchema {
@@ -927,12 +972,21 @@ impl ast::AlterSetStatistics {
     }
 }
 
-impl ast::Restart {
-    pub fn literal(&self) -> Option<ast::Literal> {
-        match self.expr()? {
-            ast::Expr::Literal(literal) => Some(literal),
-            _ => None,
-        }
+impl ast::ExprFromItem {
+    pub fn expr(&self) -> Option<ast::Expr> {
+        self.call_expr()
+            .map(ast::Expr::CallExpr)
+            .or_else(|| self.cast_expr().map(ast::Expr::CastExpr))
+            .or_else(|| self.name_ref().map(ast::Expr::NameRef))
+    }
+}
+
+impl ast::RowsFromArg {
+    pub fn expr(&self) -> Option<ast::Expr> {
+        self.call_expr()
+            .map(ast::Expr::CallExpr)
+            .or_else(|| self.cast_expr().map(ast::Expr::CastExpr))
+            .or_else(|| self.name_ref().map(ast::Expr::NameRef))
     }
 }
 
@@ -952,9 +1006,14 @@ impl ast::FromItem {
 
     pub fn with_ordinality(&self) -> Option<ast::WithOrdinality> {
         match self {
+            ast::FromItem::ExprFromItem(it) => it.with_ordinality(),
             ast::FromItem::FunctionFromItem(it) => it.with_ordinality(),
             ast::FromItem::RowsFromItem(it) => it.with_ordinality(),
-            _ => None,
+            ast::FromItem::GraphTableFromItem(_)
+            | ast::FromItem::JsonTableFromItem(_)
+            | ast::FromItem::ParenFromItem(_)
+            | ast::FromItem::RelationFromItem(_)
+            | ast::FromItem::XmlTableFromItem(_) => None,
         }
     }
 }
@@ -1058,12 +1117,14 @@ pub enum BinOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostfixOp {
     AtLocal(ast::AtLocal),
+    IsDocument(ast::IsDocument),
     IsJson(ast::IsJson),
     IsJsonArray(ast::IsJsonArray),
     IsJsonObject(ast::IsJsonObject),
     IsJsonScalar(ast::IsJsonScalar),
     IsJsonValue(ast::IsJsonValue),
     IsNormalized(ast::IsNormalized),
+    IsNotDocument(ast::IsNotDocument),
     IsNotJson(ast::IsNotJson),
     IsNotJsonArray(ast::IsNotJsonArray),
     IsNotJsonObject(ast::IsNotJsonObject),
@@ -1078,12 +1139,14 @@ impl PostfixOp {
     pub fn syntax_element(&self) -> SyntaxElement {
         match self {
             PostfixOp::AtLocal(node) => node.syntax().clone().into(),
+            PostfixOp::IsDocument(node) => node.syntax().clone().into(),
             PostfixOp::IsJson(node) => node.syntax().clone().into(),
             PostfixOp::IsJsonArray(node) => node.syntax().clone().into(),
             PostfixOp::IsJsonObject(node) => node.syntax().clone().into(),
             PostfixOp::IsJsonScalar(node) => node.syntax().clone().into(),
             PostfixOp::IsJsonValue(node) => node.syntax().clone().into(),
             PostfixOp::IsNormalized(node) => node.syntax().clone().into(),
+            PostfixOp::IsNotDocument(node) => node.syntax().clone().into(),
             PostfixOp::IsNotJson(node) => node.syntax().clone().into(),
             PostfixOp::IsNotJsonArray(node) => node.syntax().clone().into(),
             PostfixOp::IsNotJsonObject(node) => node.syntax().clone().into(),
@@ -1264,6 +1327,12 @@ impl ast::PostfixExpr {
                 NodeOrToken::Node(node) => {
                     let op = match node.kind() {
                         SyntaxKind::AT_LOCAL => PostfixOp::AtLocal(ast::AtLocal { syntax: node }),
+                        SyntaxKind::IS_DOCUMENT => {
+                            PostfixOp::IsDocument(ast::IsDocument { syntax: node })
+                        }
+                        SyntaxKind::IS_NOT_DOCUMENT => {
+                            PostfixOp::IsNotDocument(ast::IsNotDocument { syntax: node })
+                        }
                         SyntaxKind::IS_JSON => PostfixOp::IsJson(ast::IsJson { syntax: node }),
                         SyntaxKind::IS_JSON_ARRAY => {
                             PostfixOp::IsJsonArray(ast::IsJsonArray { syntax: node })
@@ -1984,6 +2053,90 @@ impl ast::PathRef {
     }
 }
 
+impl ast::Column {
+    pub fn collate(&self) -> Option<ast::Collate> {
+        self.clauses().find_map(|clause| match clause {
+            ast::ColumnClause::Collate(collate) => Some(collate),
+            ast::ColumnClause::AlterOptionList(_)
+            | ast::ColumnClause::ColumnConstraint(_)
+            | ast::ColumnClause::CompressionMethod(_)
+            | ast::ColumnClause::Storage(_)
+            | ast::ColumnClause::WithOptions(_) => None,
+        })
+    }
+}
+
+impl ast::AddColumn {
+    pub fn collate(&self) -> Option<ast::Collate> {
+        self.clauses().find_map(|clause| match clause {
+            ast::ColumnClause::Collate(collate) => Some(collate),
+            ast::ColumnClause::AlterOptionList(_)
+            | ast::ColumnClause::ColumnConstraint(_)
+            | ast::ColumnClause::CompressionMethod(_)
+            | ast::ColumnClause::Storage(_)
+            | ast::ColumnClause::WithOptions(_) => None,
+        })
+    }
+
+    pub fn constraints(&self) -> impl Iterator<Item = ast::Constraint> {
+        self.clauses().filter_map(|clause| match clause {
+            ast::ColumnClause::ColumnConstraint(constraint) => Some(constraint.into()),
+            ast::ColumnClause::AlterOptionList(_)
+            | ast::ColumnClause::Collate(_)
+            | ast::ColumnClause::CompressionMethod(_)
+            | ast::ColumnClause::Storage(_)
+            | ast::ColumnClause::WithOptions(_) => None,
+        })
+    }
+}
+
+impl ast::CreateDomain {
+    pub fn collate(&self) -> Option<ast::Collate> {
+        self.domain_qualifiers()
+            .find_map(|qualifier| match qualifier {
+                ast::DomainQualifier::Collate(collate) => Some(collate),
+                ast::DomainQualifier::Constraint(_) => None,
+            })
+    }
+}
+
+impl ast::IntervalQualifier {
+    pub fn fields(&self) -> IntervalFields {
+        match self {
+            ast::IntervalQualifier::IntervalYear(_) => IntervalFields::Year,
+            ast::IntervalQualifier::IntervalMonth(month) => match month.year_token() {
+                Some(_) => IntervalFields::YearToMonth,
+                None => IntervalFields::Month,
+            },
+            ast::IntervalQualifier::IntervalDay(_) => IntervalFields::Day,
+            ast::IntervalQualifier::IntervalHour(hour) => match hour.day_token() {
+                Some(_) => IntervalFields::DayToHour,
+                None => IntervalFields::Hour,
+            },
+            ast::IntervalQualifier::IntervalMinute(minute) => {
+                if minute.day_token().is_some() {
+                    IntervalFields::DayToMinute
+                } else if minute.hour_token().is_some() {
+                    IntervalFields::HourToMinute
+                } else {
+                    IntervalFields::Minute
+                }
+            }
+            ast::IntervalQualifier::IntervalSecond(second) => {
+                if second.day_token().is_some() {
+                    IntervalFields::DayToSecond
+                } else if second.hour_token().is_some() {
+                    IntervalFields::HourToSecond
+                } else if second.minute_token().is_some() {
+                    IntervalFields::MinuteToSecond
+                } else {
+                    IntervalFields::Second
+                }
+            }
+        }
+    }
+}
+
 impl ast::Type {
     pub fn element_type(&self) -> Option<ast::Type> {
         let mut ty = self.clone();
@@ -2117,14 +2270,19 @@ impl ast::ExplainMode {
     pub fn is_analyze(&self) -> bool {
         match self {
             ast::ExplainMode::ExplainAnalyze(_) => true,
-            ast::ExplainMode::ExplainOptionList(list) => list.explain_options().any(|option| {
-                option
-                    .explain_option_name()
-                    .is_some_and(|name| matches!(name.text().as_ref(), "analyze" | "analyse"))
-                    && option
+            ast::ExplainMode::ExplainOptionList(list) => list
+                .explain_options()
+                .filter(|option| {
+                    option
+                        .explain_option_name()
+                        .is_some_and(|name| matches!(name.text().as_ref(), "analyze" | "analyse"))
+                })
+                .last()
+                .is_some_and(|option| {
+                    option
                         .explain_option_value()
                         .is_none_or(|value| value.bool_value() != Some(false))
-            }),
+                }),
             ast::ExplainMode::ExplainVerbose(_) => false,
         }
     }
@@ -2170,8 +2328,10 @@ impl ast::Reindex {
             .reindex_options()
             .find_map(|option| match option {
                 ast::ReindexOption::ReindexOptionConcurrently(option) => option
-                    .literal()
-                    .is_none_or(|literal| literal.bool_value() != Some(false))
+                    .expr()
+                    .is_none_or(|expr| {
+                        !matches!(expr, ast::Expr::Literal(literal) if literal.bool_value() == Some(false))
+                    })
                     .then(|| option.syntax().text_range()),
                 ast::ReindexOption::ReindexOptionTablespace(_)
                 | ast::ReindexOption::ReindexOptionVerbose(_) => None,
@@ -3333,10 +3493,30 @@ fn integer_value() {
     assert_eq!(extract_literal("select 1.0").integer_value(), None);
 }
 
+#[test]
+fn integer_value_without_digits() {
+    for sql in ["select 0x", "select 0b", "select 0o", "select 0x_"] {
+        let literal = SourceFile::parse(sql)
+            .tree()
+            .syntax()
+            .descendants()
+            .find_map(ast::Literal::cast)
+            .unwrap();
+        assert_eq!(literal.integer_value(), None, "{sql}");
+        assert_eq!(literal.integer_value_u64(), None, "{sql}");
+    }
+}
+
 #[cfg(test)]
 fn decode_literal(sql: &str) -> String {
     let parse = SourceFile::parse(sql);
     assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    decode_literal_allowing_errors(sql)
+}
+
+#[cfg(test)]
+fn decode_literal_allowing_errors(sql: &str) -> String {
+    let parse = SourceFile::parse(sql);
     let literal = parse
         .tree()
         .syntax()
@@ -3371,6 +3551,16 @@ fn decoded_value_maps_doubled_quotes() {
       2 -> 11 Some('b')
       3 -> 12 Some('\'')
     "#);
+}
+
+#[test]
+fn decoded_value_escape_string_continuation() {
+    assert_snapshot!(
+        extract_literal("select E'a'\n'\\'b';")
+            .string_value()
+            .unwrap(),
+        @"a'b"
+    );
 }
 
 #[test]
@@ -3420,7 +3610,7 @@ fn decoded_value_maps_doubled_quote_before_unicode_escape() {
 
 #[test]
 fn decoded_value_maps_escape_that_produces_nothing() {
-    assert_snapshot!(decode_literal(r"select E'ab\udb99';"), @r#"
+    assert_snapshot!(decode_literal_allowing_errors(r"select E'ab\udb99';"), @r#"
     "ab"
       0 -> 9 Some('a')
       1 -> 10 Some('b')

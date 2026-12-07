@@ -3,6 +3,7 @@
 from .types import CreateServerRequestBookIPIPType
 from .types import CreateServerRequestServerVolumeVolumeType
 from .types import CreateVolumeRequestVolumeType
+from .types import ListDedicatedPoolsRequestOrderBy
 from .types import ListPlacementGroupsRequestOrderBy
 from .types import ListPrivateNetworkInterfacesRequestOrderBy
 from .types import ListSecurityGroupsRequestOrderBy
@@ -44,6 +45,7 @@ from .types import CreateServerRequestServerIP
 from .types import CreateServerRequestCreateVolume
 from .types import ServerTypeGpuInfo
 from .types import ServerTypeLimits
+from .types import ServerTypeSpotInfo
 from .types import ServerIP
 from .types import CreateTemplateRequestPrivateNetworkTemplate
 from .types import CreateTemplateRequestVolumeTemplate
@@ -51,6 +53,9 @@ from .types import SecurityGroupRuleConfig
 from .types import SecurityGroup
 from .types import CreateServerRequestPublicNetworkInterface
 from .types import CreateServerRequestServerVolume
+from .types import DedicatedPoolPhysicalHost
+from .types import DedicatedPoolServerType
+from .types import DedicatedPoolSummary
 from .types import PlacementGroup
 from .types import PrivateNetworkInterfaceSummary
 from .types import SecurityGroupSummary
@@ -61,9 +66,11 @@ from .types import TemplateSummary
 from .types import VolumeType
 from .types import Volume
 from .types import ServerFilesystem
+from .types import ServerMaintenanceInfo
 from .types import ServerPrivateNetworkInterface
 from .types import ServerPublicNetworkInterface
 from .types import ServerRDPPassword
+from .types import ServerRuntimeInfo
 from .types import ServerVolume
 from .types import UpdateServerRequestPublicNetworkInterface
 from .types import UpdateTemplateRequestUpdatePrivateNetworks
@@ -81,6 +88,7 @@ from .types import CreateSecurityGroupRequest
 from .types import CreateServerFromTemplateRequest
 from .types import CreateServerRequest
 from .types import CreateTemplateRequest
+from .types import DedicatedPool
 from .types import DeletePlacementGroupRequest
 from .types import DeletePrivateNetworkInterfaceRequest
 from .types import DeleteSecurityGroupRequest
@@ -89,10 +97,12 @@ from .types import DeleteServerRequest
 from .types import DeleteTemplateRequest
 from .types import DeleteTemplateUserDataRequest
 from .types import DeleteUserDataRequest
+from .types import DetachAndDeletePrivateNetworkInterfaceRequest
 from .types import DetachServerFileSystemRequest
 from .types import DetachServerIPRequest
 from .types import DetachServerPrivateNetworkInterfaceRequest
 from .types import DetachServerVolumeRequest
+from .types import GetDedicatedPoolRequest
 from .types import GetPlacementGroupRequest
 from .types import GetPrivateNetworkInterfaceRequest
 from .types import GetResourceCountsRequest
@@ -103,12 +113,18 @@ from .types import GetTemplateCloudInitRequest
 from .types import GetTemplateRequest
 from .types import GetTemplateUserDataRequest
 from .types import GetUserDataRequest
+from .types import ListDedicatedPoolServerTypesRequest
+from .types import ListDedicatedPoolServerTypesResponse
+from .types import ListDedicatedPoolsRequest
+from .types import ListDedicatedPoolsResponse
 from .types import ListPlacementGroupsRequest
 from .types import ListPlacementGroupsResponse
 from .types import ListPrivateNetworkInterfacesRequest
 from .types import ListPrivateNetworkInterfacesResponse
 from .types import ListSecurityGroupsRequest
 from .types import ListSecurityGroupsResponse
+from .types import ListServerCompatibleTypesRequest
+from .types import ListServerCompatibleTypesResponse
 from .types import ListServerTypesRequest
 from .types import ListServerTypesResponse
 from .types import ListServersRequest
@@ -134,9 +150,11 @@ from .types import SetTemplateCloudInitRequest
 from .types import SetTemplateUserDataRequest
 from .types import SetUserDataRequest
 from .types import StartServerRequest
+from .types import StartSpotServerRequest
 from .types import StopAndDeleteServerRequest
 from .types import StopServerRequest
 from .types import Template
+from .types import UpdateDedicatedPoolRequest
 from .types import UpdatePlacementGroupRequest
 from .types import UpdatePrivateNetworkInterfaceRequest
 from .types import UpdateSecurityGroupRequest
@@ -164,6 +182,7 @@ __all__ = [
     "CreateServerRequestBookIPIPType",
     "CreateServerRequestServerVolumeVolumeType",
     "CreateVolumeRequestVolumeType",
+    "ListDedicatedPoolsRequestOrderBy",
     "ListPlacementGroupsRequestOrderBy",
     "ListPrivateNetworkInterfacesRequestOrderBy",
     "ListSecurityGroupsRequestOrderBy",
@@ -205,6 +224,7 @@ __all__ = [
     "CreateServerRequestCreateVolume",
     "ServerTypeGpuInfo",
     "ServerTypeLimits",
+    "ServerTypeSpotInfo",
     "ServerIP",
     "CreateTemplateRequestPrivateNetworkTemplate",
     "CreateTemplateRequestVolumeTemplate",
@@ -212,6 +232,9 @@ __all__ = [
     "SecurityGroup",
     "CreateServerRequestPublicNetworkInterface",
     "CreateServerRequestServerVolume",
+    "DedicatedPoolPhysicalHost",
+    "DedicatedPoolServerType",
+    "DedicatedPoolSummary",
     "PlacementGroup",
     "PrivateNetworkInterfaceSummary",
     "SecurityGroupSummary",
@@ -222,9 +245,11 @@ __all__ = [
     "VolumeType",
     "Volume",
     "ServerFilesystem",
+    "ServerMaintenanceInfo",
     "ServerPrivateNetworkInterface",
     "ServerPublicNetworkInterface",
     "ServerRDPPassword",
+    "ServerRuntimeInfo",
     "ServerVolume",
     "UpdateServerRequestPublicNetworkInterface",
     "UpdateTemplateRequestUpdatePrivateNetworks",
@@ -242,6 +267,7 @@ __all__ = [
     "CreateServerFromTemplateRequest",
     "CreateServerRequest",
     "CreateTemplateRequest",
+    "DedicatedPool",
     "DeletePlacementGroupRequest",
     "DeletePrivateNetworkInterfaceRequest",
     "DeleteSecurityGroupRequest",
@@ -250,10 +276,12 @@ __all__ = [
     "DeleteTemplateRequest",
     "DeleteTemplateUserDataRequest",
     "DeleteUserDataRequest",
+    "DetachAndDeletePrivateNetworkInterfaceRequest",
     "DetachServerFileSystemRequest",
     "DetachServerIPRequest",
     "DetachServerPrivateNetworkInterfaceRequest",
     "DetachServerVolumeRequest",
+    "GetDedicatedPoolRequest",
     "GetPlacementGroupRequest",
     "GetPrivateNetworkInterfaceRequest",
     "GetResourceCountsRequest",
@@ -264,12 +292,18 @@ __all__ = [
     "GetTemplateRequest",
     "GetTemplateUserDataRequest",
     "GetUserDataRequest",
+    "ListDedicatedPoolServerTypesRequest",
+    "ListDedicatedPoolServerTypesResponse",
+    "ListDedicatedPoolsRequest",
+    "ListDedicatedPoolsResponse",
     "ListPlacementGroupsRequest",
     "ListPlacementGroupsResponse",
     "ListPrivateNetworkInterfacesRequest",
     "ListPrivateNetworkInterfacesResponse",
     "ListSecurityGroupsRequest",
     "ListSecurityGroupsResponse",
+    "ListServerCompatibleTypesRequest",
+    "ListServerCompatibleTypesResponse",
     "ListServerTypesRequest",
     "ListServerTypesResponse",
     "ListServersRequest",
@@ -295,9 +329,11 @@ __all__ = [
     "SetTemplateUserDataRequest",
     "SetUserDataRequest",
     "StartServerRequest",
+    "StartSpotServerRequest",
     "StopAndDeleteServerRequest",
     "StopServerRequest",
     "Template",
+    "UpdateDedicatedPoolRequest",
     "UpdatePlacementGroupRequest",
     "UpdatePrivateNetworkInterfaceRequest",
     "UpdateSecurityGroupRequest",

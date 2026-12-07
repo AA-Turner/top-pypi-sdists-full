@@ -23,6 +23,7 @@ from adp_operator.c2c.handlers.scan import handle_scan
 from adp_operator.c2c.handlers.identity import handle_identify
 from adp_operator.c2c.handlers.http import handle_http_stream
 from adp_operator.c2c.handlers.frontend import handle_frontend_stream
+from adp_operator.c2c.handlers.proxy import handle_proxy_stream
 from adp_operator.c2c.capabilities import executor_has_capability
 from adp_operator.c2c.handlers.file import (
     handle_file_manifest,
@@ -65,6 +66,7 @@ OPERATOR_NAME_ROUTED_TYPES = {
     "run",
     "call",
     "file_stream",
+    "proxy_stream",
     "receive_file",
     "file_manifest",
     "sync_files",
@@ -86,6 +88,7 @@ OPERATOR_NAME_ROUTED_TYPES = {
 BUSINESS_ENDPOINT_TYPES = {
     "run", "call", "close_session", "file_stream", "receive_file",
     "file_manifest", "sync_files", "http_stream", "frontend_stream",
+    "proxy_stream",
     "channel", "channel_close", "scan", "data",
 }
 
@@ -513,13 +516,24 @@ def _handle_tcp_message(
             "status": "ok",
         })
         return
-    if message_type == "reverse_stream_attach":
-        registry.accept_reverse_stream(
+    if message_type == "bridge_lane_attach":
+        if message.get("instance_id") != peer_handshake["instance_id"]:
+            raise ValueError("Bridge 数据通道实例与握手身份不一致")
+        transport_id = message.get("transport_id")
+        lane_id = message.get("lane_id")
+        if not isinstance(transport_id, str) or not transport_id:
+            raise ValueError("Bridge 数据通道缺少 transport_id")
+        if not isinstance(lane_id, str) or not lane_id:
+            raise ValueError("Bridge 数据通道缺少 lane_id")
+        registry.accept_reverse_lane(
             peer_handshake["instance_id"],
-            message["token"],
+            transport_id,
+            lane_id,
             connection,
         )
         return
+    if message_type == "reverse_stream_attach":
+        raise ValueError("独立反向数据连接协议已停用")
     identifier = (
         route[-1]
         if isinstance(route, list) and route
@@ -791,6 +805,11 @@ def _handle_tcp_message(
                     registry,
                     request_tracker,
                     sender_node_id=message.get("sender_node_id"),
+                    force_probe=(
+                        message_type == "file_stream"
+                        and message.get("direction") == "pull"
+                        and message.get("force_probe") is True
+                    ),
                 )
                 if route is None:
                     send_routing_error(
@@ -831,7 +850,7 @@ def _handle_tcp_message(
     if missing_dependencies and message_type not in {
         "identify", "info", "discover", "join", "handshake",
         "shutdown", "kill", "close_session", "event",
-        "frontend_stream", "http_stream",
+        "frontend_stream", "http_stream", "proxy_stream",
         "operator_member_create", "operator_member_terminate",
     }:
         return
@@ -927,6 +946,9 @@ def _handle_tcp_message(
         return
     if message_type == "frontend_stream":
         handle_frontend_stream(connection, message, node_id, target_executor)
+        return
+    if message_type == "proxy_stream":
+        handle_proxy_stream(connection, message, node_id, target_executor)
         return
     if message_type == "channel_close":
         session_id = message.get("channel_session_id")

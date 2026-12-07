@@ -87,8 +87,16 @@ def resolve_display_node_text(
     return str(fallback_node)
 
 
-def _synthesize_label_from_node_attrs(attrs: Dict[Any, Any]) -> str:
-    """Build a concise display label from node attributes."""
+def _synthesize_label_from_node_attrs(
+    attrs: Dict[Any, Any], *, include_attr_dump: bool = False
+) -> str:
+    """Build a concise display label from node attributes.
+
+    Uses a 'name' or 'title' attribute. Only when include_attr_dump is set
+    (an explicit wildcard in node_label_lines) does it fall back to listing
+    'key=value' pairs; otherwise callers fall back to the node id, so an
+    unrelated attribute such as subset=0 never stands in for a label.
+    """
     if not attrs:
         return ""
 
@@ -99,6 +107,9 @@ def _synthesize_label_from_node_attrs(attrs: Dict[Any, Any]) -> str:
     title = _extract_scalar_text(attrs.get("title"))
     if title:
         return title
+
+    if not include_attr_dump:
+        return ""
 
     parts = []
     sorted_items = sorted(attrs.items(), key=lambda item: str(item[0]))[:6]
@@ -164,7 +175,7 @@ def _synthesize_label_from_line_specs(
             break
 
     if wildcard_seen and not any(line.strip() for line in lines):
-        fallback = _synthesize_label_from_node_attrs(attrs)
+        fallback = _synthesize_label_from_node_attrs(attrs, include_attr_dump=True)
         if fallback:
             lines = [fallback]
 
@@ -405,22 +416,18 @@ def resolved_node_label_lines(
     else:
         raw_lines = [display_text]
     style_set = resolve_effective_node_style_set(options, attrs)
-    decorated = [
-        _decorate_node_line(
+
+    def decorate(line: str) -> str:
+        return _decorate_node_line(
             options=options,
             line=line,
             fallback_node=fallback_node,
             style_set=style_set,
         )
-        for line in raw_lines
-    ]
-    empty = _decorate_node_line(
-        options=options,
-        line="",
-        fallback_node=fallback_node,
-        style_set=style_set,
-    )
-    return decorated if decorated else [empty]
+
+    raw_lines = options.wrap_label_lines(raw_lines, decorate)
+    decorated = [decorate(line) for line in raw_lines]
+    return decorated if decorated else [decorate("")]
 
 
 def resolve_effective_node_style_set(

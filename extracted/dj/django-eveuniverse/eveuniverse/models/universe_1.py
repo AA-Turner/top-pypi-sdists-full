@@ -1,11 +1,10 @@
 """Eve universe models Part 1/2, containing non location related models."""
 
-# pylint: disable = too-few-public-methods
-
 import enum
-from typing import Optional, Set
 
 from bitfield import BitField
+from typing_extensions import override
+
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.db import models
 
@@ -25,7 +24,7 @@ from .entities import EveEntity
 
 
 class EveAncestry(EveUniverseEntityModel):
-    """An ancestry in Eve Online"""
+    """An ancestry in EVE Online"""
 
     eve_bloodline = models.ForeignKey(
         "EveBloodline", on_delete=models.CASCADE, related_name="eve_bloodlines"
@@ -43,7 +42,7 @@ class EveAncestry(EveUniverseEntityModel):
 
 
 class EveBloodline(EveUniverseEntityModel):
-    """A bloodline in Eve Online"""
+    """A bloodline in EVE Online"""
 
     eve_race = models.ForeignKey(
         "EveRace",
@@ -76,7 +75,7 @@ class EveBloodline(EveUniverseEntityModel):
 
 
 class EveCategory(EveUniverseEntityModel):
-    """An inventory category in Eve Online"""
+    """An inventory category in EVE Online"""
 
     published = models.BooleanField()
 
@@ -89,7 +88,7 @@ class EveCategory(EveUniverseEntityModel):
 
 
 class EveDogmaAttribute(EveUniverseEntityModel):
-    """A dogma attribute in Eve Online"""
+    """A dogma attribute in EVE Online"""
 
     eve_unit = models.ForeignKey(
         "EveUnit",
@@ -115,7 +114,7 @@ class EveDogmaAttribute(EveUniverseEntityModel):
 
 
 class EveDogmaEffect(EveUniverseEntityModel):
-    """A dogma effect in Eve Online"""
+    """A dogma effect in EVE Online"""
 
     # we had to redefine the name field, because effect names can be very long
     name = models.CharField(
@@ -192,7 +191,7 @@ class EveDogmaEffect(EveUniverseEntityModel):
 
 
 class EveDogmaEffectModifier(EveUniverseInlineModel):
-    """A modifier for a dogma effect in Eve Online"""
+    """A modifier for a dogma effect in EVE Online"""
 
     domain = models.CharField(max_length=_NAMES_MAX_LENGTH, default="")
     eve_dogma_effect = models.ForeignKey(
@@ -246,7 +245,7 @@ class EveDogmaEffectModifier(EveUniverseInlineModel):
 
 
 class EveUnit(EveUniverseEntityModel):
-    """A unit in Eve Online"""
+    """A unit in EVE Online"""
 
     display_name = models.CharField(max_length=50, default="")
     description = models.TextField(default="")
@@ -264,7 +263,7 @@ class EveUnit(EveUniverseEntityModel):
 
 
 class EveFaction(EveUniverseEntityModel):
-    """A faction in Eve Online"""
+    """A faction in EVE Online"""
 
     corporation_id = models.PositiveIntegerField(default=None, null=True, db_index=True)
     description = models.TextField()
@@ -304,12 +303,13 @@ class EveFaction(EveUniverseEntityModel):
         return eveimageserver.faction_logo_url(self.id, size=size)
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         return EveEntity.CATEGORY_FACTION
 
 
 class EveGraphic(EveUniverseEntityModel):
-    """A graphic in Eve Online"""
+    """A graphic in EVE Online"""
 
     FILENAME_MAX_CHARS = 255
 
@@ -329,7 +329,7 @@ class EveGraphic(EveUniverseEntityModel):
 
 
 class EveGroup(EveUniverseEntityModel):
-    """An inventory group in Eve Online"""
+    """An inventory group in EVE Online"""
 
     eve_category = models.ForeignKey(
         "EveCategory", on_delete=models.CASCADE, related_name="eve_groups"
@@ -346,7 +346,7 @@ class EveGroup(EveUniverseEntityModel):
 
 
 class EveMarketGroup(EveUniverseEntityModel):
-    """A market group in Eve Online"""
+    """A market group in EVE Online"""
 
     description = models.TextField()
     parent_market_group = models.ForeignKey(
@@ -367,7 +367,7 @@ class EveMarketGroup(EveUniverseEntityModel):
 
 
 class EveMarketPrice(models.Model):
-    """A market price of an Eve Online type"""
+    """A market price of an EVE Online type"""
 
     DEFAULT_MINUTES_UNTIL_STALE = 60
 
@@ -395,7 +395,7 @@ class EveMarketPrice(models.Model):
 
 
 class EveRace(EveUniverseEntityModel):
-    """A race in Eve Online"""
+    """A race in EVE Online"""
 
     alliance_id = models.PositiveIntegerField(db_index=True)
     description = models.TextField()
@@ -407,8 +407,12 @@ class EveRace(EveUniverseEntityModel):
         load_order = 150
 
 
+_SKIN_GENERIC_MIN_SIZE = 32
+_SKIN_GENERIC_MAX_SIZE = 128
+
+
 class EveType(EveUniverseEntityModel):
-    """An inventory type in Eve Online"""
+    """An inventory type in EVE Online"""
 
     class Section(_SectionBase):
         """Sections that can be optionally loaded with each instance"""
@@ -494,9 +498,9 @@ class EveType(EveUniverseEntityModel):
     def icon_url(
         self,
         size: int = EveUniverseEntityModel._DEFAULT_ICON_SIZE,
-        variant: Optional[IconVariant] = None,
-        category_id: Optional[int] = None,
-        is_blueprint: Optional[bool] = None,
+        variant: IconVariant | None = None,
+        category_id: int | None = None,
+        is_blueprint: bool | None = None,
     ) -> str:
         """returns an image URL to this type as icon. Also works for blueprints and SKINs.
 
@@ -531,11 +535,15 @@ class EveType(EveUniverseEntityModel):
             return eveimageserver.type_bpc_url(self.id, size=size)
 
         if variant is self.IconVariant.SKIN:
-            size = EveUniverseEntityModel._DEFAULT_ICON_SIZE if not size else size
+            size = size or EveUniverseEntityModel._DEFAULT_ICON_SIZE
             if EVEUNIVERSE_USE_EVESKINSERVER:
                 return eveskinserver.type_icon_url(self.id, size=size)
 
-            if size < 32 or size > 128 or (size & (size - 1) != 0):
+            if (
+                size < _SKIN_GENERIC_MIN_SIZE
+                or size > _SKIN_GENERIC_MAX_SIZE
+                or (size & (size - 1) != 0)
+            ):
                 raise ValueError(f"Invalid size: {size}")
 
             filename = f"eveuniverse/skin_generic_{size}.png"
@@ -548,7 +556,7 @@ class EveType(EveUniverseEntityModel):
         return eveimageserver.type_render_url(self.id, size=size)
 
     @classmethod
-    def _disabled_fields(cls, enabled_sections: Optional[Set[str]] = None) -> set:
+    def _disabled_fields(cls, enabled_sections: set[str] | None = None) -> set:
         enabled_sections = determine_effective_sections(enabled_sections)
         disabled_fields = set()
         if cls.Section.GRAPHICS not in enabled_sections:
@@ -558,18 +566,19 @@ class EveType(EveUniverseEntityModel):
         return disabled_fields
 
     @classmethod
-    def _inline_objects(cls, enabled_sections: Optional[Set[str]] = None) -> dict:
+    def _inline_objects(cls, enabled_sections: set[str] | None = None) -> dict:
         if not enabled_sections or cls.Section.DOGMAS not in enabled_sections:
             return {}
         return super()._inline_objects()
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         return EveEntity.CATEGORY_INVENTORY_TYPE
 
 
 class EveTypeDogmaAttribute(EveUniverseInlineModel):
-    """A dogma attribute of on inventory type in Eve Online"""
+    """A dogma attribute of an inventory type in EVE Online"""
 
     eve_dogma_attribute = models.ForeignKey(
         "EveDogmaAttribute",
@@ -600,7 +609,7 @@ class EveTypeDogmaAttribute(EveUniverseInlineModel):
 
 
 class EveTypeDogmaEffect(EveUniverseInlineModel):
-    """A dogma effect of on inventory type in Eve Online"""
+    """A dogma effect of an inventory type in EVE Online"""
 
     eve_dogma_effect = models.ForeignKey(
         "EveDogmaEffect",

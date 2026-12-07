@@ -5,6 +5,7 @@ from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from ...auth import execute_in_thread
+from ...deprecation import deprecated_tool
 from .invalidation import doc_invalidating
 
 logger = logging.getLogger(__name__)
@@ -65,16 +66,22 @@ def register(tool):
         doc_id: str,
         name: str,
         start_index: int,
-        end_index: int,
+        end_index: int | None = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
-        Create a named range over a span of content in a Google Doc.
+        Create a named range over a span of content in a Google Doc, or over the
+        single character at start_index as a named anchor point.
 
-        A named range lets you reference a section of the document by name later
-        (e.g. with ReplaceNamedRangeContentRequest via batch_update) without
-        tracking raw indices yourself — the Docs API automatically shifts the
-        range's bounds as content is inserted or deleted elsewhere in the doc.
+        Not a Docs bookmark: nothing can link to a named range, and it doesn't
+        appear in the Docs UI. To link to a spot, link to a heading: its URL is
+        …/edit?tab=t.0#heading=<headingId>, with the headingId from
+        get_doc_structure.
+
+        No tool in this server reads or uses named ranges; they're for other
+        Docs API clients, which can find the range by name without tracking raw
+        indices: the Docs API shifts its bounds as content is inserted or
+        deleted elsewhere in the doc.
 
         Use get_doc_structure to find start/end indices for the target span.
 
@@ -82,17 +89,18 @@ def register(tool):
             doc_id: The Google Doc file ID.
             name: Name for the range. Not required to be unique; 1-256 UTF-16 code units.
             start_index: Start of the range (inclusive).
-            end_index: End of the range (exclusive).
+            end_index: End of the range (exclusive). If omitted, the range is the
+                single character at start_index (end_index = start_index + 1).
 
         Returns:
             Confirmation with docId, namedRangeId, name, startIndex, endIndex.
 
         Note:
-            Named ranges are not visible in the Docs UI and cannot be used as
-            internal hyperlink targets (the Link object only supports UI-created
-            bookmarks and headings, not named ranges) — they exist purely for
-            programmatic reference via the API.
+            A link can target only a heading or a bookmark made in the Docs UI;
+            the Docs API has no request that creates a bookmark.
         """
+        if end_index is None:
+            end_index = start_index + 1
         lc = ctx.request_context.lifespan_context
         result = await _create_named_range(
             lc.docs_service, lc.doc_cache, doc_id, name, start_index, end_index
@@ -109,6 +117,14 @@ def register(tool):
         return result
 
     @tool(annotations=ToolAnnotations(title="Create Bookmark", destructiveHint=True))
+    @deprecated_tool(
+        use=(
+            "`create_named_range` with `start_index` set to `index` and `end_index` "
+            "omitted (its result gives `startIndex` and `endIndex` where this tool's "
+            "gave `index`)"
+        ),
+        removed_in="the next feature release",
+    )
     async def create_bookmark(
         doc_id: str,
         name: str,
@@ -120,9 +136,10 @@ def register(tool):
 
         The Docs API has no dedicated bookmark-creation endpoint (Docs UI bookmarks
         can only be inserted by hand). This is a convenience wrapper around
-        create_named_range that spans the single character at `index`, giving you a
-        named position you can look up later without hardcoding raw indices — the
-        range's bounds shift automatically as the API tracks surrounding edits.
+        create_named_range that spans the single character at `index`. No tool in
+        this server reads or uses named ranges; they're for other Docs API clients,
+        and the range's bounds shift automatically as the API tracks surrounding
+        edits.
 
         Use get_doc_structure to find a suitable index.
 

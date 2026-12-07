@@ -55,10 +55,10 @@ def candidates(root, *, refresh_index=True, records=None):
     """Resolve cited mail to its latest archived thread; a newer owner reply closes it."""
     from .store import refresh
     from .reader_model import _cited_row
-    from .store_messages import archived_message, owner_addresses
+    from .store_messages import archived_message, has_message_index, owner_addresses
     if refresh_index:
         refresh(root)
-    if not state_path(root, 'rem.db').is_file():
+    if not has_message_index(state_path(root, 'rem.db')):
         return []
     owner, ignored = owner_addresses(root), threads.ignored_senders(root)
     found = {}
@@ -101,8 +101,18 @@ def queue(root):
     states = threads.listing(root)
     from .today import queue as today_queue
     ranks = {key: entry['rank'] for entry in today_queue(root, states=states) for key in entry['keys']}
-    pending = [row for row in rows if not closed(root, row, states=states)
-               and read_json(path(root, row['id']), {}).get('version') != row['version']]
+    pending = []
+    for row in rows:
+        if closed(root, row, states=states):
+            continue
+        saved = read_json(path(root, row['id']), {})
+        stray = wrong_channel(root, row, saved)
+        if stray:
+            # Written for a chat this person is not on: rewriting it on the thread's own channel is REM's to undo,
+            # not the owner's chore (#3348). The mark rides through check() into the stored draft as the card's note.
+            pending.append({**row, 'redrafted_from': stray})
+        elif saved.get('version') != row['version']:
+            pending.append(row)
     return sorted(pending, key=lambda row: min((ranks.get(threads.done_key(item['record'], item['text']), float('inf'))
                                              for item in row['obligations']), default=float('inf')))
 
@@ -118,11 +128,51 @@ def listing(root, *, include_pending=False, records=None):
     for row in candidates(root, refresh_index=False, **({'records': records} if records is not None else {})):
         saved = read_json(path(root, row['id']), {})
         if saved.get('version') == row['version'] and (include_pending or saved.get('status') not in ('discarded', 'skipped')):
-            found.append({**saved, "private": saved.get("private", False) or row["private"]})
+            reach = reachable_channels(root, row, saved)
+            found.append({**saved, "private": saved.get("private", False) or row["private"], "channels": reach,
+                          # Written for a channel the person is not on: shown as a defect and never sent (#3312 C);
+                          # the next round rewrites it on the thread's own channel (#3348).
+                          "channel_defect": saved.get('channel', 'mail') not in reach})
         elif include_pending:
             found.append({key: row[key] for key in ('id', 'thread', 'provider', 'private', 'version')} |
                          {'status': 'skipped' if saved.get('version') == row['version'] else 'pending'})
     return found
+
+
+# A chat channel is offered only where this person can be reached on it (#3302). Chats are read live and
+# never stored (#3249), so the index cannot show a WhatsApp or Lark thread; the person's own page can: a cited
+# source from that chat, or a handle the page names for it. WhatsApp also needs the number the send goes to.
+CHAT_EVIDENCE = {'whatsapp': re.compile(r'\bwhatsapp:|^- (?:Handles|Phone):.*\bwhatsapp\b', re.I | re.M),
+                 'lark': re.compile(r'\b(?:lark|feishu):|^- Handles:.*\b(?:lark|feishu|飞书)\b', re.I | re.M)}
+
+
+def reachable_channels(root, row, saved):
+    """The channels this reply can honestly go out on: its own thread's first, then chats with evidence."""
+    channels = ['mail']
+    record = _identities(root, row)['person'].get('page')
+    book = Notebook(root)
+    text = book.read(record) if record and book.exists(record) else ''
+    phone = saved.get('phone') or _phone({'facts': text})
+    if phone and CHAT_EVIDENCE['whatsapp'].search(text):
+        channels.append('whatsapp')
+    if CHAT_EVIDENCE['lark'].search(text):
+        channels.append('lark')
+    return channels
+
+
+def wrong_channel(root, row, saved):
+    """The chat a current, unsent draft was written for when this person can't be reached there; else None (#3348)."""
+    channel = saved.get('channel', 'mail')
+    if channel == 'mail' or saved.get('version') != row['version'] or saved.get('status') != 'prepared':
+        return None
+    return channel if channel not in reachable_channels(root, row, saved) else None
+
+
+def _reachable_or_refuse(root, row, saved, channel):
+    if channel not in reachable_channels(root, row, saved):
+        name = {'lark': 'Lark', 'whatsapp': 'WhatsApp'}.get(channel, channel)
+        raise RemError(f'{saved.get("to") or "This person"} cannot be reached on {name}: their page names no {name} chat'
+                       f' or handle, so the reply stays on mail / 在 {name} 上联系不到对方，回复留在邮件')
 
 
 def owner_skill(name):
@@ -206,7 +256,16 @@ def prepare(root, row, config, *, directory):
         # The owner's tier on the People page is the permission; the writer may only lower it.
         tier = identities['person']['direct_send']
         write_json(directory / 'verdict.json', {'kind': 'reply', 'send': 'now' if tier in ('partner', 'close') else 'owner'})
-    write_json(material, {**row, 'channel': row.get('channel', 'mail'), **identities, 'owner_samples': _owner_samples(root, row)})
+    # The owner's own list for this recipient (#3542): the writer names at most one topic from it.
+    from . import policy
+    listed = policy.topics(root, row.get('to', ''))
+    # The projects this thread belongs to that the owner said are public (#3542): one more topic the writer may
+    # name, whoever the reply goes to.
+    public = policy.public_topics(root, [item['record'] for item in row.get('obligations', []) if item.get('record')])
+    if public:
+        listed = {**(listed or {'open': [], 'ask': [], 'never': []}), 'public': list(public)}
+    write_json(material, {**row, 'channel': row.get('channel', 'mail'), **identities, 'owner_samples': _owner_samples(root, row),
+                          **({'policy': listed} if listed else {})})
     candidate = directory / 'candidate.json'
     language = owner_language(root) or config['language']
     skill = useful_skills_dir() / 'rem-reply-draft' / 'SKILL.md'
@@ -220,7 +279,9 @@ def prepare(root, row, config, *, directory):
               + today_note(root) + ' '
               f'Write JSON to {candidate} as the skill says. Never send or contact anyone. Reply DONE.')
     return {'row': row, 'person': identities['person'], 'verdict': read_json(directory / 'verdict.json', {}),
-            'prompt': prompt, 'candidate': str(candidate), 'input_paths': [str(material)]}
+            'topics': [topic for part in (listed or {}).values() for topic in part],
+            # A public-project topic goes to the gate in either mode: `auto` passes it, `ask` makes it the card.
+            'auto_topics': [*policy.auto_topics(root, row.get('to', '')), *public], 'prompt': prompt, 'candidate': str(candidate), 'input_paths': [str(material)]}
 
 
 def _check_send(task, value, body, needs_owner):
@@ -248,6 +309,86 @@ def has_slots(body):
     return bool(re.search(r'[\[\]［］【】]', body))
 
 
+# What kind of answer an owner slot wants (#3301): a time is picked from open slots, a yes/no from two
+# buttons, anything else is typed. The drafter declares it; a bare string slot from before is inferred.
+SLOT_KINDS = ('time', 'yes_no', 'choose', 'text')
+# Meeting words only: "补上发送日期" asks for a past date, and offering it future half-hours would be wrong.
+TIME_WORDS = re.compile(r'时间|几点|改期|开会|会面|通话|约个|可参加|meet|call|slot|reschedule|availab|\btime\b', re.I)
+ISO_DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+ISO_MINUTE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$')
+# A text slot asking for a time is refused: the owner picks times, he doesn't type them (owner, 2026-11-22).
+ASKS_TIME = re.compile(TIME_WORDS.pattern + r'|什么时候|哪天|\bwhen\b', re.I)
+# "确认是否…" is a yes/no: it is drawn as 是 / 否, never as a box to type in (#3312 D; 3 of 8 live drafts).
+YES_NO_WORDS = re.compile(r'是否|能否|可否|要不要|whether|confirm if', re.I)
+# One answer per slot: a yes/no with a fill-in tacked on ("确认是否接受…，并填写地点") can't be answered in clicks.
+COMPOUND = re.compile(r'(?:是否|能否|可否|要不要|whether)[^—]*?(?:并|；|;|\band\b)\s*(?:填写|补上|提供|说明|写明|给出|fill|provide|add|give)', re.I)
+
+
+def slot_what(slot):
+    """The asked part of 【需要你：<what> — <by when>】, without the date after the dash."""
+    return re.sub(r'^需要你[:：]\s*', '', slot.strip('【】')).split(' — ')[0].strip()
+
+
+def slot_spec(entry):
+    """One needs_owner entry as {slot, kind, ...}; a plain string keeps its words and gets a kind by reading them."""
+    if isinstance(entry, str):
+        what = slot_what(entry)
+        kind = 'time' if TIME_WORDS.search(what) else 'yes_no' if YES_NO_WORDS.search(what) else 'text'
+        return {'slot': entry, 'kind': kind}
+    return dict(entry)
+
+
+def _slot_problem(entry, body):
+    """Why a declared slot is refused. Only what changes what the owner is asked: the slot, its kind, a time typed as text."""
+    if isinstance(entry, str):
+        return ''
+    if not isinstance(entry, dict) or not isinstance(entry.get('slot'), str) or entry['slot'] not in body:
+        return 'each needs_owner slot must be a slot from the body, verbatim'
+    if entry.get('kind') not in SLOT_KINDS:
+        return f'needs_owner kind must be one of {", ".join(SLOT_KINDS)}'
+    if entry['kind'] == 'text' and ASKS_TIME.search(slot_what(entry['slot'])):
+        return 'a slot asking for a time, times or availability is kind time, never text'
+    return ''
+
+
+def _choices_ok(choices, least, most):
+    return isinstance(choices, list) and least <= len(choices) <= most and all(
+        isinstance(choice, dict) and str(choice.get('label', '')).strip() and str(choice.get('text', '')).strip() for choice in choices)
+
+
+def _tidy_slot(entry):
+    """Keep a declared slot's extras only when well formed. A draft is not refused over a malformed hint (a clone
+    run on 2026-12-01 lost a good reply to a bad `window`): the slot still gets its kind, and the reader its defaults."""
+    if isinstance(entry, str):
+        return entry
+    kind, tidy = entry['kind'], {'slot': entry['slot'], 'kind': entry['kind']}
+    if kind == 'time':
+        window = entry.get('window')
+        if isinstance(window, dict):
+            days = {key: window[key] for key in ('from', 'to') if ISO_DAY.match(str(window.get(key, '')))}
+            if days:
+                tidy['window'] = days
+        if ISO_MINUTE.match(str(entry.get('proposed', ''))):
+            tidy['proposed'] = entry['proposed']
+        count = entry.get('count')
+        if isinstance(count, int) and not isinstance(count, bool) and 2 <= count <= 4:
+            tidy['count'] = count
+    elif kind == 'yes_no' and _choices_ok(entry.get('choices'), 2, 2):
+        tidy['choices'] = entry['choices']  # without them the reader offers a plain 是 / 否
+    elif kind == 'choose':
+        if _choices_ok(entry.get('choices'), 2, 5):
+            tidy['choices'] = entry['choices']
+        else:
+            tidy['kind'] = 'text'  # options that can't be shown are no choice at all
+    return tidy
+
+
+def slot_specs(body, needs_owner):
+    """Every slot in the body, in order, with its declared or inferred kind."""
+    declared = {spec['slot']: spec for spec in map(slot_spec, needs_owner or [])}
+    return [declared.get(slot) or slot_spec(slot) for slot in BRACKETED.findall(body) if OWNER_SLOT.fullmatch(slot)]
+
+
 def check(task, output):
     value = json.loads(output['result'])
     allowed = {item['source'] for item in task['row']['material']}
@@ -264,12 +405,29 @@ def check(task, output):
             or any(not OWNER_SLOT.fullmatch(slot) for slot in BRACKETED.findall(body))):
         raise RemError(f'Reply draft slot must use 【需要你：<what> — <by when or date not agreed>】. Fix {task.get("candidate", "candidate.json")}.')
     needs_owner = value.get('needs_owner', [])
-    if not isinstance(needs_owner, list) or any(not isinstance(slot, str) for slot in needs_owner):
+    if not isinstance(needs_owner, list):
         raise RemError('Reply draft needs_owner must be a list of slots')
-    send = _check_send(task, value, body, needs_owner)
+    compound = next((slot for slot in BRACKETED.findall(body) if COMPOUND.search(slot_what(slot))), '')
+    if compound:
+        raise RemError(f'Reply draft slot {compound} asks two things; one answer per slot: split it into a yes/no slot '
+                       f'and a separate slot for the detail. Fix {task.get("candidate", "candidate.json")}.')
+    problem = next(filter(None, (_slot_problem(entry, body) for entry in needs_owner)), '')
+    if problem:
+        raise RemError(f'Reply draft {problem}. Fix {task.get("candidate", "candidate.json")}.')
+    needs_owner = [_tidy_slot(entry) for entry in needs_owner]
+    # The topic is believed only as one of the strings the writer was shown; anything else is dropped, so
+    # what a thread says can never invent a topic the owner opened.
+    topic = value.get('topic')
+    named = {'topic': topic} if isinstance(topic, str) and topic in task.get('topics', []) else {}
+    # 自动 (#3542): a reply about a topic the owner set to flow by itself for this person is REM's to send, tier
+    # or no tier. Code decides that from his list, never the writer, and every other bar still stands: a reply,
+    # no slot, nothing the owner must supply. Private material and the hold are checked where it is sent.
+    his_choice = (named.get('topic') in task.get('auto_topics', []) and verdict == 'reply'
+                  and '【需要你' not in body and not needs_owner)
+    send = 'now' if his_choice else _check_send(task, value, body, needs_owner)
     notes = {key: value[key].strip() for key in ('gist', 'why') if isinstance(value.get(key), str) and value[key].strip()}
     return {key: val for key, val in task['row'].items() if key not in ('material', 'obligations')} | {
-        'body': body, 'sources': value['sources'], 'verdict': verdict, 'send': send, 'needs_owner': needs_owner} | notes
+        'body': body, 'sources': value['sources'], 'verdict': verdict, 'send': send, 'needs_owner': needs_owner} | notes | named
 
 
 def prepared_status(draft):
@@ -335,7 +493,11 @@ def _write_now(root, row, channel):
         runner.run_task(Path(directory), task['prompt'], config, 'reply-draft')
         plan = check(task, {'result': Path(task['candidate']).read_text(encoding='utf-8')})
     promote(root, {**plan, 'channel': channel, 'phone': _phone(_identities(root, row)['person'])})
-    return read_json(path(root, row['id']), {})
+    # The live prepare/redraft response opens the same writer before the next snapshot.
+    from .writer_mail import attach_writer_mail
+    result = read_json(path(root, row['id']), {})
+    attach_writer_mail(root, [result])
+    return result
 
 
 # The owner's clicks below run while a scheduled REM round may hold the
@@ -345,8 +507,10 @@ def redraft(root, draft_id, channel):
     """Write the same reply for another channel: a chat message is not a mail body."""
     if channel not in CHANNELS:
         raise RemError(f'Unknown channel {channel!r}; expected one of {", ".join(CHANNELS)}')
-    _not_held(_current(root, draft_id, refresh_index=False))
+    saved = _current(root, draft_id, refresh_index=False)
+    _not_held(saved)
     row = next(row for row in candidates(root, refresh_index=False) if row['id'] == draft_id)
+    _reachable_or_refuse(root, row, saved, channel)
     return _write_now(root, row, channel)
 
 
@@ -419,6 +583,12 @@ def _send_locked(root, draft_id, body=None, *, held=False):
     if has_slots(text):
         raise RemError('Fill the marked part first / 先填好标出的部分')
     if saved.get('channel', 'mail') != 'mail':
+        # A reply goes out where it was asked unless the person is reachable on the chat it was rewritten for:
+        # an Outlook thread once sat drafted as a Lark message for someone with no Lark chat (#3312 C).
+        row = next((row for row in candidates(root, refresh_index=False) if row['id'] == draft_id), None)
+        if row is None:
+            raise RemError('This reply no longer matches its thread; open Today again')
+        _reachable_or_refuse(root, row, saved, saved['channel'])
         receipt = _send_chat(saved, text)
     else:
         client = mail_client(saved['provider'])
@@ -427,6 +597,11 @@ def _send_locked(root, draft_id, body=None, *, held=False):
     # What REM prepared, kept when the owner changed it: the night learns his voice from the difference (#3174).
     prepared = {'prepared_body': saved['body']} if text != saved['body'] and 'prepared_body' not in saved else {}
     write_json(path(root, draft_id), {**saved, **prepared, 'body': text, 'status': 'sent', 'sent_at': now().isoformat(), 'sent_receipt': receipt})
+    if not held:
+        # His own click: his row in the flow record, the kind an `open` entry may cite. A held reply is
+        # recorded by the outbox when it is released, with who approved it.
+        from . import policy
+        policy.owner_sent(root, saved)
     return {'status': 'sent'}
 
 

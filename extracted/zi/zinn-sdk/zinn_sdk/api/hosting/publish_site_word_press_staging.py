@@ -104,7 +104,10 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
+     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
+    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
+    the wrong address; nothing is changed.
+    ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
 
@@ -174,7 +177,10 @@ def sync(
 ) -> Error | SiteWordPressStaging | None:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
+     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
+    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
+    the wrong address; nothing is changed.
+    ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
 
@@ -239,7 +245,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
+     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
+    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
+    the wrong address; nothing is changed.
+    ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
 
@@ -307,7 +316,10 @@ async def asyncio(
 ) -> Error | SiteWordPressStaging | None:
     """Push a site's staging copy back over the live site (any stageable hosting type).
 
-     ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
+     P3-078: on a WordPress multisite network publishing staging over live is refused with `422` and the
+    refusal key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at
+    the wrong address; nothing is changed.
+    ⛔ **The most destructive operation on the managed hosting line**: the live site's files and database
     are replaced by the staging clone's. Its own path, so no request aimed at any other staging
     operation can reach it.
 

@@ -1,14 +1,19 @@
 import copy
 import hashlib
+import hmac
+import json
 import logging
 import os
+import re
 import warnings
+from collections.abc import Mapping
 from functools import cmp_to_key
+from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-from jwkest import jws
+from jwkest import b64e, jws
 
-from oic import rndstr
+from oic import CC_METHOD, rndstr
 from oic.exception import (
     AuthzError,
     FailedAuthentication,
@@ -49,13 +54,22 @@ from oic.utils.keyio import KeyJar
 from oic.utils.sanitize import sanitize
 from oic.utils.sdb import AccessCodeUsed
 from oic.utils.session_backend import AuthnEvent
-from oic.utils.settings import OauthProviderSettings, PyoidcSettings
+from oic.utils.settings import OauthProviderSettings
 
 __author__ = "rohe0002"
 
 logger = logging.getLogger(__name__)
 
 STR = 5 * "_"
+
+# RFC 7636, section 4.1: code-verifier = 43*128unreserved
+# Also used for code_challenge: BASE64URL (section 4.2) is a subset of it.
+PKCE_VALUE_RE = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
+
+
+def _is_pkce_value(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and PKCE_VALUE_RE.fullmatch(value) is not None
+
 
 CAPABILITIES = {
     "response_types_supported": ["code", "token"],
@@ -193,7 +207,7 @@ class Provider:
         message_factory=OauthMessageFactory,
         capabilities=None,
         jwks_uri="",
-        settings: PyoidcSettings | None = None,
+        settings: OauthProviderSettings | None = None,
     ):
         self.settings = settings or OauthProviderSettings()
         if verify_ssl is not None:
@@ -210,6 +224,13 @@ class Provider:
                 stacklevel=2,
             )
             self.settings.client_cert = client_cert
+        if capabilities is not None:
+            warnings.warn(
+                "`capabilities` is deprecated, please use `settings` instead if you need to set a non-default value.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            self.settings.capabilities = capabilities
 
         self.name = name
         self.sdb = sdb
@@ -267,9 +288,11 @@ class Provider:
 
         self.jwks_uri = jwks_uri
 
-        if capabilities:
-            self.verify_capabilities(capabilities)
-            self.capabilities = message_factory.get_response_type("configuration_endpoint")(**capabilities)
+        if self.settings.capabilities is not None:
+            self.verify_capabilities(self.settings.capabilities)
+            self.capabilities = message_factory.get_response_type("configuration_endpoint")(
+                **self.settings.capabilities
+            )
         else:
             self.capabilities = self.provider_features()
         self.capabilities["issuer"] = self.name
@@ -413,6 +436,9 @@ class Provider:
         for typ in ["token", "revocation", "introspection"]:
             _provider_info[_pat1.format(typ)] = sign_algs
             _provider_info[_pat2.format(typ)] = AUTH_METHODS_SUPPORTED
+
+        # RFC 8414: the PKCE transformations accepted by the authorization endpoint
+        _provider_info["code_challenge_methods_supported"] = list(CC_METHOD)
 
         if provider_config:
             _provider_info.update(provider_config)
@@ -629,6 +655,20 @@ class Provider:
             areq.verify(keyjar=keyjar, opponent_id=areq["client_id"])
         except (MissingRequiredAttribute, ValueError, MissingRequiredValue) as err:
             return redirect_authz_error("invalid_request", redirect_uri, "{}".format(err))
+
+        # RFC 7636, section 4.4.1: reject an unsupported transformation up front.
+        # The client and redirect_uri have been verified at this point.
+        if "code_challenge_method" in areq:
+            method = areq["code_challenge_method"]
+            if not isinstance(method, str) or method not in CC_METHOD:
+                logger.error("Unsupported PKCE code_challenge_method")
+                return redirect_authz_error(
+                    "invalid_request",
+                    redirect_uri,
+                    "Unsupported code_challenge_method",
+                    areq.get("state", ""),
+                    areq["response_type"],
+                )
 
         return {"areq": areq, "redirect_uri": redirect_uri}
 
@@ -1036,6 +1076,15 @@ class Provider:
         RFC6749 section 4.1
         """
         try:
+            _info = self.sdb[areq["code"]]
+        except KeyError:
+            return error_response("invalid_grant", descr="Unknown access grant")
+
+        resp = self.check_pkce(_info, areq)
+        if resp is not None:
+            return resp
+
+        try:
             _tinfo = self.sdb.upgrade_to_token(areq["code"], issue_refresh=True)
         except AccessCodeUsed:
             error = TokenErrorResponse(error="invalid_grant", error_description="Access grant used")
@@ -1048,6 +1097,69 @@ class Provider:
         logger.debug("AccessTokenResponse: %s", sanitize(atr))
 
         return Response(atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS)
+
+    def check_pkce(self, session_info: Mapping[str, Any], areq: Message) -> Response | None:
+        """Check the PKCE (RFC 7636) code_verifier of an authorization code token request.
+
+        :param session_info: The session the code belongs to
+        :param areq: The access token request
+        :return: An error `Response` if the check fails, None otherwise
+        """
+        authzreq = json.loads(session_info["authzreq"])
+        if "code_challenge" in authzreq:
+            # RFC 7636, section 4.6: a code bound to a challenge needs a matching verifier
+            if "code_verifier" not in areq:
+                logger.error("PKCE code_verifier missing")
+                return self._pkce_error("Missing code_verifier")
+
+            _method = authzreq.get("code_challenge_method", "S256")
+            resp = self.verify_code_challenge(areq["code_verifier"], authzreq["code_challenge"], _method)
+            if resp is not True:
+                return resp
+        elif "code_verifier" in areq:
+            # RFC 9700, section 2.1.1: prevent PKCE downgrade attacks
+            logger.error("PKCE code_verifier sent for a code issued without code_challenge")
+            return self._pkce_error("No PKCE code_challenge for this grant")
+        return None
+
+    @staticmethod
+    def verify_code_challenge(
+        code_verifier: object, code_challenge: object, code_challenge_method: object = "S256"
+    ) -> Literal[True] | Response:
+        """Verify a PKCE (RFC7636) code challenge.
+
+        :param code_verifier: The origin
+        :param code_challenge: The transformed verifier used as challenge
+        :param code_challenge_method: The transformation used for the challenge
+        :return: True on success, an error `Response` otherwise
+        """
+        # All three values come from client requests (the challenge and method via the
+        # stored authorization request), so they can have any type and content.
+        hash_method = None
+        if isinstance(code_challenge_method, str):
+            hash_method = CC_METHOD.get(code_challenge_method)
+        if hash_method is None:
+            logger.error("PKCE Code Challenge check failed: unsupported code_challenge_method")
+            return Provider._pkce_error("PKCE check failed")
+        if not _is_pkce_value(code_verifier):
+            logger.error("PKCE Code Challenge check failed: malformed code_verifier")
+            return Provider._pkce_error("PKCE check failed")
+        if not _is_pkce_value(code_challenge):
+            logger.error("PKCE Code Challenge check failed: malformed code_challenge")
+            return Provider._pkce_error("PKCE check failed")
+
+        # Both values are pure ASCII now, so encoding cannot fail
+        _cc = b64e(hash_method(code_verifier.encode("ascii")).digest())
+        if not hmac.compare_digest(_cc, code_challenge.encode("ascii")):
+            logger.error("PKCE Code Challenge check failed")
+            return Provider._pkce_error("PKCE check failed")
+        return True
+
+    @staticmethod
+    def _pkce_error(description: str) -> Response:
+        # RFC 7636, section 4.6 and RFC 6749, section 5.2
+        err = TokenErrorResponse(error="invalid_grant", error_description=description)
+        return BadRequest(err.to_json(), content="application/json")
 
     def refresh_token_grant_type(self, areq):
         """Token refresh.

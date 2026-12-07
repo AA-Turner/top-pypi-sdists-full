@@ -3830,3 +3830,114 @@ def test_elbv2_xml_special_characters_are_escaped(elbv2):
     finally:
         elbv2.delete_listener(ListenerArn=l_arn)
         elbv2.delete_load_balancer(LoadBalancerArn=lb_arn)
+
+
+def test_elbv2_dataplane_applies_a_rules_url_rewrite(elbv2):
+    """A forward rule's url-rewrite transform changes the URL the target receives; the regex runs on the
+    path and query string together (AWS, us-east-2: GET /site/health reached the target as
+    /_ministack/health, GET /site as /_ministack/, and GET /q/a?x=1 with ^/q/(.*)$ -> /r/$1/end as /r/a?x=1/end)."""
+    server = _start_echo_server()
+    lb_name = "dp-alb-rewrite"
+    lb_arn, tg_arn, l_arn = _alb_http_target_setup(elbv2, lb_name, "127.0.0.1", server.server_address[1])
+    rule_arn = elbv2.create_rule(
+        ListenerArn=l_arn, Priority=10,
+        Conditions=[{"Field": "path-pattern", "Values": ["/site", "/site/*"]}],
+        Actions=[{"Type": "forward", "TargetGroupArn": tg_arn}],
+        Transforms=[_url_rewrite("^/site/?(.*)$", "/_ministack/$1")])["Rules"][0]["RuleArn"]
+    query_rule_arn = elbv2.create_rule(
+        ListenerArn=l_arn, Priority=20, Conditions=[{"Field": "path-pattern", "Values": ["/q/*"]}],
+        Actions=[{"Type": "forward", "TargetGroupArn": tg_arn}],
+        Transforms=[_url_rewrite("^/q/(.*)$", "/r/$1/end")])["Rules"][0]["RuleArn"]
+    try:
+        for sent, received in (("/site/health", "/_ministack/health"), ("/site", "/_ministack/"),
+                               ("/q/a?x=1", "/r/a?x=1/end")):
+            resp = _req.urlopen(_req.Request(f"{_endpoint}/_alb/{lb_name}{sent}"))
+            assert json.loads(resp.read())["path"] == received
+    finally:
+        elbv2.delete_rule(RuleArn=rule_arn)
+        elbv2.delete_rule(RuleArn=query_rule_arn)
+        _alb_http_target_teardown(elbv2, lb_arn, tg_arn, l_arn)
+        _stop_server(server)
+
+
+def test_elbv2_dataplane_url_rewrite_with_pcre_spellings(elbv2):
+    """Regex spellings CreateRule accepts but Python's re lacks rewrite as AWS does (eu-north-1 capture)."""
+    server = _start_echo_server()
+    lb_name = "dp-alb-rewrite-pcre"
+    lb_arn, tg_arn, l_arn = _alb_http_target_setup(elbv2, lb_name, "127.0.0.1", server.server_address[1])
+
+    def rule(priority, pattern, regex, replace):
+        return elbv2.create_rule(
+            ListenerArn=l_arn, Priority=priority, Conditions=[{"Field": "path-pattern", "Values": [pattern]}],
+            Actions=[{"Type": "forward", "TargetGroupArn": tg_arn}],
+            Transforms=[_url_rewrite(regex, replace)])["Rules"][0]["RuleArn"]
+
+    rules = []
+    try:
+        for priority, (tag, regex, replace) in enumerate((
+                ("n", "^/n/(?<rest>.*)\\z", "/named/$1"),
+                ("c", "^/c/(?i)X(.*)$", "/case/$1"),
+                ("m", "^/m/(a(?i)b|c)$", "/alt/$1"),
+                ("s", "^/s/(a**)$", "/stack/$1"),
+                ("q", "^/q/(a{2}{2})$", "/quant/$1"),
+                ("h", "^/h/\\x{61}(.*)$", "/hex/$1"),
+                ("p", "^/p/([[:alpha:]]+)(.*)$", "/posix/$1-$2"),
+                ("l", "^/l/(a+?)(.*)$", "/lazy/$1-$2"),
+                ("u", "^/u/(?U)(a+)(.*)$", "/ungreedy/$1-$2"),
+                ("g", "^/g/([[:^alpha:]]+)(.*)$", "/negposix/$1-$2")), 1):
+            rules.append(rule(priority, f"/{tag}/*", regex, replace))
+        for sent, received in (("/n/abc", "/named/abc"), ("/c/xy", "/case/y"), ("/c/Xy", "/case/y"),
+                               ("/m/aB", "/alt/aB"), ("/m/C", "/alt/C"), ("/m/AB", "/m/AB"), ("/s/aaa", "/stack/aaa"),
+                               ("/q/aaaa", "/quant/aaaa"), ("/q/aa", "/q/aa"), ("/h/abc", "/hex/bc"),
+                               ("/p/abc123", "/posix/abc-123"), ("/l/aaa", "/lazy/a-aa"), ("/u/aaa", "/ungreedy/a-aa"),
+                               ("/g/12ab", "/negposix/12-ab")):
+            assert json.loads(_req.urlopen(_req.Request(f"{_endpoint}/_alb/{lb_name}{sent}")).read())["path"] == received
+    finally:
+        for rule_arn in rules:
+            elbv2.delete_rule(RuleArn=rule_arn)
+        _alb_http_target_teardown(elbv2, lb_arn, tg_arn, l_arn)
+        _stop_server(server)
+
+
+def test_elbv2_load_balancer_network_interfaces(elbv2, ec2):
+    """A network load balancer keeps one network interface per subnet, found by description and subnet."""
+    vpc = ec2.create_vpc(CidrBlock="10.77.0.0/16")["Vpc"]["VpcId"]
+    subnets = [ec2.create_subnet(VpcId=vpc, CidrBlock=f"10.77.{i}.0/24")["Subnet"]["SubnetId"] for i in range(2)]
+    sg = ec2.create_security_group(GroupName="eni-nlb", Description="nlb", VpcId=vpc)["GroupId"]
+    lb_arn = elbv2.create_load_balancer(Name="eni-nlb", Type="network", Scheme="internal", Subnets=subnets,
+                                        SecurityGroups=[sg])["LoadBalancers"][0]["LoadBalancerArn"]
+    by_description = {"Name": "description", "Values": ["ELB " + lb_arn.split(":loadbalancer/")[1]]}
+    try:
+        for i, subnet in enumerate(subnets):
+            (eni,) = ec2.describe_network_interfaces(
+                Filters=[by_description, {"Name": "subnet-id", "Values": [subnet]}])["NetworkInterfaces"]
+            assert eni["SubnetId"] == subnet
+            assert eni["InterfaceType"] == "network_load_balancer"
+            assert eni["Status"] == "in-use"
+            assert eni["SourceDestCheck"] is False
+            assert eni["Groups"] == [{"GroupId": sg, "GroupName": "eni-nlb"}]
+            assert eni["PrivateIpAddress"].startswith(f"10.77.{i}.")
+            assert eni["RequesterManaged"] is True
+            attachment = eni["Attachment"]
+            assert attachment["AttachmentId"].startswith("ela-attach-")
+            assert (attachment["DeviceIndex"], attachment["Status"], attachment["DeleteOnTermination"],
+                    attachment["InstanceOwnerId"]) == (1, "attached", False, "amazon-aws")
+        # eu-north-1 capture: the load balancer's interface stays in its hands, and holds its subnet.
+        for call, code, message in (
+                (lambda: ec2.delete_network_interface(NetworkInterfaceId=eni["NetworkInterfaceId"]),
+                 "InvalidParameterValue", f"Network interface '{eni['NetworkInterfaceId']}' is currently in use."),
+                (lambda: ec2.detach_network_interface(AttachmentId=attachment["AttachmentId"]),
+                 "OperationNotPermitted", "You are not allowed to manage 'ela-attach' attachments."),
+                (lambda: ec2.delete_subnet(SubnetId=subnets[0]),
+                 "DependencyViolation", f"The subnet '{subnets[0]}' has dependencies and cannot be deleted.")):
+            with pytest.raises(ClientError) as exc:
+                call()
+            assert (exc.value.response["Error"]["Code"], exc.value.response["Error"]["Message"]) == (code, message)
+    finally:
+        elbv2.delete_load_balancer(LoadBalancerArn=lb_arn)
+        left = ec2.describe_network_interfaces(Filters=[by_description])["NetworkInterfaces"]
+        ec2.delete_security_group(GroupId=sg)
+        for subnet in subnets:
+            ec2.delete_subnet(SubnetId=subnet)
+        ec2.delete_vpc(VpcId=vpc)
+    assert left == []

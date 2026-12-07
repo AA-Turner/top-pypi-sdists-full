@@ -1,4 +1,4 @@
-"""Say-as: the form that the caller names for one run of text (design section 17).
+"""Say-as: the form that the caller names for one run of text (design.md#design-17).
 
 SSML lets an author name the form of a run: `<say-as interpret-as="ordinal">3</say-as>`. The markup is the evidence
 that a recognizer of section 4.2 asks for. `read` resolves the attributes of a `SayAs` for a language. `classify`
@@ -334,7 +334,7 @@ def speak_bare_ordinal(span: Span, context: SpanContext) -> str:
     """The ordinal through the ordinal speller of the language, with the `default_gender` of the params, else of
     the language (Note 3.6: "the best representation of the ordinal that it can").
 
-    The markup sends any digit run to the speller, and some writers of ovos-number-parser raise `LookupError` or
+    The markup sends any digit run to the speller, and a speller may raise `LookupError` or
     `TypeError` past a number of digits. Such a span declines, so that no say-as case raises (section 17.6)."""
     request = context.request
     language = request.language
@@ -487,9 +487,12 @@ def read(say_as: SayAs, tag: str, language: LanguageSpec, data: FrozenMap,
     value = _clean(say_as.interpret_as) or ""
     value = ALIASES.get(value, value)
     if value not in VALUES or not _reads(value, tag, language, data):
-        not_honoured(f"{tag!r} reads no say-as {say_as.interpret_as!r}; the text reads as if no say-as were given",
-                     strict, 6)
-        return None, params
+        if value == "ordinal" and value in VALUES:
+            not_honoured(f"{tag!r} reads no say-as 'ordinal'; the digits stay as written", strict, 6)
+        else:
+            not_honoured(f"{tag!r} reads no say-as {say_as.interpret_as!r}; the text reads as if no say-as were given",
+                         strict, 6)
+            return None, params
     attributes = {"format": _clean(say_as.format), "detail": _clean(say_as.detail)}
 
     def ignore(name: str, written: str) -> None:

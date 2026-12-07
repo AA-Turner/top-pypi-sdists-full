@@ -61,8 +61,8 @@ class Functions:
 
         return AnnouncementSettings(Snapshot(self.read()), time.time).checked(proposed, connection_status)
 
-    def manual_pause(self, paused: bool, by: str) -> dict:
-        return self._call("announcementsPause", {"paused": paused}, mutation=True)["settings"]
+    def manual_pause(self, paused: bool, by: str, reason: str | None = None) -> dict:
+        return self._call("announcementsPause", {"paused": paused, **({"reason": reason} if reason else {})}, mutation=True)["settings"]
 
     def status(self) -> dict:
         return self._call("announcementsXStatus", {})["status"]
@@ -143,13 +143,27 @@ def x_services(client: Any, environ: Mapping[str, str] | None = None, *, model: 
 
         return learned_examples.load(Deliveries(client), channel="x", kind="story_published", words_of=lambda text: LINK.sub("", text).strip())
 
+    def said(story):
+        from . import previous_said
+        from .x_announce import CHANNEL
+
+        settings = functions.read()
+        account = str(settings.get("accountId") or "")
+        if not account:
+            return None
+        def concepts_of(lineage):
+            return story_hashtags(client, lineage)
+
+        about = {story.lineage_id, *concepts_of(story.lineage_id)}
+        return previous_said.read_previous(Deliveries(client), channel=CHANNEL, account_id=account, about=about, subject_of=previous_said.subject_reader(client, concepts_of))
+
     if model and llm is None:
         llm, judge = _lazy_model()
     functions = functions or Functions(client)
     style = environment.get(STYLE_ENV, "html")
     return XServices(settings=functions.read, connection=functions.status, story=lambda lineage: load_story(client, lineage, item_url_style=style), site_origin=origin,
                      guidelines_for=guidelines_for, llm=llm, judge=judge, model=DEFAULT_LLM_MODEL, learned=learned, guideline_layers=guideline_layers,
-                     hashtags=lambda lineage: story_hashtags(client, lineage), activity=site_activity(environment, functions.status))
+                     hashtags=lambda lineage: story_hashtags(client, lineage), activity=site_activity(environment, functions.status), said=said)
 
 
 def build_services(client: Any, environ: Mapping[str, str] | None = None, *, model: bool = False, llm: Any = None, judge: Any = None, guidelines_text: str | None = None,
@@ -178,14 +192,14 @@ def dry_run(client, arguments: dict, caller: Caller, services: Services) -> Outc
 
 
 def pause(client, arguments: dict, caller: Caller, services: Services) -> Outcome:
-    settings = _refusal(lambda: operations.pause_announcements(services, by=_caller_name(caller)))
+    settings = _refusal(lambda: operations.pause_announcements(services, by=_caller_name(caller), reason=arguments.get("reason")))
     return Outcome({"paused": settings["pause"]["paused"], "pausedBy": settings["pause"]["by"], "pausedAt": settings["pause"]["at"], "pauseReason": settings["pause"]["detail"]},
                    _publication(client))
 
 
 def resume(client, arguments: dict, caller: Caller, services: Services) -> Outcome:
-    done = _refusal(lambda: operations.resume_announcements(services, by=_caller_name(caller)))
-    return Outcome({"released": done["released"], "paused": done["settings"]["pause"]["paused"]}, _publication(client))
+    done = _refusal(lambda: operations.resume_announcements(services, by=_caller_name(caller), reason=arguments.get("reason")))
+    return Outcome({"released": done["released"], "paused": done["settings"]["pause"]["paused"], "lastResume": done["settings"]["pause"].get("lastResume")}, _publication(client))
 
 
 def settings_show(client, arguments: dict, caller: Caller, services: Services) -> Outcome:

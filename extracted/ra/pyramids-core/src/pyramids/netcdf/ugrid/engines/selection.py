@@ -24,6 +24,7 @@ helpers, none of which imports ``ugrid.dataset``.
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -43,7 +44,7 @@ from pyramids.netcdf.ugrid.engines._base import _MeshEngine
 
 if TYPE_CHECKING:
     from pyramids.netcdf.ugrid.dataset import MeshDataset
-    from pyramids.netcdf.ugrid.models import MeshVariable
+    from pyramids.netcdf.ugrid.models import LayerCoordinate, MeshVariable
 
 
 def _cumulative_skipna(data: Any, axis: int, accumulate: Any) -> Any:
@@ -88,7 +89,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Select time steps by coordinate value, exactly or by nearest.
 
-        The mesh counterpart of :meth:`pyramids.netcdf.NetCDF.sel` over time. A scalar selects
+        The mesh counterpart of :meth:`pyramids.netcdf.NetCDFBase.sel` over time. A scalar selects
         one step and collapses the time dimension; a sequence keeps it. Values are matched
         against the dataset's :attr:`time_values` (which fall back to step positions when the
         file carries no explicit time coordinate). ``method="nearest"`` snaps each value to the
@@ -122,7 +123,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Select by position along the time axis, the element axis, or both.
 
-        The mesh counterpart of :meth:`pyramids.netcdf.NetCDF.isel`. Over **time** an integer
+        The mesh counterpart of :meth:`pyramids.netcdf.NetCDFBase.isel`. Over **time** an integer
         selects a single step and collapses the time dimension (the variables become static);
         a slice or sequence keeps the time dimension, trimmed to the chosen steps. Over
         **element** the selection is a topology change: the chosen faces are kept and the mesh
@@ -187,7 +188,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Reduce the time dimension of every temporal variable, whole or in groups.
 
-        The mesh counterpart of :meth:`pyramids.netcdf.NetCDF.reduce` over time. Each
+        The mesh counterpart of :meth:`pyramids.netcdf.NetCDFBase.reduce` over time. Each
         temporal variable is reduced along its time axis through the shared
         :func:`pyramids.base._reductions.reduce_axis` — the very kernel the raster reductions
         use. Non-temporal variables are kept unchanged.
@@ -217,7 +218,7 @@ class _MeshSelection(_MeshEngine):
                 with fewer holds the no-data value instead of a statistic from too few
                 samples. ``0`` (default) gates nothing. Only meaningful with ``skipna=True``
                 and the statistics (not ``count`` / ``all`` / ``any``); matches
-                :meth:`pyramids.netcdf.NetCDF.reduce`.
+                :meth:`pyramids.netcdf.NetCDFBase.reduce`.
 
         Returns:
             MeshDataset: A new dataset. Without ``groupby`` each temporal variable is
@@ -468,7 +469,7 @@ class _MeshSelection(_MeshEngine):
             sum of its steps along the time axis; static variables are unchanged.
 
         Note:
-            Gaps are skipped, matching the datacube `NetCDF.cumsum`: a gap adds nothing and holds
+            Gaps are skipped, matching the datacube `NetCDFBase.cumsum`: a gap adds nothing and holds
             the total so far, while a step before the first valid cell is itself a gap -- stored as
             the variable's declared no-data sentinel, or NaN when it declares none.
 
@@ -507,7 +508,7 @@ class _MeshSelection(_MeshEngine):
             product of its steps along the time axis; static variables are unchanged.
 
         Note:
-            Gaps are skipped like `cumsum`, matching the datacube `NetCDF.cumprod`: a gap multiplies
+            Gaps are skipped like `cumsum`, matching the datacube `NetCDFBase.cumprod`: a gap multiplies
             by nothing and holds the product so far, and a step before the first valid cell is a gap
             stored as the declared no-data sentinel (or NaN when none is declared).
 
@@ -649,7 +650,7 @@ class _MeshSelection(_MeshEngine):
 
         Note:
             A gap with no earlier valid step to carry (a leading gap) holds the variable's declared
-            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDF.ffill`.
+            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDFBase.ffill`.
 
         Raises:
             ValueError: ``dim`` names anything but ``"time"``, no variable has a time
@@ -676,7 +677,7 @@ class _MeshSelection(_MeshEngine):
 
         Note:
             A gap with no later valid step to carry (a trailing gap) holds the variable's declared
-            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDF.bfill`.
+            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDFBase.bfill`.
 
         Raises:
             ValueError: ``dim`` names anything but ``"time"``, no variable has a time
@@ -787,7 +788,7 @@ class _MeshSelection(_MeshEngine):
     def squeeze(self) -> MeshDataset:
         """Drop the time dimension when it has length 1; otherwise return unchanged.
 
-        Mirrors :meth:`pyramids.netcdf.NetCDF.squeeze` for the time axis: a single-step
+        Mirrors :meth:`pyramids.netcdf.NetCDFBase.squeeze` for the time axis: a single-step
         temporal variable becomes static, a multi-step one is left alone.
 
         Returns:
@@ -1058,7 +1059,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Mann-Kendall trend test with Sen's slope per element along time (#1712).
 
-        The mesh counterpart of :meth:`NetCDF.mann_kendall <pyramids.netcdf.NetCDF.mann_kendall>`
+        The mesh counterpart of :meth:`NetCDFBase.mann_kendall <pyramids.netcdf.NetCDFBase.mann_kendall>`
         and :meth:`DatasetCollection.mann_kendall
         <pyramids.dataset.DatasetCollection.mann_kendall>`, over the same ``base/_timeseries``
         kernels. The time axis is replaced by a ``statistic`` axis of length 4, in the order
@@ -1109,7 +1110,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Harmonic (seasonal) decomposition per element along time (#1712).
 
-        The mesh counterpart of :meth:`NetCDF.harmonic <pyramids.netcdf.NetCDF.harmonic>` and
+        The mesh counterpart of :meth:`NetCDFBase.harmonic <pyramids.netcdf.NetCDFBase.harmonic>` and
         :meth:`DatasetCollection.harmonic <pyramids.dataset.DatasetCollection.harmonic>`, over
         the same kernel. The time axis is replaced by a ``harmonic`` axis of length
         ``2 * n_harmonics + 1``, in the order ``amp_1, phase_1, …, amp_K, phase_K,
@@ -1117,7 +1118,7 @@ class _MeshSelection(_MeshEngine):
 
         ``period`` is read in **days** — a decoded datetime axis is measured in days elapsed from
         the first stamp, so ``period=365.25`` is the annual cycle, agreeing with the
-        ``DatasetCollection`` and ``NetCDF`` siblings (a positional / numeric axis is taken in its
+        ``DatasetCollection`` and ``NetCDFBase`` siblings (a positional / numeric axis is taken in its
         own units, where ``period`` is a step count).
 
         Args:
@@ -1157,7 +1158,7 @@ class _MeshSelection(_MeshEngine):
     ) -> MeshDataset:
         """Per-element departure from a per-calendar-group climatology (#1712).
 
-        The mesh counterpart of :meth:`NetCDF.anomaly <pyramids.netcdf.NetCDF.anomaly>` and
+        The mesh counterpart of :meth:`NetCDFBase.anomaly <pyramids.netcdf.NetCDFBase.anomaly>` and
         :meth:`DatasetCollection.anomaly <pyramids.dataset.DatasetCollection.anomaly>`, over the
         same kernel. Keeps the time axis: each step becomes its anomaly (or z-score) against the
         normal for its calendar group. The grouping reads each variable's decoded time stamps,
@@ -1198,7 +1199,7 @@ class _MeshSelection(_MeshEngine):
     def convert_calendar(self, calendar: str, *, align_on: str = "date") -> MeshDataset:
         """Restamp the time axis onto another CF calendar (issue #1381).
 
-        The mesh counterpart of :meth:`NetCDF.convert_calendar`, and what lets a mesh run on a
+        The mesh counterpart of :meth:`NetCDFBase.convert_calendar`, and what lets a mesh run on a
         model calendar be compared or :meth:`concat`-enated with one on another.
 
         **Only the time coordinate changes.** No value is touched and nothing is interpolated:
@@ -1303,19 +1304,128 @@ class _MeshSelection(_MeshEngine):
     def sel_layer(self, value: Any) -> MeshDataset:
         """Select along the layer axis by coordinate value.
 
-        Matches ``value`` against :attr:`layer_values`, falling back to layer positions when
-        no layer coordinate is present -- which is the usual case, since the reader does not
-        populate `layer_values` (see :attr:`layer_values`). So on a mesh read from a file,
-        ``sel_layer(1)`` selects layer position 1.
+        Resolves ``value`` in two stages. First against the layer **labels**: a caller-supplied
+        :attr:`layer_values` attribute when there is one, else the file's own vertical coordinate
+        (:attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate` -- the
+        ``ocean_sigma_coordinate`` / ``depth`` / other CF vertical name the reader populates,
+        issue #1743), else the layer positions. Then, when ``value`` is not one of those labels,
+        against the layer **positions** anyway.
+
+        That second stage is why reading a coordinate only *adds* selection by value. A 3-D file
+        declaring sigma levels selects by sigma value -- ``sel_layer(-0.375)`` -- while
+        ``sel_layer(1)`` still picks layer position 1 on the same file. That is what ``sel_layer``
+        meant on every file-read mesh before a coordinate was read (the reader never populates
+        :attr:`layer_values`), and what ``pyramids mesh select sel-layer --value`` passes. A file
+        declaring no vertical coordinate selects by position outright.
+
+        It resolves to a single position and so always collapses the layer axis, which means
+        the result's :attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate` is
+        dropped with it (issue #1743); use :meth:`isel_layer` with a ``slice`` or a sequence to
+        keep a layered result and its coordinate.
 
         Args:
-            value: The layer coordinate value to select.
+            value: The layer coordinate value to select, or a layer position when the labels do
+                not carry it.
 
         Returns:
             MeshDataset: A new dataset with that layer selected.
 
         Raises:
-            ValueError: No layer dimension, or the value is not among the layer coordinates.
+            ValueError: No layer dimension, or ``value`` is neither one of the layer labels nor
+                a layer position. The message names both lists, so which of the two was missed
+                is readable from it.
+
+        Examples:
+            - Select by sigma value on a mesh that declares a vertical coordinate; the layer
+                axis collapses, so the coordinate is dropped with it:
+                ```python
+                >>> import numpy as np
+                >>> from pyramids.netcdf.ugrid import (
+                ...     LayerCoordinate, Mesh2d, MeshDataset, MeshVariable
+                ... )
+                >>> mesh = Mesh2d(
+                ...     node_x=np.array([0.0, 1.0, 1.0, 0.0]),
+                ...     node_y=np.array([0.0, 0.0, 1.0, 1.0]),
+                ...     face_node_connectivity=np.array([[0, 1, 2], [0, 2, 3]]),
+                ... )
+                >>> salinity = MeshVariable(
+                ...     name="salinity", location="face", mesh_name="mesh2d", shape=(4, 2),
+                ...     dimensions=("nmesh2d_layer", "mesh2d_nFaces"),
+                ... ).with_data(np.arange(8.0).reshape(4, 2))
+                >>> md = MeshDataset(
+                ...     mesh, {"salinity": salinity}, {},
+                ...     layer_coordinate=LayerCoordinate(
+                ...         values=[-0.875, -0.625, -0.375, -0.125],
+                ...         standard_name="ocean_sigma_coordinate", units="1", positive="up",
+                ...     ),
+                ... )
+                >>> picked = md.selection.sel_layer(-0.375)
+                >>> picked["salinity"].data.tolist()
+                [4.0, 5.0]
+                >>> picked.n_layer is None and picked.layer_coordinate is None
+                True
+
+                ```
+            - A layer *position* keeps working on that same coordinate-bearing mesh: ``1`` is not
+                one of the sigma levels, so it falls through to the positions and selects
+                exactly what :meth:`isel_layer` would:
+                ```python
+                >>> import numpy as np
+                >>> from pyramids.netcdf.ugrid import (
+                ...     LayerCoordinate, Mesh2d, MeshDataset, MeshVariable
+                ... )
+                >>> mesh = Mesh2d(
+                ...     node_x=np.array([0.0, 1.0, 1.0, 0.0]),
+                ...     node_y=np.array([0.0, 0.0, 1.0, 1.0]),
+                ...     face_node_connectivity=np.array([[0, 1, 2], [0, 2, 3]]),
+                ... )
+                >>> salinity = MeshVariable(
+                ...     name="salinity", location="face", mesh_name="mesh2d", shape=(4, 2),
+                ...     dimensions=("nmesh2d_layer", "mesh2d_nFaces"),
+                ... ).with_data(np.arange(8.0).reshape(4, 2))
+                >>> md = MeshDataset(
+                ...     mesh, {"salinity": salinity}, {},
+                ...     layer_coordinate=LayerCoordinate(
+                ...         values=[-0.875, -0.625, -0.375, -0.125],
+                ...         standard_name="ocean_sigma_coordinate", units="1", positive="up",
+                ...     ),
+                ... )
+                >>> md.selection.sel_layer(1)["salinity"].data.tolist()
+                [2.0, 3.0]
+                >>> md.selection.isel_layer(1)["salinity"].data.tolist()
+                [2.0, 3.0]
+                >>> md.selection.sel_layer(9.5)  # doctest: +ELLIPSIS
+                Traceback (most recent call last):
+                ValueError: sel_layer: layer value 9.5 not found in ...nor a layer position in [0, 1, 2, 3]. ...
+
+                ```
+            - With no vertical coordinate the labels *are* the positions, so the message names
+                only those, and a sigma value is refused with a pointer to :meth:`isel_layer`:
+                ```python
+                >>> import numpy as np
+                >>> from pyramids.netcdf.ugrid import Mesh2d, MeshDataset, MeshVariable
+                >>> mesh = Mesh2d(
+                ...     node_x=np.array([0.0, 1.0, 1.0, 0.0]),
+                ...     node_y=np.array([0.0, 0.0, 1.0, 1.0]),
+                ...     face_node_connectivity=np.array([[0, 1, 2], [0, 2, 3]]),
+                ... )
+                >>> salinity = MeshVariable(
+                ...     name="salinity", location="face", mesh_name="mesh2d", shape=(4, 2),
+                ...     dimensions=("nmesh2d_layer", "mesh2d_nFaces"),
+                ... ).with_data(np.arange(8.0).reshape(4, 2))
+                >>> md = MeshDataset(mesh, {"salinity": salinity}, {})
+                >>> md.selection.sel_layer(1)["salinity"].data.tolist()
+                [2.0, 3.0]
+                >>> md.selection.sel_layer(-0.375)  # doctest: +ELLIPSIS
+                Traceback (most recent call last):
+                ValueError: sel_layer: layer value -0.375 not found in the layer coordinate [0, 1, 2, 3]. ...
+
+                ```
+
+        See Also:
+            isel_layer: Select by layer position, keeping the axis for a ``slice`` or sequence.
+            pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate: The vertical coordinate
+                this resolves against.
         """
         count = self._ds.n_layer
         if count is None:
@@ -1326,13 +1436,36 @@ class _MeshSelection(_MeshEngine):
         # Read the property once: it walks every variable, so evaluating it twice walked
         # them twice.
         stored = self._ds.layer_values
-        coords = stored if stored is not None else list(range(count))
-        if value not in coords:
+        coordinate = self._ds.layer_coordinate
+        positions = list(range(count))
+        if stored is not None:
+            labels = stored
+        elif coordinate is not None:
+            # The file's own CF vertical coordinate (issue #1743). Without this the reader
+            # populated real sigma / z-level values that `sel_layer` could not see, so a
+            # selection by depth fell through to positions and raised.
+            labels = coordinate.values.tolist()
+        else:
+            labels = positions
+        # Labels first, then positions. Reading a coordinate ADDS selection by value; it must
+        # not take positional selection away, which is what `sel_layer` meant on any file-read
+        # mesh before (the reader never populated `layer_values`) and is what the CLI's
+        # `--value` is documented as. Falling back keeps both callers working.
+        if value in labels:
+            index = labels.index(value)
+        elif labels is not positions and value in positions:
+            index = positions.index(value)
+        else:
+            extra = (
+                ""
+                if labels is positions
+                else f", nor a layer position in {positions!r}"
+            )
             raise ValueError(
                 f"sel_layer: layer value {value!r} not found in the layer coordinate "
-                f"{coords!r}."
+                f"{labels!r}{extra}. Use isel_layer for positional selection."
             )
-        return self.isel_layer(coords.index(value))
+        return self.isel_layer(index)
 
     def isel_layer(self, index: int | slice | list[int] | np.ndarray) -> MeshDataset:
         """Select along the layer axis by position.
@@ -1349,16 +1482,31 @@ class _MeshSelection(_MeshEngine):
         made explicit, never padded silently. The volume variable becomes a plain
         ``location="face"`` field; other variables carry through as on the uniform path.
 
+        Because this is the one selector that *changes* the layer axis, the result's
+        :attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate` is adjusted with it,
+        so the coordinate never describes layers the result has lost (issue #1743). A ``slice``
+        or a sequence keeps an axis, so the same index is applied to the coordinate's own
+        values; an ``int`` collapses the axis, so the coordinate is dropped (``None``) along
+        with it. A dataset that carries no vertical coordinate is unaffected, and the ragged
+        path drops the volume topology — and the per-volume :attr:`VolumeTopology.layer_z`
+        with it.
+
         Args:
             index: An ``int`` layer, a ``slice``, or a sequence of layer positions. A ragged
                 mesh accepts only an ``int``.
 
         Returns:
-            MeshDataset: A new dataset with the layer selection applied.
+            MeshDataset: A new dataset with the layer selection applied, its layer coordinate
+            sliced to the layers it kept or dropped when the axis was collapsed.
 
         Raises:
             ValueError: No variable has a layer dimension, or a non-``int`` ``index`` was given
                 for a ragged mesh.
+
+        See Also:
+            sel_layer: Select a layer by coordinate value instead of position.
+            pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate: The vertical coordinate
+                this adjusts.
         """
         if self._ds._volume_topology is not None:
             return self._ds._isel_layer_ragged(index)
@@ -1392,7 +1540,37 @@ class _MeshSelection(_MeshEngine):
                 "isel_layer needs at least one variable with a layer dimension; this "
                 "dataset has none."
             )
-        return self._ds._rebuild(new_vars)
+        return self._ds._rebuild(
+            new_vars, layer_coordinate=self._selected_layer_coordinate(index)
+        )
+
+    def _selected_layer_coordinate(self, index: Any) -> LayerCoordinate | None:
+        """The vertical coordinate for an :meth:`isel_layer` result, or ``None`` (issue #1743).
+
+        ``isel_layer`` changes the layer axis, so carrying the coordinate through unchanged
+        would leave it describing layers the result no longer has. A scalar index collapses the
+        axis entirely, so the coordinate goes with it; a slice or a list keeps an axis, so the
+        same index is applied to the coordinate's own values.
+
+        Args:
+            index: The layer index as given to :meth:`isel_layer`.
+
+        Returns:
+            LayerCoordinate | None: The sliced coordinate, or ``None`` when the dataset has none
+            or the axis was collapsed.
+        """
+        coordinate = self._ds.layer_coordinate
+        if coordinate is None or isinstance(index, (int, np.integer)):
+            selected = None
+        else:
+            values = coordinate.values
+            positions = (
+                np.arange(values.size)[index]
+                if isinstance(index, slice)
+                else np.asarray(index, dtype=np.intp)
+            )
+            selected = replace(coordinate, values=values[positions])
+        return selected
 
     def collapse_layer(self, layer: int, *, location: str = "face") -> MeshDataset:
         """Collapse a ragged 3-D mesh's ``volume`` variables to a 2-D field (issue #1330).

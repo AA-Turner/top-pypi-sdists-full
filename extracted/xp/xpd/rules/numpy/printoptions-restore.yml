@@ -53,3 +53,7 @@ rule:
                 has: { pattern: $OLD = $NP.get_printoptions() }
 constraints:
   NP: { regex: '^(np|numpy)$' }
+metadata:
+  fixPlan:
+    kind: replaceNode
+    target: statement

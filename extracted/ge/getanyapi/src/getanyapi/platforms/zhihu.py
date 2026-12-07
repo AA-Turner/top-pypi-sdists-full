@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -424,7 +425,7 @@ class ZhihuNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.answer", dict(input), options
         )
-        return RunResult[ZhihuAnswerData].model_validate(raw)
+        return parse_run_result(raw, ZhihuAnswerData)
 
     def profile(
         self,
@@ -442,7 +443,7 @@ class ZhihuNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.profile", dict(input), options
         )
-        return RunResult[ZhihuProfileData].model_validate(raw)
+        return parse_run_result(raw, ZhihuProfileData)
 
     def question(
         self,
@@ -461,7 +462,7 @@ class ZhihuNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.question", dict(input), options
         )
-        return RunResult[ZhihuQuestionData].model_validate(raw)
+        return parse_run_result(raw, ZhihuQuestionData)
 
     def question_answers(
         self,
@@ -480,7 +481,7 @@ class ZhihuNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.question_answers", dict(input), options
         )
-        return RunResult[ZhihuQuestionAnswersData].model_validate(raw)
+        return parse_run_result(raw, ZhihuQuestionAnswersData)
 
     def search_articles(
         self,
@@ -499,7 +500,7 @@ class ZhihuNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.search_articles", dict(input), options
         )
-        return RunResult[ZhihuSearchArticlesData].model_validate(raw)
+        return parse_run_result(raw, ZhihuSearchArticlesData)
 
 
 class AsyncZhihuNamespace:
@@ -524,7 +525,7 @@ class AsyncZhihuNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.answer", dict(input), options
         )
-        return RunResult[ZhihuAnswerData].model_validate(raw)
+        return parse_run_result(raw, ZhihuAnswerData)
 
     async def profile(
         self,
@@ -542,7 +543,7 @@ class AsyncZhihuNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.profile", dict(input), options
         )
-        return RunResult[ZhihuProfileData].model_validate(raw)
+        return parse_run_result(raw, ZhihuProfileData)
 
     async def question(
         self,
@@ -561,7 +562,7 @@ class AsyncZhihuNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.question", dict(input), options
         )
-        return RunResult[ZhihuQuestionData].model_validate(raw)
+        return parse_run_result(raw, ZhihuQuestionData)
 
     async def question_answers(
         self,
@@ -580,7 +581,7 @@ class AsyncZhihuNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.question_answers", dict(input), options
         )
-        return RunResult[ZhihuQuestionAnswersData].model_validate(raw)
+        return parse_run_result(raw, ZhihuQuestionAnswersData)
 
     async def search_articles(
         self,
@@ -599,4 +600,4 @@ class AsyncZhihuNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "zhihu.search_articles", dict(input), options
         )
-        return RunResult[ZhihuSearchArticlesData].model_validate(raw)
+        return parse_run_result(raw, ZhihuSearchArticlesData)

@@ -13,22 +13,32 @@ from scaleway_core.utils import (
 )
 from .types import (
     DataKeyAlgorithmSymmetricEncryption,
+    GenerateKeyMaterialImportParametersRequestWrappingAlgorithm,
     KeyOrigin,
+    KeyProtectionLevel,
+    KeyRotationStatus,
     ListAlgorithmsRequestUsage,
+    ListKeyRotationsRequestOrderBy,
     ListKeysRequestOrderBy,
     ListKeysRequestUsage,
     CreateKeyRequest,
     DataKey,
     DecryptRequest,
     DecryptResponse,
+    DeleteKeyMaterialRequest,
     EncryptRequest,
     EncryptResponse,
     GenerateDataKeyRequest,
+    GenerateKeyMaterialImportParametersRequest,
+    GenerateKeyMaterialImportParametersResponse,
     ImportKeyMaterialRequest,
+    ImportKeyMaterialRequestEncryptedKeyMaterial,
     Key,
+    KeyRotation,
     KeyRotationPolicy,
     KeyUsage,
     ListAlgorithmsResponse,
+    ListKeyRotationsResponse,
     ListKeysResponse,
     PublicKey,
     SignRequest,
@@ -46,7 +56,9 @@ from .marshalling import (
     unmarshal_DataKey,
     unmarshal_DecryptResponse,
     unmarshal_EncryptResponse,
+    unmarshal_GenerateKeyMaterialImportParametersResponse,
     unmarshal_ListAlgorithmsResponse,
+    unmarshal_ListKeyRotationsResponse,
     unmarshal_ListKeysResponse,
     unmarshal_PublicKey,
     unmarshal_SignResponse,
@@ -55,8 +67,10 @@ from .marshalling import (
     unmarshal_WrapKeyResponse,
     marshal_CreateKeyRequest,
     marshal_DecryptRequest,
+    marshal_DeleteKeyMaterialRequest,
     marshal_EncryptRequest,
     marshal_GenerateDataKeyRequest,
+    marshal_GenerateKeyMaterialImportParametersRequest,
     marshal_ImportKeyMaterialRequest,
     marshal_SignRequest,
     marshal_UnwrapKeyRequest,
@@ -83,6 +97,7 @@ class KeyManagerV1Alpha1API(API):
         tags: Optional[list[str]] = None,
         rotation_policy: Optional[KeyRotationPolicy] = None,
         origin: Optional[KeyOrigin] = None,
+        protection_level: Optional[KeyProtectionLevel] = None,
     ) -> Key:
         """
         Create a key.
@@ -96,6 +111,7 @@ class KeyManagerV1Alpha1API(API):
         :param tags: (Optional) List of the key's tags.
         :param rotation_policy: If not specified, no rotation policy will be applied to the key.
         :param origin: Refer to the `Key.Origin` enum for a description of values.
+        :param protection_level: Refer to the `Key.Protection` enum for a description of values.
         :return: :class:`Key <Key>`
 
         Usage:
@@ -124,6 +140,7 @@ class KeyManagerV1Alpha1API(API):
                     tags=tags,
                     rotation_policy=rotation_policy,
                     origin=origin,
+                    protection_level=protection_level,
                 ),
                 self.client,
             ),
@@ -473,6 +490,7 @@ class KeyManagerV1Alpha1API(API):
         tags: Optional[list[str]] = None,
         name: Optional[str] = None,
         usage: Optional[ListKeysRequestUsage] = None,
+        protection_level: Optional[KeyProtectionLevel] = None,
     ) -> ListKeysResponse:
         """
         List keys.
@@ -489,7 +507,8 @@ class KeyManagerV1Alpha1API(API):
         :param page_size:
         :param tags: (Optional) List of tags to filter on.
         :param name: (Optional) Filter by key name.
-        :param usage: Select from symmetric encryption, asymmetric encryption, or asymmetric signing.
+        :param usage: Select from symmetric encryption, asymmetric encryption, asymmetric signing or key_encapsulation.
+        :param protection_level: Select from software or hsm.
         :return: :class:`ListKeysResponse <ListKeysResponse>`
 
         Usage:
@@ -515,6 +534,7 @@ class KeyManagerV1Alpha1API(API):
                 "page": page,
                 "page_size": page_size or self.client.default_page_size,
                 "project_id": project_id or self.client.default_project_id,
+                "protection_level": protection_level,
                 "scheduled_for_deletion": scheduled_for_deletion,
                 "tags": tags,
                 "usage": usage,
@@ -537,6 +557,7 @@ class KeyManagerV1Alpha1API(API):
         tags: Optional[list[str]] = None,
         name: Optional[str] = None,
         usage: Optional[ListKeysRequestUsage] = None,
+        protection_level: Optional[KeyProtectionLevel] = None,
     ) -> list[Key]:
         """
         List keys.
@@ -553,7 +574,8 @@ class KeyManagerV1Alpha1API(API):
         :param page_size:
         :param tags: (Optional) List of tags to filter on.
         :param name: (Optional) Filter by key name.
-        :param usage: Select from symmetric encryption, asymmetric encryption, or asymmetric signing.
+        :param usage: Select from symmetric encryption, asymmetric encryption, asymmetric signing or key_encapsulation.
+        :param protection_level: Select from software or hsm.
         :return: :class:`list[Key] <list[Key]>`
 
         Usage:
@@ -579,6 +601,100 @@ class KeyManagerV1Alpha1API(API):
                 "tags": tags,
                 "name": name,
                 "usage": usage,
+                "protection_level": protection_level,
+            },
+        )
+
+    def list_key_rotations(
+        self,
+        *,
+        key_id: str,
+        region: Optional[ScwRegion] = None,
+        order_by: Optional[ListKeyRotationsRequestOrderBy] = None,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
+        status: Optional[list[KeyRotationStatus]] = None,
+    ) -> ListKeyRotationsResponse:
+        """
+        List key rotations.
+        Retrieve a list of all rotations associated with a specific key.
+        The `key_id` and `region` parameters in the path are required.
+        :param key_id: ID of the key to list rotations for.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param order_by:
+        :param page:
+        :param page_size:
+        :param status: See the `KeyRotation.Status` enum for a description of possible values.
+        :return: :class:`ListKeyRotationsResponse <ListKeyRotationsResponse>`
+
+        Usage:
+        ::
+
+            result = api.list_key_rotations(
+                key_id="example",
+            )
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+        param_key_id = validate_path_param("key_id", key_id)
+
+        res = self._request(
+            "GET",
+            f"/key-manager/v1alpha1/regions/{param_region}/keys/{param_key_id}/rotations",
+            params={
+                "order_by": order_by,
+                "page": page,
+                "page_size": page_size or self.client.default_page_size,
+                "status": status,
+            },
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_ListKeyRotationsResponse(res.json())
+
+    def list_key_rotations_all(
+        self,
+        *,
+        key_id: str,
+        region: Optional[ScwRegion] = None,
+        order_by: Optional[ListKeyRotationsRequestOrderBy] = None,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
+        status: Optional[list[KeyRotationStatus]] = None,
+    ) -> list[KeyRotation]:
+        """
+        List key rotations.
+        Retrieve a list of all rotations associated with a specific key.
+        The `key_id` and `region` parameters in the path are required.
+        :param key_id: ID of the key to list rotations for.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param order_by:
+        :param page:
+        :param page_size:
+        :param status: See the `KeyRotation.Status` enum for a description of possible values.
+        :return: :class:`list[KeyRotation] <list[KeyRotation]>`
+
+        Usage:
+        ::
+
+            result = api.list_key_rotations_all(
+                key_id="example",
+            )
+        """
+
+        return fetch_all_pages(
+            type=ListKeyRotationsResponse,
+            key="rotations",
+            fetcher=self.list_key_rotations,
+            args={
+                "key_id": key_id,
+                "region": region,
+                "order_by": order_by,
+                "page": page,
+                "page_size": page_size,
+                "status": status,
             },
         )
 
@@ -733,15 +849,24 @@ class KeyManagerV1Alpha1API(API):
         self,
         *,
         key_id: str,
-        digest: str,
         region: Optional[ScwRegion] = None,
+        digest: Optional[str] = None,
+        msg: Optional[str] = None,
+        external_mu: Optional[str] = None,
     ) -> SignResponse:
         """
         Sign a message digest.
         Use a given key to sign a message digest. The key must have its usage set to `asymmetric_signing`. The digest must be created using the same digest algorithm that is defined in the key's algorithm configuration.
         :param key_id: ID of the key to use for signing.
-        :param digest: The digest must be generated using the same algorithm defined in the key’s algorithm settings.
         :param region: Region to target. If none is passed will use default region from the config.
+        :param digest: For ECDSA and RSA keys, the digest generated using the key's hashing algorithm: 32 bytes (SHA-256) or 48 bytes (SHA-384).
+        The 64-byte bound only exists for the ML-DSA backward-compatibility case below.
+        Also accepted for ML-DSA for backward compatibility only; signatures may not conform to the ML-DSA spec, not recommended for new usage. Prefer `message` or `external_mu` for ML-DSA.
+        One-Of ('payload'): at most one of 'digest', 'msg', 'external_mu' could be set.
+        :param msg: Only supported for ML-DSA keys (`raw` signing): the server computes the μ message representative internally before signing. Between 1 and 4096 bytes.
+        One-Of ('payload'): at most one of 'digest', 'msg', 'external_mu' could be set.
+        :param external_mu: Must equal SHAKE256(tr ‖ 0x00 ‖ 0x00 ‖ message), where `tr` is the SHAKE256 of the key's public key. Signatures produced from other pre-hash computations (e.g. HashML-DSA) cannot be verified through this API.
+        One-Of ('payload'): at most one of 'digest', 'msg', 'external_mu' could be set.
         :return: :class:`SignResponse <SignResponse>`
 
         Usage:
@@ -749,7 +874,6 @@ class KeyManagerV1Alpha1API(API):
 
             result = api.sign(
                 key_id="example",
-                digest="example",
             )
         """
 
@@ -764,8 +888,10 @@ class KeyManagerV1Alpha1API(API):
             body=marshal_SignRequest(
                 SignRequest(
                     key_id=key_id,
-                    digest=digest,
                     region=region,
+                    digest=digest,
+                    msg=msg,
+                    external_mu=external_mu,
                 ),
                 self.client,
             ),
@@ -778,17 +904,21 @@ class KeyManagerV1Alpha1API(API):
         self,
         *,
         key_id: str,
-        digest: str,
         signature: str,
         region: Optional[ScwRegion] = None,
+        digest: Optional[str] = None,
+        msg: Optional[str] = None,
     ) -> VerifyResponse:
         """
         Verify a message signature.
         Use a given key to verify a message signature against a message digest. The key must have its usage set to `asymmetric_signing`. The message digest must be generated using the same digest algorithm that is defined in the key's algorithm configuration.
         :param key_id: ID of the key to use for signature verification.
-        :param digest: Must be generated using the same algorithm specified in the key’s configuration.
         :param signature: The message signature to verify.
         :param region: Region to target. If none is passed will use default region from the config.
+        :param digest: For ECDSA and RSA keys, the digest of the original message, generated using the key's hashing algorithm.
+        One-Of ('payload'): at most one of 'digest', 'msg' could be set.
+        :param msg: For ML-DSA keys, the full original message. This also verifies signatures made with `raw` or `external_mu`: send the message whose μ was signed, not the μ itself (a μ payload always fails). Messages over 4096 bytes cannot be verified through this endpoint.
+        One-Of ('payload'): at most one of 'digest', 'msg' could be set.
         :return: :class:`VerifyResponse <VerifyResponse>`
 
         Usage:
@@ -796,7 +926,6 @@ class KeyManagerV1Alpha1API(API):
 
             result = api.verify(
                 key_id="example",
-                digest="example",
                 signature="example",
             )
         """
@@ -812,9 +941,10 @@ class KeyManagerV1Alpha1API(API):
             body=marshal_VerifyRequest(
                 VerifyRequest(
                     key_id=key_id,
-                    digest=digest,
                     signature=signature,
                     region=region,
+                    digest=digest,
+                    msg=msg,
                 ),
                 self.client,
             ),
@@ -827,17 +957,23 @@ class KeyManagerV1Alpha1API(API):
         self,
         *,
         key_id: str,
-        key_material: str,
         region: Optional[ScwRegion] = None,
+        key_material: Optional[str] = None,
         salt: Optional[str] = None,
+        encrypted_key_material: Optional[
+            ImportKeyMaterialRequestEncryptedKeyMaterial
+        ] = None,
     ) -> Key:
         """
         Import key material.
         Import externally generated key material into Key Manager to derive a new cryptographic key. The key's origin must be `external`.
         :param key_id: The key's origin must be `external`.
-        :param key_material: The key material is a random sequence of bytes used to derive a cryptographic key.
         :param region: Region to target. If none is passed will use default region from the config.
+        :param key_material: Deprecated. Use `encrypted_key_material` instead. The key material is a random sequence of bytes used to derive a cryptographic key.
+        One-Of ('material'): at most one of 'key_material', 'encrypted_key_material' could be set.
         :param salt: A salt is random data added to key material to ensure unique derived keys, even if the input is similar. It helps strengthen security when the key material has low randomness (low entropy).
+        :param encrypted_key_material: This material must be encrypted using the public key and the exact wrapping algorithm returned by the `GetKeyMaterialImportParameters` method.
+        One-Of ('material'): at most one of 'key_material', 'encrypted_key_material' could be set.
         :return: :class:`Key <Key>`
 
         Usage:
@@ -845,7 +981,6 @@ class KeyManagerV1Alpha1API(API):
 
             result = api.import_key_material(
                 key_id="example",
-                key_material="example",
             )
         """
 
@@ -860,9 +995,10 @@ class KeyManagerV1Alpha1API(API):
             body=marshal_ImportKeyMaterialRequest(
                 ImportKeyMaterialRequest(
                     key_id=key_id,
-                    key_material=key_material,
                     region=region,
                     salt=salt,
+                    key_material=key_material,
+                    encrypted_key_material=encrypted_key_material,
                 ),
                 self.client,
             ),
@@ -876,12 +1012,14 @@ class KeyManagerV1Alpha1API(API):
         *,
         key_id: str,
         region: Optional[ScwRegion] = None,
+        key_rotation_index: Optional[int] = None,
     ) -> None:
         """
         Delete key material.
         Delete previously imported key material. This renders the associated cryptographic key unusable for any operation. The key's origin must be `external`.
         :param key_id: ID of the key of which to delete the key material.
         :param region: Region to target. If none is passed will use default region from the config.
+        :param key_rotation_index: Default to latest rotation if not set.
 
         Usage:
         ::
@@ -899,10 +1037,63 @@ class KeyManagerV1Alpha1API(API):
         res = self._request(
             "POST",
             f"/key-manager/v1alpha1/regions/{param_region}/keys/{param_key_id}/delete-key-material",
-            body={},
+            body=marshal_DeleteKeyMaterialRequest(
+                DeleteKeyMaterialRequest(
+                    key_id=key_id,
+                    region=region,
+                    key_rotation_index=key_rotation_index,
+                ),
+                self.client,
+            ),
         )
 
         self._throw_on_error(res)
+
+    def generate_key_material_import_parameters(
+        self,
+        *,
+        key_id: str,
+        region: Optional[ScwRegion] = None,
+        wrapping_algorithm: Optional[
+            GenerateKeyMaterialImportParametersRequestWrappingAlgorithm
+        ] = None,
+    ) -> GenerateKeyMaterialImportParametersResponse:
+        """
+        Generate key material import parameters.
+        Retrieve the cryptographic parameters (public key and import token) required to securely import key material into an existing key. The key's origin must be `external`.
+        :param key_id: ID of the key into which to import the key material.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param wrapping_algorithm: Supported values are: `rsa_oaep_2048_sha256`, `rsa_oaep_3072_sha256`, `rsa_oaep_4096_sha256`.
+        :return: :class:`GenerateKeyMaterialImportParametersResponse <GenerateKeyMaterialImportParametersResponse>`
+
+        Usage:
+        ::
+
+            result = api.generate_key_material_import_parameters(
+                key_id="example",
+            )
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+        param_key_id = validate_path_param("key_id", key_id)
+
+        res = self._request(
+            "POST",
+            f"/key-manager/v1alpha1/regions/{param_region}/keys/{param_key_id}/import-parameters",
+            body=marshal_GenerateKeyMaterialImportParametersRequest(
+                GenerateKeyMaterialImportParametersRequest(
+                    key_id=key_id,
+                    region=region,
+                    wrapping_algorithm=wrapping_algorithm,
+                ),
+                self.client,
+            ),
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_GenerateKeyMaterialImportParametersResponse(res.json())
 
     def restore_key(
         self,

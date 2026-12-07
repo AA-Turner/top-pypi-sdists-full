@@ -11,13 +11,17 @@ from unittest.mock import MagicMock, patch
 from mcp_gee_sweet.tools import docs as docs_module
 from mcp_gee_sweet.tools.docs import content as content_module
 from mcp_gee_sweet.tools.docs.ast import Cell, Image, Paragraph, Row, Run, Table
-from mcp_gee_sweet.tools.docs.emitter import unstorable_link_urls
+from mcp_gee_sweet.tools.docs.emitter import unstorable_links
+
+
+def unstorable_link_urls(nodes):
+    return [url for url, _ in unstorable_links(nodes)]
 
 
 def _make_tool_registry():
     captured = {}
 
-    def tool(annotations=None, local_only=False):
+    def tool(annotations=None, local_only=False, **_):
         def decorator(func):
             captured[func.__name__] = func
             return func

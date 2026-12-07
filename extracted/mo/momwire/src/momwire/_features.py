@@ -165,16 +165,32 @@ ENV_PREFIX = "MOMWIRE_X_"
 # empty, "0", ...) is off. The executables' scan uses the same set.
 _ON = frozenset({"1", "true", "yes", "on"})
 
-# The per-family spellings of `pair_reuse`, removed in 0.100.0 (momwire#2063
-# step 4): variable -> the one that replaces it. They are never read as a
-# feature: set non-blank they decide nothing, and are named once per process
-# (`_warn_removed_env`). standalone/momwire_razor2p.cpp copies this table
-# (REMOVED_ENV) and its sentence; tests/test_features_registry.py holds both.
+# The variables folded into `pair_reuse`: variable -> (the one that replaces
+# it, the release that removed it, or "" for one that was never in a
+# release). Its per-family spellings went in 0.100.0 (momwire#2063 step 4).
+# bs2's keyed buried cross family had its own opt-in switch on main only, from
+# 2026-12-04 until the fold (momwire#2237, Steve 2026-12-05: "Fold cross
+# triple into pair reuse"; 12-06: say "never released" rather than deprecate
+# it for a release). They are never read as a feature: set non-blank they
+# decide nothing, and are named once per process (`_warn_removed_env`).
+# standalone/momwire_razor2p.cpp copies this table (REMOVED_ENV) and both
+# sentences; tests/test_features_registry.py holds them equal.
 REMOVED_ENV = {
-    "MOMWIRE_X_OFFSET_REUSE": "MOMWIRE_X_PAIR_REUSE",
-    "MOMWIRE_X_RAZOR_PAIR_REUSE": "MOMWIRE_X_PAIR_REUSE",
+    "MOMWIRE_X_OFFSET_REUSE": ("MOMWIRE_X_PAIR_REUSE", "0.100.0"),
+    "MOMWIRE_X_RAZOR_PAIR_REUSE": ("MOMWIRE_X_PAIR_REUSE", "0.100.0"),
+    "MOMWIRE_X_CROSS_TRIPLE_REUSE": ("MOMWIRE_X_PAIR_REUSE", ""),
 }
-REMOVED_ENV_NOTE = "{var} was removed in 0.100.0 and is ignored; use {new}"
+REMOVED_ENV_NOTE = "{var} was removed in {since} and is ignored; use {new}"
+NEVER_RELEASED_ENV_NOTE = "{var} was never released and is ignored; use {new}"
+
+
+def removed_env_note(var: str) -> str:
+    """The one sentence naming removed variable `var` (:data:`REMOVED_ENV`)."""
+    new, since = REMOVED_ENV[var]
+    note = REMOVED_ENV_NOTE if since else NEVER_RELEASED_ENV_NOTE
+    return note.format(var=var, new=new, since=since)
+
+
 _removed_env_warned = False
 
 # The executables' refusal, word for word (`feature_refusal` in
@@ -290,7 +306,9 @@ FEATURES: dict[str, Feature] = {
         # than a long wire's lengths' rounding; its
         # Sommerfeld remainder has a plan of its own (step 2b), its segment
         # pairs keyed by the plane's invariants, each class evaluated once by
-        # the fused remainder kernel; a front end's edge-pair hint (PRs #1810,
+        # the fused remainder kernel, and a deck its cap would decline
+        # declines on a sample before its census (momwire#2159); a front
+        # end's edge-pair hint (PRs #1810,
         # #1811) is read as on. A bs2 frequency sweep with a served plan runs
         # per frequency to read it, the plan built once for the sweep: the
         # batched sweep reads none (momwire#2172). The same switch fills a
@@ -301,6 +319,25 @@ FEATURES: dict[str, Feature] = {
         # near-image fixup of a long grazing wire (a 40 m wire 2 cm over PEC,
         # 1500 segments: 32 % of the fill beside the census), a long wire's
         # same-edge blocks when the census declines, the buried fill.
+        # And the buried fill's CROSS family (above x below, momwire#2237
+        # step 6; its own switch `cross_triple_reuse` until Steve's
+        # 2026-12-05 "Fold cross triple into pair reuse"): keyed on its own
+        # evaluation unit, the node-pair triple (rho_eff, z, z') rounded on
+        # this family's key (2^-KEY_BITS of the triple's largest magnitude),
+        # a triple whose rounded key an earlier one of the same fill holds
+        # takes that representative's six values (`_crossing_fill.
+        # _TripleKeys`, `_triple_keys_core.h`). A radial field's rotated
+        # twins are then one evaluation; the far blocks' dense-or-ACA route
+        # counts keyed rho, so twin blocks take one route, and the keyed fill
+        # plans no sheets. A fill whose sample of near pairs would merge too
+        # little (an asymmetric field, a deck printed to a few decimals)
+        # declines to the exact fill, bit for bit (`_keyed_pays`). The
+        # executables' crossing serve (`_bspline_crossing_core.cpp`) keys it
+        # the same way off the same switch, Python's Z to the bit
+        # (tests/test_cross_triple_reuse_cxx_2237.py), and a buried radial
+        # deck carrying the pragma (tests/fixtures/bs2_buried_cross_reuse_2237)
+        # holds the executables to the launcher on every level's fixture
+        # gate.
         #
         # RazorSolver (momwire#1971, what was `razor_pair_reuse`): the fill
         # finds its own classes of (centroid observer, source segment) pairs,
@@ -354,12 +391,16 @@ FEATURES: dict[str, Feature] = {
                 "tests/test_bs2_image_reuse_shared_2063.py",
                 "tests/test_bs2_image_edge_key_2180.py",
                 "tests/test_bs2_remainder_plane_reuse_2063.py",
+                "tests/test_bs2_remainder_sample_2159.py",
                 "tests/test_sin_pair_reuse_fold_census.py",
                 "tests/test_sin_pair_reuse_cxx_1911.py",
                 "tests/test_sin_pair_reuse_1916.py",
                 "tests/test_sin_pair_reuse_shared_1916.py",
                 "tests/test_sin_pair_reuse_allowance_2123.py",
                 "tests/test_sin_pair_reuse_keys_1982.py",
+                "tests/test_cross_triple_reuse_2237.py",
+                "tests/test_cross_triple_reuse_cxx_2237.py",
+                "tests/fixtures/bs2_buried_cross_reuse_2237/*",
             ),
             label="pair reuse",
             summary=(
@@ -367,7 +408,8 @@ FEATURES: dict[str, Feature] = {
                 "the rest. Every solver finds its own classes, in free space and "
                 "over a perfect or finite ground, on decks large enough to pay "
                 "for the search; bs2's include a wire's own pairs, one class per "
-                "segment offset."
+                "segment offset, and over a field of buried radials the entries "
+                "between the wires above and below the ground."
             ),
             # The worst of the families' below (razor2p's and bs2's).
             drift=2e-9,
@@ -413,6 +455,18 @@ FEATURES: dict[str, Feature] = {
                 # 0.3 m square loop at 137 kHz (440 segments, the tensor
                 # route) moves 5.2e-7, of which the sum order alone is
                 # 5.7e-7, where its off fill moves 5.8e-7 translated 3.7 m.
+                #
+                # The keyed buried cross family (momwire#2237 step 6, folded
+                # in 2026-12-05) stays inside that bound: pair_reuse on
+                # against off, everything pair_reuse does in the buried fill
+                # together, on scratch/2237-triple-memo's ten invented decks
+                # (Haswell, the NEC-5 drop-in, avx2): 8.5e-11 on 16 sloped
+                # radials with a C2v head, 7.0e-11 on 32 radials, 1.4e-11 on
+                # 16 (one and two radii), 1.6e-11 / 7.0e-12 on 8, 3.8e-14 on
+                # momwire#2192's stub shape, and 2.8e-15 where every main
+                # sandwich declines (an asymmetric field, a deck printed to 6
+                # decimals: the same-edge Toeplitz form alone). It was
+                # declared 3e-10 as its own switch; 2e-9 holds it.
                 FamilyReach("bspline", reach=9, kind="python", drift=2e-9),
                 # razor: reach 8, every Python route and the nec5 executables
                 # (levels 6 to 8; nec5-razor2p's route). Not 9 or 10: the
@@ -709,6 +763,63 @@ FEATURES: dict[str, Feature] = {
             # 3e-11 before it, which left 1.6x). Still far under
             # DEFAULT_DRIFT_MAX, so no printout reads differently.
             drift=6e-11,
+            offer=False,
+        ),
+        # Rotated copies snapped onto exact copies (momwire#2237): wires
+        # that a rotation by 2*pi/N about a vertical axis of the deck maps
+        # onto each other to within 2e-6 of the deck's extent -- a radial
+        # field printed by EZNEC, at seven significant figures -- become N
+        # exact copies at exactly 2*pi*s/N, before anything reads the
+        # geometry (`_snap_congruent`). It CHANGES THE DECK, by its print
+        # rounding: the answer is the structure's the deck describes, not the
+        # rounded copy's. A set that does not map within the bar, a deck
+        # already exact, and a snap that would change a junction or a ground
+        # contact are left as written. Each copy's profile is the mean of
+        # the N, also made mirror-symmetric where one vertical plane maps the
+        # orbit onto itself (a radial's), so the keyed fill's mirror pairs
+        # merge too. With `pair_reuse` (its keyed buried cross family,
+        # momwire#2237 step 6) the keyed fill then merges as on a
+        # full-precision deck; the two switches are independent. Python only, bs2 only: a geometry pre-pass in
+        # the bs2 solver's constructor (the executables read the deck
+        # themselves and do not run it). Not offered.
+        Feature(
+            name="snap_congruent",
+            reach=1,
+            env="MOMWIRE_X_SNAP_CONGRUENT",
+            solvers=("bspline",),
+            kind="python",
+            issue=2237,
+            since="2026-12-05",
+            kwarg="snap_congruent",
+            paths=(
+                "src/momwire/_snap_congruent.py",
+                "tests/test_snap_congruent_2237.py",
+            ),
+            label="snap rotated copies",
+            summary=(
+                "Treat radials that are rotated copies to within the deck's "
+                "print precision as exact copies. Moves the deck by its "
+                "rounding; with pair reuse over buried radials, a deck EZNEC wrote "
+                "then solves as fast as one written to full precision."
+            ),
+            # |dZin|/|Zin|, snapped against the deck as written, the bs2
+            # NEC-5 drop-in (Rocketlake, invented decks printed as EZNEC
+            # prints them and to 6 decimals, scratch/2237-triple-memo step
+            # 8): at most 6.5e-11 (32 sloped radials, 7 figures), 3.8e-11
+            # with a C2 head, 1.2e-12 on momwire#2192's stub shape; 0 where
+            # nothing snaps. Tiny against the moves (up to 4.4e-6 m) because
+            # the snapped profile is the MEAN of the copies, and a
+            # rotationally symmetric structure's Zin reads the copies only
+            # through their mean to first order: what is left is second
+            # order in the move. It does not bring the answer nearer a
+            # full-precision deck's either (Zin stays its print rounding,
+            # 3e-9 to 7e-8, away from it). A user's EZNEC-written buried deck
+            # (117 wires, 64 of them snapped by at most 5.6e-7 m, a field
+            # that is not one clean radial set: kept private; Haswell,
+            # 2026-12-05) moved 1.0e-9, so the bound is 3e-9, ~3x that; a
+            # deck rounded right at the 2e-6 bar would move more, still far
+            # under DEFAULT_DRIFT_MAX.
+            drift=3e-9,
             offer=False,
         ),
         # BSplineSolver's junction constraints eliminated before the factor
@@ -1406,11 +1517,9 @@ def _warn_removed_env() -> None:
     if _removed_env_warned:
         return
     _removed_env_warned = True
-    for var, new in REMOVED_ENV.items():
+    for var in REMOVED_ENV:
         if _set(var) is not None:
-            warnings.warn(
-                REMOVED_ENV_NOTE.format(var=var, new=new), FutureWarning, stacklevel=4
-            )
+            warnings.warn(removed_env_note(var), FutureWarning, stacklevel=4)
 
 
 def _env_value(feature: Feature) -> bool | None:

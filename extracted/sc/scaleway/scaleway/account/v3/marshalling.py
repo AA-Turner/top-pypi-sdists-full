@@ -33,6 +33,7 @@ from .types import (
     ContractApiCheckContractSignatureRequest,
     ContractApiCreateContractSignatureRequest,
     ProjectApiCreateProjectRequest,
+    ProjectApiDeleteProjectWithResourcesRequest,
     ProjectApiSetProjectQualificationRequest,
     ProjectApiUpdateProjectRequest,
 )
@@ -69,6 +70,12 @@ def unmarshal_Contract(data: Any) -> Contract:
         args["version"] = field
     else:
         args["version"] = 0
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("created_at", None)
     if field is not None:
@@ -400,6 +407,12 @@ def unmarshal_Project(data: Any) -> Project:
     else:
         args["status"] = ProjectStatus.UNKNOWN_STATUS
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("created_at", None)
     if field is not None:
         args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
@@ -582,6 +595,18 @@ def marshal_ProjectApiCreateProjectRequest(
         output["organization_id"] = request.organization_id
     else:
         output["organization_id"] = defaults.default_organization_id
+
+    return output
+
+
+def marshal_ProjectApiDeleteProjectWithResourcesRequest(
+    request: ProjectApiDeleteProjectWithResourcesRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.project_name is not None:
+        output["project_name"] = request.project_name
 
     return output
 

@@ -9,8 +9,10 @@ from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from ..auth import execute_in_thread
+from ..http_transport import invalidating
 from .http_errors import http_error_has_reason
 from .pagination import iter_pages
+from .params import NullableRef, NullableText
 from .response_limits import clamp_max_results, enforce_response_size_cap
 
 logger = logging.getLogger(__name__)
@@ -113,6 +115,17 @@ def _shape_calendar_list_entry(c: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _invalidate_calendars(lc) -> None:
+    """The invalidation for every write that changes a calendar or its list entry.
+
+    It marks every calendar entry, not just the written ID: `get_calendar` caches
+    under the caller's own spelling, so `primary` and the primary calendar's address
+    are two entries for one calendar, and a write may name only one of them (some
+    responses don't name the calendar at all). The entries are small and calendar
+    writes are rare. Event writes don't call this: the cache holds no event data."""
+    lc.calendar_cache.mark_all_dirty()
+
+
 async def _get_cached_calendar_list(lc) -> list[dict[str, Any]]:
     """Cache-first calendarList().list(), shaped for callers.
 
@@ -125,12 +138,15 @@ async def _get_cached_calendar_list(lc) -> list[dict[str, Any]]:
     if cached is not None:
         return cached
 
+    # Taken after the lookup and before the fetch, so a write's invalidation landing
+    # mid-fetch isn't overwritten by the older list (#1032, #1265).
+    epoch = cache.snapshot_epoch()
     result = await execute_in_thread(
         lc.calendar_service.calendarList().list().execute,
         lc.calendar_service,
     )
     calendars = [_shape_calendar_list_entry(c) for c in result.get("items", [])]
-    cache.store_list(calendars)
+    cache.store_list(calendars, epoch=epoch)
     return calendars
 
 
@@ -194,15 +210,31 @@ def _shape_written_event(e: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _event_time_patch(value: str, timezone: str | None) -> dict[str, str | None]:
+    """An event start or end for events.patch: a 'YYYY-MM-DD' value is all-day, any
+    other a date-time. The other form's field is sent as null, since a patch merges
+    into the stored object, and a timed event patched with only a date (or the
+    reverse) keeps both and is refused with "Invalid start time." (PR #1774 QA
+    round 1)."""
+    if len(value) == 10:
+        obj: dict[str, str | None] = {"date": value, "dateTime": None}
+    else:
+        obj = {"dateTime": value, "date": None}
+    if timezone:
+        obj["timeZone"] = timezone
+    return obj
+
+
 def register(tool):
-    @tool(annotations=ToolAnnotations(title="List Calendars", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="List Calendars", readOnlyHint=True), default=True)
     async def list_calendars(ctx: Context = None) -> list[dict[str, Any]]:
         """
         List all calendars accessible to the authenticated user.
 
         Returns:
             List of calendars with id, summary, time_zone, access_role, and primary flag.
-            Results are cached; call refresh_cache(calendar_id=...) to invalidate.
+            Results are cached; call refresh_cache(calendar_id=...) to invalidate
+            (if it isn't listed, through run_read_tool where available).
         """
         lc = ctx.request_context.lifespan_context
         return await _get_cached_calendar_list(lc)
@@ -225,6 +257,7 @@ def register(tool):
         if cached is not None:
             return cached
 
+        epoch = cache.snapshot_epoch()
         try:
             c = await execute_in_thread(
                 lc.calendar_service.calendarList().get(calendarId=calendar_id).execute,
@@ -241,14 +274,14 @@ def register(tool):
             "access_role": c.get("accessRole"),
             "primary": c.get("primary", False),
         }
-        cache.store(calendar_id, result)
+        cache.store(calendar_id, result, epoch=epoch)
         return result
 
     @tool(annotations=ToolAnnotations(title="Create Calendar", destructiveHint=True))
     async def create_calendar(
         summary: str,
-        description: str | None = None,
-        timezone: str | None = None,
+        description: NullableText = None,
+        timezone: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -272,14 +305,14 @@ def register(tool):
             body["timeZone"] = timezone
 
         try:
-            c = await execute_in_thread(
-                lc.calendar_service.calendars().insert(body=body).execute,
-                lc.calendar_service,
-            )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                c = await execute_in_thread(
+                    lc.calendar_service.calendars().insert(body=body).execute,
+                    lc.calendar_service,
+                )
         except Exception as e:
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(c["id"])
         logger.debug("Created calendar %s", c["id"])
         return {
             "id": c["id"],
@@ -291,10 +324,10 @@ def register(tool):
     @tool(annotations=ToolAnnotations(title="Update Calendar", destructiveHint=True))
     async def update_calendar(
         calendar_id: str,
-        summary: str | None = None,
-        description: str | None = None,
-        timezone: str | None = None,
-        color_id: str | None = None,
+        summary: NullableText = None,
+        description: NullableText = None,
+        timezone: NullableRef = None,
+        color_id: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -308,7 +341,8 @@ def register(tool):
         Args:
             calendar_id: The calendar ID, or 'primary'.
             summary: New calendar title.
-            description: New calendar description.
+            description: New calendar description. Pass "" to clear it; omit it
+                         to leave it unchanged.
             timezone: New IANA timezone name (e.g. 'America/Los_Angeles').
             color_id: New color ID from the palette returned by the Calendar API's
                       colors().get() endpoint (predefined IDs, typically '1'-'24').
@@ -327,32 +361,32 @@ def register(tool):
             patch["timeZone"] = timezone
 
         try:
-            if patch:
-                c = await execute_in_thread(
-                    lc.calendar_service.calendars()
-                    .patch(calendarId=calendar_id, body=patch)
-                    .execute,
-                    lc.calendar_service,
-                )
-            else:
-                c = await execute_in_thread(
-                    lc.calendar_service.calendars().get(calendarId=calendar_id).execute,
-                    lc.calendar_service,
-                )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                if patch:
+                    c = await execute_in_thread(
+                        lc.calendar_service.calendars()
+                        .patch(calendarId=calendar_id, body=patch)
+                        .execute,
+                        lc.calendar_service,
+                    )
+                else:
+                    c = await execute_in_thread(
+                        lc.calendar_service.calendars().get(calendarId=calendar_id).execute,
+                        lc.calendar_service,
+                    )
 
-            result_color_id = None
-            if color_id is not None:
-                list_entry = await execute_in_thread(
-                    lc.calendar_service.calendarList()
-                    .patch(calendarId=calendar_id, body={"colorId": color_id})
-                    .execute,
-                    lc.calendar_service,
-                )
-                result_color_id = list_entry.get("colorId")
+                result_color_id = None
+                if color_id is not None:
+                    list_entry = await execute_in_thread(
+                        lc.calendar_service.calendarList()
+                        .patch(calendarId=calendar_id, body={"colorId": color_id})
+                        .execute,
+                        lc.calendar_service,
+                    )
+                    result_color_id = list_entry.get("colorId")
         except Exception as e:
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Updated calendar %s", calendar_id)
         return {
             "id": c.get("id", calendar_id),
@@ -378,21 +412,21 @@ def register(tool):
         """
         lc = ctx.request_context.lifespan_context
         try:
-            await execute_in_thread(
-                lc.calendar_service.calendars().delete(calendarId=calendar_id).execute,
-                lc.calendar_service,
-            )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                await execute_in_thread(
+                    lc.calendar_service.calendars().delete(calendarId=calendar_id).execute,
+                    lc.calendar_service,
+                )
         except Exception as e:
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Deleted calendar %s", calendar_id)
         return {"calendar_id": calendar_id, "action": "deleted"}
 
     @tool(annotations=ToolAnnotations(title="Add Calendar To List", destructiveHint=True))
     async def add_calendar_to_list(
         calendar_id: str,
-        color_id: str | None = None,
+        color_id: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -421,14 +455,14 @@ def register(tool):
             body["colorId"] = color_id
 
         try:
-            c = await execute_in_thread(
-                lc.calendar_service.calendarList().insert(body=body).execute,
-                lc.calendar_service,
-            )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                c = await execute_in_thread(
+                    lc.calendar_service.calendarList().insert(body=body).execute,
+                    lc.calendar_service,
+                )
         except Exception as e:
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(c["id"])
         logger.debug("Added calendar %s to calendar list", c["id"])
         return {
             "id": c["id"],
@@ -455,16 +489,16 @@ def register(tool):
         """
         lc = ctx.request_context.lifespan_context
         try:
-            await execute_in_thread(
-                lc.calendar_service.calendarList().delete(calendarId=calendar_id).execute,
-                lc.calendar_service,
-            )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                await execute_in_thread(
+                    lc.calendar_service.calendarList().delete(calendarId=calendar_id).execute,
+                    lc.calendar_service,
+                )
         except Exception as e:
             if http_error_has_reason(e, 403, "cannotUnsubscribeFromOwnedCalendar"):
                 return {"error": _CANNOT_UNSUBSCRIBE_OWNED_ERROR}
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Removed calendar %s from calendar list", calendar_id)
         return {"calendar_id": calendar_id, "action": "removed_from_list"}
 
@@ -483,8 +517,8 @@ def register(tool):
             fails (or the page bound is hit), returns the rules already fetched
             followed by one final {"error": ..., "partial": True} entry, so a
             truncated list is never mistaken for a complete one.
-            Raises ValueError if the response exceeds the safety cap (see
-            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured default).
+            Raises ValueError if the response exceeds the safety cap (set by the server's
+            MAX_TOOL_RESPONSE_CHARS).
         """
         lc = ctx.request_context.lifespan_context
         rules: list[dict[str, Any]] = []
@@ -517,7 +551,7 @@ def register(tool):
         calendar_id: str,
         role: str,
         scope_type: str = "user",
-        scope_value: str | None = None,
+        scope_value: NullableRef = None,
         send_notifications: bool = True,
         ctx: Context = None,
     ) -> dict[str, Any]:
@@ -562,20 +596,20 @@ def register(tool):
             scope["value"] = scope_value
 
         try:
-            r = await execute_in_thread(
-                lc.calendar_service.acl()
-                .insert(
-                    calendarId=calendar_id,
-                    body={"role": role, "scope": scope},
-                    sendNotifications=send_notifications,
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                r = await execute_in_thread(
+                    lc.calendar_service.acl()
+                    .insert(
+                        calendarId=calendar_id,
+                        body={"role": role, "scope": scope},
+                        sendNotifications=send_notifications,
+                    )
+                    .execute,
+                    lc.calendar_service,
                 )
-                .execute,
-                lc.calendar_service,
-            )
         except Exception as e:
             return _acl_error(e, removing=False)
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Added ACL rule %s to calendar %s", r.get("id"), calendar_id)
         return _shape_acl_rule(r)
 
@@ -597,23 +631,25 @@ def register(tool):
         """
         lc = ctx.request_context.lifespan_context
         try:
-            await execute_in_thread(
-                lc.calendar_service.acl().delete(calendarId=calendar_id, ruleId=rule_id).execute,
-                lc.calendar_service,
-            )
+            with invalidating(lambda: _invalidate_calendars(lc)):
+                await execute_in_thread(
+                    lc.calendar_service.acl()
+                    .delete(calendarId=calendar_id, ruleId=rule_id)
+                    .execute,
+                    lc.calendar_service,
+                )
         except Exception as e:
             return _acl_error(e, removing=True)
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Removed ACL rule %s from calendar %s", rule_id, calendar_id)
         return {"calendar_id": calendar_id, "rule_id": rule_id, "action": "removed"}
 
-    @tool(annotations=ToolAnnotations(title="List Events", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="List Events", readOnlyHint=True), default=True)
     async def list_events(
         calendar_id: str,
-        time_min: str | None = None,
-        time_max: str | None = None,
-        query: str | None = None,
+        time_min: NullableRef = None,
+        time_max: NullableRef = None,
+        query: NullableText = None,
         max_results: int = 50,
         expand_recurring: bool = True,
         ctx: Context = None,
@@ -623,9 +659,10 @@ def register(tool):
 
         Args:
             calendar_id: The calendar ID, or 'primary'.
-            time_min: Lower bound (inclusive) for event start times, RFC 3339 format,
-                      e.g. '2026-01-01T00:00:00Z'. Defaults to the current UTC time.
-            time_max: Upper bound (exclusive) for event end times, RFC 3339 format.
+            time_min: Only events that end after this time, RFC 3339 format,
+                      e.g. '2026-01-01T00:00:00Z', so an event already under way
+                      is included. Defaults to the current UTC time.
+            time_max: Only events that start before this time, RFC 3339 format.
             query: Free-text search terms to find events matching summary, description,
                    location, attendee names/emails.
             max_results: Maximum number of events to return (default 50, max 2500).
@@ -688,16 +725,16 @@ def register(tool):
 
         return _shape_event(e, created=e.get("created"), updated=e.get("updated"))
 
-    @tool(annotations=ToolAnnotations(title="Create Event", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Create Event", destructiveHint=True), default=True)
     async def create_event(
         calendar_id: str,
         summary: str,
         start: str,
         end: str,
-        description: str | None = None,
-        location: str | None = None,
+        description: NullableText = None,
+        location: NullableText = None,
         attendees: list[str] | None = None,
-        timezone: str | None = None,
+        timezone: NullableRef = None,
         recurrence: list[str] | None = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
@@ -751,6 +788,7 @@ def register(tool):
         if recurrence:
             body["recurrence"] = recurrence
 
+        # No cache invalidation: calendar_cache holds no event data (#1265).
         try:
             e = await execute_in_thread(
                 lc.calendar_service.events().insert(calendarId=calendar_id, body=body).execute,
@@ -759,21 +797,20 @@ def register(tool):
         except Exception as ex:
             return {"error": str(ex)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Created event %s in calendar %s", e["id"], calendar_id)
         return _shape_written_event(e)
 
-    @tool(annotations=ToolAnnotations(title="Update Event", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Update Event", destructiveHint=True), default=True)
     async def update_event(
         calendar_id: str,
         event_id: str,
-        summary: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        description: str | None = None,
-        location: str | None = None,
+        summary: NullableText = None,
+        start: NullableRef = None,
+        end: NullableRef = None,
+        description: NullableText = None,
+        location: NullableText = None,
         attendees: list[str] | None = None,
-        timezone: str | None = None,
+        timezone: NullableRef = None,
         recurrence: list[str] | None = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
@@ -797,11 +834,18 @@ def register(tool):
                       master ID for all-occurrence changes).
             summary: New event title.
             start: New start datetime (RFC 3339) or date ('YYYY-MM-DD').
-            end: New end datetime (RFC 3339) or date ('YYYY-MM-DD').
-            description: New description.
-            location: New location.
+            end: New end datetime (RFC 3339) or date ('YYYY-MM-DD'). To switch an
+                 event between timed and all-day, pass both start and end in the
+                 new form.
+            description: New description. Pass "" to clear it; omit it to leave
+                         it unchanged.
+            location: New location. Pass "" to clear it; omit it to leave it
+                      unchanged.
             attendees: Replacement attendee list (full replacement, not append).
-            timezone: IANA timezone for start/end when they are date-only.
+            timezone: IANA timezone set on the start and end passed in this call
+                      (ignored when neither is passed). It's how a start or end
+                      written without an offset is read; an offset in the value
+                      wins.
             recurrence: RFC 5545 recurrence rules to replace the event's RRULE, e.g.
                         ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR"]. Pass an empty list ([])
                         to remove recurrence and make the event a one-time occurrence.
@@ -824,19 +868,11 @@ def register(tool):
             patch["recurrence"] = recurrence
 
         if start is not None:
-            is_all_day = len(start) == 10
-            start_obj: dict[str, str] = {"date": start} if is_all_day else {"dateTime": start}
-            if timezone:
-                start_obj["timeZone"] = timezone
-            patch["start"] = start_obj
-
+            patch["start"] = _event_time_patch(start, timezone)
         if end is not None:
-            is_all_day = len(end) == 10
-            end_obj: dict[str, str] = {"date": end} if is_all_day else {"dateTime": end}
-            if timezone:
-                end_obj["timeZone"] = timezone
-            patch["end"] = end_obj
+            patch["end"] = _event_time_patch(end, timezone)
 
+        # No cache invalidation: calendar_cache holds no event data (#1265).
         try:
             e = await execute_in_thread(
                 lc.calendar_service.events()
@@ -847,11 +883,10 @@ def register(tool):
         except Exception as ex:
             return {"error": str(ex)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Updated event %s in calendar %s", event_id, calendar_id)
         return _shape_written_event(e)
 
-    @tool(annotations=ToolAnnotations(title="Delete Event", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Delete Event", destructiveHint=True), default=True)
     async def delete_event(calendar_id: str, event_id: str, ctx: Context = None) -> dict[str, Any]:
         """
         Delete or cancel an event.
@@ -864,6 +899,7 @@ def register(tool):
             Confirmation with calendar_id, event_id, and action 'deleted'.
         """
         lc = ctx.request_context.lifespan_context
+        # No cache invalidation: calendar_cache holds no event data (#1265).
         try:
             await execute_in_thread(
                 lc.calendar_service.events()
@@ -874,11 +910,10 @@ def register(tool):
         except Exception as e:
             return {"error": str(e)}
 
-        lc.calendar_cache.mark_dirty(calendar_id)
         logger.debug("Deleted event %s from calendar %s", event_id, calendar_id)
         return {"calendar_id": calendar_id, "event_id": event_id, "action": "deleted"}
 
-    @tool(annotations=ToolAnnotations(title="Find Free Slots", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="Find Free Slots", readOnlyHint=True), default=True)
     async def find_free_slots(
         calendar_ids: list[str],
         time_min: str,
@@ -989,9 +1024,9 @@ def register(tool):
 
     @tool(annotations=ToolAnnotations(title="List All Events", readOnlyHint=True))
     async def list_all_events(
-        time_min: str | None = None,
-        time_max: str | None = None,
-        query: str | None = None,
+        time_min: NullableRef = None,
+        time_max: NullableRef = None,
+        query: NullableText = None,
         calendar_ids: list[str] | None = None,
         max_results_per_calendar: int = 50,
         expand_recurring: bool = True,
@@ -1005,9 +1040,10 @@ def register(tool):
         once, shared across every concurrent list_all_events call on this server.
 
         Args:
-            time_min: Lower bound (inclusive) for event start times, RFC 3339 format,
-                      e.g. '2026-01-01T00:00:00Z'. Defaults to the current UTC time.
-            time_max: Upper bound (exclusive) for event end times, RFC 3339 format.
+            time_min: Only events that end after this time, RFC 3339 format,
+                      e.g. '2026-01-01T00:00:00Z', so an event already under way
+                      is included. Defaults to the current UTC time.
+            time_max: Only events that start before this time, RFC 3339 format.
             query: Free-text search terms to find events matching summary, description,
                    location, attendee names/emails.
             calendar_ids: Calendar IDs to query. Defaults to every calendar in the
@@ -1030,8 +1066,8 @@ def register(tool):
             If the calendar list itself fails to load and calendar_ids wasn't given
             (so there's no way to know what to query), returns a single top-level
             {"error": ...} instead of raising.
-            Raises ValueError if the response exceeds the safety cap (see
-            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured default) —
+            Raises ValueError if the response exceeds the safety cap (set by the server's
+            MAX_TOOL_RESPONSE_CHARS) —
             narrow the time window, pass calendar_ids, or lower max_results_per_calendar.
         """
         lc = ctx.request_context.lifespan_context

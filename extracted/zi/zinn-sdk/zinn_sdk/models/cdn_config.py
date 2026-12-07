@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.cdn_account import CdnAccount
     from ..models.cdn_config_edge_validation_records_item import CdnConfigEdgeValidationRecordsItem
+    from ..models.cdn_config_enterprise_tiers_item import CdnConfigEnterpriseTiersItem
     from ..models.cdn_config_premium_held_plan_type_0 import CdnConfigPremiumHeldPlanType0
     from ..models.cdn_config_premium_tiers_item import CdnConfigPremiumTiersItem
     from ..models.cdn_config_unmanaged_type_1 import CdnConfigUnmanagedType1
@@ -112,6 +113,13 @@ class CdnConfig:
             Each includes `allowance_gb` of traffic a UTC month; traffic beyond it is paid from Zinn® credit in blocks of
             `overage_block_gb` at `overage_price_minor_per_block`. Empty on a managed (footprint-free) line and on lines
             with no CDN.
+        enterprise_tiers (list[CdnConfigEnterpriseTiersItem] | Unset): CDNENT. The Enterprise-grade CDN rungs on sale
+            for this site, cheapest first, in the same shape as `premium_tiers` and bought through the same door.
+            Enterprise-grade CDN is a separately named product from Premium CDN on the same per-site plan ladder: a site
+            holds one paid CDN plan (`premium_held_code` names it, from either list), a dearer plan is an upgrade charged
+            pro rata now and a cheaper one applies at renewal. `overage_block_gb` is this network's GB for the same credit
+            block. Empty while the rungs' launch switches are off (unless the org is a pilot), on a managed line and on
+            lines with no CDN.
         premium_held_code (str | Unset): The Premium CDN add-on code this site holds live, or empty. Default: ''.
         premium_held_plan (CdnConfigPremiumHeldPlanType0 | None | Unset): P6e-055. The Premium CDN plan this site holds,
             read off the same purchase as `premium_held_code`: what that purchase bills (`price_minor` in its own
@@ -145,6 +153,7 @@ class CdnConfig:
     zone_nameservers: list[str] | Unset = UNSET
     bot_protection_waiting: bool | Unset = False
     premium_tiers: list[CdnConfigPremiumTiersItem] | Unset = UNSET
+    enterprise_tiers: list[CdnConfigEnterpriseTiersItem] | Unset = UNSET
     premium_held_code: str | Unset = ""
     premium_held_plan: CdnConfigPremiumHeldPlanType0 | None | Unset = UNSET
     premium_fallback: bool | Unset = False
@@ -226,6 +235,13 @@ class CdnConfig:
                 premium_tiers_item = premium_tiers_item_data.to_dict()
                 premium_tiers.append(premium_tiers_item)
 
+        enterprise_tiers: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.enterprise_tiers, Unset):
+            enterprise_tiers = []
+            for enterprise_tiers_item_data in self.enterprise_tiers:
+                enterprise_tiers_item = enterprise_tiers_item_data.to_dict()
+                enterprise_tiers.append(enterprise_tiers_item)
+
         premium_held_code = self.premium_held_code
 
         premium_held_plan: dict[str, Any] | None | Unset
@@ -276,6 +292,8 @@ class CdnConfig:
             field_dict["bot_protection_waiting"] = bot_protection_waiting
         if premium_tiers is not UNSET:
             field_dict["premium_tiers"] = premium_tiers
+        if enterprise_tiers is not UNSET:
+            field_dict["enterprise_tiers"] = enterprise_tiers
         if premium_held_code is not UNSET:
             field_dict["premium_held_code"] = premium_held_code
         if premium_held_plan is not UNSET:
@@ -289,6 +307,7 @@ class CdnConfig:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.cdn_account import CdnAccount  # noqa: PLC0415
         from ..models.cdn_config_edge_validation_records_item import CdnConfigEdgeValidationRecordsItem  # noqa: PLC0415
+        from ..models.cdn_config_enterprise_tiers_item import CdnConfigEnterpriseTiersItem  # noqa: PLC0415
         from ..models.cdn_config_premium_held_plan_type_0 import CdnConfigPremiumHeldPlanType0  # noqa: PLC0415
         from ..models.cdn_config_premium_tiers_item import CdnConfigPremiumTiersItem  # noqa: PLC0415
         from ..models.cdn_config_unmanaged_type_1 import CdnConfigUnmanagedType1  # noqa: PLC0415
@@ -394,6 +413,15 @@ class CdnConfig:
 
                 premium_tiers.append(premium_tiers_item)
 
+        _enterprise_tiers = d.pop("enterprise_tiers", UNSET)
+        enterprise_tiers: list[CdnConfigEnterpriseTiersItem] | Unset = UNSET
+        if _enterprise_tiers is not UNSET:
+            enterprise_tiers = []
+            for enterprise_tiers_item_data in _enterprise_tiers:
+                enterprise_tiers_item = CdnConfigEnterpriseTiersItem.from_dict(enterprise_tiers_item_data)
+
+                enterprise_tiers.append(enterprise_tiers_item)
+
         premium_held_code = d.pop("premium_held_code", UNSET)
 
         def _parse_premium_held_plan(data: object) -> CdnConfigPremiumHeldPlanType0 | None | Unset:
@@ -437,6 +465,7 @@ class CdnConfig:
             zone_nameservers=zone_nameservers,
             bot_protection_waiting=bot_protection_waiting,
             premium_tiers=premium_tiers,
+            enterprise_tiers=enterprise_tiers,
             premium_held_code=premium_held_code,
             premium_held_plan=premium_held_plan,
             premium_fallback=premium_fallback,

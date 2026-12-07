@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
@@ -31,20 +31,32 @@ class SiteWordPressStagingPublishRequest:
                 old files — which is a real risk on a plugin or theme change and is worth warning a customer about. It is their
                 call to make, not the platform's to refuse. Check `publish_modes` before offering it. Default:
                 SiteWordPressStagingPublishRequestMode.BOTH.
+            tables (list[str] | Unset): P3-075: limit the database half of a `db` or `both` publish to these tables (read
+                them from `listSiteWordPressStagingTables`). Only these tables are copied over live and search-replaced; every
+                other live table is left exactly as it was. Omitted or empty means the whole database, as before. Refused `422`
+                with `mode=files`, on a platform that cannot publish chosen tables, or for a table the staging copy does not
+                have; it is never widened to the whole database.
     """
 
     mode: SiteWordPressStagingPublishRequestMode | Unset = SiteWordPressStagingPublishRequestMode.BOTH
+    tables: list[str] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         mode: str | Unset = UNSET
         if not isinstance(self.mode, Unset):
             mode = self.mode.value
 
+        tables: list[str] | Unset = UNSET
+        if not isinstance(self.tables, Unset):
+            tables = self.tables
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
         if mode is not UNSET:
             field_dict["mode"] = mode
+        if tables is not UNSET:
+            field_dict["tables"] = tables
 
         return field_dict
 
@@ -58,8 +70,11 @@ class SiteWordPressStagingPublishRequest:
         else:
             mode = SiteWordPressStagingPublishRequestMode(_mode)
 
+        tables = cast(list[str], d.pop("tables", UNSET))
+
         site_word_press_staging_publish_request = cls(
             mode=mode,
+            tables=tables,
         )
 
         return site_word_press_staging_publish_request

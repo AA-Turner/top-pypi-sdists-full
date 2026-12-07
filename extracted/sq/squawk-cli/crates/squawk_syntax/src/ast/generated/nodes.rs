@@ -133,20 +133,12 @@ pub struct AddColumn {
 }
 impl AddColumn {
     #[inline]
-    pub fn alter_option_list(&self) -> Option<AlterOptionList> {
-        support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn collate(&self) -> Option<Collate> {
-        support::child(&self.syntax)
+    pub fn clauses(&self) -> AstChildren<ColumnClause> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn column_name(&self) -> Option<ColumnName> {
         support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn constraints(&self) -> AstChildren<Constraint> {
-        support::children(&self.syntax)
     }
     #[inline]
     pub fn if_not_exists(&self) -> Option<IfNotExists> {
@@ -698,6 +690,10 @@ pub struct AllPublicationTables {
 }
 impl AllPublicationTables {
     #[inline]
+    pub fn except_table_clause(&self) -> Option<ExceptTableClause> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn all_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::ALL_KW)
     }
@@ -914,12 +910,8 @@ impl AlterDefaultPrivileges {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn for_roles(&self) -> Option<ForRoles> {
-        support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn in_schemas(&self) -> Option<InSchemas> {
-        support::child(&self.syntax)
+    pub fn options(&self) -> AstChildren<DefaultPrivilegesOption> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -1203,8 +1195,8 @@ pub struct AlterIndex {
 }
 impl AlterIndex {
     #[inline]
-    pub fn action(&self) -> Option<AlterIndexAction> {
-        support::child(&self.syntax)
+    pub fn actions(&self) -> AstChildren<AlterIndexAction> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn all_in_tablespace(&self) -> Option<AllInTablespace> {
@@ -1288,7 +1280,7 @@ pub struct AlterLargeObject {
 }
 impl AlterLargeObject {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -1522,6 +1514,10 @@ pub struct AlterPolicy {
 impl AlterPolicy {
     #[inline]
     pub fn action(&self) -> Option<AlterPolicyAction> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn if_exists(&self) -> Option<IfExists> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -1788,8 +1784,8 @@ pub struct AlterSequence {
 }
 impl AlterSequence {
     #[inline]
-    pub fn actions(&self) -> AstChildren<AlterSequenceAction> {
-        support::children(&self.syntax)
+    pub fn action(&self) -> Option<AlterSequenceAction> {
+        support::child(&self.syntax)
     }
     #[inline]
     pub fn if_exists(&self) -> Option<IfExists> {
@@ -1810,6 +1806,28 @@ impl AlterSequence {
     #[inline]
     pub fn sequence_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::SEQUENCE_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AlterSequenceCmdList {
+    pub(crate) syntax: SyntaxNode,
+}
+impl AlterSequenceCmdList {
+    #[inline]
+    pub fn alter_sequence_cmds(&self) -> AstChildren<AlterSequenceCmd> {
+        support::children(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AlterSequenceOptions {
+    pub(crate) syntax: SyntaxNode,
+}
+impl AlterSequenceOptions {
+    #[inline]
+    pub fn sequence_options(&self) -> AstChildren<SequenceOption> {
+        support::children(&self.syntax)
     }
 }
 
@@ -1878,6 +1896,10 @@ pub struct AlterStatistics {
 impl AlterStatistics {
     #[inline]
     pub fn action(&self) -> Option<AlterStatisticsAction> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn if_exists(&self) -> Option<IfExists> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -2264,11 +2286,11 @@ impl AlterUserMapping {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn role_ref(&self) -> Option<RoleRef> {
+    pub fn server_clause(&self) -> Option<ServerClause> {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn server_clause(&self) -> Option<ServerClause> {
+    pub fn user_mapping_role(&self) -> Option<UserMappingRole> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -2330,8 +2352,8 @@ pub struct AlterView {
 }
 impl AlterView {
     #[inline]
-    pub fn action(&self) -> Option<AlterViewAction> {
-        support::child(&self.syntax)
+    pub fn actions(&self) -> AstChildren<AlterViewAction> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn if_exists(&self) -> Option<IfExists> {
@@ -3367,6 +3389,10 @@ impl CallExpr {
     }
     #[inline]
     pub fn json_value_fn(&self) -> Option<JsonValueFn> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn normalize_fn(&self) -> Option<NormalizeFn> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -4680,6 +4706,10 @@ pub struct Copy {
 }
 impl Copy {
     #[inline]
+    pub fn copy_delimiters(&self) -> Option<CopyDelimiters> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn copy_direction(&self) -> Option<CopyDirection> {
         support::child(&self.syntax)
     }
@@ -4714,6 +4744,25 @@ impl Copy {
     #[inline]
     pub fn with_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::WITH_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CopyDelimiters {
+    pub(crate) syntax: SyntaxNode,
+}
+impl CopyDelimiters {
+    #[inline]
+    pub fn literal(&self) -> Option<Literal> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn delimiters_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::DELIMITERS_KW)
+    }
+    #[inline]
+    pub fn using_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::USING_KW)
     }
 }
 
@@ -5028,7 +5077,7 @@ pub struct CostFuncOption {
 }
 impl CostFuncOption {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -5343,24 +5392,16 @@ impl CreateExtension {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn extension_schema(&self) -> Option<ExtensionSchema> {
-        support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn extension_version_clause(&self) -> Option<ExtensionVersionClause> {
-        support::child(&self.syntax)
-    }
-    #[inline]
     pub fn if_not_exists(&self) -> Option<IfNotExists> {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, SyntaxKind::SEMICOLON)
+    pub fn options(&self) -> AstChildren<CreateExtensionOption> {
+        support::children(&self.syntax)
     }
     #[inline]
-    pub fn cascade_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, SyntaxKind::CASCADE_KW)
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::SEMICOLON)
     }
     #[inline]
     pub fn create_token(&self) -> Option<SyntaxToken> {
@@ -5626,6 +5667,10 @@ impl CreateLanguage {
     }
     #[inline]
     pub fn language(&self) -> Option<Language> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn no_validator_clause(&self) -> Option<NoValidatorClause> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -6888,6 +6933,17 @@ impl Cursor {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CursorBinary {
+    pub(crate) syntax: SyntaxNode,
+}
+impl CursorBinary {
+    #[inline]
+    pub fn binary_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::BINARY_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CursorRef {
     pub(crate) syntax: SyntaxNode,
 }
@@ -7096,7 +7152,7 @@ impl DatabaseOptionConnectionLimit {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7127,7 +7183,7 @@ impl DatabaseOptionEncoding {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7154,7 +7210,7 @@ impl DatabaseOptionGeneric {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7187,12 +7243,39 @@ impl DatabaseOptionList {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DatabaseOptionLocation {
+    pub(crate) syntax: SyntaxNode,
+}
+impl DatabaseOptionLocation {
+    #[inline]
+    pub fn config_value_name(&self) -> Option<ConfigValueName> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::EQ)
+    }
+    #[inline]
+    pub fn default_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::DEFAULT_KW)
+    }
+    #[inline]
+    pub fn location_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::LOCATION_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DatabaseOptionOwner {
     pub(crate) syntax: SyntaxNode,
 }
 impl DatabaseOptionOwner {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7219,7 +7302,7 @@ pub struct DatabaseOptionTablespace {
 }
 impl DatabaseOptionTablespace {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7250,7 +7333,7 @@ impl DatabaseOptionTemplate {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -7338,12 +7421,8 @@ impl Declare {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn cursor_scroll(&self) -> Option<CursorScroll> {
-        support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn cursor_sensitivity(&self) -> Option<CursorSensitivity> {
-        support::child(&self.syntax)
+    pub fn options(&self) -> AstChildren<CursorOption> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn query(&self) -> Option<SelectVariant> {
@@ -7352,10 +7431,6 @@ impl Declare {
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::SEMICOLON)
-    }
-    #[inline]
-    pub fn binary_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, SyntaxKind::BINARY_KW)
     }
     #[inline]
     pub fn cursor_token(&self) -> Option<SyntaxToken> {
@@ -7943,8 +8018,8 @@ pub struct DropAccessMethod {
 }
 impl DropAccessMethod {
     #[inline]
-    pub fn access_method_ref(&self) -> Option<AccessMethodRef> {
-        support::child(&self.syntax)
+    pub fn access_method_refs(&self) -> AstChildren<AccessMethodRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn drop_behavior(&self) -> Option<DropBehavior> {
@@ -8152,8 +8227,8 @@ pub struct DropConversion {
 }
 impl DropConversion {
     #[inline]
-    pub fn conversion_ref(&self) -> Option<ConversionRef> {
-        support::child(&self.syntax)
+    pub fn conversion_refs(&self) -> AstChildren<ConversionRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn drop_behavior(&self) -> Option<DropBehavior> {
@@ -8252,16 +8327,16 @@ pub struct DropDomain {
 }
 impl DropDomain {
     #[inline]
-    pub fn domain_refs(&self) -> AstChildren<DomainRef> {
-        support::children(&self.syntax)
-    }
-    #[inline]
     pub fn drop_behavior(&self) -> Option<DropBehavior> {
         support::child(&self.syntax)
     }
     #[inline]
     pub fn if_exists(&self) -> Option<IfExists> {
         support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn types(&self) -> AstChildren<Type> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -8326,8 +8401,8 @@ impl DropEventTrigger {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn event_trigger_ref(&self) -> Option<EventTriggerRef> {
-        support::child(&self.syntax)
+    pub fn event_trigger_refs(&self) -> AstChildren<EventTriggerRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn if_exists(&self) -> Option<IfExists> {
@@ -8616,8 +8691,8 @@ impl DropLanguage {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn language_ref(&self) -> Option<LanguageRef> {
-        support::child(&self.syntax)
+    pub fn language_refs(&self) -> AstChildren<LanguageRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9002,8 +9077,8 @@ impl DropPropertyGraph {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn property_graph_ref(&self) -> Option<PropertyGraphRef> {
-        support::child(&self.syntax)
+    pub fn property_graph_refs(&self) -> AstChildren<PropertyGraphRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9412,8 +9487,8 @@ impl DropTextSearchConfig {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn text_search_configuration_ref(&self) -> Option<TextSearchConfigurationRef> {
-        support::child(&self.syntax)
+    pub fn text_search_configuration_refs(&self) -> AstChildren<TextSearchConfigurationRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9451,8 +9526,8 @@ impl DropTextSearchDict {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn text_search_dictionary_ref(&self) -> Option<TextSearchDictionaryRef> {
-        support::child(&self.syntax)
+    pub fn text_search_dictionary_refs(&self) -> AstChildren<TextSearchDictionaryRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9490,8 +9565,8 @@ impl DropTextSearchParser {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn text_search_parser_ref(&self) -> Option<TextSearchParserRef> {
-        support::child(&self.syntax)
+    pub fn text_search_parser_refs(&self) -> AstChildren<TextSearchParserRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9529,8 +9604,8 @@ impl DropTextSearchTemplate {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn text_search_template_ref(&self) -> Option<TextSearchTemplateRef> {
-        support::child(&self.syntax)
+    pub fn text_search_template_refs(&self) -> AstChildren<TextSearchTemplateRef> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
@@ -9646,7 +9721,7 @@ impl DropType {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn type_name_refs(&self) -> AstChildren<TypeNameRef> {
+    pub fn types(&self) -> AstChildren<Type> {
         support::children(&self.syntax)
     }
     #[inline]
@@ -11051,8 +11126,20 @@ impl ExprFromItem {
         support::child(&self.syntax)
     }
     #[inline]
+    pub fn name_ref(&self) -> Option<NameRef> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn with_ordinality(&self) -> Option<WithOrdinality> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn lateral_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::LATERAL_KW)
+    }
+    #[inline]
+    pub fn only_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::ONLY_KW)
     }
 }
 
@@ -11079,6 +11166,17 @@ impl Extension {
     #[inline]
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::IDENT)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExtensionCascade {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ExtensionCascade {
+    #[inline]
+    pub fn cascade_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::CASCADE_KW)
     }
 }
 
@@ -11383,10 +11481,6 @@ impl ForAllPublicationObjects {
     #[inline]
     pub fn all_publication_objects(&self) -> AstChildren<AllPublicationObject> {
         support::children(&self.syntax)
-    }
-    #[inline]
-    pub fn except_table_clause(&self) -> Option<ExceptTableClause> {
-        support::child(&self.syntax)
     }
     #[inline]
     pub fn for_token(&self) -> Option<SyntaxToken> {
@@ -11913,8 +12007,16 @@ pub struct FromTable {
 }
 impl FromTable {
     #[inline]
+    pub fn from_alias(&self) -> Option<FromAlias> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn table_name_ref(&self) -> Option<TableNameRef> {
         support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::STAR)
     }
     #[inline]
     pub fn from_token(&self) -> Option<SyntaxToken> {
@@ -13276,6 +13378,21 @@ impl IsDistinctFrom {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IsDocument {
+    pub(crate) syntax: SyntaxNode,
+}
+impl IsDocument {
+    #[inline]
+    pub fn document_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::DOCUMENT_KW)
+    }
+    #[inline]
+    pub fn is_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::IS_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IsJson {
     pub(crate) syntax: SyntaxNode,
 }
@@ -13447,6 +13564,25 @@ impl IsNotDistinctFrom {
     #[inline]
     pub fn from_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::FROM_KW)
+    }
+    #[inline]
+    pub fn is_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::IS_KW)
+    }
+    #[inline]
+    pub fn not_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::NOT_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IsNotDocument {
+    pub(crate) syntax: SyntaxNode,
+}
+impl IsNotDocument {
+    #[inline]
+    pub fn document_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::DOCUMENT_KW)
     }
     #[inline]
     pub fn is_token(&self) -> Option<SyntaxToken> {
@@ -15966,6 +16102,21 @@ impl NoScroll {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NoValidatorClause {
+    pub(crate) syntax: SyntaxNode,
+}
+impl NoValidatorClause {
+    #[inline]
+    pub fn no_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::NO_KW)
+    }
+    #[inline]
+    pub fn validator_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::VALIDATOR_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NonStandardParam {
     pub(crate) syntax: SyntaxNode,
 }
@@ -15977,6 +16128,37 @@ impl NonStandardParam {
     #[inline]
     pub fn colon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::COLON)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NormalizeFn {
+    pub(crate) syntax: SyntaxNode,
+}
+impl NormalizeFn {
+    #[inline]
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn unicode_normal_form(&self) -> Option<UnicodeNormalForm> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::L_PAREN)
+    }
+    #[inline]
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::R_PAREN)
+    }
+    #[inline]
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::COMMA)
+    }
+    #[inline]
+    pub fn normalize_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::NORMALIZE_KW)
     }
 }
 
@@ -16454,7 +16636,7 @@ pub struct ObjectDomain {
 }
 impl ObjectDomain {
     #[inline]
-    pub fn domain_ref(&self) -> Option<DomainRef> {
+    pub fn ty(&self) -> Option<Type> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -16594,7 +16776,7 @@ pub struct ObjectLargeObject {
 }
 impl ObjectLargeObject {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -17077,7 +17259,7 @@ pub struct ObjectType {
 }
 impl ObjectType {
     #[inline]
-    pub fn type_name_ref(&self) -> Option<TypeNameRef> {
+    pub fn ty(&self) -> Option<Type> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -17107,7 +17289,7 @@ pub struct OfType {
 }
 impl OfType {
     #[inline]
-    pub fn ty(&self) -> Option<Type> {
+    pub fn type_name_ref(&self) -> Option<TypeNameRef> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -17381,6 +17563,10 @@ impl Op {
         support::child(&self.syntax)
     }
     #[inline]
+    pub fn is_document(&self) -> Option<IsDocument> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn is_json(&self) -> Option<IsJson> {
         support::child(&self.syntax)
     }
@@ -17410,6 +17596,10 @@ impl Op {
     }
     #[inline]
     pub fn is_not_distinct_from(&self) -> Option<IsNotDistinctFrom> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn is_not_document(&self) -> Option<IsNotDocument> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -17471,6 +17661,10 @@ impl Op {
     #[inline]
     pub fn percent_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::PERCENT)
+    }
+    #[inline]
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::STAR)
     }
     #[inline]
     pub fn plus_token(&self) -> Option<SyntaxToken> {
@@ -21254,6 +21448,10 @@ impl PlpgsqlReturnStmt {
         support::child(&self.syntax)
     }
     #[inline]
+    pub fn var(&self) -> Option<PlpgsqlVarNameRef> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::SEMICOLON)
     }
@@ -22031,7 +22229,7 @@ pub struct PrivilegeLargeObject {
 }
 impl PrivilegeLargeObject {
     #[inline]
-    pub fn literals(&self) -> AstChildren<Literal> {
+    pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
     }
     #[inline]
@@ -22962,6 +23160,21 @@ impl RefreshPublication {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RefreshSequences {
+    pub(crate) syntax: SyntaxNode,
+}
+impl RefreshSequences {
+    #[inline]
+    pub fn refresh_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::REFRESH_KW)
+    }
+    #[inline]
+    pub fn sequences_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::SEQUENCES_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RefreshVersion {
     pub(crate) syntax: SyntaxNode,
 }
@@ -23005,7 +23218,7 @@ pub struct ReindexOptionConcurrently {
 }
 impl ReindexOptionConcurrently {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -23051,6 +23264,10 @@ pub struct ReindexOptionTablespace {
 }
 impl ReindexOptionTablespace {
     #[inline]
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn tablespace_ref(&self) -> Option<TablespaceRef> {
         support::child(&self.syntax)
     }
@@ -23066,7 +23283,7 @@ pub struct ReindexOptionVerbose {
 }
 impl ReindexOptionVerbose {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -23198,6 +23415,14 @@ impl RelationFromItem {
     #[inline]
     pub fn tablesample_clause(&self) -> Option<TablesampleClause> {
         support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::L_PAREN)
+    }
+    #[inline]
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::R_PAREN)
     }
     #[inline]
     pub fn star_token(&self) -> Option<SyntaxToken> {
@@ -23595,12 +23820,8 @@ pub struct ResetConfigParam {
 }
 impl ResetConfigParam {
     #[inline]
-    pub fn config_parameter_ref(&self) -> Option<ConfigParameterRef> {
+    pub fn reset_target(&self) -> Option<ResetTarget> {
         support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn all_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, SyntaxKind::ALL_KW)
     }
     #[inline]
     pub fn reset_token(&self) -> Option<SyntaxToken> {
@@ -23614,12 +23835,8 @@ pub struct ResetFuncOption {
 }
 impl ResetFuncOption {
     #[inline]
-    pub fn config_parameter_ref(&self) -> Option<ConfigParameterRef> {
+    pub fn reset_target(&self) -> Option<ResetTarget> {
         support::child(&self.syntax)
-    }
-    #[inline]
-    pub fn all_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, SyntaxKind::ALL_KW)
     }
     #[inline]
     pub fn reset_token(&self) -> Option<SyntaxToken> {
@@ -24674,7 +24891,15 @@ impl RowsFromArg {
         support::child(&self.syntax)
     }
     #[inline]
+    pub fn cast_expr(&self) -> Option<CastExpr> {
+        support::child(&self.syntax)
+    }
+    #[inline]
     pub fn column_def_list(&self) -> Option<ColumnDefList> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn name_ref(&self) -> Option<NameRef> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -24728,7 +24953,7 @@ pub struct RowsFuncOption {
 }
 impl RowsFuncOption {
     #[inline]
-    pub fn literal(&self) -> Option<Literal> {
+    pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -25511,10 +25736,6 @@ impl SetAllPublicationObjectList {
         support::children(&self.syntax)
     }
     #[inline]
-    pub fn except_table_clause(&self) -> Option<ExceptTableClause> {
-        support::child(&self.syntax)
-    }
-    #[inline]
     pub fn set_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::SET_KW)
     }
@@ -25606,6 +25827,34 @@ impl SetConfigParam {
     }
     #[inline]
     pub fn config_parameter_ref(&self) -> Option<ConfigParameterRef> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_catalog(&self) -> Option<SetCatalog> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_names(&self) -> Option<SetNames> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_role_value(&self) -> Option<SetRoleValue> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_schema_value(&self) -> Option<SetSchemaValue> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_session_auth_value(&self) -> Option<SetSessionAuthValue> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_time_zone(&self) -> Option<SetTimeZone> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_xml_option(&self) -> Option<SetXmlOption> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -25851,6 +26100,25 @@ impl SetMultipleColumns {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetNames {
+    pub(crate) syntax: SyntaxNode,
+}
+impl SetNames {
+    #[inline]
+    pub fn literal(&self) -> Option<Literal> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn default_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::DEFAULT_KW)
+    }
+    #[inline]
+    pub fn names_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::NAMES_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SetNotNull {
     pub(crate) syntax: SyntaxNode,
 }
@@ -26022,6 +26290,25 @@ impl SetRoleNone {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetRoleValue {
+    pub(crate) syntax: SyntaxNode,
+}
+impl SetRoleValue {
+    #[inline]
+    pub fn literal(&self) -> Option<Literal> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn role_ref(&self) -> Option<RoleRef> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn role_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::ROLE_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SetSchema {
     pub(crate) syntax: SyntaxNode,
 }
@@ -26109,6 +26396,25 @@ impl SetSessionAuthDefault {
     #[inline]
     pub fn default_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, SyntaxKind::DEFAULT_KW)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetSessionAuthValue {
+    pub(crate) syntax: SyntaxNode,
+}
+impl SetSessionAuthValue {
+    #[inline]
+    pub fn set_session_auth_target(&self) -> Option<SetSessionAuthTarget> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn authorization_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::AUTHORIZATION_KW)
+    }
+    #[inline]
+    pub fn session_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SyntaxKind::SESSION_KW)
     }
 }
 
@@ -26230,6 +26536,10 @@ pub struct SetTransaction {
 impl SetTransaction {
     #[inline]
     pub fn session_characteristics(&self) -> Option<SessionCharacteristics> {
+        support::child(&self.syntax)
+    }
+    #[inline]
+    pub fn set_scope(&self) -> Option<SetScope> {
         support::child(&self.syntax)
     }
     #[inline]
@@ -28094,8 +28404,8 @@ impl Truncate {
         support::child(&self.syntax)
     }
     #[inline]
-    pub fn identity_action(&self) -> Option<IdentityAction> {
-        support::child(&self.syntax)
+    pub fn identity_actions(&self) -> AstChildren<IdentityAction> {
+        support::children(&self.syntax)
     }
     #[inline]
     pub fn table_list(&self) -> Option<TableList> {
@@ -30315,6 +30625,7 @@ pub enum AlterIndexAction {
     DependsOnExtension(DependsOnExtension),
     IndexRenameTo(IndexRenameTo),
     NoDependsOnExtension(NoDependsOnExtension),
+    OwnerTo(OwnerTo),
     ResetOptions(ResetOptions),
     SetOptions(SetOptions),
     SetTablespace(SetTablespace),
@@ -30433,12 +30744,17 @@ pub enum AlterSchemaAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AlterSequenceAction {
-    OwnerTo(OwnerTo),
+    AlterSequenceCmdList(AlterSequenceCmdList),
+    AlterSequenceOptions(AlterSequenceOptions),
     SequenceRenameTo(SequenceRenameTo),
-    SetLogged(SetLogged),
     SetSchema(SetSchema),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AlterSequenceCmd {
+    OwnerTo(OwnerTo),
+    SetLogged(SetLogged),
     SetUnlogged(SetUnlogged),
-    SequenceOption(SequenceOption),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -30466,6 +30782,7 @@ pub enum AlterSubscriptionAction {
     EnableSubscription(EnableSubscription),
     OwnerTo(OwnerTo),
     RefreshPublication(RefreshPublication),
+    RefreshSequences(RefreshSequences),
     ServerClause(ServerClause),
     SetOptions(SetOptions),
     SetPublication(SetPublication),
@@ -30957,6 +31274,7 @@ pub enum CopySource {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CopyTarget {
     CopyProgram(CopyProgram),
+    CopyStdin(CopyStdin),
     CopyStdout(CopyStdout),
 }
 
@@ -30964,6 +31282,13 @@ pub enum CopyTarget {
 pub enum CreateCollationDefinition {
     AttributeList(AttributeList),
     CollationFrom(CollationFrom),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CreateExtensionOption {
+    ExtensionCascade(ExtensionCascade),
+    ExtensionSchema(ExtensionSchema),
+    ExtensionVersionClause(ExtensionVersionClause),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31007,15 +31332,18 @@ pub enum CursorHold {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CursorScroll {
+pub enum CursorOption {
+    Asensitive(Asensitive),
+    CursorBinary(CursorBinary),
+    Insensitive(Insensitive),
     NoScroll(NoScroll),
     Scroll(Scroll),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CursorSensitivity {
-    Asensitive(Asensitive),
-    Insensitive(Insensitive),
+pub enum CursorScroll {
+    NoScroll(NoScroll),
+    Scroll(Scroll),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31029,9 +31357,16 @@ pub enum DatabaseOption {
     DatabaseOptionConnectionLimit(DatabaseOptionConnectionLimit),
     DatabaseOptionEncoding(DatabaseOptionEncoding),
     DatabaseOptionGeneric(DatabaseOptionGeneric),
+    DatabaseOptionLocation(DatabaseOptionLocation),
     DatabaseOptionOwner(DatabaseOptionOwner),
     DatabaseOptionTablespace(DatabaseOptionTablespace),
     DatabaseOptionTemplate(DatabaseOptionTemplate),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DefaultPrivilegesOption {
+    ForRoles(ForRoles),
+    InSchemas(InSchemas),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31097,6 +31432,7 @@ pub enum ExplainStmt {
     Insert(Insert),
     Merge(Merge),
     ParenSelect(ParenSelect),
+    Refresh(Refresh),
     Select(Select),
     SelectInto(SelectInto),
     Table(Table),
@@ -31145,6 +31481,7 @@ pub enum ExtensionMemberObject {
     ObjectOperatorClass(ObjectOperatorClass),
     ObjectOperatorFamily(ObjectOperatorFamily),
     ObjectProcedure(ObjectProcedure),
+    ObjectPropertyGraph(ObjectPropertyGraph),
     ObjectPublication(ObjectPublication),
     ObjectRole(ObjectRole),
     ObjectRoutine(ObjectRoutine),
@@ -31446,6 +31783,7 @@ pub enum LockStrength {
     ForNoKeyUpdate(ForNoKeyUpdate),
     ForShare(ForShare),
     ForUpdate(ForUpdate),
+    ReadOnly(ReadOnly),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31792,6 +32130,7 @@ pub enum ResetTarget {
     ConfigParameterRef(ConfigParameterRef),
     ResetTimeZone(ResetTimeZone),
     ResetTransactionIsolation(ResetTransactionIsolation),
+    SessionAuthorization(SessionAuthorization),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31861,6 +32200,7 @@ pub enum RuleAction {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RuleStmt {
     Delete(Delete),
+    EmptyStmt(EmptyStmt),
     Insert(Insert),
     Notify(Notify),
     Update(Update),
@@ -31896,13 +32236,19 @@ pub enum SearchOrder {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SecurityLabelObject {
+    ObjectAccessMethod(ObjectAccessMethod),
     ObjectAggregate(ObjectAggregate),
+    ObjectCollation(ObjectCollation),
     ObjectColumn(ObjectColumn),
+    ObjectConversion(ObjectConversion),
     ObjectDatabase(ObjectDatabase),
     ObjectDomain(ObjectDomain),
     ObjectEventTrigger(ObjectEventTrigger),
+    ObjectExtension(ObjectExtension),
+    ObjectForeignDataWrapper(ObjectForeignDataWrapper),
     ObjectForeignTable(ObjectForeignTable),
     ObjectFunction(ObjectFunction),
+    ObjectIndex(ObjectIndex),
     ObjectLanguage(ObjectLanguage),
     ObjectLargeObject(ObjectLargeObject),
     ObjectMaterializedView(ObjectMaterializedView),
@@ -31912,9 +32258,15 @@ pub enum SecurityLabelObject {
     ObjectRoutine(ObjectRoutine),
     ObjectSchema(ObjectSchema),
     ObjectSequence(ObjectSequence),
+    ObjectServer(ObjectServer),
+    ObjectStatistics(ObjectStatistics),
     ObjectSubscription(ObjectSubscription),
     ObjectTable(ObjectTable),
     ObjectTablespace(ObjectTablespace),
+    ObjectTextSearchConfig(ObjectTextSearchConfig),
+    ObjectTextSearchDict(ObjectTextSearchDict),
+    ObjectTextSearchParser(ObjectTextSearchParser),
+    ObjectTextSearchTemplate(ObjectTextSearchTemplate),
     ObjectType(ObjectType),
     ObjectView(ObjectView),
 }
@@ -32000,6 +32352,7 @@ pub enum SetSessionAuthTarget {
 pub enum SetTarget {
     SetCatalog(SetCatalog),
     SetConfig(SetConfig),
+    SetNames(SetNames),
     SetSchemaValue(SetSchemaValue),
     SetTimeZone(SetTimeZone),
     SetXmlOption(SetXmlOption),
@@ -33740,6 +34093,42 @@ impl AstNode for AlterSequence {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == SyntaxKind::ALTER_SEQUENCE
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for AlterSequenceCmdList {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::ALTER_SEQUENCE_CMD_LIST
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for AlterSequenceOptions {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::ALTER_SEQUENCE_OPTIONS
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -36112,6 +36501,24 @@ impl AstNode for Copy {
         &self.syntax
     }
 }
+impl AstNode for CopyDelimiters {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::COPY_DELIMITERS
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for CopyFrom {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -37228,6 +37635,24 @@ impl AstNode for Cursor {
         &self.syntax
     }
 }
+impl AstNode for CursorBinary {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::CURSOR_BINARY
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for CursorRef {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -37448,6 +37873,24 @@ impl AstNode for DatabaseOptionList {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == SyntaxKind::DATABASE_OPTION_LIST
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for DatabaseOptionLocation {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::DATABASE_OPTION_LOCATION
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -40486,6 +40929,24 @@ impl AstNode for Extension {
         &self.syntax
     }
 }
+impl AstNode for ExtensionCascade {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::EXTENSION_CASCADE
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for ExtensionRef {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -42628,6 +43089,24 @@ impl AstNode for IsDistinctFrom {
         &self.syntax
     }
 }
+impl AstNode for IsDocument {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::IS_DOCUMENT
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for IsJson {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -42776,6 +43255,24 @@ impl AstNode for IsNotDistinctFrom {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == SyntaxKind::IS_NOT_DISTINCT_FROM
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for IsNotDocument {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::IS_NOT_DOCUMENT
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -45022,10 +45519,46 @@ impl AstNode for NoScroll {
         &self.syntax
     }
 }
+impl AstNode for NoValidatorClause {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::NO_VALIDATOR_CLAUSE
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for NonStandardParam {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == SyntaxKind::NON_STANDARD_PARAM
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for NormalizeFn {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::NORMALIZE_FN
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -51574,6 +52107,24 @@ impl AstNode for RefreshPublication {
         &self.syntax
     }
 }
+impl AstNode for RefreshSequences {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::REFRESH_SEQUENCES
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for RefreshVersion {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -54292,6 +54843,24 @@ impl AstNode for SetMultipleColumns {
         &self.syntax
     }
 }
+impl AstNode for SetNames {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SET_NAMES
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for SetNotNull {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -54454,6 +55023,24 @@ impl AstNode for SetRoleNone {
         &self.syntax
     }
 }
+impl AstNode for SetRoleValue {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SET_ROLE_VALUE
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for SetSchema {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -54530,6 +55117,24 @@ impl AstNode for SetSessionAuthDefault {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == SyntaxKind::SET_SESSION_AUTH_DEFAULT
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for SetSessionAuthValue {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SET_SESSION_AUTH_VALUE
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -59783,6 +60388,7 @@ impl AstNode for AlterIndexAction {
                 | SyntaxKind::DEPENDS_ON_EXTENSION
                 | SyntaxKind::INDEX_RENAME_TO
                 | SyntaxKind::NO_DEPENDS_ON_EXTENSION
+                | SyntaxKind::OWNER_TO
                 | SyntaxKind::RESET_OPTIONS
                 | SyntaxKind::SET_OPTIONS
                 | SyntaxKind::SET_TABLESPACE
@@ -59806,6 +60412,7 @@ impl AstNode for AlterIndexAction {
             SyntaxKind::NO_DEPENDS_ON_EXTENSION => {
                 AlterIndexAction::NoDependsOnExtension(NoDependsOnExtension { syntax })
             }
+            SyntaxKind::OWNER_TO => AlterIndexAction::OwnerTo(OwnerTo { syntax }),
             SyntaxKind::RESET_OPTIONS => AlterIndexAction::ResetOptions(ResetOptions { syntax }),
             SyntaxKind::SET_OPTIONS => AlterIndexAction::SetOptions(SetOptions { syntax }),
             SyntaxKind::SET_TABLESPACE => AlterIndexAction::SetTablespace(SetTablespace { syntax }),
@@ -59823,6 +60430,7 @@ impl AstNode for AlterIndexAction {
             AlterIndexAction::DependsOnExtension(it) => &it.syntax,
             AlterIndexAction::IndexRenameTo(it) => &it.syntax,
             AlterIndexAction::NoDependsOnExtension(it) => &it.syntax,
+            AlterIndexAction::OwnerTo(it) => &it.syntax,
             AlterIndexAction::ResetOptions(it) => &it.syntax,
             AlterIndexAction::SetOptions(it) => &it.syntax,
             AlterIndexAction::SetTablespace(it) => &it.syntax,
@@ -59857,6 +60465,12 @@ impl From<NoDependsOnExtension> for AlterIndexAction {
     #[inline]
     fn from(node: NoDependsOnExtension) -> AlterIndexAction {
         AlterIndexAction::NoDependsOnExtension(node)
+    }
+}
+impl From<OwnerTo> for AlterIndexAction {
+    #[inline]
+    fn from(node: OwnerTo) -> AlterIndexAction {
+        AlterIndexAction::OwnerTo(node)
     }
 }
 impl From<ResetOptions> for AlterIndexAction {
@@ -60765,27 +61379,26 @@ impl AstNode for AlterSequenceAction {
     fn can_cast(kind: SyntaxKind) -> bool {
         matches!(
             kind,
-            SyntaxKind::OWNER_TO
+            SyntaxKind::ALTER_SEQUENCE_CMD_LIST
+                | SyntaxKind::ALTER_SEQUENCE_OPTIONS
                 | SyntaxKind::SEQUENCE_RENAME_TO
-                | SyntaxKind::SET_LOGGED
                 | SyntaxKind::SET_SCHEMA
-                | SyntaxKind::SET_UNLOGGED
-        ) || SequenceOption::can_cast(kind)
+        )
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let res = match syntax.kind() {
-            SyntaxKind::OWNER_TO => AlterSequenceAction::OwnerTo(OwnerTo { syntax }),
+            SyntaxKind::ALTER_SEQUENCE_CMD_LIST => {
+                AlterSequenceAction::AlterSequenceCmdList(AlterSequenceCmdList { syntax })
+            }
+            SyntaxKind::ALTER_SEQUENCE_OPTIONS => {
+                AlterSequenceAction::AlterSequenceOptions(AlterSequenceOptions { syntax })
+            }
             SyntaxKind::SEQUENCE_RENAME_TO => {
                 AlterSequenceAction::SequenceRenameTo(SequenceRenameTo { syntax })
             }
-            SyntaxKind::SET_LOGGED => AlterSequenceAction::SetLogged(SetLogged { syntax }),
             SyntaxKind::SET_SCHEMA => AlterSequenceAction::SetSchema(SetSchema { syntax }),
-            SyntaxKind::SET_UNLOGGED => AlterSequenceAction::SetUnlogged(SetUnlogged { syntax }),
             _ => {
-                if let Some(result) = SequenceOption::cast(syntax) {
-                    return Some(AlterSequenceAction::SequenceOption(result));
-                }
                 return None;
             }
         };
@@ -60794,19 +61407,23 @@ impl AstNode for AlterSequenceAction {
     #[inline]
     fn syntax(&self) -> &SyntaxNode {
         match self {
-            AlterSequenceAction::OwnerTo(it) => &it.syntax,
+            AlterSequenceAction::AlterSequenceCmdList(it) => &it.syntax,
+            AlterSequenceAction::AlterSequenceOptions(it) => &it.syntax,
             AlterSequenceAction::SequenceRenameTo(it) => &it.syntax,
-            AlterSequenceAction::SetLogged(it) => &it.syntax,
             AlterSequenceAction::SetSchema(it) => &it.syntax,
-            AlterSequenceAction::SetUnlogged(it) => &it.syntax,
-            AlterSequenceAction::SequenceOption(it) => it.syntax(),
         }
     }
 }
-impl From<OwnerTo> for AlterSequenceAction {
+impl From<AlterSequenceCmdList> for AlterSequenceAction {
     #[inline]
-    fn from(node: OwnerTo) -> AlterSequenceAction {
-        AlterSequenceAction::OwnerTo(node)
+    fn from(node: AlterSequenceCmdList) -> AlterSequenceAction {
+        AlterSequenceAction::AlterSequenceCmdList(node)
+    }
+}
+impl From<AlterSequenceOptions> for AlterSequenceAction {
+    #[inline]
+    fn from(node: AlterSequenceOptions) -> AlterSequenceAction {
+        AlterSequenceAction::AlterSequenceOptions(node)
     }
 }
 impl From<SequenceRenameTo> for AlterSequenceAction {
@@ -60815,22 +61432,57 @@ impl From<SequenceRenameTo> for AlterSequenceAction {
         AlterSequenceAction::SequenceRenameTo(node)
     }
 }
-impl From<SetLogged> for AlterSequenceAction {
-    #[inline]
-    fn from(node: SetLogged) -> AlterSequenceAction {
-        AlterSequenceAction::SetLogged(node)
-    }
-}
 impl From<SetSchema> for AlterSequenceAction {
     #[inline]
     fn from(node: SetSchema) -> AlterSequenceAction {
         AlterSequenceAction::SetSchema(node)
     }
 }
-impl From<SetUnlogged> for AlterSequenceAction {
+impl AstNode for AlterSequenceCmd {
     #[inline]
-    fn from(node: SetUnlogged) -> AlterSequenceAction {
-        AlterSequenceAction::SetUnlogged(node)
+    fn can_cast(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::OWNER_TO | SyntaxKind::SET_LOGGED | SyntaxKind::SET_UNLOGGED
+        )
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let res = match syntax.kind() {
+            SyntaxKind::OWNER_TO => AlterSequenceCmd::OwnerTo(OwnerTo { syntax }),
+            SyntaxKind::SET_LOGGED => AlterSequenceCmd::SetLogged(SetLogged { syntax }),
+            SyntaxKind::SET_UNLOGGED => AlterSequenceCmd::SetUnlogged(SetUnlogged { syntax }),
+            _ => {
+                return None;
+            }
+        };
+        Some(res)
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            AlterSequenceCmd::OwnerTo(it) => &it.syntax,
+            AlterSequenceCmd::SetLogged(it) => &it.syntax,
+            AlterSequenceCmd::SetUnlogged(it) => &it.syntax,
+        }
+    }
+}
+impl From<OwnerTo> for AlterSequenceCmd {
+    #[inline]
+    fn from(node: OwnerTo) -> AlterSequenceCmd {
+        AlterSequenceCmd::OwnerTo(node)
+    }
+}
+impl From<SetLogged> for AlterSequenceCmd {
+    #[inline]
+    fn from(node: SetLogged) -> AlterSequenceCmd {
+        AlterSequenceCmd::SetLogged(node)
+    }
+}
+impl From<SetUnlogged> for AlterSequenceCmd {
+    #[inline]
+    fn from(node: SetUnlogged) -> AlterSequenceCmd {
+        AlterSequenceCmd::SetUnlogged(node)
     }
 }
 impl AstNode for AlterServerAction {
@@ -60971,6 +61623,7 @@ impl AstNode for AlterSubscriptionAction {
                 | SyntaxKind::ENABLE_SUBSCRIPTION
                 | SyntaxKind::OWNER_TO
                 | SyntaxKind::REFRESH_PUBLICATION
+                | SyntaxKind::REFRESH_SEQUENCES
                 | SyntaxKind::SERVER_CLAUSE
                 | SyntaxKind::SET_OPTIONS
                 | SyntaxKind::SET_PUBLICATION
@@ -61002,6 +61655,9 @@ impl AstNode for AlterSubscriptionAction {
             SyntaxKind::REFRESH_PUBLICATION => {
                 AlterSubscriptionAction::RefreshPublication(RefreshPublication { syntax })
             }
+            SyntaxKind::REFRESH_SEQUENCES => {
+                AlterSubscriptionAction::RefreshSequences(RefreshSequences { syntax })
+            }
             SyntaxKind::SERVER_CLAUSE => {
                 AlterSubscriptionAction::ServerClause(ServerClause { syntax })
             }
@@ -61031,6 +61687,7 @@ impl AstNode for AlterSubscriptionAction {
             AlterSubscriptionAction::EnableSubscription(it) => &it.syntax,
             AlterSubscriptionAction::OwnerTo(it) => &it.syntax,
             AlterSubscriptionAction::RefreshPublication(it) => &it.syntax,
+            AlterSubscriptionAction::RefreshSequences(it) => &it.syntax,
             AlterSubscriptionAction::ServerClause(it) => &it.syntax,
             AlterSubscriptionAction::SetOptions(it) => &it.syntax,
             AlterSubscriptionAction::SetPublication(it) => &it.syntax,
@@ -61079,6 +61736,12 @@ impl From<RefreshPublication> for AlterSubscriptionAction {
     #[inline]
     fn from(node: RefreshPublication) -> AlterSubscriptionAction {
         AlterSubscriptionAction::RefreshPublication(node)
+    }
+}
+impl From<RefreshSequences> for AlterSubscriptionAction {
+    #[inline]
+    fn from(node: RefreshSequences) -> AlterSubscriptionAction {
+        AlterSubscriptionAction::RefreshSequences(node)
     }
 }
 impl From<ServerClause> for AlterSubscriptionAction {
@@ -65162,12 +65825,16 @@ impl From<CopyStdout> for CopySource {
 impl AstNode for CopyTarget {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
-        matches!(kind, SyntaxKind::COPY_PROGRAM | SyntaxKind::COPY_STDOUT)
+        matches!(
+            kind,
+            SyntaxKind::COPY_PROGRAM | SyntaxKind::COPY_STDIN | SyntaxKind::COPY_STDOUT
+        )
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let res = match syntax.kind() {
             SyntaxKind::COPY_PROGRAM => CopyTarget::CopyProgram(CopyProgram { syntax }),
+            SyntaxKind::COPY_STDIN => CopyTarget::CopyStdin(CopyStdin { syntax }),
             SyntaxKind::COPY_STDOUT => CopyTarget::CopyStdout(CopyStdout { syntax }),
             _ => {
                 return None;
@@ -65179,6 +65846,7 @@ impl AstNode for CopyTarget {
     fn syntax(&self) -> &SyntaxNode {
         match self {
             CopyTarget::CopyProgram(it) => &it.syntax,
+            CopyTarget::CopyStdin(it) => &it.syntax,
             CopyTarget::CopyStdout(it) => &it.syntax,
         }
     }
@@ -65187,6 +65855,12 @@ impl From<CopyProgram> for CopyTarget {
     #[inline]
     fn from(node: CopyProgram) -> CopyTarget {
         CopyTarget::CopyProgram(node)
+    }
+}
+impl From<CopyStdin> for CopyTarget {
+    #[inline]
+    fn from(node: CopyStdin) -> CopyTarget {
+        CopyTarget::CopyStdin(node)
     }
 }
 impl From<CopyStdout> for CopyTarget {
@@ -65236,6 +65910,61 @@ impl From<CollationFrom> for CreateCollationDefinition {
     #[inline]
     fn from(node: CollationFrom) -> CreateCollationDefinition {
         CreateCollationDefinition::CollationFrom(node)
+    }
+}
+impl AstNode for CreateExtensionOption {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::EXTENSION_CASCADE
+                | SyntaxKind::EXTENSION_SCHEMA
+                | SyntaxKind::EXTENSION_VERSION_CLAUSE
+        )
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let res = match syntax.kind() {
+            SyntaxKind::EXTENSION_CASCADE => {
+                CreateExtensionOption::ExtensionCascade(ExtensionCascade { syntax })
+            }
+            SyntaxKind::EXTENSION_SCHEMA => {
+                CreateExtensionOption::ExtensionSchema(ExtensionSchema { syntax })
+            }
+            SyntaxKind::EXTENSION_VERSION_CLAUSE => {
+                CreateExtensionOption::ExtensionVersionClause(ExtensionVersionClause { syntax })
+            }
+            _ => {
+                return None;
+            }
+        };
+        Some(res)
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            CreateExtensionOption::ExtensionCascade(it) => &it.syntax,
+            CreateExtensionOption::ExtensionSchema(it) => &it.syntax,
+            CreateExtensionOption::ExtensionVersionClause(it) => &it.syntax,
+        }
+    }
+}
+impl From<ExtensionCascade> for CreateExtensionOption {
+    #[inline]
+    fn from(node: ExtensionCascade) -> CreateExtensionOption {
+        CreateExtensionOption::ExtensionCascade(node)
+    }
+}
+impl From<ExtensionSchema> for CreateExtensionOption {
+    #[inline]
+    fn from(node: ExtensionSchema) -> CreateExtensionOption {
+        CreateExtensionOption::ExtensionSchema(node)
+    }
+}
+impl From<ExtensionVersionClause> for CreateExtensionOption {
+    #[inline]
+    fn from(node: ExtensionVersionClause) -> CreateExtensionOption {
+        CreateExtensionOption::ExtensionVersionClause(node)
     }
 }
 impl AstNode for CreateSchemaTarget {
@@ -65512,6 +66241,73 @@ impl From<WithoutHold> for CursorHold {
         CursorHold::WithoutHold(node)
     }
 }
+impl AstNode for CursorOption {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::ASENSITIVE
+                | SyntaxKind::CURSOR_BINARY
+                | SyntaxKind::INSENSITIVE
+                | SyntaxKind::NO_SCROLL
+                | SyntaxKind::SCROLL
+        )
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let res = match syntax.kind() {
+            SyntaxKind::ASENSITIVE => CursorOption::Asensitive(Asensitive { syntax }),
+            SyntaxKind::CURSOR_BINARY => CursorOption::CursorBinary(CursorBinary { syntax }),
+            SyntaxKind::INSENSITIVE => CursorOption::Insensitive(Insensitive { syntax }),
+            SyntaxKind::NO_SCROLL => CursorOption::NoScroll(NoScroll { syntax }),
+            SyntaxKind::SCROLL => CursorOption::Scroll(Scroll { syntax }),
+            _ => {
+                return None;
+            }
+        };
+        Some(res)
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            CursorOption::Asensitive(it) => &it.syntax,
+            CursorOption::CursorBinary(it) => &it.syntax,
+            CursorOption::Insensitive(it) => &it.syntax,
+            CursorOption::NoScroll(it) => &it.syntax,
+            CursorOption::Scroll(it) => &it.syntax,
+        }
+    }
+}
+impl From<Asensitive> for CursorOption {
+    #[inline]
+    fn from(node: Asensitive) -> CursorOption {
+        CursorOption::Asensitive(node)
+    }
+}
+impl From<CursorBinary> for CursorOption {
+    #[inline]
+    fn from(node: CursorBinary) -> CursorOption {
+        CursorOption::CursorBinary(node)
+    }
+}
+impl From<Insensitive> for CursorOption {
+    #[inline]
+    fn from(node: Insensitive) -> CursorOption {
+        CursorOption::Insensitive(node)
+    }
+}
+impl From<NoScroll> for CursorOption {
+    #[inline]
+    fn from(node: NoScroll) -> CursorOption {
+        CursorOption::NoScroll(node)
+    }
+}
+impl From<Scroll> for CursorOption {
+    #[inline]
+    fn from(node: Scroll) -> CursorOption {
+        CursorOption::Scroll(node)
+    }
+}
 impl AstNode for CursorScroll {
     #[inline]
     fn can_cast(kind: SyntaxKind) -> bool {
@@ -65546,42 +66342,6 @@ impl From<Scroll> for CursorScroll {
     #[inline]
     fn from(node: Scroll) -> CursorScroll {
         CursorScroll::Scroll(node)
-    }
-}
-impl AstNode for CursorSensitivity {
-    #[inline]
-    fn can_cast(kind: SyntaxKind) -> bool {
-        matches!(kind, SyntaxKind::ASENSITIVE | SyntaxKind::INSENSITIVE)
-    }
-    #[inline]
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        let res = match syntax.kind() {
-            SyntaxKind::ASENSITIVE => CursorSensitivity::Asensitive(Asensitive { syntax }),
-            SyntaxKind::INSENSITIVE => CursorSensitivity::Insensitive(Insensitive { syntax }),
-            _ => {
-                return None;
-            }
-        };
-        Some(res)
-    }
-    #[inline]
-    fn syntax(&self) -> &SyntaxNode {
-        match self {
-            CursorSensitivity::Asensitive(it) => &it.syntax,
-            CursorSensitivity::Insensitive(it) => &it.syntax,
-        }
-    }
-}
-impl From<Asensitive> for CursorSensitivity {
-    #[inline]
-    fn from(node: Asensitive) -> CursorSensitivity {
-        CursorSensitivity::Asensitive(node)
-    }
-}
-impl From<Insensitive> for CursorSensitivity {
-    #[inline]
-    fn from(node: Insensitive) -> CursorSensitivity {
-        CursorSensitivity::Insensitive(node)
     }
 }
 impl AstNode for DataOption {
@@ -65628,6 +66388,7 @@ impl AstNode for DatabaseOption {
             SyntaxKind::DATABASE_OPTION_CONNECTION_LIMIT
                 | SyntaxKind::DATABASE_OPTION_ENCODING
                 | SyntaxKind::DATABASE_OPTION_GENERIC
+                | SyntaxKind::DATABASE_OPTION_LOCATION
                 | SyntaxKind::DATABASE_OPTION_OWNER
                 | SyntaxKind::DATABASE_OPTION_TABLESPACE
                 | SyntaxKind::DATABASE_OPTION_TEMPLATE
@@ -65646,6 +66407,9 @@ impl AstNode for DatabaseOption {
             }
             SyntaxKind::DATABASE_OPTION_GENERIC => {
                 DatabaseOption::DatabaseOptionGeneric(DatabaseOptionGeneric { syntax })
+            }
+            SyntaxKind::DATABASE_OPTION_LOCATION => {
+                DatabaseOption::DatabaseOptionLocation(DatabaseOptionLocation { syntax })
             }
             SyntaxKind::DATABASE_OPTION_OWNER => {
                 DatabaseOption::DatabaseOptionOwner(DatabaseOptionOwner { syntax })
@@ -65668,6 +66432,7 @@ impl AstNode for DatabaseOption {
             DatabaseOption::DatabaseOptionConnectionLimit(it) => &it.syntax,
             DatabaseOption::DatabaseOptionEncoding(it) => &it.syntax,
             DatabaseOption::DatabaseOptionGeneric(it) => &it.syntax,
+            DatabaseOption::DatabaseOptionLocation(it) => &it.syntax,
             DatabaseOption::DatabaseOptionOwner(it) => &it.syntax,
             DatabaseOption::DatabaseOptionTablespace(it) => &it.syntax,
             DatabaseOption::DatabaseOptionTemplate(it) => &it.syntax,
@@ -65692,6 +66457,12 @@ impl From<DatabaseOptionGeneric> for DatabaseOption {
         DatabaseOption::DatabaseOptionGeneric(node)
     }
 }
+impl From<DatabaseOptionLocation> for DatabaseOption {
+    #[inline]
+    fn from(node: DatabaseOptionLocation) -> DatabaseOption {
+        DatabaseOption::DatabaseOptionLocation(node)
+    }
+}
 impl From<DatabaseOptionOwner> for DatabaseOption {
     #[inline]
     fn from(node: DatabaseOptionOwner) -> DatabaseOption {
@@ -65708,6 +66479,42 @@ impl From<DatabaseOptionTemplate> for DatabaseOption {
     #[inline]
     fn from(node: DatabaseOptionTemplate) -> DatabaseOption {
         DatabaseOption::DatabaseOptionTemplate(node)
+    }
+}
+impl AstNode for DefaultPrivilegesOption {
+    #[inline]
+    fn can_cast(kind: SyntaxKind) -> bool {
+        matches!(kind, SyntaxKind::FOR_ROLES | SyntaxKind::IN_SCHEMAS)
+    }
+    #[inline]
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let res = match syntax.kind() {
+            SyntaxKind::FOR_ROLES => DefaultPrivilegesOption::ForRoles(ForRoles { syntax }),
+            SyntaxKind::IN_SCHEMAS => DefaultPrivilegesOption::InSchemas(InSchemas { syntax }),
+            _ => {
+                return None;
+            }
+        };
+        Some(res)
+    }
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            DefaultPrivilegesOption::ForRoles(it) => &it.syntax,
+            DefaultPrivilegesOption::InSchemas(it) => &it.syntax,
+        }
+    }
+}
+impl From<ForRoles> for DefaultPrivilegesOption {
+    #[inline]
+    fn from(node: ForRoles) -> DefaultPrivilegesOption {
+        DefaultPrivilegesOption::ForRoles(node)
+    }
+}
+impl From<InSchemas> for DefaultPrivilegesOption {
+    #[inline]
+    fn from(node: InSchemas) -> DefaultPrivilegesOption {
+        DefaultPrivilegesOption::InSchemas(node)
     }
 }
 impl AstNode for DetachPartitionOption {
@@ -66079,6 +66886,7 @@ impl AstNode for ExplainStmt {
                 | SyntaxKind::INSERT
                 | SyntaxKind::MERGE
                 | SyntaxKind::PAREN_SELECT
+                | SyntaxKind::REFRESH
                 | SyntaxKind::SELECT
                 | SyntaxKind::SELECT_INTO
                 | SyntaxKind::TABLE
@@ -66100,6 +66908,7 @@ impl AstNode for ExplainStmt {
             SyntaxKind::INSERT => ExplainStmt::Insert(Insert { syntax }),
             SyntaxKind::MERGE => ExplainStmt::Merge(Merge { syntax }),
             SyntaxKind::PAREN_SELECT => ExplainStmt::ParenSelect(ParenSelect { syntax }),
+            SyntaxKind::REFRESH => ExplainStmt::Refresh(Refresh { syntax }),
             SyntaxKind::SELECT => ExplainStmt::Select(Select { syntax }),
             SyntaxKind::SELECT_INTO => ExplainStmt::SelectInto(SelectInto { syntax }),
             SyntaxKind::TABLE => ExplainStmt::Table(Table { syntax }),
@@ -66123,6 +66932,7 @@ impl AstNode for ExplainStmt {
             ExplainStmt::Insert(it) => &it.syntax,
             ExplainStmt::Merge(it) => &it.syntax,
             ExplainStmt::ParenSelect(it) => &it.syntax,
+            ExplainStmt::Refresh(it) => &it.syntax,
             ExplainStmt::Select(it) => &it.syntax,
             ExplainStmt::SelectInto(it) => &it.syntax,
             ExplainStmt::Table(it) => &it.syntax,
@@ -66183,6 +66993,12 @@ impl From<ParenSelect> for ExplainStmt {
     #[inline]
     fn from(node: ParenSelect) -> ExplainStmt {
         ExplainStmt::ParenSelect(node)
+    }
+}
+impl From<Refresh> for ExplainStmt {
+    #[inline]
+    fn from(node: Refresh) -> ExplainStmt {
+        ExplainStmt::Refresh(node)
     }
 }
 impl From<Select> for ExplainStmt {
@@ -66405,6 +67221,7 @@ impl AstNode for ExtensionMemberObject {
                 | SyntaxKind::OBJECT_OPERATOR_CLASS
                 | SyntaxKind::OBJECT_OPERATOR_FAMILY
                 | SyntaxKind::OBJECT_PROCEDURE
+                | SyntaxKind::OBJECT_PROPERTY_GRAPH
                 | SyntaxKind::OBJECT_PUBLICATION
                 | SyntaxKind::OBJECT_ROLE
                 | SyntaxKind::OBJECT_ROUTINE
@@ -66480,6 +67297,9 @@ impl AstNode for ExtensionMemberObject {
             SyntaxKind::OBJECT_PROCEDURE => {
                 ExtensionMemberObject::ObjectProcedure(ObjectProcedure { syntax })
             }
+            SyntaxKind::OBJECT_PROPERTY_GRAPH => {
+                ExtensionMemberObject::ObjectPropertyGraph(ObjectPropertyGraph { syntax })
+            }
             SyntaxKind::OBJECT_PUBLICATION => {
                 ExtensionMemberObject::ObjectPublication(ObjectPublication { syntax })
             }
@@ -66551,6 +67371,7 @@ impl AstNode for ExtensionMemberObject {
             ExtensionMemberObject::ObjectOperatorClass(it) => &it.syntax,
             ExtensionMemberObject::ObjectOperatorFamily(it) => &it.syntax,
             ExtensionMemberObject::ObjectProcedure(it) => &it.syntax,
+            ExtensionMemberObject::ObjectPropertyGraph(it) => &it.syntax,
             ExtensionMemberObject::ObjectPublication(it) => &it.syntax,
             ExtensionMemberObject::ObjectRole(it) => &it.syntax,
             ExtensionMemberObject::ObjectRoutine(it) => &it.syntax,
@@ -66683,6 +67504,12 @@ impl From<ObjectProcedure> for ExtensionMemberObject {
     #[inline]
     fn from(node: ObjectProcedure) -> ExtensionMemberObject {
         ExtensionMemberObject::ObjectProcedure(node)
+    }
+}
+impl From<ObjectPropertyGraph> for ExtensionMemberObject {
+    #[inline]
+    fn from(node: ObjectPropertyGraph) -> ExtensionMemberObject {
+        ExtensionMemberObject::ObjectPropertyGraph(node)
     }
 }
 impl From<ObjectPublication> for ExtensionMemberObject {
@@ -68852,6 +69679,7 @@ impl AstNode for LockStrength {
                 | SyntaxKind::FOR_NO_KEY_UPDATE
                 | SyntaxKind::FOR_SHARE
                 | SyntaxKind::FOR_UPDATE
+                | SyntaxKind::READ_ONLY
         )
     }
     #[inline]
@@ -68863,6 +69691,7 @@ impl AstNode for LockStrength {
             }
             SyntaxKind::FOR_SHARE => LockStrength::ForShare(ForShare { syntax }),
             SyntaxKind::FOR_UPDATE => LockStrength::ForUpdate(ForUpdate { syntax }),
+            SyntaxKind::READ_ONLY => LockStrength::ReadOnly(ReadOnly { syntax }),
             _ => {
                 return None;
             }
@@ -68876,6 +69705,7 @@ impl AstNode for LockStrength {
             LockStrength::ForNoKeyUpdate(it) => &it.syntax,
             LockStrength::ForShare(it) => &it.syntax,
             LockStrength::ForUpdate(it) => &it.syntax,
+            LockStrength::ReadOnly(it) => &it.syntax,
         }
     }
 }
@@ -68901,6 +69731,12 @@ impl From<ForUpdate> for LockStrength {
     #[inline]
     fn from(node: ForUpdate) -> LockStrength {
         LockStrength::ForUpdate(node)
+    }
+}
+impl From<ReadOnly> for LockStrength {
+    #[inline]
+    fn from(node: ReadOnly) -> LockStrength {
+        LockStrength::ReadOnly(node)
     }
 }
 impl AstNode for LockWait {
@@ -71605,6 +72441,7 @@ impl AstNode for ResetTarget {
                 | SyntaxKind::CONFIG_PARAMETER_REF
                 | SyntaxKind::RESET_TIME_ZONE
                 | SyntaxKind::RESET_TRANSACTION_ISOLATION
+                | SyntaxKind::SESSION_AUTHORIZATION
         )
     }
     #[inline]
@@ -71617,6 +72454,9 @@ impl AstNode for ResetTarget {
             SyntaxKind::RESET_TIME_ZONE => ResetTarget::ResetTimeZone(ResetTimeZone { syntax }),
             SyntaxKind::RESET_TRANSACTION_ISOLATION => {
                 ResetTarget::ResetTransactionIsolation(ResetTransactionIsolation { syntax })
+            }
+            SyntaxKind::SESSION_AUTHORIZATION => {
+                ResetTarget::SessionAuthorization(SessionAuthorization { syntax })
             }
             _ => {
                 return None;
@@ -71631,6 +72471,7 @@ impl AstNode for ResetTarget {
             ResetTarget::ConfigParameterRef(it) => &it.syntax,
             ResetTarget::ResetTimeZone(it) => &it.syntax,
             ResetTarget::ResetTransactionIsolation(it) => &it.syntax,
+            ResetTarget::SessionAuthorization(it) => &it.syntax,
         }
     }
 }
@@ -71656,6 +72497,12 @@ impl From<ResetTransactionIsolation> for ResetTarget {
     #[inline]
     fn from(node: ResetTransactionIsolation) -> ResetTarget {
         ResetTarget::ResetTransactionIsolation(node)
+    }
+}
+impl From<SessionAuthorization> for ResetTarget {
+    #[inline]
+    fn from(node: SessionAuthorization) -> ResetTarget {
+        ResetTarget::SessionAuthorization(node)
     }
 }
 impl AstNode for ReturningOption {
@@ -72140,13 +72987,18 @@ impl AstNode for RuleStmt {
     fn can_cast(kind: SyntaxKind) -> bool {
         matches!(
             kind,
-            SyntaxKind::DELETE | SyntaxKind::INSERT | SyntaxKind::NOTIFY | SyntaxKind::UPDATE
+            SyntaxKind::DELETE
+                | SyntaxKind::EMPTY_STMT
+                | SyntaxKind::INSERT
+                | SyntaxKind::NOTIFY
+                | SyntaxKind::UPDATE
         ) || SelectVariant::can_cast(kind)
     }
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let res = match syntax.kind() {
             SyntaxKind::DELETE => RuleStmt::Delete(Delete { syntax }),
+            SyntaxKind::EMPTY_STMT => RuleStmt::EmptyStmt(EmptyStmt { syntax }),
             SyntaxKind::INSERT => RuleStmt::Insert(Insert { syntax }),
             SyntaxKind::NOTIFY => RuleStmt::Notify(Notify { syntax }),
             SyntaxKind::UPDATE => RuleStmt::Update(Update { syntax }),
@@ -72163,6 +73015,7 @@ impl AstNode for RuleStmt {
     fn syntax(&self) -> &SyntaxNode {
         match self {
             RuleStmt::Delete(it) => &it.syntax,
+            RuleStmt::EmptyStmt(it) => &it.syntax,
             RuleStmt::Insert(it) => &it.syntax,
             RuleStmt::Notify(it) => &it.syntax,
             RuleStmt::Update(it) => &it.syntax,
@@ -72174,6 +73027,12 @@ impl From<Delete> for RuleStmt {
     #[inline]
     fn from(node: Delete) -> RuleStmt {
         RuleStmt::Delete(node)
+    }
+}
+impl From<EmptyStmt> for RuleStmt {
+    #[inline]
+    fn from(node: EmptyStmt) -> RuleStmt {
+        RuleStmt::EmptyStmt(node)
     }
 }
 impl From<Insert> for RuleStmt {
@@ -72426,13 +73285,19 @@ impl AstNode for SecurityLabelObject {
     fn can_cast(kind: SyntaxKind) -> bool {
         matches!(
             kind,
-            SyntaxKind::OBJECT_AGGREGATE
+            SyntaxKind::OBJECT_ACCESS_METHOD
+                | SyntaxKind::OBJECT_AGGREGATE
+                | SyntaxKind::OBJECT_COLLATION
                 | SyntaxKind::OBJECT_COLUMN
+                | SyntaxKind::OBJECT_CONVERSION
                 | SyntaxKind::OBJECT_DATABASE
                 | SyntaxKind::OBJECT_DOMAIN
                 | SyntaxKind::OBJECT_EVENT_TRIGGER
+                | SyntaxKind::OBJECT_EXTENSION
+                | SyntaxKind::OBJECT_FOREIGN_DATA_WRAPPER
                 | SyntaxKind::OBJECT_FOREIGN_TABLE
                 | SyntaxKind::OBJECT_FUNCTION
+                | SyntaxKind::OBJECT_INDEX
                 | SyntaxKind::OBJECT_LANGUAGE
                 | SyntaxKind::OBJECT_LARGE_OBJECT
                 | SyntaxKind::OBJECT_MATERIALIZED_VIEW
@@ -72442,9 +73307,15 @@ impl AstNode for SecurityLabelObject {
                 | SyntaxKind::OBJECT_ROUTINE
                 | SyntaxKind::OBJECT_SCHEMA
                 | SyntaxKind::OBJECT_SEQUENCE
+                | SyntaxKind::OBJECT_SERVER
+                | SyntaxKind::OBJECT_STATISTICS
                 | SyntaxKind::OBJECT_SUBSCRIPTION
                 | SyntaxKind::OBJECT_TABLE
                 | SyntaxKind::OBJECT_TABLESPACE
+                | SyntaxKind::OBJECT_TEXT_SEARCH_CONFIG
+                | SyntaxKind::OBJECT_TEXT_SEARCH_DICT
+                | SyntaxKind::OBJECT_TEXT_SEARCH_PARSER
+                | SyntaxKind::OBJECT_TEXT_SEARCH_TEMPLATE
                 | SyntaxKind::OBJECT_TYPE
                 | SyntaxKind::OBJECT_VIEW
         )
@@ -72452,10 +73323,19 @@ impl AstNode for SecurityLabelObject {
     #[inline]
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let res = match syntax.kind() {
+            SyntaxKind::OBJECT_ACCESS_METHOD => {
+                SecurityLabelObject::ObjectAccessMethod(ObjectAccessMethod { syntax })
+            }
             SyntaxKind::OBJECT_AGGREGATE => {
                 SecurityLabelObject::ObjectAggregate(ObjectAggregate { syntax })
             }
+            SyntaxKind::OBJECT_COLLATION => {
+                SecurityLabelObject::ObjectCollation(ObjectCollation { syntax })
+            }
             SyntaxKind::OBJECT_COLUMN => SecurityLabelObject::ObjectColumn(ObjectColumn { syntax }),
+            SyntaxKind::OBJECT_CONVERSION => {
+                SecurityLabelObject::ObjectConversion(ObjectConversion { syntax })
+            }
             SyntaxKind::OBJECT_DATABASE => {
                 SecurityLabelObject::ObjectDatabase(ObjectDatabase { syntax })
             }
@@ -72463,12 +73343,19 @@ impl AstNode for SecurityLabelObject {
             SyntaxKind::OBJECT_EVENT_TRIGGER => {
                 SecurityLabelObject::ObjectEventTrigger(ObjectEventTrigger { syntax })
             }
+            SyntaxKind::OBJECT_EXTENSION => {
+                SecurityLabelObject::ObjectExtension(ObjectExtension { syntax })
+            }
+            SyntaxKind::OBJECT_FOREIGN_DATA_WRAPPER => {
+                SecurityLabelObject::ObjectForeignDataWrapper(ObjectForeignDataWrapper { syntax })
+            }
             SyntaxKind::OBJECT_FOREIGN_TABLE => {
                 SecurityLabelObject::ObjectForeignTable(ObjectForeignTable { syntax })
             }
             SyntaxKind::OBJECT_FUNCTION => {
                 SecurityLabelObject::ObjectFunction(ObjectFunction { syntax })
             }
+            SyntaxKind::OBJECT_INDEX => SecurityLabelObject::ObjectIndex(ObjectIndex { syntax }),
             SyntaxKind::OBJECT_LANGUAGE => {
                 SecurityLabelObject::ObjectLanguage(ObjectLanguage { syntax })
             }
@@ -72492,12 +73379,28 @@ impl AstNode for SecurityLabelObject {
             SyntaxKind::OBJECT_SEQUENCE => {
                 SecurityLabelObject::ObjectSequence(ObjectSequence { syntax })
             }
+            SyntaxKind::OBJECT_SERVER => SecurityLabelObject::ObjectServer(ObjectServer { syntax }),
+            SyntaxKind::OBJECT_STATISTICS => {
+                SecurityLabelObject::ObjectStatistics(ObjectStatistics { syntax })
+            }
             SyntaxKind::OBJECT_SUBSCRIPTION => {
                 SecurityLabelObject::ObjectSubscription(ObjectSubscription { syntax })
             }
             SyntaxKind::OBJECT_TABLE => SecurityLabelObject::ObjectTable(ObjectTable { syntax }),
             SyntaxKind::OBJECT_TABLESPACE => {
                 SecurityLabelObject::ObjectTablespace(ObjectTablespace { syntax })
+            }
+            SyntaxKind::OBJECT_TEXT_SEARCH_CONFIG => {
+                SecurityLabelObject::ObjectTextSearchConfig(ObjectTextSearchConfig { syntax })
+            }
+            SyntaxKind::OBJECT_TEXT_SEARCH_DICT => {
+                SecurityLabelObject::ObjectTextSearchDict(ObjectTextSearchDict { syntax })
+            }
+            SyntaxKind::OBJECT_TEXT_SEARCH_PARSER => {
+                SecurityLabelObject::ObjectTextSearchParser(ObjectTextSearchParser { syntax })
+            }
+            SyntaxKind::OBJECT_TEXT_SEARCH_TEMPLATE => {
+                SecurityLabelObject::ObjectTextSearchTemplate(ObjectTextSearchTemplate { syntax })
             }
             SyntaxKind::OBJECT_TYPE => SecurityLabelObject::ObjectType(ObjectType { syntax }),
             SyntaxKind::OBJECT_VIEW => SecurityLabelObject::ObjectView(ObjectView { syntax }),
@@ -72510,13 +73413,19 @@ impl AstNode for SecurityLabelObject {
     #[inline]
     fn syntax(&self) -> &SyntaxNode {
         match self {
+            SecurityLabelObject::ObjectAccessMethod(it) => &it.syntax,
             SecurityLabelObject::ObjectAggregate(it) => &it.syntax,
+            SecurityLabelObject::ObjectCollation(it) => &it.syntax,
             SecurityLabelObject::ObjectColumn(it) => &it.syntax,
+            SecurityLabelObject::ObjectConversion(it) => &it.syntax,
             SecurityLabelObject::ObjectDatabase(it) => &it.syntax,
             SecurityLabelObject::ObjectDomain(it) => &it.syntax,
             SecurityLabelObject::ObjectEventTrigger(it) => &it.syntax,
+            SecurityLabelObject::ObjectExtension(it) => &it.syntax,
+            SecurityLabelObject::ObjectForeignDataWrapper(it) => &it.syntax,
             SecurityLabelObject::ObjectForeignTable(it) => &it.syntax,
             SecurityLabelObject::ObjectFunction(it) => &it.syntax,
+            SecurityLabelObject::ObjectIndex(it) => &it.syntax,
             SecurityLabelObject::ObjectLanguage(it) => &it.syntax,
             SecurityLabelObject::ObjectLargeObject(it) => &it.syntax,
             SecurityLabelObject::ObjectMaterializedView(it) => &it.syntax,
@@ -72526,12 +73435,24 @@ impl AstNode for SecurityLabelObject {
             SecurityLabelObject::ObjectRoutine(it) => &it.syntax,
             SecurityLabelObject::ObjectSchema(it) => &it.syntax,
             SecurityLabelObject::ObjectSequence(it) => &it.syntax,
+            SecurityLabelObject::ObjectServer(it) => &it.syntax,
+            SecurityLabelObject::ObjectStatistics(it) => &it.syntax,
             SecurityLabelObject::ObjectSubscription(it) => &it.syntax,
             SecurityLabelObject::ObjectTable(it) => &it.syntax,
             SecurityLabelObject::ObjectTablespace(it) => &it.syntax,
+            SecurityLabelObject::ObjectTextSearchConfig(it) => &it.syntax,
+            SecurityLabelObject::ObjectTextSearchDict(it) => &it.syntax,
+            SecurityLabelObject::ObjectTextSearchParser(it) => &it.syntax,
+            SecurityLabelObject::ObjectTextSearchTemplate(it) => &it.syntax,
             SecurityLabelObject::ObjectType(it) => &it.syntax,
             SecurityLabelObject::ObjectView(it) => &it.syntax,
         }
+    }
+}
+impl From<ObjectAccessMethod> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectAccessMethod) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectAccessMethod(node)
     }
 }
 impl From<ObjectAggregate> for SecurityLabelObject {
@@ -72540,10 +73461,22 @@ impl From<ObjectAggregate> for SecurityLabelObject {
         SecurityLabelObject::ObjectAggregate(node)
     }
 }
+impl From<ObjectCollation> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectCollation) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectCollation(node)
+    }
+}
 impl From<ObjectColumn> for SecurityLabelObject {
     #[inline]
     fn from(node: ObjectColumn) -> SecurityLabelObject {
         SecurityLabelObject::ObjectColumn(node)
+    }
+}
+impl From<ObjectConversion> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectConversion) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectConversion(node)
     }
 }
 impl From<ObjectDatabase> for SecurityLabelObject {
@@ -72564,6 +73497,18 @@ impl From<ObjectEventTrigger> for SecurityLabelObject {
         SecurityLabelObject::ObjectEventTrigger(node)
     }
 }
+impl From<ObjectExtension> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectExtension) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectExtension(node)
+    }
+}
+impl From<ObjectForeignDataWrapper> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectForeignDataWrapper) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectForeignDataWrapper(node)
+    }
+}
 impl From<ObjectForeignTable> for SecurityLabelObject {
     #[inline]
     fn from(node: ObjectForeignTable) -> SecurityLabelObject {
@@ -72574,6 +73519,12 @@ impl From<ObjectFunction> for SecurityLabelObject {
     #[inline]
     fn from(node: ObjectFunction) -> SecurityLabelObject {
         SecurityLabelObject::ObjectFunction(node)
+    }
+}
+impl From<ObjectIndex> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectIndex) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectIndex(node)
     }
 }
 impl From<ObjectLanguage> for SecurityLabelObject {
@@ -72630,6 +73581,18 @@ impl From<ObjectSequence> for SecurityLabelObject {
         SecurityLabelObject::ObjectSequence(node)
     }
 }
+impl From<ObjectServer> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectServer) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectServer(node)
+    }
+}
+impl From<ObjectStatistics> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectStatistics) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectStatistics(node)
+    }
+}
 impl From<ObjectSubscription> for SecurityLabelObject {
     #[inline]
     fn from(node: ObjectSubscription) -> SecurityLabelObject {
@@ -72646,6 +73609,30 @@ impl From<ObjectTablespace> for SecurityLabelObject {
     #[inline]
     fn from(node: ObjectTablespace) -> SecurityLabelObject {
         SecurityLabelObject::ObjectTablespace(node)
+    }
+}
+impl From<ObjectTextSearchConfig> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectTextSearchConfig) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectTextSearchConfig(node)
+    }
+}
+impl From<ObjectTextSearchDict> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectTextSearchDict) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectTextSearchDict(node)
+    }
+}
+impl From<ObjectTextSearchParser> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectTextSearchParser) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectTextSearchParser(node)
+    }
+}
+impl From<ObjectTextSearchTemplate> for SecurityLabelObject {
+    #[inline]
+    fn from(node: ObjectTextSearchTemplate) -> SecurityLabelObject {
+        SecurityLabelObject::ObjectTextSearchTemplate(node)
     }
 }
 impl From<ObjectType> for SecurityLabelObject {
@@ -73243,6 +74230,7 @@ impl AstNode for SetTarget {
             kind,
             SyntaxKind::SET_CATALOG
                 | SyntaxKind::SET_CONFIG
+                | SyntaxKind::SET_NAMES
                 | SyntaxKind::SET_SCHEMA_VALUE
                 | SyntaxKind::SET_TIME_ZONE
                 | SyntaxKind::SET_XML_OPTION
@@ -73253,6 +74241,7 @@ impl AstNode for SetTarget {
         let res = match syntax.kind() {
             SyntaxKind::SET_CATALOG => SetTarget::SetCatalog(SetCatalog { syntax }),
             SyntaxKind::SET_CONFIG => SetTarget::SetConfig(SetConfig { syntax }),
+            SyntaxKind::SET_NAMES => SetTarget::SetNames(SetNames { syntax }),
             SyntaxKind::SET_SCHEMA_VALUE => SetTarget::SetSchemaValue(SetSchemaValue { syntax }),
             SyntaxKind::SET_TIME_ZONE => SetTarget::SetTimeZone(SetTimeZone { syntax }),
             SyntaxKind::SET_XML_OPTION => SetTarget::SetXmlOption(SetXmlOption { syntax }),
@@ -73267,6 +74256,7 @@ impl AstNode for SetTarget {
         match self {
             SetTarget::SetCatalog(it) => &it.syntax,
             SetTarget::SetConfig(it) => &it.syntax,
+            SetTarget::SetNames(it) => &it.syntax,
             SetTarget::SetSchemaValue(it) => &it.syntax,
             SetTarget::SetTimeZone(it) => &it.syntax,
             SetTarget::SetXmlOption(it) => &it.syntax,
@@ -73283,6 +74273,12 @@ impl From<SetConfig> for SetTarget {
     #[inline]
     fn from(node: SetConfig) -> SetTarget {
         SetTarget::SetConfig(node)
+    }
+}
+impl From<SetNames> for SetTarget {
+    #[inline]
+    fn from(node: SetNames) -> SetTarget {
+        SetTarget::SetNames(node)
     }
 }
 impl From<SetSchemaValue> for SetTarget {
@@ -76785,6 +77781,16 @@ impl From<AlterRoleAction> for AlterUserAction {
         }
     }
 }
+impl From<AlterSequenceCmd> for AlterTableAction {
+    #[inline]
+    fn from(node: AlterSequenceCmd) -> AlterTableAction {
+        match node {
+            AlterSequenceCmd::OwnerTo(it) => AlterTableAction::OwnerTo(it),
+            AlterSequenceCmd::SetLogged(it) => AlterTableAction::SetLogged(it),
+            AlterSequenceCmd::SetUnlogged(it) => AlterTableAction::SetUnlogged(it),
+        }
+    }
+}
 impl From<AlterSystemAction> for AlterDatabaseAction {
     #[inline]
     fn from(node: AlterSystemAction) -> AlterDatabaseAction {
@@ -76899,12 +77905,32 @@ impl From<ColumnConstraint> for Constraint {
         }
     }
 }
+impl From<CopySource> for CopyTarget {
+    #[inline]
+    fn from(node: CopySource) -> CopyTarget {
+        match node {
+            CopySource::CopyProgram(it) => CopyTarget::CopyProgram(it),
+            CopySource::CopyStdin(it) => CopyTarget::CopyStdin(it),
+            CopySource::CopyStdout(it) => CopyTarget::CopyStdout(it),
+        }
+    }
+}
 impl From<CopyTarget> for CopySource {
     #[inline]
     fn from(node: CopyTarget) -> CopySource {
         match node {
             CopyTarget::CopyProgram(it) => CopySource::CopyProgram(it),
+            CopyTarget::CopyStdin(it) => CopySource::CopyStdin(it),
             CopyTarget::CopyStdout(it) => CopySource::CopyStdout(it),
+        }
+    }
+}
+impl From<CursorScroll> for CursorOption {
+    #[inline]
+    fn from(node: CursorScroll) -> CursorOption {
+        match node {
+            CursorScroll::NoScroll(it) => CursorOption::NoScroll(it),
+            CursorScroll::Scroll(it) => CursorOption::Scroll(it),
         }
     }
 }
@@ -76930,6 +77956,7 @@ impl From<ExplainStmt> for Stmt {
             ExplainStmt::Insert(it) => Stmt::Insert(it),
             ExplainStmt::Merge(it) => Stmt::Merge(it),
             ExplainStmt::ParenSelect(it) => Stmt::ParenSelect(it),
+            ExplainStmt::Refresh(it) => Stmt::Refresh(it),
             ExplainStmt::Select(it) => Stmt::Select(it),
             ExplainStmt::SelectInto(it) => Stmt::SelectInto(it),
             ExplainStmt::Table(it) => Stmt::Table(it),
@@ -76969,6 +77996,9 @@ impl From<ExtensionMemberObject> for CommentObject {
                 CommentObject::ObjectOperatorFamily(it)
             }
             ExtensionMemberObject::ObjectProcedure(it) => CommentObject::ObjectProcedure(it),
+            ExtensionMemberObject::ObjectPropertyGraph(it) => {
+                CommentObject::ObjectPropertyGraph(it)
+            }
             ExtensionMemberObject::ObjectPublication(it) => CommentObject::ObjectPublication(it),
             ExtensionMemberObject::ObjectRole(it) => CommentObject::ObjectRole(it),
             ExtensionMemberObject::ObjectRoutine(it) => CommentObject::ObjectRoutine(it),
@@ -77061,13 +78091,21 @@ impl From<SecurityLabelObject> for CommentObject {
     #[inline]
     fn from(node: SecurityLabelObject) -> CommentObject {
         match node {
+            SecurityLabelObject::ObjectAccessMethod(it) => CommentObject::ObjectAccessMethod(it),
             SecurityLabelObject::ObjectAggregate(it) => CommentObject::ObjectAggregate(it),
+            SecurityLabelObject::ObjectCollation(it) => CommentObject::ObjectCollation(it),
             SecurityLabelObject::ObjectColumn(it) => CommentObject::ObjectColumn(it),
+            SecurityLabelObject::ObjectConversion(it) => CommentObject::ObjectConversion(it),
             SecurityLabelObject::ObjectDatabase(it) => CommentObject::ObjectDatabase(it),
             SecurityLabelObject::ObjectDomain(it) => CommentObject::ObjectDomain(it),
             SecurityLabelObject::ObjectEventTrigger(it) => CommentObject::ObjectEventTrigger(it),
+            SecurityLabelObject::ObjectExtension(it) => CommentObject::ObjectExtension(it),
+            SecurityLabelObject::ObjectForeignDataWrapper(it) => {
+                CommentObject::ObjectForeignDataWrapper(it)
+            }
             SecurityLabelObject::ObjectForeignTable(it) => CommentObject::ObjectForeignTable(it),
             SecurityLabelObject::ObjectFunction(it) => CommentObject::ObjectFunction(it),
+            SecurityLabelObject::ObjectIndex(it) => CommentObject::ObjectIndex(it),
             SecurityLabelObject::ObjectLanguage(it) => CommentObject::ObjectLanguage(it),
             SecurityLabelObject::ObjectLargeObject(it) => CommentObject::ObjectLargeObject(it),
             SecurityLabelObject::ObjectMaterializedView(it) => {
@@ -77079,9 +78117,23 @@ impl From<SecurityLabelObject> for CommentObject {
             SecurityLabelObject::ObjectRoutine(it) => CommentObject::ObjectRoutine(it),
             SecurityLabelObject::ObjectSchema(it) => CommentObject::ObjectSchema(it),
             SecurityLabelObject::ObjectSequence(it) => CommentObject::ObjectSequence(it),
+            SecurityLabelObject::ObjectServer(it) => CommentObject::ObjectServer(it),
+            SecurityLabelObject::ObjectStatistics(it) => CommentObject::ObjectStatistics(it),
             SecurityLabelObject::ObjectSubscription(it) => CommentObject::ObjectSubscription(it),
             SecurityLabelObject::ObjectTable(it) => CommentObject::ObjectTable(it),
             SecurityLabelObject::ObjectTablespace(it) => CommentObject::ObjectTablespace(it),
+            SecurityLabelObject::ObjectTextSearchConfig(it) => {
+                CommentObject::ObjectTextSearchConfig(it)
+            }
+            SecurityLabelObject::ObjectTextSearchDict(it) => {
+                CommentObject::ObjectTextSearchDict(it)
+            }
+            SecurityLabelObject::ObjectTextSearchParser(it) => {
+                CommentObject::ObjectTextSearchParser(it)
+            }
+            SecurityLabelObject::ObjectTextSearchTemplate(it) => {
+                CommentObject::ObjectTextSearchTemplate(it)
+            }
             SecurityLabelObject::ObjectType(it) => CommentObject::ObjectType(it),
             SecurityLabelObject::ObjectView(it) => CommentObject::ObjectView(it),
         }

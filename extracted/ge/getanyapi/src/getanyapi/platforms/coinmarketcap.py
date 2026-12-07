@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -178,7 +179,7 @@ class CoinmarketcapNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "coinmarketcap.listings", dict(input), options
         )
-        return RunResult[CoinmarketcapListingsData].model_validate(raw)
+        return parse_run_result(raw, CoinmarketcapListingsData)
 
 
 class AsyncCoinmarketcapNamespace:
@@ -204,4 +205,4 @@ class AsyncCoinmarketcapNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "coinmarketcap.listings", dict(input), options
         )
-        return RunResult[CoinmarketcapListingsData].model_validate(raw)
+        return parse_run_result(raw, CoinmarketcapListingsData)

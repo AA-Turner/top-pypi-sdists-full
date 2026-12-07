@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: vis-agent
-Version: 0.9.2
+Version: 0.10.5
 Summary: The Vis Python SDK — author extensions and control local or remote engines.
 Project-URL: Homepage, https://vis.blockether.com
 Project-URL: Documentation, https://vis.blockether.com
-Project-URL: Source, https://github.com/Blockether/vis
+Project-URL: Source, https://github.com/Blockether/vis-python-runtime/tree/main/sdk
 Project-URL: Issues, https://github.com/Blockether/vis/issues
 Author: Blockether
 License-Expression: Apache-2.0
@@ -16,7 +16,6 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Software Development :: Build Tools
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.12
-Requires-Dist: harbor==0.27.0
 Requires-Dist: httpx<1,>=0.27
 Requires-Dist: jsonschema<5,>=4.23
 Requires-Dist: packaging>=24

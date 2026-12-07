@@ -114,7 +114,7 @@ def test_no_mode_runs_a_task_reviewer_and_the_end_reviews_keep_their_order():
     status = _flat(_section("## Handling Implementer Status"))
     assert "**DONE:** No reviewer is dispatched for the task, in either mode." in status
     templates = _section("## Prompt Templates")
-    assert "(task-reviewer-prompt.md) - not dispatched in either mode" in templates
+    assert "task-reviewer-prompt.md" not in templates
     assert "Dispatch task reviewer" not in _skill_text()
     assert "dispatch task reviewer" not in _skill_text()
 
@@ -155,3 +155,85 @@ def test_the_plan_writing_handoff_offers_both_modes_and_attended():
     assert "a plan with no such line runs in cheap mode" in " ".join(handoff.split())
     assert "quality mode adds four dedicated skill reviews of the whole branch" in " ".join(
         handoff.split())
+
+
+def _reference(name):
+    return (EXECUTOR / "references" / name).read_text(encoding="utf-8")
+
+
+def _rubric_section():
+    page = _reference("reviewer-prompts.md")
+    assert "\n## Severity rubric\n" in page, "the rubric is no longer a section of its own"
+    return _flat(page.split("\n## Severity rubric\n", 1)[1].split("\n## ", 1)[0])
+
+
+def test_the_severity_rubric_section_keeps_its_definitions():
+    rubric = _rubric_section()
+    assert "Important means the change cannot be trusted until it is fixed" in rubric
+    assert '"Coverage could be broader" and polish suggestions are Minor.' in rubric
+    assert "Judge reach as well as kind; reach lowers any kind listed as Important above." in rubric
+    assert "Important is wrong behaviour a caller using the change's documented entry points" in rubric
+    assert "helps the implementer" not in rubric
+    assert "plan or brief" not in rubric
+
+
+def test_reach_decides_a_plan_mandated_defects_severity():
+    rubric = _rubric_section()
+    assert ("report it labeled plan-mandated, at the severity the paragraphs above give it: its"
+            " reach decides, as for any defect, so one only an exotic path reaches is Minor") in rubric
+    assert "report it as Important, labeled plan-mandated" not in rubric
+    prompts = _flat(_reference("reviewer-prompts.md"))
+    assert "a rubric defect the plan mandates is Important" not in prompts
+    assert '(the "Severity rubric" section below, which rates it by its reach like any other' in prompts
+
+
+def test_critical_has_a_definition_and_the_same_handling_as_important():
+    rubric = _rubric_section()
+    assert ("Critical is an Important defect that loses or corrupts data, opens a security hole, or"
+            " breaks the change's main entry point for every caller") in rubric
+    assert "it is handled exactly like Important" in rubric
+
+
+def test_the_concurrency_check_runs_on_a_throwaway_instance_or_is_reported_not_made():
+    final = _flat(_reference("final-review.md"))
+    assert ("Run them against a throwaway instance you start yourself (a database whose files sit in"
+            " your `mktemp -d` directory, a container) and remove afterwards, never a shared,"
+            " deployed or production one; if you cannot start one, report the check as not made,"
+            " with the reason.") in final
+
+
+def test_every_rating_dispatch_carries_the_rubric_as_text_not_a_link():
+    prompts = _flat(_reference("reviewer-prompts.md"))
+    assert '(the "Severity rubric" section below,' in prompts
+    final = _flat(_reference("final-review.md"))
+    assert 'Paste into the dispatch, below the instructions, the "Severity rubric" section' in final
+    assert "Re-judge each item labeled plan-mandated at the rubric's severity" in final
+    constructing = _flat(_section("## Constructing Reviewer Prompts"))
+    assert 'paste its "Severity rubric" section into that dispatch' in constructing
+    assert "the severity rubric every rating follows" in constructing
+    dedicated = _flat(_section("## Dedicated Skill Reviews"))
+    assert "(Critical, Important or Minor) on the severity rubric pasted into the dispatch" in dedicated
+    preflight = _flat(_section("## Pre-Flight Plan Review"))
+    assert 'the severity rubric (the "Severity rubric" section of' in preflight
+
+
+def test_every_dispatched_reviewer_is_read_only_with_scratch_outside_the_worktree():
+    constructing = _flat(_section("## Constructing Reviewer Prompts"))
+    assert ("the lens review, the final whole-branch review, the dedicated skill reviews and the"
+            " failure-modes review) is read-only on the checkout") in constructing
+    final = _flat(_reference("final-review.md"))
+    for page in (constructing, final):
+        assert "change no file, index entry, HEAD or branch" in page
+        assert "with `mktemp -d` outside the worktree" in page
+        assert "run `git status --porcelain` when you start and again at the end" in page
+        assert "only with compuse-toolbox's `mutation_arm`" in page
+    assert "the probe tree and `.out` logs of instruction 1's concurrency check included" in final
+
+
+def test_the_task_reviewer_template_is_gone():
+    skill_dir = EXECUTOR
+    assert not (skill_dir / "task-reviewer-prompt.md").exists()
+    for page in skill_dir.rglob("*.md"):
+        if ".skillwriter" in page.parts:
+            continue
+        assert "task-reviewer-prompt" not in page.read_text(encoding="utf-8"), page

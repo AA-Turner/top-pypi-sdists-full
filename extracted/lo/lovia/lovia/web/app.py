@@ -24,6 +24,8 @@ except ImportError as exc:  # pragma: no cover - depends on optional env
 
     raise_missing_web_extra(exc)
 
+from pydantic import TypeAdapter
+
 from .. import __version__
 from ..agent import Agent
 from ..exceptions import UserError
@@ -40,18 +42,18 @@ from .auth import (
     host_allowed,
     host_name,
     is_loopback,
-    token_dependency,
+    require_token,
 )
 from .errors import WebError
-from .followups import FollowupFn
 from .store import ChatStore
 from .transcribe import TranscribeFn
 
 if TYPE_CHECKING:
     from .config import ConfigRuntime
-from ..workspace import LocalWorkspace
+    from .config.models import ModelRuntime
 from .run_deps import RunDepsFn
-from .workspaces import WorkspaceSwitch
+from .sse import CHAT_EVENTS, LIFECYCLE_EVENTS
+from .workspaces import WorkspaceSwitch, workspace_config
 from .ui import ASSETS_PATH, ChatUI, build_ui_router
 
 _STATIC = Path(__file__).parent / "static"
@@ -254,6 +256,125 @@ def _around(outer: Lifespan, inner: Lifespan) -> Lifespan:
     return lifespan
 
 
+_REF = "#/components/schemas/{model}"
+
+#: Each SSE route, and the schema naming what its stream sends.
+_STREAMS = {
+    ("/api/chat/stream", "post"): "ChatStreamEvents",
+    ("/api/chat/reconnect", "post"): "ChatStreamEvents",
+    ("/api/events", "get"): "LifecycleEvents",
+}
+
+
+def _document_streams(app: FastAPI) -> None:
+    """Put the SSE payload types in ``app``'s OpenAPI document.
+
+    OpenAPI cannot say what an event stream carries, so each stream gets one
+    object schema — a property per event name, whose schema is that event's
+    data — which the stream routes answer with: what a client's generated
+    types map event names to payloads by.
+    """
+    registries = {"ChatStreamEvents": CHAT_EVENTS, "LifecycleEvents": LIFECYCLE_EVENTS}
+    base = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        doc = base()  # cached as app.openapi_schema: edited in place below
+        payloads = dict.fromkeys(t for r in registries.values() for t in r.values())
+        _, defs = TypeAdapter.json_schemas(
+            [(t, "serialization", TypeAdapter(t)) for t in payloads],
+            ref_template=_REF,
+        )
+        schemas = doc.setdefault("components", {}).setdefault("schemas", {})
+        schemas.update(defs.get("$defs", {}))
+        for name, registry in registries.items():
+            schemas[name] = {
+                "type": "object",
+                "description": "Not a payload: each property is an event this "
+                "stream sends, and its schema that event's data.",
+                "properties": {
+                    event: {"$ref": _REF.format(model=t.__name__)}
+                    for event, t in registry.items()
+                },
+                "required": list(registry),
+            }
+        for (path, method), name in _STREAMS.items():
+            doc["paths"][path][method]["responses"]["200"]["content"] = {
+                "text/event-stream": {"schema": {"$ref": _REF.format(model=name)}}
+            }
+        return doc
+
+    # FastAPI's documented seam for a custom document: replace the method.
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
+def _settings_models(
+    settings_dir: str | Path, templates: Mapping[str, Agent[Any]]
+) -> tuple[ModelRuntime, dict[str, Agent[Any]], Provider | None]:
+    """``create_app(settings_dir=)``: the runtime that serves ``templates``
+    on the models the directory's ``config.json`` configures, what it serves
+    now — nothing until one is configured — and the aux model. A save puts
+    the templates on the new model: no user code runs again."""
+    from .builder import on_model, resolve_aux_model, resolve_vision_tool
+    from .config import WebConfig, load_active, protect_home
+    from .config.models import ModelRuntime, chat_model, default_model
+
+    for key, agent in templates.items():
+        if agent.model is not None:
+            raise UserError(
+                f"agent {key!r} has a model of its own, but with settings_dir= "
+                "its model comes from Settings → Models",
+                hint="build it with model=None",
+            )
+    home = Path(settings_dir).expanduser().absolute()
+    for key, agent in templates.items():
+        local = workspace_config(agent)
+        if local is not None and home.resolve().is_relative_to(
+            Path(local.root).expanduser().resolve()
+        ):
+            raise UserError(
+                f"settings_dir {home} is inside agent {key!r}'s workspace, "
+                "where its tools could read the API keys",
+                hint="put settings_dir outside every agent's workspace, e.g. ~/.my-app",
+            )
+    protect_home(home)
+    # describe_image reads images from a local workspace. A chat's pick is
+    # built once per model, not per agent: the tool goes on every agent or
+    # none, so only when each has one.
+    locals_ = [workspace_config(a) for a in templates.values()]
+    workspace = locals_[0] if locals_ and all(locals_) else None
+
+    def build(
+        config: WebConfig,
+    ) -> tuple[dict[str, Agent[Any]], Provider | None]:
+        profile, provider = default_model(config)
+        vision = resolve_vision_tool(provider, workspace, config.vision_profile())
+        served = {
+            key: on_model(agent, provider, profile, vision)
+            for key, agent in templates.items()
+        }
+        return served, resolve_aux_model(config.aux_profile())
+
+    runtime = ModelRuntime(
+        load_active(home),
+        build=build,
+        chat_model=lambda profile: chat_model(
+            profile, workspace, runtime.config.vision_profile()
+        ),
+    )
+    if not runtime.configured:
+        return runtime, {}, None
+    # Eager, so a vendor-prefix typo surfaces now, not on the first chat.
+    try:
+        agents, aux = build(runtime.config)
+    except ValueError as exc:
+        raise UserError(
+            str(exc), hint=f"fix the default model in {runtime.loaded.label}"
+        ) from exc
+    return runtime, agents, aux
+
+
 def _display_host(host: str) -> str:
     """A browsable form of ``host`` for printed URLs — wildcards aren't one."""
     if host in {"0.0.0.0", "::"}:
@@ -271,8 +392,7 @@ def create_app(
     context_policy: ContextPolicy | None = None,
     title_model: str | Provider | None = None,
     titles: bool = True,
-    followups: bool | FollowupFn = False,
-    followup_model: str | Provider | None = None,
+    followups: bool = False,
     transcribe: TranscribeFn | None = None,
     title: str = "lovia",
     max_turns: int | Mapping[str, int] = DEFAULT_MAX_TURNS,
@@ -288,10 +408,12 @@ def create_app(
     cors_origins: Sequence[str] | None = None,
     token: str | None = None,
     auth: Callable[..., Any] | None = None,
+    desktop: bool | None = None,
     lifespan: Lifespan | None = None,
     config_runtime: ConfigRuntime | None = None,
     run_deps: RunDepsFn | None = None,
     workspaces: WorkspaceSwitch | None = None,
+    settings_dir: str | Path | None = None,
 ) -> FastAPI:
     """Build a FastAPI app that exposes the given agent(s).
 
@@ -306,12 +428,10 @@ def create_app(
     call per new chat); ``title_model`` overrides the model it uses, which
     defaults to the first agent's own ``model``.
 
-    ``followups`` offers suggested next questions as clickable chips once a
-    turn finishes: ``False`` (default) is off, ``True`` uses the built-in
-    suggester, and any ``async def f(FollowupRequest) -> Sequence[str]``
-    replaces it wholesale (see :mod:`lovia.web.followups`). Off by default
-    because — unlike a title — it costs one model call per *run*;
-    ``followup_model`` points that call at a cheaper model than the agent's.
+    ``followups=True`` tells each chat's agent it may end an answer with up
+    to three next questions as Markdown links to ``#ask``; the page draws
+    them as chips that send their text (see :mod:`lovia.web.followups`).
+    Task chats' agents are not told. Off by default.
 
     ``transcribe`` turns on voice input: the composer records a take and
     ``POST /api/transcribe`` hands it to this
@@ -367,6 +487,14 @@ def create_app(
     imposes no auth, while :func:`serve` refuses to run such an app on a
     non-loopback host.
 
+    ``desktop`` serves Show in Finder / Open in editor, which act on the
+    machine the server runs on. ``None`` (default) offers them on an app with
+    neither ``token`` nor ``auth`` — a personal app on this machine, which
+    :func:`serve` keeps on loopback; ``False`` never does. ``True`` asks for
+    them, and is refused together with ``token`` or ``auth``: a guarded app
+    may be served off this machine, where a signed-in caller would open
+    windows on its screen.
+
     ``lifespan`` opens and closes your own resources (a database pool, a
     client) with the app — the same callable you would pass to
     ``FastAPI(lifespan=...)``. It wraps lovia's own lifespan, so the resources
@@ -389,16 +517,27 @@ def create_app(
     not-yet-configured state whose first ``/api/config`` write brings the
     default agent up. Leave it ``None``: for the app Settings configures,
     call ``default_app``. A save in Settings replaces the served agents,
-    and only what it changed besides: the title and follow-up model when
-    it changes the aux role, ``max_turns`` when the file's limit changed.
+    and only what it changed besides: the title model when it changes the
+    aux role, ``max_turns`` when the file's limit changed.
     Voice input is Settings' too, so ``transcribe`` can't go with it.
 
     ``workspaces`` (a :class:`~lovia.web.WorkspaceSwitch`) lets each chat
     pick its own permission mode — the composer offers the switch's modes,
     and each run rebuilds its agent's workspace for the chat's mode. ``None``
     (default) runs every chat on its agent's own workspace.
+
+    ``settings_dir`` is a directory whose ``config.json`` keeps the model
+    connections **Settings → Models** edits — the same file, in the same
+    format, as ``lovia web``'s home. With it, build your agents with no
+    model (``model=None``): every run is on a configured one — the chat's
+    pick, else the default — and until one is configured the page shows the
+    first-run setup. Settings shows Models only; the rest of your agent
+    stays as you built it. The configured aux model makes the titles, so
+    ``title_model`` can't go with it, and the directory may not lie inside an agent's local workspace, where
+    its tools could read the API keys.
     """
     agents = _normalise(agent_or_agents)
+    models = config_runtime.models if config_runtime is not None else None
     if not agents and config_runtime is None:
         # Without the reconfiguration API there is no way to ever add an
         # agent to this server — an empty mapping would serve nothing forever.
@@ -415,12 +554,31 @@ def create_app(
             hint="token= is a shared secret lovia checks; auth= is your own "
             "FastAPI dependency",
         )
+    if desktop and (token is not None or auth is not None):
+        raise UserError(
+            "desktop=True needs an app with neither token= nor auth=",
+            hint="the desktop actions act on the server's own screen, so they "
+            "are for a personal app on loopback; drop desktop=, or the guard",
+        )
     if transcribe is not None and config_runtime is not None:
         # The runtime's Settings → Voice decides; this one would never run.
         raise UserError(
             "pass either transcribe= or config_runtime=, not both",
             hint="with config_runtime=, Settings → Voice picks the transcriber",
         )
+    templates = agents
+    if settings_dir is not None:
+        if config_runtime is not None:
+            raise UserError(
+                "pass either settings_dir= or config_runtime=, not both",
+                hint="config_runtime= is default_app's; leave it out",
+            )
+        if title_model is not None:
+            raise UserError(
+                "title_model= can't go with settings_dir=",
+                hint="assign the aux role in Settings → Models instead",
+            )
+        models, agents, title_model = _settings_models(settings_dir, templates)
 
     if store is not None:
         chat_store = store
@@ -429,7 +587,7 @@ def create_app(
     elif session is not None:
         chat_store = ChatStore(session, meta_path=":memory:")
     else:
-        chat_store = ChatStore.sqlite(_default_db_path(next(iter(agents), "lovia")))
+        chat_store = ChatStore.sqlite(_default_db_path(next(iter(templates), "lovia")))
 
     questions = (
         QuestionRegistry(question_channel, suspend_after=suspend_after)
@@ -439,22 +597,20 @@ def create_app(
 
     if (
         workspaces is not None
-        and agents
-        and not any(
-            isinstance(getattr(a.workspace, "workspace", a.workspace), LocalWorkspace)
-            for a in agents.values()
-        )
+        and templates
+        and not any(workspace_config(a) is not None for a in templates.values())
     ):
         raise UserError(
             "workspaces= switches a local workspace's mode, but no served "
             "agent has one",
-            hint="give an agent workspace=Workspace.local(...), or drop workspaces=",
+            hint="give an agent plugins=[Workspace.local(...)], or drop workspaces=",
         )
 
     deps = RouterDeps(
         agents=agents,
         store=chat_store,
         workspace_switch=workspaces,
+        models=models,
         config_runtime=config_runtime,
         run_deps=run_deps,
         title=title,
@@ -464,7 +620,6 @@ def create_app(
         title_model=title_model,
         titles=titles,
         followups=followups,
-        followup_model=followup_model,
         transcribe=transcribe,
         max_turns=max_turns,
         budget=budget,
@@ -484,6 +639,7 @@ def create_app(
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+    _document_streams(app)
     if cors_origins:
         from fastapi.middleware.cors import CORSMiddleware
 
@@ -508,13 +664,13 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    guard = auth if auth is not None else (token_dependency(token) if token else None)
-    if config_runtime is not None:
-        config_runtime.bind(deps)
+    guard = auth if auth is not None else (require_token(token) if token else None)
+    if models is not None:
+        models.bind(deps)
         # Without an auth guard the config write endpoints fall back to a
         # loopback-Host check (the DNS-rebinding guard in api/config.py).
-        config_runtime.require_local_host = guard is None
-    deps.desktop = guard is None
+        models.require_local_host = guard is None
+    deps.desktop = guard is None if desktop is None else desktop
     serving = _Serving(token=token, guarded=guard is not None)
 
     async def local_host(request: Request) -> None:
@@ -635,29 +791,52 @@ def serve(
         if isinstance(target, FastAPI)
         else create_app(target, token=_generated_token(host))
     )
+    notice = _admit(
+        app,
+        host=host,
+        port=port,
+        allowed_hosts=allowed_hosts,
+        root_path=str(uvicorn_kwargs.get("root_path") or ""),
+    )
+    if notice:
+        print(notice, flush=True)
+    uvicorn.run(app, host=host, port=port, **uvicorn_kwargs)
+
+
+def _admit(
+    app: FastAPI,
+    *,
+    host: str,
+    port: int,
+    allowed_hosts: Sequence[str],
+    root_path: str,
+) -> str | None:
+    """:func:`serve`'s rules for an app about to listen on ``host``: refuse
+    one without auth off loopback, pin an unguarded one to local Host names.
+    Returns the token's UI link to print, if any."""
     names = frozenset(filter(None, map(host_name, allowed_hosts)))
     # Only an app create_app built is judged; any other brings its own auth.
     serving = getattr(app.state, "lovia_serving", None)
-    if isinstance(serving, _Serving):
-        if not serving.guarded and not is_loopback(host):
-            raise UserError(
-                f"refusing to serve an app without authentication on {host!r}",
-                hint="build it with create_app(..., token=...) or auth=..., "
-                "or bind to 127.0.0.1",
-            )
-        if not serving.guarded:
-            serving.local_hosts = names
-            runtime = app.state.deps.config_runtime
-            if runtime is not None:
-                runtime.allowed_hosts = names
-        if serving.token:
-            # Under a root_path the page is reachable only through the proxy
-            # that strips it, and this process doesn't know that proxy's address.
-            root = str(uvicorn_kwargs.get("root_path") or "").rstrip("/")
-            origin = "<your proxy>" if root else f"http://{_display_host(host)}:{port}"
-            ui_url = f"{origin}{root}/?token={serving.token}"
-            print(f"web API auth enabled — UI: {ui_url}", flush=True)
-    uvicorn.run(app, host=host, port=port, **uvicorn_kwargs)
+    if not isinstance(serving, _Serving):
+        return None
+    if not serving.guarded and not is_loopback(host):
+        raise UserError(
+            f"refusing to serve an app without authentication on {host!r}",
+            hint="build it with create_app(..., token=...) or auth=..., "
+            "or bind to 127.0.0.1",
+        )
+    if not serving.guarded:
+        serving.local_hosts = names
+        models = app.state.deps.models
+        if models is not None:
+            models.allowed_hosts = names
+    if not serving.token:
+        return None
+    # Under a root_path the page is reachable only through the proxy
+    # that strips it, and this process doesn't know that proxy's address.
+    root = root_path.rstrip("/")
+    origin = "<your proxy>" if root else f"http://{_display_host(host)}:{port}"
+    return f"web API auth enabled — UI: {origin}{root}/?token={serving.token}"
 
 
 _CREATE_APP_OPTIONS = frozenset(inspect.signature(create_app).parameters) - {

@@ -1,4 +1,4 @@
-"""LLM providers for the agent, and ``complete()`` for node code.
+"""LLM providers for the agent, and ``complete()`` and ``run_tools()`` for node code.
 
 The agent loop is provider-neutral; each provider owns its wire format and
 its own message history shape. Two implementations:
@@ -18,6 +18,18 @@ Selection (``resolve_provider``):
                      PORTKEY_API_KEY · OPENAI_API_KEY
     portkey extras   PORTKEY_BASE_URL (a self-hosted gateway) · PORTKEY_CONFIG ·
                      PORTKEY_PROVIDER · PORTKEY_VIRTUAL_KEY, sent as x-portkey-* headers
+    portkey metadata who asked, per call (``portkey_metadata``): PORTKEY_USER_ID
+                     (uid | email | name) · PORTKEY_SERVICE_USER · PORTKEY_METADATA
+
+Node code calls a model with ``complete()`` and ``run_tools()``; ``model=``
+picks the model for one call, on whichever endpoint the node has. A node does
+not get the settings above (pool.py): its endpoint is its own key, set as a
+project, group or hub variable (``ANTHROPIC_API_KEY``, ``OPENROUTER_API_KEY``),
+or else the one the host gives every node:
+    EXUVIA_NODE_LLM_BASE_URL   an OpenAI-compatible base URL that needs no key
+                               (a gateway that adds its own); the server passes
+                               it to node processes as it is
+    EXUVIA_NODE_LLM_MODEL      the model a call without ``model=`` gets there
 
 Every provider's ``turn`` yields UI events (``thinking`` / ``text`` /
 ``tool_start`` / ``error``) and ends with exactly one
@@ -30,7 +42,8 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+import sys
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Protocol
 
 ANTHROPIC_DEFAULT = "claude-opus-5-5"
@@ -74,6 +87,49 @@ class Provider(Protocol):
 class AnthropicProvider:
     name = "anthropic"
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
+    # Context management on the server (#389, #388); the history sent stays
+    # append-only, which keeps the prompt cache and the model's kept thinking.
+    COMPACT_BETA = "compact-2026-01-12"
+    CONTEXT_BETA = "context-management-2025-06-27"
+    # Once a request's input reaches this many tokens, the API summarizes the
+    # conversation so far into a ``compaction`` block at the head of its
+    # answer; what came before that block is not read again. The API's own
+    # default (it takes no less than 50,000): a sixth of the 1M window of the
+    # current models, claude-opus-5-5 among them, so a history with a few
+    # large tool results on top never comes near it, and small enough that
+    # what every round re-reads stays cheap.
+    COMPACT_TOKENS = 150_000
+    # The API's default summary can come back empty when tools are defined
+    # (the model calls a tool instead of writing it), so say what to write.
+    COMPACT_INSTRUCTIONS = (
+        "Write a summary of the conversation so far, between a user and an AI agent working on an exuvia data "
+        "project (nodes, views, documents, runs) through tools. The agent continues from your summary alone, so "
+        "leave out nothing it needs: what the user asked for and wants, in their words where it matters; what has "
+        "been done (files, nodes and views written or changed, runs and their outcomes); facts learned (names, "
+        "columns, numbers, errors and their causes, decisions and why); what is in progress and what is still to "
+        "do. Be specific and concise. Wrap the summary in <summary></summary> tags. Do not call any tools while "
+        "writing it; respond with text only."
+    )
+    # Sent when a compacting answer stopped at the summary (compacted_silently).
+    AFTER_COMPACTION = (
+        "(The conversation was summarized just now, and nothing came after the summary. Carry on from it: "
+        "answer or do what the latest request in it asks.)"
+    )
+    # Old screenshot_view pictures are cleared on the server: all but the
+    # latest KEEP_PICTURES, once the input passes PICTURES_TOKENS, and only
+    # when that takes out at least PICTURES_CLEAR_AT_LEAST tokens (clearing
+    # re-writes the cache after the first picture cleared, so not one at a
+    # time). ``keep`` counts only the tool uses that may be cleared: the
+    # other tools are excluded and never cleared.
+    PICTURE_TOOL = "screenshot_view"
+    KEEP_PICTURES = 2
+    PICTURES_TOKENS = 50_000
+    PICTURES_CLEAR_AT_LEAST = 10_000
+    context_off = False  # set once a 400 refused the context management (turn)
+    thinking_off = False  # set once a 400 refused adaptive thinking or effort (turn)
+    # What a ``compaction`` block becomes once context management is off (#453).
+    SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
+    NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -102,33 +158,148 @@ class AnthropicProvider:
             blocks.append({"type": "tool_result", "tool_use_id": i, "content": content, "is_error": e})
         history.append({"role": "user", "content": blocks})
 
+    def _request(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> dict[str, Any]:
+        context: dict[str, Any] = {}
+        if not self.context_off:
+            context = {"context_management": self.context_management(tools),
+                       "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
+        return {
+            "model": self.model,
+            "max_tokens": 64000,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            # And the conversation so far: each turn of the tool loop resends
+            # every earlier tool result, read from the cache rather than paid
+            # in full again.
+            "cache_control": {"type": "ephemeral"},
+            **({} if self.thinking_off else {
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "output_config": {"effort": self.effort},
+            }),
+            "tools": [{**t, "eager_input_streaming": True} for t in tools],
+            "messages": history,
+            "betas": [self.FALLBACK_BETA],
+            "fallbacks": "default",
+            **context,
+        }
+
+    @classmethod
+    def refuses_context(cls, e: Any) -> bool:
+        """A 400 about the context management this provider sends: a model
+        without compaction ("does not support the 'compact_20260112' context
+        management strategy"), or a gateway refusing the betas. claude-haiku-4-5
+        says that only once adaptive thinking and effort are dropped: it
+        refuses those first (refuses_thinking; tried, 2026-12-06)."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
+                                        cls.CONTEXT_BETA))
+
+    @staticmethod
+    def refuses_thinking(e: Any) -> bool:
+        """A 400 about the adaptive thinking or the effort this provider sends,
+        from a model without them. claude-haiku-4-5 says "adaptive thinking is
+        not supported on this model", or for effort alone "This model does not
+        support the effort parameter." (tried, 2026-12-06)."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("adaptive thinking", "thinking.type", "effort", "output_config"))
+
+    def context_management(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        """The ``context_management`` of every request: clear old pictures,
+        then compact the conversation once it is long."""
+        edits: list[dict[str, Any]] = []
+        names = [t["name"] for t in tools]
+        if self.PICTURE_TOOL in names:
+            edits.append({
+                "type": "clear_tool_uses_20250919",
+                "trigger": {"type": "input_tokens", "value": self.PICTURES_TOKENS},
+                "keep": {"type": "tool_uses", "value": self.KEEP_PICTURES},
+                "clear_at_least": {"type": "input_tokens", "value": self.PICTURES_CLEAR_AT_LEAST},
+                "exclude_tools": [n for n in names if n != self.PICTURE_TOOL],
+            })
+        edits.append({
+            "type": "compact_20260112",
+            "trigger": {"type": "input_tokens", "value": self.COMPACT_TOKENS},
+            "instructions": self.COMPACT_INSTRUCTIONS,
+        })
+        return {"edits": edits}
+
+    @classmethod
+    def uncompact(cls, history: list[Any]) -> bool:
+        """Rewrite ``history`` in place to start from its latest ``compaction``
+        block as plain text, for requests without context management (#453),
+        and say whether there was one. Without the compaction beta a request
+        holding the block may be refused, and the messages before it, which
+        the API does not read again once it has the block, would all be read
+        again: the history becomes what the model read, a user message
+        holding the summary followed by what came after it.
+
+        Thinking blocks from the summarized answer on are dropped: each one is
+        bound to what came before it as it was sent, which began at the
+        compaction block and does not any more. Rewritten once, the history
+        stays append-only from here, so the thinking of later answers is kept."""
+        def kind(block: Any) -> Any:
+            return block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+
+        at = next((i for i in range(len(history) - 1, -1, -1) if history[i].get("role") == "assistant"
+                   and isinstance(history[i].get("content"), list)
+                   and any(kind(b) == "compaction" for b in history[i]["content"])), None)
+        if at is None:
+            return False
+        blocks = history[at]["content"]
+        head = max(i for i, b in enumerate(blocks) if kind(b) == "compaction")
+        summary = blocks[head].get("content") if isinstance(blocks[head], dict) else getattr(blocks[head], "content", None)
+        thought = ("thinking", "redacted_thinking")
+        rest: list[Any] = [{"role": "assistant", "content": blocks[head + 1:]}, *history[at + 1:]]
+        out: list[Any] = [{"role": "user", "content": [
+            {"type": "text", "text": cls.SUMMARY_TEXT.format(summary=summary) if summary else cls.NO_SUMMARY}]}]
+        for m in rest:
+            if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+                content = [b for b in m["content"] if kind(b) not in thought]
+                if not content:  # nothing but thinking: an empty message is refused
+                    continue
+                m = {**m, "content": content}
+            out.append(m)
+        history[:] = out
+        return True
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
 
         try:
-            async with self.client.beta.messages.stream(
-                model=self.model,
-                max_tokens=64000,
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                # And the conversation so far: each turn of the tool loop
-                # resends every earlier tool result, read from the cache
-                # rather than paid in full again.
-                cache_control={"type": "ephemeral"},
-                thinking={"type": "adaptive", "display": "summarized"},
-                output_config={"effort": self.effort},
-                tools=[{**t, "eager_input_streaming": True} for t in tools],
-                messages=history,
-                betas=[self.FALLBACK_BETA],
-                fallbacks="default",
-            ) as stream:
-                async for event in stream:
-                    if event.type == "content_block_start" and event.content_block.type == "thinking":
-                        yield {"type": "thinking"}
-                    elif event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield {"type": "text", "text": event.delta.text}
-                    elif event.type == "content_block_start" and event.content_block.type == "tool_use":
-                        yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
-                response = await stream.get_final_message()
+            started = False
+            while True:
+                if self.context_off:
+                    self.uncompact(history)
+                try:
+                    async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
+                        async for event in stream:
+                            started = True
+                            # A compaction block (the summary, in one delta) is kept in
+                            # the history with the rest of the answer; it shows as thinking.
+                            if event.type == "content_block_start" and event.content_block.type in ("thinking", "compaction"):
+                                yield {"type": "thinking"}
+                            elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                                yield {"type": "text", "text": event.delta.text}
+                            elif event.type == "content_block_start" and event.content_block.type == "tool_use":
+                                yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
+                        response = await stream.get_final_message()
+                    break
+                except anthropic.BadRequestError as e:
+                    if started:
+                        raise
+                    if not self.thinking_off and self.refuses_thinking(e):
+                        # An older model (claude-haiku-4-5): go on without
+                        # adaptive thinking and effort, as it was asked before.
+                        self.thinking_off = True
+                        print(f"exuvia: {self.model} refused adaptive thinking or effort, so conversations go on "
+                              f"without them: {_err_text(e)}", file=sys.stderr)
+                    elif not self.context_off and self.refuses_context(e):
+                        # A model or gateway that refuses context management
+                        # (an older model, a proxy that drops betas): go on without it.
+                        self.context_off = True
+                        print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
+                              f"without compaction or clearing old pictures: {_err_text(e)}", file=sys.stderr)
+                    else:
+                        raise
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}
@@ -142,7 +313,7 @@ class AnthropicProvider:
                 yield ev
             return
         except anthropic.APIStatusError as e:
-            for ev in fatal(f"Anthropic API error {e.status_code}: {e.message}"):
+            for ev in fatal(_api_error("Anthropic", e)):
                 yield ev
             return
         except anthropic.APIConnectionError:
@@ -166,7 +337,20 @@ class AnthropicProvider:
             yield {"type": "turn_end", "turn": Turn("retry")}
             return
         calls = [ToolCall(b.id, b.name, b.input if isinstance(b.input, dict) else None) for b in uses]
+        if not calls and self.compacted_silently(response.content):
+            history.append({"role": "user", "content": self.AFTER_COMPACTION})
+            yield {"type": "turn_end", "turn": Turn("retry")}
+            return
         yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls)}
+
+    @staticmethod
+    def compacted_silently(content: list[Any]) -> bool:
+        """The answer is a summary and nothing to show: no text, no tool call
+        after the compaction block. Tried on claude-opus-5-5: when the last
+        message asked for an answer, the reply to it after compacting was a
+        thinking block alone, so the person would get no answer."""
+        kinds = [getattr(b, "type", None) for b in content]
+        return "compaction" in kinds and not {"text", "tool_use"} & set(kinds[kinds.index("compaction"):])
 
 
 # -- OpenAI-compatible (OpenRouter, DeepSeek, vLLM, Ollama, …) ------------------
@@ -181,12 +365,22 @@ REASONING_KEYS = ("reasoning", "reasoning_content")
 
 
 class OpenAICompatProvider:
+    # The project the calls are for, a tag on Portkey (call_headers); the agent sets it.
+    project: str | None = None
+
     def __init__(self, name: str, model: str, base_url: str, api_key: str, headers: dict[str, str] | None = None):
         from openai import AsyncOpenAI
 
         self.name = name
         self.model = model
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, default_headers=headers or None)
+
+    def call_options(self) -> dict[str, Any]:
+        """This call's own headers, as ``create()`` takes them: who asked, on
+        Portkey (#478). Read when each request is made, from the turn's
+        context, never kept on the client. Empty when there are none."""
+        headers = call_headers(self.name, self.project)
+        return {"extra_headers": headers} if headers else {}
 
     @property
     def label(self) -> str:
@@ -225,6 +419,7 @@ class OpenAICompatProvider:
                 messages=[{"role": "system", "content": system}, *history],
                 tools=self._tools(tools),
                 stream=True,
+                **self.call_options(),
             )
             async for chunk in stream:
                 if not chunk.choices:
@@ -264,7 +459,7 @@ class OpenAICompatProvider:
                 yield ev
             return
         except openai.APIStatusError as e:
-            for ev in fatal(f"{self.name} API error {e.status_code}: {_err_text(e)}"):
+            for ev in fatal(_api_error(self.name, e)):
                 yield ev
             return
         except openai.APIConnectionError:
@@ -312,6 +507,15 @@ def _err_text(e: Any) -> str:
     return str(getattr(e, "message", e))[:300]
 
 
+def _api_error(provider: str, e: Any) -> str:
+    """An API error for a person: the provider, the status and the API's own
+    message (not the SDK's repr with its request id); a 404 is most often a
+    model id the provider does not know."""
+    status = getattr(e, "status_code", None)
+    text = f"{provider} API error" + (f" {status}" if status else "") + f": {_err_text(e)}"
+    return text + (" (not found: check the model id)" if status == 404 else "")
+
+
 def fatal(msg: str) -> list[dict[str, Any]]:
     """An error event followed by a fatal turn end."""
     return [{"type": "error", "error": msg}, {"type": "turn_end", "turn": Turn("fatal")}]
@@ -355,7 +559,82 @@ def portkey_endpoint(model: str | None) -> Endpoint | None:
     # accepts; x-portkey-api-key is the header every gateway version reads.
     headers = {"x-portkey-api-key": key}
     headers.update({h: v for env, h in PORTKEY_HEADERS.items() if (v := os.environ.get(env))})
+    portkey_metadata()  # a mistake in the metadata settings shows when the server starts, not on a call
     return Endpoint("portkey", model, url, key, headers)
+
+
+# Who asked, on every call through Portkey (#478), so its analytics can group
+# requests, tokens and cost by person: the person signed in to the request
+# that started the call, which a background agent turn inherits with the rest
+# of its context (asyncio copies it into the task), so two people's turns at
+# once are never mixed. ``_user`` is the key Portkey's user analytics read.
+PORTKEY_METADATA_HEADER = "x-portkey-metadata"
+PORTKEY_USER_KINDS = ("uid", "email", "name")
+PORTKEY_VALUE_MAX = 128  # characters of a metadata value Portkey keeps
+PORTKEY_OWN_KEYS = ("_user", "user_id_type", "project")  # set by exuvia, not PORTKEY_METADATA
+
+
+def _portkey_tags() -> dict[str, str]:
+    """``PORTKEY_METADATA``: a JSON object of tags every call carries, such as
+    ``{"app": "exuvia", "environment": "prod"}``. Portkey takes strings of at
+    most 128 characters; anything else is a mistake in the setting."""
+    raw = (os.environ.get("PORTKEY_METADATA") or "").strip()
+    if not raw:
+        return {}
+    try:
+        tags = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"PORTKEY_METADATA is not JSON: {e}") from None
+    if not isinstance(tags, dict):
+        raise ValueError('PORTKEY_METADATA must be a JSON object, e.g. {"app": "exuvia", "environment": "prod"}')
+    for k, v in tags.items():
+        if k in PORTKEY_OWN_KEYS:
+            raise ValueError(f"PORTKEY_METADATA: {k!r} is set by exuvia for each call"
+                             + (" (PORTKEY_SERVICE_USER names who calls when nobody is signed in)" if k == "_user" else ""))
+        if not isinstance(v, str) or len(v) > PORTKEY_VALUE_MAX:
+            raise ValueError(f"PORTKEY_METADATA: {k!r} must be a string of at most {PORTKEY_VALUE_MAX} characters")
+    return tags
+
+
+def _portkey_user() -> dict[str, str]:
+    """``_user`` and ``user_id_type`` for the call being made: the signed-in
+    person's id of the kind ``PORTKEY_USER_ID`` names (``uid``, the stable id
+    of the user list, by default; ``email``; ``name``, the name records show),
+    or their sign-in name when they have no id of that kind yet. With nobody
+    signed in (a local server, the API token, a share link alone) it is
+    ``PORTKEY_SERVICE_USER`` if set, else no user at all."""
+    kind = (os.environ.get("PORTKEY_USER_ID") or "uid").strip().lower()
+    if kind not in PORTKEY_USER_KINDS:
+        raise ValueError(f"PORTKEY_USER_ID must be one of {' | '.join(PORTKEY_USER_KINDS)}, not {kind!r}")
+    from . import auth
+
+    ident = auth.current()
+    if ident is not None and ident.id:
+        value = {"uid": ident.uid, "email": ident.email, "name": ident.id}[kind]
+        return {"_user": value, "user_id_type": kind} if value else {"_user": ident.id, "user_id_type": "name"}
+    service = (os.environ.get("PORTKEY_SERVICE_USER") or "").strip()
+    return {"_user": service, "user_id_type": "service"} if service else {}
+
+
+def portkey_metadata(project: str | None = None) -> dict[str, str]:
+    """The ``x-portkey-metadata`` of a call made now: ``PORTKEY_METADATA``'s
+    tags, ``project`` when given, and who asked (``_portkey_user``). Read on
+    each call, never kept on a client, so it is always this call's caller.
+    Values longer than Portkey keeps are cut to fit."""
+    meta = _portkey_tags()
+    if project:
+        meta["project"] = project
+    meta.update(_portkey_user())
+    return {k: v[:PORTKEY_VALUE_MAX] for k, v in meta.items()}
+
+
+def call_headers(provider: str, project: str | None = None) -> dict[str, str]:
+    """Headers for one call to ``provider`` beyond its endpoint's own: on
+    Portkey, the call's metadata (``portkey_metadata``); none elsewhere."""
+    if provider != "portkey":
+        return {}
+    meta = portkey_metadata(project)
+    return {PORTKEY_METADATA_HEADER: json.dumps(meta, separators=(",", ":"))} if meta else {}
 
 
 def resolve_endpoint() -> Endpoint | None:
@@ -410,7 +689,71 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
-def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None) -> str:
+MODEL_MAX = 200  # characters of a model id passed as ``model=``
+
+
+def _check_model(model: Any) -> str | None:
+    """``complete(model=...)`` and ``run_tools(model=...)``: None, or a model
+    id as a provider takes it (``claude-haiku-5-5``, ``deepseek/deepseek-v4-flash``,
+    ``@openai-prod/gpt-5``); anything else raises before a call is made."""
+    if model is None:
+        return None
+    if not isinstance(model, str):
+        raise TypeError(f"model= takes a model id as a string, not {type(model).__name__}")
+    if not model or len(model) > MODEL_MAX or any(c.isspace() or not c.isprintable() for c in model):
+        raise ValueError(f"model= is not a model id: {model[:MODEL_MAX]!r} (one word of at most {MODEL_MAX} characters, "
+                         "such as claude-haiku-5-5)")
+    return model
+
+
+# A model endpoint the host gives every node: an OpenAI-compatible base URL
+# that takes no key, such as a gateway in front of the model that adds the
+# key itself (and may decide which models a node can use). The server's own
+# environment sets them and node processes get them unchanged (pool.py), the
+# only EXUVIA_* settings they do; a project cannot set them (envvars.py).
+NODE_LLM_BASE_URL = "EXUVIA_NODE_LLM_BASE_URL"
+NODE_LLM_MODEL = "EXUVIA_NODE_LLM_MODEL"  # the model a call without model= gets
+# The OpenAI SDK will not start without a key; the endpoint ignores this one.
+NODE_LLM_PLACEHOLDER_KEY = "no-key"
+
+
+def host_endpoint(model: str | None = None) -> Endpoint | None:
+    """The keyless endpoint the host gives nodes (``EXUVIA_NODE_LLM_BASE_URL``);
+    None when the host gives none."""
+    url = (os.environ.get(NODE_LLM_BASE_URL) or "").strip()
+    if not url:
+        return None
+    model = model or (os.environ.get(NODE_LLM_MODEL) or "").strip()
+    if not model:
+        raise LLMError(f"no model is named for the host's model endpoint: pass model=, or set {NODE_LLM_MODEL} on the server")
+    return Endpoint("host", model, url, NODE_LLM_PLACEHOLDER_KEY)
+
+
+def _node_endpoint(model: str | None = None) -> Endpoint:
+    """The endpoint ``complete()`` and ``run_tools()`` call, with ``model`` in
+    place of its own when given: the configured one (in a node, the node's
+    own key), else the host's (``host_endpoint``). LLMError when there is
+    neither; ``model`` that is not a model id raises before any call (_check_model)."""
+    model = _check_model(model)
+    endpoint = resolve_endpoint()
+    if endpoint is not None:
+        return replace(endpoint, model=model) if model else endpoint
+    endpoint = host_endpoint(model)
+    if endpoint is not None:
+        return endpoint
+    import exuvia
+
+    if exuvia._runtime is not None:
+        raise LLMError(
+            "no model is configured for this node: a node does not get the server's model settings or keys; "
+            f"set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable (or the server's {NODE_LLM_BASE_URL})"
+        )
+    raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
+
+
+def complete(
+    prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None, model: str | None = None
+) -> str:
     """Ask the configured model one question from inside a node and return its text.
 
         from exuvia import llm
@@ -422,26 +765,28 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     In a node the model comes from the node's own key, set as a project,
     group or hub variable (``ANTHROPIC_API_KEY`` or ``OPENROUTER_API_KEY``):
     a node never gets the server's model settings or keys (pool.py), so this
-    is not the agent's model. Elsewhere it is the configured one
-    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring). The call is blocking, has no tools and keeps no
-    history. A node that calls it is not reproducible: a re-run can word the
+    is not the agent's model. Without a key of its own a node calls the
+    endpoint the host gives nodes, if it gives one (``EXUVIA_NODE_LLM_BASE_URL``,
+    OpenAI-compatible and keyless). Elsewhere it is the configured one
+    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring).
+
+    ``model`` names the model for this call (``"claude-sonnet-5-5"`` on
+    Anthropic, ``"anthropic/claude-sonnet-5.5"`` on OpenRouter or a gateway),
+    in place of the endpoint's default: the provider's own default, or on
+    the host's endpoint ``EXUVIA_NODE_LLM_MODEL``. It does not change the
+    endpoint, and a model the endpoint does not serve fails the call (no
+    other model is tried). The call is blocking, has no tools and keeps no
+    history (``run_tools`` is the call with tools). A node that calls it is not reproducible: a re-run can word the
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
-    ten minutes, when not given). Raises ``LLMError`` when no provider is
-    configured, the call fails or runs out of time, or the answer is empty
-    or cut off.
+    ten minutes, when not given). A ``model`` that is not a model id (not
+    a string, empty, spaces in it) raises before any call. Raises
+    ``LLMError`` when no provider is configured, the call fails (an id the
+    provider does not know among the reasons) or runs out of time, or the
+    answer is empty or cut off.
     """
-    endpoint = resolve_endpoint()
-    if endpoint is None:
-        import exuvia
-
-        if exuvia._runtime is not None:
-            raise LLMError(
-                "no model is configured for this node: a node does not get the server's model settings or keys; "
-                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
-            )
-        raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
+    endpoint = _node_endpoint(model)
     if endpoint.provider == "anthropic":
         import anthropic
 
@@ -456,13 +801,14 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
-            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+            raise LLMError(_api_error("Anthropic", e)) from e
         text = "".join(block.text for block in message.content if block.type == "text")
         cut_off = message.stop_reason == "max_tokens"
     else:
         import openai
 
-        client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url, default_headers=endpoint.headers or None)
+        client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
+                               default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
         messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
         limit = {} if timeout is None else {"timeout": timeout}
         try:
@@ -470,7 +816,7 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
-            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+            raise LLMError(_api_error(endpoint.provider, e)) from e
         choice = response.choices[0] if response.choices else None
         text = (choice.message.content or "") if choice else ""
         cut_off = bool(choice) and choice.finish_reason == "length"
@@ -481,3 +827,445 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     if not text:
         raise LLMError("the model returned no text")
     return text
+
+
+# -- a tool-calling loop for node code ------------------------------------------------
+@dataclass
+class ToolRun:
+    """What ``run_tools`` did: see its docstring."""
+
+    answer: Any = None
+    calls: list[tuple[str, Any, str, bool]] = field(default_factory=list)  # (tool, args, result preview, ok)
+    usage: dict[str, Any] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "cost": None})
+    turns: int = 0
+    stopped: str | None = None
+
+
+PREVIEW_CHARS = 500  # of each tool result, kept in ToolRun.calls
+_NO_ANNOTATION = object()
+
+
+@dataclass
+class _Tool:
+    name: str
+    fn: Any
+    description: str
+    input_schema: dict[str, Any]
+    hints: dict[str, Any] | None  # parameter annotations to convert arguments by; None for an explicit schema
+
+    def wire(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+
+
+@dataclass
+class _Reply:
+    text: str
+    calls: list[ToolCall]
+    stop: str | None  # why the run cannot go on after this turn: cut off, declined
+
+
+def _describe(fn: Any) -> str:
+    import inspect
+
+    doc = inspect.getdoc(fn) or ""
+    return " ".join(doc.split("\n\n")[0].split())
+
+
+def _schema(tp: Any, where: str) -> dict[str, Any]:
+    """A JSON schema for a parameter annotation; TypeError naming ``where`` for one it cannot map."""
+    import dataclasses
+    import types
+    import typing
+
+    if tp is _NO_ANNOTATION or tp is Any:
+        return {}
+    if tp is type(None):
+        return {"type": "null"}
+    simple = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object"}
+    if tp in simple:
+        return {"type": simple[tp]}
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is typing.Literal:
+        schema: dict[str, Any] = {"enum": list(args)}
+        kinds = {type(a) for a in args}
+        if len(kinds) == 1 and next(iter(kinds)) in simple:
+            schema["type"] = simple[next(iter(kinds))]
+        return schema
+    if origin in (typing.Union, types.UnionType):
+        return {"anyOf": [_schema(a, where) for a in args]}
+    if origin is list and len(args) == 1:
+        return {"type": "array", "items": _schema(args[0], where)}
+    if origin is dict and len(args) == 2:
+        return {"type": "object", "additionalProperties": _schema(args[1], where)}
+    if isinstance(tp, type) and callable(getattr(tp, "model_json_schema", None)):  # a pydantic model
+        return tp.model_json_schema()
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
+        hints = typing.get_type_hints(tp)
+        props, required = {}, []
+        for f in dataclasses.fields(tp):
+            props[f.name] = _schema(hints.get(f.name, Any), f"{where}, field {f.name!r}")
+            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+                required.append(f.name)
+        return {"type": "object", "properties": props, "required": required}
+    raise TypeError(
+        f"{where}: cannot turn the annotation {tp!r} into a JSON schema (it takes str, int, float, bool, list, dict, "
+        "Optional, Literal, a dataclass or a pydantic model); give the tool an explicit input_schema"
+    )
+
+
+def _tool(name: str, spec: Any) -> _Tool:
+    """One entry of ``run_tools(tools=...)``: a callable, or {"function", "description", "input_schema"}."""
+    import inspect
+    import typing
+
+    if isinstance(spec, dict):
+        fn = spec.get("function")
+        if not callable(fn):
+            raise TypeError(f"run_tools: tool {name!r} needs a callable under 'function'")
+        if "input_schema" in spec:
+            return _Tool(name, fn, spec.get("description") or _describe(fn) or name, spec["input_schema"], None)
+        built = _tool(name, fn)
+        built.description = spec.get("description") or built.description
+        return built
+    if not callable(spec):
+        raise TypeError(f"run_tools: tool {name!r} is not callable")
+    try:
+        hints = typing.get_type_hints(spec)
+    except Exception as e:  # an annotation naming something that is not there
+        raise TypeError(f"run_tools: tool {name!r}: cannot read its annotations: {e}") from e
+    props: dict[str, Any] = {}
+    required: list[str] = []
+    for p in inspect.signature(spec).parameters.values():
+        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            continue
+        props[p.name] = _schema(hints.get(p.name, _NO_ANNOTATION), f"run_tools: tool {name!r}, parameter {p.name!r}")
+        if p.default is p.empty:
+            required.append(p.name)
+    return _Tool(name, spec, _describe(spec) or name, {"type": "object", "properties": props, "required": required}, hints)
+
+
+def _convert(tp: Any, value: Any) -> Any:
+    """An argument as its annotation's type where that is a dataclass or a pydantic model (also in a list or Optional)."""
+    import dataclasses
+    import types
+    import typing
+
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin in (typing.Union, types.UnionType):
+        options = [a for a in args if a is not type(None)]
+        return value if value is None or len(options) != 1 else _convert(options[0], value)
+    if origin is list and args and isinstance(value, list):
+        return [_convert(args[0], v) for v in value]
+    if isinstance(tp, type) and isinstance(value, dict):
+        if callable(getattr(tp, "model_validate", None)):
+            return tp.model_validate(value)
+        if dataclasses.is_dataclass(tp):
+            hints = typing.get_type_hints(tp)
+            return tp(**{k: _convert(hints.get(k, Any), v) for k, v in value.items()})
+    return value
+
+
+def _cut(value: Any, limit: int) -> str:
+    """A tool's return value as text within ``limit`` characters. A longer
+    string keeps its start; JSON keeps whole items (the first ones of each list
+    or object it cuts) so it still parses. A note after it says it was cut."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    if len(text) <= limit:
+        return text
+    note = f"\n(cut to fit {limit:,} of {len(text):,} characters: ask for less)"
+    room = max(limit - len(note), 0)
+    if isinstance(value, str):
+        return text[:room] + note
+    return json.dumps(_shrink(json.loads(text), room)) + note
+
+
+def _shrink(v: Any, room: int) -> Any:
+    """Plain JSON ``v`` cut to at most ``room`` characters as JSON: a list or an
+    object to its first items, a string to its start and an ellipsis."""
+    if len(json.dumps(v)) <= room:
+        return v
+    if isinstance(v, str):
+        n = room - 3
+        while n > 0 and (over := len(json.dumps(v[:n] + "…")) - room) > 0:
+            n -= over
+        return v[:n] + "…" if n > 0 else ""
+    if not isinstance(v, (list, dict)):
+        return v
+    pairs = list(v.items()) if isinstance(v, dict) else [(None, x) for x in v]
+    kept: list[tuple[Any, Any]] = []
+    used = 2  # the brackets
+    for key, item in pairs:
+        head = (0 if key is None else len(json.dumps(key)) + 2) + (2 if kept else 0)
+        size = len(json.dumps(item))
+        if used + head + size > room:
+            left = room - used - head
+            if left >= 40 and isinstance(item, (str, list, dict)):  # the first one that does not fit, itself cut
+                kept.append((key, _shrink(item, left)))
+            break
+        kept.append((key, item))
+        used += head + size
+    return dict(kept) if isinstance(v, dict) else [x for _, x in kept]
+
+
+def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
+    """A function that sends the conversation so far (plus new tool results) to Claude and reads the reply."""
+    import anthropic
+
+    client = anthropic.Anthropic()
+    messages: list[Any] = []
+
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
+            usage: dict[str, Any]) -> _Reply:
+        if prompt is not None:
+            messages.append({"role": "user", "content": prompt})
+        if results:
+            messages.append({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": e} for i, t, e in results
+            ]})
+
+        def create(choice: Any) -> Any:
+            # A plain call, as complete() makes: no thinking, whatever the agent's settings.
+            return client.messages.create(
+                model=endpoint.model,
+                max_tokens=max_tokens,
+                system=system or anthropic.NOT_GIVEN,
+                messages=messages,
+                tools=[t.wire() for t in tools],
+                tool_choice=choice,
+                timeout=anthropic.NOT_GIVEN if timeout is None else timeout,
+            )
+
+        try:
+            try:
+                message = create({"type": "tool", "name": force} if force else anthropic.NOT_GIVEN)
+            except anthropic.BadRequestError as e:
+                # Some models take no forced tool_choice (Opus 5.5 and others answer 400: "tool_choice: type
+                # "tool" and "any" are not supported for this model"): ask in words instead. A model that
+                # answers in text all the same ends the run as "answered in text" (run_tools).
+                if not force or "tool_choice" not in _err_text(e):
+                    raise
+                last = messages[-1]
+                said = last["content"]
+                last["content"] = [
+                    *([{"type": "text", "text": said}] if isinstance(said, str) else said),
+                    {"type": "text", "text": f"This is the last turn. Call only the {force} tool now, with your best answer from what "
+                                             "you have: no other tool will be run."},
+                ]
+                message = create(anthropic.NOT_GIVEN)
+        except anthropic.APITimeoutError as e:
+            raise LLMError(f"the model did not answer within {timeout:g}s") from e
+        except anthropic.APIError as e:
+            raise LLMError(_api_error("Anthropic", e)) from e
+        u = message.usage
+        usage["input_tokens"] += u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
+        usage["output_tokens"] += u.output_tokens
+        messages.append({"role": "assistant", "content": message.content})
+        text = "".join(b.text for b in message.content if b.type == "text")
+        calls = [
+            ToolCall(b.id, b.name, b.input if isinstance(b.input, dict) else None, "the arguments were not a JSON object")
+            for b in message.content if b.type == "tool_use"
+        ]
+        stop = {
+            "max_tokens": f"the reply was cut off at max_tokens={max_tokens}",
+            "refusal": "the model declined this request",
+            "model_context_window_exceeded": "the conversation outgrew the model's context window",
+        }.get(message.stop_reason or "")
+        return _Reply(text, calls, stop)
+
+    return ask
+
+
+def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
+    """``_anthropic_chat`` for an OpenAI-compatible endpoint."""
+    import openai
+
+    client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
+                           default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
+    messages: list[Any] = [{"role": "system", "content": system}] if system else []
+    limit = {} if timeout is None else {"timeout": timeout}
+
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
+            usage: dict[str, Any]) -> _Reply:
+        if prompt is not None:
+            messages.append({"role": "user", "content": prompt})
+        for call_id, text, is_error in results:
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": ("ERROR: " if is_error else "") + text})
+        forced = {"tool_choice": {"type": "function", "function": {"name": force}}} if force else {}
+        try:
+            response = client.chat.completions.create(
+                model=endpoint.model,
+                messages=messages,
+                tools=OpenAICompatProvider._tools([t.wire() for t in tools]),
+                max_tokens=max_tokens,
+                **forced,
+                **limit,
+            )
+        except openai.APITimeoutError as e:
+            raise LLMError(f"the model did not answer within {timeout:g}s") from e
+        except openai.APIError as e:
+            raise LLMError(_api_error(endpoint.provider, e)) from e
+        u = response.usage
+        if u is not None:
+            usage["input_tokens"] += u.prompt_tokens or 0
+            usage["output_tokens"] += u.completion_tokens or 0
+            cost = getattr(u, "cost", None)  # OpenRouter says what each call cost
+            if isinstance(cost, (int, float)):
+                usage["cost"] = (usage["cost"] or 0) + cost
+        choice = response.choices[0] if response.choices else None
+        if choice is None:
+            return _Reply("", [], "the model returned no reply")
+        calls, wire = [], []
+        for i, tc in enumerate(choice.message.tool_calls or []):
+            fn = getattr(tc, "function", None)
+            if fn is None:  # a custom tool call: run_tools offers none
+                continue
+            call_id = tc.id or f"call_{i}"
+            wire.append({"id": call_id, "type": "function", "function": {"name": fn.name, "arguments": fn.arguments or "{}"}})
+            try:
+                args = json.loads(fn.arguments or "{}")
+            except json.JSONDecodeError as e:
+                calls.append(ToolCall(call_id, fn.name, None, f"the arguments were not valid JSON: {e}"))
+                continue
+            calls.append(ToolCall(call_id, fn.name, args if isinstance(args, dict) else None, "the arguments were not a JSON object"))
+        msg: dict[str, Any] = {"role": "assistant", "content": choice.message.content}
+        if wire:
+            msg["tool_calls"] = wire
+        messages.append(msg)
+        stop = {
+            "length": f"the reply was cut off at max_tokens={max_tokens}",
+            "content_filter": "the model declined this request",
+        }.get(choice.finish_reason or "")
+        return _Reply(choice.message.content or "", calls, stop)
+
+    return ask
+
+
+def run_tools(
+    prompt: str,
+    *,
+    tools: dict[str, Any],
+    system: str | None = None,
+    finish: str | None = None,
+    max_turns: int = 10,
+    max_tokens: int = 4000,
+    timeout: float | None = None,
+    max_tool_errors: int = 3,
+    max_result_chars: int = 8000,
+    model: str | None = None,
+) -> ToolRun:
+    """Let the configured model call Python functions from inside a node until it answers.
+
+        from typing import Literal
+        from exuvia import llm
+
+        def closes(ticker: str, days: int = 30) -> list[dict]:
+            # The docstring's first paragraph is what the model reads about the tool.
+            ...
+
+        def submit(decision: Literal["keep", "drop"], reason: str) -> None:
+            ...
+
+        run = llm.run_tools(f"Keep or drop this trade? {row}", tools={"closes": closes, "submit": submit},
+                            finish="submit")
+        run.answer   # {"decision": "drop", "reason": "..."}, or None with run.stopped saying why
+
+    The model is the one ``complete()`` calls (the node's own key, or the
+    host's endpoint), on Anthropic or an OpenAI-compatible endpoint, called
+    plainly (no thinking, whatever the agent's settings); ``model`` picks
+    another one on the same endpoint, as in ``complete()``. The call is
+    blocking.
+
+    ``tools`` maps a name to a function, or to ``{"function": fn,
+    "description": ..., "input_schema": {...}}``. Without a schema one is
+    built from the signature: ``str``, ``int``, ``float``, ``bool``,
+    ``list``, ``dict`` (and ``list[X]``, ``dict[str, X]``), ``Optional``,
+    ``Literal``, a dataclass or a pydantic model (the function gets an
+    instance); a parameter without a default is required. The description
+    is the docstring's first paragraph. An annotation it cannot map raises
+    ``TypeError`` before the model is called.
+
+    A tool's return value goes back to the model as text (anything but a
+    string through ``json.dumps(default=str)``), cut to ``max_result_chars``
+    with a note; JSON is cut at whole items. A tool that raises sends the
+    model the error instead, and ``max_tool_errors`` errors in a row stop
+    the run.
+
+    ``finish`` names one of ``tools`` whose arguments are the answer: when
+    the model calls it (and it does not raise) the run ends, and on the last
+    of ``max_turns`` turns the model is made to call it (asked to in words,
+    where a model takes no forced tool call). Without ``finish``
+    the answer is the model's final text.
+
+    Returns a ``ToolRun``: ``answer`` (the finish tool's arguments, or the
+    text), ``calls`` (``(tool, args, result_preview, ok)`` for each call),
+    ``usage`` (``input_tokens``, ``output_tokens`` and ``cost``, which is
+    None unless the provider reports it, as OpenRouter does), ``turns``, and
+    ``stopped``: None when there is an answer, else why there is none (out
+    of turns, the error cap, text where ``finish`` was due, a reply cut off
+    at ``max_tokens``, which is per turn). Those do not raise, so a node can
+    record them per row. Like ``complete()``, it raises ``LLMError`` when no
+    model is configured or a call fails or runs out of ``timeout`` (seconds,
+    per call); the error's ``run`` holds the run until then.
+
+    Outputs are not reproducible: a re-run can call other tools and answer
+    differently. Put ``calls`` and ``usage`` in the node's output so a run
+    can be audited.
+    """
+    specs = {name: _tool(name, spec) for name, spec in tools.items()}
+    if finish is not None and finish not in specs:
+        raise ValueError(f"run_tools: finish={finish!r} is not one of the tools ({', '.join(specs) or 'none'})")
+    endpoint = _node_endpoint(model)
+    chat = (_anthropic_chat if endpoint.provider == "anthropic" else _openai_chat)(endpoint, system, max_tokens, timeout)
+    run = ToolRun()
+    errors = 0
+    results: list[tuple[str, str, bool]] = []
+    for turn in range(1, max_turns + 1):
+        force = finish if finish and turn == max_turns else None
+        try:
+            reply = chat(prompt if turn == 1 else None, results, list(specs.values()), force, run.usage)
+        except LLMError as e:
+            e.run = run  # type: ignore[attr-defined]
+            raise
+        run.turns = turn
+        if reply.stop:
+            run.stopped = reply.stop
+            return run
+        if not reply.calls:
+            said = " ".join(reply.text.split())
+            if finish:
+                run.stopped = f"the model answered in text instead of calling {finish}" + (f": {said[:300]}" if said else "")
+            elif said:
+                run.answer = reply.text.strip()
+            else:
+                run.stopped = "the model returned no text"
+            return run
+        results = []
+        for call in reply.calls:
+            ok, text = _run_call(specs.get(call.name), call, max_result_chars)
+            run.calls.append((call.name, call.args, text[:PREVIEW_CHARS], ok))
+            if ok and call.name == finish:
+                run.answer = call.args
+                return run
+            errors = 0 if ok else errors + 1
+            if errors >= max_tool_errors:
+                run.stopped = f"{errors} tool errors in a row (max_tool_errors={max_tool_errors})"
+                return run
+            results.append((call.id, text, not ok))
+    run.stopped = f"no answer after max_turns={max_turns} turns"
+    return run
+
+
+def _run_call(tool: _Tool | None, call: ToolCall, limit: int) -> tuple[bool, str]:
+    """(ok, the text the model is sent) for one tool call."""
+    if tool is None:
+        return False, f"there is no tool {call.name!r}"
+    if call.args is None:
+        return False, call.parse_error or "the arguments were not a JSON object"
+    try:
+        args = call.args
+        if tool.hints is not None:
+            args = {k: _convert(tool.hints[k], v) if k in tool.hints else v for k, v in args.items()}
+        value = tool.fn(**args)
+    except Exception as e:  # noqa: BLE001 - the model sees what went wrong and can try again
+        return False, _cut(f"{type(e).__name__}: {e}", limit)
+    return True, _cut(value, limit)

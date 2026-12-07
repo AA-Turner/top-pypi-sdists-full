@@ -71,7 +71,6 @@ import os
 import threading
 
 import numpy as np
-from scipy.special import hankel1, hankel2, wofz
 from threadpoolctl import ThreadpoolController
 
 from . import _accel, _cancel, _features, _thread_policy
@@ -353,9 +352,12 @@ def crossing_sheet_retune_scope(on):
         _CROSSING_SHEET_RETUNE.reset(token)
 
 
-# momwire#1980: the four scopes above, set in ONE place for every buried
-# route. A solver's fill entry is decorated with `under_levers`, which opens
-# all four around it at the solver's own choices (`solver_levers`): a lever
+# momwire#1980: the scopes above (four; bs2's keyed cross family, momwire#2237
+# step 6, is not one of them: it is `pair_reuse`, which the solver hands the
+# crossing fill as `CrossingContext.cross_keyed`), set in ONE place
+# for every buried route. A solver's fill entry is decorated with
+# `under_levers`, which opens all of them around it at the solver's own
+# choices (`solver_levers`): a lever
 # is on only where the solver's family honours it in the feature registry
 # (`_features.Feature.solvers`) AND the solver resolved it on
 # (`self._<name>`, `_features.bind`). The sinusoidal and sinusoidal-Galerkin
@@ -935,6 +937,8 @@ def six_point_served(eps_t, k2, rho, z, zp, rtol=1e-10, lam_mult=_LAM_MULT):
 def six_point(eps_t, k2, rho, z, zp, rtol=1e-10, lam_mult=_LAM_MULT):
     """The six designed integrals at ONE (ρ, z, z′), z ≥ 0 ≥ z′,
     R = hypot(ρ, z − z′) > 0. Returns (6,) complex."""
+    from scipy.special import hankel1, hankel2
+
     k_p = float(k2)
     k_m = k_medium(complex(eps_t), k_p)
     rho, z, zp = float(rho), float(z), float(zp)
@@ -1067,6 +1071,8 @@ def _column_rule(rho, k_p, k_m, s_min, lam_mult=_LAM_MULT, p=None):
     carry nodes past their own decay, where the integrand underflows to
     exact 0.0 — the tail being zero, the walk's own quiet rule.
     """
+    from scipy.special import hankel1, hankel2
+
     # `_COLUMN_P` is read at CALL time, like the two route switches: a
     # default argument would bind it at import and the resolution ladder
     # could not be driven from a test or a probe.
@@ -1198,6 +1204,8 @@ def _sdp_path(theta, s):
 def _sdp_factors(s, theta, rho, k_p, k_m):
     """`_column_factors` at path points s, with 1/2 H0^(2) and dlam/ds folded
     in and no quadrature weight: the integrand in s, its exponential apart."""
+    from scipy.special import hankel2
+
     w, dpsi = _sdp_path(theta, s)
     lam = k_p * np.sin(w)
     wn = 0.5 * hankel2(0, lam * rho) * (k_p * np.cos(w) * dpsi)
@@ -1277,6 +1285,8 @@ def _sdp_nodes(rho, k_p, k_m, theta, kr):
     """F (6, K) with weights folded and the two gamma (K,) for the whole
     far-column rule: the path's Gauss nodes, a pseudo-node carrying the
     subtracted pole's Faddeeva term, and the keyhole's two cut sides."""
+    from scipy.special import hankel2, wofz
+
     S = np.sqrt(_SDP_TAIL / kr)
     x, gw = leggauss(_SDP_N)
     s = S * x
@@ -1397,6 +1407,8 @@ def _sdp_point_factors(s, theta, rho, k_p, k_m):
     odd, and H1^(1)(-x) = +H1^(2)(x) where H0^(1)(-x) = -H0^(2)(x): both fold
     the half-line onto the whole real axis the same way, so one path and
     one rule serve both."""
+    from scipy.special import hankel2
+
     w, dpsi = _sdp_path(theta, s)
     lam = k_p * np.sin(w)
     d = k_p * np.cos(w) * dpsi
@@ -1408,6 +1420,8 @@ def _sdp_point_factors(s, theta, rho, k_p, k_m):
 def _sdp_point_nodes(rho, k_p, k_m, theta, kr):
     """`_sdp_nodes` for the point family: the same path rule, pole
     subtraction and keyhole, on its four rows (momwire#1653)."""
+    from scipy.special import hankel2, wofz
+
     S = np.sqrt(_SDP_TAIL / kr)
     x, gw = leggauss(_SDP_N)
     s = S * x
@@ -1563,6 +1577,8 @@ def point_keys_point(eps_t, k2, rho, z, zp, rtol=1e-10, lam_mult=_LAM_MULT):
     """The four point-observer integrals at ONE (ρ, z, z′), z ≥ 0 ≥ z′,
     R > 0: `six_point`'s walk, the J₁ rows riding it. Returns (4,) complex
     in POINT_KEYS order."""
+    from scipy.special import hankel1, hankel2
+
     k_p = float(k2)
     k_m = k_medium(complex(eps_t), k_p)
     rho, z, zp = float(rho), float(z), float(zp)
@@ -1636,6 +1652,8 @@ def _column_rule_j1(rho, k_p, k_m, s_min, lam_mult=_LAM_MULT, p=None):
     path and derivative times λρ·(J₁/λρ) in the head and mid and ½H₁ in the
     Hankel halves. The nodes are `_column_rule`'s own, so a column of the
     point family and a column of the six share them exactly."""
+    from scipy.special import hankel1, hankel2
+
     lam, w0 = _column_rule(rho, k_p, k_m, s_min, lam_mult=lam_mult, p=p)
     # Undo the J₀/H₀ factor node by node and apply the J₁/H₁ one: the
     # weights are path weight × derivative × Bessel, and only the last
@@ -3198,7 +3216,10 @@ _SHEET_MIN_ROWS = 512
 # plane z' = 0 is the corner itself, and below this distance a sheet is left
 # to the twin, which is designed for the corner.
 _SHEET_MIN_DEPTH = 1e-3
-# Sheets kept, most recent last. A sheet is a few hundred kB.
+# Sheets kept, most recent last. A sheet is a few hundred kB. Across fills
+# only: a fill's own sheets are also held by its plan (`SheetPlan.sheets`)
+# for as long as the plan lives, so this bound never evicts a sheet the fill
+# is still serving from (momwire#2252).
 _SHEET_CACHE_MAX = 32
 _SHEET_CACHE = collections.OrderedDict()
 _SHEET_LOCK = threading.Lock()
@@ -3239,6 +3260,10 @@ _SHEET_STATS = dict.fromkeys(
         "cone_declined_rows",
         "cone_sheets_built",
         "cone_nodes_built",
+        # momwire#2234: the fills whose plan was an earlier fill's of the same
+        # inputs (`sheet_plan_shared`), not planned again. They still count
+        # in `fills_planned` and the planning counters above.
+        "plans_shared",
     ),
     0,
 )
@@ -3283,6 +3308,7 @@ class SheetPlan:
         "cones",
         "fold",
         "column_cache",
+        "sheets",
         "lo",
         "hi",
     )
@@ -3321,9 +3347,32 @@ class SheetPlan:
         # it decides when a column's head + mid are computed, never what
         # they are, so it changes no row's value and no plan question.
         self.column_cache = _new_column_cache()
+        # The sheets this plan's fill has served from, by `_plane_sheet` /
+        # `_cone_sheet` key (momwire#2252). A plan of 17 planes and 26
+        # heights (32 exact radials) outgrew `_SHEET_CACHE_MAX`, and the
+        # LRU, cycled plane by plane each call, rebuilt 1,118 sheets where
+        # 43 serve: +27 % of the fill. Held here, a sheet lives as long as
+        # the fill. It changes no value: a node depends on its key and
+        # position alone, never on when or how far its sheet was grown.
+        self.sheets = {}
 
     def __bool__(self):
         return bool(self.planes.size or self.heights.size or self.cones)
+
+    def for_another_fill(self):
+        """This plan for another fill of the same inputs (`sheet_plan_shared`):
+        the same sheets, its own copies of the arrays and an empty column
+        cache, as `sheet_plan` would have returned it."""
+        out = SheetPlan.__new__(SheetPlan)
+        for name in ("planes", "heights", "depths", "lo", "hi"):
+            v = getattr(self, name)
+            setattr(out, name, None if v is None else v.copy())
+        out.cones = tuple((*c[:4], c[4].copy(), c[5]) for c in self.cones)
+        out.fold = self.fold
+        out.column_cache = _new_column_cache()
+        # The same sheets: shared, so the other fill finds them built.
+        out.sheets = self.sheets
+        return out
 
     def __repr__(self):
         return (
@@ -3660,9 +3709,75 @@ def sheet_plan(eps_t, k2, specs, wire_radius):
     wire, one height over rods whose every node is its own depth, is the
     case (its rod depths each carry too few rows to pay). Returns an empty
     plan when the sheets are off, so the fill runs the exact route and the
-    census is not paid."""
+    census is not paid.
+
+    Inside `sheet_plan_shared`, a fill whose inputs are an earlier fill's to
+    the bit takes that fill's plan (`SheetPlan.for_another_fill`) and adds
+    the counters its planning moved, instead of planning again."""
     if not (_use_sheet() and _use_column_route() and _use_column_accel()):
         return SheetPlan()
+    share = _PLAN_SHARE.get()
+    if share is None:
+        return _sheet_plan_made(eps_t, k2, specs, wire_radius)
+    specs = list(specs)
+    key = _sheet_plan_key(eps_t, k2, specs, wire_radius)
+    got = share.get(key)
+    if got is not None:
+        plan, moved = got
+        for k, v in moved.items():
+            _SHEET_STATS[k] += v
+        _SHEET_STATS["plans_shared"] += 1
+        return plan.for_another_fill()
+    before = dict(_SHEET_STATS)
+    plan = _sheet_plan_made(eps_t, k2, specs, wire_radius)
+    share[key] = (
+        plan,
+        {k: v - before[k] for k, v in _SHEET_STATS.items() if v != before[k]},
+    )
+    return plan
+
+
+# momwire#2234: a scope in which `sheet_plan` plans each distinct input once.
+# The two-radius crossing (`cross_complete_blocks_two_radius`) fills its above
+# and below blocks over the same axes, and at one radius over the same node
+# pairs: the census ran twice on the same bits (2 x 46 s at 16 sloped
+# radials). None outside a scope: every call plans.
+_PLAN_SHARE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "momwire_sheet_plan_share", default=None
+)
+
+
+@contextlib.contextmanager
+def sheet_plan_shared():
+    """Run the body with `sheet_plan` sharing one plan between the fills of
+    the same inputs. The scope's plans are dropped on exit, so a module
+    switch flipped between two scopes is always seen."""
+    token = _PLAN_SHARE.set({})
+    try:
+        yield
+    finally:
+        _PLAN_SHARE.reset(token)
+
+
+def _sheet_plan_key(eps_t, k2, specs, wire_radius):
+    """Everything `sheet_plan` reads besides module state, as exact bits: a
+    different radius, wavenumber or node (-0.0 against 0.0 included) is a
+    different key, never a near match."""
+    parts = [
+        np.array([complex(eps_t)]).tobytes(),
+        np.array([float(k2), float(wire_radius)]).tobytes(),
+        bytes([bool(_HEIGHT_SHEET_RECAL.get())]),
+    ]
+    for above, below in specs:
+        for nodes in (above, below):
+            nodes = np.ascontiguousarray(nodes, dtype=float)
+            parts.append(np.array(nodes.shape, dtype=np.int64).tobytes())
+            parts.append(nodes.tobytes())
+    return b"".join(parts)
+
+
+def _sheet_plan_made(eps_t, k2, specs, wire_radius):
+    """`sheet_plan`'s plan, made."""
     k_p = float(k2)
     k_m = k_medium(complex(eps_t), k_p)
     a = float(wire_radius)
@@ -4230,7 +4345,16 @@ class PlaneSheet:
 
 
 def _plane_sheet(
-    k_p, k_m, zp, lam_mult, rho_max, s_max, height=False, depth=None, family="six"
+    k_p,
+    k_m,
+    zp,
+    lam_mult,
+    rho_max,
+    s_max,
+    height=False,
+    depth=None,
+    family="six",
+    held=None,
 ):
     """The cached sheet of plane `zp` (or of height `zp` reaching `depth`,
     `height`), of kernel `family`, grown to cover rho <= `rho_max` and
@@ -4239,7 +4363,8 @@ def _plane_sheet(
     Keyed on everything a node's value depends on. Sheets are shared across
     calls and solves; that cannot move a bit, because a node's value depends
     only on its key and its fixed position (`PlaneSheet`), never on when or
-    how far the sheet was grown."""
+    how far the sheet was grown. `held` (a plan's `SheetPlan.sheets`) keeps
+    every sheet it is given past `_SHEET_CACHE_MAX` (`_held_sheet`)."""
     key = (
         "grid",
         family,
@@ -4256,17 +4381,39 @@ def _plane_sheet(
         _SHEET_DEAD,
     )
     with _SHEET_LOCK:
-        sheet = _SHEET_CACHE.pop(key, None)
-        if sheet is None:
-            sheet = PlaneSheet(
+        sheet = _held_sheet(
+            key,
+            held,
+            lambda: PlaneSheet(
                 k_p, k_m, zp, lam_mult, height=height, depth=depth, family=family
-            )
-            _SHEET_STATS[sheet._stat + "sheets_built"] += 1
-        _SHEET_CACHE[key] = sheet
-        while len(_SHEET_CACHE) > _SHEET_CACHE_MAX:
-            _SHEET_CACHE.popitem(last=False)
+            ),
+            None,
+        )
         sheet.cover(rho_max, s_max)
         return sheet
+
+
+def _held_sheet(key, held, make, stat):
+    """The sheet of `key`: the plan's own when `held` (its `SheetPlan.sheets`)
+    has it, else the process cache's, else `make()` (counted under `stat`, or
+    the sheet's own `_stat` + "sheets_built"). The process cache keeps the
+    `_SHEET_CACHE_MAX` most recent; `held` keeps every sheet its fill asked
+    for, so a plan with more sheets than the bound never rebuilds one
+    (momwire#2252). Called under `_SHEET_LOCK`."""
+    sheet = None if held is None else held.get(key)
+    if sheet is None:
+        sheet = _SHEET_CACHE.pop(key, None)
+        if sheet is None:
+            sheet = make()
+            _SHEET_STATS[stat or sheet._stat + "sheets_built"] += 1
+        if held is not None:
+            held[key] = sheet
+    else:
+        _SHEET_CACHE.pop(key, None)
+    _SHEET_CACHE[key] = sheet
+    while len(_SHEET_CACHE) > _SHEET_CACHE_MAX:
+        _SHEET_CACHE.popitem(last=False)
+    return sheet
 
 
 # --- Cone sheets: the sheets along a SLOPED wire (momwire#1595 option A) ---
@@ -4541,10 +4688,10 @@ class ConeSheet:
         )
 
 
-def _cone_sheet(k_p, k_m, d, zf, beta, a, zs, u_max, p=None):
+def _cone_sheet(k_p, k_m, d, zf, beta, a, zs, u_max, p=None, held=None):
     """The cached cone sheet of surface (zf, beta) folded at `a` at heights
     `zs`, `p` nodes a u cell (default `_CONE_P`), grown to `u_max`; keyed on
-    everything a node's value depends on (`_plane_sheet`)."""
+    everything a node's value depends on (`_plane_sheet`, `held` as there)."""
     p = _CONE_P if p is None else int(p)
     key = (
         "cone",
@@ -4564,13 +4711,12 @@ def _cone_sheet(k_p, k_m, d, zf, beta, a, zs, u_max, p=None):
         _CONE_SPLIT_U,
     )
     with _SHEET_LOCK:
-        sheet = _SHEET_CACHE.pop(key, None)
-        if sheet is None:
-            sheet = ConeSheet(k_p, k_m, d, zf, beta, a, zs, p)
-            _SHEET_STATS["cone_sheets_built"] += 1
-        _SHEET_CACHE[key] = sheet
-        while len(_SHEET_CACHE) > _SHEET_CACHE_MAX:
-            _SHEET_CACHE.popitem(last=False)
+        sheet = _held_sheet(
+            key,
+            held,
+            lambda: ConeSheet(k_p, k_m, d, zf, beta, a, zs, p),
+            "cone_sheets_built",
+        )
         sheet.cover(u_max)
         return sheet
 
@@ -4626,13 +4772,20 @@ def _serve_from_cones(k_p, k_m, sub, cone, plan, out):
         zi = np.searchsorted(zs, sub[idx, 1]).astype(np.int64)
         u_max = float(u.max())
         lo = np.empty((idx.size, N_KEYS), dtype=np.complex128)
-        _cone_sheet(k_p, k_m, d, zf, blo, a, zs, u_max).interpolate(u, zi, lo)
+        held = plan.sheets
+        _cone_sheet(k_p, k_m, d, zf, blo, a, zs, u_max, held=held).interpolate(
+            u, zi, lo
+        )
         if bhi != blo:
             q = p_fan
             clo = np.empty((idx.size, N_KEYS), dtype=np.complex128)
             chi = np.empty((idx.size, N_KEYS), dtype=np.complex128)
-            _cone_sheet(k_p, k_m, d, zf, blo, a, zs, u_max, q).interpolate(u, zi, clo)
-            _cone_sheet(k_p, k_m, d, zf, bhi, a, zs, u_max, q).interpolate(u, zi, chi)
+            _cone_sheet(k_p, k_m, d, zf, blo, a, zs, u_max, q, held).interpolate(
+                u, zi, clo
+            )
+            _cone_sheet(k_p, k_m, d, zf, bhi, a, zs, u_max, q, held).interpolate(
+                u, zi, chi
+            )
             t = ((sub[idx, 2] - zf) / u - blo) / (bhi - blo)
             tc = t[:, None]
             lo.real = lo.real + tc * (chi.real - clo.real)
@@ -4647,18 +4800,25 @@ def _cone_candidates(gxy, below):
     above group: a straight wire's neighbours give its slope and apex depth.
     Only falling slopes (beta <= -`_CONE_BETA_MIN`) whose apex is at or below
     the interface (an apex up to `_CONE_MARGIN` of the nodes' distances
-    above it is the interface's); zf is clamped to <= 0."""
+    above it is the interface's); zf is clamped to <= 0.
+
+    Every group of a chunk at once (`_CENSUS_CHUNK` (group, node) pairs):
+    each value is the same elementwise operations on the same operands as
+    one group at a time, so the same bits, in group order."""
     w = below[:, 2]
     out = []
-    for g in range(gxy.shape[0]):
+    step = max(1, _CENSUS_CHUNK // below.shape[0])
+    for g0 in range(0, gxy.shape[0], step):
         _cancel.poll()
-        u = np.hypot(below[:, 0] - gxy[g, 0], below[:, 1] - gxy[g, 1])
-        du = u[1:] - u[:-1]
+        g = gxy[g0 : g0 + step]
+        u = np.hypot(below[:, 0] - g[:, 0][:, None], below[:, 1] - g[:, 1][:, None])
+        du = u[:, 1:] - u[:, :-1]
         ok = du != 0.0
         if not ok.any():
             continue
-        u0, w0 = u[:-1][ok], w[:-1][ok]
-        beta = (w[1:][ok] - w0) / du[ok]
+        u0 = u[:, :-1][ok]
+        w0 = np.broadcast_to(w[:-1], du.shape)[ok]
+        beta = (np.broadcast_to(w[1:], du.shape)[ok] - w0) / du[ok]
         c = w0 - beta * u0
         keep = (beta <= -_CONE_BETA_MIN) & (c <= _CONE_MARGIN * (u0 + np.abs(w0)))
         if keep.any():
@@ -4712,6 +4872,310 @@ def _cone_distinct_rows(hits, a):
     return _cone_u(allr.real, a), allr.imag
 
 
+def _cone_window(bmin, bmax):
+    """A fan seed's slope window: its slopes widened by `_CONE_FAN_REL` of
+    the least."""
+    return bmin - _CONE_FAN_REL * abs(bmin), bmax + _CONE_FAN_REL * abs(bmin)
+
+
+# momwire#2234: the census finds a fan's (group, node) pairs through an index
+# (`_ConeIndex`) instead of one group at a time (`_ConeLoop`, the reference it
+# is gated against to the bit, tests/test_cone_census_2234.py). A fan's rows
+# are the pairs whose slope (z' - zf) / u is in its window; the loop paid
+# fans x groups numpy calls over every below node, ~46 s at 16 sloped radials
+# (850 fan seeds, 28 k groups, 1.7 M pairs) for no cone taken.
+_CONE_INDEX = True
+# The index's u bins an octave: a bin's u_max / u_min < 1 + 1/32, so over a
+# bin zf / u moves by under 1/32 of its largest value and a bin's query in
+# z' / u is the fan's window widened by that much: a superset, which the
+# loop's own test then cuts.
+_CONE_INDEX_BINS = 64
+# Every query window is widened by this fraction of the magnitudes in it
+# (|w_lo| + |w_hi| + 2 |zf| / u_min). A slope computed as (z' - zf) / u and a
+# key computed as z' / u each carry a few ulp of those magnitudes, so a pair
+# the loop holds is never outside its query; 1e-9 is ~1e7 ulp of margin.
+_CONE_INDEX_SLACK = 1e-9
+
+
+class _ConeLoop:
+    """A fan's holdings one above group at a time: the census as momwire#1595
+    wrote it, kept as the reference `_ConeIndex` answers to the bit."""
+
+    def __init__(self, per, a, _windows):
+        self.per, self.a = per, a
+        # `_cone_take` gives a row to the FIRST cone holding it, so a later
+        # fan holds only what no taken fan holds (two seeds' windows can
+        # overlap).
+        self.claimed = [
+            np.zeros((gxy.shape[0], below.shape[0]), dtype=bool)
+            for gxy, _zs, below, _l in per
+        ]
+
+    def hold(self, zf, wlo, whi):
+        """None when the fan holds no pair; else (handle, blo, bhi, u_reach,
+        heights, (u, z) of its distinct rows, rho and u of its lone nodes)."""
+        a = self.a
+        hits, u_reach, held = [], 0.0, []
+        blo, bhi = np.inf, -np.inf
+        for si, (gxy, zs_g, below, lone) in enumerate(self.per):
+            for g in range(gxy.shape[0]):
+                _cancel.poll()
+                rho_b = np.hypot(
+                    np.hypot(below[:, 0] - gxy[g, 0], below[:, 1] - gxy[g, 1]), a
+                )
+                on = rho_b > a
+                u = _cone_u(rho_b, a)
+                on &= u > 0.0
+                sl = np.zeros(u.size)
+                np.divide(below[:, 2] - zf, u, out=sl, where=on)
+                on &= (sl >= wlo) & (sl <= whi)
+                on &= ~self.claimed[si][g]
+                zs = zs_g[g]
+                if not on.any() or not zs.size:
+                    continue
+                held.append((si, g, on))
+                blo = min(blo, float(sl[on].min()))
+                bhi = max(bhi, float(sl[on].max()))
+                # Distinct rows: a node listed twice (a knot two segments
+                # share) asks one row per height, not two.
+                hits.append((np.unique(rho_b[on]), zs, rho_b[on & lone], u[on & lone]))
+                u_reach = max(u_reach, float(u[on].max()))
+        if not hits:
+            return None
+        zset = np.unique(np.concatenate([zs for _rh, zs, _rl, _ul in hits]) + 0.0)
+        ru, rz = _cone_distinct_rows(hits, a)
+        rl = np.concatenate([np.empty(0)] + [rl for _rh, _zs, rl, _ul in hits])
+        ul = np.concatenate([np.empty(0)] + [ul for _rh, _zs, _rl, ul in hits])
+        return held, blo, bhi, u_reach, zset, ru, rz, rl, ul
+
+    def claim(self, held):
+        for si, g, on in held:
+            self.claimed[si][g] |= on
+
+
+class _ConeIndex:
+    """`_ConeLoop`'s holdings from an index over every (side, group, node)
+    pair the loop could hold (rho > a, u > 0, a group with heights): the pairs
+    sorted by (u bin, z' / u). A fan's slope (z' - zf) / u is in [w_lo, w_hi]
+    exactly when z' / u is in [w_lo + zf / u, w_hi + zf / u], which over a
+    bin's [u_lo, u_hi) lies in one range per bin; the pairs in those ranges
+    (`_CONE_INDEX_SLACK` wide of them) are a superset of the fan's, and the
+    loop's own operations on them -- the same rho, u and slope, to the bit --
+    cut it to the fan's. Every quantity `_cone_census` costs is then a min,
+    max, count or distinct set over those pairs, so order-free: the loop's.
+
+    Pairs no fan's window can reach (the windows' and apexes' extremes,
+    widened the same way) are not indexed. The index holds a pair as its
+    sorted key, its code (side, group, node) and a claim flag, 13 bytes,
+    built in two passes over `_CENSUS_CHUNK`-pair chunks (count, then fill),
+    so no per-chunk list is held: the peak is the sort's, ~35 bytes a pair,
+    measured 46 MB at 16 sloped radials (1.3 M pairs indexed) and 105 MB at
+    32 (3.1 M). The C++ twin holds 24 bytes a pair."""
+
+    # Bin b holds u in [(1/2 + j / 2B) 2^e, (1/2 + (j + 1) / 2B) 2^e) for
+    # b = (e + _E0) B + j, B = _CONE_INDEX_BINS: frexp's exponent from -1073
+    # (the least subnormal) to 1024, so b >= 0.
+    _E0 = 1074
+
+    def __init__(self, per, a, windows):
+        self.a = a
+        zfs = [zf for zf, _wlo, _whi in windows]
+        self._reach = (
+            min(zfs),
+            max(zfs),
+            min(wlo for _zf, wlo, _whi in windows),
+            max(whi for _zf, _wlo, whi in windows),
+        )
+        gx, gy, bx, by, bz, lone, zs_n, zs_v, layout = ([] for _ in range(9))
+        ng = nb = base = 0
+        for gxy, zs_g, below, lone_s in per:
+            nz = np.array([zs.size for zs in zs_g], dtype=np.int64)
+            gx.append(gxy[:, 0])
+            gy.append(gxy[:, 1])
+            zs_n.append(nz)
+            zs_v += zs_g
+            bx.append(below[:, 0])
+            by.append(below[:, 1])
+            bz.append(below[:, 2])
+            lone.append(lone_s)
+            layout.append((base, ng, nb, below.shape[0]))
+            base += gxy.shape[0] * below.shape[0]
+            ng += gxy.shape[0]
+            nb += below.shape[0]
+        self.gx, self.gy = np.concatenate(gx), np.concatenate(gy)
+        self.bx, self.by = np.concatenate(bx), np.concatenate(by)
+        self.bz, self.lone = np.concatenate(bz), np.concatenate(lone)
+        self.zs_n = np.concatenate(zs_n)
+        self.zs_at = np.concatenate([[0], np.cumsum(self.zs_n)])
+        self.zs_v = np.concatenate([np.empty(0)] + zs_v)
+        self.base, self.g_at, self.n_at, self.n_b = (
+            np.array(v, dtype=np.int64) for v in zip(*layout, strict=True)
+        )
+        code_t = np.int32 if base < 2**31 else np.int64
+        nbin = (self._E0 + 1025) * _CONE_INDEX_BINS
+        # Pass 1: how many pairs, their keys' extremes, which bins.
+        n, k_min, k_max = 0, np.inf, -np.inf
+        used = np.zeros(nbin, dtype=bool)
+        for _code, key, b in self._pairs(per):
+            n += key.size
+            if key.size:
+                k_min, k_max = (
+                    min(k_min, float(key.min())),
+                    max(k_max, float(key.max())),
+                )
+                used[b] = True
+        self.n = n
+        if not n:
+            return
+        bins = np.flatnonzero(used)
+        e, j = np.divmod(bins, _CONE_INDEX_BINS)
+        e -= self._E0
+        self.u_lo = np.ldexp(0.5 + j / (2.0 * _CONE_INDEX_BINS), e)
+        self.u_hi = np.ldexp(0.5 + (j + 1) / (2.0 * _CONE_INDEX_BINS), e)
+        rank = np.cumsum(used) - 1
+        del used
+        # One sorted key over every bin: bin i's keys shifted to start at
+        # i * span. Rounding is monotone, so a key inside a query range maps
+        # inside the range mapped the same way; bins never overlap (span is
+        # twice the keys' spread, plus one).
+        self.k_min, self.k_max = k_min, k_max
+        self.span = 2.0 * (k_max - k_min) + 1.0
+        # Pass 2: the same pairs, written in place.
+        self.comb = np.empty(n)
+        self.code = np.empty(n, dtype=code_t)
+        at = 0
+        for code, key, b in self._pairs(per):
+            m = key.size
+            np.multiply(rank[b], self.span, out=self.comb[at : at + m])
+            self.comb[at : at + m] += key - k_min
+            self.code[at : at + m] = code
+            at += m
+        order = np.argsort(self.comb)
+        self.comb = self.comb[order]
+        self.code = self.code[order]
+        del order
+        self.claimed = np.zeros(n, dtype=bool)
+
+    def _pairs(self, per):
+        """Per chunk: the codes, keys z' / u and bins of the pairs indexed."""
+        a = self.a
+        z_lo, z_hi, w_lo, w_hi = self._reach
+        z_abs = max(abs(z_lo), abs(z_hi))
+        for base, n_b, (gxy, zs_g, below, _l) in zip(
+            self.base, self.n_b, per, strict=True
+        ):
+            _cancel.poll()
+            has = np.array([zs.size > 0 for zs in zs_g])
+            step = max(1, _CENSUS_CHUNK // below.shape[0])
+            for g0 in range(0, gxy.shape[0], step):
+                g = gxy[g0 : g0 + step]
+                rho = np.hypot(
+                    np.hypot(
+                        below[:, 0] - g[:, 0][:, None], below[:, 1] - g[:, 1][:, None]
+                    ),
+                    a,
+                )
+                u = _cone_u(rho, a)
+                m = (rho > a) & (u > 0.0) & has[g0 : g0 + step][:, None]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    key = below[:, 2] / u
+                    s = _CONE_INDEX_SLACK * (abs(w_lo) + abs(w_hi) + 2.0 * z_abs / u)
+                    m &= (key - z_lo / u >= w_lo - s) & (key - z_hi / u <= w_hi + s)
+                flat = np.flatnonzero(m)
+                u = u.ravel()[flat]
+                mant, ex = np.frexp(u)
+                b = (ex.astype(np.int64) + self._E0) * _CONE_INDEX_BINS + np.floor(
+                    (mant - 0.5) * (2 * _CONE_INDEX_BINS)
+                ).astype(np.int64)
+                yield base + g0 * int(n_b) + flat, key.ravel()[flat], b
+
+    def hold(self, zf, wlo, whi):
+        """`_ConeLoop.hold`, the handle the pairs it holds."""
+        if not self.n:
+            return None
+        a = self.a
+        t1, t2 = zf / self.u_lo, zf / self.u_hi
+        s = _CONE_INDEX_SLACK * (abs(wlo) + abs(whi) + 2.0 * np.abs(t1))
+        lo = np.maximum(wlo + np.minimum(t1, t2) - s, self.k_min) - self.k_min
+        hi = np.minimum(whi + np.maximum(t1, t2) + s, self.k_max) - self.k_min
+        ok = np.flatnonzero(lo <= hi)
+        if not ok.size:
+            return None
+        base = ok * self.span
+        i0 = np.searchsorted(self.comb, base + lo[ok], side="left")
+        cnt = np.searchsorted(self.comb, base + hi[ok], side="right") - i0
+        tot = int(cnt.sum())
+        if not tot:
+            return None
+        idx = np.repeat(i0 - (np.cumsum(cnt) - cnt), cnt) + np.arange(tot)
+        idx = idx[~self.claimed[idx]]
+        code = self.code[idx].astype(np.int64)
+        side = np.searchsorted(self.base, code, side="right") - 1
+        g, q = np.divmod(code - self.base[side], self.n_b[side])
+        g += self.g_at[side]
+        q += self.n_at[side]
+        # `_ConeLoop`'s operations, pair by pair.
+        rho = np.hypot(np.hypot(self.bx[q] - self.gx[g], self.by[q] - self.gy[g]), a)
+        u = _cone_u(rho, a)
+        sl = (self.bz[q] - zf) / u
+        on = (sl >= wlo) & (sl <= whi)
+        if not on.any():
+            return None
+        idx, g, q, rho, u, sl = idx[on], g[on], q[on], rho[on], u[on], sl[on]
+        zset = np.unique(
+            np.concatenate(
+                [
+                    self.zs_v[self.zs_at[i] : self.zs_at[i + 1]]
+                    for i in np.unique(g).tolist()
+                ]
+            )
+            + 0.0
+        )
+        nz = self.zs_n[g]
+        zi = np.repeat(self.zs_at[g] - (np.cumsum(nz) - nz), nz) + np.arange(
+            int(nz.sum())
+        )
+        rows = np.unique(np.repeat(rho, nz) + 1j * self.zs_v[zi])
+        lone = self.lone[q]
+        return (
+            idx,
+            float(sl.min()),
+            float(sl.max()),
+            float(u.max()),
+            zset,
+            _cone_u(rows.real, a),
+            rows.imag,
+            rho[lone],
+            u[lone],
+        )
+
+    def claim(self, idx):
+        self.claimed[idx] = True
+
+
+def _cone_sides(sides, planes):
+    """Per side with two below nodes or more on no plane in `planes`: (above
+    groups' (x, y), per group its heights >= 0, those below nodes, each
+    node's lone flag -- its (x, y) holds no other depth), and the fan
+    candidates every side names (`_cone_candidates`)."""
+    planes = np.asarray(planes, dtype=float)
+    per, cand = [], []
+    for pa, pb in sides:
+        below = pb[pb[:, 2] < 0.0]
+        if planes.size:
+            below = below[~np.isin(below[:, 2], planes)]
+        if below.shape[0] < 2:
+            continue
+        gxy, zg, _glo, _ghi = _grouped(pa, 2)
+        bxy, binv = _xy_groups(below[:, 0], below[:, 1])
+        _zv, zinv = np.unique(below[:, 2] + 0.0, return_inverse=True)
+        pairs = np.unique(np.stack([binv, np.asarray(zinv).ravel()], axis=1), axis=0)
+        lone = (np.bincount(pairs[:, 0], minlength=bxy.shape[0]) == 1)[binv]
+        per.append((gxy, [zs[zs >= 0.0] for zs in zg], below, lone))
+        cand += _cone_candidates(gxy, below)
+    return per, cand
+
+
 def _cone_census(sides, k_p, k_m, a, planes):
     """The cone sheets a fill takes (momwire#1595 option A): each
     (zf, beta_lo, beta_hi, d, heights, p_fan), in fan order.
@@ -4722,7 +5186,7 @@ def _cone_census(sides, k_p, k_m, a, planes):
     two wires). A fan's rows are then counted the way `_cone_take` will take
     them: every (above group, distinct folded rho of a below node) pair
     whose slope is in the fan, times the group's heights, less the
-    corner's. The cost rule charges the
+    corner's (`_ConeIndex`; `_ConeLoop` the reference). The cost rule charges the
     sheet as the exact route is charged -- a column setup each, a member
     `_CONE_ROW_WORTH` -- plus `_CONE_ROW_INTERP` of a member per row
     served, against the setups the rows save (distinct folded rho of the
@@ -4737,69 +5201,25 @@ def _cone_census(sides, k_p, k_m, a, planes):
     exceeds `_CONE_FAN_ERR` is declined whatever it would save."""
     if not _use_cone():
         return []
-    planes = np.asarray(planes, dtype=float)
-    per, cand = [], []
-    for pa, pb in sides:
-        below = pb[pb[:, 2] < 0.0]
-        if planes.size:
-            below = below[~np.isin(below[:, 2], planes)]
-        if below.shape[0] < 2:
-            continue
-        gxy, zg, _glo, _ghi = _grouped(pa, 2)
-        bxy, binv = _xy_groups(below[:, 0], below[:, 1])
-        _zv, zinv = np.unique(below[:, 2] + 0.0, return_inverse=True)
-        pairs = np.unique(np.stack([binv, np.asarray(zinv).ravel()], axis=1), axis=0)
-        lone = (np.bincount(pairs[:, 0], minlength=bxy.shape[0]) == 1)[binv]
-        per.append((gxy, zg, below, lone))
-        cand += _cone_candidates(gxy, below)
+    per, cand = _cone_sides(sides, planes)
     if not cand:
         return []
+    fans = [
+        (zf, *_cone_window(bmin, bmax))
+        for zf, bmin, bmax, n_cand in _cone_fans(cand, a)
+        if n_cand >= 2
+    ]
+    if not fans:
+        return []
+    pairs = (_ConeIndex if _CONE_INDEX else _ConeLoop)(per, a, fans)
     w = _CONE_ROW_WORTH
     taken = []
-    # The nodes a taken fan holds, per side and group: `_cone_take` gives a
-    # row to the FIRST cone holding it, so a later fan is costed on what is
-    # left (two seeds' windows can overlap).
-    claimed = [
-        np.zeros((gxy.shape[0], below.shape[0]), dtype=bool)
-        for gxy, _zg, below, _l in per
-    ]
-    for zf, bmin, bmax, n_cand in _cone_fans(cand, a):
-        if n_cand < 2:
+    for zf, wlo, whi in fans:
+        _cancel.poll()
+        got = pairs.hold(zf, wlo, whi)
+        if got is None:
             continue
-        d0 = _cone_d(zf, a)
-        wlo = bmin - _CONE_FAN_REL * abs(bmin)
-        whi = bmax + _CONE_FAN_REL * abs(bmin)
-        hits, u_reach, held = [], 0.0, []
-        blo, bhi = np.inf, -np.inf
-        for si, (gxy, zg, below, lone) in enumerate(per):
-            for g in range(gxy.shape[0]):
-                _cancel.poll()
-                rho_b = np.hypot(
-                    np.hypot(below[:, 0] - gxy[g, 0], below[:, 1] - gxy[g, 1]), a
-                )
-                on = rho_b > a
-                u = _cone_u(rho_b, a)
-                on &= u > 0.0
-                sl = np.zeros(u.size)
-                np.divide(below[:, 2] - zf, u, out=sl, where=on)
-                on &= (sl >= wlo) & (sl <= whi)
-                on &= ~claimed[si][g]
-                zs = zg[g][zg[g] >= 0.0]
-                if not on.any() or not zs.size:
-                    continue
-                held.append((si, g, on))
-                blo = min(blo, float(sl[on].min()))
-                bhi = max(bhi, float(sl[on].max()))
-                # Distinct rows: a node listed twice (a knot two segments
-                # share) asks one row per height, not two.
-                hits.append((np.unique(rho_b[on]), zs, rho_b[on & lone], u[on & lone]))
-                u_reach = max(u_reach, float(u[on].max()))
-        if not hits:
-            continue
-        zset = np.unique(np.concatenate([zs for _rh, zs, _rl, _ul in hits]) + 0.0)
-        ru, rz = _cone_distinct_rows(hits, a)
-        rl = np.concatenate([np.empty(0)] + [rl for _rh, _zs, rl, _ul in hits])
-        ul = np.concatenate([np.empty(0)] + [ul for _rh, _zs, _rl, ul in hits])
+        held, blo, bhi, u_reach, zset, ru, rz, rl, ul = got
         # The fan's step size S, its linear step's bound, and the coarse
         # pair's nodes: the least p whose error fraction of S is in tolerance.
         fan_f = (abs(k_m) * u_reach + 3.0) * (bhi - blo)
@@ -4817,7 +5237,7 @@ def _cone_census(sides, k_p, k_m, a, planes):
         # The full surface, and a fan's coarse pair at p_fan / `_CONE_P`.
         surfaces = 1.0 if bhi == blo else 1.0 + 2.0 * p_fan / _CONE_P
         best = None
-        d = d0
+        d = _cone_d(zf, a)
         for _step in range(_CONE_D_STEPS + 1):
             n_rows = ru.size - int(np.count_nonzero((ru < d) & (rz < d)))
             n_credit = np.unique(rl[ul >= d]).size
@@ -4856,8 +5276,7 @@ def _cone_census(sides, k_p, k_m, a, planes):
         if n_rows < _SHEET_MIN_ROWS or net < 0.0 or fan_err > _CONE_FAN_ERR:
             _SHEET_STATS["cone_declined_rows"] += n_rows
             continue
-        for si, g, on in held:
-            claimed[si][g] |= on
+        pairs.claim(held)
         taken.append((zf, blo, bhi, d, zset, p_fan))
     return taken
 
@@ -4928,7 +5347,16 @@ def _serve_from_sheets(k_p, k_m, sub, lam_mult, take, plan, out, family):
             else:
                 s_max = float(np.max(sub[:, 1], where=sel, initial=-np.inf)) - v
             sheet = _plane_sheet(
-                k_p, k_m, v, lam_mult, rho_max, s_max, height, depth, family
+                k_p,
+                k_m,
+                v,
+                lam_mult,
+                rho_max,
+                s_max,
+                height,
+                depth,
+                family,
+                plan.sheets,
             )
             if height and plan.lo is not None and plan.lo[k] != plan.hi[k]:
                 # momwire#1860 L2: a snapped window's rows are read AT its

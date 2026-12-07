@@ -18,6 +18,7 @@ from rdflib.store import Store as ReferenceStore
 from rdflib.util import from_n3, guess_format
 
 from ._canonical import GraphCanonicalization
+from ._conformance import _UNSET, _options, _require
 from ._inference import GraphInference, _change_rows
 from ._namespaces import NamespaceBindings
 from ._native import NativeStore
@@ -48,12 +49,21 @@ class RDFLibStore(ReferenceStore):
     formula_aware = False
 
     def __init__(
-        self, backend=None, *, default_identifier=DATASET_DEFAULT_GRAPH_ID, namespaces=None
+        self,
+        backend=None,
+        *,
+        default_identifier=DATASET_DEFAULT_GRAPH_ID,
+        namespaces=None,
+        conformance=_UNSET,
     ):
         super().__init__()
         if backend is not None and not isinstance(backend, (Store, Transaction)):
             raise TypeError("Native Store or Transaction required")
-        self.backend = Store() if backend is None else backend
+        if backend is None:
+            backend = Store(**_options(conformance))
+        else:
+            _require(backend._native, conformance)
+        self.backend = backend
         self.default_identifier = default_identifier
         if namespaces is None:
             if not hasattr(self.backend, "_rdflib_namespaces"):
@@ -165,8 +175,19 @@ class RDFLibStore(ReferenceStore):
             "\n".join(f"PREFIX {prefix}: <{uri}>" for prefix, uri in initNs.items()) + "\n" + source
         )
 
-    def query(self, query, initNs, initBindings, queryGraph, *, _dataset_context=False, **kwargs):
+    def query(
+        self,
+        query,
+        initNs,
+        initBindings,
+        queryGraph,
+        *,
+        _dataset_context=False,
+        conformance=_UNSET,
+        **kwargs,
+    ):
         try:
+            _require(self.backend._native, conformance)
             prepared = False
             if type(query) is not str:
                 from rdflib.plugins.sparql.sparql import Query
@@ -197,6 +218,7 @@ class RDFLibStore(ReferenceStore):
             graph = "" if queryGraph is None else self._graph(queryGraph)
             kind, payload = self.backend._native.query_graph(source, graph, bindings)
         result = Result(kind)
+        result.conformance = self.backend.conformance
         if kind == "ASK":
             result.askAnswer = json.loads(payload)
         elif kind == "SELECT":
@@ -207,11 +229,24 @@ class RDFLibStore(ReferenceStore):
             ]
         else:
             # A requested graph result is newly owned output, never a copy of input storage.
-            result.graph = Graph().parse(data=payload, format="nt")
+            result.graph = Graph(conformance=result.conformance.requested).parse(
+                data=payload, format="nt"
+            )
         return result
 
-    def update(self, update, initNs, initBindings, queryGraph, *, _dataset_context=False, **kwargs):
+    def update(
+        self,
+        update,
+        initNs,
+        initBindings,
+        queryGraph,
+        *,
+        _dataset_context=False,
+        conformance=_UNSET,
+        **kwargs,
+    ):
         try:
+            _require(self.backend._native, conformance)
             source = self._query_source(update, initNs, kwargs)
             bindings = json.dumps(
                 {str(Variable(name)): _encode(term) for name, term in initBindings.items()}
@@ -259,6 +294,8 @@ class Graph(
         namespace_manager=None,
         base=None,
         bind_namespaces="rdflib",
+        *,
+        conformance=_UNSET,
     ):
         identifier = (
             BNode()
@@ -268,11 +305,13 @@ class Graph(
             else URIRef(identifier)
         )
         if isinstance(store, str) and store in {"default", "Memory"}:
-            store = RDFLibStore(default_identifier=identifier)
+            store = RDFLibStore(default_identifier=identifier, conformance=conformance)
         elif isinstance(store, (Store, Transaction)):
-            store = RDFLibStore(store)
+            store = RDFLibStore(store, conformance=conformance)
         elif not isinstance(store, RDFLibStore):
             raise TypeError("Graph requires a native RDFLibStore, Store or Transaction")
+        else:
+            _require(store.backend._native, conformance)
         super().__init__(
             store=store,
             identifier=identifier,
@@ -289,8 +328,10 @@ class Graph(
         initNs=None,
         initBindings=None,
         use_store_provided=True,
+        conformance=_UNSET,
         **kwargs,
     ):
+        _require(self.store.backend._native, conformance)
         if processor != "sparql" or result != "sparql" or not use_store_provided:
             raise ValueError("Graph only supports its native SPARQL processor")
         return self.store.query(
@@ -308,9 +349,11 @@ class Graph(
         initNs=None,
         initBindings=None,
         use_store_provided=True,
+        conformance=_UNSET,
         **kwargs,
     ):
         try:
+            _require(self.store.backend._native, conformance)
             if processor != "sparql" or not use_store_provided:
                 raise ValueError("Graph only supports its native SPARQL processor")
             return self.store.update(
@@ -434,13 +477,17 @@ class StoreDataset(
 
     _turbo_native_graph = True
 
-    def __init__(self, store="default", default_union=False, default_graph_base=None):
+    def __init__(
+        self, store="default", default_union=False, default_graph_base=None, *, conformance=_UNSET
+    ):
         if isinstance(store, str) and store in {"default", "Memory"}:
-            store = RDFLibStore()
+            store = RDFLibStore(conformance=conformance)
         elif isinstance(store, (Store, Transaction)):
-            store = RDFLibStore(store)
+            store = RDFLibStore(store, conformance=conformance)
         elif not isinstance(store, RDFLibStore):
             raise TypeError("StoreDataset requires native storage")
+        else:
+            _require(store.backend._native, conformance)
         super().__init__(
             store=store, default_union=default_union, default_graph_base=default_graph_base
         )
@@ -460,28 +507,37 @@ class StoreDataset(
         return result
 
     @classmethod
-    def from_rdflib(cls, graph):
+    def from_rdflib(cls, graph, *, conformance="current"):
         """Explicitly copy reference RDF terms and graph domains into one native Store."""
         if getattr(graph, "_turbo_native_graph", False):
             raise NotImplementedError("Use copy() for native Graph or Dataset inputs")
         if not isinstance(graph, RDFLibGraph):
             raise TypeError("Expected an RDFLib Graph or Dataset")
         dataset = isinstance(graph, RDFLibDataset)
-        if dataset:
-            default = graph.default_graph.identifier
-            records = (
-                (subject, predicate, obj, None if context == default else context)
-                for subject, predicate, obj, context in graph.quads((None,) * 4)
-            )
-            declared_graphs = (
-                context.identifier for context in graph.graphs() if context.identifier != default
-            )
-        elif graph.context_aware:
+        if not dataset and graph.context_aware:
             raise NotImplementedError("Convert context-aware graphs to rdflib.Dataset first")
-        else:
-            records = ((subject, predicate, obj, None) for subject, predicate, obj in graph)
-            declared_graphs = ()
-        native = NativeStore.from_records(records, declared_graphs, _INPUT_TERMS)
+
+        # Generator bodies defer even iter(graph)/quads()/graphs() until the
+        # native factory has resolved the profile and established its writer.
+        def records():
+            if dataset:
+                default = graph.default_graph.identifier
+                for subject, predicate, obj, context in graph.quads((None,) * 4):
+                    yield subject, predicate, obj, None if context == default else context
+            else:
+                for subject, predicate, obj in graph:
+                    yield subject, predicate, obj, None
+
+        def declared_graphs():
+            if dataset:
+                default = graph.default_graph.identifier
+                for context in graph.graphs():
+                    if context.identifier != default:
+                        yield context.identifier
+
+        native = NativeStore.from_records(
+            records(), declared_graphs(), _INPUT_TERMS, conformance=conformance
+        )
         store = RDFLibStore(Store._from_native(native), namespaces=graph.namespaces())
         return cls._from_store(
             store,
@@ -497,9 +553,11 @@ class StoreDataset(
         axiomatic_triples=False,
         datatype_axioms=False,
         prior_error_messages=None,
+        conformance=_UNSET,
     ):
         """Infer atomically and explicitly materialize only newly added quads."""
         backend = self.store.backend
+        _require(backend._native, conformance)
         if isinstance(backend, Transaction):
             raise NotImplementedError("Delta capture requires a committed memory Store")
         source, target, identifier = self._inference_scope(destination)
@@ -526,7 +584,10 @@ class StoreDataset(
             # An independent indexed result is deliberately requested by this API.
             # The private OWL path consumes committed fresh-import leases instead.
             native = NativeStore.from_records(
-                _change_rows(changes.next_additions), (), _INPUT_TERMS
+                _change_rows(changes.next_additions),
+                (),
+                _INPUT_TERMS,
+                conformance=self.conformance.requested,
             )
             result = type(self)._from_store(
                 RDFLibStore(Store._from_native(native), namespaces=staged.items()),
@@ -602,8 +663,10 @@ class StoreDataset(
         initNs=None,
         initBindings=None,
         use_store_provided=True,
+        conformance=_UNSET,
         **kwargs,
     ):
+        _require(self.store.backend._native, conformance)
         if processor != "sparql" or result != "sparql" or not use_store_provided:
             raise ValueError("StoreDataset only supports its native SPARQL processor")
         return self.store.query(
@@ -622,9 +685,11 @@ class StoreDataset(
         initNs=None,
         initBindings=None,
         use_store_provided=True,
+        conformance=_UNSET,
         **kwargs,
     ):
         try:
+            _require(self.store.backend._native, conformance)
             if processor != "sparql" or not use_store_provided:
                 raise ValueError("StoreDataset only supports its native SPARQL processor")
             return self.store.update(

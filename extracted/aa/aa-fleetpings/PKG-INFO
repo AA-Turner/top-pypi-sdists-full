@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aa-fleetpings
-Version: 4.2.0
+Version: 4.3.0
 Summary: Fleet Ping Tool for Alliance Auth supporting pings via webhooks to Discord.
 Project-URL: Changelog, https://github.com/ppfeufer/aa-fleetpings/blob/master/CHANGELOG.md
 Project-URL: Codecov, https://codecov.io/gh/ppfeufer/aa-fleetpings
@@ -695,13 +695,12 @@ Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
-Requires-Python: <3.15,>=3.11
+Requires-Python: <3.15,>=3.12
 Requires-Dist: allianceauth<6,>=5.2
 Requires-Dist: dhooks-lite>=0.6.1
 Provides-Extra: tests-allianceauth-latest
@@ -743,6 +742,7 @@ ______________________________________________________________________
   - [Discord Ping Examples](#discord-ping-examples)
     - [Pre-Ping](#pre-ping)
     - [Formup: NOW](#formup-now)
+- [Requirements](#requirements)
 - [Installation](#installation)
   - [Bare Metal Installation](#bare-metal-installation)
     - [Step 1: Install the App](#step-1-install-the-app)
@@ -766,6 +766,8 @@ ______________________________________________________________________
   - [Webhook Verification](#webhook-verification)
   - [Default Embed Color](#default-embed-color)
 - [Changelog](#changelog)
+  - [4.3.0 - 2026-12-07](#430---2026-12-07)
+    - [Removed](#removed)
 - [Translation Status](#translation-status)
 - [Contributing](#contributing)
 
@@ -789,6 +791,24 @@ ______________________________________________________________________
 
 ![Discord Ping Example: Formup NOW](https://raw.githubusercontent.com/ppfeufer/aa-fleetpings/master/docs/images/discord-ping-formup-now.jpg "Discord Ping Example: Formup NOW")
 
+<!-- requirements:generated:start -->
+
+## Requirements<a name="requirements"></a>
+
+> [!NOTE]
+>
+> All requirements except Python are installed or updated automatically if needed.
+>
+> If the required Alliance Auth version is higher than your installed version, update Alliance Auth manually first to prevent issues.
+
+| Requirement                                             | Version constraint |
+| ------------------------------------------------------- | ------------------ |
+| Python                                                  | `>=3.12,<3.15`     |
+| [Alliance Auth](https://pypi.org/project/allianceauth/) | `>=5.2,<6`         |
+| [dhooks-lite](https://pypi.org/project/dhooks-lite/)    | `>=0.6.1`          |
+
+<!-- requirements:generated:end -->
+
 ## Installation<a name="installation"></a>
 
 This app is a plugin for Alliance Auth. If you don't have Alliance Auth running already,
@@ -809,7 +829,7 @@ Make sure you're in the virtual environment (venv) of your Alliance Auth install
 Then install the latest version:
 
 ```bash
-pip install aa-fleetpings==4.2.0
+pip install aa-fleetpings==4.3.0
 ```
 
 #### Step 2: Update Your AA Settings<a name="step-2-update-your-aa-settings"></a>
@@ -838,7 +858,7 @@ Continue with the [common setup](#common-setup-steps) steps below.
 Add the app to your `conf/requirements.txt`:
 
 ```text
-aa-fleetpings==4.2.0
+aa-fleetpings==4.3.0
 ```
 
 #### Step 2: Update Your AA Settings<a name="step-2-update-your-aa-settings-1"></a>
@@ -895,7 +915,7 @@ Then run the following commands from your AA project directory (the one that
 contains `manage.py`).
 
 ```bash
-pip install aa-fleetpings==4.2.0
+pip install aa-fleetpings==4.3.0
 
 python manage.py collectstatic
 python manage.py migrate
@@ -908,7 +928,7 @@ Finally, restart your AA supervisor services.
 To update your existing installation of AA Fleet Pings, all you need to do is to update the respective line in your `conf/requirements.txt` file to the latest version.
 
 ```text
-aa-fleetpings==4.2.0
+aa-fleetpings==4.3.0
 ```
 
 Now rebuild your containers:
@@ -972,9 +992,19 @@ defined.
 
 **Default:** #FAA61A
 
+<!-- changelog:generated:start -->
+
 ## Changelog<a name="changelog"></a>
 
-See [CHANGELOG.md](https://github.com/ppfeufer/aa-fleetpings/blob/master/CHANGELOG.md)
+### [4.3.0](https://github.com/ppfeufer/aa-fleetpings/compare/v4.2.0...v4.3.0) - 2026-12-07<a name="430---2026-12-07"></a>
+
+#### Removed<a name="removed"></a>
+
+- Support for Python 3.11
+
+See the [full changelog](https://github.com/ppfeufer/aa-fleetpings/blob/master/CHANGELOG.md).
+
+<!-- changelog:generated:end -->
 
 ## Translation Status<a name="translation-status"></a>
 

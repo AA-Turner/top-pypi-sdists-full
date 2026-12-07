@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: oic
-Version: 1.8.0
+Version: 1.8.1
 Summary: Python implementation of OAuth2 and OpenID Connect
 Home-page: https://github.com/CZ-NIC/pyoidc/
 Author: Roland Hedberg

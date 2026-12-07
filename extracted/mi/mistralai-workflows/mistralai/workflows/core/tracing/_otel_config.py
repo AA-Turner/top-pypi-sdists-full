@@ -16,9 +16,6 @@ from mistralai.extra.observability import (
     default_redaction_policy,
 )
 from opentelemetry import metrics, trace
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import (
     ConsoleMetricExporter,
@@ -43,6 +40,12 @@ from mistralai.workflows.core._logger import get_logger
 from mistralai.workflows.core.auth import TokenProvider
 from mistralai.workflows.core.config.config import OtelRedactionMode
 from mistralai.workflows.core.logging import build_json_log_formatter
+from mistralai.workflows.core.tracing._otel_logging_handler import OtelLoggingHandler
+from mistralai.workflows.core.tracing._otel_logs_compat import (
+    BatchLogRecordProcessor,
+    LoggerProvider,
+    set_logger_provider,
+)
 from mistralai.workflows.core.tracing.exporters import (
     OtelExportOptions,
     _DropOtelExportDiagnosticsFilter,
@@ -80,7 +83,7 @@ _LOG_BODY_ATTRIBUTE = "log.body"
 _TRACES_SHUTDOWN_TIMEOUT_SECONDS = 3.0
 
 
-class _StructlogAwareLoggingHandler(LoggingHandler):
+class _StructlogAwareLoggingHandler(OtelLoggingHandler):
     """Log handler that redacts exported attributes and keeps structlog's private extras out of them.
 
     structlog's ``ProcessorFormatter.wrap_for_formatter`` attaches ``_logger`` (a structlog logger
@@ -90,8 +93,9 @@ class _StructlogAwareLoggingHandler(LoggingHandler):
     warns "Invalid type ... for attribute value" from ``opentelemetry.attributes``.
 
     ``redaction`` (``OTEL_REDACTION``) applies to the attributes here; the body is redacted by the
-    ``_LogBodyRedactor`` in the formatter ``config_otel`` attaches. ``_get_attributes`` is stable
-    across the supported OTel SDK range, unlike the log processor and exporter interfaces.
+    ``_LogBodyRedactor`` in the formatter ``config_otel`` attaches. The base is the SDK's own
+    ``OtelLoggingHandler``, not the OTel SDK's ``LoggingHandler``, which ``opentelemetry-sdk`` 1.46
+    removed, so this works with every OTel SDK release the dependency range allows.
 
     Unlike stdlib handlers, the OTel base ``emit`` does not catch errors, so a record its formatter
     cannot render (a cyclic value, a ``repr()`` that raises) would fail the log call itself, and
@@ -122,11 +126,9 @@ class _StructlogAwareLoggingHandler(LoggingHandler):
         except Exception:
             self.handleError(record)
 
-    def _get_attributes(self, record: logging.LogRecord) -> dict[str, Any]:  # type: ignore[override]
-        # Instance method + super() so a future OTel base change (e.g. staticmethod -> instance
-        # method) keeps working; the ignore covers the current staticmethod declaration upstream.
+    def _get_attributes(self, record: logging.LogRecord) -> dict[str, Any]:
         attributes = super()._get_attributes(record)
-        attributes = {key: value for key, value in (attributes or {}).items() if not key.startswith("_")}
+        attributes = {key: value for key, value in attributes.items() if not key.startswith("_")}
         if self._redaction_policy is None:
             return attributes
         return self._redaction_policy.redact_attributes(attributes)

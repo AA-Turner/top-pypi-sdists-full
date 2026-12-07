@@ -356,6 +356,14 @@ class TestAdminUserBilling:
             json={"status": "active", "cancel_at_period_end": True, "current_period_end": "2031-03-04T05:06:07Z"},
         )
 
+    def test_simulate_for_one_org(self, mock_client):
+        args = _parse("user", "billing", "simulate", "u_1", "active", "--org-id", "o_1")
+        args.func(mock_client, args)
+        mock_client.put.assert_called_once_with(
+            "/api/v1/admin/users/u_1/billing/simulation",
+            json={"status": "active", "cancel_at_period_end": False, "org_id": "o_1"},
+        )
+
     def test_simulate_leaves_the_status_for_serve_to_check(self, mock_client):
         args = _parse("user", "billing", "simulate", "u_1", "suspended")
         args.func(mock_client, args)

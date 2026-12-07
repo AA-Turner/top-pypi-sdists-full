@@ -26,7 +26,8 @@ class CurrentApiKey:
             sandbox (bool): A sandbox (test-mode) key suppresses billing + provisioning. Example: False.
             created_at (datetime.datetime):
             org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            last_used_at (datetime.datetime | None | Unset): When the key last authenticated a request; null if never used.
+            last_used_at (datetime.datetime | None | Unset): When the key last authenticated a request, to within five
+                minutes (the stamp is refreshed at most once per five minutes); null if never used.
             revoked_at (datetime.datetime | None | Unset): Always null on a listed/fetched key — revoked keys are not
                 returned.
     """

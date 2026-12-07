@@ -55,6 +55,10 @@ class ConnectedServer:
             access is being removed by the machine's own agent on its next report.
         created_at (datetime.datetime | Unset):
         line_expires_at (datetime.datetime | None | Unset):
+        discovered_sites (int | Unset): ANS-049. How many web sites the agent found already on this machine (0 until it
+            reports).
+        discovered_panels (list[str] | Unset): ANS-049. Control panels the agent found already installed on this
+            machine.
     """
 
     id: UUID
@@ -78,6 +82,8 @@ class ConnectedServer:
     panel_state: str | Unset = UNSET
     created_at: datetime.datetime | Unset = UNSET
     line_expires_at: datetime.datetime | None | Unset = UNSET
+    discovered_sites: int | Unset = UNSET
+    discovered_panels: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +153,12 @@ class ConnectedServer:
         else:
             line_expires_at = self.line_expires_at
 
+        discovered_sites = self.discovered_sites
+
+        discovered_panels: list[str] | Unset = UNSET
+        if not isinstance(self.discovered_panels, Unset):
+            discovered_panels = self.discovered_panels
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -185,6 +197,10 @@ class ConnectedServer:
             field_dict["created_at"] = created_at
         if line_expires_at is not UNSET:
             field_dict["line_expires_at"] = line_expires_at
+        if discovered_sites is not UNSET:
+            field_dict["discovered_sites"] = discovered_sites
+        if discovered_panels is not UNSET:
+            field_dict["discovered_panels"] = discovered_panels
 
         return field_dict
 
@@ -296,6 +312,10 @@ class ConnectedServer:
 
         line_expires_at = _parse_line_expires_at(d.pop("line_expires_at", UNSET))
 
+        discovered_sites = d.pop("discovered_sites", UNSET)
+
+        discovered_panels = cast(list[str], d.pop("discovered_panels", UNSET))
+
         connected_server = cls(
             id=id,
             label=label,
@@ -318,6 +338,8 @@ class ConnectedServer:
             panel_state=panel_state,
             created_at=created_at,
             line_expires_at=line_expires_at,
+            discovered_sites=discovered_sites,
+            discovered_panels=discovered_panels,
         )
 
         connected_server.additional_properties = d

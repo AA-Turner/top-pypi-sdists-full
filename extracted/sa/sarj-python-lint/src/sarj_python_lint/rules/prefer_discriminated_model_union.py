@@ -20,6 +20,7 @@ from sarj_python_lint.rules._annotation_origins import annotation_reference
 from sarj_python_lint.rules._data_union_discriminator import data_union_diagnostics
 from sarj_python_lint.rules._data_union_producers import ProducerCorrelations
 from sarj_python_lint.rules._declared_contracts import DeclaredContracts
+from sarj_python_lint.rules._flattened_union import flattened_union_diagnostics
 from sarj_python_lint.rules._paths import is_test_path
 from sarj_python_lint.rules._pydantic_field_contract import (
     DECORATOR_SOURCES,
@@ -85,6 +86,19 @@ class _Path:
     guard: ast.If | None = None
 
 
+_LAUNDERED = (
+    "from datetime import datetime\nfrom typing import Annotated, Literal\n\nfrom pydantic import BaseModel, Field\n\n\n"
+    "class ExperimentVerdict(BaseModel):\n    outcome: str\n    reason: str | None = None\n    decided_at: datetime\n\n\n"
+    "class _Winning(BaseModel):\n    outcome: Literal['won']\n\n\n"
+    "class _Indecisive(BaseModel):\n    outcome: Literal['no_clear_winner']\n    reason: str\n\n\n"
+    "type _Decision = Annotated[_Winning | _Indecisive, Field(discriminator='outcome')]\n\n\n"
+    "def decide(calls: int) -> _Decision:\n"
+    "    return _Indecisive(outcome='no_clear_winner', reason='too_few_callers') if calls < 10 else _Winning(outcome='won')\n\n\n"
+    "def verdict(calls: int, now: datetime) -> ExperimentVerdict:\n"
+    "    return ExperimentVerdict.model_validate({**decide(calls).model_dump(), 'decided_at': now})\n"
+)
+
+
 @final
 class PreferDiscriminatedModelUnion(ProjectRule):
     id = "prefer-discriminated-model-union"
@@ -115,6 +129,7 @@ class PreferDiscriminatedModelUnion(ProjectRule):
             "Declared module-level unions of at least two source-visible direct dataclasses, Pydantic BaseModels or TypedDicts require a shared disjoint Literal field. Undecorated variants with one local Pydantic base containing only pass, docstrings or a literal ConfigDict for frozen, strict, extra and hide_input_in_errors are also supported. PEP 604, typing Union, Optional, Annotated, forward references and bounded local aliases are supported; a None branch is allowed.",
             "The explicit-tag policy is a modeling preference: nominal variants already support isinstance narrowing. Explicitly specialized PEP 695 records and direct generic union declarations support ordinary payload parameters. Parameter-dependent tag domains remain uncertain; bounded, defaulted or variadic parameters, bare generic records and specialization through another generic union alias abstain. Scalar/container unions, inline annotations, other inherited variants, behavior classes, unresolved variants and dynamic or ambiguous namespaces are excluded. Imported tag aliases are not resolved; an explicit literal field paired with an unresolved imported or local class domain abstains, as do opaque explicit Literal domains. Qualified imported domains and unsupported computed aliases remain uncertain rather than proving a missing tag.",
             "String, bytes, integer, Boolean and None tag values are supported. Boolean and integer Literal values retain their distinct static types; use identity checks when equality would conflate their runtime values. A bounded hierarchy of shared literal fields may distinguish nested groups; overlapping tags without a further discriminator still fail. Nested Literal domains and transparent Final, ReadOnly, Annotated and local alias wrappers are supported. TypedDict tags must be required; dataclass ClassVar tags must have a value. Direct import-proven InitVar annotations without defaults are constructor inputs rather than instance tags; quoted, wrapped, locally aliased or defaulted InitVar forms remain uncertain. Import-proven typing final decorators preserve record recognition. Explicit Pydantic callable Discriminators, bounded stable reusable metadata, single-value plain local class namespaces, literal immutable tuple projections and imported pydantic.types constructors are respected; source-proven string field names, including local bindings and concatenation, still need Literal fields. Source-proven string discriminator writes through stable aliases invalidate callable coverage; opaque mutation, helper escapes and excessive alias graphs abstain. Module bindings are independent of unrelated local parameters and their attribute writes; class annotation shadows and global rebinding remain excluded. Other runtime configuration and default correctness remain separate contracts. No automatic field addition is safe for every constructor or serializer.",
+            "A record whose fields are exactly those of a same-module tagged union of its own variants (an Annotated union with a Field discriminator, or variants sharing one Literal field) is a flattened copy of that union when a nullable record field is required in only some variants and absent from the rest. The same holds, whatever its field set, for a record the module builds with `Record.model_validate(value.model_dump(...))` where `value` is typed as that union by a parameter or variable annotation or by a same-module function's return annotation.",
             "For nullable-field dependencies, only stable direct module-level import-proven Pydantic BaseModel subclasses with pure direct after model validators are inspected.",
             "Bounded paths may contain finite tag comparisons or literal-container membership, None identity tests, Boolean combinations, nested guards and returns of the same instance. Every rejection region must prove one tag-dependent nullable-field requirement; joint missing-field or independent-tag-axis conditions abstain.",
             "Tags must use imported Literal domains, optionally composed through direct unions, with at least two distinct homogeneous string, integer or Boolean values, optionally including an explicit None state. Mixed primitive families, bool/int equality collisions, open or computed tags abstain. Payloads must explicitly include None in a union, imported Union or Optional.",
@@ -123,8 +138,8 @@ class PreferDiscriminatedModelUnion(ProjectRule):
             "Unsupported Field validation constraints cannot prove non-null payload inhabitance; defaults, aliases and passive metadata remain eligible. Literal exception messages or local assignments of those messages are supported with import-proven builtin rejection types.",
             "Opaque helpers, effectful validators, inherited models, model mutation or escape, ambiguous namespaces, tests and generated files are excluded. The analyzer bounds validator nodes, Boolean depth, paths and rejection regions; complex forms abstain.",
             "This error requires explicit data modeling; it does not require absent payloads in other variants or change external compatibility automatically.",
-            "A separate check inspects direct record constructors with finite Literal, bool or source-resolved Enum/StrEnum tags. A nullable field with a None default (or an omittable TypedDict key) must be consistently supplied with visibly non-null expressions for some observed tags and omitted or passed None for the others.",
-            "Constructor evidence is limited to indexed first-party production code. Ambiguous references, class escapes, subclasses, alternative construction or replacement, positional arguments and keyword unpacking abstain. Only passive record definitions are eligible. Opaque expressions, including bare names and calls of unknown return type, do not establish presence. External callers, structural TypedDict writes and unobserved tag values are outside the proof.",
+            "A separate check inspects direct record constructors with finite Literal, bool or source-resolved Enum/StrEnum tags. A nullable field with a None default (or an omittable TypedDict key) must be consistently supplied by keyword with an expression other than literal None for some observed tags and omitted or passed None for the others.",
+            "Constructor evidence is limited to indexed first-party production code. Ambiguous references, class escapes (excluding builtin isinstance checks and match class patterns), subclasses, alternative construction or replacement, positional arguments and keyword unpacking abstain. Only passive record definitions are eligible, including those with read-only properties, empty tuple defaults or a configuration-only local Pydantic base. With unobserved tag values, only visibly non-null expressions establish presence. External callers, structural TypedDict writes and unobserved tag values are outside the proof.",
         ),
         examples=(
             RuleExample(
@@ -279,6 +294,14 @@ class PreferDiscriminatedModelUnion(ProjectRule):
                 public=True,
             ),
             RuleExample(
+                example_id="union-laundered-through-model-dump",
+                title="A flat verdict is validated from a dump of private tagged variants",
+                outcome=ExampleOutcome.MATCH,
+                files=(ExampleFile.python("app/verdict.py", _LAUNDERED),),
+                focus_path=PurePosixPath("app/verdict.py"),
+                expected_count=1,
+            ),
+            RuleExample(
                 example_id="producer-dependent-payload",
                 scenario="constructor-payload",
                 title="Constructor keywords reveal tag-dependent payloads",
@@ -327,7 +350,7 @@ class PreferDiscriminatedModelUnion(ProjectRule):
     @override
     def prepare(self, indexes: ProjectIndexSet) -> None:
         super().prepare(indexes)
-        self._producer_correlations = ProducerCorrelations(indexes)
+        self._producer_correlations = ProducerCorrelations(indexes, grouped=False)
 
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
@@ -335,6 +358,7 @@ class PreferDiscriminatedModelUnion(ProjectRule):
             return []
         diagnostics = data_union_diagnostics(context, self.code)
         diagnostics.extend(self._constructor_diagnostics(context))
+        diagnostics.extend(flattened_union_diagnostics(context, self.code))
         if "None" not in context.symbol_source or "model_validator" not in context.symbol_source:
             return diagnostics
         provenance = context.static_resource_provenance
@@ -371,7 +395,7 @@ class PreferDiscriminatedModelUnion(ProjectRule):
             unit = prepared.project.unit(context.path)
             if len(prepared.project.source_units) > 1 or (unit is not None and unit.module is not None):
                 return prepared.diagnostics(context, self.code)
-        return ProducerCorrelations(DeclaredContracts(context).project).diagnostics(context, self.code)
+        return ProducerCorrelations(DeclaredContracts(context).project, grouped=False).diagnostics(context, self.code)
 
 
 def _model_requirements(model: ast.ClassDef, context: PythonFileContext) -> list[_Requirement]:

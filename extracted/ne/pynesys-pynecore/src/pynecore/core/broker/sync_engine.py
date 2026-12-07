@@ -1478,6 +1478,22 @@ def _is_composed_leg_coid(event_coid: str, parent_coid: str | None) -> bool:
             and event_coid[len(parent_coid)] in (':', '_'))
 
 
+def _wire_anchor_price(extras: dict) -> float | None:
+    """A journal row's wire-unit conversion price (:data:`JOURNAL_WIRE_QTY_ANCHOR_EXTRA_KEY`).
+
+    :return: The anchor, positive and finite; ``None`` when the row carries none
+        or an unusable one.
+    """
+    raw = extras.get(JOURNAL_WIRE_QTY_ANCHOR_EXTRA_KEY)
+    if not isinstance(raw, (str, int, float)):
+        return None
+    try:
+        price = float(raw)
+    except ValueError:
+        return None
+    return price if price > 0.0 and math.isfinite(price) else None
+
+
 def _retired_exposure(extras: dict, filled: float) -> float:
     """A journal row's retired exposure, clamped into ``[0, filled]``."""
     retired_raw = extras.get(JOURNAL_EXPOSURE_RETIRED_EXTRA_KEY)
@@ -1564,7 +1580,7 @@ def _fill_fee_total(event: OrderEvent, receipt: FillReceipt | None) -> float:
     default) is also what a fill carries when its source had no commission
     data (a fill booked from a snapshot). When a fee event already accounted
     a commission of the fill (its receipt's
-    :attr:`~pynecore.core.broker.storage.FillReceipt.fee`), a fill event of
+    :attr:`~FillReceipt.fee`), a fill event of
     ``0.0`` brings no commission data: the known total stands, rather than a
     reversal of the commission already booked. A non-zero ``fee`` is the
     total as now known.
@@ -6713,6 +6729,31 @@ class OrderSyncEngine:
             rows[row.client_order_id] = filled if row.side == 'buy' else -filled
         return rows
 
+    def _owned_wire_booked_base(self) -> float | None:
+        """The base the run's own fills booked for its wire-unit journal rows.
+
+        Each owned row of :meth:`_durable_owned_rows` converts at its own
+        :data:`JOURNAL_WIRE_QTY_ANCHOR_EXTRA_KEY` (``base = wire / anchor``),
+        the price the plugin converted that row's fills at, so the sum is the
+        base those fills reported to the book.
+
+        :return: The booked base, signed; ``None`` without a store or when an
+            owned row carries no usable anchor.
+        """
+        if self._store_ctx is None:
+            return None
+        owned = self._durable_owned_rows()
+        base = 0.0
+        for row in self._store_ctx.iter_live_orders():
+            wire = owned.get(row.client_order_id)
+            if wire is None:
+                continue
+            anchor = _wire_anchor_price(row.extras or {})
+            if anchor is None:
+                return None
+            base += wire / anchor
+        return base
+
     def _journal_in_book_units(self) -> bool:
         """Whether this run's owned journal quantities share the book's unit.
 
@@ -7001,24 +7042,38 @@ class OrderSyncEngine:
         return loss if total > 0.0 else -loss
 
     def _adoptable_owned_size(
-            self, owned_signed: float, venue_entry_price: float,
+            self, owned_signed: float, venue_entry_price: float, venue_signed: float,
     ) -> float | None:
         """The run-owned exposure startup adoption may take, in the book's unit.
 
         The journal-owned exposure, less a reduction a still-standing report
-        recorded on its rows (:meth:`_reported_unattributed_loss`). A journal
-        in a venue wire unit (:data:`JOURNAL_WIRE_QTY_ANCHOR_EXTRA_KEY`,
-        inverse contracts) converts at the venue position's entry price
-        (``base = wire / price``), the conversion such a venue reports its
-        position at, so a run that holds the whole venue position adopts all
-        of it and a run sharing it with another party adopts only its share.
+        recorded on its rows (:meth:`_reported_unattributed_loss`).
+
+        A journal in a venue wire unit (:data:`JOURNAL_WIRE_QTY_ANCHOR_EXTRA_KEY`,
+        inverse contracts) is converted the way the plugin reports a venue
+        position holding exactly the run's contracts. While the venue holds the
+        contracts the run's own fills booked, it reports the base those fills
+        booked: each row converted at its own anchor
+        (:meth:`_owned_wire_booked_base`), which the venue's average entry price
+        misses by a fraction of a contract whenever a fill landed off its anchor
+        (measured live: bybit-inverse c463, a 179-contract short booked at
+        44992.5 against a 45009.14 average). A venue position matching that
+        booked base is the run's own, whole. Otherwise the contracts convert at
+        the venue position's entry price (``base = wire / price``), the price
+        such a venue reports any other position at, so a run that holds the
+        whole venue position adopts all of it and a run sharing it with another
+        party adopts only its share.
 
         :param owned_signed: :meth:`_durable_owned_signed_size`.
         :param venue_entry_price: The venue position's entry price.
+        :param venue_signed: The venue position, signed, in the book's unit.
         :return: The adoptable exposure, signed; ``None`` when a wire-unit
             journal cannot be converted (no venue entry price).
         """
         if not self._journal_in_book_units():
+            booked = self._owned_wire_booked_base()
+            if booked is not None and booked != 0.0 and _sizes_match(venue_signed, booked):
+                return booked
             if not (venue_entry_price > 0.0 and math.isfinite(venue_entry_price)):
                 return None
             return owned_signed / venue_entry_price
@@ -7403,7 +7458,8 @@ class OrderSyncEngine:
             if adopt_known and self._store_ctx is not None:
                 owned_signed = self._durable_owned_signed_size()
                 self._report_startup_reduction(broker_signed, owned_signed)
-                adoptable = self._adoptable_owned_size(owned_signed, broker_entry_price)
+                adoptable = self._adoptable_owned_size(
+                    owned_signed, broker_entry_price, broker_signed)
                 run_owned = adoptable is not None
                 if (adoptable is not None and not _sizes_match(broker_signed, adoptable)
                         and getattr(self._broker, 'position_port', None) is not None
@@ -10819,7 +10875,7 @@ class OrderSyncEngine:
         such a fill gets one from what identifies its slice: the leg type, the
         side, the order (its client order id, else its venue id) and the
         order's cumulative executed quantity after the slice
-        (:attr:`~pynecore.core.broker.models.ExchangeOrder.filled_qty`, which
+        (:attr:`~ExchangeOrder.filled_qty`, which
         grows with every slice). The same slice delivered again, also as
         journaled before a restart, carries the same id, so it finds the
         receipt and the netting record its first delivery wrote. A fill
@@ -30972,18 +31028,22 @@ class OrderSyncEngine:
                 and self._partial_bracket_engine.has_active_legs_for_intent(
                     old.intent_key,
                 )):
-            # A leg of the bracket holds a close the venue may be executing:
-            # nothing of the bracket is replaced until that close settles from
-            # its evidence (:meth:`_settle_held_partial_bracket_close`, at the
-            # start of the next sync). Cancelling the held leg would race its
-            # own close, and the new intent is no measure of the script's will
-            # yet: the close's fill already shrank the position, so Pine clamps
-            # the exit to it and the builder reads a whole-row exit (measured
-            # live: bybit-inverse cycle 440 ended on the §12 #4 refusal below).
+            # A leg of the bracket, or of a sibling bracket of the same
+            # parent, holds a close the venue may be executing: nothing of the
+            # bracket is replaced until that close settles from its evidence
+            # (:meth:`_settle_held_partial_bracket_close`, at the start of the
+            # next sync). Cancelling the held leg would race its own close, and
+            # the new intent is no measure of the script's will yet: the
+            # close's fill already shrank the position, so Pine clamps every
+            # exit of the parent to it and the builder reads a whole-row exit
+            # (measured live: bybit-inverse cycle 440 ended on the §12 #4
+            # refusal below for the bracket's own close; bybit-spot cycle 530
+            # logged it for ``L-X2`` behind ``L-X1``'s held close).
             held_close = next(
                 (leg.close_attempt_coid
                  for leg in self._partial_bracket_engine.iter_held_trigger_legs()
-                 if leg.intent_key == old.intent_key),
+                 if leg.intent_key == old.intent_key
+                 or (leg.symbol == old.symbol and leg.from_entry == old.from_entry)),
                 None,
             )
             if held_close is not None:
@@ -32041,15 +32101,17 @@ class OrderSyncEngine:
             quarantine forbids venue writes (nothing is scheduled).
         """
         self._raise_if_venue_writes_blocked(coro)
+        future: futures.Future[Any] | None = None
         try:
             if self._loop is None:
                 return asyncio.run(coro)
-            future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-            return future.result(timeout=self._timeout)
+            pending = asyncio.run_coroutine_threadsafe(coro, self._loop)
+            future = pending
+            return pending.result(timeout=self._timeout)
         except _CLASSIFIED_WRITE_ERRORS:
             raise
         except TimeoutError as exc:
-            if self._loop is None or future.done():
+            if future is None or future.done():
                 raise self._untranslated_dispatch_fault(exc, client_order_id) from exc
             _blog_warning(
                 "one-way recovery step outran the %.0fs bridge window; its "

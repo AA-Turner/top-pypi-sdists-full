@@ -30,7 +30,7 @@ class SandboxHydration(BaseModel):
     phase: StrictStr = Field(description="Restore step: `dvol` (docker volumes), `sysdelta` (system files), `images` (saved docker images), `hydrating` (the home directory), `reconciling` (the last check). `degraded` and `stuck` mean a step failed and is retried.")
     entries_done: StrictInt = Field(description="Files, directories and links copied in so far.", alias="entriesDone")
     entries_total: Optional[StrictInt] = Field(description="Files, directories and links this restore copies in. Null for the first seconds, until the system files are counted.", alias="entriesTotal")
-    percent: Optional[StrictInt] = Field(description="entriesDone of entriesTotal, 0-99. Files you change during the restore are yours, not copied, so it can stop short of 99; `hydrated` is the end signal.")
+    percent: Optional[StrictInt] = Field(description="entriesDone of entriesTotal, 0-99. Files you change during the restore are yours, not copied, so it can stop short of 99. Information only: never wait for it.")
     __properties: ClassVar[List[str]] = ["phase", "entriesDone", "entriesTotal", "percent"]
 
     model_config = ConfigDict(

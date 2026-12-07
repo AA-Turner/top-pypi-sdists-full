@@ -130,7 +130,7 @@ fn insert_on_conflict() {
     assert_snapshot!(check("
 create table t(a int unique, b int);
 insert into t values (1, 2) on conflict (a, z) do nothing;
-insert into t values (1, 2) on conflict (excluded.a) do nothing;
+insert into t values (1, 2) on conflict ((excluded.a)) do nothing;
 insert into t values (1, 2) on conflict (a) where b > 0 do update set b = excluded.b + t.b, z = 1 where excluded.y = 1;
 insert into t values (1, 2) on conflict (a) do update set b = b;
 insert into t values (1, 2) on conflict (a) do update set b = (select b);
@@ -148,8 +148,8 @@ insert into t values (1, 2) on conflict (a) do update set (a, b) = (excluded.a, 
       ╰╴
     error: missing `from` clause entry for table `excluded`
       ╭▸ 
-    4 │ insert into t values (1, 2) on conflict (excluded.a) do nothing;
-      ╰╴                                         ━━━━━━━━
+    4 │ insert into t values (1, 2) on conflict ((excluded.a)) do nothing;
+      ╰╴                                          ━━━━━━━━
     error: column `t.z` does not exist
       ╭▸ 
     5 │ insert into t values (1, 2) on conflict (a) where b > 0 do update set b = excluded.b + t.b, z = 1 where excluded.y = 1;
@@ -1320,5 +1320,66 @@ insert into t (a) (values ('1'), ('1000'));
       │                                   ━━━━━━
       │
       ╰ note: a field with precision 3 and scale 0 must round to an absolute value less than `10^3`
+    ");
+}
+
+#[test]
+fn on_conflict_index_collation_and_op_class() {
+    assert_snapshot!(check(r#"
+create table t (n char(4));
+create unique index on t (n collate "C" bpchar_pattern_ops);
+insert into t values ('a') on conflict (n) do nothing;
+alter index t_n_idx rename to x;
+create table tt (n text);
+create unique index on tt ((n collate "C"));
+insert into tt values ('a') on conflict (n) do nothing;
+alter index tt_n_idx rename to x2;
+create table ttt (
+  n text,
+  m text
+);
+create unique index on ttt ((n || m) collate "C");
+insert into ttt values ('a') on conflict (n) do nothing;
+create table fk (a text references tt (n));
+"#), @"
+    error: there is no unique or exclusion constraint matching the `on conflict` specification
+       ╭▸ 
+    15 │ insert into ttt values ('a') on conflict (n) do nothing;
+       ╰╴                                         ━━━
+    ");
+}
+
+#[test]
+fn upsert_returning_star_excludes_excluded() {
+    assert_snapshot!(check("
+create table w (
+  k int primary key,
+  v text
+);
+create table y (a int);
+with t as (
+  insert into w values (1, 'a') on conflict (k) do nothing returning *
+)
+select k from t;
+with t as (
+  insert into w as x
+  values (1, 'a')
+  on conflict (k) do update set v = excluded.v
+  returning *
+)
+select k, v from t;
+with t as (
+  insert into w values (1, 'a') on conflict (k) do nothing returning *
+)
+select * from t join y on t.k = y.a order by k;
+insert into w
+values (1, 'a')
+on conflict (k) do update set v = excluded.v
+returning excluded.k;
+"), @"
+    error: missing `from` clause entry for table `excluded`
+       ╭▸ 
+    25 │ returning excluded.k;
+       ╰╴          ━━━━━━━━
     ");
 }

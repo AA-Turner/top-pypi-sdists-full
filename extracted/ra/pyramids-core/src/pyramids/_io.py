@@ -1425,7 +1425,7 @@ def bytes_to_gdal(
     :func:`weakref.finalize`) when the dataset is no longer needed.
 
     Args:
-        data: Raw bytes of a raster (GeoTIFF, NetCDF, ASCII grid, ...).
+        data: Raw bytes of a raster (GeoTIFF, NetCDFBase, ASCII grid, ...).
         suffix: Extension hint for GDAL's driver detection. Needed only
             for headerless formats (ESRI ASCII grid); for anything with
             a magic header GDAL sniffs the format regardless. Defaults
@@ -1434,7 +1434,7 @@ def bytes_to_gdal(
             always writable at the GDAL level; pyramids enforces the
             access flag itself. Defaults to ``True``.
         open_as_multi_dimensional: Pass ``gdal.OF_MULTIDIM_RASTER`` (used
-            by :class:`~pyramids.netcdf.NetCDF`). Defaults to ``False``.
+            by :class:`~pyramids.netcdf.NetCDFBase`). Defaults to ``False``.
 
     Returns:
         tuple[gdal.Dataset, str]: The opened GDAL dataset and the
@@ -1601,7 +1601,7 @@ class MemoryFile:
             >>> from pyramids import MemoryFile
             >>> from pyramids.dataset import Dataset, GeoReference
             >>> ref = GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326)
-            >>> data = Dataset.from_array(np.ones((1, 3, 4), np.float32), geo_ref=ref).to_bytes()
+            >>> data = Dataset.from_array(np.ones((1, 3, 4), np.float32), geo_ref=ref).io.to_bytes()
             >>> with MemoryFile(data) as mf:
             ...     mf.open().shape
             (1, 3, 4)

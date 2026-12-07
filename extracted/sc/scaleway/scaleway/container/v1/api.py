@@ -6,6 +6,8 @@ from typing import Optional
 from scaleway_core.api import API
 from scaleway_core.bridge import (
     Region as ScwRegion,
+    ScwFile,
+    unmarshal_ScwFile,
 )
 from scaleway_core.utils import (
     WaitForOptions,
@@ -420,6 +422,8 @@ class ContainerV1API(API):
         private_network_id: Optional[str] = None,
         command: Optional[list[str]] = None,
         args: Optional[list[str]] = None,
+        enable_private_endpoint: Optional[bool] = None,
+        enable_default_public_endpoint: Optional[bool] = None,
     ) -> Container:
         """
         Create a new container in a namespace.
@@ -436,14 +440,14 @@ class ContainerV1API(API):
         :param timeout: Processing time limit for the container.
         :param privacy: Privacy policy of the container.
         :param description: Container description.
-        :param image: Image reference (e.g. "rg.fr-par.scw.cloud/my-registry-namespace/image:tag").
+        :param image: Image reference (e.g. with sample image: "rg.fr-par.scw.cloud/serverless-catalog/sample-website:latest").
         :param protocol: Protocol the container uses.
         :param port: Port the container listens on.
         :param https_connections_only: If true, it will allow only HTTPS connections to access your container to prevent it from being triggered by insecure connections (HTTP).
         :param sandbox: Execution environment of the container.
         :param local_storage_limit_bytes: Local storage limit of the container (in bytes).
         :param scaling_option: Parameter used to decide when to scale up or down.
-        :param liveness_probe: If the liveness probe fails, the container will be restarted.
+        :param liveness_probe: If the liveness probe fails, the container will be marked as unhealthy, and won't receive traffic anymore.
         It is performed periodically during the container's lifetime. The liveness probe is not executed until the startup probe (if defined) is successful.
 
         Possible check types:
@@ -459,6 +463,8 @@ class ContainerV1API(API):
         :param private_network_id: When connected to a Private Network, the container can access other Scaleway resources in this Private Network.
         :param command: Command executed when the container starts. This overrides the default command defined in the container image. This is usually the main executable, or ENTRYPOINT script to run.
         :param args: Arguments passed to the command specified in the "command" field. These override the default arguments from the container image, and behave like command-line parameters.
+        :param enable_private_endpoint: When enabled, the container can receive traffic from resources connected to any Private Network within the same VPC.
+        :param enable_default_public_endpoint: When not enabled (set to false), calling the Container through this endpoint will return a 404. Despite this, creating custom domains is still possible.
         :return: :class:`Container <Container>`
 
         Usage:
@@ -505,6 +511,8 @@ class ContainerV1API(API):
                     private_network_id=private_network_id,
                     command=command,
                     args=args,
+                    enable_private_endpoint=enable_private_endpoint,
+                    enable_default_public_endpoint=enable_default_public_endpoint,
                 ),
                 self.client,
             ),
@@ -713,6 +721,8 @@ class ContainerV1API(API):
         private_network_id: Optional[str] = None,
         command: Optional[list[str]] = None,
         args: Optional[list[str]] = None,
+        enable_private_endpoint: Optional[bool] = None,
+        enable_default_public_endpoint: Optional[bool] = None,
     ) -> Container:
         """
         Update the container associated with the specified ID.
@@ -728,14 +738,14 @@ class ContainerV1API(API):
         :param timeout: Processing time limit for the container.
         :param privacy: Privacy policy of the container.
         :param description: Container description.
-        :param image: Image reference (e.g. "rg.fr-par.scw.cloud/my-registry-namespace/image:tag").
+        :param image: Image reference (e.g. with sample image: "rg.fr-par.scw.cloud/serverless-catalog/sample-website:latest").
         :param protocol: Protocol the container uses.
         :param port: Port the container listens on.
         :param https_connection_only: If true, it will allow only HTTPS connections to access your container to prevent it from being triggered by insecure connections (HTTP).
         :param sandbox: Execution environment of the container.
         :param local_storage_limit_bytes: Local storage limit of the container (in bytes).
         :param scaling_option: Parameter used to decide when to scale up or down.
-        :param liveness_probe: If the liveness probe fails, the container will be restarted.
+        :param liveness_probe: If the liveness probe fails, the container will be marked as unhealthy, and won't receive traffic anymore.
         It is performed periodically during the container's lifetime. The liveness probe is not executed until the startup probe (if defined) is successful.
 
         Possible check types:
@@ -751,6 +761,8 @@ class ContainerV1API(API):
         :param private_network_id: When connected to a Private Network, the container can access other Scaleway resources in this Private Network.
         :param command: Command executed when the container starts. This overrides the default command defined in the container image. This is usually the main executable, or ENTRYPOINT script to run.
         :param args: Arguments passed to the command specified in the "command" field. These override the default arguments from the container image, and behave like command-line parameters.
+        :param enable_private_endpoint: When enabled, the container can receive traffic from resources connected to any Private Network within the same VPC.
+        :param enable_default_public_endpoint: When not enabled (set to false), calling the Container through this endpoint will return a 404. Despite this, creating custom domains is still possible.
         :return: :class:`Container <Container>`
 
         Usage:
@@ -795,6 +807,8 @@ class ContainerV1API(API):
                     private_network_id=private_network_id,
                     command=command,
                     args=args,
+                    enable_private_endpoint=enable_private_endpoint,
+                    enable_default_public_endpoint=enable_default_public_endpoint,
                 ),
                 self.client,
             ),
@@ -838,6 +852,35 @@ class ContainerV1API(API):
 
         self._throw_on_error(res)
         return unmarshal_Container(res.json())
+
+    def get_private_endpoint_certificate_authority(
+        self,
+        *,
+        region: Optional[ScwRegion] = None,
+    ) -> ScwFile:
+        """
+        Get the private endpoint certificate authority.
+        When enabling private endpoints for your containers, you need to trust this CA to establish HTTPS connections to them.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :return: :class:`ScwFile <ScwFile>`
+
+        Usage:
+        ::
+
+            result = api.get_private_endpoint_certificate_authority()
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+
+        res = self._request(
+            "GET",
+            f"/containers/v1/regions/{param_region}/private-endpoint-ca",
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_ScwFile(res.json())
 
     def create_domain(
         self,

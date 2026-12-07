@@ -33,8 +33,14 @@ def build_tkv_core(
     kv_sharing_owner: Any | None = None,
     mtp_enabled: bool = False,
     mtp_block_m: int = 1,
+    rel_bias_form: int = 0,
+    verify_width: Any = None,
 ) -> TKVCore:
-    "Builds a per-layer TKVCore with configured attend kernels."
+    """Builds a per-layer TKVCore with configured attend kernels.
+
+    ``rel_bias_form`` is the relative-bias form the layer's verify and decode launches carry
+    (:func:`tkv.rel_bias.rel_bias_form`); ``verify_width``, an object whose ``mtp_block_m`` is the
+    step's verify width, when the engine publishes it per step."""
     from tkv.runtime.attend.decode_attend import DecodeAttend
 
     # ONE rule for TKV_* env: a name that is not a flag in the registry
@@ -95,4 +101,6 @@ def build_tkv_core(
         mtp_block_m=mtp_block_m,
         engine_name="turbo",
         engine=engine,
+        rel_bias_form=rel_bias_form,
+        verify_width=verify_width,
     )

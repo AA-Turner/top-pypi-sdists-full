@@ -1,8 +1,9 @@
 # src/flyshell/descriptors/output.py
 
-from flyshell import BaseDescriptor
+from flyshell.abstract.base_descriptor import BaseDescriptor
 
-from typing import Any, Iterable, Literal, TextIO
+from collections.abc import Iterable
+from typing import Any, Literal, TextIO
 
 OutputMode = Literal["console", "capture", "silent", "tee"]
 VALID_OUTPUT_MODES: frozenset[str] = frozenset({"console", "capture", "silent", "tee"})

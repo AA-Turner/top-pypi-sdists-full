@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio
@@ -50,7 +50,7 @@ def _is_pem_format(path_or_content: bytes | str | Path, extension: str | None) -
     return False
 
 
-async def load_certificate(path_or_content: bytes | str | Path, extension: str | None = None):
+async def load_certificate(path_or_content: bytes | str | Path, extension: str | None = None) -> x509.Certificate:
     content = await get_content(path_or_content)
     if _is_pem_format(path_or_content, extension):
         return x509.load_pem_x509_certificate(content, default_backend())
@@ -329,7 +329,7 @@ def check_certificate(cert: x509.Certificate, application_uri: str, hostname: st
     check certificate if it matches the application_uri and log errors.
     """
     err = False
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if cert.not_valid_after_utc < now:
         _logger.error("certificate is no longer valid: valid until %s", cert.not_valid_after_utc)
         err = True
@@ -346,8 +346,8 @@ def check_certificate(cert: x509.Certificate, application_uri: str, hostname: st
             )
             err = True
         if hostname is not None:
-            san_dns_names = san.value.get_values_for_type(x509.DNSName)
-            if hostname not in san_dns_names:
+            san_dns_names = [name.casefold() for name in san.value.get_values_for_type(x509.DNSName)]
+            if hostname.casefold() not in san_dns_names:
                 _logger.warning(
                     "certificate does not contain the hostname in DNSNames %s. Some applications will check this.",
                     hostname,

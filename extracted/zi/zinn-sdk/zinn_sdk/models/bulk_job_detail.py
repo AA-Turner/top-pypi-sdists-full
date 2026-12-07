@@ -69,6 +69,15 @@ class BulkJobDetail:
             update-policy service `PUT /v1/sites/{id}/wordpress/update-policy` uses, so the bulk path stores, applies and
             re-reads exactly like one site at a time.
 
+            `hardening_apply` (P3-073) applies the Security card's one-click measures on every selected WordPress site
+            through the same service `POST /v1/sites/{siteId}/wordpress/hardening-batch` uses: it reads each site first,
+            applies only what the site still lacks (optionally narrowed to `params.measures`) and records what each measure
+            overwrote, so `hardening_revert` puts back exactly that and undoes only measures applied from this panel. Both
+            need `sites.panel_access`, run on our own fleet only (`unsupported_platform` elsewhere) and always ask for the
+            typed confirmation. The preview rows carry the score kept from each site's last Security read: `current` `X/Y`
+            and `will_be` `(X+fixable)/Y` (`unknown` when never read), and for revert the count of measures applied from
+            this panel and `0`.
+
             **Site actions (V1 parity, row 122) work on every product line, not only WordPress.** Each is the per-site
             control the customer already has, run over a selection by this same durable job, and each demands exactly the
             permission(s) its single-site endpoint demands — `country_lock` needs both `hosting.cdn.manage` and

@@ -6342,6 +6342,10 @@ class InstanceEbsArgsDict(TypedDict):
     """
     The ID of the snapshot.
     """
+    throughput: NotRequired[pulumi.Input[Optional[_builtins.int]]]
+    """
+    The throughput that the volume supports, in MiB/s. This parameter is valid only for gp3 volumes. Valid Range: minimum value of 125, maximum value of 2000.
+    """
     volume_size: NotRequired[pulumi.Input[Optional[_builtins.int]]]
     """
     The size of the volume, in GiBs. You must specify either a snapshot ID or a volume size. If you specify a snapshot, the default is the snapshot size. You can specify a volume size that is equal to or larger than the snapshot size.
@@ -6359,6 +6363,7 @@ class InstanceEbsArgs:
                  iops: pulumi.Input[Optional[_builtins.int]] = None,
                  kms_key_id: pulumi.Input[Optional[_builtins.str]] = None,
                  snapshot_id: pulumi.Input[Optional[_builtins.str]] = None,
+                 throughput: pulumi.Input[Optional[_builtins.int]] = None,
                  volume_size: pulumi.Input[Optional[_builtins.int]] = None,
                  volume_type: pulumi.Input[Optional[_builtins.str]] = None):
         """
@@ -6367,6 +6372,7 @@ class InstanceEbsArgs:
         :param pulumi.Input[_builtins.int] iops: The number of I/O operations per second (IOPS). For gp3, io1, and io2 volumes, this represents the number of IOPS that are provisioned for the volume. For gp2 volumes, this represents the baseline performance of the volume and the rate at which the volume accumulates I/O credits for bursting.
         :param pulumi.Input[_builtins.str] kms_key_id: The identifier of the AWS Key Management Service (AWS KMS) customer managed CMK to use for Amazon EBS encryption. If KmsKeyId is specified, the encrypted state must be true. If the encrypted state is true but you do not specify KmsKeyId, your AWS managed CMK for EBS is used.
         :param pulumi.Input[_builtins.str] snapshot_id: The ID of the snapshot.
+        :param pulumi.Input[_builtins.int] throughput: The throughput that the volume supports, in MiB/s. This parameter is valid only for gp3 volumes. Valid Range: minimum value of 125, maximum value of 2000.
         :param pulumi.Input[_builtins.int] volume_size: The size of the volume, in GiBs. You must specify either a snapshot ID or a volume size. If you specify a snapshot, the default is the snapshot size. You can specify a volume size that is equal to or larger than the snapshot size.
         :param pulumi.Input[_builtins.str] volume_type: The volume type.
         """
@@ -6380,6 +6386,8 @@ class InstanceEbsArgs:
             pulumi.set(__self__, "kms_key_id", kms_key_id)
         if snapshot_id is not None:
             pulumi.set(__self__, "snapshot_id", snapshot_id)
+        if throughput is not None:
+            pulumi.set(__self__, "throughput", throughput)
         if volume_size is not None:
             pulumi.set(__self__, "volume_size", volume_size)
         if volume_type is not None:
@@ -6444,6 +6452,18 @@ class InstanceEbsArgs:
     @snapshot_id.setter
     def snapshot_id(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "snapshot_id", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def throughput(self) -> pulumi.Input[Optional[_builtins.int]]:
+        """
+        The throughput that the volume supports, in MiB/s. This parameter is valid only for gp3 volumes. Valid Range: minimum value of 125, maximum value of 2000.
+        """
+        return pulumi.get(self, "throughput")
+
+    @throughput.setter
+    def throughput(self, value: pulumi.Input[Optional[_builtins.int]]):
+        pulumi.set(self, "throughput", value)
 
     @_builtins.property
     @pulumi.getter(name="volumeSize")
@@ -21539,6 +21559,7 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgsDict(TypedDict):
     """
     Options for logging VPN tunnel activity.
     """
+    phase1_additional_key_exchanges: NotRequired[pulumi.Input[Optional[Sequence[Any]]]]
     phase1_encryption_algorithms: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1EncryptionAlgorithmsRequestListValueArgsDict']]]]]
     """
     One or more encryption algorithms that are permitted for the VPN tunnel for phase 1 IKE negotiations.
@@ -21560,6 +21581,7 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgsDict(TypedDict):
     One or more Diffie-Hellman group numbers that are permitted for the VPN tunnel for phase 1 IKE negotiations.
      Valid values: ``2`` | ``14`` | ``15`` | ``16`` | ``17`` | ``18`` | ``19`` | ``20`` | ``21`` | ``22`` | ``23`` | ``24``
     """
+    phase2_additional_key_exchanges: NotRequired[pulumi.Input[Optional[Sequence[Any]]]]
     phase2_encryption_algorithms: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase2EncryptionAlgorithmsRequestListValueArgsDict']]]]]
     """
     One or more encryption algorithms that are permitted for the VPN tunnel for phase 2 IKE negotiations.
@@ -21636,10 +21658,12 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgs:
                  enable_tunnel_lifecycle_control: pulumi.Input[Optional[_builtins.bool]] = None,
                  ike_versions: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionIkeVersionsRequestListValueArgs']]]] = None,
                  log_options: pulumi.Input[Optional['VpnConnectionVpnTunnelLogOptionsSpecificationArgs']] = None,
+                 phase1_additional_key_exchanges: pulumi.Input[Optional[Sequence[Any]]] = None,
                  phase1_encryption_algorithms: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1EncryptionAlgorithmsRequestListValueArgs']]]] = None,
                  phase1_integrity_algorithms: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1IntegrityAlgorithmsRequestListValueArgs']]]] = None,
                  phase1_lifetime_seconds: pulumi.Input[Optional[_builtins.int]] = None,
                  phase1dh_group_numbers: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1dhGroupNumbersRequestListValueArgs']]]] = None,
+                 phase2_additional_key_exchanges: pulumi.Input[Optional[Sequence[Any]]] = None,
                  phase2_encryption_algorithms: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase2EncryptionAlgorithmsRequestListValueArgs']]]] = None,
                  phase2_integrity_algorithms: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase2IntegrityAlgorithmsRequestListValueArgs']]]] = None,
                  phase2_lifetime_seconds: pulumi.Input[Optional[_builtins.int]] = None,
@@ -21718,6 +21742,8 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgs:
             pulumi.set(__self__, "ike_versions", ike_versions)
         if log_options is not None:
             pulumi.set(__self__, "log_options", log_options)
+        if phase1_additional_key_exchanges is not None:
+            pulumi.set(__self__, "phase1_additional_key_exchanges", phase1_additional_key_exchanges)
         if phase1_encryption_algorithms is not None:
             pulumi.set(__self__, "phase1_encryption_algorithms", phase1_encryption_algorithms)
         if phase1_integrity_algorithms is not None:
@@ -21726,6 +21752,8 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgs:
             pulumi.set(__self__, "phase1_lifetime_seconds", phase1_lifetime_seconds)
         if phase1dh_group_numbers is not None:
             pulumi.set(__self__, "phase1dh_group_numbers", phase1dh_group_numbers)
+        if phase2_additional_key_exchanges is not None:
+            pulumi.set(__self__, "phase2_additional_key_exchanges", phase2_additional_key_exchanges)
         if phase2_encryption_algorithms is not None:
             pulumi.set(__self__, "phase2_encryption_algorithms", phase2_encryption_algorithms)
         if phase2_integrity_algorithms is not None:
@@ -21815,6 +21843,15 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgs:
         pulumi.set(self, "log_options", value)
 
     @_builtins.property
+    @pulumi.getter(name="phase1AdditionalKeyExchanges")
+    def phase1_additional_key_exchanges(self) -> pulumi.Input[Optional[Sequence[Any]]]:
+        return pulumi.get(self, "phase1_additional_key_exchanges")
+
+    @phase1_additional_key_exchanges.setter
+    def phase1_additional_key_exchanges(self, value: pulumi.Input[Optional[Sequence[Any]]]):
+        pulumi.set(self, "phase1_additional_key_exchanges", value)
+
+    @_builtins.property
     @pulumi.getter(name="phase1EncryptionAlgorithms")
     def phase1_encryption_algorithms(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1EncryptionAlgorithmsRequestListValueArgs']]]]:
         """
@@ -21866,6 +21903,15 @@ class VpnConnectionVpnTunnelOptionsSpecificationArgs:
     @phase1dh_group_numbers.setter
     def phase1dh_group_numbers(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VpnConnectionPhase1dhGroupNumbersRequestListValueArgs']]]]):
         pulumi.set(self, "phase1dh_group_numbers", value)
+
+    @_builtins.property
+    @pulumi.getter(name="phase2AdditionalKeyExchanges")
+    def phase2_additional_key_exchanges(self) -> pulumi.Input[Optional[Sequence[Any]]]:
+        return pulumi.get(self, "phase2_additional_key_exchanges")
+
+    @phase2_additional_key_exchanges.setter
+    def phase2_additional_key_exchanges(self, value: pulumi.Input[Optional[Sequence[Any]]]):
+        pulumi.set(self, "phase2_additional_key_exchanges", value)
 
     @_builtins.property
     @pulumi.getter(name="phase2EncryptionAlgorithms")

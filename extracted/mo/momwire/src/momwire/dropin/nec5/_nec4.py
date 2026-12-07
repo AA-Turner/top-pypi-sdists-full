@@ -458,7 +458,13 @@ def _served_shape(text: str, deck, echo_at, further) -> list[tuple[int, object]]
 
 # The bases on which this slot refuses a wire listed twice (momwire#2107)
 # rather than solving it: the sinusoidal, bs2 and bs1 bases (Steve, 11-22;
-# bs2 and bs1 print the same residue). The #1042
+# bs2 and bs1 print the same residue), and hmatrix and arrayblock (Steve,
+# 12-06: measured on the duplicate decks, a parasite listed twice prints
+# 43.95 ohm on both where the deck without its copy prints
+# 65.22), and sg (Steve, 12-06: "sg should do what bs2 does"; 61.2 against
+# 65.1 ohm on the parasite deck, 780.7 against 793.4 on the tee arm). The C++
+# run half serves sinusoidal and bs2 only; the other bases build in Python
+# and refuse here, and the C++ seam, which also reads sg, refuses it too. The #1042
 # merge does not reach this route whole: the nec4 dialect's mesh cuts a wire
 # into pieces, so a copy merges piece by piece, and the pieces at its ends,
 # joined differently from their twins', stay in place; Z is singular and the
@@ -466,7 +472,9 @@ def _served_shape(text: str, deck, echo_at, further) -> list[tuple[int, object]]
 # at its geometry check (black box, 11-22: the 12 duplicate decks of
 # tests/test_nec4_run_core.py's CASES, and dup_reversed_rp_ne_pq). The C++
 # run half asks the same question (`nec4::duplicate_wire_refusal`).
-_REFUSES_DUPLICATES = frozenset({"sinusoidal", "bs2", "bs1"})
+_REFUSES_DUPLICATES = frozenset(
+    {"sinusoidal", "bs2", "bs1", "hmatrix", "arrayblock", "sg"}
+)
 
 
 def _tag_list(tags: list[int]) -> str:
@@ -479,7 +487,7 @@ def _tag_list(tags: list[int]) -> str:
     return "tags " + ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
-def duplicate_wire_refusal(structure) -> str | None:
+def duplicate_wire_refusal(structure, *, portal: bool = False) -> str | None:
     """The sentence refusing a deck that lists a wire twice, or ``None``.
 
     ``structure`` is the deck's :class:`~momwire.deck._nec2_geometry.
@@ -490,6 +498,13 @@ def duplicate_wire_refusal(structure) -> str | None:
     rounding of a transform), so a ``GM`` that moves without copying is not
     one. Each pair is named by the deck's own ``GW`` tags, and the copy (the
     later row of the pair) is the one the sentence says to delete.
+
+    ``portal`` is the NEC-2 portal's refusal of the same deck (momwire#2115):
+    the same set of tags and the same copy, and a middle sentence about what
+    that engine does, since licensed NEC-2 answers such a deck (the conductor
+    once) and the NEC-4.2 sentence's "refuses such a deck too" would be false
+    there.  The default is the NEC-4.2 slot's, whose C++ run half says it
+    word for word.
     """
     from ..._wire_spec import find_duplicated_wires
 
@@ -511,6 +526,17 @@ def duplicate_wire_refusal(structure) -> str | None:
     named = "; ".join(_tag_list(tags) for tags in list(sets.values())[:6])
     if len(sets) > 6:
         named += f"; and {len(sets) - 6} more sets"
+    if portal:
+        return (
+            f"the deck lists a wire more than once: the GW wires of {named} "
+            f"coincide, end for end in either direction, so each set is one "
+            f"conductor written more than once and the current has no unique "
+            f"split between the copies. This engine's NEC-2 portal meshes "
+            f"each wire in pieces on this basis and cannot merge the copies "
+            f"whole, so it would print rounding residue for the pieces left "
+            f"over: delete the {'copy' if len(copies) == 1 else 'copies'} "
+            f"({_tag_list(copies)}) and run the deck again - momwire#2115"
+        )
     return (
         f"the deck lists a wire more than once: the GW wires of {named} "
         f"coincide, end for end in either direction, so each set is one "

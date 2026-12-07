@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -708,7 +709,7 @@ class JobSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "job_search.theirstack", dict(input), options
         )
-        return RunResult[JobSearchTheirstackData].model_validate(raw)
+        return parse_run_result(raw, JobSearchTheirstackData)
 
 
 class AsyncJobSearchNamespace:
@@ -736,4 +737,4 @@ class AsyncJobSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "job_search.theirstack", dict(input), options
         )
-        return RunResult[JobSearchTheirstackData].model_validate(raw)
+        return parse_run_result(raw, JobSearchTheirstackData)

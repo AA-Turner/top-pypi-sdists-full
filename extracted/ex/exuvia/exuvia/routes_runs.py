@@ -17,6 +17,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from . import auth
 from .exports import code_archive, zip_response
 from .http_util import resolve_params
 from .pushing import format_of, max_bytes
@@ -81,9 +82,28 @@ class BackfillReq(BaseModel):
     force: bool = False
 
 
+class PublishReq(BaseModel):
+    params: dict[str, Any] | None = None
+    # Forget what was published and send the whole output again (after the
+    # table was emptied or rebuilt outside exuvia, say).
+    full: bool = False
+
+
+class StateReq(BaseModel):
+    state: dict[str, Any]
+
+
 class ScheduleReq(BaseModel):
     paused: bool | None = None
     cron: str | None = None  # "" turns the schedule off; null drops the override
+
+
+def _node(ctx: Ctx, name: str) -> Any:
+    _need(ctx.ws, name)
+    node = ctx.ws.graph.nodes.get(name)
+    if node is None:
+        raise HTTPException(404, f"no node named {name}")
+    return node
 
 
 def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
@@ -111,6 +131,52 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ok, report = await node_report(ctx.ws, name, params, finals)
         return {"ok": ok, "params": params, "running": False, **report}
 
+    @r.get("/nodes/{name}/publish")
+    def publish_status(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Where the node publishes its output (its ``publish``), the
+        destination's kind and where it is set up (never its settings), and
+        how each publish of it last went: ``status``, one entry per
+        parameter set and table, with ``ok``, ``error``, ``commit_id`` and
+        how many ``partitions`` the table holds from it."""
+        node = _node(ctx, name)
+        return ctx.ws.publish_status(node.name)
+
+    @r.post("/nodes/{name}/publish")
+    async def publish_node(name: str, body: PublishReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Publish the node's current output now: what its table lacks, or
+        with ``full`` all of it. For a publish that failed after its run, or
+        a table that was emptied. Answers ``{ok, written, dropped,
+        commit_id}`` or ``{ok: false, error}``."""
+        node = _node(ctx, name)
+        if not node.publish:
+            raise HTTPException(400, f'{name} publishes nowhere: give it publish="<destination>:<table>"')
+        params = resolve_params(ctx.ws, body.params)
+        _, key = ctx.ws.node_params(name, params)
+        return await ctx.ws.publish_now(name, key, full=body.full)
+
+    @r.get("/nodes/{name}/state")
+    def node_state(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the node keeps between its runs (``exuvia.state()``): ``state``,
+        and the run that last saved it (``run_id``; null when it was set
+        here) and when."""
+        _need(ctx.ws, name)
+        st = ctx.ws.store.node_state(name) or {"data": {}, "run_id": None, "updated_at": None, "updated_by": None}
+        return {"node": name, "state": st["data"], "run_id": st["run_id"], "updated_at": st["updated_at"],
+                "updated_by": st["updated_by"]}
+
+    @r.put("/nodes/{name}/state")
+    def set_node_state(name: str, body: StateReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Replace what the node keeps between its runs, e.g. ``{"state": {}}``
+        to start a sweep over, or a cursor set back. Its next run gets it."""
+        _need(ctx.ws, name)
+        import exuvia
+
+        text = json.dumps(body.state, sort_keys=True)
+        if len(text.encode()) > exuvia.STATE_MAX_BYTES:
+            raise HTTPException(413, f"a node's state is at most {exuvia.STATE_MAX_BYTES / 1e6:g} MB of JSON")
+        ctx.ws.store.set_node_state(name, body.state, updated_by=auth.current_id())
+        return node_state(name, ctx)
+
     @r.post("/nodes/{name}/push")
     async def push_node(
         name: str,
@@ -127,7 +193,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ``push``; new output cascades downstream, unless ``cascade=false``:
         then nothing downstream runs until ``POST /api/cascade`` names this
         node with the others pushed alongside it. ``cascade`` in the answer
-        lists the nodes downstream it started."""
+        lists the nodes downstream it started, ``up_to_date`` and
+        ``already_running`` those it left alone, as ``POST /api/cascade``."""
         ws = ctx.ws
         _need(ws, name)
         # A page on another site can POST a form or a no-cors fetch here
@@ -174,15 +241,19 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         if run.get("status") != "success":
             raise HTTPException(422, f"the pushed data could not be read: {run.get('error')} (run {run.get('id')})")
         run.pop("log", None)
-        return {"ok": True, "run": run, "cascade": run.pop("cascade", [])}
+        return {
+            "ok": True, "run": run, "cascade": run.pop("cascade", []),
+            "up_to_date": run.pop("up_to_date", []), "already_running": run.pop("already_running", {}),
+        }
 
     @r.post("/cascade")
     async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
         made with ``cascade=false``. ``cascade`` lists the nodes it started,
-        ``up_to_date`` those downstream that were fresh, or that a run already
-        going brings up to date, and are left alone.
+        ``up_to_date`` those downstream that were fresh, and
+        ``already_running`` those a run already going brings up to date
+        ({node: that run's id}): both are left alone.
         ``wait`` (seconds) waits for it and reports as ``POST /api/run``
         does."""
         ws = ctx.ws
@@ -193,11 +264,12 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             _need(ws, n)
         params = resolve_params(ws, body.params)
         try:
-            targets, task, up_to_date = ws.cascade_from(nodes, params)
+            targets, task, up_to_date, running = ws.cascade_from(nodes, params)
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         out: dict[str, Any] = {
-            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date, "params": params,
+            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date,
+            "already_running": running, "params": params,
         }
         if body.wait is None or task is None:
             return out

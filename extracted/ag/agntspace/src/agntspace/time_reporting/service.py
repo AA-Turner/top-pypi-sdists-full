@@ -20,6 +20,7 @@ from decimal import Decimal
 import aiosqlite
 
 from agntspace.infra.timezone import get_tz, to_local
+from agntspace.time_reporting import client_report, reporting
 from agntspace.time_reporting.calc import (
     WEEKDAYS,
     elapsed_minutes,
@@ -32,10 +33,12 @@ from agntspace.time_reporting.calc import (
     parse_duration,
     parse_rate,
     period_bounds,
+    period_end,
     price_entry,
     resolve_planned_end,
     resolve_rates,
     resolve_started_at,
+    round_anchor,
     slugify_code,
     sum_money,
     valid_color,
@@ -46,9 +49,67 @@ from agntspace.time_reporting.calc import (
     year_schedule,
 )
 from agntspace.time_reporting.errors import TimeError
-from agntspace.time_reporting.policy import load_time_config
+from agntspace.time_reporting.policy import load_time_config, round_fits_clock, timer_round
 
 log = logging.getLogger(__name__)
+
+# The groupings the report's flat ``rows`` supported before report v2; their
+# row keys stay as they were. Any other grouping's rows come from the engine.
+_LEGACY_ROW_GROUPS = ("project", "subproject", "task", "code", "day")  # arch:deterministic — response-shape compatibility
+
+# A week is open, submitted, approved or rejected. Submitted and approved lock
+# its days; rejected is open again, with the reviewer's comment.
+_LOCKED_WEEK = ("submitted", "approved")  # arch:deterministic — week state names, a state machine
+_REVIEW_STATES = ("submitted", "approved", "rejected")  # arch:deterministic — week state names, a state machine
+_REVIEW_TEXT_MAX = 2000  # arch:deterministic — a storage bound on a free-text comment, not a content rule
+
+
+def _locked_week(state: str) -> str:
+    """'a submitted week' or 'an approved week' for a lock refusal."""
+    return f"an {state} week" if state[:1] in "aeiou" else f"a {state} week"
+
+
+def _client_report_out(row) -> dict:
+    try:
+        entry_ids = [int(item) for item in json.loads(row["entry_ids"] or "[]")]
+    except (TypeError, ValueError):
+        entry_ids = []
+    try:
+        amounts = json.loads(row["amounts_json"] or "{}")
+    except ValueError:
+        amounts = {}
+    return {
+        "id": row["id"],
+        "client_slug": row["client_slug"],
+        "client_title": row["client_title"] or row["client_slug"],
+        "start": row["start_date"],
+        "end": row["end_date"],
+        "language": row["language"],
+        "include_amounts": bool(row["include_amounts"]),
+        "file_project": row["file_project"],
+        "pdf_file": row["pdf_file"],
+        "csv_file": row["csv_file"],
+        "entry_ids": entry_ids,
+        "entry_count": len(entry_ids),
+        "minutes": int(row["minutes"]),
+        "hours": format_hours(int(row["minutes"])),
+        "amounts": amounts if isinstance(amounts, dict) else {},
+        "created_at": row["created_at"],
+        "status": "sent" if row["sent_at"] else "prepared",
+        "sent_at": row["sent_at"] or "",
+        "sent_account": row["sent_account"],
+        "sent_to": row["sent_to"],
+        "sent_cc": row["sent_cc"],
+        "message_id": row["message_id"],
+    }
+
+
+def _review_text(value: str | None) -> str:
+    text = (value or "").strip()
+    if len(text) > _REVIEW_TEXT_MAX:
+        raise TimeError("time_comment_too_long", f"Keep the comment under {_REVIEW_TEXT_MAX} characters.")
+    return text
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS time_entries (
@@ -116,7 +177,31 @@ CREATE TABLE IF NOT EXISTS time_settings (
 CREATE TABLE IF NOT EXISTS time_weeks (
     week_start TEXT PRIMARY KEY,
     status TEXT NOT NULL,
-    submitted_at TEXT
+    submitted_at TEXT,
+    decided_at TEXT,
+    comment TEXT NOT NULL DEFAULT '',
+    reopen_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS time_client_reports (
+    id TEXT PRIMARY KEY,
+    client_slug TEXT NOT NULL,
+    client_title TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en',
+    include_amounts INTEGER NOT NULL DEFAULT 0,
+    file_project TEXT NOT NULL DEFAULT '',
+    pdf_file TEXT NOT NULL DEFAULT '',
+    csv_file TEXT NOT NULL DEFAULT '',
+    entry_ids TEXT NOT NULL DEFAULT '[]',
+    minutes INTEGER NOT NULL DEFAULT 0,
+    amounts_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    sent_account TEXT NOT NULL DEFAULT '',
+    sent_to TEXT NOT NULL DEFAULT '',
+    sent_cc TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS time_timer (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -126,7 +211,8 @@ CREATE TABLE IF NOT EXISTS time_timer (
     task_slug TEXT NOT NULL DEFAULT '',
     time_code TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
-    planned_end_at TEXT
+    planned_end_at TEXT,
+    stop_at TEXT
 );
 CREATE TABLE IF NOT EXISTS time_budgets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -240,6 +326,11 @@ class TimeReportingService:
         self._now = now_fn or (lambda: datetime.now(UTC))
         self._config_dir = config_dir
         self._calendar_store = None
+        self._people = None
+
+    def attach_people(self, people: object | None) -> None:
+        """Contacts are built later than this service. Clients show as slugs until it is set."""
+        self._people = people
 
     def attach_calendar(self, store: object | None) -> None:
         """The calendar is built later than this service. Drafts stay empty until it is set."""
@@ -252,6 +343,8 @@ class TimeReportingService:
         await self._migrate_code_budgets()
         await self._migrate_holiday_minutes()
         await self._migrate_calendar_key()
+        await self._migrate_week_review()
+        await self._migrate_reported_in()
         await self._seed()
 
     def _config(self) -> dict:
@@ -299,11 +392,17 @@ class TimeReportingService:
         await self._db.commit()
 
     async def _migrate_timer(self) -> None:
-        """Add ``planned_end_at`` on vaults created before the timer carried a plan."""
+        """Add the timer columns vaults created before them lack."""
         async with self._db.execute("PRAGMA table_info(time_timer)") as cur:
             columns = {row["name"] for row in await cur.fetchall()}
-        if columns and "planned_end_at" not in columns:
-            await self._db.execute("ALTER TABLE time_timer ADD COLUMN planned_end_at TEXT")
+        if not columns:
+            return
+        changed = False
+        for column in ("planned_end_at", "stop_at"):
+            if column not in columns:
+                await self._db.execute(f"ALTER TABLE time_timer ADD COLUMN {column} TEXT")
+                changed = True
+        if changed:
             await self._db.commit()
 
     async def _migrate_code_budgets(self) -> None:
@@ -315,6 +414,28 @@ class TimeReportingService:
         await self._db.execute("ALTER TABLE time_codes ADD COLUMN budget_minutes INTEGER")
         await self._db.execute(
             "ALTER TABLE time_codes ADD COLUMN budget_period TEXT NOT NULL DEFAULT ''",
+        )
+        await self._db.commit()
+
+    async def _migrate_reported_in(self) -> None:
+        """An entry names the client report that sent it, so it is not reported twice."""
+        async with self._db.execute("PRAGMA table_info(time_entries)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        if not columns or "reported_in" in columns:
+            return
+        await self._db.execute("ALTER TABLE time_entries ADD COLUMN reported_in TEXT NOT NULL DEFAULT ''")
+        await self._db.commit()
+
+    async def _migrate_week_review(self) -> None:
+        """Weeks can be approved or rejected. Older tables stored the submission only."""
+        async with self._db.execute("PRAGMA table_info(time_weeks)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        if not columns or "decided_at" in columns:
+            return
+        await self._db.execute("ALTER TABLE time_weeks ADD COLUMN decided_at TEXT")
+        await self._db.execute("ALTER TABLE time_weeks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+        await self._db.execute(
+            "ALTER TABLE time_weeks ADD COLUMN reopen_reason TEXT NOT NULL DEFAULT ''",
         )
         await self._db.commit()
 
@@ -388,6 +509,7 @@ class TimeReportingService:
             "minutes_per_day": minutes_per_day,
             "working_weekdays": _stored_weekdays(stored.get("working_weekdays"), policy),
             "holiday_calendar": stored.get("holiday_calendar") or "",
+            **_stored_round(stored, policy),
         }
 
     async def catalog(self) -> dict:
@@ -412,6 +534,10 @@ class TimeReportingService:
                 "budget_count_kinds": policy["budget_count_kinds"],
                 "code_budget_periods": policy["code_budget_periods"],
                 "hours_per_day": policy["hours_per_day"],
+                "timer_focus_minutes": policy["timer_focus_minutes"],
+                "timer_break_minutes": policy["timer_break_minutes"],
+                "timer_align_clock": policy["timer_align_clock"],
+                "timer_presets": policy["timer_presets"],
                 "working_weekdays": policy["working_weekdays"],
                 "year_cover_kinds": policy["year_cover_kinds"],
                 "weekdays": list(WEEKDAYS),
@@ -422,9 +548,15 @@ class TimeReportingService:
             },
         }
 
-    async def get_timer(self) -> dict | None:
+    async def _timer_row(self) -> dict | None:
+        """The stored timer as it is, without stopping one that is due."""
         async with self._db.execute("SELECT * FROM time_timer WHERE id = 1") as cur:
             row = await cur.fetchone()
+        return dict(row) if row is not None else None
+
+    async def get_timer(self) -> dict | None:
+        await self._finish_due_timer()
+        row = await self._timer_row()
         if row is None:
             return None
         started = _parse_stamp(row["started_at"])
@@ -432,16 +564,51 @@ class TimeReportingService:
         labels = await self._timer_labels(
             row["project_slug"], row["subproject_slug"], row["task_slug"], row["time_code"],
         )
+        rounds = await self._timer_rounds_for(started)
         return {
             "started_at": row["started_at"],
             "planned_end_at": row["planned_end_at"] or None,
+            "stop_at": row.get("stop_at") or None,
+            "period_end_at": self._period_end(row, rounds),
             "project_slug": row["project_slug"],
             "subproject_slug": row["subproject_slug"],
             "task_slug": row["task_slug"],
             "time_code": row["time_code"],
             "note": row["note"],
             "elapsed_seconds": elapsed,
+            "rounds": rounds,
             **labels,
+        }
+
+    def _period_end(self, row: dict, rounds: dict) -> str | None:
+        """When the period the running timer is in ends: the work, the break or the plan."""
+        anchor = _parse_stamp(rounds.get("anchor_at"))
+        if anchor is None:
+            return None
+        end = period_end(
+            self._now(),
+            anchor=anchor,
+            focus_minutes=int(rounds["focus_minutes"]),
+            break_minutes=int(rounds["break_minutes"]),
+            planned_end=_parse_stamp(row.get("planned_end_at")),
+        )
+        return end.isoformat()
+
+    async def _timer_rounds_for(self, started: datetime | None) -> dict:
+        """The round the running timer is drawn in, and where its first round began."""
+        policy = self._config()["policy"]
+        chosen = _stored_round(await self._setting_map(), policy)
+        focus = chosen["timer_focus_minutes"]
+        rest = chosen["timer_break_minutes"]
+        aligned = chosen["timer_align_clock"]
+        anchor = started
+        if started is not None and aligned:
+            anchor = round_anchor(started, round_minutes=focus + rest, zone=get_tz())
+        return {
+            "focus_minutes": focus,
+            "break_minutes": rest,
+            "align_clock": aligned,
+            "anchor_at": anchor.isoformat() if anchor is not None else None,
         }
 
     async def _timer_labels(
@@ -508,16 +675,21 @@ class TimeReportingService:
             day_targets=await self._day_targets(),
         )
         async with self._db.execute(
-            "SELECT status FROM time_weeks WHERE week_start = ?", (start.isoformat(),)
+            "SELECT status, submitted_at, decided_at, comment FROM time_weeks WHERE week_start = ?",
+            (start.isoformat(),),
         ) as cur:
             week_row = await cur.fetchone()
-        submitted = week_row is not None and week_row["status"] == "submitted"
+        status = str(week_row["status"]) if week_row is not None else "open"
         return {
             "week_start": start.isoformat(),
             "week_end": end.isoformat(),
             "days": days,
             "week_starts_on": settings["week_starts_on"],
-            "locked": submitted,
+            "status": status,
+            "submitted_at": (week_row["submitted_at"] if week_row is not None else None) or "",
+            "decided_at": (week_row["decided_at"] if week_row is not None else None) or "",
+            "comment": (week_row["comment"] if week_row is not None else None) or "",
+            "locked": status in _LOCKED_WEEK,
             "locked_dates": locked_dates,
             "entries": entries,
             "rows": await self._include_week_lines(start.isoformat(), _grid_rows(entries, policy)),
@@ -590,10 +762,11 @@ class TimeReportingService:
         task_slug: str = "", time_code: str = "",
     ) -> dict:
         start, _end = await self._week_of(date)
-        if await self._date_locked(start):
+        state = await self._lock_status(start)
+        if state:
             raise TimeError(
                 "time_week_locked",
-                "This week is submitted. Reopen it to change its projects.",
+                f"This week is {state}. Reopen it to change its projects.",
             )
         code = await self._require_code(time_code, active_only=True)
         assignment = await self._assignment(project_slug, subproject_slug, task_slug, code)
@@ -631,10 +804,11 @@ class TimeReportingService:
         task_slug: str = "", time_code: str = "",
     ) -> dict:
         start, end = await self._week_of(date)
-        if await self._date_locked(start):
+        state = await self._lock_status(start)
+        if state:
             raise TimeError(
                 "time_week_locked",
-                "This week is submitted. Reopen it to change its projects.",
+                f"This week is {state}. Reopen it to change its projects.",
             )
         code = await self._require_code(time_code, active_only=False)
         try:
@@ -696,13 +870,51 @@ class TimeReportingService:
             )
         return await self.week(start)
 
-    async def report(self, start: str, end: str, group_by: str = "project") -> dict:
+    async def report(
+        self, start: str, end: str, group_by: str = "project", *,
+        then_by: str = "", bucket: str = "", filters: dict | None = None,
+    ) -> dict:
+        """Hours over a period: filtered, grouped (two levels), and charted.
+
+        ``rows``, ``totals`` and ``rollup`` keep their old shapes and now
+        cover the filtered entries. ``groups``, ``series`` and ``facets`` come
+        from ``reporting.build_report``, the one engine every caller shares.
+        """
+        await self._finish_due_timer()
         policy = self._config()["policy"]
-        if group_by not in ("project", "subproject", "task", "code", "day"):
-            raise TimeError(
-                "time_group_invalid",
-                "group_by must be project, subproject, task, code, or day.",
-            )
+        start, end = self._report_window(start, end)
+        flt = reporting.parse_filter(filters)
+        period_entries = await self._with_clients(await self._entries_between(start, end))
+        kind_of = await self._kind_of()
+        week_starts_on = (await self.settings())["week_starts_on"]
+        built = reporting.build_report(
+            period_entries, start=start, end=end, group_by=group_by, then_by=then_by,
+            bucket=bucket, flt=flt, policy=policy, kind_of=kind_of, week_starts_on=week_starts_on,
+        )
+        entries = built["entries"]
+        if group_by in _LEGACY_ROW_GROUPS:
+            rows = _report_rows(entries, group_by, policy)
+        else:
+            rows = [{key: value for key, value in row.items() if key != "children"} for row in built["groups"]]
+        return {
+            "start": start,
+            "end": end,
+            "group_by": group_by,
+            "then_by": built["then_by"],
+            "filters": built["filters"],
+            "entry_count": built["entry_count"],
+            "groups": built["groups"],
+            "series": built["series"],
+            "facets": built["facets"],
+            "rows": rows,
+            "totals": _totals(entries, policy),
+            "rollup": _rollup(entries, policy),
+            "budgets": await self.list_budgets(start, end),
+        }
+
+    def _report_window(self, start: str, end: str) -> tuple[str, str]:
+        """Check a report or export window; return it as ISO dates."""
+        policy = self._config()["policy"]
         start_day = parse_date(start)
         end_day = parse_date(end)
         if end_day < start_day:
@@ -713,16 +925,10 @@ class TimeReportingService:
                 "time_range_too_long",
                 f"A report can cover at most {policy['max_report_days']} days.",
             )
-        entries = await self._entries_between(start, end)
-        return {
-            "start": start,
-            "end": end,
-            "group_by": group_by,
-            "rows": _report_rows(entries, group_by, policy),
-            "totals": _totals(entries, policy),
-            "rollup": _rollup(entries, policy),
-            "budgets": await self.list_budgets(start, end),
-        }
+        return start_day.isoformat(), end_day.isoformat()
+
+    async def _kind_of(self) -> dict[str, str]:
+        return {code["slug"]: code["kind"] for code in await self._codes()}
 
     async def day_cards(
         self, *, date: str = "", period: str = "week", start: str = "", end: str = "",
@@ -910,11 +1116,21 @@ class TimeReportingService:
 
     async def list_entries(
         self, start: str | None = None, end: str | None = None,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, *, filters: dict | None = None,
     ) -> dict:
+        await self._finish_due_timer()
         policy = self._config()["policy"]
         limit = max(1, min(int(limit), policy["page_max"]))
         offset = max(0, int(offset))
+        flt = reporting.parse_filter(filters)
+        if flt.active():
+            # A filter on kind or text cannot be one SQL clause; one person's
+            # entries for a window are small, so filter them here. The total
+            # is still the filtered count, not the page.
+            matched = await self._filtered_entries(start, end, flt)
+            matched.sort(key=lambda entry: (entry["work_date"], entry["id"]), reverse=True)
+            items = matched[offset:offset + limit]
+            return {"items": items, "total": len(matched), "has_more": offset + len(items) < len(matched)}
         where = []
         args: list[str] = []
         if start:
@@ -937,24 +1153,65 @@ class TimeReportingService:
         items = [self._entry_out(row) for row in rows]
         return {"items": items, "total": total, "has_more": offset + len(items) < total}
 
-    async def export_csv(self, start: str, end: str) -> str:
-        listed = await self.list_entries(start, end, limit=self._config()["policy"]["page_max"], offset=0)
-        # A year of one person's time fits in one page; if it doesn't, walk it.
-        items = list(listed["items"])
-        offset = len(items)
-        page_max = self._config()["policy"]["page_max"]
-        while listed["has_more"]:
-            listed = await self.list_entries(start, end, limit=page_max, offset=offset)
-            items.extend(listed["items"])
-            offset += len(listed["items"])
-            if not listed["items"]:
-                break
+    async def _filtered_entries(
+        self, start: str | None, end: str | None, flt: reporting.ReportFilter,
+    ) -> list[dict]:
+        where = []
+        args: list[str] = []
+        if start:
+            where.append("work_date >= ?")
+            args.append(parse_date(start).isoformat())
+        if end:
+            where.append("work_date <= ?")
+            args.append(parse_date(end).isoformat())
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        async with self._db.execute(
+            f"SELECT * FROM time_entries{clause} ORDER BY work_date, id", args
+        ) as cur:
+            rows = await cur.fetchall()
+        entries = await self._with_clients([self._entry_out(row) for row in rows])
+        return reporting.apply_filter(entries, flt, await self._kind_of())
+
+    async def _with_clients(self, entries: list[dict]) -> list[dict]:
+        """Stamp each entry with its client, read from its project now.
+
+        The client is not stored on the entry: changing a project's client
+        moves its past hours too. A sub-project without a client of its own
+        uses its parent's.
+        """
+        if not entries:
+            return entries
+        rows = await self._project_rows() if self._projects is not None else []
+        own = {str(row.get("slug") or ""): str(row.get("client") or "") for row in rows}
+        wanted = {slug for slug in own.values() if slug}
+        names = await asyncio.to_thread(self._client_names, wanted) if wanted else {}
+        for entry in entries:
+            slug = own.get(entry["subproject_slug"] or "", "") or own.get(entry["project_slug"] or "", "")
+            entry["client_slug"] = slug
+            entry["client_title"] = names.get(slug, slug)
+        return entries
+
+    def _client_names(self, slugs: set[str]) -> dict[str, str]:
+        if self._people is None:
+            return {}
+        names: dict[str, str] = {}
+        for slug in slugs:
+            title = self._people.card_title(slug)
+            if title:
+                names[slug] = title
+        return names
+
+    async def export_csv(self, start: str, end: str, *, filters: dict | None = None) -> str:
+        """Every entry in the window that the filters keep, oldest first."""
+        await self._finish_due_timer()
+        start, end = self._report_window(start, end)
+        items = await self._filtered_entries(start, end, reporting.parse_filter(filters))
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")
         writer.writerow([
             "date", "project", "subproject", "task", "time_code", "hours", "minutes",
             "billable", "bill_rate", "multiplier", "bill_amount", "cost_rate",
-            "cost_amount", "currency", "note", "status",
+            "cost_amount", "currency", "note", "status", "client",
         ])
         for entry in items:
             writer.writerow([
@@ -974,6 +1231,7 @@ class TimeReportingService:
                 entry["currency"],
                 formula_safe(entry["note"]),
                 entry["status"],
+                formula_safe(entry.get("client_title") or entry.get("client_slug") or ""),
             ])
         return buffer.getvalue()
 
@@ -992,10 +1250,11 @@ class TimeReportingService:
         if len(calendar_key) > 500:
             raise TimeError("time_draft_key", "That calendar item cannot be stored.")
         composed = await self._compose(**kwargs)
-        if await self._date_locked(composed["work_date"]):
+        state = await self._lock_status(composed["work_date"])
+        if state:
             raise TimeError(
                 "time_week_locked",
-                f"{composed['work_date']} is in a submitted week. Reopen that week to add time.",
+                f"{composed['work_date']} is in {_locked_week(state)}. Reopen that week to add time.",
             )
         now = self._stamp()
         try:
@@ -1039,16 +1298,18 @@ class TimeReportingService:
 
     async def update_entry(self, entry_id: int, **kwargs) -> dict:
         current = await self._require_entry(entry_id)
-        if current["status"] == "submitted" or await self._date_locked(current["work_date"]):
+        state = await self._lock_status(current["work_date"])
+        if current["status"] in _LOCKED_WEEK or state:
             raise TimeError(
                 "time_week_locked",
-                "That entry is in a submitted week. Reopen the week to edit it.",
+                f"That entry is in {_locked_week(state or current['status'])}. Reopen the week to edit it.",
             )
         composed = await self._compose(**kwargs, exclude_id=entry_id)
-        if await self._date_locked(composed["work_date"]):
+        state = await self._lock_status(composed["work_date"])
+        if state:
             raise TimeError(
                 "time_week_locked",
-                f"{composed['work_date']} is in a submitted week.",
+                f"{composed['work_date']} is in {_locked_week(state)}.",
             )
         await self._db.execute(
             """UPDATE time_entries SET
@@ -1082,10 +1343,11 @@ class TimeReportingService:
 
     async def delete_entry(self, entry_id: int) -> dict:
         current = await self._require_entry(entry_id)
-        if current["status"] == "submitted" or await self._date_locked(current["work_date"]):
+        state = await self._lock_status(current["work_date"])
+        if current["status"] in _LOCKED_WEEK or state:
             raise TimeError(
                 "time_week_locked",
-                "That entry is in a submitted week. Reopen the week to delete it.",
+                f"That entry is in {_locked_week(state or current['status'])}. Reopen the week to delete it.",
             )
         await self._db.execute("DELETE FROM time_entries WHERE id = ?", (entry_id,))
         await self._db.commit()
@@ -1188,9 +1450,13 @@ class TimeReportingService:
                     "time_start_after_plan",
                     "The start time is not before the planned end.",
                 )
+        stop_iso = timer.get("stop_at") or None
+        stop_at = _parse_stamp(stop_iso) if stop_iso else None
+        if stop_at is not None and stop_at <= new_started:
+            stop_iso = None
         await self._db.execute(
-            "UPDATE time_timer SET started_at = ?, planned_end_at = ? WHERE id = 1",
-            (new_started.isoformat(), planned_iso),
+            "UPDATE time_timer SET started_at = ?, planned_end_at = ?, stop_at = ? WHERE id = 1",
+            (new_started.isoformat(), planned_iso, stop_iso),
         )
         await self._db.commit()
         bits: list[str] = []
@@ -1214,34 +1480,194 @@ class TimeReportingService:
         return {"timer": await self.get_timer()}
 
     async def stop_timer(self) -> dict:
-        timer = await self.get_timer()
-        if timer is None:
+        row = await self._timer_row()
+        if row is None:
             raise TimeError("time_timer_absent", "No timer is running.")
-        started = _parse_stamp(timer["started_at"])
+        stopped = self._now()
+        # A stop that was scheduled and has passed ends the timer there, not now.
+        due = _parse_stamp(row.get("stop_at"))
+        if due is not None and due <= stopped:
+            stopped = due
+        result = await self._close_timer(row, stopped)
+        if result is None:
+            raise TimeError("time_timer_absent", "No timer is running.")
+        result["timer"] = None
+        return result
+
+    async def schedule_timer_stop(self, *, at: str = "") -> dict:
+        """Stop the running timer at a set time: the one given, or the end of its period."""
+        row = await self._timer_row()
+        if row is None:
+            raise TimeError("time_timer_absent", "No timer is running.")
+        started = _parse_stamp(row["started_at"])
         if started is None:
             raise TimeError("time_timer_clock", "The running timer has no start time.")
-        stopped = self._now()
+        now = self._now()
+        text = (at or "").strip()
+        if text:
+            when = _parse_stamp(text)
+            if when is None:
+                raise TimeError("time_stop_at_invalid", "The stop time is not a valid time.")
+        else:
+            rounds = await self._timer_rounds_for(started)
+            end_iso = self._period_end(row, rounds)
+            when = _parse_stamp(end_iso)
+            if when is None:
+                raise TimeError("time_timer_clock", "The running timer has no start time.")
+        if when <= now or when <= started:
+            raise TimeError("time_stop_at_past", "The stop time has already passed.")
+        limit = started + timedelta(minutes=self._config()["policy"]["max_minutes_per_entry"])
+        if when > limit:
+            raise TimeError(
+                "time_stop_at_too_late",
+                "The stop time is later than one entry can be long.",
+            )
+        await self._db.execute(
+            "UPDATE time_timer SET stop_at = ? WHERE id = 1 AND started_at = ?",
+            (when.isoformat(), row["started_at"]),
+        )
+        await self._db.commit()
+        local = to_local(when)
+        self._emit(
+            "time_timer_stop_scheduled",
+            f"The timer will stop at {local.strftime('%H:%M')}",
+            {
+                "project": row["project_slug"],
+                "subproject": row["subproject_slug"],
+                "started_at": row["started_at"],
+                "stop_at": when.isoformat(),
+            },
+            importance="low",
+        )
+        return {"timer": await self.get_timer()}
+
+    async def cancel_timer_stop(self) -> dict:
+        row = await self._timer_row()
+        if row is None:
+            raise TimeError("time_timer_absent", "No timer is running.")
+        if not row.get("stop_at"):
+            return {"timer": await self.get_timer()}
+        await self._db.execute(
+            "UPDATE time_timer SET stop_at = NULL WHERE id = 1 AND started_at = ?",
+            (row["started_at"],),
+        )
+        await self._db.commit()
+        self._emit(
+            "time_timer_stop_cancelled",
+            "The timer will keep running; the scheduled stop was cancelled",
+            {
+                "project": row["project_slug"],
+                "subproject": row["subproject_slug"],
+                "started_at": row["started_at"],
+                "stop_at": row["stop_at"],
+            },
+            importance="low",
+        )
+        return {"timer": await self.get_timer()}
+
+    async def _finish_due_timer(self) -> dict | None:
+        """Stop a timer whose scheduled stop has passed, at that time.
+
+        Every read of the timer or the hours calls this, so the entry ends at
+        the scheduled time however late someone looks. If the hours cannot be
+        logged, the timer keeps running, the schedule is dropped so it is not
+        retried on every read, and a high-importance event says why.
+        """
+        row = await self._timer_row()
+        if row is None or not row.get("stop_at"):
+            return None
+        due = _parse_stamp(row["stop_at"])
+        if due is None or due > self._now():
+            return None
+        try:
+            result = await self._close_timer(row, due)
+        except (TimeError, sqlite3.Error) as exc:
+            await self._db.execute(
+                "UPDATE time_timer SET stop_at = NULL WHERE id = 1 AND started_at = ?",
+                (row["started_at"],),
+            )
+            await self._db.commit()
+            reason = exc.message if isinstance(exc, TimeError) else str(exc)
+            self._emit(
+                "time_timer_stop_failed",
+                f"The timer did not stop at {to_local(due).strftime('%H:%M')}: {reason} "
+                "It is still running.",
+                {
+                    "project": row["project_slug"],
+                    "started_at": row["started_at"],
+                    "stop_at": row["stop_at"],
+                    "code": getattr(exc, "code", type(exc).__name__),
+                },
+                importance="high",
+            )
+            return None
+        if result is not None:
+            self._emit(
+                "time_timer_stopped_on_schedule",
+                f"Stopped the timer at {to_local(due).strftime('%H:%M')} as scheduled",
+                {
+                    "id": result.get("id"),
+                    "project": row["project_slug"],
+                    "started_at": row["started_at"],
+                    "stop_at": row["stop_at"],
+                },
+                importance="medium",
+            )
+        return result
+
+    async def _close_timer(self, row: dict, stopped: datetime) -> dict | None:
+        """Log the timer's hours up to ``stopped`` and remove it, once.
+
+        The DELETE is the claim: only the caller whose DELETE removed the row
+        logs the hours, so two processes reading a due timer cannot log it
+        twice. When logging fails the row is put back and the error raised.
+        Returns None when another caller had already stopped the timer.
+        """
+        started = _parse_stamp(row["started_at"])
+        if started is None:
+            raise TimeError("time_timer_clock", "The running timer has no start time.")
+        # Refusals that need no database (too short) come before the claim.
         policy = self._config()["policy"]
         minutes = elapsed_minutes(
             started, stopped,
             increment=policy["minute_increment"],
             max_minutes=policy["max_minutes_per_entry"],
         )
-        result = await self.log_entry(
-            work_date=self._today(),
-            minutes=minutes,
-            project_slug=timer["project_slug"],
-            subproject_slug=timer["subproject_slug"],
-            task_slug=timer["task_slug"],
-            time_code=timer["time_code"],
-            note=timer["note"],
-            source="timer",
-            started_at=timer["started_at"],
-            ended_at=stopped.isoformat(),
+        cur = await self._db.execute(
+            "DELETE FROM time_timer WHERE id = 1 AND started_at = ?", (row["started_at"],),
         )
-        await self._db.execute("DELETE FROM time_timer WHERE id = 1")
+        if cur.rowcount != 1:
+            await self._db.commit()
+            return None
+        try:
+            result = await self.log_entry(
+                work_date=to_local(stopped).date().isoformat(),
+                minutes=minutes,
+                project_slug=row["project_slug"],
+                subproject_slug=row["subproject_slug"],
+                task_slug=row["task_slug"],
+                time_code=row["time_code"],
+                note=row["note"],
+                source="timer",
+                started_at=row["started_at"],
+                ended_at=stopped.isoformat(),
+            )
+        except (TimeError, sqlite3.Error):
+            await self._db.rollback()
+            await self._db.execute(
+                """INSERT OR IGNORE INTO time_timer (
+                       id, started_at, project_slug, subproject_slug, task_slug,
+                       time_code, note, planned_end_at, stop_at
+                   ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    row["started_at"], row["project_slug"], row["subproject_slug"],
+                    row["task_slug"], row["time_code"], row["note"],
+                    row.get("planned_end_at"), row.get("stop_at"),
+                ),
+            )
+            await self._db.commit()
+            raise
         await self._db.commit()
-        result["timer"] = None
         return result
 
     async def save_settings(
@@ -1249,9 +1675,34 @@ class TimeReportingService:
         default_bill_rate: str | None = None, default_cost_rate: str | None = None,
         hours_per_day: str | None = None, working_weekdays: list[str] | None = None,
         holiday_calendar: str | None = None,
+        timer_focus_minutes: int | str | None = None,
+        timer_break_minutes: int | str | None = None,
+        timer_align_clock: bool | None = None,
     ) -> dict:
         policy = self._config()["policy"]
         current = await self.settings()
+        round_changed = (
+            timer_focus_minutes is not None
+            or timer_break_minutes is not None
+            or timer_align_clock is not None
+        )
+        if round_changed:
+            focus, rest = timer_round(
+                current["timer_focus_minutes"] if timer_focus_minutes is None else timer_focus_minutes,
+                current["timer_break_minutes"] if timer_break_minutes is None else timer_break_minutes,
+            )
+            aligned = current["timer_align_clock"] if timer_align_clock is None else bool(timer_align_clock)
+            if aligned and not round_fits_clock(focus, rest):
+                raise TimeError(
+                    "time_timer_round_off_clock",
+                    f"A round of {focus} + {rest} minutes is {focus + rest} minutes, which does not "
+                    "divide the hour, so its rounds cannot start at the same minutes every hour. "
+                    "Turn off rounds on the clock, or choose a round that divides 60 minutes, "
+                    "such as 25 + 5 or 50 + 10.",
+                )
+            await self._put_setting("timer_focus_minutes", str(focus))
+            await self._put_setting("timer_break_minutes", str(rest))
+            await self._put_setting("timer_align_clock", "true" if aligned else "false")
         if hours_per_day is not None:
             minutes = _day_minutes(hours_per_day, policy)
             await self._put_setting("hours_per_day", format_hours(minutes))
@@ -1290,9 +1741,14 @@ class TimeReportingService:
             )
         await self._db.commit()
         saved = await self.settings()
+        round_text = (
+            f", timer rounds {saved['timer_focus_minutes']} + {saved['timer_break_minutes']} min"
+            + (" on the clock" if saved["timer_align_clock"] else "")
+            if round_changed else ""
+        )
         self._emit(
             "time_settings_saved",
-            f"Time setup saved ({saved['currency']}, week starts {saved['week_starts_on']})",
+            f"Time setup saved ({saved['currency']}, week starts {saved['week_starts_on']}{round_text})",
             saved,
             importance="low",
         )
@@ -1382,10 +1838,17 @@ class TimeReportingService:
         settings = await self.settings()
         day = parse_date(anchor) if anchor else parse_date(self._today())
         start, end = week_bounds(day, settings["week_starts_on"])
+        if any(row["status"] == "approved" for row in await self._covering_weeks(day)):
+            raise TimeError(
+                "time_week_approved",
+                "This week is approved. Reopen it with a reason before submitting it again.",
+            )
         now = self._stamp()
         await self._db.execute(
-            """INSERT INTO time_weeks (week_start, status, submitted_at) VALUES (?, 'submitted', ?)
-               ON CONFLICT(week_start) DO UPDATE SET status = 'submitted', submitted_at = excluded.submitted_at""",
+            """INSERT INTO time_weeks (week_start, status, submitted_at, decided_at, comment)
+               VALUES (?, 'submitted', ?, NULL, '')
+               ON CONFLICT(week_start) DO UPDATE SET status = 'submitted',
+                   submitted_at = excluded.submitted_at, decided_at = NULL, comment = ''""",
             (start.isoformat(), now),
         )
         await self._db.execute(
@@ -1402,30 +1865,31 @@ class TimeReportingService:
         )
         return await self.week(start.isoformat())
 
-    async def reopen_week(self, anchor: str | None = None) -> dict:
+    async def reopen_week(self, anchor: str | None = None, reason: str = "") -> dict:
         settings = await self.settings()
         day = parse_date(anchor) if anchor else parse_date(self._today())
         start, _end = week_bounds(day, settings["week_starts_on"])
-        async with self._db.execute(
-            "SELECT week_start FROM time_weeks WHERE status = 'submitted'"
-        ) as cur:
-            rows = await cur.fetchall()
-        # Reopen every submitted window that covers this day, so a week-start
+        reason = _review_text(reason)
+        # Reopen every locked window that covers this day, so a week-start
         # change cannot leave the day locked under an older alignment.
-        windows = []
-        for row in rows:
-            window_start = parse_date(row["week_start"])
-            if window_start <= day <= window_start + timedelta(days=6):
-                windows.append(window_start)
-        if not windows:
-            windows.append(start)
+        covering = [row for row in await self._covering_weeks(day) if row["status"] in _LOCKED_WEEK]
+        approved = any(row["status"] == "approved" for row in covering)
+        if approved and not reason:
+            raise TimeError(
+                "time_reopen_reason_required",
+                "This week is approved. Say why it is being reopened.",
+            )
+        windows = [parse_date(row["week_start"]) for row in covering] or [start]
+        previous = sorted({str(row["status"]) for row in covering}) or ["open"]
         now = self._stamp()
         for window_start in windows:
             window_end = window_start + timedelta(days=6)
             await self._db.execute(
-                """INSERT INTO time_weeks (week_start, status, submitted_at) VALUES (?, 'open', NULL)
-                   ON CONFLICT(week_start) DO UPDATE SET status = 'open', submitted_at = NULL""",
-                (window_start.isoformat(),),
+                """INSERT INTO time_weeks (week_start, status, submitted_at, decided_at, comment, reopen_reason)
+                   VALUES (?, 'open', NULL, NULL, '', ?)
+                   ON CONFLICT(week_start) DO UPDATE SET status = 'open', submitted_at = NULL,
+                       decided_at = NULL, comment = '', reopen_reason = excluded.reopen_reason""",
+                (window_start.isoformat(), reason),
             )
             await self._db.execute(
                 """UPDATE time_entries SET status = 'draft', updated_at = ?
@@ -1435,11 +1899,258 @@ class TimeReportingService:
         await self._db.commit()
         self._emit(
             "time_week_reopened",
-            f"Reopened the week covering {day.isoformat()}",
-            {"date": day.isoformat()},
+            f"Reopened the {' and '.join(previous)} week covering {day.isoformat()}"
+            + (f": {reason}" if reason else ""),
+            {"date": day.isoformat(), "previous": previous, "reason": reason},
             importance="high",
         )
         return await self.week(day.isoformat())
+
+    async def approve_week(self, anchor: str | None = None, comment: str = "") -> dict:
+        """Approve a submitted week. Its hours lock and become reportable to a client."""
+        return await self._decide_week(anchor, "approved", _review_text(comment))
+
+    async def reject_week(self, anchor: str | None = None, comment: str = "") -> dict:
+        """Send a submitted week back with a comment. Its hours open for editing again."""
+        comment = _review_text(comment)
+        if not comment:
+            raise TimeError("time_reject_comment_required", "Say what needs to change before rejecting the week.")
+        return await self._decide_week(anchor, "rejected", comment)
+
+    async def _decide_week(self, anchor: str | None, decision: str, comment: str) -> dict:
+        day = parse_date(anchor) if anchor else parse_date(self._today())
+        submitted = [row for row in await self._covering_weeks(day) if row["status"] == "submitted"]
+        if not submitted:
+            raise TimeError(
+                "time_week_not_submitted",
+                f"The week covering {day.isoformat()} is not submitted. Only a submitted week can be "
+                f"{'approved' if decision == 'approved' else 'rejected'}.",
+            )
+        now = self._stamp()
+        entry_status = "approved" if decision == "approved" else "draft"
+        minutes = 0
+        for row in submitted:
+            window_start = parse_date(row["week_start"])
+            window_end = window_start + timedelta(days=6)
+            await self._db.execute(
+                "UPDATE time_weeks SET status = ?, decided_at = ?, comment = ? WHERE week_start = ?",
+                (decision, now, comment, row["week_start"]),
+            )
+            await self._db.execute(
+                """UPDATE time_entries SET status = ?, updated_at = ?
+                   WHERE work_date >= ? AND work_date <= ?""",
+                (entry_status, now, window_start.isoformat(), window_end.isoformat()),
+            )
+            async with self._db.execute(
+                "SELECT COALESCE(SUM(minutes), 0) AS n FROM time_entries WHERE work_date >= ? AND work_date <= ?",
+                (window_start.isoformat(), window_end.isoformat()),
+            ) as cur:
+                minutes += int((await cur.fetchone())["n"])
+        await self._db.commit()
+        week_start = str(submitted[0]["week_start"])
+        verb = "Approved" if decision == "approved" else "Rejected"
+        self._emit(
+            f"time_week_{decision}",
+            f"{verb} the week of {week_start} ({format_hours(minutes)} h)" + (f": {comment}" if comment else ""),
+            {"week_start": week_start, "minutes": minutes, "comment": comment},
+            importance="high",
+        )
+        return await self.week(week_start)
+
+    async def list_weeks(self, status: str = "", limit: int = 50, offset: int = 0) -> dict:
+        """Weeks that were submitted, approved or rejected, newest first, with their hours."""
+        statuses = [part for part in (status or "").split(",") if part]
+        unknown = [part for part in statuses if part not in _REVIEW_STATES]
+        if unknown:
+            raise TimeError(
+                "time_week_status_invalid",
+                f"Status must be one of: {', '.join(_REVIEW_STATES)}.",
+            )
+        wanted = statuses or list(_REVIEW_STATES)
+        marks = ", ".join("?" for _ in wanted)
+        limit = max(1, min(int(limit), 200))
+        offset = max(0, int(offset))
+        async with self._db.execute(
+            f"SELECT COUNT(*) AS n FROM time_weeks WHERE status IN ({marks})", wanted,
+        ) as cur:
+            total = int((await cur.fetchone())["n"])
+        async with self._db.execute(
+            f"""SELECT week_start, status, submitted_at, decided_at, comment FROM time_weeks
+                WHERE status IN ({marks}) ORDER BY week_start DESC LIMIT ? OFFSET ?""",
+            [*wanted, limit, offset],
+        ) as cur:
+            rows = await cur.fetchall()
+        items = []
+        for row in rows:
+            window_start = parse_date(row["week_start"])
+            window_end = window_start + timedelta(days=6)
+            async with self._db.execute(
+                """SELECT COALESCE(SUM(minutes), 0) AS n, COUNT(*) AS c FROM time_entries
+                   WHERE work_date >= ? AND work_date <= ?""",
+                (window_start.isoformat(), window_end.isoformat()),
+            ) as cur:
+                sums = await cur.fetchone()
+            items.append({
+                "week_start": window_start.isoformat(),
+                "week_end": window_end.isoformat(),
+                "status": str(row["status"]),
+                "submitted_at": row["submitted_at"] or "",
+                "decided_at": row["decided_at"] or "",
+                "comment": row["comment"] or "",
+                "minutes": int(sums["n"]),
+                "hours": format_hours(int(sums["n"])),
+                "entry_count": int(sums["c"]),
+            })
+        return {"items": items, "total": total, "has_more": offset + len(items) < total}
+
+    # ── client reports ──
+
+    async def prepare_client_report(
+        self, client: str, start: str, end: str, *,
+        include_amounts: bool = False, include_reported: bool = False,
+    ) -> dict:
+        """The document for one client and period: approved hours only.
+
+        Hours not yet approved are left out, and so are hours an earlier sent
+        report already carried unless ``include_reported``. Both are counted
+        in ``excluded`` so the owner sees what is missing and why.
+        """
+        client = (client or "").strip()
+        if not client:
+            raise TimeError("time_client_required", "Choose the client the report is for.")
+        start, end = self._report_window(start, end)
+        entries = [
+            entry for entry in await self._with_clients(await self._entries_between(start, end))
+            if entry.get("client_slug") == client
+        ]
+        if not entries:
+            raise TimeError(
+                "time_client_report_empty",
+                f"No hours are logged for this client between {start} and {end}.",
+            )
+        approved = [entry for entry in entries if entry["status"] == "approved"]
+        pending = [entry for entry in entries if entry["status"] != "approved"]
+        reported = [entry for entry in approved if entry.get("reported_in")]
+        chosen = approved if include_reported else [entry for entry in approved if not entry.get("reported_in")]
+        pending_minutes = sum(int(entry["minutes"]) for entry in pending)
+        reported_minutes = sum(int(entry["minutes"]) for entry in reported)
+        if not chosen:
+            reasons = []
+            if pending_minutes:
+                reasons.append(f"{format_hours(pending_minutes)} h are not approved yet")
+            if reported_minutes and not include_reported:
+                reasons.append(f"{format_hours(reported_minutes)} h were already sent in an earlier report")
+            raise TimeError(
+                "time_client_report_empty",
+                f"Nothing to report for this client between {start} and {end}: " + "; ".join(reasons) + ".",
+            )
+        document = client_report.build_document(
+            chosen,
+            client_slug=client,
+            client_title=str(entries[0].get("client_title") or client),
+            start=start,
+            end=end,
+            include_amounts=include_amounts,
+        )
+        document["file_project"] = document["projects"][0]["slug"]
+        document["excluded"] = {
+            "not_approved_minutes": pending_minutes,
+            "not_approved_hours": format_hours(pending_minutes),
+            "reported_minutes": 0 if include_reported else reported_minutes,
+            "reported_hours": format_hours(0 if include_reported else reported_minutes),
+        }
+        return document
+
+    async def save_client_report(
+        self, report_id: str, document: dict, *, language: str, pdf_file: str, csv_file: str,
+    ) -> dict:
+        await self._db.execute(
+            """INSERT INTO time_client_reports (
+                   id, client_slug, client_title, start_date, end_date, language, include_amounts,
+                   file_project, pdf_file, csv_file, entry_ids, minutes, amounts_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                report_id, document["client"]["slug"], document["client"]["title"],
+                document["start"], document["end"], language, int(document["include_amounts"]),
+                document["file_project"], pdf_file, csv_file, json.dumps(document["entry_ids"]),
+                document["minutes"], json.dumps(document["amounts"]), self._stamp(),
+            ),
+        )
+        await self._db.commit()
+        self._emit(
+            "time_client_report_created",
+            f"Prepared a time report for {document['client']['title']}, {document['start']} – {document['end']} "
+            f"({document['hours']} h)",
+            {"id": report_id, "client": document["client"]["slug"], "start": document["start"],
+             "end": document["end"], "minutes": document["minutes"], "project": document["file_project"]},
+        )
+        return await self.get_client_report(report_id)
+
+    async def get_client_report(self, report_id: str) -> dict:
+        async with self._db.execute("SELECT * FROM time_client_reports WHERE id = ?", (report_id,)) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            raise TimeError("time_client_report_not_found", f"No client report {report_id!r}.")
+        return _client_report_out(row)
+
+    async def list_client_reports(self, client: str = "", limit: int = 50, offset: int = 0) -> dict:
+        """Client reports, newest first: {items, total, has_more}."""
+        limit = max(1, min(int(limit), 200))
+        offset = max(0, int(offset))
+        where, args = ("WHERE client_slug = ?", [client]) if client else ("", [])
+        async with self._db.execute(f"SELECT COUNT(*) AS n FROM time_client_reports {where}", args) as cur:
+            total = int((await cur.fetchone())["n"])
+        async with self._db.execute(
+            f"SELECT * FROM time_client_reports {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        ) as cur:
+            items = [_client_report_out(row) for row in await cur.fetchall()]
+        return {"items": items, "total": total, "has_more": offset + len(items) < total}
+
+    async def mark_client_report_sent(
+        self, report_id: str, *, account: str, to: str, cc: str = "", message_id: str = "",
+    ) -> dict:
+        """Record the send and mark every entry in the report as reported."""
+        report = await self.get_client_report(report_id)
+        now = self._stamp()
+        await self._db.execute(
+            """UPDATE time_client_reports SET sent_at = ?, sent_account = ?, sent_to = ?,
+                   sent_cc = ?, message_id = ? WHERE id = ?""",
+            (now, account, to, cc, message_id, report_id),
+        )
+        ids = report["entry_ids"]
+        if ids:
+            marks = ", ".join("?" for _ in ids)
+            await self._db.execute(
+                f"UPDATE time_entries SET reported_in = ? WHERE id IN ({marks})", [report_id, *ids],
+            )
+        await self._db.commit()
+        self._emit(
+            "time_client_report_sent",
+            f"Sent the time report for {report['client_title']}, {report['start']} – {report['end']}, to {to}",
+            {"id": report_id, "client": report["client_slug"], "to": to, "cc": cc,
+             "account": account, "entries": len(ids), "minutes": report["minutes"]},
+            importance="high",
+        )
+        return await self.get_client_report(report_id)
+
+    async def _covering_weeks(self, day: date) -> list:
+        """Every stored week window that contains the day, under any week-start alignment."""
+        async with self._db.execute(
+            "SELECT week_start, status FROM time_weeks WHERE status != 'open'"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            row for row in rows
+            if parse_date(row["week_start"]) <= day <= parse_date(row["week_start"]) + timedelta(days=6)
+        ]
+
+    async def _lock_status(self, work_date: str) -> str:
+        """'submitted' or 'approved' when a week covering the date locks it, else ''."""
+        for row in await self._covering_weeks(parse_date(work_date)):
+            if row["status"] in _LOCKED_WEEK:
+                return str(row["status"])
+        return ""
 
     async def recalculate_drafts(self, start: str | None = None, end: str | None = None) -> dict:
         policy = self._config()["policy"]
@@ -1876,7 +2587,7 @@ class TimeReportingService:
     async def _date_locked(self, work_date: str) -> bool:
         day = parse_date(work_date)
         async with self._db.execute(
-            "SELECT week_start FROM time_weeks WHERE status = 'submitted'"
+            "SELECT week_start FROM time_weeks WHERE status IN ('submitted', 'approved')"
         ) as cur:
             rows = await cur.fetchall()
         for row in rows:
@@ -1943,6 +2654,7 @@ class TimeReportingService:
             "source": row["source"],
             # sqlite3.Row `in` checks values, not column names.
             "calendar_key": row["calendar_key"] if "calendar_key" in row.keys() else "",  # noqa: SIM118
+            "reported_in": row["reported_in"] if "reported_in" in row.keys() else "",  # noqa: SIM118
             "started_at": row["started_at"],
             "ended_at": row["ended_at"],
         }
@@ -3019,7 +3731,7 @@ class TimeReportingService:
 
     async def _locked_dates(self, start: str, end: str) -> set[str]:
         async with self._db.execute(
-            "SELECT week_start FROM time_weeks WHERE status = 'submitted'"
+            "SELECT week_start FROM time_weeks WHERE status IN ('submitted', 'approved')"
         ) as cur:
             weeks = [parse_date(row["week_start"]) for row in await cur.fetchall()]
         locked: set[str] = set()
@@ -3528,6 +4240,33 @@ def _week_coverage(
         "covered_days": covered,
         "short_days": len(short),
         "short": {"items": short, "total": len(short), "has_more": False},
+    }
+
+
+def _stored_round(stored: dict[str, str], policy: dict) -> dict:
+    """The user's timer round, else the skill default. A stored value that no
+    longer passes the checks falls back to the default as a whole round."""
+    default = {
+        "timer_focus_minutes": policy["timer_focus_minutes"],
+        "timer_break_minutes": policy["timer_break_minutes"],
+        "timer_align_clock": policy["timer_align_clock"],
+    }
+    if "timer_focus_minutes" not in stored and "timer_align_clock" not in stored:
+        return default
+    try:
+        focus, rest = timer_round(
+            stored.get("timer_focus_minutes", default["timer_focus_minutes"]),
+            stored.get("timer_break_minutes", default["timer_break_minutes"]),
+        )
+    except TimeError:
+        log.warning("time_settings: stored timer round is invalid; using the default")
+        return default
+    aligned_text = stored.get("timer_align_clock")
+    aligned = default["timer_align_clock"] if aligned_text is None else aligned_text == "true"
+    return {
+        "timer_focus_minutes": focus,
+        "timer_break_minutes": rest,
+        "timer_align_clock": aligned and round_fits_clock(focus, rest),
     }
 
 

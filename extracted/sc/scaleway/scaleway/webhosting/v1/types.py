@@ -671,7 +671,7 @@ class HostingCommitment:
     delete_hosting_at_end: bool
     """
     The hosting may be deleted, automatically renewed, or switched to
-its configured post-commitment offer, which may have a different 
+its configured post-commitment offer, which may have a different
 price and billing period.
     """
 
@@ -895,6 +895,11 @@ class HostingSummary:
     id: str
     """
     ID of the Web Hosting plan.
+    """
+
+    srn: str
+    """
+    SRN of the Web Hosting plan.
     """
 
     project_id: str
@@ -1274,7 +1279,7 @@ class DatabaseApiCreateDatabaseRequest:
 
     database_name: str
     """
-    Name of the database to be created.
+    Name of the database to be created. If it is not already prefixed with the hosting's cPanel username followed by an underscore (e.g. `cpe1234_`), this prefix is automatically added. The resulting name must not exceed 64 characters.
     """
 
     region: Optional[ScwRegion] = None
@@ -1296,7 +1301,7 @@ class DatabaseApiCreateDatabaseUserRequest:
 
     username: str
     """
-    Name of the user to create.
+    Name of the user to create. If it is not already prefixed with the hosting's cPanel username followed by an underscore (e.g. `cpe1234_`), this prefix is automatically added. The resulting name must not exceed 32 characters.
     """
 
     password: str
@@ -1788,6 +1793,11 @@ class Hosting:
     id: str
     """
     ID of the Web Hosting plan.
+    """
+
+    srn: str
+    """
+    SRN of the Web Hosting plan.
     """
 
     project_id: str

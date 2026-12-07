@@ -6,7 +6,7 @@ from importlib.metadata import version
 
 __version__ = version(__name__.split(".", maxsplit=1)[0])
 
-from taktile_auth.client import AuthClient
+from taktile_auth.client import AuthClient, RenewalOutcome, TokenRenewal
 from taktile_auth.constants import NULL_RESOURCE_ARG
 from taktile_auth.counter import (
     DynamoDBSharedCounter,
@@ -44,12 +44,14 @@ __all__ = [
     "RecursionDecision",
     "RecursionGate",
     "RecursionMode",
+    "RenewalOutcome",
     "RequestableActor",
     "SessionState",
     "SessionType",
     "SharedCounter",
     "TaktileAuthException",
     "TaktileIdToken",
+    "TokenRenewal",
     "parse_session_prefix",
     "recursion_counter_key",
     "session_type_from_jti",

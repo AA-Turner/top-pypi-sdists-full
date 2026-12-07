@@ -9,8 +9,10 @@ from scaleway_core.bridge import (
     Region as ScwRegion,
 )
 from scaleway_core.utils import (
+    WaitForOptions,
     validate_path_param,
     fetch_all_pages,
+    wait_for_resource,
 )
 from .types import (
     AlertRuleStatus,
@@ -45,11 +47,20 @@ from .types import (
     ListExportJobsResponse,
     ListProductsResponse,
     ListSystemEventsResponse,
+    RetrieveAvailableFieldsForCustomAlertRulesResponse,
     SetEnabledAlertRulesRequest,
     SetEnabledAlertRulesResponse,
     SetEnabledCustomAlertRulesRequest,
     SetEnabledCustomAlertRulesResponse,
+    TestCustomAlertRuleRequest,
+    TestCustomAlertRuleResponse,
+    Trail,
+    TrailCockpit,
     UpdateCustomAlertRuleRequest,
+    UpdateTrailRequest,
+)
+from .content import (
+    CUSTOM_ALERT_RULE_TRANSIENT_STATUSES,
 )
 from .marshalling import (
     unmarshal_CustomAlertRule,
@@ -67,8 +78,11 @@ from .marshalling import (
     unmarshal_ListExportJobsResponse,
     unmarshal_ListProductsResponse,
     unmarshal_ListSystemEventsResponse,
+    unmarshal_RetrieveAvailableFieldsForCustomAlertRulesResponse,
     unmarshal_SetEnabledAlertRulesResponse,
     unmarshal_SetEnabledCustomAlertRulesResponse,
+    unmarshal_TestCustomAlertRuleResponse,
+    unmarshal_Trail,
     marshal_CreateCustomAlertRuleRequest,
     marshal_CreateExportJobRequest,
     marshal_DisableAlertRulesRequest,
@@ -77,7 +91,9 @@ from .marshalling import (
     marshal_EnableCustomAlertRulesRequest,
     marshal_SetEnabledAlertRulesRequest,
     marshal_SetEnabledCustomAlertRulesRequest,
+    marshal_TestCustomAlertRuleRequest,
     marshal_UpdateCustomAlertRuleRequest,
+    marshal_UpdateTrailRequest,
 )
 
 
@@ -719,6 +735,81 @@ class AuditTrailV1Alpha1API(API):
             },
         )
 
+    def get_custom_alert_rule(
+        self,
+        *,
+        custom_alert_rule_id: str,
+        region: Optional[ScwRegion] = None,
+    ) -> CustomAlertRule:
+        """
+        Get custom alert rule metadata.
+        Retrieve metadata for a specified custom alert rule using the `region` and `custom_alert_rule_id` parameters.
+        :param custom_alert_rule_id: ID of the custom alert rule to retrieve.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :return: :class:`CustomAlertRule <CustomAlertRule>`
+
+        Usage:
+        ::
+
+            result = api.get_custom_alert_rule(
+                custom_alert_rule_id="example",
+            )
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+        param_custom_alert_rule_id = validate_path_param(
+            "custom_alert_rule_id", custom_alert_rule_id
+        )
+
+        res = self._request(
+            "GET",
+            f"/audit-trail/v1alpha1/regions/{param_region}/custom-alert-rules/{param_custom_alert_rule_id}",
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_CustomAlertRule(res.json())
+
+    def wait_for_custom_alert_rule(
+        self,
+        *,
+        custom_alert_rule_id: str,
+        region: Optional[ScwRegion] = None,
+        options: Optional[WaitForOptions[CustomAlertRule, bool]] = None,
+    ) -> CustomAlertRule:
+        """
+        Get custom alert rule metadata.
+        Retrieve metadata for a specified custom alert rule using the `region` and `custom_alert_rule_id` parameters.
+        :param custom_alert_rule_id: ID of the custom alert rule to retrieve.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :return: :class:`CustomAlertRule <CustomAlertRule>`
+
+        Usage:
+        ::
+
+            result = api.get_custom_alert_rule(
+                custom_alert_rule_id="example",
+            )
+        """
+
+        if not options:
+            options = WaitForOptions()
+
+        if not options.stop:
+            options.stop = lambda res: (
+                res.status not in CUSTOM_ALERT_RULE_TRANSIENT_STATUSES
+            )
+
+        return wait_for_resource(
+            fetcher=self.get_custom_alert_rule,
+            options=options,
+            args={
+                "custom_alert_rule_id": custom_alert_rule_id,
+                "region": region,
+            },
+        )
+
     def enable_alert_rules(
         self,
         *,
@@ -1107,3 +1198,166 @@ class AuditTrailV1Alpha1API(API):
         )
 
         self._throw_on_error(res)
+
+    def test_custom_alert_rule(
+        self,
+        *,
+        query: str,
+        occurrences: int,
+        region: Optional[ScwRegion] = None,
+        organization_id: Optional[str] = None,
+        evaluation_window: Optional[str] = None,
+    ) -> TestCustomAlertRuleResponse:
+        """
+        Test a custom alert rule.
+        Test whether a custom alert rule's condition is currently satisfied, without needing to create or enable it.
+        :param query: The Common Expression Language (CEL) string defining the logic for the alert rule.
+        :param occurrences: The minimum number of matched occurrences required within the evaluation window to trigger the alert.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param organization_id: ID of the Organization to target.
+        :param evaluation_window: The duration of time over which to evaluate the rule (how far back to look for matching events).
+        :return: :class:`TestCustomAlertRuleResponse <TestCustomAlertRuleResponse>`
+
+        Usage:
+        ::
+
+            result = api.test_custom_alert_rule(
+                query="example",
+                occurrences=1,
+            )
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+
+        res = self._request(
+            "POST",
+            f"/audit-trail/v1alpha1/regions/{param_region}/test-custom-alert-rule",
+            body=marshal_TestCustomAlertRuleRequest(
+                TestCustomAlertRuleRequest(
+                    query=query,
+                    occurrences=occurrences,
+                    region=region,
+                    organization_id=organization_id,
+                    evaluation_window=evaluation_window,
+                ),
+                self.client,
+            ),
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_TestCustomAlertRuleResponse(res.json())
+
+    def retrieve_available_fields_for_custom_alert_rules(
+        self,
+        *,
+        region: Optional[ScwRegion] = None,
+        organization_id: Optional[str] = None,
+    ) -> RetrieveAvailableFieldsForCustomAlertRulesResponse:
+        """
+        Retrieve available fields for custom alert rules.
+        Retrieve all available fields that can be used to construct Common Expression Language (CEL) queries for custom alert rules.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param organization_id: Region to target. If none is passed will use default region from the config.
+        :return: :class:`RetrieveAvailableFieldsForCustomAlertRulesResponse <RetrieveAvailableFieldsForCustomAlertRulesResponse>`
+
+        Usage:
+        ::
+
+            result = api.retrieve_available_fields_for_custom_alert_rules()
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+
+        res = self._request(
+            "GET",
+            f"/audit-trail/v1alpha1/regions/{param_region}/custom-alert-rule-fields",
+            params={
+                "organization_id": organization_id
+                or self.client.default_organization_id,
+            },
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_RetrieveAvailableFieldsForCustomAlertRulesResponse(res.json())
+
+    def get_trail(
+        self,
+        *,
+        region: Optional[ScwRegion] = None,
+        organization_id: Optional[str] = None,
+    ) -> Trail:
+        """
+        Get a trail.
+        Retrieve the trail of a specified Organization, including Cockpit's target Project ID to which Audit Trail events are pushed. You must specify the `organization_id`.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param organization_id: ID of the Organization whose trail is to be retrieved.
+        :return: :class:`Trail <Trail>`
+
+        Usage:
+        ::
+
+            result = api.get_trail()
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+        param_organization_id = validate_path_param(
+            "organization_id", organization_id or self.client.default_organization_id
+        )
+
+        res = self._request(
+            "GET",
+            f"/audit-trail/v1alpha1/regions/{param_region}/trails/{param_organization_id}",
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_Trail(res.json())
+
+    def update_trail(
+        self,
+        *,
+        region: Optional[ScwRegion] = None,
+        organization_id: Optional[str] = None,
+        cockpit: Optional[TrailCockpit] = None,
+    ) -> Trail:
+        """
+        Update a trail.
+        Update the trail of a specified Organization. Set the `cockpit` destination to change the `target_project_id` to which Audit Trail events are pushed. An omitted or `null` `cockpit` clears the destination and disables forwarding.
+        :param region: Region to target. If none is passed will use default region from the config.
+        :param organization_id: ID of the Organization whose trail is to be updated.
+        :param cockpit: An omitted or `null` `cockpit` clears the destination and disables forwarding.
+        :return: :class:`Trail <Trail>`
+
+        Usage:
+        ::
+
+            result = api.update_trail()
+        """
+
+        param_region = validate_path_param(
+            "region", region or self.client.default_region
+        )
+        param_organization_id = validate_path_param(
+            "organization_id", organization_id or self.client.default_organization_id
+        )
+
+        res = self._request(
+            "PATCH",
+            f"/audit-trail/v1alpha1/regions/{param_region}/trails/{param_organization_id}",
+            body=marshal_UpdateTrailRequest(
+                UpdateTrailRequest(
+                    region=region,
+                    organization_id=organization_id,
+                    cockpit=cockpit,
+                ),
+                self.client,
+            ),
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_Trail(res.json())

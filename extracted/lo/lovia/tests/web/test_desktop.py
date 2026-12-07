@@ -132,7 +132,7 @@ def test_windows_lookup_answers_for_text() -> None:
 
 def _agent(root: Path) -> Agent:
     ws = Workspace.local(str(root), mode="coding", denied_paths=("secrets.env",))
-    return Agent(name="bot", model=ScriptedProvider([text("hi")]), workspace=ws)
+    return Agent(name="bot", model=ScriptedProvider([text("hi")]), plugins=[ws])
 
 
 @pytest.fixture()
@@ -231,6 +231,28 @@ def test_a_guarded_server_has_no_desktop_routes(
     assert opened == []
 
 
+def test_desktop_false_turns_the_actions_off(
+    root: Path, opened: list[tuple[str, Path]]
+) -> None:
+    app = create_app(
+        _agent(root), store=ChatStore.in_memory(), titles=False, desktop=False
+    )
+    c = _local(app)
+    assert c.get("/api/info").json()["desktop"] is None
+    assert c.post("/api/workspace/reveal", json={"path": "src"}).status_code == 404
+    assert opened == []
+
+
+def test_desktop_true_is_refused_with_a_guard(root: Path) -> None:
+    from lovia import UserError
+
+    for guard in ({"token": "s3cret"}, {"auth": lambda: None}):
+        with pytest.raises(UserError, match="desktop=True"):
+            create_app(_agent(root), store=ChatStore.in_memory(), desktop=True, **guard)
+    app = create_app(_agent(root), store=ChatStore.in_memory(), desktop=True)
+    assert _local(app).get("/api/info").json()["desktop"] is not None
+
+
 def test_a_sidebar_project_is_named_by_its_root(
     root: Path, tmp_path: Path, opened: list[tuple[str, Path]]
 ) -> None:
@@ -254,7 +276,7 @@ def test_a_remote_agent_says_so_and_is_refused(
     from lovia.workspace import RemoteHost
 
     far = RemoteHost("far", command=(), python=f"{sys.executable} -I -S")
-    bot = Agent(name="bot", model=None, workspace=Workspace.remote(far, str(tmp_path)))
+    bot = Agent(name="bot", model=None, plugins=[Workspace.remote(far, str(tmp_path))])
     c = _local(create_app(bot, store=ChatStore.in_memory(), titles=False))
     assert c.get("/api/agents").json()[0]["remote"] is True
     res = c.post("/api/workspace/reveal", json={})

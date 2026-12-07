@@ -2,8 +2,10 @@
 
 import statistics
 from time import time
-from typing import List, NamedTuple
+from typing import NamedTuple
 from unittest.runner import TextTestResult, TextTestRunner
+
+from typing_extensions import deprecated
 
 from django.test.runner import DiscoverRunner
 
@@ -15,7 +17,7 @@ class _TestDurationResult(NamedTuple):
     duration: float  # duration in seconds
 
 
-_results: List[_TestDurationResult] = []
+_results: list[_TestDurationResult] = []
 
 
 class _TimedTextTestResult(TextTestResult):
@@ -23,7 +25,7 @@ class _TimedTextTestResult(TextTestResult):
         super().__init__(*args, **kwargs)
         self.clocks = {}
 
-    def startTest(self, test):
+    def startTest(self, test):  # noqa: N802
         self.clocks[test] = time()
         super().startTest(test)
         if self.showAll:
@@ -31,7 +33,7 @@ class _TimedTextTestResult(TextTestResult):
             self.stream.write(" ... ")
             self.stream.flush()
 
-    def addSuccess(self, test):
+    def addSuccess(self, test):  # noqa: N802
         super().addSuccess(test)
         duration = time() - self.clocks[test]
         _results.append(_TestDurationResult(name=str(test), duration=duration))
@@ -67,8 +69,15 @@ class _TimedTextTestRunner(TextTestRunner):
         self.stream.flush()
 
 
+@deprecated(
+    "TimedTestRunner is deprecated and will be removed in a future version. "
+    "Use Django's `test --durations` option instead (Django 5.0+, Python 3.12+)."
+)
 class TimedTestRunner(DiscoverRunner):
-    """Test runner which adds duration measurements to each tests (when verbose)
+    """DEPRECATED: Use Django's ``test --durations`` option instead
+    (Django 5.0+, Python 3.12+).
+
+    Test runner which adds duration measurements to each tests (when verbose)
     and shows list of slowest tests at the end.
 
     To use in tests define via the ``TEST_RUNNER`` setting

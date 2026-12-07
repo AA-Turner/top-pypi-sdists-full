@@ -40,6 +40,7 @@ class TestUpdateSandboxRequest(unittest.TestCase):
                     'key' : ''
                     },
                 ttl_seconds = 1,
+                extend_only = True,
                 subdomain = 'w1c2v7s6djuy1zmetozkhdomha1bae37b8ocvx8o53ow2eg7p6qw9qklp6l4y010fogx012'
             )
         else:

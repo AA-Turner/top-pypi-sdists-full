@@ -1,7 +1,7 @@
-"""Generated gateway wire types. Do not edit.
+"""Generated wire types. Do not edit.
 
-These types come from `vis-contract/schema/gateway.json`.
-Run `python tests/test_contracts.py` in `packages/vis-agent` to
+These types come from the schemas in `vis-contract/schema/`.
+Run `python tests/test_contracts.py` in `sdk/` to
 write this file again.
 """
 
@@ -1952,7 +1952,13 @@ class Capabilities(TypedDict):
     features: CapabilitiesFeatures
 
 
-RuntimeRuntimeId: TypeAlias = str
+RuntimePackageRuntimeId: TypeAlias = str
+
+
+RuntimeRuntimeId: TypeAlias = RuntimePackageRuntimeId
+
+
+RuntimeDisplayLanguage: TypeAlias = str
 
 
 class RuntimeRuntimeDescriptor(TypedDict):
@@ -1960,7 +1966,7 @@ class RuntimeRuntimeDescriptor(TypedDict):
 
     id: RuntimeRuntimeId
     display_name: str
-    language: str
+    language: RuntimeDisplayLanguage
     version: str
     guest_protocol: int
     tool_name: str
@@ -2004,6 +2010,23 @@ class Removed(TypedDict):
 
 class DeviceTest(TypedDict):
     results: list[dict[str, JSONValue]]
+
+
+AttachSessionId: TypeAlias = str
+
+
+AttachId: TypeAlias = int
+
+
+class AttachSelector(TypedDict):
+    session_id: AttachSessionId
+    attach_id: AttachId
+
+
+class AttachResponse(TypedDict):
+    attached: list[AttachSelector]
+    detached: list[AttachSessionId]
+    missing: list[AttachSessionId]
 
 
 class SdkEventReceipt(TypedDict):
@@ -2735,6 +2758,49 @@ TurnCancel: TypeAlias = TurnCancelSuccess | TurnCancelRefusal
 SessionContext: TypeAlias = dict[str, JSONValue]
 
 
+class SessionPromptRuntime(TypedDict):
+    id: str
+    display_name: str
+    tool_name: str
+
+
+class SessionPromptPart(TypedDict):
+    id: str
+    owner: str
+    label: str
+    path: NotRequired[str]
+    audience: NotRequired[Literal["leader", "subagent"]]
+    content: str
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
+class SessionPromptMessagesItem(TypedDict):
+    tag: str
+    role: str
+    parts: list[SessionPromptPart]
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
+class SessionPrompt(TypedDict):
+    """The stable system messages of one session, part by part."""
+
+    runtime: SessionPromptRuntime
+    runtimes: list[str]
+    audience: Literal["leader", "subagent"]
+    interactive: bool
+    messages: list[SessionPromptMessagesItem]
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
 class SessionInspectSessionForkedFrom(TypedDict):
     session_id: str
     turn_id: str | None
@@ -3276,8 +3342,10 @@ SessionEventType: TypeAlias = Literal[
     "queue.paused",
     "queue.resumed",
     "session.agent_name_updated",
+    "session.attached",
     "session.created",
     "session.deleted",
+    "session.detail",
     "session.goal_updated",
     "session.model_updated",
     "session.status",
@@ -3286,6 +3354,7 @@ SessionEventType: TypeAlias = Literal[
     "settings.changed",
     "speech.committed",
     "speech.invalidated",
+    "stream.ready",
     "subscription.ready",
     "task.ended",
     "task.started",
@@ -3322,13 +3391,9 @@ class SessionEvent(TypedDict):
     type: SessionEventType
 
 
-class AgentsTeamClock(TypedDict):
-    turn_id: str
-    worked_ms: int
-    busy_since: NotRequired[int]
-
-
-class SubscriptionReady(TypedDict):
+class TaskBaseline(TypedDict):
+    tasks: list[Task]
+    tasks_seq: int
     type: Literal["subscription.ready"]
     session_id: str
     audit_after_ms: NotRequired[int]
@@ -3337,17 +3402,11 @@ class SubscriptionReady(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
-    agent_name: NotRequired[str]
-    latest_iteration: NotRequired[int]
-    tasks: NotRequired[list[Task]]
-    tasks_seq: NotRequired[int]
-    agents: NotRequired[list[AgentsAgent]]
-    team_clocks: NotRequired[list[AgentsTeamClock]]
 
 
 class SessionEvents(TypedDict):
     cursor: NotRequired[int]
-    events: list[SessionEvent | SubscriptionReady]
+    events: list[SessionEvent | TaskBaseline]
 
 
 class SessionForkTurnsTurnsItem(TypedDict):
@@ -3589,9 +3648,21 @@ JobEventPayload: TypeAlias = VoiceJob | JobElidedPayload
 SessionSuggestions: TypeAlias = list[JSONValue]
 
 
+RuntimeBlockKind: TypeAlias = Literal["code"]
+
+
+class TranscriptForm(TypedDict):
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
+
+
+class TranscriptIteration(TypedDict):
+    forms: NotRequired[list[TranscriptForm]]
+
+
 class TranscriptTurnsItem(TypedDict):
     turn_id: str
-    iterations: list[dict[str, JSONValue]]
+    iterations: list[TranscriptIteration]
     trace_revision: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
@@ -3626,7 +3697,7 @@ class TurnAttachmentLink(TypedDict):
 
 
 class TurnTrace(TypedDict):
-    iterations: list[dict[str, JSONValue]] | None
+    iterations: list[TranscriptIteration] | None
     prefix_revision: NotRequired[str]
     trace_revision: NotRequired[str]
 
@@ -3888,12 +3959,18 @@ class SettingsProjectExtensions(TypedDict):
     names: list[str]
 
 
+class SettingsExtensionAccessReview(TypedDict):
+    id: str
+    count: int
+
+
 class SettingsExtension(TypedDict):
     name: str
     origin: Literal["built_in", "global", "project"]
     path: NotRequired[str]
     status: Literal["loaded", "stale", "failed"]
     error: NotRequired[str]
+    access_review: NotRequired[SettingsExtensionAccessReview]
 
 
 class SettingDecidedIn(TypedDict):
@@ -4401,197 +4478,6 @@ class AutomationsSecretCreated(TypedDict):
     secret: str
 
 
-class EvalsAgreement(TypedDict):
-    """The agreement of automatic results with human labels, with Cohen kappa,
-    Krippendorff alpha and advice.
-    """
-
-    labelled: int
-    agreement_percent: float | None
-    kappa: float | None
-    alpha: float | None
-    disagreements: list[str]
-    advice: str
-
-
-class EvalsRouteTest(TypedDict):
-    """The exact McNemar test of the paired cases of one route."""
-
-    route: str
-    paired_cases: int
-    worse: int
-    better: int
-    p_value: float
-    q_value: float
-
-
-class EvalsCaseChange(TypedDict):
-    """One case whose pass rate changed, as passed/runs on each side."""
-
-    case: str
-    baseline: str
-    candidate: str
-
-
-class EvalsCaseComparison(TypedDict):
-    """A paired comparison of the cases that both sides ran. Differences are in points."""
-
-    paired_cases: int
-    baseline_rate_percent: float
-    candidate_rate_percent: float
-    difference_points: float
-    difference_ci95: list[float]
-    verdict: Literal[
-        "better",
-        "worse",
-        "no measurable difference",
-        "equivalent",
-        "not worse",
-        "not better",
-        "inconclusive",
-    ]
-    detectable_change_points: float
-    p_value: float
-    routes: list[EvalsRouteTest]
-    worse: list[EvalsCaseChange]
-    better: list[EvalsCaseChange]
-    unpaired: int
-    caveats: list[str]
-    margin_points: float | None
-
-
-class EvalsTaskNote(TypedDict):
-    """One task of a finding. budget_used is the used share of the agent time limit."""
-
-    task: str
-    outcome: str
-    checks: str
-    pass_ratio: float | None
-    budget_used: float | None
-    minutes: float | None
-    iterations: int | None
-
-
-class EvalsFinding(TypedDict):
-    """One failure cause with its share of the scored tasks and its tasks."""
-
-    kind: str
-    title: str
-    task_count: int
-    share: float
-    detail: str
-    tasks: list[EvalsTaskNote]
-
-
-class EvalsDiagnosis(TypedDict):
-    """The failure causes of one round and the check of the human labels."""
-
-    scored_tasks: int
-    solved_tasks: int
-    findings: list[EvalsFinding]
-    estimate: str
-    label_check: EvalsAgreement
-
-
-class EvalsLeaderboardRow(TypedDict):
-    """One row of a Harbor Hub leaderboard."""
-
-    rank: int
-    agent: str
-    model: str
-    reasoning_effort: str
-    accuracy_percent: float
-    ci95_half_width: float | None
-    trials: int
-    successes: int
-    total_cost_usd: float | None
-    cost_per_trial_usd: float | None
-    cost_per_success_usd: float | None
-    tokens_per_trial: int | None
-    avg_trial_minutes: float | None
-    date: str
-
-
-class EvalsVisStanding(TypedDict):
-    """The place of the local Vis round on the leaderboard."""
-
-    model: str
-    round_name: str | None
-    scored_tasks: int
-    total_tasks: int
-    attempts_per_task: int
-    pass_rate_percent: float
-    pass_rate_ci95: list[float] | None
-    strict_pass_rate_percent: float
-    strict_pass_rate_ci95: list[float] | None
-    rank_by_pass_rate: int
-    rank_range: list[int] | None
-    rank_by_strict_rate: int
-    strict_rank_range: list[int] | None
-    cost_per_attempt_usd: float | None
-    cost_per_solved_usd: float | None
-    tokens_per_attempt: int | None
-    avg_attempt_minutes: float | None
-    caveats: list[str]
-
-
-class EvalsLeaderboard(TypedDict):
-    """A Harbor Hub leaderboard. vis is null without a local result for its dataset."""
-
-    package: str
-    name: str
-    title: str
-    rows: list[EvalsLeaderboardRow]
-    vis: EvalsVisStanding | None
-
-
-class EvalsOutcomeCount(TypedDict):
-    """The tasks of one outcome, such as solved or failed_tests."""
-
-    outcome: str
-    count: int
-    tasks: list[str]
-
-
-class EvalsBenchReport(TypedDict):
-    """The score of one benchmark round. Rates are in percent. Intervals are 95%
-    intervals.
-    """
-
-    dataset: str
-    round_name: str | None
-    model: str
-    total_tasks: int
-    scored_tasks: int
-    solved_tasks: int
-    pass_rate_percent: float
-    pass_rate_ci95: list[float] | None
-    strict_pass_rate_percent: float
-    strict_pass_rate_ci95: list[float] | None
-    attempts_per_task: int
-    scored_attempts: int
-    solved_attempts: int
-    attempt_pass_rate_percent: float
-    attempt_pass_rate_ci95: list[float] | None
-    detectable_change_points: float | None
-    pass_at_k_percent: float | None
-    pass_all_k_percent: float | None
-    unstable_tasks: list[str]
-    outcomes: list[EvalsOutcomeCount]
-    unscored_tasks: list[str]
-    gpu_tasks: list[str]
-    unattempted_tasks: int
-    attempts: int
-    model_attempts: int
-    agent_hours: float
-    input_tokens: int
-    cached_input_percent: float
-    output_tokens: int
-    estimated_metered_cost_usd: float
-    cost_per_solved_usd: float | None
-    repeated_final_errors: list[str]
-
-
 class AutomationsWebhookResult(TypedDict):
     status: Literal["accepted", "duplicate", "ignored"]
     run_id: AutomationsAutomationId | None
@@ -4621,6 +4507,40 @@ class ClientCallResultVariant2(TypedDict):
 ClientCallResult: TypeAlias = ClientCallResultVariant1 | ClientCallResultVariant2
 
 
+class SubscriptionReady(TypedDict):
+    type: Literal["subscription.ready"]
+    session_id: str
+    audit_after_ms: NotRequired[int]
+    cursor: int
+    current_turn_id: str | None
+    is_live: bool
+    server_time_ms: int
+    goal: None | SessionGoal
+
+
+ExtensionJsonType: TypeAlias = Literal[
+    "null",
+    "boolean",
+    "integer",
+    "number",
+    "string",
+    "array",
+    "object",
+]
+
+
+ExtensionIdentifier: TypeAlias = str
+
+
+class ExtensionParameter(TypedDict):
+    name: CommonNonBlankString
+    type: ExtensionJsonType | list[ExtensionJsonType]
+    required: bool
+    default: NotRequired[JSONValue]
+    aliases: NotRequired[list[ExtensionIdentifier]]
+    doc: NotRequired[str]
+
+
 class BlockActivityData(TypedDict):
     """The `data` of an event of type `block.activity`."""
 
@@ -4641,7 +4561,8 @@ class BlockOutputData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -4671,7 +4592,8 @@ class BlockPreviewData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -4697,7 +4619,8 @@ class BlockStartedData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -4967,6 +4890,29 @@ class SessionAgentNameUpdatedData(TypedDict):
     ts: int
 
 
+AttachEpoch: TypeAlias = str
+
+
+class AttachTurn(TypedDict):
+    turn_id: str
+    iteration: int
+    is_truncated: bool
+    frames: list[SessionEvent]
+
+
+class SessionAttached(TypedDict):
+    type: Literal["session.attached"]
+    session_id: AttachSessionId
+    attach_id: AttachId
+    epoch: AttachEpoch
+    seq: int
+    reset: bool
+    is_live: bool
+    server_time_ms: int
+    missed: NotRequired[list[SessionEvent]]
+    turn: AttachTurn | None
+
+
 class SessionCreatedData(TypedDict):
     """The `data` of an event of type `session.created`."""
 
@@ -4982,6 +4928,24 @@ class SessionDeletedData(TypedDict):
 
     schema: int
     ts: int
+
+
+class AgentsTeamClock(TypedDict):
+    turn_id: str
+    worked_ms: int
+    busy_since: NotRequired[int]
+
+
+class SessionDetail(TypedDict):
+    type: Literal["session.detail"]
+    session_id: AttachSessionId
+    attach_id: AttachId
+    goal: None | SessionGoal
+    agent_name: NotRequired[str]
+    tasks: list[Task]
+    tasks_seq: int
+    agents: list[AgentsAgent]
+    team_clocks: list[AgentsTeamClock]
 
 
 class SessionGoalUpdatedData(TypedDict):
@@ -5123,6 +5087,17 @@ class SpeechInvalidatedData(TypedDict):
     ts: int
 
 
+AttachStreamId: TypeAlias = str
+
+
+class StreamReady(TypedDict):
+    type: Literal["stream.ready"]
+    stream_id: AttachStreamId
+    epoch: AttachEpoch
+    server_time_ms: int
+    max_sessions: int
+
+
 class SubscriptionReadyData(TypedDict):
     """The `data` of an event of type `subscription.ready`."""
 
@@ -5131,12 +5106,6 @@ class SubscriptionReadyData(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
-    agent_name: NotRequired[str]
-    latest_iteration: NotRequired[int]
-    tasks: NotRequired[list[Task]]
-    tasks_seq: NotRequired[int]
-    agents: NotRequired[list[AgentsAgent]]
-    team_clocks: NotRequired[list[AgentsTeamClock]]
 
 
 class TaskEndedData(TypedDict):
@@ -5259,6 +5228,7 @@ class TurnProgressData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     progress: str
+    display_language: NotRequired[RuntimeDisplayLanguage]
     iteration: NotRequired[int]
     reason: NotRequired[str]
     model: NotRequired[str]
@@ -5349,6 +5319,9 @@ class TurnQueuedUpdatedData(TypedDict):
     ts: int
 
 
+TurnStartData: TypeAlias = JSONValue
+
+
 class TurnStartedData(TypedDict):
     """The `data` of an event of type `turn.started`."""
 
@@ -5362,7 +5335,7 @@ class TurnStartedData(TypedDict):
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[dict[str, JSONValue]]]
+    attachments: NotRequired[list[TurnStartData]]
     schema: int
     ts: int
 
@@ -5544,6 +5517,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
     "GET /v1/sessions/:sid/keybindings": "KeybindingList",
     "GET /v1/sessions/:sid/model": "SessionModelRecord",
+    "GET /v1/sessions/:sid/prompt": "SessionPrompt",
     "GET /v1/sessions/:sid/resources": "SessionResources",
     "GET /v1/sessions/:sid/resources/logs": "SessionResourceLogs",
     "GET /v1/sessions/:sid/seq": "SessionSeq",
@@ -5613,6 +5587,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/apps/:view-id/submission": "AppDoorAnswer",
     "POST /v1/apps/:view-id/validated": "AppDoorAnswer",
     "POST /v1/apps/:view-id/watch": "SdkViewWatchReply",
+    "POST /v1/attach/:stream_id": "AttachResponse",
     "POST /v1/automations": "AutomationsAutomation",
     "POST /v1/automations/:automation-id/run": "AutomationsRun",
     "POST /v1/automations/:automation-id/secrets": "AutomationsSecretCreated",
@@ -5621,12 +5596,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/decisions/training/jobs": "DecisionJob",
     "POST /v1/devices": "DeviceRegistered",
     "POST /v1/devices/actions/test": "DeviceTest",
-    "POST /v1/evals/agreement": "EvalsAgreement",
-    "POST /v1/evals/compare": "EvalsCaseComparison",
-    "POST /v1/evals/diagnose": "EvalsDiagnosis",
-    "POST /v1/evals/labels": "EvalsAgreement",
-    "POST /v1/evals/leaderboard": "EvalsLeaderboard",
-    "POST /v1/evals/report": "EvalsBenchReport",
     "POST /v1/events": "SdkEventReceipt",
     "POST /v1/events/subscriptions": "SdkSubscriptionCreated",
     "POST /v1/extensions/reload": "ExtensionReload",

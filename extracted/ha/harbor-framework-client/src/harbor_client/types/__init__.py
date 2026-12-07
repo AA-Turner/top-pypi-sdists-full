@@ -36,6 +36,8 @@ _MODEL_TO_MODULE = {
     "OrganizationDetail": "organization_detail",
     "OrganizationDetailKind": "organization_detail",
     "OrganizationDetailViewerRole": "organization_detail",
+    "DeletedOrganization": "deleted_organization",
+    "RemovedMember": "removed_member",
     "OrganizationsEnsureRequest": "organizations_ensure_request",
     "EnsureOrganizationResponse": "ensure_organization_response",
     "PackagesSetVisibilityRequest": "packages_set_visibility_request",
@@ -916,6 +918,8 @@ _MODEL_TO_MODULE = {
 _REBUILD_NAMES = frozenset(
     {
         "OrganizationDetail",
+        "DeletedOrganization",
+        "RemovedMember",
         "OrganizationsEnsureRequest",
         "EnsureOrganizationResponse",
         "PackagesSetVisibilityRequest",

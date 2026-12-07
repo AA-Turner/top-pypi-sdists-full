@@ -214,6 +214,12 @@ def local_ip_for(host):
         sock.close()
 
 
+# seconds between mDNS searches for a speaker whose address doesn't answer
+SEARCH_EVERY = 600
+# longest notify sound (the speaker reports when it ends)
+NOTIFY_SECONDS = 120
+
+
 class bose_soundtouch(generic.FhemModule):
     # all speakers of this fhempy (FHEM name -> instance), for multiroom
     speakers = {}
@@ -240,6 +246,8 @@ class bose_soundtouch(generic.FhemModule):
         self._setup_attempted = False
         self._errors = None
         self._restart_until = 0.0
+        # mDNS search only now and then: it costs every device in the network
+        self._last_search = None
         self._timer_task = None
         self._speech_task = None
         self._speech_done = None
@@ -257,6 +265,8 @@ class bose_soundtouch(generic.FhemModule):
         # read before: while FHEM waits for FW_detailFn it answers no
         # command of another device (e.g. global), the page would time out
         self.german = False
+        # what the user still has to do after taking over from another cloud
+        self._cloud_note = None
 
     @staticmethod
     def validate_define(args, argsh):
@@ -546,9 +556,9 @@ class bose_soundtouch(generic.FhemModule):
                 "args": ["url", "volume"],
                 "params": {"volume": {"optional": True, "format": _volume}},
                 "help": (
-                    "<b>notify &lt;url&gt; [volume]</b><br>Plays a short audio file (mp3) "
-                    "over the music, e.g. a door bell. Only SoundTouch 10, 20 and 30 "
-                    "series III and newer firmware."
+                    "<b>notify &lt;url&gt; [volume]</b><br>Plays a short audio file (mp3), "
+                    "e.g. a door bell, then what played before continues. Needs the "
+                    "local cloud of fhempy on the speaker."
                 ),
             },
             "local_cloud_setup": {
@@ -769,7 +779,18 @@ class bose_soundtouch(generic.FhemModule):
         url = params["url"]
         if not url.startswith(HTTP_PREFIXES):
             return "notify needs a http(s) URL"
-        return await self._run_set(self._client().play_url(url, params.get("volume")))
+        volume = params.get("volume")
+        volume = int(volume) if volume not in (None, "") else None
+        self._speech_task = self.create_async_task(
+            self._notify(url, volume)
+        )
+        return ""
+
+    async def _notify(self, url, volume):
+        try:
+            await self._play_clip(url, "fhempy", volume, NOTIFY_SECONDS)
+        except (api.SoundTouchError, aiohttp.ClientError) as exc:
+            self.logger.warning(f"{self.hash['NAME']}: notify failed: {exc}")
 
     async def radio_item(self, station):
         station = station.strip()
@@ -1096,7 +1117,6 @@ class bose_soundtouch(generic.FhemModule):
                 self.logger.warning(f"{self.hash['NAME']}: speak failed: {exc}")
 
     async def _speak(self, text, volume, lang, off_after):
-        client = self._client()
         lang = lang or self._attr_ttsLanguage or "en"
         current = await self._current_volume()
         wanted = volume if volume not in (None, "") else self._attr_ttsVolume
@@ -1111,22 +1131,23 @@ class bose_soundtouch(generic.FhemModule):
             raise api.SoundTouchError("no speech received")
         url = self.cloud.base_url(local_ip_for(self.host)) + self.cloud.add_clip(data)
         duration = len(data) / TTS_BYTES_PER_SECOND
-        if "/speaker" in self.supported_urls:
-            # newer speakers play notifications over the music themselves
-            await client.play_url(url, volume, message=gtts.shorten(text, 60))
-            await asyncio.sleep(duration + 2)
-            if off_after:
-                await self._power(False)
-            return
+        await self._play_clip(url, gtts.shorten(text, 60), volume, duration, off_after)
+
+    async def _play_clip(self, url, title, volume, duration, off_after=False):
+        """Plays url as stream of the local cloud and restores what played
+        before. The notification API (/speaker) isn't used: the speaker checks
+        its app key with a Bose server that is gone and plays nothing."""
+        client = self._client()
         if not await self._own_cloud():
-            raise api.SoundTouchError("speak needs the local cloud on this speaker model")
+            raise api.SoundTouchError("this needs the local cloud of fhempy on the speaker")
+        current = await self._current_volume()
         saved = await self._save_state()
-        item = cloud.stream_item(gtts.shorten(text, 60), url)
+        item = cloud.stream_item(title, url)
         self._speech_location = item["location"]
         self._speech_seen = False
         self._speech_done = asyncio.Event()
         try:
-            if volume != current:
+            if volume is not None and volume != current:
                 await client.set_volume(volume)
             await client.select(item)
             try:
@@ -1274,6 +1295,13 @@ class bose_soundtouch(generic.FhemModule):
                     return cached
             except api.SoundTouchError:
                 pass
+        now = asyncio.get_running_loop().time()
+        restarting = now < self._restart_until
+        recently = self._last_search is not None and now - self._last_search < SEARCH_EVERY
+        if cached and cached != "unknown" and (restarting or recently):
+            # restarting after the switch over or searched a moment ago
+            raise api.SoundTouchError(f"{cached} not reachable")
+        self._last_search = now
         found = await discovery.find_speakers(wait=4, session=self.session)
         if self.device_id in found:
             return found[self.device_id]["ip"]
@@ -1650,19 +1678,14 @@ class bose_soundtouch(generic.FhemModule):
             return
 
         if marge == urls["margeServerUrl"] and not force:
-            await self._set_other_cloud(None)
-            await self._remember(client, info)
-            await self._setup_state("done")
+            await self._setup_done(client, info)
             return
-        if self.cloud_kind(info) == "other" and not force:
-            # e.g. AfterTouch: the user removes it first, both would fight
+        if self.cloud_kind(info) == "other":
+            # e.g. AfterTouch: only on request, both would fight
             found = await other_cloud.identify(self.session, marge, self.host)
-            if other_cloud.blocks(found):
-                await self._set_other_cloud(found)
-                await self._setup_state(
-                    f"waiting: {other_cloud.summary(found)} is still active, "
-                    "take over with set local_cloud_setup (see device page)"
-                )
+            if other_cloud.blocks(found) and not await self._take_over(
+                found, force, urls["margeServerUrl"]
+            ):
                 return
         await self._set_other_cloud(None)
         if self._setup_attempted and not force:
@@ -1686,6 +1709,38 @@ class bose_soundtouch(generic.FhemModule):
         except api.SoundTouchError as exc:
             self.logger.warning(f"Switching {self.hash['NAME']} to the local cloud failed: {exc}")
             await self._setup_state(f"failed: {exc}")
+
+    async def _setup_done(self, client, info):
+        await self._set_other_cloud(None)
+        await self._remember(client, info)
+        note = self._cloud_note
+        await self._setup_state(f"done, but: {note}" if note else "done")
+
+    async def _take_over(self, found, force, own_url):
+        """True if the speaker may be switched over from the other cloud"""
+        if force:
+            await self._setup_state(f"undoing the changes of {other_cloud.summary(found)}")
+            self._cloud_note = await other_cloud.undo(
+                self.session, found, self.device_id, self.host, own_url
+            )
+            if self._cloud_note:
+                self.logger.warning(f"{self.hash['NAME']}: {self._cloud_note}")
+            return True
+        await self._set_other_cloud(found)
+        if self._setup_attempted:
+            # switched over, but after the restart it uses the other cloud again
+            await self._setup_state(
+                f"failed: the speaker uses {other_cloud.summary(found)} again, "
+                "probably its file OverrideSdkPrivateCfg.xml on the speaker: plug in "
+                "the USB stick with remote_services, restart the speaker, then "
+                "set local_cloud_setup (fhempy removes the file)"
+            )
+            return False
+        await self._setup_state(
+            f"waiting: {other_cloud.summary(found)} is still active, "
+            "take over on the device page or with set local_cloud_setup"
+        )
+        return False
 
     async def _set_other_cloud(self, found):
         if found:

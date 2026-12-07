@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: jwskate
-Version: 0.12.2
+Version: 0.13.0
 Summary: A Pythonic implementation of the JOSE / JSON Web Crypto related RFCs (JWS, JWK, JWA, JWT, JWE)
 Project-URL: homepage, https://github.com/guillp/jwskate
 Project-URL: documentation, https://guillp.github.io/jwskate/
@@ -13,19 +13,18 @@ Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Security
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: binapy>=0.8
 Requires-Dist: cryptography>=3.4
 Requires-Dist: typing-extensions>=4.3
 Description-Content-Type: text/markdown
-
-from jwskate import JweCompact
 
 # ![jwskate](docs/logo.png)
 

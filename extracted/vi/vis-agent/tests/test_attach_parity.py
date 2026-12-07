@@ -1,19 +1,18 @@
 """Check SDK attachment publication against the shared engine payloads."""
 
 import json
-from pathlib import Path
 from runpy import run_path
 
 import pytest
 from blockether.vis import Attachment, View, ui
 from blockether.vis.testing import LocalBackend
+from sdk_paths import CONTRACT, RUNTIME
 from test_attachments import attachment_gateway as attachment_gateway
 from test_attachments import invoke
 
 TABLE = json.loads(
     (
-        Path(__file__).parents[3]
-        / "packages/vis-contract/resources/vis-contract/fixtures/attachment-verbs.json"
+        CONTRACT / "fixtures/attachment-verbs.json"
     ).read_text(encoding="utf-8")
 )
 _CASES = {case["name"]: case for case in TABLE["cases"]}
@@ -263,7 +262,7 @@ def test_an_app_names_the_arguments_that_it_refuses():
 
 
 def test_sandbox_attach_sends_unknown_options_to_the_host():
-    shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
+    shim = RUNTIME / "resources/vis-host-python/attach.py"
     calls = []
 
     def reply(request):
@@ -282,7 +281,7 @@ def test_sandbox_attach_sends_unknown_options_to_the_host():
 
 @pytest.mark.parametrize("hook", ["on_event", "on_reload"])
 def test_sandbox_attach_refuses_app_callbacks(hook):
-    shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
+    shim = RUNTIME / "resources/vis-host-python/attach.py"
     calls = []
 
     def reply(request):
@@ -297,3 +296,38 @@ def test_sandbox_attach_refuses_app_callbacks(hook):
     assert len(calls) == 1
     assert calls[0]["hooks"] == [hook]
     assert calls[0]["app"]["op"] == "open"
+
+
+@pytest.mark.parametrize(
+    "error, exception, message",
+    [
+        (
+            {"version_error": "ValueError"},
+            ValueError,
+            "get_attachment: version must be an integer, got 'first'",
+        ),
+        (
+            {"version_error": "TypeError"},
+            TypeError,
+            "get_attachment: version must be an integer, got 'first'",
+        ),
+        (
+            {"version_error": "ValueError", "message": "Gateway refusal."},
+            ValueError,
+            "Gateway refusal.",
+        ),
+    ],
+)
+def test_sandbox_attachment_version_error_replies(error, exception, message):
+    shim = RUNTIME / "resources/vis-host-python/attach.py"
+    calls = []
+
+    def reply(*args):
+        calls.append(args)
+        return error
+
+    scope = run_path(str(shim), init_globals={"__vis_get_attachment__": reply})
+    with pytest.raises(exception) as raised:
+        scope["get_attachment"]("chart.png", "first")
+    assert str(raised.value) == message
+    assert calls == [("chart.png", "first", True)]

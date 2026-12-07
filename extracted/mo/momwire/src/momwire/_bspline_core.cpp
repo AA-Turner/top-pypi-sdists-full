@@ -663,8 +663,23 @@ static PairOrderLadder ladder_from_arrays(
 // baseline (`_sse2`) and arm64 builds keep the per-pair walk alone, so their
 // bits cannot move. On MSVC (/fp:fast) the lanes are gated against the walk by
 // the derived win32 tolerance, not bit equality (momwire#1371).
+//
+// momwire#2256: this TU opts into the lane layer's unfused baseline backend
+// (MW_LANES_BASELINE_UNFUSED, `_lanes.h`) for the WINDOWED assembler alone
+// (MW_WINDOWED_LANES_1290 below). On the x86-64 `_sse2` build that is the
+// portable backend at W = 4 with `fmadd` the unfused a*b + c, which is what
+// `mw_fma::fma` is in that build, so the lane kernel is its walk to the bit
+// there as it is under AVX2. The off-edge kernels keep their walk on that
+// backend (the condition below): their sse2 bits are not this change's to
+// move. Every other build is untouched: the opt-in needs GCC/clang, SSE2 and
+// no FMA, so the avx2, arm64 and MSVC builds select what they did.
+#define MW_LANES_BASELINE_UNFUSED 1
 #include "_lanes.h"
+#if defined(MW_LANES_UNFUSED)
+#define MW_OFFEDGE_LANES_1290 0
+#else
 #define MW_OFFEDGE_LANES_1290 MW_LANES_SIMD
+#endif
 
 #if MW_OFFEDGE_LANES_1290
 // The pieces the three off-edge lane kernels (single k, swept, H-matrix
@@ -3030,8 +3045,22 @@ assemble_Z_bspline_kernel(
 // build with -mfma, whose mw_fma::fma is std::fma, one vfmadd, so the lanes
 // are the reference loops to the bit; and MSVC's AVX2 variant, where they are
 // not (/fp:fast, an unfused mw_fma::fma) and the gate is the derived win32
-// tolerance (momwire#1371). The baseline (_sse2) variant and arm64 keep the
-// reference loops alone, so their bits cannot move.
+// tolerance (momwire#1371). And, since momwire#2256, the x86-64 baseline
+// (_sse2) variant under GCC/clang: the portable backend at W = 4, unfused
+// (MW_LANES_BASELINE_UNFUSED, opted into above), where `fmadd` is a*b + c
+// exactly as that build's `mw_fma::fma` is, `cmul_packed` the four rounded
+// products and one subtract / one add, and every other op one IEEE op per
+// lane -- so the lanes are the reference loops to the bit there too, and the
+// gates (`reference=True`) hold as bit equality. arm64 keeps the reference
+// loops alone.
+//
+// Why it pays on sse2 (momwire#2256): the walk computes one entry at a time,
+// each (a, b) a serial 9-deep multiply-add chain with its operands reloaded
+// and its accumulators spilled, and it was 16 % of the bs2 executable's fill
+// on the audit Yagis. GCC turns each W = 4 lane map into two SSE2 ops, so the
+// lanes do two entries per instruction over the cache tiles the AVX2 build
+// uses, with the column side (segments, polynomials, tangents) staged once
+// per call instead of re-indexed per entry.
 #include "_lanes.h"
 #if MW_LANES_SIMD && MW_LANES_FUSED && MW_LANES_PACKED
 #define MW_WINDOWED_LANES_1290 1
@@ -3079,10 +3108,27 @@ assemble_Z_bspline_kernel(
 // (`assemble_Z_bspline_windowed_tiles`, momwire#2166) calls this per tile
 // from its own parallel region, and an `if(false)` region stays one thread
 // whatever the process's nesting levels.
+//
+// The tiles are handed out one at a time (momwire#2256). Their costs differ:
+// a column group that straddles a wire's end stages its lanes' J, a row
+// whose support leaves the window skips its (a, b), and a window's tile
+// count is rarely a multiple of the threads (a 52-row window of a 1,441-
+// segment Yagi is 1 x 91 tiles). Equal static chunks left the threads
+// waiting at the region's end for 15 % of its thread time on a quiet
+// Haswell at 4 threads (single wire per element, 1 in segments, one
+// frequency), and 30 % with two of the four cores shared with other work.
+// A tile is ~0.1 ms of work, so one handout per tile costs nothing
+// measurable.
+//
+// ORDER: each Z entry (m, n) belongs to exactly one tile -- mi and ni are
+// lists of distinct bases, and row_of is checked one-to-one
+// (`checked_row_of_1132`) -- and is summed inside that tile in its fixed
+// (a, b, p, q) order, then added to Z once. Which thread runs a tile, and
+// when, moves no bit. MSVC keeps its static outer loop (unmeasured there).
 #if defined(_MSC_VER)
 #define MW_WINDOWED_LANES_PAR_FOR(c) MW_PRAGMA_(omp parallel for schedule(static) if(c))
 #else
-#define MW_WINDOWED_LANES_PAR_FOR(c) MW_PRAGMA_(omp parallel for collapse(2) schedule(static) if(c))
+#define MW_WINDOWED_LANES_PAR_FOR(c) MW_PRAGMA_(omp parallel for collapse(2) schedule(dynamic, 1) if(c))
 #endif
 template<int D, bool COMPLEX_EPS, bool ROW_MAP, bool WEIGHTED, bool PAR = true, class ZV>
 static void
@@ -3679,7 +3725,16 @@ assemble_Z_bspline_windowed_tiles_lanes(
         std::vector<double> pl_l((TR + TC) * NP), td_l;
         std::vector<std::complex<double>> J, wa_l, wp_l;
         int64_t mine = 0;
-        MW_OMP_FOR_COLLAPSE2
+        // One tile at a time (momwire#2256): a tile's cost is its J fill
+        // (`source`: its pairs' class values, or the window's own moments on
+        // the near band) plus the lane kernel, and the fill varies tile to
+        // tile. Static chunks left the threads at this loop's closing
+        // barrier for 11 % of the region's thread time on a stepped-taper
+        // Yagi (1 in segments, 15 frequencies, quiet Haswell, 4 threads),
+        // the largest wait of that pair_reuse fill. ORDER: a tile writes
+        // only its own (m, n) entries, each once (the block comment above);
+        // `mine` is a count, whose sum is the same in any split.
+        #pragma omp for collapse(2) schedule(dynamic, 1)
         for (size_t rt = 0; rt < n_rt; rt++) {
             for (size_t ct = 0; ct < n_ct; ct++) {
                 MW_CANCEL_POLL();

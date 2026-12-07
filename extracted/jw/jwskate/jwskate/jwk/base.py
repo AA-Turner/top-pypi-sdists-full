@@ -21,9 +21,11 @@ from typing import TYPE_CHECKING, Any, ClassVar, SupportsBytes
 from binapy import BinaPy
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, x448, x25519
 from cryptography.hazmat.primitives.serialization import pkcs12
 from typing_extensions import Self, deprecated
 
+from jwskate.exceptions import JwskateError
 from jwskate.jwa import (
     BaseAESEncryptionAlg,
     BaseAesGcmKeyWrap,
@@ -46,12 +48,37 @@ if TYPE_CHECKING:
     from .oct import SymmetricJwk
 
 
-class UnsupportedKeyType(ValueError):
+class UnsupportedKeyType(JwskateError):
     """Raised when an unsupported Key Type is requested."""
 
 
-class InvalidJwk(ValueError):
+class InvalidJwk(JwskateError):
     """Raised when an invalid JWK is encountered."""
+
+
+class ParameterError(JwskateError):
+    """Raised when a missing, invalid or unexpected parameter is found in a Jwk."""
+
+    def __init__(self, message: str, jwk: Jwk, param: str, value: Any = None) -> None:
+        super().__init__(message)
+        self.jwk = jwk
+        self.param = param
+        self.value = value
+
+
+class MissingParameter(ParameterError, AttributeError):
+    """Raised when trying to access a missing parameter in a Jwk."""
+
+    def __init__(self, jwk: Jwk, param: str) -> None:
+        super().__init__(f"Parameter '{param}' is missing from this Jwk.", jwk, param)
+
+
+class InvalidParameter(ParameterError):
+    """Raised when a parameter with an unexpected type is found in a Jwk."""
+
+
+class UnsupportedThumbprintHashAlg(JwskateError):
+    """Raised when an unsupported hash algorithm is requested for a key thumbprint."""
 
 
 @dataclass(frozen=True)
@@ -263,12 +290,12 @@ class Jwk(BaseJsonDict):
             the param value
 
         Raises:
-            AttributeError: if the param is not found
+            MissingParameter: if the param is not found
 
         """
         value = self.get(param)
         if value is None:
-            raise AttributeError(param)
+            raise MissingParameter(self, param)
         return value
 
     def __setitem__(self, key: str, value: Any) -> None:
@@ -308,8 +335,8 @@ class Jwk(BaseJsonDict):
         """
         alg = self.get("alg")
         if alg is not None and not isinstance(alg, str):  # pragma: no branch
-            msg = f"Invalid alg type {type(alg)}"
-            raise TypeError(msg, alg)
+            msg = f"Invalid 'alg' type `{type(alg)}`, should be `str`."
+            raise InvalidParameter(msg, self, "alg", alg)
         return alg
 
     @property
@@ -321,8 +348,8 @@ class Jwk(BaseJsonDict):
         """
         kid = self.get("kid")
         if kid is not None and not isinstance(kid, str):  # pragma: no branch
-            msg = f"invalid kid type {type(kid)}"
-            raise TypeError(msg, kid)
+            msg = f"Invalid 'kid' type `{type(kid)}`, should be `str`."
+            raise InvalidParameter(msg, self, "kid", kid)
         if kid is None:
             return self.thumbprint()
         return kid
@@ -388,8 +415,8 @@ class Jwk(BaseJsonDict):
         """
         alg = self.IANA_HASH_FUNCTION_NAMES.get(hashalg)
         if not alg:
-            msg = f"Unsupported hash alg {hashalg}"
-            raise ValueError(msg)
+            msg = f"Unsupported hash alg '{hashalg}'."
+            raise UnsupportedThumbprintHashAlg(msg)
 
         t = {"kty": self.get("kty")}
         for name, param in self.PARAMS.items():
@@ -571,7 +598,7 @@ class Jwk(BaseJsonDict):
         return select_alg_class(self.KEY_MANAGEMENT_ALGORITHMS, jwk_alg=self.alg, alg=alg)
 
     def signature_wrapper(self, alg: str | None = None) -> BaseSignatureAlg:
-        """Initialize a  key management wrapper with this key.
+        """Initialize a signature wrapper with this key.
 
         This returns an instance of a `BaseSignatureAlg` subclass.
 
@@ -589,7 +616,7 @@ class Jwk(BaseJsonDict):
             return alg_class(self.key)
         if issubclass(alg_class, BaseAsymmetricAlg):
             return alg_class(self.cryptography_key)
-        raise UnsupportedAlg(alg)  # pragma: no cover
+        raise UnsupportedAlg(alg)  # type: ignore[arg-type]  # pragma: no cover
 
     def encryption_wrapper(self, alg: str | None = None) -> BaseAESEncryptionAlg:
         """Initialize an encryption wrapper with this key.
@@ -631,7 +658,7 @@ class Jwk(BaseJsonDict):
             return alg_class(self.key)
         if issubclass(alg_class, BaseAsymmetricAlg):
             return alg_class(self.cryptography_key)
-        raise UnsupportedAlg(alg)  # pragma: no cover
+        raise UnsupportedAlg(alg)  # type: ignore[arg-type]  # pragma: no cover
 
     def supported_signing_algorithms(self) -> list[str]:
         """Return the list of Signature algorithms that can be used with this key.
@@ -874,6 +901,7 @@ class Jwk(BaseJsonDict):
                 msg = "The EPK present in the header is private."
                 raise ValueError(msg)
             epk = epk_jwk.cryptography_key
+            self._check_epk_matches_key(epk)
             if isinstance(key_alg_wrapper, BaseEcdhEs_AesKw):
                 cek = key_alg_wrapper.unwrap_key_with_epk(wrapped_cek, epk, alg=key_alg_wrapper.name)
             else:
@@ -908,6 +936,43 @@ class Jwk(BaseJsonDict):
             raise UnsupportedAlg(msg)  # pragma: no cover
 
         return SymmetricJwk.from_bytes(cek)
+
+    def _check_epk_matches_key(self, epk: Any) -> None:
+        """Check that an EPK from a JWE header is compatible with this key.
+
+        The EPK comes from a token header, which is attacker-controlled. This makes sure its
+        key type and curve match this key, to fail early with a clear error instead of a
+        low-level cryptography error (or a silent cross-curve key agreement attempt).
+
+        Args:
+          epk: the EPK public key, as a `cryptography` key instance
+
+        Raises:
+          ValueError: if the EPK key type or curve does not match this key
+
+        """
+        key = self.cryptography_key
+        if isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)):
+            if not isinstance(epk, ec.EllipticCurvePublicKey):
+                msg = f"Invalid 'epk' header: expected an EC public key, got {type(epk).__name__}."
+                raise ValueError(msg)  # noqa: TRY004
+            if epk.curve.name != key.curve.name:
+                msg = (
+                    f"Invalid 'epk' header: EPK is on curve {epk.curve.name!r}, "
+                    f"but this key is on curve {key.curve.name!r}."
+                )
+                raise ValueError(msg)
+        elif isinstance(key, (x25519.X25519PrivateKey, x25519.X25519PublicKey)):
+            if not isinstance(epk, x25519.X25519PublicKey):
+                msg = f"Invalid 'epk' header: expected an X25519 public key, got {type(epk).__name__}."
+                raise ValueError(msg)  # noqa: TRY004
+        elif isinstance(key, (x448.X448PrivateKey, x448.X448PublicKey)):
+            if not isinstance(epk, x448.X448PublicKey):
+                msg = f"Invalid 'epk' header: expected an X448 public key, got {type(epk).__name__}."
+                raise ValueError(msg)  # noqa: TRY004
+        else:
+            msg = f"Unsupported key type for ECDH: {type(key).__name__}"  # pragma: no cover
+            raise ValueError(msg)  # pragma: no cover  # noqa: TRY004
 
     def public_jwk(self) -> Jwk:
         """Return the public Jwk associated with this key.

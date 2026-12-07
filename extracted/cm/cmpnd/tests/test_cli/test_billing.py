@@ -88,7 +88,7 @@ class TestBilling:
     OFFER = {
         "plan": "pro",
         "price": {"lookup_key": "pro_monthly", "unit_amount": 3000, "currency": "usd", "interval": "month"},
-        "terms_version": "2026-11-04-draft",
+        "terms_version": "2026-12-07",
         "terms_provisional": True,
         "auto_renews": True,
         "cancel_takes_effect": "period_end",
@@ -120,7 +120,7 @@ class TestBilling:
             "accepted": True,
             "auto_renew": auto_renew,
             "plan": "pro",
-            "terms_version": "2026-11-04-draft",
+            "terms_version": "2026-12-07",
             "price": self.OFFER["price"],
         }
 
@@ -151,7 +151,7 @@ class TestBilling:
             "non-refundable",
             "renews automatically",
             "AI provider charges are separate",
-            "2026-11-04-draft (provisional",
+            "2026-12-07 (provisional",
             "--yes",
         ]:
             assert fact in text
@@ -181,3 +181,27 @@ class TestBilling:
         mock_client.post.return_value = {"url": "https://checkout.stripe.test/cs_1"}
         assert handler(mock_client, Namespace()) == {"url": "https://checkout.stripe.test/cs_1"}
         mock_client.post.assert_called_once_with(path)
+
+    @pytest.mark.parametrize("verb", ["show", "accept", "checkout", "portal", "cancel", "resume"])
+    def test_no_command_names_an_organization(self, monkeypatch, verb):
+        """Billing acts on the account the key reaches: nothing names an org on the wire."""
+
+        def answer(request):
+            if request.url.path.endswith("/offer"):
+                return httpx.Response(200, json=self.OFFER)
+            return httpx.Response(200, json={})
+
+        flags = ["--yes"] if verb == "accept" else []
+        sent = _run(["billing", verb, *flags], answer, monkeypatch)
+        for request in sent:
+            assert "org_id" not in request.url.params
+            assert b"org_id" not in request.content
+
+    @pytest.mark.parametrize("verb", ["show", "accept", "checkout", "cancel", "resume"])
+    def test_billing_takes_no_org_option(self, verb):
+        from argparse import ArgumentParser
+
+        parser = ArgumentParser()
+        billing.register(parser.add_subparsers())
+        with pytest.raises(SystemExit):
+            parser.parse_args(["billing", verb, "--org-id", "org_owned"])

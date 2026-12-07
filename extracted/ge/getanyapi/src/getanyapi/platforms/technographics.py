@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -219,7 +220,7 @@ class TechnographicsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "technographics.theirstack", dict(input), options
         )
-        return RunResult[TechnographicsTheirstackData].model_validate(raw)
+        return parse_run_result(raw, TechnographicsTheirstackData)
 
 
 class AsyncTechnographicsNamespace:
@@ -247,4 +248,4 @@ class AsyncTechnographicsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "technographics.theirstack", dict(input), options
         )
-        return RunResult[TechnographicsTheirstackData].model_validate(raw)
+        return parse_run_result(raw, TechnographicsTheirstackData)

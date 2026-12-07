@@ -13,7 +13,7 @@ import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, closing
 from contextvars import Context
 from pathlib import Path
 
@@ -35,6 +35,7 @@ from blockether.vis.types import Event
 from sdk_fixture import PROVIDER_EXTENSION as PROVIDER_EXTENSION
 from sdk_fixture import engine_command, real_client, write_config
 from sdk_fixture import sdk_fixture as sdk_fixture
+from sdk_paths import VIS
 
 
 def activity_rows(projection):
@@ -137,7 +138,12 @@ def test_real_agent_tool_view_activity_and_cancellation(
             seen = []
             pending_input = None
             progress_seen = False
-            with session.events(cursor=turn.cursor, reconnects=0) as events:
+            terminal_seen = False
+            opened_views = {}
+            closed_ids = set()
+            with session.events(
+                cursor=turn.cursor, reconnects=0, idle_timeout=30
+            ) as events:
                 for event in events:
                     seen.append(event)
                     progress_seen |= any(
@@ -148,6 +154,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
                     if event.type == "iteration.error":
                         pytest.fail(f"fixture engine error: {str(event.data)[:1200]}")
                     if event.type == "view.open":
+                        opened_views[event.view.kind] = event.view.view_id
                         if event.view.kind == "live":
                             assert any(
                                 v.id == event.view.view_id
@@ -171,14 +178,22 @@ def test_real_agent_tool_view_activity_and_cancellation(
                         else:
                             turn.cancel()
                         pending_input = None
-                    if event.type in {
+                    if event.type == "view.close":
+                        closed_ids.add(event.view.view_id)
+                    terminal_seen |= event.type in {
                         "turn.completed",
                         "turn.failed",
                         "turn.cancelled",
-                    }:
+                    }
+                    # Cancellation can end the turn before the worker closes its input.
+                    if (
+                        terminal_seen
+                        and opened_views.keys() == {"input", "live"}
+                        and closed_ids.issuperset(opened_views.values())
+                    ):
                         break
                     assert len(seen) < 200, [e.type for e in seen]
-            if not any(e.type == "view.open" and e.view.kind == "input" for e in seen):
+            if "input" not in opened_views:
                 pytest.fail(
                     "missing input View; fixture tool evidence: "
                     + repr(
@@ -192,6 +207,8 @@ def test_real_agent_tool_view_activity_and_cancellation(
                 mode,
                 [(e.type, e.view.kind if e.view else None) for e in seen],
             )
+            assert terminal_seen, (mode, [e.type for e in seen])
+            assert closed_ids == set(opened_views.values())
             # Public close receipts must not disclose the form answer. HTTP
             # omits the live picture already delivered by open/patch; stdio
             # polling reads the durable receipt, which retains that picture.
@@ -245,8 +262,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
 def test_real_agent_cancellation_reclaims_native_extension_wait(
     tmp_path, monkeypatch, transport, engines
 ):
-    marker = tmp_path / "extension-worker.pid"
-    code = f"print(await sdk_native_wait({str(marker)!r}))"
+    code = "r = sdk_native_wait()\nprint(await r if hasattr(r, '__await__') else r)"
     with sdk_fixture(
         tmp_path, monkeypatch, transport, tool_code=code, engines=engines
     ) as (
@@ -255,17 +271,22 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
         _,
     ):
         session = Session.create(root=str(work))
-        turn = session.send("Cancel a trusted extension blocked in C")
-        deadline = time.monotonic() + 60
-        while True:
-            pid_text = marker.read_text() if marker.exists() else ""
-            if pid_text.isdigit():
-                pid = int(pid_text)
-                break
-            assert time.monotonic() < deadline, (
-                "extension did not enter its native wait"
-            )
-            time.sleep(0.05)
+        turn = session.send("Cancel an extension blocked in C")
+        pid = None
+        with session.events(cursor=turn.cursor, reconnects=0) as events:
+            for event in events:
+                for row in activity_rows(event.activity):
+                    presentation = row.presentation
+                    if presentation and presentation["headline"] == "Native wait":
+                        pid = int(presentation["summary"])
+                        break
+                if pid or event.type in {
+                    "turn.completed",
+                    "turn.failed",
+                    "turn.cancelled",
+                }:
+                    break
+        assert pid and pid != os.getpid(), "extension did not enter its native wait"
         turn.cancel()
         assert turn.wait(timeout=30)["status"] == "cancelled"
         deadline = time.monotonic() + 10
@@ -400,9 +421,7 @@ def test_real_mcp_stdio_probe_reclaims_process(
     python = shutil.which("python3")
     if not python:
         pytest.skip("python3 is required for the stdio MCP fixture")
-    server = (
-        Path(__file__).resolve().parents[3] / "test/resources/mcp/fake_mcp_server.py"
-    )
+    server = VIS / "test/resources/mcp/fake_mcp_server.py"
     with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
         client,
         work,
@@ -1111,6 +1130,65 @@ def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
             session.delete()
 
 
+def test_attach_and_raw_events_use_protocol_24(tmp_path, monkeypatch, engines):
+    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+        client,
+        work,
+        _,
+    ):
+        handshake = client.routes.get_capabilities()["protocol"]
+        assert (
+            handshake["protocol"],
+            handshake["min_client"],
+            handshake["min_gateway"],
+        ) == (
+            24,
+            24,
+            24,
+        )
+        old = httpx.get(
+            f"{client._backend._url}/v1/attach",
+            headers={
+                "Authorization": "Bearer sdk-fixture-token",
+                "X-Vis-Protocol": "23",
+                "X-Vis-Min-Gateway-Protocol": "23",
+            },
+            timeout=30,
+        )
+        assert old.status_code == 426
+        assert old.json()["error"]["type"] == "incompatible_protocol"
+
+        session = Session.create(root=str(work))
+        try:
+            with closing(client.routes.get_attach(timeout=30)) as stream:
+                ready = next(stream)
+                assert ready["type"] == "stream.ready"
+                assert client.routes.post_attach(
+                    ready["stream_id"],
+                    body={"attach": [{"session_id": session.id, "attach_id": 1}]},
+                ) == {
+                    "attached": [{"session_id": session.id, "attach_id": 1}],
+                    "detached": [],
+                    "missing": [],
+                }
+                attached = next(stream)
+                assert attached["type"] == "session.attached"
+                assert attached["session_id"] == session.id
+                assert attached["reset"] is True
+
+            with closing(session.events(cursor=2**53 - 1, idle_timeout=30)) as events:
+                ready = next(events)
+                gap = next(events)
+            assert ready.type == "subscription.ready"
+            assert (gap.type, gap.seq, gap.data["reason"]) == (
+                "event.elided",
+                ready.cursor,
+                "replay_unavailable",
+            )
+        finally:
+            session.delete()
+
+
 @pytest.mark.parametrize("flavor", ["sync", "async"])
 @pytest.mark.parametrize("failure", ["invalid_field", "project_conflict"])
 def test_rejected_client_manifest_does_not_leave_a_session(
@@ -1142,19 +1220,10 @@ def test_rejected_client_manifest_does_not_leave_a_session(
                 session.id for session in Session.list(include_empty=True)["sessions"]
             }
 
-        _, stream_options = client._backend._options(None, None, 30, stream=True)
-        with httpx.stream(
-            "GET",
-            f"{client._backend._url}/v1/events?scope=fleet",
-            **stream_options,
-        ) as stream:
-            stream.raise_for_status()
-            events = (
-                json.loads(line[5:])
-                for line in stream.iter_lines()
-                if line.startswith("data:")
-            )
-            assert next(events)["type"] == "subscription.ready"
+        with closing(
+            client.routes.get_attach(query={"fleet": True}, timeout=30)
+        ) as events:
+            assert next(events)["type"] == "stream.ready"
             before = session_ids()
             with pytest.raises(errors.GatewayError, match=message):
                 if flavor == "sync":

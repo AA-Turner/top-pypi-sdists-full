@@ -13,8 +13,11 @@ from .types import (
     DataKeyAlgorithmSymmetricEncryption,
     KeyAlgorithmAsymmetricEncryption,
     KeyAlgorithmAsymmetricSigning,
+    KeyAlgorithmKeyEncapsulation,
     KeyAlgorithmSymmetricEncryption,
     KeyOrigin,
+    KeyProtectionLevel,
+    KeyRotationStatus,
     KeyState,
     KeyRotationPolicy,
     KeyUsage,
@@ -22,8 +25,11 @@ from .types import (
     DataKey,
     DecryptResponse,
     EncryptResponse,
+    GenerateKeyMaterialImportParametersResponse,
     ListAlgorithmsResponseAlgorithm,
     ListAlgorithmsResponse,
+    KeyRotation,
+    ListKeyRotationsResponse,
     ListKeysResponse,
     PublicKey,
     SignResponse,
@@ -32,8 +38,11 @@ from .types import (
     WrapKeyResponse,
     CreateKeyRequest,
     DecryptRequest,
+    DeleteKeyMaterialRequest,
     EncryptRequest,
     GenerateDataKeyRequest,
+    GenerateKeyMaterialImportParametersRequest,
+    ImportKeyMaterialRequestEncryptedKeyMaterial,
     ImportKeyMaterialRequest,
     SignRequest,
     UnwrapKeyRequest,
@@ -100,6 +109,14 @@ def unmarshal_KeyUsage(data: Any) -> KeyUsage:
             KeyAlgorithmAsymmetricSigning.UNKNOWN_ASYMMETRIC_SIGNING
         )
 
+    field = data.get("key_encapsulation", None)
+    if field is not None:
+        args["key_encapsulation"] = field
+    else:
+        args["key_encapsulation"] = (
+            KeyAlgorithmKeyEncapsulation.UNKNOWN_KEY_ENCAPSULATION
+        )
+
     return KeyUsage(**args)
 
 
@@ -116,6 +133,12 @@ def unmarshal_Key(data: Any) -> Key:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("project_id", None)
     if field is not None:
@@ -141,24 +164,6 @@ def unmarshal_Key(data: Any) -> Key:
     else:
         args["rotation_count"] = 0
 
-    field = data.get("usage", None)
-    if field is not None:
-        args["usage"] = unmarshal_KeyUsage(field)
-    else:
-        args["usage"] = None
-
-    field = data.get("created_at", None)
-    if field is not None:
-        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
-    else:
-        args["created_at"] = None
-
-    field = data.get("updated_at", None)
-    if field is not None:
-        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
-    else:
-        args["updated_at"] = None
-
     field = data.get("protected", None)
     if field is not None:
         args["protected"] = field
@@ -183,11 +188,35 @@ def unmarshal_Key(data: Any) -> Key:
     else:
         args["origin"] = KeyOrigin.UNKNOWN_ORIGIN
 
+    field = data.get("protection_level", None)
+    if field is not None:
+        args["protection_level"] = field
+    else:
+        args["protection_level"] = KeyProtectionLevel.UNKNOWN_PROTECTION_LEVEL
+
     field = data.get("region", None)
     if field is not None:
         args["region"] = field
     else:
         args["region"] = None
+
+    field = data.get("usage", None)
+    if field is not None:
+        args["usage"] = unmarshal_KeyUsage(field)
+    else:
+        args["usage"] = None
+
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
 
     field = data.get("description", None)
     if field is not None:
@@ -313,6 +342,37 @@ def unmarshal_EncryptResponse(data: Any) -> EncryptResponse:
     return EncryptResponse(**args)
 
 
+def unmarshal_GenerateKeyMaterialImportParametersResponse(
+    data: Any,
+) -> GenerateKeyMaterialImportParametersResponse:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'GenerateKeyMaterialImportParametersResponse' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("key_id", None)
+    if field is not None:
+        args["key_id"] = field
+    else:
+        args["key_id"] = None
+
+    field = data.get("public_key", None)
+    if field is not None:
+        args["public_key"] = field
+    else:
+        args["public_key"] = None
+
+    field = data.get("import_token", None)
+    if field is not None:
+        args["import_token"] = field
+    else:
+        args["import_token"] = None
+
+    return GenerateKeyMaterialImportParametersResponse(**args)
+
+
 def unmarshal_ListAlgorithmsResponseAlgorithm(
     data: Any,
 ) -> ListAlgorithmsResponseAlgorithm:
@@ -363,6 +423,84 @@ def unmarshal_ListAlgorithmsResponse(data: Any) -> ListAlgorithmsResponse:
         args["algorithms"] = []
 
     return ListAlgorithmsResponse(**args)
+
+
+def unmarshal_KeyRotation(data: Any) -> KeyRotation:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'KeyRotation' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("key_id", None)
+    if field is not None:
+        args["key_id"] = field
+    else:
+        args["key_id"] = None
+
+    field = data.get("index", None)
+    if field is not None:
+        args["index"] = field
+    else:
+        args["index"] = 0
+
+    field = data.get("status", None)
+    if field is not None:
+        args["status"] = field
+    else:
+        args["status"] = KeyRotationStatus.UNKNOWN_STATUS
+
+    field = data.get("manually_rotated", None)
+    if field is not None:
+        args["manually_rotated"] = field
+    else:
+        args["manually_rotated"] = False
+
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
+
+    field = data.get("deleted_at", None)
+    if field is not None:
+        args["deleted_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["deleted_at"] = None
+
+    return KeyRotation(**args)
+
+
+def unmarshal_ListKeyRotationsResponse(data: Any) -> ListKeyRotationsResponse:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'ListKeyRotationsResponse' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("rotations", None)
+    if field is not None:
+        args["rotations"] = (
+            [unmarshal_KeyRotation(v) for v in field] if field is not None else None
+        )
+    else:
+        args["rotations"] = []
+
+    field = data.get("total_count", None)
+    if field is not None:
+        args["total_count"] = field
+    else:
+        args["total_count"] = 0
+
+    return ListKeyRotationsResponse(**args)
 
 
 def unmarshal_ListKeysResponse(data: Any) -> ListKeysResponse:
@@ -535,6 +673,11 @@ def marshal_KeyUsage(
                     value=request.asymmetric_signing,
                     marshal_func=None,
                 ),
+                OneOfPossibility(
+                    param="key_encapsulation",
+                    value=request.key_encapsulation,
+                    marshal_func=None,
+                ),
             ]
         ),
     )
@@ -576,6 +719,9 @@ def marshal_CreateKeyRequest(
     if request.origin is not None:
         output["origin"] = request.origin
 
+    if request.protection_level is not None:
+        output["protection_level"] = request.protection_level
+
     return output
 
 
@@ -590,6 +736,18 @@ def marshal_DecryptRequest(
 
     if request.associated_data is not None:
         output["associated_data"] = request.associated_data
+
+    return output
+
+
+def marshal_DeleteKeyMaterialRequest(
+    request: DeleteKeyMaterialRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.key_rotation_index is not None:
+        output["key_rotation_index"] = request.key_rotation_index
 
     return output
 
@@ -624,14 +782,52 @@ def marshal_GenerateDataKeyRequest(
     return output
 
 
+def marshal_GenerateKeyMaterialImportParametersRequest(
+    request: GenerateKeyMaterialImportParametersRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.wrapping_algorithm is not None:
+        output["wrapping_algorithm"] = request.wrapping_algorithm
+
+    return output
+
+
+def marshal_ImportKeyMaterialRequestEncryptedKeyMaterial(
+    request: ImportKeyMaterialRequestEncryptedKeyMaterial,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.data is not None:
+        output["data"] = request.data
+
+    if request.import_token is not None:
+        output["import_token"] = request.import_token
+
+    return output
+
+
 def marshal_ImportKeyMaterialRequest(
     request: ImportKeyMaterialRequest,
     defaults: ProfileDefaults,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
-
-    if request.key_material is not None:
-        output["key_material"] = request.key_material
+    output.update(
+        resolve_one_of(
+            [
+                OneOfPossibility(
+                    param="key_material", value=request.key_material, marshal_func=None
+                ),
+                OneOfPossibility(
+                    param="encrypted_key_material",
+                    value=request.encrypted_key_material,
+                    marshal_func=marshal_ImportKeyMaterialRequestEncryptedKeyMaterial,
+                ),
+            ]
+        ),
+    )
 
     if request.salt is not None:
         output["salt"] = request.salt
@@ -644,9 +840,19 @@ def marshal_SignRequest(
     defaults: ProfileDefaults,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
-
-    if request.digest is not None:
-        output["digest"] = request.digest
+    output.update(
+        resolve_one_of(
+            [
+                OneOfPossibility(
+                    param="digest", value=request.digest, marshal_func=None
+                ),
+                OneOfPossibility(param="msg", value=request.msg, marshal_func=None),
+                OneOfPossibility(
+                    param="external_mu", value=request.external_mu, marshal_func=None
+                ),
+            ]
+        ),
+    )
 
     return output
 
@@ -694,9 +900,16 @@ def marshal_VerifyRequest(
     defaults: ProfileDefaults,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
-
-    if request.digest is not None:
-        output["digest"] = request.digest
+    output.update(
+        resolve_one_of(
+            [
+                OneOfPossibility(
+                    param="digest", value=request.digest, marshal_func=None
+                ),
+                OneOfPossibility(param="msg", value=request.msg, marshal_func=None),
+            ]
+        ),
+    )
 
     if request.signature is not None:
         output["signature"] = request.signature

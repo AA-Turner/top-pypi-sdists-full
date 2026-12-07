@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 
-from tkv.kernels._jit_common import TORCH_CUDA_CXX_FLAG
+from tkv.kernels._jit_common import NVCC_DIAGNOSTIC_FLAGS, TORCH_CUDA_CXX_FLAG
 from tkv.kernels._smem_budget import smem_optin_cflags
 from tkv.kernels._turbo_attn_decode_common import score_mod_defines
 from tkv.kernels.turbo_attn_decode import (
@@ -204,6 +204,7 @@ def _run_ptxas_source(
         "--cubin",
         "-O3",
         *numeric_flags,
+        *NVCC_DIAGNOSTIC_FLAGS,
         # The units include torch's headers, so they take torch's standard.
         TORCH_CUDA_CXX_FLAG,
         "-gencode",

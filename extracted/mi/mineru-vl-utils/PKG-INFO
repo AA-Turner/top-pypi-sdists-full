@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mineru_vl_utils
-Version: 2.0.9
+Version: 2.0.10
 Summary: Utilities for MinerU Vision-Language models
 Author-email: Jin Zhen Jiang <jinzhenjiang@pjlab.org.cn>, Zhao Xiao Meng <zhaoxiaomeng@pjlab.org.cn>, Zhao Zhi Yuan <zhaozhiyuan@pjlab.org.cn>
 License-Expression: Apache-2.0

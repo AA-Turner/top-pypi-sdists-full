@@ -32,6 +32,13 @@ class ClientWalletTopUpCreate:
         paypal_card (bool | Unset): You chose **Pay by card with PayPal** on the `paypal` rail: the PayPal page at
             `action_url` opens on its guest card form instead of the PayPal login. It changes which PayPal page opens, never
             what is charged. Ignored on any other rail and on a reseller's client wallet. Absent means `false`.
+        ai_pack (str | Unset): ONE wallet (owner ruling 2026-12-06): this top-up buys that AI credit pack (an
+            `ai_credits` extra code from `GET /v1/extras`). `amount_minor` must equal the pack's price in `currency` and the
+            credit goes into the general Zinn® wallet; the pack's bonus is added as a second wallet grant when the payment
+            settles, scaled to what was actually credited. Untaxed here like every top-up: VAT is charged when the credit is
+            spent. A 422 when the amount is not the pack's price or the code is not a pack; a 422
+            `refusal.wallet.aiPackNotOnClientWallet` on a reseller's client wallet (those accounts buy packs through `POST
+            /v1/extras/{code}/purchase`).
     """
 
     amount_minor: int
@@ -40,6 +47,7 @@ class ClientWalletTopUpCreate:
     gateway: str | Unset = UNSET
     payment_method_id: None | Unset | UUID = UNSET
     paypal_card: bool | Unset = UNSET
+    ai_pack: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,6 +69,8 @@ class ClientWalletTopUpCreate:
 
         paypal_card = self.paypal_card
 
+        ai_pack = self.ai_pack
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -77,6 +87,8 @@ class ClientWalletTopUpCreate:
             field_dict["payment_method_id"] = payment_method_id
         if paypal_card is not UNSET:
             field_dict["paypal_card"] = paypal_card
+        if ai_pack is not UNSET:
+            field_dict["ai_pack"] = ai_pack
 
         return field_dict
 
@@ -110,6 +122,8 @@ class ClientWalletTopUpCreate:
 
         paypal_card = d.pop("paypal_card", UNSET)
 
+        ai_pack = d.pop("ai_pack", UNSET)
+
         client_wallet_top_up_create = cls(
             amount_minor=amount_minor,
             currency=currency,
@@ -117,6 +131,7 @@ class ClientWalletTopUpCreate:
             gateway=gateway,
             payment_method_id=payment_method_id,
             paypal_card=paypal_card,
+            ai_pack=ai_pack,
         )
 
         client_wallet_top_up_create.additional_properties = d

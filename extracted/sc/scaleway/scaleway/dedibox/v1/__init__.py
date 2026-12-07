@@ -74,9 +74,11 @@ from .types import ServiceLevelLevel
 from .types import ServiceProvisioningStatus
 from .content import SERVICE_PROVISIONING_TRANSIENT_STATUSES
 from .types import ServiceType
+from .types import OS
 from .types import OfferAntiDosInfo
 from .types import OfferBackupInfo
 from .types import OfferBandwidthInfo
+from .types import OfferCommitment
 from .types import OfferLicenseInfo
 from .types import OfferRPNInfo
 from .types import OfferSANInfo
@@ -84,7 +86,6 @@ from .types import OfferStorageInfo
 from .types import IP
 from .types import Offer
 from .types import NetworkInterface
-from .types import OS
 from .types import ServerLocation
 from .types import ServerOption
 from .types import ServiceLevel
@@ -117,6 +118,7 @@ from .types import ServerSummary
 from .types import CPU
 from .types import Disk
 from .types import Memory
+from .types import OfferServerInfoAvailability
 from .types import PersistentMemory
 from .types import RaidController
 from .types import RaidArray
@@ -346,9 +348,11 @@ __all__ = [
     "ServiceProvisioningStatus",
     "SERVICE_PROVISIONING_TRANSIENT_STATUSES",
     "ServiceType",
+    "OS",
     "OfferAntiDosInfo",
     "OfferBackupInfo",
     "OfferBandwidthInfo",
+    "OfferCommitment",
     "OfferLicenseInfo",
     "OfferRPNInfo",
     "OfferSANInfo",
@@ -356,7 +360,6 @@ __all__ = [
     "IP",
     "Offer",
     "NetworkInterface",
-    "OS",
     "ServerLocation",
     "ServerOption",
     "ServiceLevel",
@@ -389,6 +392,7 @@ __all__ = [
     "CPU",
     "Disk",
     "Memory",
+    "OfferServerInfoAvailability",
     "PersistentMemory",
     "RaidController",
     "RaidArray",

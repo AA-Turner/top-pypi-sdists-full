@@ -12,7 +12,7 @@ import { splitAttachmentNote } from './attachment-note.js';
 import { renderMermaid } from '../render/diagrams.js';
 import { changedFile, noteChanged } from './changed-files.js';
 import { icon } from '../ui/icons.js';
-import { clearFollowups, fetchFollowups, initFollowups, maybeRestoreFollowups } from './followups.js';
+import { bindAskLinks } from './ask-links.js';
 import { frameErrorCode, humanizeError, waitingErrorCode } from './run-errors.js';
 import {
   addMessageActions,
@@ -64,7 +64,7 @@ import {
 } from './approvals/approvals.js';
 import { BlockStream } from './stream-blocks.js';
 import { createSendQueue } from './composer/send-queue.js';
-import { removeStep } from './activity.js';
+import { isStep, removeStep } from './activity.js';
 import { initReadOnlyComposer, viewOnly } from './read-only.js';
 import {
   fillPlanRow,
@@ -499,6 +499,35 @@ function ensureBody() {
   return store.body;
 }
 
+/** A settled reply's text as one body, drawn as a reload draws it. */
+function appendAnswerBody(bubble, text) {
+  const body = document.createElement('div');
+  body.className = 'lv-body';
+  body.dataset.raw = text; // store raw markdown for copy
+  renderMarkdownInto(body, text, { agent: store.agent });
+  appendBubbleContent(bubble, body);
+  highlightCode(body);
+  renderMermaid(body);
+  return body;
+}
+
+/**
+ * A `return_direct` tool's result is the run's answer (`done.direct`, a
+ * history result's `direct`): drawn under its card as the reply's body. Not
+ * when the card is the payload already, lifted into view (a UI component,
+ * images). Once per card: a replayed `done` finds it drawn.
+ * @param {HTMLElement | null} bubble
+ * @param {HTMLElement | null | undefined} card
+ * @param {string} text
+ */
+function drawDirectAnswer(bubble, card, text) {
+  if (!bubble || !card || !text || !isStep(card)) return;
+  for (const body of bubble.querySelectorAll(':scope > .lv-body[data-direct]')) {
+    if (card.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING) return;
+  }
+  appendAnswerBody(bubble, text).dataset.direct = '';
+}
+
 function ensureReasoning() {
   if (!store.reasoningNode && store.bubble) {
     const details = document.createElement('details');
@@ -521,10 +550,12 @@ function ensureReasoning() {
 
 function finalizeReasoning() {
   if (!store.reasoningNode || !store.reasoningText) return;
-  // Only collapse on the first call — subsequent calls (e.g. from
-  // repeated text_delta events) must not reset the user's toggle.
+  // Only on the first call — subsequent calls (e.g. from repeated text_delta
+  // events) must not reset the user's toggle.
   if (store.reasoningNode.classList.contains('lv-done')) return;
-  store.reasoningNode.open = false;
+  // Folded away, as a replay draws it, unless the user opened its line and is
+  // reading it: that stays as they left it.
+  if (!store.reasoningNode.closest('details.lv-activity')?.open) store.reasoningNode.open = false;
   store.reasoningNode.classList.add('lv-done');
   const end = store.reasoningEnd || Date.now();
   const start = store.reasoningStart || end;
@@ -1426,15 +1457,7 @@ function renderHistoryWindow({ stickBottom }) {
         details.appendChild(rc);
         appendBubbleContent(currentBubble, details);
       }
-      if (text) {
-        const body = document.createElement('div');
-        body.className = 'lv-body';
-        body.dataset.raw = text; // store raw markdown for copy
-        renderMarkdownInto(body, text, { agent: store.agent });
-        appendBubbleContent(currentBubble, body);
-        highlightCode(body);
-        renderMermaid(body);
-      }
+      if (text) appendAnswerBody(currentBubble, text);
       if (it.tool_calls) {
         for (const call of it.tool_calls) {
           const result = pendingResults.get(call);
@@ -1449,6 +1472,7 @@ function renderHistoryWindow({ stickBottom }) {
           if (result) {
             const { text, isError, images, task } = result;
             setToolResult(node, text, isError, images, false, task);
+            if (result.direct) drawDirectAnswer(currentBubble, node, text);
           }
           else refreshTool(node);
           if (planCalls.has(call)) fillPlanRow(node, parsePlan(call.arguments) ?? []);
@@ -1498,9 +1522,8 @@ function renderHistoryWindow({ stickBottom }) {
 
 /**
  * Under the window just drawn, what the chat's last run left: the card or
- * notice it waits on, why it failed for good, or — settled — the follow-up
- * chips cached for this tail. Nothing while a run goes on: its own end says
- * all of that afresh.
+ * notice it waits on, or why it failed for good. Nothing while a run goes
+ * on: its own end says all of that afresh.
  */
 function drawHistoryTail() {
   const tail = viewHistory.tail;
@@ -1508,7 +1531,6 @@ function drawHistoryTail() {
   const { waiting, last_error: lastError } = tail;
   if (waiting) showWaitingCard(waiting);
   else if (lastError) showLastError(lastError);
-  else maybeRestoreFollowups(viewHistory.entries);
 }
 
 // ---- Scroll: following the end, the jump button (chat-scroll.js) ---------
@@ -1876,6 +1898,15 @@ async function applyEvent({ event, data }, stream) {
       break;
 
     case 'done': {
+      if (data?.direct && store.bubble) {
+        // Its last tool card is the call that answered: the run ends on it.
+        const cards = store.bubble.querySelectorAll(
+          ':scope > .lv-tool, :scope > .lv-activity > .lv-activity-steps > .lv-tool',
+        );
+        const card = /** @type {HTMLElement | undefined} */ (cards[cards.length - 1]);
+        drawDirectAnswer(store.bubble, card, String(data.output ?? ''));
+        scrollDown();
+      }
       if (_shownRun) _shownRun.usage = data?.usage ?? null;
       _dropRecoveries = 0; // the connection proved healthy — re-arm recovery
       _runUsage = null; // `done` names no window: the calls' one stands
@@ -1898,8 +1929,6 @@ async function applyEvent({ event, data }, stream) {
     }
   }
 }
-
-// ---- Follow-up chips: followups.js ---------------------------------------
 
 // ---- Streaming ---------------------------------------------------------
 let _streamAbortController = null;
@@ -2069,7 +2098,6 @@ async function runStream(message, attachments = null, { busy, onAdmit } = {}) {
   };
   store.titlePending = false; // set true by the `session` event for new chats
   stopTitlePolling();
-  clearFollowups(); // the previous turn's suggestions are answered or abandoned
   _dropRecoveries = 0; // a fresh user action re-arms auto-recovery
   // Admitting until its `session` frame: a Stop waits for that.
   const stream = openStream({ startedAt: Date.now() / 1000 });
@@ -2243,8 +2271,8 @@ async function showStream(
 /**
  * The end of a stream that stayed on screen (runStream, runReconnect): its
  * reply settles, the composer goes idle, and what comes next is started —
- * a recovery for a dropped connection, a message that raced the run's end,
- * or the follow-up chips.
+ * a recovery for a dropped connection, or a message that raced the run's
+ * end.
  * @param {import('./run-session.js').StreamState} stream
  * @param {{ cancelled: boolean, readFailed: boolean, terminal: boolean }} how
  * @param {{ sessionId: string | null, message?: string }} opts `message`: the
@@ -2281,10 +2309,7 @@ function settleStream(stream, how, { sessionId, message }) {
   if (end.dropped && sessionId) {
     recoverDroppedStream(sessionId);
   } else if (!resumePendingResend() && end.answered) {
-    // Only after a run that actually answered: a cancel or a terminal
-    // failure has nothing to follow up on.
     announce(t('a11y.replyDone'));
-    fetchFollowups(sessionId, stream.lastReply);
   }
 }
 
@@ -2375,14 +2400,12 @@ export function detachStream() {
   //    or resends a raced message into the wrong chat (accepted injects still
   //    replay from the server mailbox on reconnect; an un-accepted one is dropped);
   //  - the plan line (only renderHistory rebuilds it — a failed switch won't);
-  //  - any in-flight follow-up request, whose chips would land in the new view;
   //  - the stream on screen, with any stop waiting for its admission:
   //    leaving isn't stopping.
   _queuedTurns = [];
   _pendingResend = [];
   _stream = null;
   clearPlanView();
-  clearFollowups();
   if (store.streaming) exitStreamingUI();
 }
 
@@ -2631,12 +2654,7 @@ bindComposer({
   queue: sendQueue,
   steerQueued,
 });
-initFollowups({
-  send: (text) => {
-    appendUserTurn(text);
-    runStream(text); // fire-and-forget; clearFollowups runs at its head
-  },
-});
+bindAskLinks(/** @type {Element} */ (document.getElementById('transcript')), (text) => void sendText(text));
 
 // Every wake-up goes through the queue's one pump, which asks the server
 // afresh: the view's own stream ending (after its cleanup), any run starting

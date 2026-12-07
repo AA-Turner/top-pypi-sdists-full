@@ -20,6 +20,8 @@ class SiteSecurityFixesResponseDataLastFixType1:
     Attributes:
         id (UUID):
         status (SiteSecurityFixesResponseDataLastFixType1Status):
+        restore_point (None | str): P3-074. The backup taken just before the fix reached live (restorable from the
+            Backups tab), or null when none was taken (not yet applied, or a platform that cannot take one).
         plugins (list[str]):
         themes (list[str]):
         created_at (datetime.datetime):
@@ -28,6 +30,7 @@ class SiteSecurityFixesResponseDataLastFixType1:
 
     id: UUID
     status: SiteSecurityFixesResponseDataLastFixType1Status
+    restore_point: None | str
     plugins: list[str]
     themes: list[str]
     created_at: datetime.datetime
@@ -37,6 +40,9 @@ class SiteSecurityFixesResponseDataLastFixType1:
         id = str(self.id)
 
         status = self.status.value
+
+        restore_point: None | str
+        restore_point = self.restore_point
 
         plugins = self.plugins
 
@@ -56,6 +62,7 @@ class SiteSecurityFixesResponseDataLastFixType1:
             {
                 "id": id,
                 "status": status,
+                "restore_point": restore_point,
                 "plugins": plugins,
                 "themes": themes,
                 "created_at": created_at,
@@ -71,6 +78,13 @@ class SiteSecurityFixesResponseDataLastFixType1:
         id = UUID(d.pop("id"))
 
         status = SiteSecurityFixesResponseDataLastFixType1Status(d.pop("status"))
+
+        def _parse_restore_point(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        restore_point = _parse_restore_point(d.pop("restore_point"))
 
         plugins = cast(list[str], d.pop("plugins"))
 
@@ -96,6 +110,7 @@ class SiteSecurityFixesResponseDataLastFixType1:
         site_security_fixes_response_data_last_fix_type_1 = cls(
             id=id,
             status=status,
+            restore_point=restore_point,
             plugins=plugins,
             themes=themes,
             created_at=created_at,

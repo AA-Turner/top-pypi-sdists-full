@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import torch
 
 from tkv.core import is_exact_head, lane_dim
@@ -168,6 +170,7 @@ class _StoreDecompressMixin:
         if ring.q.shape[2:] != (self._num_kv_heads, self._head_size):
             raise ValueError("ring: layer rows must be (2, rows, H_kv, head_size)")
         self._ring = ring
+        self.route_spec = replace(self.route_spec, ring_w=int(ring.ring.w))
 
     #: The name the first (BF16) form of the ring was attached by.
     attach_bf16_ring = attach_ring

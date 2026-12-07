@@ -1,0 +1,571 @@
+"""Saved Sessions that a manager does not hold: find, read, list and check them for a reopen."""
+
+import asyncio
+import json
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...runtime.agents.control_plane import (
+    CHILD_SESSION_REQUIRES_PARENT,
+    SESSION_CONFIG_MISMATCH,
+    SESSION_UNREADABLE,
+    SessionControlPlaneError,
+)
+from ...runtime.agents.models import FailedChild, IdleChild, ProvisioningChild, RunningChild
+from ...runtime.hosts.local.journal import JsonFileSessionJournal
+from ...runtime.logging import get_logger
+from ...runtime.model import validate_saved_state
+from ...runtime.session.configuration import MOVE_WRITABLE_CONFIG_FIELDS, WRITABLE_CONFIG_FIELDS
+from ...runtime.session.definition import SessionDefinition
+from ...runtime.session.journal import SessionJournal
+from ...runtime.session.state import RuntimeSessionState
+from .local_listing import (
+    ListingContext,
+    decode_listing_cursor,
+    encode_listing_cursor,
+    list_catalog,
+)
+from .local_record import LocalSessionProcedureError, LocalSessionRecord
+from .local_store import (
+    LocalSessionLock,
+    LocalSessionSnapshot,
+    SnapshotVersion,
+    load_fresh_summary,
+    load_saved_snapshot,
+    load_snapshot,
+    read_delete_plan,
+    saved_snapshot_stat,
+    snapshot_version_from_stat,
+)
+from .models.state import Session
+from .procedures.session import CatalogListParams, CatalogListResponse
+
+logger = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedSessionsPolicy:
+    """Serve the root Sessions saved under the manager's file journals, held or not.
+
+    The manager then lists saved Sessions (``session_ids`` names them), reads them without
+    their lock, reopens one on its first command or subscription, and lets an idle one that no
+    client follows leave memory. ``lock_factory`` replaces the default ``flock`` per Session.
+    """
+
+    session_ids: Callable[[], Iterable[str]]
+    lock_factory: Callable[[str], LocalSessionLock] | None = None
+
+
+class SessionStorage:
+    """How a manager treats Sessions that earlier processes saved: by default, it does not.
+
+    Only ``reopen`` brings a saved Session back. The manager serves only the Sessions it
+    holds, saves a child Session only in its root's journal, and keeps no crash marker.
+    ``SavedSessions`` serves saved Sessions instead.
+    """
+
+    # When set, the manager also:
+    # - reopens a saved Session it does not hold on a command or subscription, so an idle
+    #   Session may leave memory;
+    # - gives each child Session its own saved files, and reopens it with its root;
+    # - keeps a ``.open`` marker that shows the next process the last holder crashed;
+    # - refuses an event cursor from before a reopen, whose events are no longer in memory.
+    serves_saved_sessions = False
+
+    def lock(self, session_id: str) -> LocalSessionLock | None:
+        """The application's lock for ``session_id``, or ``None`` for the default file lock."""
+        return None
+
+    async def snapshot(self, session_id: str) -> LocalSessionSnapshot | None:
+        """The read model saved for a Session this manager does not hold, or ``None``."""
+        return None
+
+    async def list_roots(
+        self, params: CatalogListParams, records: Mapping[str, LocalSessionRecord], owner: str
+    ) -> CatalogListResponse:
+        """Page root Sessions newest first."""
+        return list_catalog(records, params, owner)
+
+
+class SavedSessions(SessionStorage):
+    """The root Sessions saved under one journal directory, read from their files.
+
+    Nothing here takes a Session's lock, so another process may hold a Session and change it
+    meanwhile: a read shows its last save.
+    """
+
+    serves_saved_sessions = True
+
+    def __init__(
+        self, journal_factory: Callable[[str], SessionJournal], policy: SavedSessionsPolicy
+    ) -> None:
+        self._journal_factory = journal_factory
+        self._policy = policy
+        # Each listed catalog entry with the read model version it was read from, so a listing
+        # parses only the read models saved since the last one.
+        self._entries: dict[str, tuple[SnapshotVersion, Session]] = {}
+
+    def lock(self, session_id: str) -> LocalSessionLock | None:
+        factory = self._policy.lock_factory
+        return factory(session_id) if factory is not None else None
+
+    async def snapshot(self, session_id: str) -> LocalSessionSnapshot | None:
+        """The read model saved for ``session_id``, or ``None`` when no Session is saved.
+
+        Both the journal and the read model must exist, as ``reopen`` requires, so a read never
+        serves a Session that a command could not reopen.
+        """
+        journal = await asyncio.to_thread(saved_journal, self._journal_factory, session_id)
+        if journal is None:
+            return None
+        return await load_saved_snapshot(journal.path, session_id)
+
+    async def list_roots(
+        self, params: CatalogListParams, records: Mapping[str, LocalSessionRecord], owner: str
+    ) -> CatalogListResponse:
+        """Page root Sessions newest first: those a manager holds, then the saved others.
+
+        A held Session wins over the saved entry of the same Session, which may be older.
+        """
+        context = ListingContext(
+            owner=owner,
+            procedure="app_server/catalog/list",
+            scope=f"saved:{params.include_archived}",
+            order="created_descending",
+        )
+        cursor = decode_listing_cursor(params.page.cursor, context)
+        after = _decode_cursor_key(cursor) if cursor is not None else None
+        sessions = {
+            record.session_id: record.state.session
+            for record in records.values()
+            if record.state is not None and record.parent_session_id is None
+        }
+        sessions.update(await asyncio.to_thread(self._read_entries, set(sessions)))
+        listed = sorted(
+            (
+                session
+                for session in sessions.values()
+                if (params.include_archived or session.archived_at is None)
+                and (after is None or _catalog_key(session) < after)
+            ),
+            key=_catalog_key,
+            reverse=True,
+        )
+        selected = listed[: params.page.limit]
+        return CatalogListResponse(
+            items=[session.model_copy(deep=True) for session in selected],
+            next_cursor=encode_listing_cursor(
+                context, f"{selected[-1].created_at}:{selected[-1].id}"
+            )
+            if len(listed) > params.page.limit
+            else None,
+        )
+
+    def _read_entries(self, held: set[str]) -> dict[str, Session]:
+        """The catalog entries of the saved Sessions not in ``held``, read in one worker thread."""
+        try:
+            session_ids = list(self._policy.session_ids())
+        except OSError as error:
+            # The held Sessions are still listed.
+            logger.warning("local_saved_sessions_unlistable", error=str(error))
+            return {}
+        entries: dict[str, Session] = {}
+        cache: dict[str, tuple[SnapshotVersion, Session]] = {}
+        for session_id in session_ids:
+            if session_id in held:
+                continue
+            journal = saved_journal(self._journal_factory, session_id)
+            if journal is None:
+                continue
+            try:
+                entry = self._read_entry(journal.path, session_id, cache)
+            except (OSError, SessionControlPlaneError) as error:
+                # One unreadable Session must not hide the others.
+                logger.warning(
+                    "local_session_entry_unreadable", session_id=session_id, error=str(error)
+                )
+                continue
+            # A child is listed with its root, not as a root.
+            if entry is not None and entry.parent_session_id is None:
+                entries[session_id] = entry
+        # Sessions no longer saved, or now held, leave the cache.
+        self._entries = cache
+        return entries
+
+    def _read_entry(
+        self, journal_path: Path, session_id: str, cache: dict[str, tuple[SnapshotVersion, Session]]
+    ) -> Session | None:
+        """The catalog entry of one saved Session, parsed again only when its read model changed."""
+        entry, next_cached = read_session_summary(
+            journal_path, session_id, self._entries.get(session_id)
+        )
+        if next_cached is not None:
+            cache[session_id] = next_cached
+        return entry
+
+
+def read_session_summary(
+    journal_path: Path,
+    session_id: str,
+    cached: tuple[SnapshotVersion, Session] | None = None,
+) -> tuple[Session | None, tuple[SnapshotVersion, Session] | None]:
+    """Read one saved Session's catalog entry from its summary sidecar or snapshot fallback.
+
+    Reuses ``cached`` when the read model's stat version matches. Blocking.
+    """
+    snapshot_stat = saved_snapshot_stat(journal_path)
+    if snapshot_stat is None:
+        return None, None
+    version = snapshot_version_from_stat(snapshot_stat)
+    if version is not None and cached is not None and cached[0] == version:
+        return cached[1], cached
+    summary = load_fresh_summary(journal_path, session_id, snapshot_stat)
+    if summary is not None:
+        entry = summary.session
+    else:
+        snapshot = load_snapshot(journal_path, session_id)
+        entry = snapshot.state.session if snapshot is not None else None
+    next_cached = (version, entry) if version is not None and entry is not None else None
+    return entry, next_cached
+
+
+@dataclass(frozen=True, slots=True)
+class InspectedUnloadedChild:
+    """Summary and descendant structure of one idle or failed child read without locking."""
+
+    child: IdleChild | FailedChild
+    session: Session | None
+    has_running_descendant: bool
+    descendants: tuple["InspectedUnloadedChild", ...] = ()
+
+
+def inspect_unloaded_children(
+    journal_factory: Callable[[str], SessionJournal],
+    children: Sequence[IdleChild | FailedChild],
+) -> dict[str, InspectedUnloadedChild]:
+    """Read lightweight summaries for deferred children and detect any running descendants.
+
+    Reads ``<stem>.summary.json`` (falling back to ``<stem>.record.json``) without acquiring
+    locks or restoring Core. Reads ``session.json`` only when ``has_children`` is not ``False``.
+    Blocking: call from a worker thread.
+    """
+    seen: set[str] = set()
+    return {
+        str(child.session_id): _inspect_unloaded_child(journal_factory, child, seen)
+        for child in children
+    }
+
+
+def _inspect_unloaded_child(
+    journal_factory: Callable[[str], SessionJournal],
+    child: IdleChild | FailedChild,
+    seen: set[str],
+) -> InspectedUnloadedChild:
+    child_id = str(child.session_id)
+    if child_id in seen:
+        return InspectedUnloadedChild(child=child, session=None, has_running_descendant=False)
+    seen.add(child_id)
+    session, has_children = _read_summary_and_children_hint(journal_factory, child_id)
+    if has_children is False:
+        return InspectedUnloadedChild(child=child, session=session, has_running_descendant=False)
+    saved = read_saved_children(journal_factory, child_id)
+    if any(isinstance(entry, RunningChild) for entry in saved):
+        return InspectedUnloadedChild(child=child, session=session, has_running_descendant=True)
+    descendants = tuple(
+        _inspect_unloaded_child(journal_factory, entry, seen)
+        for entry in saved
+        if isinstance(entry, IdleChild | FailedChild)
+    )
+    return InspectedUnloadedChild(
+        child=child,
+        session=session,
+        has_running_descendant=any(d.has_running_descendant for d in descendants),
+        descendants=descendants,
+    )
+
+
+def _read_summary_and_children_hint(
+    journal_factory: Callable[[str], SessionJournal], session_id: str
+) -> tuple[Session | None, bool | None]:
+    journal = saved_journal(journal_factory, session_id)
+    if journal is None:
+        return None, None
+    snapshot_stat = saved_snapshot_stat(journal.path)
+    if snapshot_stat is None:
+        return None, None
+    summary = load_fresh_summary(journal.path, session_id, snapshot_stat)
+    if summary is not None:
+        return summary.session, summary.has_children
+    try:
+        snapshot = load_snapshot(journal.path, session_id)
+    except (OSError, SessionControlPlaneError) as error:
+        logger.warning("local_session_entry_unreadable", session_id=session_id, error=str(error))
+        return None, None
+    return (snapshot.state.session if snapshot is not None else None), None
+
+
+_SAVED_CHILD_MODELS: dict[str, type[RunningChild | IdleChild | FailedChild]] = {
+    "running": RunningChild,
+    "idle": IdleChild,
+    "turn_failed": FailedChild,
+}
+
+
+def read_saved_children(
+    journal_factory: Callable[[str], SessionJournal], session_id: str
+) -> list[RunningChild | IdleChild | FailedChild]:
+    """Read a saved Session's admitted child records from its journal without restoring Core.
+
+    Returns an empty list when the journal is missing or unreadable. Blocking.
+    """
+    journal = saved_journal(journal_factory, session_id)
+    if journal is None:
+        return []
+    try:
+        raw = json.loads(journal.path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, dict) or raw.get("session_id") != session_id:
+        return []
+    children_raw = raw.get("children")
+    if not isinstance(children_raw, dict):
+        return []
+    children: list[RunningChild | IdleChild | FailedChild] = []
+    for entry in children_raw.values():
+        if not isinstance(entry, dict):
+            continue
+        child_type = entry.get("type")
+        if not isinstance(child_type, str):
+            continue
+        model = _SAVED_CHILD_MODELS.get(child_type)
+        if model is None:
+            continue
+        try:
+            children.append(validate_saved_state(model, entry))
+        except ValueError:
+            continue
+    return children
+
+
+def saved_journal(
+    journal_factory: Callable[[str], SessionJournal], session_id: str
+) -> JsonFileSessionJournal | None:
+    """The journal of ``session_id`` when a Session is saved under it, else ``None``.
+
+    A Session is saved once its journal file exists; reads, listings and reopens all start
+    here. Blocking: call it from a worker thread.
+    """
+    journal = file_journal(journal_factory, session_id)
+    if journal is None or not journal.path.exists():
+        return None
+    return journal
+
+
+def file_journal(
+    journal_factory: Callable[[str], SessionJournal], session_id: str
+) -> JsonFileSessionJournal | None:
+    """The file journal of ``session_id``, saved or not; ``None`` when it has none.
+
+    Only a file journal can hold a Session from an earlier process.
+    """
+    try:
+        journal = journal_factory(session_id)
+    except ValueError:
+        # The ID cannot name a journal, so no Session is saved under it.
+        return None
+    return journal if isinstance(journal, JsonFileSessionJournal) else None
+
+
+async def saved_tree(
+    journal_factory: Callable[[str], SessionJournal],
+    root_session_id: str,
+    held_children: Mapping[str, Iterable[str]],
+) -> list[str]:
+    """The Sessions of the tree under ``root_session_id``, each before its parent: the root last.
+
+    A Session's children are those its saved journal names, ended ones included, and those
+    ``held_children`` gives by parent, with the Sessions the plan of a delete of the root cut off
+    partway names. A saved child that names another parent is refused with
+    ``session_unreadable``: the tree is inconsistent, and deleting it could remove another one.
+    """
+    found: dict[str, None] = {}
+    pending: deque[tuple[str, str | None]] = deque([(root_session_id, None)])
+    while pending:
+        session_id, parent_session_id = pending.popleft()
+        if session_id in found:
+            continue
+        found[session_id] = None
+        pending.extend((child_id, session_id) for child_id in held_children.get(session_id, ()))
+        journal = await asyncio.to_thread(saved_journal, journal_factory, session_id)
+        state = await load_saved_journal(journal, session_id) if journal is not None else None
+        if state is None:
+            continue
+        if parent_session_id is not None and state.parent_session_id != parent_session_id:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} does not belong to {parent_session_id!r}",
+            )
+        pending.extend(
+            (
+                str(
+                    child.request.session_id
+                    if isinstance(child, ProvisioningChild)
+                    else child.session_id
+                ),
+                session_id,
+            )
+            for child in state.children.values()
+        )
+    # Found level by level, so each Session comes after all of its descendants once reversed.
+    discovered = list(reversed(found))
+    journal = file_journal(journal_factory, root_session_id)
+    plan = await asyncio.to_thread(read_delete_plan, journal.path) if journal is not None else None
+    if not plan:
+        return discovered
+    # An earlier delete cut off partway: its plan still names the subagents whose journals,
+    # and so whose own subagents, are already gone.
+    planned = [session_id for session_id in plan if session_id != root_session_id]
+    known = set(planned)
+    tree = {*found, *known}
+    # Those found above were checked against the parent that named them.
+    for session_id in known - found.keys():
+        # A planned Session still saved must belong to this tree, as a named child must.
+        journal = await asyncio.to_thread(saved_journal, journal_factory, session_id)
+        state = await load_saved_journal(journal, session_id) if journal is not None else None
+        if state is not None and state.parent_session_id not in tree:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved local Session {session_id!r} does not belong to "
+                f"{root_session_id!r}'s tree",
+            )
+    new = [session_id for session_id in discovered[:-1] if session_id not in known]
+    return [*new, *planned, root_session_id]
+
+
+async def load_saved_journal(
+    journal: JsonFileSessionJournal, session_id: str
+) -> RuntimeSessionState | None:
+    """Load the journal saved for ``session_id``; ``None`` when none is, or it is another's.
+
+    A damaged journal is refused as unreadable, not as a Runtime error.
+    """
+    try:
+        state = await journal.load()
+    except ValueError as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    # A copied Session folder holds its source's journal, which is not this Session.
+    return state if state is not None and state.session_id == session_id else None
+
+
+def check_reopen(
+    snapshot: LocalSessionSnapshot,
+    definition: SessionDefinition | None,
+    *,
+    parent_session_id: str | None,
+) -> None:
+    """Refuse a reopen outside the Session's place in its tree, or with other resources.
+
+    A child reopens only under its saved parent. ``definition``, when given, must declare the
+    saved resources; its Agent configuration may differ.
+    """
+    session_id = snapshot.session_id
+    lineage = snapshot.lineage
+    if parent_session_id is None and lineage is not None:
+        raise SessionControlPlaneError(
+            CHILD_SESSION_REQUIRES_PARENT,
+            f"Local Session {session_id!r} is a subagent; "
+            f"reopen its root Session {lineage.root_session_id!r}",
+        )
+    if parent_session_id is not None and (
+        lineage is None or lineage.parent_session_id != parent_session_id
+    ):
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE,
+            f"Local Session {session_id!r} is not saved as a child of {parent_session_id!r}",
+        )
+    if definition is not None and snapshot.definition.model_dump(
+        exclude={"agent_config"}
+    ) != definition.model_dump(exclude={"agent_config"}):
+        raise SessionControlPlaneError(
+            SESSION_CONFIG_MISMATCH,
+            f"Local Session {session_id!r} was saved with other tools, hooks, MCP "
+            "servers, connectors or sandbox; reopen it with the Agent that created it",
+        )
+
+
+def with_committed_config(
+    snapshot: LocalSessionSnapshot, state: RuntimeSessionState, *, binds_workdir: bool = False
+) -> LocalSessionSnapshot:
+    """``snapshot`` with the fields that the Runtime journal ``state`` committed for the last
+    configuration write, or ``snapshot`` itself when it already names them.
+
+    A configuration write commits its definition with its history in the journal, then saves
+    the read model. When that save failed, or the process stopped in between, the read model
+    still names the previous configuration. Only the fields a write changes come from the
+    journal: the read model keeps those a binding sets in each process, such as the sandbox.
+    A journal that holds no definition, such as one saved by an earlier release, leaves the
+    read model's configuration. With ``binds_workdir``, the bindings keep the definition's
+    workdir, so the fields a move commits with its ``relocation`` checkpoint, ``workdir`` and
+    what the new folder brings, come from the journal too.
+    """
+    committed = state.agent_definitions.get(state.active_capability_revision)
+    if committed is None:
+        return snapshot
+    saved = snapshot.agent_config
+    differing = sorted(
+        field
+        for field in (
+            _COMMITTED_CONFIG_FIELDS | MOVE_WRITABLE_CONFIG_FIELDS
+            if binds_workdir
+            else _COMMITTED_CONFIG_FIELDS
+        )
+        if getattr(committed.agent_config, field) != getattr(saved, field)
+    )
+    if not differing:
+        return snapshot
+    logger.warning(
+        "local_session_reopened_with_committed_config",
+        session_id=snapshot.session_id,
+        capability_revision=state.active_capability_revision,
+        fields=differing,
+    )
+    written = committed.agent_config.model_copy(deep=True)
+    config = saved.model_copy(update={field: getattr(written, field) for field in differing})
+    return snapshot.model_copy(update={"agent_config": config})
+
+
+# What a configuration write changes, so what a reopen takes from the journal.
+_COMMITTED_CONFIG_FIELDS = WRITABLE_CONFIG_FIELDS | {"completion", "compaction_completion"}
+
+
+def _catalog_key(session: Session) -> tuple[int, str]:
+    return (session.created_at, session.id)
+
+
+def _decode_cursor_key(cursor: str) -> tuple[int, str]:
+    created_at, _, session_id = cursor.partition(":")
+    try:
+        return (int(created_at), session_id)
+    except ValueError as error:
+        raise LocalSessionProcedureError("Invalid Session listing cursor") from error
+
+
+__all__ = [
+    "InspectedUnloadedChild",
+    "SavedSessions",
+    "SavedSessionsPolicy",
+    "SessionStorage",
+    "check_reopen",
+    "file_journal",
+    "inspect_unloaded_children",
+    "load_saved_journal",
+    "read_saved_children",
+    "read_session_summary",
+    "saved_journal",
+    "saved_tree",
+    "with_committed_config",
+]

@@ -167,6 +167,9 @@ rule:
         - kind: identifier
         - kind: call
 metadata:
+  fixPlan:
+    kind: replaceNode
+    example: "(a) & (b)"
   holds:
     R:
       matches: polars-element

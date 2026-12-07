@@ -55,8 +55,9 @@ class _Producer:
 
 @final
 class ProducerCorrelations:
-    def __init__(self, project: ProjectIndexSet) -> None:
+    def __init__(self, project: ProjectIndexSet, *, grouped: bool) -> None:
         self.project = project
+        self.grouped = grouped
         self._session = AnalysisSession()
         self._session.project = project
 
@@ -70,14 +71,47 @@ class ProducerCorrelations:
             if not context.suppressions.is_suppressed(model.lineno, code)
         ]
 
+    def group_diagnostics(self, context: PythonFileContext, code: str) -> list[Diagnostic]:
+        unit = self.project.unit(context.path)
+        if unit is None or unit.module is None or unit.source != context.source:
+            return []
+        return [
+            Diagnostic(context.path, model.lineno, model.col_offset + 1, code, message, severity=Severity.WARNING)
+            for model, message in self._groups.get(unit.module, ())
+            if not context.suppressions.is_suppressed(model.lineno, code)
+        ]
+
+    @cached_property
+    def _produced(self) -> list[tuple[SymbolRef, _Record, list[_Producer]]]:
+        records = self._records()
+        return [
+            (symbol, records[symbol], producers) for symbol, producers in self._producers(frozenset(records)).items()
+        ]
+
     @cached_property
     def _findings(self) -> dict[str, list[tuple[ast.ClassDef, str]]]:
-        records = self._records()
         findings: dict[str, list[tuple[ast.ClassDef, str]]] = {}
-        for symbol, producers in self._producers(frozenset(records)).items():
-            record = records[symbol]
+        for symbol, record, producers in self._produced:
             if (message := _message(record, producers)) is not None:
                 findings.setdefault(symbol.module, []).append((record.model, message))
+        return findings
+
+    @cached_property
+    def _groups(self) -> dict[str, list[tuple[ast.ClassDef, str]]]:
+        findings: dict[str, list[tuple[ast.ClassDef, str]]] = {}
+        for symbol, record, producers in self._produced:
+            for group in _guarded_groups(record, producers):
+                fields = ", ".join(f"`{field}`" for field in group)
+                findings.setdefault(symbol.module, []).append(
+                    (
+                        record.model,
+                        (
+                            f"Every constructor of `{record.model.name}` sets {fields} together under one guard and "
+                            "leaves them None together otherwise; hold them in one optional nested model so a partial "
+                            "set cannot be built."
+                        ),
+                    )
+                )
         return findings
 
     def _records(self) -> dict[SymbolRef, _Record]:
@@ -100,33 +134,43 @@ class ProducerCorrelations:
         if not any(marker in context.symbol_source for marker in ("BaseModel", "TypedDict", "dataclass")):
             return
         typed_dict_hint = "TypedDict" in unit.source
-        models = [node for node in tree.body if _potential_record(node, typed_dict_hint=typed_dict_hint)]
+        models = [
+            node for node in tree.body if _potential_record(node, typed_dict_hint=typed_dict_hint or self.grouped)
+        ]
         if not models or model_namespace_hazards(context, escape_symbols=_MODEL_FIELDS | _MODEL_BASES):
             return
         facts = AnnotationOrigins(context)
+        bindings = facts.provenance.bindings.get(tree, {})
+        classes = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef)
+            and bindings.get(node.name) == (node,)
+            and node.name not in facts.provenance.mutated
+            and node.name not in facts.provenance.external_bindings
+        }
         for model in models:
-            if (record := self._model_record(unit, model, facts)) is not None:
+            if (record := self._model_record(unit, model, facts, classes)) is not None:
                 yield record
 
-    def _model_record(self, unit: SourceUnit, model: ast.ClassDef, facts: AnnotationOrigins) -> _Record | None:
-        pydantic = len(model.bases) == 1 and facts.qualified(model.bases[0], model.bases[0]) in _MODEL_BASES
-        required = True if pydantic else record_required(model, facts.context, facts.provenance, {})
+    def _model_record(
+        self, unit: SourceUnit, model: ast.ClassDef, facts: AnnotationOrigins, classes: dict[str, ast.ClassDef]
+    ) -> _Record | None:
+        base = model.bases[0] if model.bases else None
+        pydantic = base is not None and facts.qualified(base, base) in _MODEL_BASES
+        required = True if pydantic else record_required(model, facts.context, facts.provenance, classes)
         if required is None or facts.provenance.bindings.get(unit.tree, {}).get(model.name) != (model,):
             return None
+        pydantic = pydantic or (isinstance(base, ast.Name) and base.id in classes)
         fields = record_fields(model, facts)
         if (
             not _passive_record(model, facts, pydantic=pydantic)
             or nullable_outcome_field(model, fields, facts) is not None
         ):
             return None
-        typed_dict = bool(model.bases) and facts.context.module_imports.resolves(
-            model.bases[0], sources=TYPING_SOURCES, symbol="TypedDict"
-        )
-        payloads = tuple(
-            name
-            for name, field in fields.items()
-            if _nullable_payload(field, facts, required=required, typed_dict=typed_dict)
-        )
+        payloads = self._payloads(model, fields, facts, required=required)
+        if self.grouped:
+            return _Record(model, {}, payloads) if len(payloads) > 1 else None
         if not payloads:
             return None
         tags = {
@@ -135,6 +179,24 @@ class ProducerCorrelations:
             if (domain := self._domain(field.annotation, facts, unit)) is not None
         }
         return _Record(model, tags, payloads) if tags else None
+
+    def _payloads(
+        self, model: ast.ClassDef, fields: dict[str, ast.AnnAssign], facts: AnnotationOrigins, *, required: bool
+    ) -> tuple[str, ...]:
+        if self.grouped:
+            return tuple(
+                name
+                for name, field in fields.items()
+                if nullable_annotation(field.annotation, facts) and not _is_none(field.annotation)
+            )
+        typed_dict = bool(model.bases) and facts.context.module_imports.resolves(
+            model.bases[0], sources=TYPING_SOURCES, symbol="TypedDict"
+        )
+        return tuple(
+            name
+            for name, field in fields.items()
+            if _nullable_payload(field, facts, required=required, typed_dict=typed_dict)
+        )
 
     def _domain(self, annotation: ast.expr, facts: AnnotationOrigins, unit: SourceUnit) -> _Domain | None:
         resolved = facts.resolve_annotation(annotation)
@@ -172,7 +234,11 @@ class ProducerCorrelations:
             facts = contexts[unit.path]
             context = facts.context
             parent = context.parents.get(reference)
-            if annotation_reference(reference, context):
+            if (
+                annotation_reference(reference, context)
+                or _isinstance_reference(reference, parent, facts)
+                or (isinstance(parent, ast.MatchClass) and parent.cls is reference)
+            ):
                 continue
             if (
                 not isinstance(parent, ast.Call)
@@ -320,8 +386,15 @@ def _passive_member(member: ast.stmt, facts: AnnotationOrigins, *, pydantic: boo
                 if pydantic
                 else _plain_options(value, facts, frozenset({"dataclasses.field"}), frozenset({"default", "repr"}))
             )
+        case ast.FunctionDef(
+            decorator_list=[decorator],
+            args=ast.arguments(posonlyargs=posonly, args=args, vararg=None, kwonlyargs=[], kwarg=None, defaults=[]),
+        ) if len(posonly) + len(args) == 1:
+            return facts.builtin(decorator, "property", decorator) or (
+                facts.qualified(decorator, decorator) == "builtins.property"
+            )
         case (
-            ast.AnnAssign(target=ast.Name(), value=ast.Constant() | None)
+            ast.AnnAssign(target=ast.Name(), value=ast.Constant() | ast.Tuple(elts=[]) | None)
             | ast.Pass()
             | ast.Expr(value=ast.Constant(value=str()))
         ):
@@ -368,6 +441,16 @@ def _none_default(value: ast.expr | None) -> bool:
             or any(k.arg == "default" and _is_none(k.value) for k in value.keywords)
         )
     )
+
+
+def _isinstance_reference(reference: ast.expr, parent: ast.AST | None, facts: AnnotationOrigins) -> bool:
+    if isinstance(parent, ast.Tuple):
+        reference, parent = parent, facts.context.parents.get(parent)
+    match parent:
+        case ast.Call(func=func, args=[_, classinfo], keywords=[]) if classinfo is reference:
+            return facts.builtin(func, "isinstance", func) or facts.qualified(func, func) == "builtins.isinstance"
+        case _:
+            return False
 
 
 def _producer(call: ast.Call, facts: AnnotationOrigins, unit: SourceUnit) -> _Producer | None:
@@ -454,12 +537,36 @@ def _literal_tag(value: ast.expr) -> str | None:
     return None
 
 
+def _guarded_groups(record: _Record, producers: list[_Producer]) -> list[tuple[str, ...]]:
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for payload in record.payloads:
+        states = [_guard(producer.keywords.get(payload)) for producer in producers]
+        guards = tuple(state for state in states if state is not None)
+        if len(guards) == len(states) and any(guard != "absent" for guard in guards):
+            groups.setdefault(guards, []).append(payload)
+    return [tuple(fields) for fields in groups.values() if len(fields) > 1]
+
+
+def _guard(value: ast.expr | None) -> str | None:
+    match value:
+        case None | ast.Constant(value=None):
+            return "absent"
+        case ast.IfExp(test=test, body=body, orelse=ast.Constant(value=None)) if not _is_none(body):
+            return ast.dump(test)
+        case ast.IfExp(test=test, body=ast.Constant(value=None), orelse=other) if not _is_none(other):
+            return "not " + ast.dump(test)
+        case _:
+            return None
+
+
 def _message(record: _Record, producers: list[_Producer]) -> str | None:
     correlations: dict[str, str] = {}
     for tag, domain in record.tags.items():
         grouped = _grouped_producers(producers, tag, domain)
+        values = domain.values if (enum := domain.enum) is None else {f"{enum.name}.{value}" for value in domain.values}
+        allow_opaque = set(grouped) == values
         for payload in record.payloads:
-            if present := _present_tags(grouped, payload):
+            if present := _present_tags(grouped, payload, allow_opaque=allow_opaque):
                 correlations.setdefault(payload, f"`{payload}` with `{tag}` in {{{', '.join(present)}}}")
     if not correlations:
         return None
@@ -478,10 +585,13 @@ def _grouped_producers(producers: list[_Producer], field: str, domain: _Domain) 
     return grouped
 
 
-def _present_tags(grouped: dict[str, list[_Producer]], payload: str) -> list[str]:
+def _present_tags(grouped: dict[str, list[_Producer]], payload: str, *, allow_opaque: bool) -> list[str]:
     present: list[str] = []
     for tag, producers in grouped.items():
-        states = {_present(producer.keywords.get(payload), producer.facts) for producer in producers}
+        states = {
+            _present(producer.keywords.get(payload), producer.facts, allow_opaque=allow_opaque)
+            for producer in producers
+        }
         if states == {True}:
             present.append(tag)
         elif states != {False}:
@@ -505,11 +615,12 @@ def _tag_value(producer: _Producer, field: str, domain: _Domain) -> str | None:
     return None
 
 
-def _present(value: ast.expr | None, facts: AnnotationOrigins) -> bool | None:
+def _present(value: ast.expr | None, facts: AnnotationOrigins, *, allow_opaque: bool) -> bool | None:
     if value is None or _is_none(value):
         return False
     if (
-        isinstance(value, ast.Constant | ast.JoinedStr | ast.List | ast.Dict | ast.Tuple | ast.Set)
+        allow_opaque
+        or isinstance(value, ast.Constant | ast.JoinedStr | ast.List | ast.Dict | ast.Tuple | ast.Set)
         or _literal_tag(value) is not None
     ):
         return True

@@ -19,6 +19,16 @@ from ...std.types import (
 )
 
 
+class Action(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_ACTION = "unknown_action"
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class AlertRuleStatus(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_STATUS = "unknown_status"
     ENABLED = "enabled"
@@ -34,6 +44,15 @@ class AuthenticationEventFailureReason(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_FAILURE_REASON = "unknown_failure_reason"
     INVALID_MFA = "invalid_mfa"
     INVALID_PASSWORD = "invalid_password"
+    INVALID_CAPTCHA = "invalid_captcha"
+    INVALID_AUTHENTICATION_CODE = "invalid_authentication_code"
+    INVALID_PASSKEY = "invalid_passkey"
+    PASSKEY_UV_NOT_MET = "passkey_uv_not_met"
+    PASSKEY_UV_NOT_VERIFIED = "passkey_uv_not_verified"
+    EXPIRED_SESSION = "expired_session"
+    AUTHENTICATION_CODE_REQUIRED = "authentication_code_required"
+    MFA_REQUIRED = "mfa_required"
+    INVALID_MAGIC_LINK = "invalid_magic_link"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -42,6 +61,7 @@ class AuthenticationEventFailureReason(str, Enum, metaclass=StrEnumMeta):
 class AuthenticationEventMFAType(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_MFA_TYPE = "unknown_mfa_type"
     TOTP = "totp"
+    WEBAUTHN = "webauthn"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -53,6 +73,8 @@ class AuthenticationEventMethod(str, Enum, metaclass=StrEnumMeta):
     AUTHENTICATION_CODE = "authentication_code"
     OAUTH2 = "oauth2"
     SAML = "saml"
+    PASSKEY = "passkey"
+    MAGIC_LINK = "magic_link"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -71,6 +93,41 @@ class AuthenticationEventResult(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_RESULT = "unknown_result"
     SUCCESS = "success"
     FAILURE = "failure"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class CustomAlertRuleFieldFieldType(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_FIELD_TYPE = "unknown_field_type"
+    FIELD_TYPE_STRING = "field_type_string"
+    FIELD_TYPE_INT = "field_type_int"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class CustomAlertRuleFieldIntOperator(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_INT_OPERATOR = "unknown_int_operator"
+    INT_EQUAL = "int_equal"
+    INT_NOT_EQUAL = "int_not_equal"
+    INT_LESS_THAN_OR_EQUAL = "int_less_than_or_equal"
+    INT_LESS_THAN = "int_less_than"
+    INT_GREATER_THAN_OR_EQUAL = "int_greater_than_or_equal"
+    INT_GREATER_THAN = "int_greater_than"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class CustomAlertRuleFieldStringOperator(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_STRING_OPERATOR = "unknown_string_operator"
+    STRING_CONTAINS = "string_contains"
+    STRING_MATCHES = "string_matches"
+    STRING_STARTS_WITH = "string_starts_with"
+    STRING_ENDS_WITH = "string_ends_with"
+    STRING_EQUAL = "string_equal"
+    STRING_NOT_EQUAL = "string_not_equal"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -176,6 +233,7 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     ACCOUNT_ORGANIZATION = "account_organization"
     ACCOUNT_PROJECT = "account_project"
     ACCOUNT_CONTRACT_SIGNATURE = "account_contract_signature"
+    INSTANCE_DEDICATED_POOL = "instance_dedicated_pool"
     INSTANCE_SERVER = "instance_server"
     INSTANCE_PLACEMENT_GROUP = "instance_placement_group"
     INSTANCE_SECURITY_GROUP = "instance_security_group"
@@ -264,6 +322,30 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     SERVERLESS_FUNCTIONS_DOMAIN = "serverless_functions_domain"
     SERVERLESS_FUNCTIONS_CRON = "serverless_functions_cron"
     SERVERLESS_FUNCTIONS_TRIGGER = "serverless_functions_trigger"
+    WOFL_WORKFLOW_DEFINITION = "wofl_workflow_definition"
+    WOFL_WORKFLOW_RUN = "wofl_workflow_run"
+    WOFL_WORKFLOW_VERSION = "wofl_workflow_version"
+    KAFK_CLUSTER = "kafk_cluster"
+    ANNOTATIONS_KEY = "annotations_key"
+    ANNOTATIONS_VALUE = "annotations_value"
+    ANNOTATIONS_BINDING = "annotations_binding"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class RunStatus(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_RUN_STATUS = "unknown_run_status"
+    INITIALIZED = "initialized"
+    VALIDATED = "validated"
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    INTERRUPTING = "interrupting"
+    INTERRUPTED = "interrupted"
+    PAUSING = "pausing"
+    PAUSED = "paused"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -329,6 +411,21 @@ class AccountProjectInfo:
 class AccountUserInfo:
     email: str
     phone_number: Optional[str] = None
+
+
+@dataclass
+class AnnotationsBindingInfo:
+    target_srn: str
+    value_id: str
+    value_name: str
+    key_id: str
+    key_name: str
+
+
+@dataclass
+class AnnotationsValueInfo:
+    key_id: str
+    key_name: str
 
 
 @dataclass
@@ -434,6 +531,14 @@ class InstanceServerInfo:
 @dataclass
 class IpamIpInfo:
     address: str
+
+
+@dataclass
+class KafkClusterInfo:
+    version: str
+    tags: list[str]
+    endpoint: str
+    pn_id: str
 
 
 @dataclass
@@ -620,6 +725,26 @@ class VpcSubnetInfo:
 
 
 @dataclass
+class WoflWorkflowDefinitionInfo:
+    name: str
+    description: Optional[str] = None
+
+
+@dataclass
+class WoflWorkflowRunInfo:
+    workflow_definition_id: str
+    status: RunStatus
+    workflow_definition_name: Optional[str] = None
+
+
+@dataclass
+class WoflWorkflowVersionInfo:
+    workflow_definition_id: str
+    name: str
+    workflow_definition_name: Optional[str] = None
+
+
+@dataclass
 class Resource:
     id: str
     type_: ResourceType
@@ -627,7 +752,7 @@ class Resource:
     updated_at: Optional[datetime] = None
     deleted_at: Optional[datetime] = None
     name: Optional[str] = None
-    action: Optional[str] = None
+    action: Optional[Action] = None
     secm_secret_info: Optional[SecretManagerSecretInfo] = None
 
     secm_secret_version_info: Optional[SecretManagerSecretVersionInfo] = None
@@ -753,6 +878,18 @@ class Resource:
     serverless_functions_cron_info: Optional[ServerlessFunctionsCronInfo] = None
 
     serverless_functions_trigger_info: Optional[ServerlessFunctionsTriggerInfo] = None
+
+    annotations_value_info: Optional[AnnotationsValueInfo] = None
+
+    annotations_binding_info: Optional[AnnotationsBindingInfo] = None
+
+    wofl_workflow_definition_info: Optional[WoflWorkflowDefinitionInfo] = None
+
+    wofl_workflow_run_info: Optional[WoflWorkflowRunInfo] = None
+
+    wofl_workflow_version_info: Optional[WoflWorkflowVersionInfo] = None
+
+    kafk_cluster_info: Optional[KafkClusterInfo] = None
 
 
 @dataclass
@@ -980,10 +1117,25 @@ class ProductService:
 
 
 @dataclass
+class CustomAlertRuleFieldIntOperators:
+    operators: list[CustomAlertRuleFieldIntOperator]
+
+
+@dataclass
+class CustomAlertRuleFieldStringOperators:
+    operators: list[CustomAlertRuleFieldStringOperator]
+
+
+@dataclass
 class AlertRule:
     id: str
     """
     ID of the alert rule.
+    """
+
+    srn: str
+    """
+    The SRN of the alert rule.
     """
 
     name: str
@@ -1001,12 +1153,22 @@ class AlertRule:
     Current status of the alert rule.
     """
 
+    region: ScwRegion
+    """
+    Region of the alert rule.
+    """
+
 
 @dataclass
 class CustomAlertRule:
     id: str
     """
     ID of the alert rule.
+    """
+
+    srn: str
+    """
+    The SRN of the alert rule.
     """
 
     name: str
@@ -1032,6 +1194,11 @@ class CustomAlertRule:
     severity: CustomAlertRuleSeverity
     """
     The severity level assigned to the custom alert rule.
+    """
+
+    region: ScwRegion
+    """
+    Region of the alert rule.
     """
 
     description: Optional[str] = None
@@ -1071,6 +1238,11 @@ class ExportJob:
     ID of the export job.
     """
 
+    srn: str
+    """
+    The SRN of the export job.
+    """
+
     organization_id: str
     """
     ID of the targeted Organization.
@@ -1084,6 +1256,11 @@ class ExportJob:
     tags: list[str]
     """
     Tags of the export job.
+    """
+
+    region: ScwRegion
+    """
+    Region of the export job.
     """
 
     created_at: Optional[datetime] = None
@@ -1119,6 +1296,31 @@ class Product:
     services: list[ProductService]
     """
     Specifies the API versions of the products integrated with Audit Trail. Each version defines the methods logged by Audit Trail.
+    """
+
+
+@dataclass
+class CustomAlertRuleField:
+    name: str
+    """
+    The field name to be used in the CEL expression (e.g., `productName`, `status`).
+    """
+
+    type_: CustomAlertRuleFieldFieldType
+    """
+    The expected data type of the field within the CEL environment.
+    """
+
+    string_operators: Optional[CustomAlertRuleFieldStringOperators] = None
+
+    int_operators: Optional[CustomAlertRuleFieldIntOperators] = None
+
+
+@dataclass
+class TrailCockpit:
+    target_project_id: str
+    """
+    ID of the Project under which the Organization's Audit Trail events are pushed to Cockpit.
     """
 
 
@@ -1328,6 +1530,19 @@ class EventsOverview:
 
 
 @dataclass
+class GetCustomAlertRuleRequest:
+    custom_alert_rule_id: str
+    """
+    ID of the custom alert rule to retrieve.
+    """
+
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+
+@dataclass
 class GetLastEventsOverviewRequest:
     region: Optional[ScwRegion] = None
     """
@@ -1336,6 +1551,19 @@ class GetLastEventsOverviewRequest:
 
     organization_id: Optional[str] = None
     project_id: Optional[str] = None
+
+
+@dataclass
+class GetTrailRequest:
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    organization_id: Optional[str] = None
+    """
+    ID of the Organization whose trail is to be retrieved.
+    """
 
 
 @dataclass
@@ -1647,6 +1875,32 @@ class ListSystemEventsResponse:
 
 
 @dataclass
+class RetrieveAvailableFieldsForCustomAlertRulesRequest:
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    organization_id: Optional[str] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+
+@dataclass
+class RetrieveAvailableFieldsForCustomAlertRulesResponse:
+    fields: list[CustomAlertRuleField]
+    """
+    A list of fields that are authorized to be used in a CEL expression.
+    """
+
+    total_count: int
+    """
+    Number of fields.
+    """
+
+
+@dataclass
 class SetEnabledAlertRulesRequest:
     region: Optional[ScwRegion] = None
     """
@@ -1699,6 +1953,55 @@ class SetEnabledCustomAlertRulesResponse:
 
 
 @dataclass
+class TestCustomAlertRuleRequest:
+    query: str
+    """
+    The Common Expression Language (CEL) string defining the logic for the alert rule.
+    """
+
+    occurrences: int
+    """
+    The minimum number of matched occurrences required within the evaluation window to trigger the alert.
+    """
+
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    organization_id: Optional[str] = None
+    """
+    ID of the Organization to target.
+    """
+
+    evaluation_window: Optional[str] = None
+    """
+    The duration of time over which to evaluate the rule (how far back to look for matching events).
+    """
+
+
+@dataclass
+class TestCustomAlertRuleResponse:
+    firing: bool
+    """
+    A false return value does not mean the alert rule is incorrect, only that it is not currently firing.
+    """
+
+
+@dataclass
+class Trail:
+    organization_id: str
+    """
+    ID of the Organization the trail belongs to.
+    """
+
+    cockpit: Optional[TrailCockpit] = None
+    """
+    The Cockpit destination of the trail. When set, Audit Trail events are pushed to the targeted Cockpit project. When null, forwarding is disabled.
+    """
+
+
+@dataclass
 class UpdateCustomAlertRuleRequest:
     custom_alert_rule_id: str
     """
@@ -1718,4 +2021,22 @@ class UpdateCustomAlertRuleRequest:
     description: Optional[str] = None
     """
     (Optional) New description for the custom alert rule.
+    """
+
+
+@dataclass
+class UpdateTrailRequest:
+    region: Optional[ScwRegion] = None
+    """
+    Region to target. If none is passed will use default region from the config.
+    """
+
+    organization_id: Optional[str] = None
+    """
+    ID of the Organization whose trail is to be updated.
+    """
+
+    cockpit: Optional[TrailCockpit] = None
+    """
+    An omitted or `null` `cockpit` clears the destination and disables forwarding.
     """

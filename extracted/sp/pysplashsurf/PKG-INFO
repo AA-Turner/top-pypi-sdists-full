@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pysplashsurf
-Version: 0.14.2.0
+Version: 0.15.0.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -34,10 +34,12 @@ Project-URL: Repository, https://github.com/InteractiveComputerGraphics/splashsu
 
 ![PyPI - Version](https://img.shields.io/pypi/v/pysplashsurf) 
 ![PyPI - Python Version](https://img.shields.io/pypi/pyversions/pysplashsurf)
+[![Python docs](https://img.shields.io/readthedocs/pysplashsurf/stable?label=Python%20docs&logo=readthedocs&logoColor=white)](https://pysplashsurf.readthedocs.io/)
 
 
 pySplashsurf provides Python bindings for `splashsurf`, an open source surface reconstruction library for particle data from SPH simulations.
 Detailed information on the surface reconstruction and library itself and its API can be found on the [project website (splashsurf.physics-simulation.org)](https://splashsurf.physics-simulation.org/) or the [main repository](https://github.com/InteractiveComputerGraphics/splashsurf).
+The API documentation of the Python package is available on [Read the Docs (pysplashsurf.readthedocs.io)](https://pysplashsurf.readthedocs.io/).
 
 ## Installation
 Requires Python version 3.10+
@@ -95,7 +97,7 @@ mesh_with_data, reconstruction = pysplashsurf.reconstruction_pipeline(
     cube_size=0.5,
     iso_surface_threshold=0.6,
     mesh_smoothing_weights=True,
-    mesh_smoothing_weights_normalization=13.0,
+    mesh_smoothing_weights_normalization=15.0,
     mesh_smoothing_iters=25,
     normals_smoothing_iters=10,
     mesh_cleanup=True,
@@ -111,6 +113,8 @@ mesh_with_data.write_to_file("surface.vtk")
 The `reconstruction_pipeline` method provides (mostly) the same arguments as the splashsurf binary CLI.
 It may be necessary to specify the `dtype` of a function input (as done for `particles` in the example) so that the bindings know what data type to use internally.
 The extension supports single (`np.float32`) and double precision floats (`np.float64`).
+
+With the subdomain grid (`subdomain_grid=True`, the default), the reconstruction and post-processing are deterministic, i.e. the output is identical for repeated runs and does not depend on the number of threads. For small domains (at most 20% larger than one subdomain along every axis), the global approach is used by default instead, whose output can vary between runs with multi-threading. Pass `subdomain_grid_auto_disable=False` to always use the subdomain grid.
 
 ## Build instructions
 You can also manually build the package from the source code:

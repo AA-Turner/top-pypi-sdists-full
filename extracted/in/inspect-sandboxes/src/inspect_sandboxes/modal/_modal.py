@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal, Never, cast, overload
 
 import modal
 import modal.exception
-import modal.sandbox
 from inspect_ai.util import (
     ComposeConfig,
     ExecResult,
@@ -46,6 +45,7 @@ from tenacity import (
 )
 from typing_extensions import override
 
+from inspect_sandboxes._util.file_user import check_file_user
 from inspect_sandboxes._util.naming import make_sandbox_name
 
 from ._compose import _MODAL_PORT_KEYS, convert_compose_to_modal_params
@@ -63,9 +63,10 @@ INSPECT_SANDBOX_TAG = {"created_by": "inspect-ai"}
 # InvalidError beyond ARG_MAX_BYTES (64 KiB: a quarter of the usual Linux
 # ARG_MAX, leaving room for its own `runsc exec ...` prefix). exec() stages
 # anything larger as a script inside the sandbox and runs that instead.
-# A direct reference so a rename in Modal fails loudly at import time; Modal's
-# .pyi stubs don't declare the constant, hence the pyright ignore.
-_EXEC_ARG_MAX_BYTES: int = modal.sandbox.ARG_MAX_BYTES  # pyright: ignore[reportAttributeAccessIssue]
+# Mirrors Modal's private ARG_MAX_BYTES (modal.sandbox in modal < 1.6,
+# modal.sandbox._common from 1.6) rather than importing it, so a move in Modal
+# can't break import; a test checks the two still agree.
+_EXEC_ARG_MAX_BYTES = 2**16
 
 # Sandbox.exec()'s stdin writer buffers write() calls and raises BufferError as
 # soon as a single write() would push the buffer past its cap
@@ -635,12 +636,15 @@ class ModalSandboxEnvironment(SandboxEnvironment):
                     )
 
     @override
-    async def write_file(self, file: str, contents: str | bytes) -> None:
+    async def write_file(
+        self, file: str, contents: str | bytes, *, user: str | None = None
+    ) -> None:
         """Creates parent directories automatically if they don't exist.
 
         Raises:
             IsADirectoryError: File path already exists as a directory.
         """
+        check_file_user(self, "write", user, as_root=True)
         file = await self._resolve_file_path(file)
         try:
             await self._write_file_content(file, contents)
@@ -648,13 +652,19 @@ class ModalSandboxEnvironment(SandboxEnvironment):
             self._raise_filesystem_error(file, e)
 
     @overload
-    async def read_file(self, file: str, text: Literal[True] = True) -> str: ...
+    async def read_file(
+        self, file: str, text: Literal[True] = True, *, user: str | None = None
+    ) -> str: ...
 
     @overload
-    async def read_file(self, file: str, text: Literal[False]) -> bytes: ...
+    async def read_file(
+        self, file: str, text: Literal[False], *, user: str | None = None
+    ) -> bytes: ...
 
     @override
-    async def read_file(self, file: str, text: bool = True) -> str | bytes:
+    async def read_file(
+        self, file: str, text: bool = True, *, user: str | None = None
+    ) -> str | bytes:
         """Read file from sandbox.
 
         Raises:
@@ -663,6 +673,7 @@ class ModalSandboxEnvironment(SandboxEnvironment):
             UnicodeDecodeError: Encoding error (text mode only).
             OutputLimitExceededError: File exceeds 100 MiB limit.
         """
+        check_file_user(self, "read", user, as_root=True)
         file = await self._resolve_file_path(file)
         try:
             info = await self._get_file_info(file)

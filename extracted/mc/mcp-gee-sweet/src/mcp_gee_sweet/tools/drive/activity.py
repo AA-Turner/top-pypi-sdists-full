@@ -6,7 +6,8 @@ from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from ...auth import execute_in_thread
-from ..response_limits import enforce_response_size_cap
+from ..params import NullableRef
+from ..response_limits import clamp_max_results, finish_list_page
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ def register(tool):
     async def list_file_activity(
         file_id: str,
         page_size: int = 50,
-        page_token: str | None = None,
+        page_token: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -86,8 +87,8 @@ def register(tool):
             - file_id: echoed back for reference
             - activities: list of activity entries (timestamp, action, actors)
             - next_page_token: present when more results are available
-            Raises ValueError if the response exceeds a safety cap (see
-            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured default) —
+            Raises ValueError if the response exceeds a safety cap (set by the server's
+            MAX_TOOL_RESPONSE_CHARS) —
             lower page_size and paginate via next_page_token instead of raising the cap; a single activity's
             actors list can be large on files with many collaborators.
 
@@ -102,7 +103,7 @@ def register(tool):
 
         body: dict[str, Any] = {
             "itemName": f"items/{file_id}",
-            "pageSize": max(1, min(page_size, 100)),
+            "pageSize": clamp_max_results(page_size, 100),
         }
         if page_token:
             body["pageToken"] = page_token
@@ -125,15 +126,7 @@ def register(tool):
             activities.append({"timestamp": timestamp, "action": action, "actors": actors})
 
         result: dict[str, Any] = {"file_id": file_id, "activities": activities}
-        if npt := response.get("nextPageToken"):
-            result["next_page_token"] = npt
-
-        enforce_response_size_cap(
-            result,
-            tool_name="list_file_activity",
-            hint="Lower page_size and paginate via next_page_token, or ",
-            local_path_available=False,
-        )
+        finish_list_page(result, response, tool_name="list_file_activity", page_param="page_size")
 
         logger.debug("list_file_activity: %d activities for file %s", len(activities), file_id)
         return result

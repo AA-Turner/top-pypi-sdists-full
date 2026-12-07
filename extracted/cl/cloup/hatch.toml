@@ -52,12 +52,12 @@ matrix-name-format = "{variable}_{value}"
 # Fresh environments resolve the latest compatible version of Click; existing
 # environments can be updated with `task test-envs:upgrade-click`.
 [[envs.test.matrix]]
-python = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+python = ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
 # Matrix 2: test against past versions of click that are still supported, only on the
 # latest version of Python, to limit the number of test envs.
 [[envs.test.matrix]]
-python = ["3.14"]
+python = ["3.15"]
 click = ["8.5"]
 
 [envs.test.overrides]
@@ -84,6 +84,7 @@ report = [
 # Code quality and style (ruff)
 [envs.code]
 locked = true
+python = "3.10"
 skip-install = true
 dependencies = [
   "ruff",
@@ -125,14 +126,15 @@ build = [
   "sphinx-build -E -W --keep-going -b html docs docs/_build/html {args}",
 ]
 serve = """
-sphinx-autobuild --watch src/cloup --watch docs/_static/styles \
---ignore 'docs/autoapi/**' \
+sphinx-autobuild --watch src/cloup --watch docs/_static/styles --watch README.rst --watch CONTRIBUTING.rst \
+--ignore docs/autoapi \
 --open-browser \
 -b html docs docs/_build/html {args}
 """
 
 [envs.package]
 locked = true
+python = "3.10"
 skip-install = true
 dependencies = [
   "build",

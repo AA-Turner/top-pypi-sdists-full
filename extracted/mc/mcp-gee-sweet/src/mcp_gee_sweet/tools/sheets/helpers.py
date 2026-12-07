@@ -9,14 +9,15 @@ if TYPE_CHECKING:
 
 
 def _quote_sheet_name(name: str) -> str:
-    """Wrap a sheet name in single quotes if it contains spaces or special chars.
+    """Wrap a sheet name in single quotes, always, doubling any quote inside it.
 
-    The Sheets API requires 'Sheet Name'!A1:B2 when the name has non-word characters.
-    Single quotes inside the name are escaped by doubling them per API spec.
+    Quoting only names with non-word characters left a tab named like a cell
+    reference (`Q1`, `S28`, `R1C1`) bare, and Sheets reads a bare range of that
+    shape as that cell of the first sheet: a whole-tab read returned another
+    tab's cell and a whole-tab clear cleared it (#1792, checked live). Sheets
+    accepts a quoted name of any shape, alone or before `!`.
     """
-    if re.search(r"[^A-Za-z0-9_]", name):
-        return "'" + name.replace("'", "''") + "'"
-    return name
+    return "'" + name.replace("'", "''") + "'"
 
 
 def _column_index_to_letter(index: int) -> str:
@@ -120,6 +121,11 @@ def _parse_a1_notation(range_str: str) -> dict[str, int]:
     Each of these would otherwise reach the Sheets API as a raw HttpError
     instead of the local {"error": ...} every call site returns on a
     ValueError from this function (issue #747 QA round 1).
+
+    "A:B5" is deliberately stricter than the Sheets values API, which accepts
+    it as "A5:B" (row 5 onward). A caller writing it most likely means rows
+    1-5, and a destructive GridRange tool (sort_range, merge_cells) acting on
+    rows 5 onward is worse than an error (#987).
     """
     if not range_str:
         raise ValueError("Invalid A1 notation: empty string")

@@ -444,6 +444,49 @@ def resolve_started_at(now: datetime, *, clock: str | None, zone, max_minutes: i
     return started
 
 
+def round_anchor(started: datetime, *, round_minutes: int, zone) -> datetime:
+    """Where the first round on the clock began: the start, back to the last
+    local minute that is a multiple of ``round_minutes``.
+
+    A 30-minute round started at 09:10 began at 09:00, so the next one starts
+    at 09:30. ``round_minutes`` divides 60, so every later round starts at the
+    same minutes of every hour. The recorded time is not changed.
+    """
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    if round_minutes <= 0:
+        return started
+    local = started.astimezone(zone)
+    minute = local.minute - local.minute % round_minutes
+    return local.replace(minute=minute, second=0, microsecond=0).astimezone(UTC)
+
+
+def period_end(
+    now: datetime, *, anchor: datetime, focus_minutes: int, break_minutes: int,
+    planned_end: datetime | None = None,
+) -> datetime:
+    """When the period the timer is in ends.
+
+    With a planned end still ahead, that is the planned end. Otherwise it is
+    the end of the work in the current round, or the end of the break when
+    the timer is in one. Rounds count from ``anchor`` (the start, or the
+    clock minute before it).
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if planned_end is not None and planned_end > now:
+        return planned_end
+    focus = timedelta(minutes=max(1, focus_minutes))
+    length = focus + timedelta(minutes=max(0, break_minutes))
+    elapsed = max(timedelta(0), now - anchor)
+    rounds = elapsed // length
+    round_start = anchor + length * rounds
+    work_end = round_start + focus
+    if break_minutes <= 0 or now < work_end:
+        return work_end
+    return round_start + length
+
+
 def elapsed_minutes(started: datetime, stopped: datetime, *, increment: int, max_minutes: int) -> int:
     seconds = (stopped - started).total_seconds()
     if seconds < 0:

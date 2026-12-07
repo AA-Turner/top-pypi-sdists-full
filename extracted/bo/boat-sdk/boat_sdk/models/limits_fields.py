@@ -21,6 +21,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional, Union
 from boat_sdk.models.limits_fields_current_limits import LimitsFieldsCurrentLimits
+from boat_sdk.models.limits_fields_features_inner import LimitsFieldsFeaturesInner
 from boat_sdk.models.limits_fields_gift_limit import LimitsFieldsGiftLimit
 from boat_sdk.models.limits_fields_machine_types_inner import LimitsFieldsMachineTypesInner
 from boat_sdk.models.limits_fields_overage_prices import LimitsFieldsOveragePrices
@@ -85,6 +86,7 @@ class LimitsFields(BaseModel):
     trial_compute_used_seconds: Optional[StrictInt] = Field(default=None, description="VM time already used against trialComputeCapSeconds. Null once the account has paid.", alias="trialComputeUsedSeconds")
     trial_line: Optional[StrictStr] = Field(default=None, description="The trial limits in one readable line. Null on paid accounts.", alias="trialLine")
     machine_types: Optional[List[LimitsFieldsMachineTypesInner]] = Field(default=None, description="Each sandbox type, and whether this account can create it now. A blocked type carries the reason.", alias="machineTypes")
+    features: Optional[List[LimitsFieldsFeaturesInner]] = Field(default=None, description="Only with `?include=features`: released clients refuse a field they do not know. Each plan feature, cheapest first, and whether this wallet has it. A request that needs a feature it does not have gets `403` with `error: plan_required`.")
     gift_limit: Optional[LimitsFieldsGiftLimit] = Field(default=None, alias="giftLimit")
     billing_status: StrictStr = Field(description="Account access state returned by the current backend. Billing endpoints are not part of v1.", alias="billingStatus")
     subscription_status: Optional[StrictStr] = Field(default=None, alias="subscriptionStatus")
@@ -96,7 +98,7 @@ class LimitsFields(BaseModel):
     team_id: Optional[StrictStr] = Field(default=None, description="Present when limits were read for a team wallet (`?teamId=`, `?org=`, or `X-Boat-Org`).", alias="teamId")
     team_role: Optional[StrictStr] = Field(default=None, description="Caller's role on that team when `teamId` is present.", alias="teamRole")
     additional_properties: Dict[str, Any] = {}
-    __properties: ClassVar[List[str]] = ["accessTier", "blockedReason", "currentLimits", "standardLimits", "trialLimits", "upgradeEffects", "canStart", "checkoutRequired", "startBlockedReason", "contactMessage", "activeSandboxes", "activeStates", "maxActiveSandboxes", "maxCreationRequestsPerMinute", "maxCreationRequestsPerDay", "startLimits", "wallet", "planIncluded", "overagePrices", "nextStartDollars", "startLimitsWithWallet", "starts", "creditBalanceHours", "packBalanceHours", "packBalanceDollars", "hasPaymentHistory", "subscriptionQuotaSeconds", "subscriptionRemainingSeconds", "packBalanceSeconds", "creditPurchasedSeconds", "creditUsedSeconds", "liveUsageSeconds", "creditSecondsPerDollar", "sandboxPlanKey", "sandboxPlanDollars", "sandboxPlanTiers", "accountPlan", "plan", "planName", "serviceAccount", "unlimited", "hasSeatPlan", "last24hUsageSeconds", "trialComputeCapSeconds", "trialComputeUsedSeconds", "trialLine", "machineTypes", "giftLimit", "billingStatus", "subscriptionStatus", "subscriptionCancelAtPeriodEnd", "hasSubscription", "subscriptionTrialEndsAt", "subscriptionCurrentPeriodEnd", "creditBalanceSeconds", "teamId", "teamRole"]
+    __properties: ClassVar[List[str]] = ["accessTier", "blockedReason", "currentLimits", "standardLimits", "trialLimits", "upgradeEffects", "canStart", "checkoutRequired", "startBlockedReason", "contactMessage", "activeSandboxes", "activeStates", "maxActiveSandboxes", "maxCreationRequestsPerMinute", "maxCreationRequestsPerDay", "startLimits", "wallet", "planIncluded", "overagePrices", "nextStartDollars", "startLimitsWithWallet", "starts", "creditBalanceHours", "packBalanceHours", "packBalanceDollars", "hasPaymentHistory", "subscriptionQuotaSeconds", "subscriptionRemainingSeconds", "packBalanceSeconds", "creditPurchasedSeconds", "creditUsedSeconds", "liveUsageSeconds", "creditSecondsPerDollar", "sandboxPlanKey", "sandboxPlanDollars", "sandboxPlanTiers", "accountPlan", "plan", "planName", "serviceAccount", "unlimited", "hasSeatPlan", "last24hUsageSeconds", "trialComputeCapSeconds", "trialComputeUsedSeconds", "trialLine", "machineTypes", "features", "giftLimit", "billingStatus", "subscriptionStatus", "subscriptionCancelAtPeriodEnd", "hasSubscription", "subscriptionTrialEndsAt", "subscriptionCurrentPeriodEnd", "creditBalanceSeconds", "teamId", "teamRole"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -180,6 +182,13 @@ class LimitsFields(BaseModel):
                 if _item_machine_types:
                     _items.append(_item_machine_types.to_dict())
             _dict['machineTypes'] = _items
+        # override the default output from pydantic by calling `to_dict()` of each item in features (list)
+        _items = []
+        if self.features:
+            for _item_features in self.features:
+                if _item_features:
+                    _items.append(_item_features.to_dict())
+            _dict['features'] = _items
         # override the default output from pydantic by calling `to_dict()` of gift_limit
         if self.gift_limit:
             _dict['giftLimit'] = self.gift_limit.to_dict()
@@ -317,6 +326,7 @@ class LimitsFields(BaseModel):
             "trialComputeUsedSeconds": obj.get("trialComputeUsedSeconds"),
             "trialLine": obj.get("trialLine"),
             "machineTypes": [LimitsFieldsMachineTypesInner.from_dict(_item) for _item in obj["machineTypes"]] if obj.get("machineTypes") is not None else None,
+            "features": [LimitsFieldsFeaturesInner.from_dict(_item) for _item in obj["features"]] if obj.get("features") is not None else None,
             "giftLimit": LimitsFieldsGiftLimit.from_dict(obj["giftLimit"]) if obj.get("giftLimit") is not None else None,
             "billingStatus": obj.get("billingStatus"),
             "subscriptionStatus": obj.get("subscriptionStatus"),

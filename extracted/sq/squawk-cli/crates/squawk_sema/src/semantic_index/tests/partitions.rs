@@ -422,6 +422,23 @@ alter table pt add unique (kk, v);
 }
 
 #[test]
+fn range_bound_negating_i128_min() {
+    assert_snapshot!(check("
+create table p (a int) partition by range (a);
+create table c
+  partition of p
+  for values from (-'-170141183460469231731687303715884105728') to (0);
+"), @"
+    error: operator is not unique: `- unknown`
+      ╭▸ 
+    5 │   for values from (-'-170141183460469231731687303715884105728') to (0);
+      │                    ━
+      │
+      ╰ hint: could not choose a best candidate operator; consider adding explicit type casts
+    ");
+}
+
+#[test]
 fn overlapping_partitions() {
     assert_snapshot!(check("
 create table pt (k int) partition by range (k);
@@ -530,4 +547,108 @@ create table tl6
     23 │   for values in ('x');
        ╰╴  ━━━━━━━━━━━━━━━━━━━
     ");
+}
+
+#[test]
+fn partition_indexes() {
+    assert_snapshot!(check("
+create table p (
+  a int,
+  b int,
+  primary key (a),
+  unique (a, b)
+)
+  partition by range (a);
+create table p1
+  partition of p
+  for values from (0) to (10)
+  partition by range (a);
+create table p2 (
+  a int not null,
+  b int
+);
+create unique index mine on p2 (a, b);
+alter table p attach partition p2 for values from (10) to (20);
+create index named on p (b, (a + 1));
+create index on only p (b);
+create table p11
+  partition of p1
+  for values from (0) to (5);
+alter index p1_pkey rename to x1;
+alter index p11_pkey rename to x2;
+alter index p2_pkey rename to x3;
+alter index p11_a_b_key rename to x4;
+alter index p2_a_b_key rename to x5;
+alter index p11_b_expr_idx rename to x6;
+alter index p2_b_idx rename to x7;
+begin;
+drop index named;
+alter index x6 rename to x8;
+rollback;
+alter index x6 rename to x8;
+alter table p detach partition p2;
+alter table p drop constraint p_pkey;
+alter index x1 rename to y1;
+alter index x3 rename to y3;
+"), @"
+    error: index `p2_b_idx` does not exist
+       ╭▸ 
+    30 │ alter index p2_b_idx rename to x7;
+       ╰╴            ━━━━━━━━
+    error: index `x6` does not exist
+       ╭▸ 
+    33 │ alter index x6 rename to x8;
+       ╰╴            ━━
+    error: index `x1` does not exist
+       ╭▸ 
+    38 │ alter index x1 rename to y1;
+       ╰╴            ━━
+    ");
+}
+
+#[test]
+fn drop_column_cascade_detached_partition_generated() {
+    assert_snapshot!(check("
+create table p (
+  a int,
+  b int,
+  g int generated always as (b * 2) stored
+)
+  partition by range (a);
+create table p1 partition of p for values from (0) to (10);
+alter table p detach partition p1;
+alter table p1 drop column b cascade;
+alter table p1 add column g int;
+"), @"no diagnostics");
+}
+
+#[test]
+fn alter_table_only_partitioned_primary_key() {
+    assert_snapshot!(check("
+create table p (id int not null) partition by range (id);
+create table p1 partition of p for values from (0) to (10);
+alter table only p add constraint p_pkey primary key (id);
+alter table only p1 add constraint p1_pkey primary key (id);
+"), @"no diagnostics");
+}
+
+#[test]
+fn drop_partitioned_with_referenced_table() {
+    assert_snapshot!(check("
+create table pk (a int primary key);
+create table fk (a int) partition by range (a);
+create table fk1 partition of fk for values from (0) to (10);
+alter table fk1 add foreign key (a) references pk;
+drop table pk, fk;
+"), @"no diagnostics");
+}
+
+#[test]
+fn drop_domain_cascade_partition_key() {
+    assert_snapshot!(check("
+create domain d as int;
+create table t (a d, b text) partition by range (a);
+drop domain d cascade;
+create table t (c int);
+"), @"no diagnostics");
 }

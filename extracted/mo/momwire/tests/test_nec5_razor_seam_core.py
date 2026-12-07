@@ -237,8 +237,9 @@ CASES = {
         + "EX 0,1,6,0,.5,0.\nEX 0,1,6,0,.5,0.\n"
         + RP
         + "EN\n",
-        "refused",
-        "two EX 0 cards address 1,6, which is also an end of the TL card",
+        # momwire#2095: served, the network end held at the first card
+        "served",
+        "",
     ),
     "mixed_drive_generator": (
         HEAD
@@ -334,14 +335,24 @@ CASES = {
         "refused",
         "several wires meet IN the ground plane",
     ),
-    "two_drives_one_cut": (
+    "two_currents_one_cut": (
+        HEAD
+        + "GW 1,7,-3.,0.,4.,0.,0.,6.,.001\nGW 2,7,0.,0.,6.,3.,0.,4.,.001\n"
+        + "GE 0,-1\nFR 0,1,0,0,25.\nEX 4,1,7,0,1.,0.\nEX 4,2,-1,0,1.,0.\n"
+        + RP
+        + "EN\n",
+        "refused",
+        "are the two sides of ONE cut",
+    ),
+    # momwire#2096: two set voltages across one cut are generators in series
+    "two_voltages_one_cut": (
         HEAD
         + "GW 1,7,-3.,0.,4.,0.,0.,6.,.001\nGW 2,7,0.,0.,6.,3.,0.,4.,.001\n"
         + "GE 0,-1\nFR 0,1,0,0,25.\nEX 0,1,7,0,1.,0.\nEX 0,2,-1,0,1.,0.\n"
         + RP
         + "EN\n",
-        "refused",
-        "are the two sides of ONE cut",
+        "served",
+        "",
     ),
     "inert_one_segment_wire": (
         HEAD
@@ -357,10 +368,17 @@ CASES = {
         "raised",
         "only separators",
     ),
+    # A radius of zero used to stand here (the constructor's ValueError); the
+    # seam refuses it by name since momwire#2099 (a radius with no wire a
+    # solve can take is no longer an example of what escapes). What escapes
+    # now is razor's coincident-segment bundle: a wire laid over part of
+    # another, which the deck seam does not merge as a duplicate.
     "constructor_value_error": (
-        HEAD + "GW 1,11,0.,-2.5,5.,0.,2.5,5.,0.\n" + FREE_TAIL,
+        HEAD
+        + "GW 1,10,0.,0.,0.,0.,0.,10.,.001\nGW 2,2,0.,0.,2.,0.,0.,4.,.001\n"
+        + FREE_TAIL,
         "raised",
-        "wire_radius entries must be positive and finite, got [0]",
+        "run between the same two points",
     ),
     # --- declined by name -----------------------------------------------
     # TL / NT and phantom wires are the structure half's since the networks

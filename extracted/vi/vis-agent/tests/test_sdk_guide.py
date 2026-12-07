@@ -17,13 +17,14 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from blockether.vis import Agent, AsyncClient, Client, Session, aio, contracts, testing
 from sdk_fixture import real_client, sdk_fixture
+from sdk_paths import VIS
 from test_client import compatible, endpoint
 
 
 def _recipe_source(name):
     """The source of the executable example `name` on a Python SDK page."""
     pattern = re.compile(rf"```python\n# {re.escape(name)}.py\n(.*?)\n```", re.S)
-    docs = Path(__file__).parents[3] / "resources/vis-docs"
+    docs = VIS / "resources/vis-docs"
     # A recipe lives on a Python SDK page or on a <topic>-api page.
     documents = sorted([*docs.glob("python-*.md"), *docs.glob("*-api.md")])
     matches = [match for doc in documents if (match := pattern.search(doc.read_text()))]
@@ -369,7 +370,7 @@ def test_recipes_complete_against_real_engine(
 def test_capability_recipe_declares_local_function_and_activity(recipe):
     module = recipe("delivery_task")
     weights = []
-    declaration = module.make_delivery_extension(weights).to_declaration()
+    declaration = module.make_delivery_extension(weights)._compile()._spec()
     assert declaration["name"] == "delivery"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "delivery_quote"
@@ -597,7 +598,7 @@ def test_native_guide_packages_and_runs(tmp_path, monkeypatch):
     binary = os.environ.get("VIS_TEST_NATIVE_BINARY")
     if not binary:
         pytest.skip("set VIS_TEST_NATIVE_BINARY to package an existing native build")
-    repository = Path(__file__).parents[3]
+    repository = VIS
     bundle = tmp_path / "bundle"
     archive = tmp_path / "vis-agent-local.tar.gz"
     staging = subprocess.run(

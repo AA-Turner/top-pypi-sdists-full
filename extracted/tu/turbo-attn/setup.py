@@ -78,6 +78,9 @@ class _BuildPyWithStores(build_py):
 
     def run(self) -> None:
         super().run()
+        # An editable install maps tkv to this source tree; nothing written to build_lib is ever read.
+        if getattr(self, "editable_mode", False):
+            return
         source = pathlib.Path("calibrations")
         if not source.is_dir():
             return
@@ -85,6 +88,29 @@ class _BuildPyWithStores(build_py):
         target.mkdir(parents=True, exist_ok=True)
         for store in sorted(source.glob("*.json")):
             self.copy_file(str(store), str(target / store.name))
+        _write_change_manifest(
+            pathlib.Path(self.build_lib) / "tkv", self.distribution.get_version()
+        )
+
+
+def _write_change_manifest(package: pathlib.Path, version: str) -> None:
+    """Ship tkv/change_manifest.py's manifest of this tree, with what changed since the previous release."""
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location("_tkv_change_manifest", "tkv/change_manifest.py")
+    cm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cm)
+    manifest = cm.build(".", release=version)
+    previous = cm.previous_release(".") if pathlib.Path(".git").exists() else None
+    if previous:
+        try:
+            manifest = cm.with_changes_since(manifest, ".", previous)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"[tkv setup] change manifest: no changed_since ({previous}: {exc})", flush=True)
+    out = package / cm.SHIPPED
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(manifest, sort_keys=True) + "\n")
 
 
 setup_kwargs: dict = {"cmdclass": {"build_py": _BuildPyWithStores}}

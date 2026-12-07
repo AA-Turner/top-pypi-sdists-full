@@ -1,11 +1,11 @@
 # src/flyshell/constants.py
 
-BUILD = 313
-VERFULL = "1.7.11e"
-VERSION = "1.7.11"
+BUILD = 337
+VERFULL = "1.8.2f"
+VERSION = "1.8.2"
 
 SUPPORTED_OS = frozenset({"Windows", "Darwin", "Linux"})
-SUPPORTED_PYTHON = (3, 10)  # (3, 11) from v1.8.0
+SUPPORTED_PYTHON = (3, 11)
 
 CLEAR_SCREEN = "\033[H\033[2J"
 

@@ -6,6 +6,8 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="RegistrarFreeTransferOffer")
 
 
@@ -21,6 +23,8 @@ class RegistrarFreeTransferOffer:
             ceiling_minor (int | None): The most of our registrar cost the offer covers per name; `null` = no ceiling.
             ceiling_currency (str):
             excluded_tlds (list[str]): Extensions the offer never covers.
+            stay_term_months (int | None | Unset): Months a name transferred in free stays with this account before it can
+                move out without repaying the covered fee (from the offer row); `null` = no stay term.
     """
 
     all_free: bool
@@ -29,6 +33,7 @@ class RegistrarFreeTransferOffer:
     ceiling_minor: int | None
     ceiling_currency: str
     excluded_tlds: list[str]
+    stay_term_months: int | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,6 +52,12 @@ class RegistrarFreeTransferOffer:
 
         excluded_tlds = self.excluded_tlds
 
+        stay_term_months: int | None | Unset
+        if isinstance(self.stay_term_months, Unset):
+            stay_term_months = UNSET
+        else:
+            stay_term_months = self.stay_term_months
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -59,6 +70,8 @@ class RegistrarFreeTransferOffer:
                 "excluded_tlds": excluded_tlds,
             }
         )
+        if stay_term_months is not UNSET:
+            field_dict["stay_term_months"] = stay_term_months
 
         return field_dict
 
@@ -92,6 +105,15 @@ class RegistrarFreeTransferOffer:
 
         excluded_tlds = cast(list[str], d.pop("excluded_tlds"))
 
+        def _parse_stay_term_months(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        stay_term_months = _parse_stay_term_months(d.pop("stay_term_months", UNSET))
+
         registrar_free_transfer_offer = cls(
             all_free=all_free,
             names_left=names_left,
@@ -99,6 +121,7 @@ class RegistrarFreeTransferOffer:
             ceiling_minor=ceiling_minor,
             ceiling_currency=ceiling_currency,
             excluded_tlds=excluded_tlds,
+            stay_term_months=stay_term_months,
         )
 
         registrar_free_transfer_offer.additional_properties = d

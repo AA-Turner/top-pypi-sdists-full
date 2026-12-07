@@ -169,6 +169,12 @@ def unmarshal_Container(data: Any) -> Container:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("name", None)
     if field is not None:
         args["name"] = field
@@ -199,12 +205,6 @@ def unmarshal_Container(data: Any) -> Container:
     else:
         args["environment_variables"] = {}
 
-    field = data.get("secret_environment_variables", None)
-    if field is not None:
-        args["secret_environment_variables"] = field
-    else:
-        args["secret_environment_variables"] = {}
-
     field = data.get("error_message", None)
     if field is not None:
         args["error_message"] = field
@@ -222,6 +222,12 @@ def unmarshal_Container(data: Any) -> Container:
         args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
     else:
         args["updated_at"] = None
+
+    field = data.get("secret_environment_variables", None)
+    if field is not None:
+        args["secret_environment_variables"] = field
+    else:
+        args["secret_environment_variables"] = {}
 
     field = data.get("min_scale", None)
     if field is not None:
@@ -283,12 +289,6 @@ def unmarshal_Container(data: Any) -> Container:
     else:
         args["https_connections_only"] = False
 
-    field = data.get("timeout", None)
-    if field is not None:
-        args["timeout"] = field
-    else:
-        args["timeout"] = None
-
     field = data.get("sandbox", None)
     if field is not None:
         args["sandbox"] = field
@@ -319,11 +319,23 @@ def unmarshal_Container(data: Any) -> Container:
     else:
         args["public_endpoint"] = None
 
+    field = data.get("default_public_endpoint_enabled", None)
+    if field is not None:
+        args["default_public_endpoint_enabled"] = field
+    else:
+        args["default_public_endpoint_enabled"] = False
+
     field = data.get("region", None)
     if field is not None:
         args["region"] = field
     else:
         args["region"] = None
+
+    field = data.get("timeout", None)
+    if field is not None:
+        args["timeout"] = field
+    else:
+        args["timeout"] = None
 
     field = data.get("scaling_option", None)
     if field is not None:
@@ -349,6 +361,12 @@ def unmarshal_Container(data: Any) -> Container:
     else:
         args["private_network_id"] = None
 
+    field = data.get("private_endpoint", None)
+    if field is not None:
+        args["private_endpoint"] = field
+    else:
+        args["private_endpoint"] = None
+
     return Container(**args)
 
 
@@ -365,6 +383,12 @@ def unmarshal_Domain(data: Any) -> Domain:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("container_id", None)
     if field is not None:
@@ -389,6 +413,12 @@ def unmarshal_Domain(data: Any) -> Domain:
         args["tags"] = field
     else:
         args["tags"] = []
+
+    field = data.get("region", None)
+    if field is not None:
+        args["region"] = field
+    else:
+        args["region"] = None
 
     field = data.get("error_message", None)
     if field is not None:
@@ -424,6 +454,12 @@ def unmarshal_Namespace(data: Any) -> Namespace:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("name", None)
     if field is not None:
@@ -467,12 +503,6 @@ def unmarshal_Namespace(data: Any) -> Namespace:
     else:
         args["secret_environment_variables"] = {}
 
-    field = data.get("error_message", None)
-    if field is not None:
-        args["error_message"] = field
-    else:
-        args["error_message"] = None
-
     field = data.get("tags", None)
     if field is not None:
         args["tags"] = field
@@ -484,6 +514,12 @@ def unmarshal_Namespace(data: Any) -> Namespace:
         args["region"] = field
     else:
         args["region"] = None
+
+    field = data.get("error_message", None)
+    if field is not None:
+        args["error_message"] = field
+    else:
+        args["error_message"] = None
 
     field = data.get("created_at", None)
     if field is not None:
@@ -630,6 +666,12 @@ def unmarshal_Trigger(data: Any) -> Trigger:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("name", None)
     if field is not None:
         args["name"] = field
@@ -654,12 +696,6 @@ def unmarshal_Trigger(data: Any) -> Trigger:
     else:
         args["status"] = TriggerStatus.UNKNOWN_STATUS
 
-    field = data.get("error_message", None)
-    if field is not None:
-        args["error_message"] = field
-    else:
-        args["error_message"] = None
-
     field = data.get("container_id", None)
     if field is not None:
         args["container_id"] = field
@@ -671,6 +707,18 @@ def unmarshal_Trigger(data: Any) -> Trigger:
         args["source_type"] = field
     else:
         args["source_type"] = TriggerSourceType.UNKNOWN_SOURCE_TYPE
+
+    field = data.get("error_message", None)
+    if field is not None:
+        args["error_message"] = field
+    else:
+        args["error_message"] = None
+
+    field = data.get("region", None)
+    if field is not None:
+        args["region"] = field
+    else:
+        args["region"] = None
 
     field = data.get("destination_config", None)
     if field is not None:
@@ -983,6 +1031,14 @@ def marshal_CreateContainerRequest(
 
     if request.args is not None:
         output["args"] = request.args
+
+    if request.enable_private_endpoint is not None:
+        output["enable_private_endpoint"] = request.enable_private_endpoint
+
+    if request.enable_default_public_endpoint is not None:
+        output["enable_default_public_endpoint"] = (
+            request.enable_default_public_endpoint
+        )
 
     return output
 
@@ -1297,6 +1353,14 @@ def marshal_UpdateContainerRequest(
 
     if request.args is not None:
         output["args"] = request.args
+
+    if request.enable_private_endpoint is not None:
+        output["enable_private_endpoint"] = request.enable_private_endpoint
+
+    if request.enable_default_public_endpoint is not None:
+        output["enable_default_public_endpoint"] = (
+            request.enable_default_public_endpoint
+        )
 
     return output
 

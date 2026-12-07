@@ -12,6 +12,7 @@ import logging
 import os
 import pathlib
 import shutil
+import sys
 import tempfile
 import time
 from importlib.metadata import version as distribution_version
@@ -49,6 +50,16 @@ BINDING_CFLAGS: tuple[str, ...] = ("-DPYBIND11_HAS_SUBINTERPRETER_SUPPORT=0",)
 TORCH_CUDA_CXX_FLAG = _torch_cuda_cxx_flag(distribution_version("torch"))
 
 
+# Reject uninitialised device reads, including self-initialised fused epilogue operands.
+NVCC_DIAGNOSTIC_FLAGS = ("--diag-error=549",)
+
+
+def with_nvcc_diagnostics(cflags) -> list[str]:
+    "The nvcc flags with :data:`NVCC_DIAGNOSTIC_FLAGS` appended where absent."
+    cflags = list(cflags or ())
+    return cflags + [f for f in NVCC_DIAGNOSTIC_FLAGS if f not in cflags]
+
+
 def load_extension(**kwargs):
     "Call ``load_inline`` with the required binding flags."
     cuda_cflags = list(kwargs.get("extra_cuda_cflags") or ())
@@ -62,6 +73,9 @@ def load_extension(**kwargs):
     if TORCH_CUDA_CXX_FLAG in cuda_cflags:
         host_flags.append(TORCH_CUDA_CXX_FLAG)
     kwargs["extra_cflags"] = [*host_flags, *BINDING_CFLAGS]
+    if kwargs.get("cuda_sources"):
+        # Every nvcc build rejects reads before a value is set, keyed or not.
+        kwargs["extra_cuda_cflags"] = with_nvcc_diagnostics(cuda_cflags)
     # Resolved per call so a test's monkeypatch of torch's function is seen.
     from torch.utils.cpp_extension import load_inline
 
@@ -317,14 +331,28 @@ def tree_generation() -> str:
 
 
 def _torch_identity() -> str:
-    """The toolchain identity after nvcc's line: torch, its CUDA build, the host."""
+    """The toolchain identity after nvcc's line: torch, its CUDA build, the CPython ABI, the host.
+
+    A module built here is a CPython extension, so the interpreter's ABI is part
+    of what it was compiled against: a cp312 ``.so`` does not import on 3.14
+    (``undefined symbol: _PyThreadState_UncheckedGet``). Without it, two
+    interpreters on one torch shared a generation, and a share or store entry
+    built by one was served to the other. The tag is machine-independent
+    (``cpython-314``, ``cpython-314t`` free-threaded), so a cross-arch bake keys
+    its target the same way the target does; the machine is the host suffix.
+    """
     try:
         import torch
 
         torch_line = f"torch {torch.__version__} cuda {torch.version.cuda}"
     except ImportError:
         torch_line = "torch:none"
-    return f"{torch_line}{_host_identity()}"
+    return f"{torch_line} py {python_abi()}{_host_identity()}"
+
+
+def python_abi() -> str:
+    """This interpreter's extension ABI, without the machine: ``cpython-314``, ``cpython-314t``."""
+    return f"{sys.implementation.cache_tag}{sys.abiflags}"
 
 
 def _nvcc_path() -> str:
@@ -1018,7 +1046,7 @@ def kernel_cflags(
     from tkv.kernels._smem_budget import gencode_archs, smem_optin_cflags
 
     gencode = gencode_flags()
-    extra_cuda_cflags = ["-O3", "--use_fast_math", *gencode]
+    extra_cuda_cflags = ["-O3", "--use_fast_math", *NVCC_DIAGNOSTIC_FLAGS, *gencode]
     # The SMEM tier is a compile-time constant of the shape code the host and
     # the kernel share, so it follows the -gencode archs into the flags.
     extra_cuda_cflags += smem_optin_cflags(gencode_archs(gencode))

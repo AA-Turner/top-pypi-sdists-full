@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
-use crate::scan::Replacement;
 use crate::syntax::Node;
+use crate::text_edit::Replacement;
 
 /// Keyword argument to insert into a call.
 #[derive(Debug, Clone, Deserialize)]
@@ -14,23 +14,6 @@ use crate::syntax::Node;
 pub(crate) struct KwargInsert {
     pub(crate) name: String,
     pub(crate) value: String,
-}
-
-/// Maps literal values of one keyword argument to replacement expressions.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct KwargValueMap {
-    #[serde(default)]
-    pub(crate) target: Option<String>,
-    pub(crate) values: BTreeMap<String, String>,
-}
-
-/// Renames a boolean keyword argument and logically inverts its value.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct KwargInvert {
-    pub(crate) from: String,
-    pub(crate) to: String,
 }
 
 /// Converts a positional argument at `index` into keyword `name`.
@@ -72,17 +55,11 @@ pub(crate) struct CallEditSpec {
     #[serde(default)]
     pub(crate) abs_kwarg: Vec<String>,
     #[serde(default)]
-    pub(crate) abs_positional: Vec<usize>,
-    #[serde(default)]
-    pub(crate) unwrap_kwarg_call: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
     pub(crate) rename_kwarg: BTreeMap<String, String>,
     #[serde(default)]
     pub(crate) delete_kwarg: Vec<String>,
     #[serde(default)]
-    pub(crate) map_kwarg_value: BTreeMap<String, KwargValueMap>,
-    #[serde(default)]
-    pub(crate) invert_bool_kwarg: Option<KwargInvert>,
+    pub(crate) delete_positional: Vec<usize>,
     #[serde(default)]
     pub(crate) positional_to_kwarg: Option<PositionalToKwarg>,
 }
@@ -239,44 +216,6 @@ fn apply_callee_and_kwarg_updates(
             }
         }
     }
-    for (kw_name, mapping) in &spec.map_kwarg_value {
-        let dest = mapping.target.as_deref().unwrap_or(kw_name.as_str());
-        if dest != kw_name && existing_kwargs.iter().any(|k| k == dest) {
-            return None;
-        }
-        for kw in items.iter().filter(|n| n.kind() == "keyword_argument") {
-            let (Some(name_node), Some(val_node)) = (kw.field("name"), kw.field("value")) else {
-                continue;
-            };
-            if name_node.text() != *kw_name {
-                continue;
-            }
-            let key = val_node.text();
-            let replacement = mapping.values.get(key.as_ref())?;
-            edits.push(Replacement {
-                range: kw.range(),
-                text: format!("{dest}={replacement}"),
-            });
-        }
-    }
-    if let Some(invert) = &spec.invert_bool_kwarg {
-        if invert.to != invert.from && existing_kwargs.iter().any(|k| k == &invert.to) {
-            return None;
-        }
-        for kw in items.iter().filter(|n| n.kind() == "keyword_argument") {
-            let (Some(name_node), Some(val_node)) = (kw.field("name"), kw.field("value")) else {
-                continue;
-            };
-            if name_node.text() != invert.from {
-                continue;
-            }
-            let inverted = invert_python_bool(&val_node);
-            edits.push(Replacement {
-                range: kw.range(),
-                text: format!("{}={inverted}", invert.to),
-            });
-        }
-    }
     Some(())
 }
 
@@ -288,24 +227,24 @@ fn apply_positional_and_deletes(
     source: &str,
     edits: &mut Vec<Replacement>,
 ) -> Option<()> {
+    let positional = positional_args(items);
+    let has_other_ops = !spec.delete_kwarg.is_empty()
+        || !spec.delete_positional.is_empty()
+        || !spec.rename_kwarg.is_empty()
+        || spec.rename_call.is_some();
     if let Some(pos) = &spec.positional_to_kwarg {
         if existing_kwargs.iter().any(|k| k == &pos.name) {
+            if !has_other_ops {
+                return None;
+            }
+        } else if let Some(arg) = positional.get(pos.index) {
+            edits.push(Replacement {
+                range: arg.range().start..arg.range().start,
+                text: format!("{}=", pos.name),
+            });
+        } else if !has_other_ops {
             return None;
         }
-        let positional: Vec<&Node<'_>> = items
-            .iter()
-            .take_while(|n| {
-                !matches!(
-                    n.kind().as_ref(),
-                    "keyword_argument" | "list_splat" | "dictionary_splat"
-                )
-            })
-            .collect();
-        let arg = positional.get(pos.index)?;
-        edits.push(Replacement {
-            range: arg.range().start..arg.range().start,
-            text: format!("{}=", pos.name),
-        });
     }
     let mut delete_indices: Vec<usize> = items
         .iter()
@@ -321,6 +260,11 @@ fn apply_positional_and_deletes(
                 .then_some(idx)
         })
         .collect();
+    for &pos_idx in &spec.delete_positional {
+        if pos_idx < positional.len() {
+            delete_indices.push(pos_idx);
+        }
+    }
     delete_indices.sort_unstable();
     delete_indices.dedup();
     let mut run_idx = 0;
@@ -450,7 +394,7 @@ fn apply_upserts_and_transforms(
 fn apply_abs_and_unwraps(
     spec: &CallEditSpec,
     items: &[Node<'_>],
-    positional: &[&Node<'_>],
+    _positional: &[&Node<'_>],
     edits: &mut Vec<Replacement>,
 ) {
     for kw_name in &spec.abs_kwarg {
@@ -466,47 +410,6 @@ fn apply_abs_and_unwraps(
             }
         }
     }
-    for &idx in &spec.abs_positional {
-        if let Some(arg) = positional.get(idx)
-            && let Some(positive) = strip_unary_minus(arg)
-        {
-            edits.push(Replacement {
-                range: arg.range(),
-                text: positive,
-            });
-        }
-    }
-    for (kw_name, wrappers) in &spec.unwrap_kwarg_call {
-        for kw in items.iter().filter(|n| n.kind() == "keyword_argument") {
-            if kw.field("name").is_none_or(|k| k.text() != *kw_name) {
-                continue;
-            }
-            let Some(val) = kw.field("value").filter(|v| v.kind() == "call") else {
-                continue;
-            };
-            let Some(func) = val.field("function") else {
-                continue;
-            };
-            let callee = func.text();
-            let leaf = callee.rsplit('.').next().unwrap_or(callee.as_ref());
-            if !wrappers.iter().any(|w| w == callee.as_ref() || w == leaf) {
-                continue;
-            }
-            let Some(inner_args) = val.field("arguments") else {
-                continue;
-            };
-            let inner: Vec<Node<'_>> = inner_args
-                .named_children()
-                .filter(|c| c.kind() != "comment")
-                .collect();
-            if inner.len() == 1 {
-                edits.push(Replacement {
-                    range: val.range(),
-                    text: inner[0].text().into_owned(),
-                });
-            }
-        }
-    }
 }
 
 fn insert_kwargs_batch(
@@ -516,6 +419,14 @@ fn insert_kwargs_batch(
     entries: &[(String, String)],
 ) -> Option<Replacement> {
     let multiline = source[args.range()].contains('\n');
+    let Some(last) = items.last() else {
+        let joined = entries
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return insert_at_end_of_args(args, items, source, &joined);
+    };
     if !multiline || entries.len() == 1 {
         let joined = entries
             .iter()
@@ -524,7 +435,6 @@ fn insert_kwargs_batch(
             .join(", ");
         return insert_at_end_of_args(args, items, source, &joined);
     }
-    let last = items.last()?;
     let item_indent = line_indent(source, last.range().start);
     let joined = entries
         .iter()
@@ -627,25 +537,23 @@ fn insert_at_end_of_args(
         });
     };
     let tail = &source[last.range().end..close];
-    let has_trailing_comma = strip_comments(tail).contains(',');
+    let trailing_comma = first_comma_outside_comments(tail);
     let multiline = source[args_range].contains('\n');
     if multiline {
         let item_indent = line_indent(source, last.range().start);
-        let insert_pos = if has_trailing_comma {
-            let comma = tail.find(',')?;
+        let insert_pos = if let Some(comma) = trailing_comma {
             last.range().end + comma + 1
         } else {
             last.range().end
         };
-        let prefix = if has_trailing_comma { "" } else { "," };
-        let trailing = if has_trailing_comma { "," } else { "" };
+        let prefix = if trailing_comma.is_some() { "" } else { "," };
+        let trailing = if trailing_comma.is_some() { "," } else { "" };
         return Some(Replacement {
             range: insert_pos..insert_pos,
             text: format!("{prefix}\n{item_indent}{entry}{trailing}"),
         });
     }
-    if has_trailing_comma {
-        let comma = tail.find(',')?;
+    if let Some(comma) = trailing_comma {
         let insert_pos = last.range().end + comma + 1;
         Some(Replacement {
             range: insert_pos..insert_pos,
@@ -716,26 +624,16 @@ fn delete_argument_span(
     })
 }
 
-fn invert_python_bool(val: &Node<'_>) -> String {
-    match val.kind().as_ref() {
-        "true" => "False".to_owned(),
-        "false" => "True".to_owned(),
-        "not_operator" => val.field("argument").map_or_else(
-            || format!("not ({})", val.text()),
-            |arg| arg.text().into_owned(),
-        ),
-        _ => format!("not ({})", val.text()),
+fn first_comma_outside_comments(text: &str) -> Option<usize> {
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let code = line.split('#').next().unwrap_or("");
+        if let Some(pos) = code.find(',') {
+            return Some(offset + pos);
+        }
+        offset += line.len();
     }
-}
-
-fn strip_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for line in text.split('\n') {
-        let part = line.split('#').next().unwrap_or("");
-        out.push_str(part);
-        out.push('\n');
-    }
-    out
+    None
 }
 
 fn line_indent(source: &str, offset: usize) -> &str {

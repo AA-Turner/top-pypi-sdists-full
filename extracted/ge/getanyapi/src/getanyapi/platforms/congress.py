@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -137,7 +138,7 @@ class CongressNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "congress.trades", dict(input), options
         )
-        return RunResult[CongressTradesData].model_validate(raw)
+        return parse_run_result(raw, CongressTradesData)
 
 
 class AsyncCongressNamespace:
@@ -165,4 +166,4 @@ class AsyncCongressNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "congress.trades", dict(input), options
         )
-        return RunResult[CongressTradesData].model_validate(raw)
+        return parse_run_result(raw, CongressTradesData)

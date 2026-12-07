@@ -3,7 +3,7 @@ name = "css-inline"
 dynamic = ["version"]
 description = "High-performance library for inlining CSS into HTML 'style' attributes"
 readme = "README.md"
-keywords = ["css", "html", "email", "stylesheet", "inlining"]
+keywords = ["css", "html", "email", "stylesheet", "inlining", "inliner", "inline-css", "premailer"]
 authors = [
     { name = "Dmitry Dygalo", email = "dmitry@dygalo.dev" }
 ]
@@ -16,17 +16,19 @@ classifiers=[
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: Rust",
+    "Topic :: Communications :: Email",
+    "Topic :: Text Processing :: Markup :: HTML",
 ]
 dependencies = []
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [project.urls]
 homepage = "https://github.com/Stranger6667/css-inline/tree/master/crates/css-inline-python"
@@ -34,7 +36,7 @@ repository = "https://github.com/Stranger6667/css-inline"
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint.isort]
 known-first-party = ["css_inline"]

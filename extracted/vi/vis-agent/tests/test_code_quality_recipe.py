@@ -8,12 +8,13 @@ from types import ModuleType
 
 import pytest
 from blockether.vis import Agent, Extension, activity, state, testing
+from sdk_paths import VIS
 from test_agent_extension_lifecycle import gateway as gateway
 
 
 @pytest.fixture
 def recipe(tmp_path, monkeypatch):
-    document = Path(__file__).parents[3] / "resources/vis-docs/extension-design.md"
+    document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
         r"```python\n# code_quality.py\n(.*?)\n```", document.read_text(), re.S
     )[1]
@@ -26,7 +27,7 @@ def recipe(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(entry), "exec"), module.__dict__)
     with testing.LocalBackend() as backend, backend.bind():
-        yield module, module.ext.to_declaration()
+        yield module, module.ext._compile()._spec()
 
 
 def test_recipe_runs_after_py3_and_supplies_context(recipe):

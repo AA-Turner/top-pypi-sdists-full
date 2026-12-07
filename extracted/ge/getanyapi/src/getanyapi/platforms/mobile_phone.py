@@ -8,6 +8,7 @@ from typing import Any, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -113,7 +114,7 @@ class MobilePhoneNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.ai_ark", dict(input), options
         )
-        return RunResult[MobilePhoneAiArkData].model_validate(raw)
+        return parse_run_result(raw, MobilePhoneAiArkData)
 
     def leadmagic(
         self,
@@ -132,7 +133,7 @@ class MobilePhoneNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.leadmagic", dict(input), options
         )
-        return RunResult[MobilePhoneLeadmagicData].model_validate(raw)
+        return parse_run_result(raw, MobilePhoneLeadmagicData)
 
 
 class AsyncMobilePhoneNamespace:
@@ -158,7 +159,7 @@ class AsyncMobilePhoneNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.ai_ark", dict(input), options
         )
-        return RunResult[MobilePhoneAiArkData].model_validate(raw)
+        return parse_run_result(raw, MobilePhoneAiArkData)
 
     async def leadmagic(
         self,
@@ -177,4 +178,4 @@ class AsyncMobilePhoneNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.leadmagic", dict(input), options
         )
-        return RunResult[MobilePhoneLeadmagicData].model_validate(raw)
+        return parse_run_result(raw, MobilePhoneLeadmagicData)

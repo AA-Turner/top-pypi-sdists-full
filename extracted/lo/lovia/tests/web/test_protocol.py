@@ -134,6 +134,56 @@ def test_docs_tables_match_the_code(lang: str) -> None:
     )
 
 
+def test_openapi_document_carries_every_sse_payload() -> None:
+    app = create_app(
+        Agent(name="bot", model=ScriptedProvider([])),
+        store=ChatStore.in_memory(),
+        ui=False,
+    )
+    doc = TestClient(app).get("/api/openapi.json").json()
+    schemas = doc["components"]["schemas"]
+    tables = _tables(DOCS / "en" / "http-api.md")
+    streams = (
+        (
+            "ChatStreamEvents",
+            CHAT_EVENTS,
+            "SSE event",
+            ["/api/chat/stream", "/api/chat/reconnect"],
+        ),
+        ("LifecycleEvents", LIFECYCLE_EVENTS, "Lifecycle event", ["/api/events"]),
+    )
+    for name, registry, header, routes in streams:
+        by_event = schemas[name]["properties"]
+        assert list(by_event) == list(registry) == _names(tables[header])
+        assert schemas[name]["required"] == list(registry)
+        for event, payload in registry.items():
+            ref = by_event[event]["$ref"].removeprefix("#/components/schemas/")
+            assert ref == payload.__name__
+            assert set(schemas[ref]["properties"]) == set(payload.__annotations__)
+            assert set(schemas[ref].get("required", [])) == payload.__required_keys__
+        for path in routes:
+            (op,) = doc["paths"][path].values()
+            assert op["responses"]["200"]["content"] == {
+                "text/event-stream": {
+                    "schema": {"$ref": f"#/components/schemas/{name}"}
+                }
+            }
+    # Every $ref in the document resolves: the payloads' own nested types too.
+    refs = re.findall(r'"\$ref": "#/components/schemas/([^"]+)"', json.dumps(doc))
+    assert set(refs) <= set(schemas)
+
+
+def test_the_page_hears_every_lifecycle_event() -> None:
+    # An EventSource hears a named event only by name: one missing from the
+    # page's list never reaches window.lovia's `lifecycle` listeners.
+    js = (
+        Path(__file__).parents[2] / "lovia/web/static/js/sidebar/run-watch.js"
+    ).read_text(encoding="utf-8")
+    listed = re.search(r"const LIFECYCLE_EVENTS = \[(.*?)\];", js, re.S)
+    assert listed
+    assert re.findall(r"'(\w+)'", listed.group(1)) == list(LIFECYCLE_EVENTS)
+
+
 def test_context_compacted_payload_tracks_the_notice() -> None:
     # The event forwards the notice whole; its type must name every field.
     notice_fields = {f.name for f in dataclasses.fields(events.CompactionNotice)}

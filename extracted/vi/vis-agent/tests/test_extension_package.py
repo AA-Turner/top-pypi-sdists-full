@@ -81,11 +81,25 @@ def running_operation(lock):
         os.close(fd)
 
 
-def test_python_installs_a_dual_package_without_a_babashka_entry(tmp_path):
-    root = Path(__file__).resolve().parents[3]
-    source = tmp_path / "source"
-    shutil.copytree(root / "apps/vis-docs/examples/vis-greeter", source)
-    shutil.rmtree(source / "babashka")
+@pytest.mark.parametrize("has_other_entry", [False, True])
+def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_other_entry):
+    source = project(tmp_path / "source")
+    (source / "vis-extension.json").write_text(
+        json.dumps(
+            {
+                "contract_version": 1,
+                "name": "vis-greeter",
+                "version": "1.0.0",
+                "description": "Small greeting tools.",
+                "category": "tools",
+                "tools": [],
+                "implementations": {"python": "extension.py", "other": "other.txt"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    if has_other_entry:
+        (source / "other.txt").write_text("Other runtime entry.", encoding="utf-8")
     target = tmp_path / "extensions"
 
     result = package.install(source, target, trust=True)
@@ -490,6 +504,20 @@ def releases(tmp_path, monkeypatch):
         (repository / "plugins/greeting/src/greeter.py").write_text(
             f'VERSION = "{version}"'
         )
+        if version != "1.0.0":
+            (repository / "plugins/greeting/vis-extension.json").write_text(
+                json.dumps(
+                    {
+                        "contract_version": 2,
+                        "name": "vis-greeter",
+                        "version": version,
+                        "description": "Read a released greeting.",
+                        "category": "workflows",
+                        "tools": [],
+                        "implementations": {"python": "extension.py"},
+                    }
+                )
+            )
         git("add", ".")
         git(
             "-c",
@@ -715,11 +743,16 @@ def test_version_install_update_and_rollback_use_real_pinned_checkouts(
     assert updated["version"] == "1.1.0"
     assert initial.exists()
     assert active.resolve() != initial
+    assert (active / "vis-extension.json").is_file()
+    assert package.inspect_source(active)["category"] == "workflows"
+    assert package.inspect_source(active)["description"] == "Read a released greeting."
     assert not package.versions(source, directory=target)["update_available"]
     restored = package.rollback(source, target, trust=True)
     assert restored["revision"] == first["revision"]
     assert package.inspect_source(active)["repository"] == inspected["repository"]
     assert '"1.0.0"' in (active / "src/greeter.py").read_text()
+    assert not (active / "vis-extension.json").exists()
+    assert package.inspect_source(active)["category"] == "tools"
     assert all(args[-1] != "HEAD" for args in commands if "fetch" in args)
     assert len([args for args in commands if "fetch" in args]) == 2
     assert updated["repository"] == "example/extensions"

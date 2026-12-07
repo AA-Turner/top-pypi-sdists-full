@@ -75,6 +75,10 @@ class MailService:
                 a stored site id would go stale the day a domain moved between sites — and nothing would notice, because mail
                 would keep working. `null` is a normal state (a BYO hostname, or mail kept after its site was deleted), not an
                 error.
+            mailbox_create_refusal (None | str | Unset): P2c-090: the refusal message key creating a mailbox on this service
+                would be answered with (`refusal.mail.zinnNotOffered` under a white label with no own mail hostnames), or `null`
+                when it would not be refused. Computed from the create endpoint's own predicate, so the panel says why and what
+                to do instead of offering an "Add mailbox" button that always fails.
             domain_id (None | Unset | UUID): The registered domain this serves, when we hold the registration.
             mailbox_plan_move (MailServiceMailboxPlanMoveType1 | None | Unset): P1-123. `null` unless the domain is at its
                 limit, the mailbox-pack launch switch is on for the org, and a bigger active plan on the line the org holds
@@ -118,6 +122,7 @@ class MailService:
     created_at: datetime.datetime
     provider_config: MailProviderConfig | None | Unset = UNSET
     site: MailServiceSite | None | Unset = UNSET
+    mailbox_create_refusal: None | str | Unset = UNSET
     domain_id: None | Unset | UUID = UNSET
     mailbox_plan_move: MailServiceMailboxPlanMoveType1 | None | Unset = UNSET
     dns_applied_at: datetime.datetime | None | Unset = UNSET
@@ -174,6 +179,12 @@ class MailService:
             site = self.site.to_dict()
         else:
             site = self.site
+
+        mailbox_create_refusal: None | str | Unset
+        if isinstance(self.mailbox_create_refusal, Unset):
+            mailbox_create_refusal = UNSET
+        else:
+            mailbox_create_refusal = self.mailbox_create_refusal
 
         domain_id: None | str | Unset
         if isinstance(self.domain_id, Unset):
@@ -247,6 +258,8 @@ class MailService:
             field_dict["provider_config"] = provider_config
         if site is not UNSET:
             field_dict["site"] = site
+        if mailbox_create_refusal is not UNSET:
+            field_dict["mailbox_create_refusal"] = mailbox_create_refusal
         if domain_id is not UNSET:
             field_dict["domain_id"] = domain_id
         if mailbox_plan_move is not UNSET:
@@ -326,6 +339,15 @@ class MailService:
             return cast(MailServiceSite | None | Unset, data)
 
         site = _parse_site(d.pop("site", UNSET))
+
+        def _parse_mailbox_create_refusal(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        mailbox_create_refusal = _parse_mailbox_create_refusal(d.pop("mailbox_create_refusal", UNSET))
 
         def _parse_domain_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -467,6 +489,7 @@ class MailService:
             created_at=created_at,
             provider_config=provider_config,
             site=site,
+            mailbox_create_refusal=mailbox_create_refusal,
             domain_id=domain_id,
             mailbox_plan_move=mailbox_plan_move,
             dns_applied_at=dns_applied_at,

@@ -197,7 +197,7 @@ struct ReusePlanHandle {
     bool built = false;  // this call's census built the plan (momwire#2016)
     darr cent, b_obs, seg_h, a, p0[2], t[2], a_ek[2];
     iarr group_i, group_j[2];
-    bool has_image = false, remainder = false;
+    bool has_image = false, remainder = false, cost_rule = false;
     double ground_z = 0.0;
 
     mw::razor::reuse::Geometry geometry() const {
@@ -216,6 +216,7 @@ struct ReusePlanHandle {
         g.has_image = has_image;
         g.remainder = remainder;
         g.ground_z = ground_z;
+        g.cost_rule = cost_rule;
         return g;
     }
 };
@@ -223,8 +224,9 @@ struct ReusePlanHandle {
 using ReuseValues = mw::razor::reuse::Values;
 
 ReusePlanHandle reuse_plan(darr cent, iarr group_i, darr b_obs, darr seg_h, darr a, py::tuple real,
-                           py::object image, bool remainder, double ground_z) {
+                           py::object image, bool remainder, double ground_z, bool cost_rule) {
     ReusePlanHandle h;
+    h.cost_rule = cost_rule;
     h.cent = cent;
     h.group_i = group_i;
     h.b_obs = b_obs;
@@ -272,7 +274,13 @@ py::object reuse_wire_map(const ReusePlanRef &r, py::array_t<int32_t, py::array:
     int64_t *o = out.mutable_data();
     {
         py::gil_scoped_release release;
-        mw::razor::reuse::wire_map(*p, w, n_wires, o);
+        // momwire#2144: a reader asking per solver of one sweep reads one plan
+        static mw::pair_reuse::WireMemo memo;
+        const int64_t n_out = static_cast<int64_t>(out.size());
+        if (!memo.find(p, w, n_seg, w, n_seg, n_wires, o, n_out)) {
+            mw::razor::reuse::wire_map(*p, w, n_wires, o);
+            memo.keep(p, w, n_seg, w, n_seg, n_wires, o, n_out);
+        }
     }
     return out;
 }
@@ -1527,6 +1535,52 @@ py::dict bspline_kcl_nullspace_counts() {
     return d;
 }
 
+// TEST HOOK (momwire#2237 step 1b): the C++ crossing serve's two-radius
+// routes, per process (`_crossing_fill._ROUTES`' two_radius_main_shared /
+// two_radius_main_twice, plus the rows the shared main's restricted memo
+// held); `reset` zeroes them after reading.
+py::dict bspline_two_radius_routes(bool reset) {
+    const mw::bspline::TwoRadiusRoutes r = mw::bspline::two_radius_routes();
+    if (reset) mw::bspline::reset_two_radius_routes();
+    py::dict d;
+    d["two_radius_main_shared"] = r.main_shared;
+    d["two_radius_main_twice"] = r.main_twice;
+    d["rows_held"] = r.rows_held;
+    return d;
+}
+
+// TEST HOOK (momwire#2237 step 6): the C++ crossing serve's keyed main
+// sandwiches (`pair_reuse`'s keyed cross family), per process: `_crossing_fill._ROUTES`'
+// keyed_main_splits / keyed_declined / far_aca_blocks / far_dense_blocks and
+// `_TRIPLE_KEY_STATS`' counters (bar peak_classes); `reset` zeroes them after
+// reading.
+py::dict bspline_cross_triple_routes(bool reset) {
+    const mw::bspline::CrossTripleRoutes r = mw::bspline::cross_triple_routes();
+    if (reset) mw::bspline::reset_cross_triple_routes();
+    py::dict d;
+    d["keyed_main_splits"] = r.keyed_main_splits;
+    d["keyed_declined"] = r.keyed_declined;
+    d["far_aca_blocks"] = r.far_aca_blocks;
+    d["far_dense_blocks"] = r.far_dense_blocks;
+    d["calls"] = r.calls;
+    d["asked"] = r.asked;
+    d["distinct"] = r.distinct;
+    d["classes"] = r.classes;
+    d["merged"] = r.merged;
+    d["evaluated"] = r.evaluated;
+    d["sample_rows"] = r.sample_rows;
+    d["sample_classes"] = r.sample_classes;
+    return d;
+}
+
+// TEST HOOK (momwire#2237 step 1b): `_SHARE_TWO_RADIUS_MAIN`'s twin for the
+// C++ crossing serve; returns the previous setting.
+bool bspline_share_two_radius_main(bool on) { return mw::bspline::set_share_two_radius_main(on); }
+
+// TEST HOOK (momwire#2237 step 6): `_crossing_fill._KEYED_CROSS`'s twin for
+// the C++ crossing serve (false: `pair_reuse` without the keyed cross
+// family); returns the previous setting.
+bool bspline_keyed_cross(bool on) { return mw::bspline::set_keyed_cross(on); }
 
 // TEST HOOK (momwire#1517 step 3c): per bspline Sommerfeld preparation, the
 // raised pairs and their graded / base-order moments in C++.
@@ -1625,6 +1679,11 @@ py::list bspline_buried_stages(py::bytes latin1, std::vector<uintptr_t> blas, bo
         fp.ladder = {{0.1, 32}, {1.5, 16}, {2.0, 8}, {4.0, 4}};
         fp.n_qp_same_edge = 4;
         fp.extended_kernel = fr.extended_kernel;
+        // `pair_reuse` as the printout's buried fill takes it
+        // (`_nec5_bspline_printout_core.cpp`): the same-edge Toeplitz form,
+        // and the crossing serve's keyed cross family (momwire#2237 step 6)
+        fp.pair_reuse = ni_eval::requested_features().pair_reuse;
+        fp.offset_reuse = fp.pair_reuse;
         try {
             py::gil_scoped_release release;
             mw::bspline::CrossingStages st;
@@ -1911,8 +1970,14 @@ void register_razor_solve(py::module_ &m) {
              "T2's entries bit for bit.");
     m.def("razor_reuse_plan", &reuse_plan, py::arg("cent"), py::arg("group_i"), py::arg("b_obs"),
           py::arg("seg_h"), py::arg("a"), py::arg("real"), py::arg("image"), py::arg("remainder"),
-          py::arg("ground_z"),
-          "The reuse plan for this geometry, from the process's cache or built.");
+          py::arg("ground_z"), py::arg("cost_rule") = false,
+          "The reuse plan for this geometry, from the process's cache or built; `cost_rule` judges it "
+          "by THE COST RULE (momwire#2047, #2061: its sample before the census, its counts after).");
+    m.attr("razor_reuse_costs") =
+        py::make_tuple(mw::razor::reuse::COST_REP_PAIR, mw::razor::reuse::COST_GROUP);
+    m.def("razor_reuse_set_cost_rule", &mw::razor::reuse::set_cost_rule, py::arg("on"),
+          "TEST HOOK (momwire#2047): False serves every plan THE COST RULE would decline and draws no "
+          "sample; True restores. Plans are keyed on it.");
     m.def("razor_reuse_cache", []() {
         const auto c = mw::razor::reuse::cache_counters();
         py::dict d;
@@ -1995,6 +2060,17 @@ void register_razor_solve(py::module_ &m) {
           "`features` requested: (info, X, Y, kcl route).");
     m.def("bspline_kcl_nullspace_counts", &bspline_kcl_nullspace_counts,
           "TEST HOOK (momwire#1898): the C++ solve's kcl_nullspace routes, per process.");
+    m.def("bspline_two_radius_routes", &bspline_two_radius_routes, py::arg("reset") = false,
+          "TEST HOOK (momwire#2237 step 1b): the C++ crossing serve's two-radius routes, per process.");
+    m.def("bspline_cross_triple_routes", &bspline_cross_triple_routes, py::arg("reset") = false,
+          "TEST HOOK (momwire#2237 step 6): the C++ crossing serve's keyed main sandwiches and their "
+          "counters, per process.");
+    m.def("bspline_share_two_radius_main", &bspline_share_two_radius_main, py::arg("on"),
+          "TEST HOOK (momwire#2237 step 1b): share the one-radius two-radius main (TEST-ONLY off); "
+          "returns the previous setting.");
+    m.def("bspline_keyed_cross", &bspline_keyed_cross, py::arg("on"),
+          "TEST HOOK (momwire#2237 step 6): key pair_reuse's buried cross family (TEST-ONLY off); "
+          "returns the previous setting.");
     m.def("bspline_buried_stages", &bspline_buried_stages, py::arg("latin1"),
           py::arg("blas") = std::vector<uintptr_t>(), py::arg("cross") = false,
           py::arg("features") = std::vector<std::string>(),

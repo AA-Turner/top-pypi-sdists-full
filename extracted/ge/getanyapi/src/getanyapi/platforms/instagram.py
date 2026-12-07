@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -61,6 +62,7 @@ class InstagramAudioReelsInput(TypedDict, total=False):
                 "reshares",
                 "taggedUsers",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `reshares`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -78,7 +80,7 @@ class InstagramBasicProfileInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["bioLinks", "isBusiness", "posts", "title", "url"]]
+        list[Literal["bioLinks", "isBusiness", "posts", "title", "url"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `posts`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -166,7 +168,7 @@ class InstagramFollowersInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["private"]]]
+    requireFields: NotRequired[list[Literal["private"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `private`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -185,7 +187,7 @@ class InstagramFollowingInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["private"]]]
+    requireFields: NotRequired[list[Literal["private"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `private`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -256,6 +258,7 @@ class InstagramHashtagTopPostsInput(TypedDict, total=False):
                 "soundTitle",
                 "taggedUsers",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `soundTitle`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -274,7 +277,9 @@ class InstagramHighlightDetailInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["createdUtc", "locations", "mentions"]]]
+    requireFields: NotRequired[
+        list[Literal["createdUtc", "locations", "mentions"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `createdUtc`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -309,7 +314,7 @@ class InstagramLocationPostsInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["captionEdited", "carouselCount", "hasAudio"]]
+        list[Literal["captionEdited", "carouselCount", "hasAudio"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `carouselCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sort: NotRequired[Literal["ranked", "recent"]]
@@ -327,7 +332,7 @@ class InstagramMediaTranscriptInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["durationSeconds"]]]
+    requireFields: NotRequired[list[Literal["durationSeconds"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `durationSeconds`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -363,6 +368,7 @@ class InstagramPostInput(TypedDict, total=False):
                 "soundAuthor",
                 "soundTitle",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `plays`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -385,7 +391,7 @@ class InstagramPostCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["replies", "userId"]]]
+    requireFields: NotRequired[list[Literal["replies", "userId"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `replies`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a comment that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -446,6 +452,7 @@ class InstagramProfileInput(TypedDict, total=False):
                 "username",
                 "views",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `contactMethod`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -464,7 +471,9 @@ class InstagramProfileContactInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["bioLinks", "isBusiness", "title", "url"]]]
+    requireFields: NotRequired[
+        list[Literal["bioLinks", "isBusiness", "title", "url"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isBusiness`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -520,7 +529,7 @@ class InstagramSearchInput(TypedDict, total=False):
     query: Required[str]
     """Keyword to search Instagram for; one or more words without special punctuation (e.g. coffee roastery)."""
     requireFields: NotRequired[
-        list[Literal["bio", "followers", "following", "postsCount"]]
+        list[Literal["bio", "followers", "following", "postsCount"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `postsCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -629,7 +638,7 @@ class InstagramSearchProfilesInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Bio or caption keyword/phrase to search for."""
-    requireFields: NotRequired[list[Literal["bioLinks", "category", "private"]]]
+    requireFields: NotRequired[list[Literal["bioLinks", "category", "private"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `private`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -678,7 +687,9 @@ class InstagramStoriesFullInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["audioId", "soundAuthor", "soundTitle"]]]
+    requireFields: NotRequired[
+        list[Literal["audioId", "soundAuthor", "soundTitle"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `soundTitle`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a story that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -744,7 +755,7 @@ class InstagramTaggedPostsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["carouselCount", "reshares"]]]
+    requireFields: NotRequired[list[Literal["carouselCount", "reshares"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `reshares`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -774,7 +785,7 @@ class InstagramUserHighlightsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["createdUtc", "mediaCount"]]]
+    requireFields: NotRequired[list[Literal["createdUtc", "mediaCount"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `mediaCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a highlight that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -814,6 +825,7 @@ class InstagramUserPostsInput(TypedDict, total=False):
                 "soundTitle",
                 "taggedUsers",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `locationName`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -850,6 +862,7 @@ class InstagramUserReelsInput(TypedDict, total=False):
                 "soundTitle",
                 "taggedUsers",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `soundTitle`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -2614,9 +2627,11 @@ class InstagramReelTranscriptItem(BaseModel):
         default=None,
         description="The reel's short code, the part of its instagram.com URL after /reel/. Empty when the request supplied a CDN media URL.",
     )
-    source: Literal["audio_asr", "no_audio", "transcript_unavailable"] | None = Field(
-        default=None,
-        description='Why the transcript reads the way it does. "audio_asr" means the words come from speech recognition over the reel\'s audio; a reel with only music in it transcribes to an empty text this way, and its audio time is charged. "no_audio" means there was nothing to listen to: the video has no audio track, or the post is a photo with no video. The transcript is empty because that is the answer, and only the request price is charged, with no audio time. "transcript_unavailable" means recognition did not complete for this reel, so the transcript is empty for that reason rather than because the reel has no speech in it; the rest of the record is still what we resolved, and no audio time is charged.',
+    source: Literal["audio_asr", "no_audio", "transcript_unavailable"] | str | None = (
+        Field(
+            default=None,
+            description='Why the transcript reads the way it does. "audio_asr" means the words come from speech recognition over the reel\'s audio; a reel with only music in it transcribes to an empty text this way, and its audio time is charged. "no_audio" means there was nothing to listen to: the video has no audio track, or the post is a photo with no video. The transcript is empty because that is the answer, and only the request price is charged, with no audio time. "transcript_unavailable" means recognition did not complete for this reel, so the transcript is empty for that reason rather than because the reel has no speech in it; the rest of the record is still what we resolved, and no audio time is charged.',
+        )
     )
     text: str = Field(
         description="The full speech transcript. Empty when the reel has no detectable spoken audio, or when the post is a photo with no video to transcribe. Populated whenever the provider has data for the entity."
@@ -2859,7 +2874,7 @@ class InstagramSearchAudioItem(BaseModel):
     id: str = Field(
         description="Audio id. Pass it as audioId to instagram.audio_reels to list the reels using this audio. Populated whenever the provider has data for the entity."
     )
-    kind: Literal["track", "original sound"] = Field(
+    kind: Literal["track", "original sound"] | str = Field(
         description='"track" for licensed music, "original sound" for audio a creator recorded. Populated whenever the provider has data for the entity.'
     )
     title: str | None = Field(
@@ -3453,7 +3468,7 @@ class InstagramStoryData(BaseModel):
         default=None,
         description="Web links placed on the story. Empty when it carries none.",
     )
-    media_type: Literal["image", "video"] | None = Field(
+    media_type: Literal["image", "video"] | str | None = Field(
         default=None,
         alias="mediaType",
         description="Whether the story is an image or a video. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
@@ -4696,7 +4711,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.account_about", dict(input), options
         )
-        return RunResult[InstagramAccountAboutData].model_validate(raw)
+        return parse_run_result(raw, InstagramAccountAboutData)
 
     def audio_reels(
         self,
@@ -4714,7 +4729,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.audio_reels", dict(input), options
         )
-        return RunResult[InstagramAudioReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramAudioReelsData)
 
     def iter_audio_reels(
         self,
@@ -4756,7 +4771,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.basic_profile", dict(input), options
         )
-        return RunResult[InstagramBasicProfileData].model_validate(raw)
+        return parse_run_result(raw, InstagramBasicProfileData)
 
     def comment_likers(
         self,
@@ -4776,7 +4791,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.comment_likers", dict(input), options
         )
-        return RunResult[InstagramCommentLikersData].model_validate(raw)
+        return parse_run_result(raw, InstagramCommentLikersData)
 
     def iter_comment_likers(
         self,
@@ -4818,7 +4833,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.comment_replies", dict(input), options
         )
-        return RunResult[InstagramCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, InstagramCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -4859,7 +4874,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.embed", dict(input), options
         )
-        return RunResult[InstagramEmbedData].model_validate(raw)
+        return parse_run_result(raw, InstagramEmbedData)
 
     def find_hashtags(
         self,
@@ -4879,7 +4894,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.find_hashtags", dict(input), options
         )
-        return RunResult[InstagramFindHashtagsData].model_validate(raw)
+        return parse_run_result(raw, InstagramFindHashtagsData)
 
     def followers(
         self,
@@ -4900,7 +4915,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.followers", dict(input), options
         )
-        return RunResult[InstagramFollowersData].model_validate(raw)
+        return parse_run_result(raw, InstagramFollowersData)
 
     def iter_followers(
         self,
@@ -4943,7 +4958,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.following", dict(input), options
         )
-        return RunResult[InstagramFollowingData].model_validate(raw)
+        return parse_run_result(raw, InstagramFollowingData)
 
     def iter_following(
         self,
@@ -4984,7 +4999,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_analytics", dict(input), options
         )
-        return RunResult[InstagramHashtagAnalyticsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagAnalyticsData)
 
     def hashtag_recent_posts(
         self,
@@ -5008,7 +5023,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_recent_posts", dict(input), options
         )
-        return RunResult[InstagramHashtagRecentPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagRecentPostsData)
 
     def iter_hashtag_recent_posts(
         self,
@@ -5054,7 +5069,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_top_posts", dict(input), options
         )
-        return RunResult[InstagramHashtagTopPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagTopPostsData)
 
     def iter_hashtag_top_posts(
         self,
@@ -5096,7 +5111,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.highlight_detail", dict(input), options
         )
-        return RunResult[InstagramHighlightDetailData].model_validate(raw)
+        return parse_run_result(raw, InstagramHighlightDetailData)
 
     def location_details(
         self,
@@ -5116,7 +5131,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.location_details", dict(input), options
         )
-        return RunResult[InstagramLocationDetailsData].model_validate(raw)
+        return parse_run_result(raw, InstagramLocationDetailsData)
 
     def location_posts(
         self,
@@ -5135,7 +5150,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.location_posts", dict(input), options
         )
-        return RunResult[InstagramLocationPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramLocationPostsData)
 
     def iter_location_posts(
         self,
@@ -5176,7 +5191,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.media_transcript", dict(input), options
         )
-        return RunResult[InstagramMediaTranscriptData].model_validate(raw)
+        return parse_run_result(raw, InstagramMediaTranscriptData)
 
     def post(
         self,
@@ -5198,7 +5213,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post", dict(input), options
         )
-        return RunResult[InstagramPostData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostData)
 
     def post_comments(
         self,
@@ -5217,7 +5232,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post_comments", dict(input), options
         )
-        return RunResult[InstagramPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -5259,7 +5274,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post_likers", dict(input), options
         )
-        return RunResult[InstagramPostLikersData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostLikersData)
 
     def profile(
         self,
@@ -5278,7 +5293,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.profile", dict(input), options
         )
-        return RunResult[InstagramProfileData].model_validate(raw)
+        return parse_run_result(raw, InstagramProfileData)
 
     def profile_contact(
         self,
@@ -5298,7 +5313,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.profile_contact", dict(input), options
         )
-        return RunResult[InstagramProfileContactData].model_validate(raw)
+        return parse_run_result(raw, InstagramProfileContactData)
 
     def reel_transcript(
         self,
@@ -5325,7 +5340,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.reel_transcript", dict(input), options
         )
-        return RunResult[InstagramReelTranscriptData].model_validate(raw)
+        return parse_run_result(raw, InstagramReelTranscriptData)
 
     def reels_search(
         self,
@@ -5345,7 +5360,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.reels_search", dict(input), options
         )
-        return RunResult[InstagramReelsSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramReelsSearchData)
 
     def iter_reels_search(
         self,
@@ -5387,7 +5402,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search", dict(input), options
         )
-        return RunResult[InstagramSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchData)
 
     def search_audio(
         self,
@@ -5407,7 +5422,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_audio", dict(input), options
         )
-        return RunResult[InstagramSearchAudioData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchAudioData)
 
     def search_followers(
         self,
@@ -5430,7 +5445,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_followers", dict(input), options
         )
-        return RunResult[InstagramSearchFollowersData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchFollowersData)
 
     def search_following(
         self,
@@ -5451,7 +5466,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_following", dict(input), options
         )
-        return RunResult[InstagramSearchFollowingData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchFollowingData)
 
     def search_hashtag(
         self,
@@ -5475,7 +5490,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_hashtag", dict(input), options
         )
-        return RunResult[InstagramSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -5517,7 +5532,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_locations", dict(input), options
         )
-        return RunResult[InstagramSearchLocationsData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchLocationsData)
 
     def search_profiles(
         self,
@@ -5535,7 +5550,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_profiles", dict(input), options
         )
-        return RunResult[InstagramSearchProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchProfilesData)
 
     def iter_search_profiles(
         self,
@@ -5578,7 +5593,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_profiles_contact", dict(input), options
         )
-        return RunResult[InstagramSearchProfilesContactData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchProfilesContactData)
 
     def iter_search_profiles_contact(
         self,
@@ -5625,7 +5640,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.similar_profiles", dict(input), options
         )
-        return RunResult[InstagramSimilarProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSimilarProfilesData)
 
     def stories_full(
         self,
@@ -5644,7 +5659,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.stories_full", dict(input), options
         )
-        return RunResult[InstagramStoriesFullData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoriesFullData)
 
     def stories_thin(
         self,
@@ -5664,7 +5679,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.stories_thin", dict(input), options
         )
-        return RunResult[InstagramStoriesThinData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoriesThinData)
 
     def story(
         self,
@@ -5683,7 +5698,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.story", dict(input), options
         )
-        return RunResult[InstagramStoryData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoryData)
 
     def suggested_profiles(
         self,
@@ -5705,7 +5720,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.suggested_profiles", dict(input), options
         )
-        return RunResult[InstagramSuggestedProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSuggestedProfilesData)
 
     def tagged_posts(
         self,
@@ -5724,7 +5739,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.tagged_posts", dict(input), options
         )
-        return RunResult[InstagramTaggedPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramTaggedPostsData)
 
     def iter_tagged_posts(
         self,
@@ -5766,7 +5781,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.trending_reels", dict(input), options
         )
-        return RunResult[InstagramTrendingReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramTrendingReelsData)
 
     def user_highlights(
         self,
@@ -5784,7 +5799,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_highlights", dict(input), options
         )
-        return RunResult[InstagramUserHighlightsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserHighlightsData)
 
     def user_posts(
         self,
@@ -5803,7 +5818,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_posts", dict(input), options
         )
-        return RunResult[InstagramUserPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserPostsData)
 
     def iter_user_posts(
         self,
@@ -5845,7 +5860,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reels", dict(input), options
         )
-        return RunResult[InstagramUserReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserReelsData)
 
     def iter_user_reels(
         self,
@@ -5890,7 +5905,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reels_logged_in", dict(input), options
         )
-        return RunResult[InstagramUserReelsLoggedInData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserReelsLoggedInData)
 
     def iter_user_reels_logged_in(
         self,
@@ -5932,7 +5947,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reposts", dict(input), options
         )
-        return RunResult[InstagramUserRepostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserRepostsData)
 
     def iter_user_reposts(
         self,
@@ -5975,7 +5990,7 @@ class InstagramNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.web_reels_search", dict(input), options
         )
-        return RunResult[InstagramWebReelsSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramWebReelsSearchData)
 
 
 class AsyncInstagramNamespace:
@@ -6002,7 +6017,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.account_about", dict(input), options
         )
-        return RunResult[InstagramAccountAboutData].model_validate(raw)
+        return parse_run_result(raw, InstagramAccountAboutData)
 
     async def audio_reels(
         self,
@@ -6020,7 +6035,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.audio_reels", dict(input), options
         )
-        return RunResult[InstagramAudioReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramAudioReelsData)
 
     def iter_audio_reels(
         self,
@@ -6062,7 +6077,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.basic_profile", dict(input), options
         )
-        return RunResult[InstagramBasicProfileData].model_validate(raw)
+        return parse_run_result(raw, InstagramBasicProfileData)
 
     async def comment_likers(
         self,
@@ -6082,7 +6097,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.comment_likers", dict(input), options
         )
-        return RunResult[InstagramCommentLikersData].model_validate(raw)
+        return parse_run_result(raw, InstagramCommentLikersData)
 
     def iter_comment_likers(
         self,
@@ -6124,7 +6139,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.comment_replies", dict(input), options
         )
-        return RunResult[InstagramCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, InstagramCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -6165,7 +6180,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.embed", dict(input), options
         )
-        return RunResult[InstagramEmbedData].model_validate(raw)
+        return parse_run_result(raw, InstagramEmbedData)
 
     async def find_hashtags(
         self,
@@ -6185,7 +6200,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.find_hashtags", dict(input), options
         )
-        return RunResult[InstagramFindHashtagsData].model_validate(raw)
+        return parse_run_result(raw, InstagramFindHashtagsData)
 
     async def followers(
         self,
@@ -6206,7 +6221,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.followers", dict(input), options
         )
-        return RunResult[InstagramFollowersData].model_validate(raw)
+        return parse_run_result(raw, InstagramFollowersData)
 
     def iter_followers(
         self,
@@ -6249,7 +6264,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.following", dict(input), options
         )
-        return RunResult[InstagramFollowingData].model_validate(raw)
+        return parse_run_result(raw, InstagramFollowingData)
 
     def iter_following(
         self,
@@ -6290,7 +6305,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_analytics", dict(input), options
         )
-        return RunResult[InstagramHashtagAnalyticsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagAnalyticsData)
 
     async def hashtag_recent_posts(
         self,
@@ -6314,7 +6329,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_recent_posts", dict(input), options
         )
-        return RunResult[InstagramHashtagRecentPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagRecentPostsData)
 
     def iter_hashtag_recent_posts(
         self,
@@ -6362,7 +6377,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.hashtag_top_posts", dict(input), options
         )
-        return RunResult[InstagramHashtagTopPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramHashtagTopPostsData)
 
     def iter_hashtag_top_posts(
         self,
@@ -6404,7 +6419,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.highlight_detail", dict(input), options
         )
-        return RunResult[InstagramHighlightDetailData].model_validate(raw)
+        return parse_run_result(raw, InstagramHighlightDetailData)
 
     async def location_details(
         self,
@@ -6424,7 +6439,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.location_details", dict(input), options
         )
-        return RunResult[InstagramLocationDetailsData].model_validate(raw)
+        return parse_run_result(raw, InstagramLocationDetailsData)
 
     async def location_posts(
         self,
@@ -6443,7 +6458,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.location_posts", dict(input), options
         )
-        return RunResult[InstagramLocationPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramLocationPostsData)
 
     def iter_location_posts(
         self,
@@ -6484,7 +6499,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.media_transcript", dict(input), options
         )
-        return RunResult[InstagramMediaTranscriptData].model_validate(raw)
+        return parse_run_result(raw, InstagramMediaTranscriptData)
 
     async def post(
         self,
@@ -6506,7 +6521,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post", dict(input), options
         )
-        return RunResult[InstagramPostData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostData)
 
     async def post_comments(
         self,
@@ -6525,7 +6540,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post_comments", dict(input), options
         )
-        return RunResult[InstagramPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -6567,7 +6582,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.post_likers", dict(input), options
         )
-        return RunResult[InstagramPostLikersData].model_validate(raw)
+        return parse_run_result(raw, InstagramPostLikersData)
 
     async def profile(
         self,
@@ -6586,7 +6601,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.profile", dict(input), options
         )
-        return RunResult[InstagramProfileData].model_validate(raw)
+        return parse_run_result(raw, InstagramProfileData)
 
     async def profile_contact(
         self,
@@ -6606,7 +6621,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.profile_contact", dict(input), options
         )
-        return RunResult[InstagramProfileContactData].model_validate(raw)
+        return parse_run_result(raw, InstagramProfileContactData)
 
     async def reel_transcript(
         self,
@@ -6633,7 +6648,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.reel_transcript", dict(input), options
         )
-        return RunResult[InstagramReelTranscriptData].model_validate(raw)
+        return parse_run_result(raw, InstagramReelTranscriptData)
 
     async def reels_search(
         self,
@@ -6653,7 +6668,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.reels_search", dict(input), options
         )
-        return RunResult[InstagramReelsSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramReelsSearchData)
 
     def iter_reels_search(
         self,
@@ -6695,7 +6710,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search", dict(input), options
         )
-        return RunResult[InstagramSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchData)
 
     async def search_audio(
         self,
@@ -6715,7 +6730,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_audio", dict(input), options
         )
-        return RunResult[InstagramSearchAudioData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchAudioData)
 
     async def search_followers(
         self,
@@ -6738,7 +6753,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_followers", dict(input), options
         )
-        return RunResult[InstagramSearchFollowersData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchFollowersData)
 
     async def search_following(
         self,
@@ -6759,7 +6774,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_following", dict(input), options
         )
-        return RunResult[InstagramSearchFollowingData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchFollowingData)
 
     async def search_hashtag(
         self,
@@ -6783,7 +6798,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_hashtag", dict(input), options
         )
-        return RunResult[InstagramSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -6825,7 +6840,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_locations", dict(input), options
         )
-        return RunResult[InstagramSearchLocationsData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchLocationsData)
 
     async def search_profiles(
         self,
@@ -6843,7 +6858,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_profiles", dict(input), options
         )
-        return RunResult[InstagramSearchProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchProfilesData)
 
     def iter_search_profiles(
         self,
@@ -6886,7 +6901,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_profiles_contact", dict(input), options
         )
-        return RunResult[InstagramSearchProfilesContactData].model_validate(raw)
+        return parse_run_result(raw, InstagramSearchProfilesContactData)
 
     def iter_search_profiles_contact(
         self,
@@ -6933,7 +6948,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.similar_profiles", dict(input), options
         )
-        return RunResult[InstagramSimilarProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSimilarProfilesData)
 
     async def stories_full(
         self,
@@ -6952,7 +6967,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.stories_full", dict(input), options
         )
-        return RunResult[InstagramStoriesFullData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoriesFullData)
 
     async def stories_thin(
         self,
@@ -6972,7 +6987,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.stories_thin", dict(input), options
         )
-        return RunResult[InstagramStoriesThinData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoriesThinData)
 
     async def story(
         self,
@@ -6991,7 +7006,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.story", dict(input), options
         )
-        return RunResult[InstagramStoryData].model_validate(raw)
+        return parse_run_result(raw, InstagramStoryData)
 
     async def suggested_profiles(
         self,
@@ -7013,7 +7028,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.suggested_profiles", dict(input), options
         )
-        return RunResult[InstagramSuggestedProfilesData].model_validate(raw)
+        return parse_run_result(raw, InstagramSuggestedProfilesData)
 
     async def tagged_posts(
         self,
@@ -7032,7 +7047,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.tagged_posts", dict(input), options
         )
-        return RunResult[InstagramTaggedPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramTaggedPostsData)
 
     def iter_tagged_posts(
         self,
@@ -7074,7 +7089,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.trending_reels", dict(input), options
         )
-        return RunResult[InstagramTrendingReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramTrendingReelsData)
 
     async def user_highlights(
         self,
@@ -7092,7 +7107,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_highlights", dict(input), options
         )
-        return RunResult[InstagramUserHighlightsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserHighlightsData)
 
     async def user_posts(
         self,
@@ -7111,7 +7126,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_posts", dict(input), options
         )
-        return RunResult[InstagramUserPostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserPostsData)
 
     def iter_user_posts(
         self,
@@ -7153,7 +7168,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reels", dict(input), options
         )
-        return RunResult[InstagramUserReelsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserReelsData)
 
     def iter_user_reels(
         self,
@@ -7198,7 +7213,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reels_logged_in", dict(input), options
         )
-        return RunResult[InstagramUserReelsLoggedInData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserReelsLoggedInData)
 
     def iter_user_reels_logged_in(
         self,
@@ -7240,7 +7255,7 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.user_reposts", dict(input), options
         )
-        return RunResult[InstagramUserRepostsData].model_validate(raw)
+        return parse_run_result(raw, InstagramUserRepostsData)
 
     def iter_user_reposts(
         self,
@@ -7283,4 +7298,4 @@ class AsyncInstagramNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.web_reels_search", dict(input), options
         )
-        return RunResult[InstagramWebReelsSearchData].model_validate(raw)
+        return parse_run_result(raw, InstagramWebReelsSearchData)

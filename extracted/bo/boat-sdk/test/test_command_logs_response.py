@@ -44,7 +44,13 @@ class TestCommandLogsResponse(unittest.TestCase):
                 size = 56,
                 encoding = 'utf8',
                 data = '',
-                done = True
+                done = True,
+                chunks = [
+                    boat_sdk.models.command_logs_response_all_of_chunks.CommandLogsResponse_allOf_chunks(
+                        offset = 56, 
+                        raw_bytes = 56, 
+                        data = '', )
+                    ]
             )
         else:
             return CommandLogsResponse(

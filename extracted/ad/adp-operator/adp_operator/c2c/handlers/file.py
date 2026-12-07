@@ -3,10 +3,18 @@
 import base64
 import hashlib
 import logging
+import os
+import stat
+import time
 import uuid
 from pathlib import Path
 
-from adp_operator.c2c.file_stream import file_sha256, send_file_contents
+from adp_operator.c2c.file_stream import (
+    FILE_STREAM_CHUNK_SIZE,
+    FILE_STREAM_IDLE_TIMEOUT,
+    file_sha256,
+    send_file_contents,
+)
 from adp_operator.c2c.protocol import read_json_response, send_json
 from adp_operator.c2c.routing import RequestTracker, discover_route
 
@@ -73,6 +81,10 @@ def handle_receive_file(connection, message, node_id, executor):
 
 
 def handle_file_stream(connection, message, node_id, executor):
+    if message.get("direction") == "pull":
+        _handle_file_pull(connection, message, node_id, executor)
+        return
+
     temporary = None
     ready = False
     try:
@@ -135,6 +147,102 @@ def handle_file_stream(connection, message, node_id, executor):
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def _file_version(info):
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+
+
+def _handle_file_pull(connection, message, node_id, executor):
+    connection.settimeout(FILE_STREAM_IDLE_TIMEOUT)
+    send_json(connection, {"type": "stream_ready", "status": "ok", "node_id": node_id})
+    remaining = None
+    try:
+        open_source = getattr(getattr(executor, "current_operator_class", None), "_open_file_stream", None)
+        if not callable(open_source):
+            raise ValueError("目标算子未开放文件拉取")
+        offset = message.get("offset", 0)
+        version = message.get("version")
+        if type(offset) is not int or offset < 0 or (offset and not version):
+            raise ValueError("文件续传偏移无效")
+        with open_source(message["filename"]) as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("文件流只支持普通文件")
+            current_version = _file_version(info)
+            if offset > info.st_size or (version is not None and version != current_version):
+                raise ValueError("远端文件已变化，无法续传")
+            range_start = 0
+            length = info.st_size
+            range_fields = {}
+            if "length" in message or "range_start" in message:
+                range_start = message.get("range_start")
+                length = message.get("length")
+                if (
+                    type(range_start) is not int or type(length) is not int
+                    or not 0 <= range_start <= offset <= range_start + length <= info.st_size
+                    or (length and version is None)
+                ):
+                    raise ValueError("文件分片范围或版本无效")
+                range_fields = {"range_start": range_start, "length": length}
+
+            digest = hashlib.sha256()
+            remaining = range_start + length - offset
+            send_json(connection, {
+                "type": "file_metadata",
+                "status": "ok",
+                "size": info.st_size,
+                "mtime_ns": info.st_mtime_ns,
+                "offset": offset,
+                "version": current_version,
+                **range_fields,
+            })
+            if offset != range_start:
+                logging.info(
+                    "[文件流] 续传 session_id=%s offset=%d size=%d",
+                    message.get("session_id"), offset, info.st_size,
+                )
+            source.seek(offset)
+            while remaining:
+                chunk = source.read(min(FILE_STREAM_CHUNK_SIZE, remaining))
+                if not chunk:
+                    raise OSError("远端文件提前结束")
+                connection.sendall(chunk)
+                remaining -= len(chunk)
+                if offset == range_start:
+                    digest.update(chunk)
+
+            if offset != range_start:
+                # 续传后校验整个分片，已写入的前缀只参与校验。
+                source.seek(range_start)
+                to_verify = length
+                heartbeat = time.monotonic() + 1
+                while to_verify:
+                    chunk = source.read(min(FILE_STREAM_CHUNK_SIZE, to_verify))
+                    if not chunk:
+                        raise OSError("远端文件在校验时提前结束")
+                    digest.update(chunk)
+                    to_verify -= len(chunk)
+                    if time.monotonic() >= heartbeat:
+                        send_json(connection, {"type": "stream_verifying"})
+                        heartbeat = time.monotonic() + 1
+            if _file_version(os.fstat(source.fileno())) != current_version:
+                raise ValueError("远端文件在传输过程中发生变化")
+            send_json(connection, {
+                "type": "stream_complete", "status": "ok",
+                "size": length, "sha256": digest.hexdigest(),
+            })
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        # 二进制内容未发完时只能断开，避免把 JSON 错误写进接收文件。
+        if remaining not in (None, 0):
+            return
+        try:
+            send_json(connection, {
+                "type": "file_metadata" if remaining is None else "stream_complete",
+                "status": "error", "error": str(error),
+            })
+        except OSError:
+            pass
 
 
 def handle_file_manifest(connection, message, node_id, executor):

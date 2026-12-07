@@ -3,6 +3,7 @@
 // function it replays.
 #include "_bspline_crossing_core.h"
 
+#include "_bspline_pair_reuse_core.h"  // `reuse::KEY_BITS`: the triple key's bits (momwire#2237)
 #include "_cpu_count.h"
 #include "_crossing_shared_inline.h"
 #include "_crossing_split_inline.h"
@@ -14,9 +15,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -28,6 +31,24 @@ namespace mw {
 namespace bspline {
 
 namespace {
+
+// momwire#2237 step 1b (`_crossing_fill._ROUTES`' two_radius_main_shared /
+// two_radius_main_twice, and the rows the shared main's restricted memo
+// held): which way each two-radius pair took its above block's main
+// sandwich. `g_share_two_radius_main` false is TEST-ONLY: the two
+// evaluations, which the bit-identity gate compares against.
+std::atomic<int64_t> g_main_shared{0}, g_main_twice{0}, g_rows_held{0};
+std::atomic<bool> g_share_two_radius_main{true};
+
+// momwire#2237 step 6 (`_crossing_fill._ROUTES`' keyed_main_splits /
+// keyed_declined / far_aca_blocks / far_dense_blocks and
+// `_TRIPLE_KEY_STATS`): what the keyed main sandwiches did, per process.
+std::atomic<int64_t> g_keyed{0}, g_declined{0}, g_far_aca{0}, g_far_dense{0};
+std::atomic<int64_t> g_k_calls{0}, g_k_asked{0}, g_k_distinct{0}, g_k_classes{0}, g_k_merged{0},
+    g_k_evaluated{0}, g_k_sample_rows{0}, g_k_sample_classes{0};
+// TEST-ONLY false: a `pair_reuse` fill without the keyed cross family, every
+// `main_split` exact (`_crossing_fill._KEYED_CROSS`).
+std::atomic<bool> g_keyed_cross{true};
 
 namespace cx = mw::crossing;
 using cd = std::complex<double>;
@@ -368,8 +389,60 @@ cx::Held main_split(const Geometry &g, const cx::Axis &A, const cx::Axis &B, con
                     const std::vector<int64_t> &cols) {
     const std::vector<Cluster> TA = segment_tree(g, a_idx), TB = segment_tree(g, b_idx);
     std::vector<Spec> direct, far_aca;
-    cx::split_specs(TA, TB, A, B, Ac, Bc, a_idx, b_idx, a_wire, direct, far_aca);
-    cx::plan_sheets(be, direct, A, B, Ac, Bc, gz, k_p, a_wire);
+    // Under `pair_reuse` (momwire#2237 step 6, `_main_split` under
+    // `CrossingContext.cross_keyed`), read from the fill's active features:
+    // decided
+    // on the near specs before any far block is routed (`_keyed_pays`; a
+    // declined fill is the exact one, bit for bit), then one class map for
+    // this call, the far blocks routed on keyed rho, the direct groups and
+    // the ACA samples asked by representative (`be.keys`), and no sheets.
+    const bool keyed_on = ni_eval::active_features().pair_reuse && g_keyed_cross.load();
+    std::unique_ptr<triple_keys::TripleKeyMap> keys;
+    cx::split_specs(TA, TB, A, B, Ac, Bc, a_idx, b_idx, a_wire, direct, far_aca,
+                    [&](const std::vector<Spec> &near) {
+                        if (!keyed_on) return 0;
+                        int64_t rows_s = 0, classes_s = 0;
+                        const bool pays =
+                            cx::keyed_pays(near, A, B, gz, a_wire, reuse::KEY_BITS, &rows_s, &classes_s);
+                        g_k_sample_rows += rows_s;
+                        g_k_sample_classes += classes_s;
+                        if (!pays) {
+                            g_declined++;
+                            return 0;
+                        }
+                        keys.reset(new triple_keys::TripleKeyMap(reuse::KEY_BITS));
+                        g_keyed++;
+                        return reuse::KEY_BITS;
+                    });
+    for (const Spec &sp : direct)
+        if (sp.coarse) g_far_dense++;
+    g_far_aca += static_cast<int64_t>(far_aca.size());
+    if (keys) {
+        // A keyed fill plans no sheets (`_main_split`): the empty plan, the
+        // one `MOMWIRE_NEAR_INTERFACE_SHEET=0` gives, so the representatives
+        // take the all-exact reference's route -- and so do the ends after
+        // this, through the same memo.
+        be.memo.plan = ni_eval::SheetPlan();
+        be.memo.have_plan = true;
+    } else {
+        cx::plan_sheets(be, direct, A, B, Ac, Bc, gz, k_p, a_wire);
+    }
+    // The class map serves this call's tables only; the ends ask exactly.
+    struct Unkey {
+        cx::BlockEval &be;
+        ~Unkey() {
+            be.keys = nullptr;
+            const cx::KeyedTally t = be.tally;
+            be.tally = cx::KeyedTally();
+            g_k_calls += t.calls;
+            g_k_asked += t.asked;
+            g_k_distinct += t.distinct;
+            g_k_classes += t.classes;
+            g_k_merged += t.merged;
+            g_k_evaluated += t.evaluated;
+        }
+    } unkey{be};
+    be.keys = keys.get();
     cx::Held t(rows, cols, A.n_basis, B.n_basis);
     const double k2sq = k_p * k_p;
     cx::direct_groups(be, direct, A, B, Ac, Bc, gz, a_wire, PAIR_GROUP_BUDGET,
@@ -515,6 +588,24 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
                 for (int64_t s : B.segof) r_node.push_back(r_of(s));
             }
         }
+        // One main sandwich for both blocks at one radius (momwire#2237 step
+        // 1b, `_crossing_fill._shared_main_keys`): with every below wire at
+        // `a_below` (`groups` empty) and `a_above == a_below`, the below
+        // block's `main_split` and the above block's are the same call -- the
+        // same axes, coarse axes, partition, sheet plan, each through a fresh
+        // memo -- so the above block takes the below one's main. What it
+        // cannot take is the below memo as is: that memo then serves the
+        // below block's own ends, and a memo's contents decide which rows are
+        // fresh, which decides bits. So the above block's source ends get
+        // `memo_restricted`: the below memo, as the main left it, restricted
+        // to the very points those ends ask (`end_loop_points`, the loop's
+        // own formation) -- the same hits with the same values, the same
+        // fresh rows, as the above block's own memo would have given. An end
+        // that refuses declines the share (the below block's ends raise that
+        // refusal first, in its own words, as before).
+        const bool share = groups.empty() && a_above == a_below && g_share_two_radius_main.load();
+        std::unique_ptr<cx::BlockEval> be_shared;
+        std::unique_ptr<cx::Held> main_shared;
         cx::Held t_below = !groups.empty() ? [&] {
             // `_below_block_per_radius`: the below rows' own ends (point
             // tests at the node and the hub) and the corner at `a_below` on
@@ -550,6 +641,23 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
             be.ev.n_threads = physical_threads();
             const cx::Axis Ac = axis_of(g, b, a_idx, gz, a_below), Bc = axis_of(g, b, b_idx, gz, a_below);
             cx::Held t = main_split(g, A, B, Ac, Bc, a_idx, b_idx, be, gz, bm.k_p, c1, a_below, np, rows, cols);
+            if (share) {
+                // the above block's source-end loop's points: `add_end_terms`'
+                // column loop (B's ends against A's line, below the plane)
+                std::vector<double> re, z, zp;
+                bool promised = true;
+                try {
+                    cx::end_loop_points<Raise>(xc, be, a_above, B.ends, A, false, re, z, zp);
+                } catch (const FrontNotPorted &) {
+                    promised = false;
+                }
+                if (promised) {
+                    be_shared.reset(new cx::BlockEval);
+                    be_shared->ev = be.ev;
+                    g_rows_held += static_cast<int64_t>(cx::memo_restricted(be.memo, re, z, zp, be_shared->memo));
+                    main_shared.reset(new cx::Held(t));
+                }
+            }
             const Corner corner{&A, &B, gz, a_below, bm.k_p, bm.k_m, c1};
             cx::add_end_terms<Raise>(xc, be, a_below, A, B, true, t, corner);
             return t;
@@ -559,10 +667,17 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
             be.ev.k_p = bm.k_p;
             be.ev.k_m = bm.k_m;
             be.ev.n_threads = physical_threads();
-            const cx::Axis Ac = axis_of(g, b, a_idx, gz, a_above), Bc = axis_of(g, b, b_idx, gz, a_above);
-            cx::Held t = main_split(g, A, B, Ac, Bc, a_idx, b_idx, be, gz, bm.k_p, c1, a_above, np, rows, cols);
+            cx::Held t = main_shared ? std::move(*main_shared) : [&] {
+                g_main_twice++;
+                const cx::Axis Ac = axis_of(g, b, a_idx, gz, a_above), Bc = axis_of(g, b, b_idx, gz, a_above);
+                return main_split(g, A, B, Ac, Bc, a_idx, b_idx, be, gz, bm.k_p, c1, a_above, np, rows, cols);
+            }();
+            if (main_shared) g_main_shared++;
+            main_shared.reset();
             // the source ends at `a_above` (no corner, no test ends) ...
-            cx::add_end_terms<Raise>(xc, be, a_above, A, B, true, t, cx::NoCorner(), false, true);
+            cx::add_end_terms<Raise>(xc, be_shared ? *be_shared : be, a_above, A, B, true, t, cx::NoCorner(), false,
+                                     true);
+            be_shared.reset();
             // ... the test ends and the corner at `a_below`, a fresh memo
             cx::BlockEval be2;
             be2.ev.k_p = bm.k_p;
@@ -602,6 +717,42 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
     }
     self_completions(Z, n, 1, B, A, bm, a_wire, gz, omega, eps, np);
 }
+
+CrossTripleRoutes cross_triple_routes() {
+    CrossTripleRoutes r;
+    r.keyed_main_splits = g_keyed.load();
+    r.keyed_declined = g_declined.load();
+    r.far_aca_blocks = g_far_aca.load();
+    r.far_dense_blocks = g_far_dense.load();
+    r.calls = g_k_calls.load();
+    r.asked = g_k_asked.load();
+    r.distinct = g_k_distinct.load();
+    r.classes = g_k_classes.load();
+    r.merged = g_k_merged.load();
+    r.evaluated = g_k_evaluated.load();
+    r.sample_rows = g_k_sample_rows.load();
+    r.sample_classes = g_k_sample_classes.load();
+    return r;
+}
+
+void reset_cross_triple_routes() {
+    for (std::atomic<int64_t> *a : {&g_keyed, &g_declined, &g_far_aca, &g_far_dense, &g_k_calls, &g_k_asked,
+                                    &g_k_distinct, &g_k_classes, &g_k_merged, &g_k_evaluated, &g_k_sample_rows,
+                                    &g_k_sample_classes})
+        *a = 0;
+}
+
+TwoRadiusRoutes two_radius_routes() { return {g_main_shared.load(), g_main_twice.load(), g_rows_held.load()}; }
+
+void reset_two_radius_routes() {
+    g_main_shared = 0;
+    g_main_twice = 0;
+    g_rows_held = 0;
+}
+
+bool set_share_two_radius_main(bool on) { return g_share_two_radius_main.exchange(on); }
+
+bool set_keyed_cross(bool on) { return g_keyed_cross.exchange(on); }
 
 }  // namespace bspline
 }  // namespace mw

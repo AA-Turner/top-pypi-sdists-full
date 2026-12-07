@@ -16,12 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import errno
 import json
 import os
 import platform
 import re
-import stat
 import sys
 import tempfile
 import time
@@ -32,7 +30,8 @@ from typing import Any
 from ...exceptions import UserError
 from ..errors import WorkspaceClosedError
 from ..local import LocalWorkspaceSession, root_facts
-from ..paths import complete_dirs
+from ..paths import complete_dirs, private_temp_base, private_temp_dir
+from ..types import CommandResult
 from .wire import PROTOCOL, decode, encode, encode_error, frame, read_lines, unframe
 
 __all__ = ["main"]
@@ -84,6 +83,13 @@ class _Server:
         self._in, self._out = rpc_in, rpc_out
         self._sessions: dict[str, LocalWorkspaceSession] = {}
         self._tasks: dict[int, asyncio.Task[None]] = {}
+        # Commands a ``run`` request moved to the background, by request:
+        # (session id, process id). The near side cancels a request whose
+        # reply its caller did not take — one that may be on its way, or
+        # there already — and then nobody there knows the process. It cancels
+        # no request whose reply was taken, so an entry is kept for as long
+        # as its session.
+        self._moved: dict[int, tuple[str, str]] = {}
         self._closing: set[asyncio.Future[None]] = set()  # kept from the GC
         self._write_lock = asyncio.Lock()
 
@@ -151,6 +157,13 @@ class _Server:
                 task = self._tasks.get(int(params["id"]))
                 if task is not None:
                     task.cancel()
+                sid, process_id = self._moved.pop(int(params["id"]), ("", ""))
+                if sid in self._sessions:
+                    discard = asyncio.ensure_future(
+                        self._sessions[sid]._discard_process(process_id)
+                    )
+                    self._closing.add(discard)
+                    discard.add_done_callback(self._closing.discard)
             elif method == "set_policy" and session is not None:
                 session.set_policy(params["policy"])
         except Exception as exc:  # noqa: BLE001 — one bad message must not end them all
@@ -166,6 +179,10 @@ class _Server:
             result = await self._call(
                 message["method"], message.get("sid"), decode(message.get("params"))
             )
+            # Noted before anything is awaited: a cancel can land from the
+            # first await on.
+            if isinstance(result, CommandResult) and result.process_id:
+                self._moved[message["id"]] = (message["sid"], result.process_id)
             reply: dict[str, Any] = {"id": message["id"], "result": encode(result)}
         except asyncio.CancelledError:
             # The reply to a cancelled request still goes out (_send shields).
@@ -201,6 +218,9 @@ class _Server:
             return {
                 "sid": opened.id,
                 "root": root.as_posix(),
+                # The near side keeps facts by root, for every session at it:
+                # a read-only view must not take the scratch folder from a
+                # writable chat's prompt (the prompt names it only to writers).
                 "facts": root_facts(root),
             }
         session = self._sessions.get(sid or "")
@@ -208,6 +228,7 @@ class _Server:
             raise WorkspaceClosedError(f"Workspace session {sid} is closed.")
         if method == "close":
             del self._sessions[session.id]
+            self._moved = {k: v for k, v in self._moved.items() if v[0] != session.id}
             await session.close()
             return None
         if method not in _SESSION_METHODS:
@@ -235,45 +256,13 @@ def _resolve_root(path: str) -> str:
 _ATTACHMENTS_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def _attachments_base() -> Path:
-    """The account's own folder under this host's temp directory — named
-    only: :func:`_attachments_root` makes it and vouches for it."""
-    tmp = Path(tempfile.gettempdir()).resolve()
-    return tmp / ("lovia" if os.name != "posix" else f"lovia-{os.getuid()}")
-
-
 def _attachments_root() -> Path:
     """Where this host keeps copies of chats' attachments: under its temp
-    directory, in a folder this account alone owns. The copies are a cache —
-    the near side holds the originals and puts back what is missing — so the
-    system's temp cleaning is all the deleting they get.
-
-    POSIX ``/tmp`` is shared: the account's folder is made ``0700`` and, if
-    it was already there, must be a real directory this account owns and no
-    one else may enter — or another account that made it first (or planted a
-    link) would be handed the files. Windows' ``%TEMP%`` is the account's own.
-    """
-    base = _attachments_base()
-    if os.name != "posix":
-        base.mkdir(exist_ok=True)
-    else:
-        try:
-            base.mkdir(mode=0o700)
-        except FileExistsError:
-            pass
-        st = os.lstat(base)
-        if (
-            not stat.S_ISDIR(st.st_mode)
-            or st.st_uid != os.getuid()
-            or st.st_mode & 0o077
-        ):
-            raise PermissionError(
-                errno.EACCES,
-                "not a private directory of this account; attachments are "
-                "not copied into it",
-                str(base),
-            )
-    root = base / "attachments"
+    directory, in a folder this account alone owns (:func:`private_temp_dir`).
+    The copies are a cache — the near side holds the originals and puts back
+    what is missing — so the system's temp cleaning is all the deleting they
+    get."""
+    root = private_temp_dir() / "attachments"
     root.mkdir(mode=0o700, exist_ok=True)
     return root
 
@@ -303,7 +292,7 @@ def attachments_list(chat: str) -> dict[str, Any]:
     """
     if not _ATTACHMENTS_ID.fullmatch(chat):
         raise ValueError(f"not an attachment folder id: {chat!r}")
-    named = _attachments_base() / "attachments" / chat
+    named = private_temp_base() / "attachments" / chat
     try:
         folder = _attachments_root() / chat
     except PermissionError as exc:

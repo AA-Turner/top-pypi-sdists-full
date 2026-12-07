@@ -26,6 +26,11 @@ class MarketplaceConversation:
         subject (str | Unset):
         sale_id (None | Unset | UUID):
         listing_id (None | Unset | UUID):
+        counterparty_name (None | str | Unset): The seller's public name, shown to the BUYER only. Always null for the
+            seller: no surface exposes a buyer's name to a seller.
+        last_message_preview (None | str | Unset): The last readable message, whitespace collapsed, at most 120
+            characters (an ellipsis marks a cut). A message held for review is never the preview, for either party. Null
+            when the thread has no readable message.
         last_message_at (datetime.datetime | None | Unset):
     """
 
@@ -36,6 +41,8 @@ class MarketplaceConversation:
     subject: str | Unset = UNSET
     sale_id: None | Unset | UUID = UNSET
     listing_id: None | Unset | UUID = UNSET
+    counterparty_name: None | str | Unset = UNSET
+    last_message_preview: None | str | Unset = UNSET
     last_message_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -66,6 +73,18 @@ class MarketplaceConversation:
         else:
             listing_id = self.listing_id
 
+        counterparty_name: None | str | Unset
+        if isinstance(self.counterparty_name, Unset):
+            counterparty_name = UNSET
+        else:
+            counterparty_name = self.counterparty_name
+
+        last_message_preview: None | str | Unset
+        if isinstance(self.last_message_preview, Unset):
+            last_message_preview = UNSET
+        else:
+            last_message_preview = self.last_message_preview
+
         last_message_at: None | str | Unset
         if isinstance(self.last_message_at, Unset):
             last_message_at = UNSET
@@ -90,6 +109,10 @@ class MarketplaceConversation:
             field_dict["sale_id"] = sale_id
         if listing_id is not UNSET:
             field_dict["listing_id"] = listing_id
+        if counterparty_name is not UNSET:
+            field_dict["counterparty_name"] = counterparty_name
+        if last_message_preview is not UNSET:
+            field_dict["last_message_preview"] = last_message_preview
         if last_message_at is not UNSET:
             field_dict["last_message_at"] = last_message_at
 
@@ -142,6 +165,24 @@ class MarketplaceConversation:
 
         listing_id = _parse_listing_id(d.pop("listing_id", UNSET))
 
+        def _parse_counterparty_name(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        counterparty_name = _parse_counterparty_name(d.pop("counterparty_name", UNSET))
+
+        def _parse_last_message_preview(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        last_message_preview = _parse_last_message_preview(d.pop("last_message_preview", UNSET))
+
         def _parse_last_message_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -167,6 +208,8 @@ class MarketplaceConversation:
             subject=subject,
             sale_id=sale_id,
             listing_id=listing_id,
+            counterparty_name=counterparty_name,
+            last_message_preview=last_message_preview,
             last_message_at=last_message_at,
         )
 

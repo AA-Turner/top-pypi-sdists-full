@@ -15,6 +15,8 @@ import tempfile
 
 from clanganalyzer.clang import get_checkers
 
+logger = logging.getLogger(__name__)
+
 # Default values
 DEFAULT_OUTPUT_DIR = tempfile.gettempdir()
 DEFAULT_CDB_FILE = "compile_commands.json"
@@ -29,11 +31,11 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
 
     reconfigure_logging(args.verbose)
-    logging.debug("Raw arguments %s", sys.argv)
+    logger.debug("Raw arguments %s", sys.argv)
 
     normalize_args(args)
     validate_args(parser, args)
-    logging.debug("Parsed arguments: %s", args)
+    logger.debug("Parsed arguments: %s", args)
     return args
 
 
@@ -53,10 +55,11 @@ def reconfigure_logging(verbose_level: int) -> None:
     root.setLevel(level)
 
     # Choose format based on verbosity
+    prog = os.path.basename(sys.argv[0]).replace("%", "%%")
     if verbose_level <= 3:
-        fmt_string = "%(name)s: %(levelname)s: %(message)s"
+        fmt_string = f"{prog}: %(levelname)s: %(message)s"
     else:
-        fmt_string = "%(name)s: %(levelname)s: %(funcName)s: %(message)s"
+        fmt_string = f"{prog}: %(levelname)s: %(funcName)s: %(message)s"
 
     # Replace existing handlers
     handler = logging.StreamHandler(sys.stdout)
@@ -76,6 +79,11 @@ def normalize_args(args: argparse.Namespace) -> None:
     # make exclude directory list unique and absolute.
     uniq_excludes = {os.path.abspath(entry) for entry in args.excludes}
     args.excludes = list(uniq_excludes)
+
+    if args.store_model:
+        logger.warning("--store is deprecated and ignored; it will be removed in 4.0.")
+    if args.constraints_model:
+        logger.warning("--constraints is deprecated and ignored; it will be removed in 4.0.")
 
     # flatten comma-separated lists for checker options
     if args.enable_checker:
@@ -151,6 +159,11 @@ def create_parser() -> argparse.ArgumentParser:
         metavar="<title>",
         help="Specify the title used on generated HTML pages. If not specified, a default title will be used.",
     )
+    _ = output.add_argument(
+        "--show-description",
+        action="store_true",
+        help="Display the description of defects in the list.",
+    )
     format_group = output.add_mutually_exclusive_group()
     _ = format_group.add_argument(
         "--plist",
@@ -214,14 +227,14 @@ def create_parser() -> argparse.ArgumentParser:
         metavar="<model>",
         dest="store_model",
         choices=["region", "basic"],
-        help="Specify the store model used by the analyzer. 'region' specifies a field-sensitive store model. 'basic' which is far less precise but can more quickly analyze code. 'basic' was the default store model for checker-0.221 and earlier.",
+        help="Deprecated and ignored. Will be removed in 4.0.",
     )
     _ = advanced.add_argument(
         "--constraints",
         metavar="<model>",
         dest="constraints_model",
         choices=["range", "basic"],
-        help="Specify the constraint engine used by the analyzer. Specifying 'basic' uses a simpler, less powerful constraint model used by checker-0.160 and earlier.",
+        help="Deprecated and ignored (clang always uses 'range'). Will be removed in 4.0.",
     )
     _ = advanced.add_argument(
         "--analyzer-config",
@@ -277,9 +290,9 @@ def print_active_checkers(checkers: dict[str, tuple[str, bool]]) -> None:
 def print_checkers(checkers: dict[str, tuple[str, bool]]) -> None:
     """Print verbose checker help to stdout."""
 
-    print("")
+    print()
     print("available checkers:")
-    print("")
+    print()
     for name in sorted(checkers.keys()):
         description, active = checkers[name]
         prefix = "+" if active else " "
@@ -288,6 +301,6 @@ def print_checkers(checkers: dict[str, tuple[str, bool]]) -> None:
             print(" " * 35 + description)
         else:
             print(f" {prefix} {name: <30}  {description}")
-    print("")
+    print()
     print('NOTE: "+" indicates that an analysis is enabled by default.')
-    print("")
+    print()

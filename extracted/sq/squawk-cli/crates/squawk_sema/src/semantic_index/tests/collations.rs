@@ -182,3 +182,58 @@ drop collation s.c2;
        ╰╴                 ━━
     ");
 }
+
+#[test]
+fn icu_collations() {
+    assert_snapshot!(check(r#"
+create table t (
+  a text collate "en-x-icu",
+  b text collate pg_catalog."de-DE-x-icu"
+);
+create collation c from "sv-x-icu";
+select a collate "en-x-icu" < b collate "en-x-icu" from t;
+select a collate "en-icu", a collate public."en-x-icu" from t;
+"#), @r#"
+    error: collation `en-icu` does not exist
+      ╭▸ 
+    8 │ select a collate "en-icu", a collate public."en-x-icu" from t;
+      ╰╴                 ━━━━━━━━
+    error: collation `en-x-icu` does not exist
+      ╭▸ 
+    8 │ select a collate "en-icu", a collate public."en-x-icu" from t;
+      ╰╴                                            ━━━━━━━━━━
+    "#);
+}
+
+#[test]
+fn drop_collation_repeated() {
+    assert_snapshot!(check("
+create collation c (locale = 'C');
+drop collation c, c;
+"), @"no diagnostics");
+}
+
+#[test]
+fn drop_collation_cascade_dependents() {
+    assert_snapshot!(check("
+create collation c (provider = icu, locale = 'und');
+create table t (a text collate c, b int);
+create table u (a text, b int);
+create index i on u ((a collate c));
+create view v as select 'x' collate c as x;
+create domain d as text collate c;
+
+drop collation c cascade;
+
+alter table t add column a int;
+create index i on u (b);
+create view v as select 1;
+create domain d as int;
+
+create schema s;
+create collation s.c (provider = icu, locale = 'und');
+create table w (a text collate s.c, b int);
+drop schema s cascade;
+alter table w add column a int;
+"), @"no diagnostics");
+}

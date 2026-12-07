@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from ..models.site_provider_refusal import SiteProviderRefusal
     from ..models.site_seo_summary import SiteSeoSummary
     from ..models.site_server import SiteServer
+    from ..models.site_site_mode_type_0 import SiteSiteModeType0
 
 
 T = TypeVar("T", bound="Site")
@@ -92,6 +93,9 @@ class Site:
         plan_name (None | str | Unset): Display name of the plan behind this site's subscription; null when the site has
             no subscription (a real state — a trial, an internal site, or a site provisioned before its order — not an
             error). Example: PBN 25.
+        site_mode (None | SiteSiteModeType0 | Unset): P3-136: the site is showing its coming-soon or maintenance page
+            instead of the site. `null` when the site is live (and on responses that do not compute it, such as create).
+            Filled for a whole list page in one query. The full settings are `GET /v1/sites/{siteId}/site-mode`.
         domain_pointing (None | SiteDomainPointingType0 | Unset): **Whether this site's domain actually reaches us** —
             the compact form, for the row. `null` means we have never measured it, which a client renders as no badge rather
             than a healthy one: a tick we have not earned is the defect this field exists to remove.
@@ -109,9 +113,10 @@ class Site:
             triggers a provider lookup — both seams bill per call, so the list serves stored readings and freshness comes
             from the scheduled sweeps.
 
-            ⛔ `null` means **this response did not compute a summary** (a create response, a single-site fetch), not "no
-            data". "No data" is `index_state: never_checked` / `seo_state: never_fetched`. A client that renders null as
-            "nothing yet" says the same thing about a page it failed to load.
+            ⛔ `null` means **this response did not compute a summary** (a create response), not "no data". `GET
+            /v1/sites/{siteId}` computes it too (CONNECTED-SITES r5), so the detail page shows Ahrefs DR, Moz DA / PA / Spam
+            Score and search traffic. "No data" is `index_state: never_checked` / `seo_state: never_fetched`. A client that
+            renders null as "nothing yet" says the same thing about a page it failed to load.
         parent_site_id (None | Unset | UUID): The site this one is a standalone subdomain of (1105#32 C), or null. Site
             lists group a child under its parent from this field. Cleared when either site moves to another organisation or
             the parent is removed.
@@ -208,6 +213,10 @@ class Site:
         compute_server_id (None | Unset | UUID): The customer's own server (`GET /v1/compute/servers/{serverId}`) this
             site runs on, or null for a site on shared hosting. On a managed server the site's email runs on that server
             (included, unlimited mailboxes, spam filtering), and staging and clones are built on it too.
+        server_removed (bool | Unset): True when the cloud server this site ran on has been removed (destroyed by us,
+            not a connected server). Nothing on such a site can be changed any more: every panel action answers `409
+            SITE_SERVER_GONE`, and the site leaves with its usual deletion grace (`deletion_scheduled_for`). The dashboard
+            says so on the site page and hides the actions that cannot work. False for a site on shared hosting.
         application_name (None | str | Unset): P3-110: the application this site runs, by its proper name (`Joomla`,
             `Drupal`, `Node.js`, `WordPress`), or null where the stack names none (static HTML, plain PHP). A non-WordPress
             site on a line whose name says WordPress is shown under "Zinn® Managed <application_name>" (or "Zinn® Managed
@@ -229,6 +238,7 @@ class Site:
     subscription_id: None | Unset | UUID = UNSET
     plan_code: None | str | Unset = UNSET
     plan_name: None | str | Unset = UNSET
+    site_mode: None | SiteSiteModeType0 | Unset = UNSET
     domain_pointing: None | SiteDomainPointingType0 | Unset = UNSET
     seo: None | SiteSeoSummary | Unset = UNSET
     parent_site_id: None | Unset | UUID = UNSET
@@ -253,6 +263,7 @@ class Site:
     deletion_scheduled_for: datetime.datetime | None | Unset = UNSET
     updated_at: datetime.datetime | Unset = UNSET
     compute_server_id: None | Unset | UUID = UNSET
+    server_removed: bool | Unset = UNSET
     application_name: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -261,6 +272,7 @@ class Site:
         from ..models.site_install_state import SiteInstallState  # noqa: PLC0415
         from ..models.site_provider_refusal import SiteProviderRefusal  # noqa: PLC0415
         from ..models.site_seo_summary import SiteSeoSummary  # noqa: PLC0415
+        from ..models.site_site_mode_type_0 import SiteSiteModeType0  # noqa: PLC0415
 
         id = str(self.id)
 
@@ -311,6 +323,14 @@ class Site:
             plan_name = UNSET
         else:
             plan_name = self.plan_name
+
+        site_mode: dict[str, Any] | None | Unset
+        if isinstance(self.site_mode, Unset):
+            site_mode = UNSET
+        elif isinstance(self.site_mode, SiteSiteModeType0):
+            site_mode = self.site_mode.to_dict()
+        else:
+            site_mode = self.site_mode
 
         domain_pointing: dict[str, Any] | None | Unset
         if isinstance(self.domain_pointing, Unset):
@@ -428,6 +448,8 @@ class Site:
         else:
             compute_server_id = self.compute_server_id
 
+        server_removed = self.server_removed
+
         application_name: None | str | Unset
         if isinstance(self.application_name, Unset):
             application_name = UNSET
@@ -459,6 +481,8 @@ class Site:
             field_dict["plan_code"] = plan_code
         if plan_name is not UNSET:
             field_dict["plan_name"] = plan_name
+        if site_mode is not UNSET:
+            field_dict["site_mode"] = site_mode
         if domain_pointing is not UNSET:
             field_dict["domain_pointing"] = domain_pointing
         if seo is not UNSET:
@@ -507,6 +531,8 @@ class Site:
             field_dict["updated_at"] = updated_at
         if compute_server_id is not UNSET:
             field_dict["compute_server_id"] = compute_server_id
+        if server_removed is not UNSET:
+            field_dict["server_removed"] = server_removed
         if application_name is not UNSET:
             field_dict["application_name"] = application_name
 
@@ -520,6 +546,7 @@ class Site:
         from ..models.site_provider_refusal import SiteProviderRefusal  # noqa: PLC0415
         from ..models.site_seo_summary import SiteSeoSummary  # noqa: PLC0415
         from ..models.site_server import SiteServer  # noqa: PLC0415
+        from ..models.site_site_mode_type_0 import SiteSiteModeType0  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -595,6 +622,23 @@ class Site:
             return cast(None | str | Unset, data)
 
         plan_name = _parse_plan_name(d.pop("plan_name", UNSET))
+
+        def _parse_site_mode(data: object) -> None | SiteSiteModeType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                site_mode_type_0 = SiteSiteModeType0.from_dict(data)
+
+                return site_mode_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteSiteModeType0 | Unset, data)
+
+        site_mode = _parse_site_mode(d.pop("site_mode", UNSET))
 
         def _parse_domain_pointing(data: object) -> None | SiteDomainPointingType0 | Unset:
             if data is None:
@@ -814,6 +858,8 @@ class Site:
 
         compute_server_id = _parse_compute_server_id(d.pop("compute_server_id", UNSET))
 
+        server_removed = d.pop("server_removed", UNSET)
+
         def _parse_application_name(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -839,6 +885,7 @@ class Site:
             subscription_id=subscription_id,
             plan_code=plan_code,
             plan_name=plan_name,
+            site_mode=site_mode,
             domain_pointing=domain_pointing,
             seo=seo,
             parent_site_id=parent_site_id,
@@ -863,6 +910,7 @@ class Site:
             deletion_scheduled_for=deletion_scheduled_for,
             updated_at=updated_at,
             compute_server_id=compute_server_id,
+            server_removed=server_removed,
             application_name=application_name,
         )
 

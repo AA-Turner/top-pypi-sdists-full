@@ -40,9 +40,7 @@ class State:
     number: Number is an integer which uniquely identifies the current state within the StateMachineType.
     """
 
-    def __init__(
-        self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None
-    ) -> None:
+    def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
         if id is not None:
             self.id: Any = ua.Variant(id)
         else:
@@ -70,16 +68,14 @@ class Transition:
     with each change of a substate.
     """
 
-    def __init__(
-        self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None
-    ) -> None:
+    def __init__(self, id: Any, name: str | None = None, number: int | None = None, node: Node | None = None) -> None:
         if id is not None:
             self.id: Any = ua.Variant(id)
         else:
             self.id = id
         self.name = name
         self.number = number
-        self._transitiontime = datetime.datetime.now(datetime.timezone.utc)
+        self._transitiontime = datetime.datetime.now(datetime.UTC)
         self.node: Node = node  # type: ignore[assignment]
 
 
@@ -141,12 +137,12 @@ class StateMachine:
             children = await self._last_transition_node.get_children()
             childnames = []
             for each in children:
-                childnames.append(await each.read_browse_name())
+                childnames.append((await each.read_browse_name()).Name)
             if "TransitionTime" not in childnames:
                 self._last_transition_transitiontime_node = await self._last_transition_node.add_property(
                     0,
                     "TransitionTime",
-                    ua.Variant(datetime.datetime.now(datetime.timezone.utc), VariantType=ua.VariantType.DateTime),
+                    ua.Variant(datetime.datetime.now(datetime.UTC), VariantType=ua.VariantType.DateTime),
                 )
             else:
                 self._last_transition_transitiontime_node = await self._last_transition_node.get_child("TransitionTime")
@@ -255,7 +251,7 @@ class StateMachine:
             raise ValueError(
                 f"Statemachine: {self._name} -> state: {transition} is not a instance of StateMachine.Transition class"
             )
-        transition._transitiontime = datetime.datetime.now(datetime.timezone.utc)
+        transition._transitiontime = datetime.datetime.now(datetime.UTC)
         await self._last_transition_node.write_value(
             ua.LocalizedText(transition.name, self.locale), ua.VariantType.LocalizedText
         )
@@ -349,12 +345,13 @@ class FiniteStateMachine(StateMachine):
         self._available_states_node: Node = None  # type: ignore[assignment]
         self._available_transitions_node: Node = None  # type: ignore[assignment]
 
-    async def set_available_states(self, states: list[ua.NodeId]) -> Any:
+    async def set_available_states(self, states: list[ua.NodeId]) -> None:
         if not self._available_states_node:
             self._available_states_node = await self._state_machine_node.get_child(["AvailableStates"])
         if isinstance(states, list) and all(isinstance(state, ua.NodeId) for state in states):
-            return await self._available_states_node.write_value(states, varianttype=ua.VariantType.NodeId)
-        return ValueError(f"Statemachine: {self._name} -> states: {states} is not a list")
+            await self._available_states_node.write_value(states, varianttype=ua.VariantType.NodeId)
+        else:
+            raise ValueError(f"Statemachine: {self._name} -> states: {states} must be a list of NodeIds")
 
     async def set_available_transitions(self, transitions: list[ua.NodeId]) -> None:
         if self._optionals:
@@ -362,7 +359,8 @@ class FiniteStateMachine(StateMachine):
                 self._available_transitions_node = await self._state_machine_node.get_child(["AvailableTransitions"])
             if isinstance(transitions, list) and all(isinstance(transition, ua.NodeId) for transition in transitions):
                 await self._available_transitions_node.write_value(transitions, varianttype=ua.VariantType.NodeId)
-            raise ValueError(f"Statemachine: {self._name} -> transitions: {transitions} is not a list")
+            else:
+                raise ValueError(f"Statemachine: {self._name} -> transitions: {transitions} must be a list of NodeIds")
 
 
 class ExclusiveLimitStateMachine(FiniteStateMachine):

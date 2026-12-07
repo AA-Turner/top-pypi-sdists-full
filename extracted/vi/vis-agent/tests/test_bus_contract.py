@@ -2,15 +2,14 @@
 
 import asyncio
 import json
-from pathlib import Path
 
 from blockether.vis import aio, events
 from blockether.vis.testing import LocalBackend
+from sdk_paths import CONTRACT
 
 _TABLE = json.loads(
     (
-        Path(__file__).parents[3]
-        / "packages/vis-contract/resources/vis-contract/fixtures/bus-delivery.json"
+        CONTRACT / "fixtures/bus-delivery.json"
     ).read_text(encoding="utf-8")
 )
 

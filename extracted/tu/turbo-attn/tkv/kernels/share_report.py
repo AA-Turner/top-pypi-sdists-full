@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -16,6 +17,11 @@ from tkv.config import tkv_flags
 # The share's generation directories (tkv/kernels/_jit_share.py ``_GEN_DIR``); an entry id is
 # ``<generation>/<module>-<key>`` and its directory ``<root>/_tkv_gen/<generation>/<module>-<key>-<arch tag>``.
 _GEN_DIR = "_tkv_gen"
+# Only the office mirror's tree carries this status directory; its exact kernel-wants lane (ansible
+# files/k8scache-mirror-kernel-wants) records each pass over the CPU builders' marks
+# (scripts/ci/mark_kernel_mirror.py) there. A node that reads the origin has no receipt to check.
+_MIRROR_STATUS = ".mirror-status"
+_WANTS_RECEIPT = "kernel-wants.json"
 
 
 def _read_jsonl(path: str) -> list[dict]:
@@ -90,6 +96,50 @@ def await_visible(
         time.sleep(min(poll_s, max(0.0, wait_s - (time.monotonic() - t0))))
         seen = visible(expect, root)
     return seen, time.monotonic() - t0
+
+
+def mirror_receipt(
+    expect: set[str], root: str, now: float | None = None
+) -> tuple[str, bool] | None:
+    """The mirror's kernel-wants receipt as one line and whether it is absent; None off a mirror.
+
+    A list is marked under the sha256 of its sorted lines, so a receipt names this list's mark
+    only when one build marked exactly this list.
+    """
+    status = os.path.join(os.path.dirname(os.path.normpath(root)), _MIRROR_STATUS)
+    if not os.path.isdir(status):
+        return None
+    path = os.path.join(status, _WANTS_RECEIPT)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return (
+            f"no {path}: the mirror's exact kernel-wants lane has never reported, so only its slow "
+            "full scan brings these entries",
+            True,
+        )
+    except (OSError, ValueError) as exc:
+        return f"{path} is unreadable: {exc}", True
+    if not isinstance(data, dict):
+        return f"{path} is not a receipt object", True
+    name = hashlib.sha256(("\n".join(sorted(expect)) + "\n").encode()).hexdigest() + ".txt"
+    try:
+        age = f"{(time.time() if now is None else now) - float(data['ended']):.0f} s ago"
+    except (KeyError, TypeError, ValueError):
+        age = "at an unrecorded time"
+    line = (
+        f"mirror kernel-wants receipt: last pass ended {age}, rc={data.get('rc')}, "
+        f"{data.get('resolved')}/{data.get('requested')} IDs resolved"
+    )
+    for mark in data.get("marks") or []:
+        if isinstance(mark, dict) and mark.get("name") == name:
+            return (
+                f"{line}; this list's mark {name[:12]}: {mark.get('resolved')}/"
+                f"{mark.get('requested')} resolved, done={mark.get('done')}",
+                False,
+            )
+    return f"{line}; this list's mark {name[:12]} was not in that pass", False
 
 
 def new_modules(before: list[dict], recorded: list[dict]) -> set[str]:
@@ -175,6 +225,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"=== kernel share [{args.label}]: {seen} of {len(expect)} expected entries visible "
                 f"after {waited:.0f} s ==="
             )
+            receipt = mirror_receipt(expect, root)
+            if receipt:
+                line, missing = receipt
+                if missing:
+                    print(f"::warning title=kernel share mirror receipt ({args.label})::{line}")
+                else:
+                    print(f"=== kernel share [{args.label}]: {line} ===")
         return 0
 
     r = report(

@@ -1414,7 +1414,10 @@ def _acp_road(profile: dict) -> bool:
     if not profile.get('acp_ok'): return False
     # ...never a stranger's run, whatever acp_ok says: its trimmed environment (strict_env) marks the floor argv carries (llm.make_cli_llm)
     if profile.get('strict_env'): return False
-    return bool(profile.get('acp') or profile.get('acp_cmd') or clis_mod.acp_adapter(profile.get('cmd') or ''))
+    return bool(_acp_args(profile) or profile.get('acp_cmd') or clis_mod.acp_adapter(profile.get('cmd') or ''))
+def _acp_args(profile: dict) -> list:
+    "The arguments its CLI speaks ACP on: the profile's own, else its KNOWN row's - an AI card's harness names none of its own (harness.row)."
+    return list(profile.get('acp') or clis_mod.row(profile.get('cmd') or '').get('acp') or [])
 
 
 # A HEADLESS CLAUDE'S ARGV, AS WHAT THE ADAPTER TAKES. Everything make_cli_llm put on the command line still has to reach the run:
@@ -1490,15 +1493,17 @@ def acp_launch(profile: dict) -> dict:
     """How this profile's CLI is started as an ACP agent: {'cmd', 'env', 'mode', 'meta', 'adapter'}.
     A native CLI is its own binary with its ACP arguments (`gemini --acp`); claude and codex are their adapter (clis.ADAPTERS)
     driving the binary the owner already has - the one _resolve_cmd finds, so it is the same login, settings and hooks."""
-    name, family = profile['cmd'], _cli_name(profile['cmd'])
+    name, family, known = profile['cmd'], _cli_name(profile['cmd']), clis_mod.row(profile['cmd'])
     ad = {} if profile.get('acp') else clis_mod.acp_adapter(name)
     if not ad:
-        cmd = _resolve_cmd(name) + list(profile.get('acp') or [])
-        if profile.get('model'):
+        cmd = _resolve_cmd(name) + _acp_args(profile)
+        arg = known.get('acp_model_arg', profile.get('model_arg') or '--model')
+        if profile.get('model') and arg:
             from .climodels import split_pick
             model, _ = split_pick(profile['model'])
-            if model: cmd += [profile.get('model_arg') or '--model', model]
-        return {'cmd': cmd, 'env': {}, 'mode': '', 'meta': None, 'adapter': '', 'card': profile.get('card')}
+            if model: cmd += [arg, model]
+        return {'cmd': cmd, 'env': dict(known.get('acp_env') or {}), 'mode': '', 'meta': None, 'adapter': '', 'card': profile.get('card'),
+                'mcp': not known.get('mcp_file'), 'cli': family}
     # the adapter's own command when it is installed (`npm i -g` puts it on PATH: ~2.3 s a start quicker, measured), else npx, pinned
     own = pathcache.which(ad['bin'])
     # ...but only the PINNED one (acpadapter.runs_pinned): a global left by an older release speaks what that release spoke, so npx
@@ -1515,7 +1520,7 @@ def acp_launch(profile: dict) -> dict:
     args = _own_settings(profile, name, list(profile.get('args') or clis_mod.preset_args(name) or []))
     meta, dirs = None, []
     if family == 'claude':
-        opts = claude_acp_options(args)
+        opts = claude_acp_options(_ours_off(args))
         if opts: meta = {'claudeCode': {'options': opts}}
     elif family == 'codex':
         from .harness import OWNER_CLI_OFF, OFF_KEYS          # ...his own Codex starts with ChatGPT's apps and plugins off and no bundled skills - his -c keys after
@@ -1525,8 +1530,21 @@ def acp_launch(profile: dict) -> dict:
         # with no writable roots but the session's additionalDirectories, so the -c key above never reached the sandbox - a script writing the
         # task's outputs asked to leave it, and out of the sandbox that is a card. The same roots the argv road writes (codex_roots), handed in
         dirs = [os.path.normpath(r) for r in (cfg.get(ROOTS) if isinstance(cfg.get(ROOTS), list) else []) if os.path.isabs(os.path.normpath(r))]
-    return {'cmd': cmd, 'env': env, 'mode': ad['mode'], 'meta': meta, 'adapter': ad['pkg'], 'unnamed_own': bool(ad.get('unnamed_own')),
-            'rename': ad.get('rename', ''), 'dirs': dirs, 'card': profile.get('card')}
+    from . import sandbox
+    mode = ad['mode'] if sandbox.nests() else ad.get('unnested', ad['mode'])
+    return {'cmd': cmd, 'env': env, 'mode': mode, 'meta': meta, 'adapter': ad['pkg'], 'unnamed_own': bool(ad.get('unnamed_own')),
+            'rename': ad.get('rename', ''), 'dirs': dirs, 'card': profile.get('card'), 'mcp': not ad.get('own_mcp')}
+
+
+def _ours_off(args: list) -> list:
+    "claude's argv without the --mcp-config file of ours (agenttools.claude_config): over ACP our server is session/new's (agenttools.acp_servers)."
+    from . import config
+    mine = str(config.home() / 'agent-tools')
+    out, it = [], iter(list(args or []))
+    for a in it:
+        if a == '--mcp-config' and str(nxt := next(it, '')).startswith(mine): continue
+        out += [a] if a != '--mcp-config' else [a, nxt]
+    return out
 
 
 def _long(cwd):
@@ -1578,16 +1596,24 @@ def _spare_key(cmd, env: dict, timeout=None) -> str:
     return hashlib.sha1(json.dumps([list(cmd), sorted(env.items())]).encode('utf-8')).hexdigest()[:16]
 
 
+def _ahead_cwd() -> str:
+    "Where a connector started ahead of any task runs: Taskuary's home - or, inside the wall, which shuts the home off, the agent home."
+    from . import config, sandbox
+    return str(sandbox.agent_home() if sandbox.on() else config.home())
+
+
 def _acp_ready(cmd, env: dict, timeout) -> None:
     "Start and initialise the next connector for this launch, in the background."
     key = _spare_key(cmd, env, timeout)
     def go():
-        try:
-            from . import config
-            c = acp_mod.ACPClient(cmd[0], cmd[1:], cwd=str(config.home()), env=env, timeout=timeout); c.connect()
-        except Exception as e: logger.debug(f'acp: no connector started ahead - {e}'); return
+        # ...SAID ONCE IT IS SO (the walled walk, 2026-12-06: "started ahead" was logged as the thread began, over a connector that then died
+        # in every walled server): its start and connect, then the line - or why there is none
+        t0 = time.time()
+        try: c = acp_mod.ACPClient(cmd[0], cmd[1:], cwd=_ahead_cwd(), env=env, timeout=timeout); c.connect()
+        except Exception as e: logger.info(f'acp: no {os.path.basename(str(cmd[0]))} connector started ahead - {e}'); return
         with _ACP_SPARE_LOCK: old = _ACP_SPARE.pop(key, None); _ACP_SPARE[key] = c
         if old: old.close()
+        logger.info(f'acp: {os.path.basename(str(cmd[0]))} connector started ahead in {time.time() - t0:.1f}s - the next task takes it ready')
     threading.Thread(target=go, daemon=True, name='acp-spare').start()
 
 
@@ -1606,7 +1632,6 @@ PRIME_AFTER = 20
 def prime_adapters(wait: float = PRIME_AFTER) -> list:
     "Start and close each installed ACP adapter once (clis.ADAPTERS), so his first real start finds them warm. -> the ones primed."
     time.sleep(wait)
-    from . import config
     done = []
     for name in clis_mod.ADAPTERS:
         try:
@@ -1623,9 +1648,8 @@ def prime_adapters(wait: float = PRIME_AFTER) -> list:
             # environment a task's start asks for (spawn_env, the adapter's own) - timed 2026-11-22: the first Claude task's connect took 7.6 s
             # beside a prime that had just warmed a different process
             if name == 'claude':
-                _acp_ready(l['cmd'], {**spawn_env({}), **l['env']}, 120); done.append(name)
-                logger.info(f'acp: {name} connector started ahead - the first task takes it ready'); continue
-            t0 = time.time(); c = acp_mod.ACPClient(l['cmd'][0], l['cmd'][1:], cwd=str(config.home()), env={**os.environ, **l['env']}, timeout=120)
+                _acp_ready(l['cmd'], {**spawn_env({}), **l['env']}, 120); done.append(name); continue     # ...its line said once it is up
+            t0 = time.time(); c = acp_mod.ACPClient(l['cmd'][0], l['cmd'][1:], cwd=_ahead_cwd(), env={**os.environ, **l['env']}, timeout=120)
             try: c.connect(); done.append(name); logger.info(f'acp: {name} adapter primed in {time.time() - t0:.1f}s - the first task start finds it warm')
             finally: c.close()
         except Exception as e: logger.debug(f'acp: {name} adapter not primed - {e}')
@@ -1646,7 +1670,12 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
     ahead where there is one) and the task's own part rides with its session."""
     # ...EACH PHASE OF A START TIMED, in the log (the owner, 2026-11-22: "still takes 40 seconds" under "Waiting for the agent to start"): spawn,
     # connect, session - so where a slow start spends its seconds is read, never guessed
-    t0 = time.time(); at = {}
+    t0, at, tid = time.time(), {}, (env or {}).get('TASKUARY_TASK') or None
+    from .agenttools import acp_servers, own_file
+    mcp = acp_servers(env) if launch.get('mcp') else []          # ...the task's own, before a spare's base environment stands in for it
+    # ...or, where its CLI starts none of those, the file of its own it reads them from - there for as long as this session is (own_file)
+    try: undo = own_file(launch.get('cli') or '', cwd) if not launch.get('mcp') and acp_servers(env) else None
+    except (RuntimeError, OSError) as e: raise acp_mod.ACPStartError(str(e)) from e
     spare = base is not None and bool(launch['adapter']) and _cli_name(name) == 'claude'
     if spare:
         own = {k: v for k, v in env.items() if base.get(k) != v}
@@ -1654,11 +1683,14 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
                                                     'options': {**(((launch['meta'] or {}).get('claudeCode') or {}).get('options') or {}), 'env': own}}}}
         client, env = _acp_spare(launch['cmd'], base, timeout), base
     else: client = None
-    try: client = client or acp_mod.ACPClient(launch['cmd'][0], launch['cmd'][1:], cwd=cwd, env=env, timeout=timeout)
-    except PermissionError as e:
+    try: client = client or acp_mod.ACPClient(launch['cmd'][0], launch['cmd'][1:], cwd=cwd, env=env, timeout=timeout, task=tid)
+    except BaseException as e:
+        if undo: undo()
+        if not isinstance(e, PermissionError): raise
         if launch['adapter']: raise acp_mod.ACPStartError(f"{launch['adapter']} was refused: {e}") from e   # the adapter, not the CLI
         raise FileNotFoundError(denied_msg(name, launch['cmd'][0], e)) from e
     at['spawn'] = time.time()
+    if undo: client.after.append(undo)
     client.unnamed_own = bool(launch.get('unnamed_own'))           # ...its adapter's own lines, told from the model's (acp.prompt)
     if spare: _acp_ready(launch['cmd'], base, timeout)              # ...the next task's, started now
     try:
@@ -1666,14 +1698,14 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
         at['connect'] = time.time()
         try:
             if resume and (caps.get('loadSession') or client.can_resume()):
-                try: client.load_session(resume, cwd, meta=launch['meta'], dirs=launch.get('dirs'))
+                try: client.load_session(resume, cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'))
                 except acp_mod.ACPAgentError as e:
                     if not fresh_if_gone or _SIGNED_OUT.search(str(e)): raise
                     logger.info(f'acp: {name} could not reopen {resume} ({str(e)[:160]}) - a fresh conversation instead')
-                    client.new_session(cwd, meta=launch['meta'], dirs=launch.get('dirs')); client.fresh_from = resume      # the caller says it once (said_afresh)
+                    client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs')); client.fresh_from = resume      # the caller says it once (said_afresh)
             else:
                 if resume: trace('progress', 'acp', f'{name} cannot reload a session; starting a fresh one')
-                client.new_session(cwd, meta=launch['meta'], dirs=launch.get('dirs'))
+                client.new_session(cwd, mcp, meta=launch['meta'], dirs=launch.get('dirs'))
         except acp_mod.ACPAgentError as e:
             # a CLI that is not signed in answers session/new in its own words: said as a sign-in, not as a broken app (2026-10-25)
             if f := failure_of(name, str(e), launch['cmd'][0], card=launch.get('card')): raise f from e
@@ -1755,9 +1787,18 @@ NO_GOES_ON = 8                   # turns one prompt may go on for after a no of 
 # card (gate.outside - the command is remembered on its task here), whose press runs it in its folder and keeps a server up (serve.py)
 SANDBOX = re.compile(r'No credentials are available in the security package|SEC_E_NO_CREDENTIALS|0x8009030E|WSAEACCES|(?:WinError|os error) 10013\b'
                      r'|\b(?:listen|bind|connect) E(?:ACCES|PERM)\b|sandbox denied', re.I)
+# ...AND A PUSH INSIDE TASKUARY'S OWN WALL (sandbox.py), which holds none of his sign-ins: git's own messages for a credential it could not read
+# or that was refused, said as that and the way on - Taskuary's git tool, whose press pushes with his sign-in
+WALL_GIT = re.compile(r"could not read (?:Username|Password) for '[^']*'|Authentication failed for '[^']*'|Permission denied \(publickey")
 def sandbox_fact(u: dict, cli: str = 'Codex') -> str:
     "What an ACP update says when a command it reports met its sandbox's own refusal - '' for any other."
-    if not (m := SANDBOX.search(json.dumps(u, ensure_ascii=False, default=str))): return ''
+    from . import sandbox
+    said = json.dumps(u, ensure_ascii=False, default=str)
+    if sandbox.on() and (m := WALL_GIT.search(said)):
+        return (f"That command ran inside the wall Taskuary runs its agents in, which holds none of the owner's sign-ins: \"{m[0]}\" is git's answer "
+                "for want of one, not the remote's. Propose with kind git and how push: Taskuary pushes this checkout's branch with his sign-in - "
+                "at once, or at his press where the push waits for it (the default branch).")
+    if not (m := SANDBOX.search(said)): return ''
     return (f"That command ran inside {cli}'s sandbox, which carries no network, no port to listen on and none of the owner's sign-in: \"{m[0]}\" "
             "is the sandbox's answer, not the server's - nothing outside it was reached. The same command asked to run outside the sandbox is his "
             "one card: his press runs it in this folder, and one that keeps listening (a server) stays up for this task, its link on that card; "
@@ -1808,12 +1849,19 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     # ...and a command Codex's sandbox refused (sandbox_fact) is said so INTO the turn at work (its steering), else at its next turn by the one
     # road - off the reader's thread, which the steer's own answer comes in on - and remembered on its task: the same command asked again,
     # outside the sandbox, is his one card (gate.outside)
-    if _cli_name(name) == 'codex':
+    from . import sandbox
+    if _cli_name(name) == 'codex' or sandbox.on():
         def heard(u, seen=client.on_update, once=[], lines={}):
             seen(u)
             if (c := gate_.tool_of(u)['command']) and (i := str(u.get('toolCallId') or '')): lines[i] = c
-            if not (fact := sandbox_fact(u)): return
-            gate_.sandboxed(task_id, lines.get(str(u.get('toolCallId') or '')) or gate_.tool_of(u)['command'])
+            # ...the wall refused it at a folder of his: that folder's card, his press the way on - or the fact, where no yes opens it
+            from . import readgate
+            try: got = gate_.reason(readgate.refused(gstore, task_id, client.session_id, u, write=gate_.tool_of(u)['kind'] == 'edit'))
+            except Exception as e: got = ''; logger.warning(f'acp: task {task_id} - no card for a folder the wall refused: {e}')
+            if got: fact = '' if got.startswith(gate_.HELD_SAID) else got
+            elif not (fact := sandbox_fact(u, _cli_name(name).capitalize())): return
+            else: gate_.sandboxed(task_id, lines.get(str(u.get('toolCallId') or '')) or gate_.tool_of(u)['command'])
+            if not fact: return
             if once: return
             once.append(fact)
             def say():
@@ -2015,9 +2063,8 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
         # rides here just as it does in a PTY; merge it over the real process environment so PATH,
         # login homes, and every configured CLI keep working.
         env = spawn_env(profile, extra_env)
-        p = spawn.popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, encoding='utf-8', errors='replace', cwd=cwd, shell=False,
-                             env=env)
+        p = spawn.agent(cmd, task=env.get('TASKUARY_TASK') or None, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, encoding='utf-8', errors='replace', cwd=cwd, shell=False, env=env)
         with _CLI_CHILDREN_LOCK: _CLI_CHILDREN.add(p)
     except PermissionError as e:
         # which() found something that cannot be executed from here. "Not installed" sent people

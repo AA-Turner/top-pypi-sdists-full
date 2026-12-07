@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import math
 import os
+import struct
+import zlib
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any, cast
 
 import numpy as np
@@ -149,6 +154,52 @@ def _blend_like_opencv_float32(
         return _fused_multiply_add_float32(src1, alpha32, inner.astype(np.float64))
 
 
+_ADD_WEIGHTED_STRIP_ROWS = 64
+_UINT8_LUT_SIZE = 256**2
+# Leave headroom for rounding both products and their sum for any uint8 pair.
+_UINT8_LUT_MAX_WEIGHT = float(np.finfo(np.float32).max) / 1024
+
+
+@lru_cache(maxsize=64)
+def _uint8_add_weighted_lut(
+    alpha32: float, beta32: float, gamma32: float
+) -> npt.NDArray[np.uint8]:
+    """Build a bit-exact 256x256 lookup table for uint8 `addWeighted`.
+
+    Evaluates the exact OpenCV float32 FMA emulation over all 65,536 uint8 pairs once
+    per `(alpha, beta, gamma)` weight tuple so full-frame blends reduce to indexed
+    lookups without allocating float64 frame temporaries.
+    """
+    values = np.arange(256, dtype=np.uint8)
+    src1_grid = np.broadcast_to(values[:, np.newaxis], (256, 256))
+    src2_grid = np.broadcast_to(values[np.newaxis, :], (256, 256))
+    return cast(
+        npt.NDArray[np.uint8],
+        _cast_array_like_opencv(
+            _blend_like_opencv_float32(src1_grid, alpha32, src2_grid, beta32, gamma32),
+            np.dtype(np.uint8),
+        ),
+    )
+
+
+def _can_stream_blend(
+    first: npt.NDArray[Any], second: npt.NDArray[Any], dst: npt.NDArray[Any]
+) -> bool:
+    """Check whether strip writes preserve all future reads and destination order."""
+    if not dst.flags.c_contiguous:
+        return False
+    address = dst.__array_interface__["data"][0]
+    return all(
+        not np.may_share_memory(src, dst)
+        or (
+            src.flags.c_contiguous
+            and src.dtype == dst.dtype
+            and src.__array_interface__["data"][0] == address
+        )
+        for src in (first, second)
+    )
+
+
 def _add_weighted(
     src1: npt.NDArray[Any],
     alpha: float,
@@ -166,7 +217,37 @@ def _add_weighted(
         )
     if src1.shape != src2.shape:
         raise ValueError("addWeighted inputs must have equal shapes")
-    if src1.dtype in _FLOAT32_BLEND_DTYPES:
+
+    if (
+        src1.size >= _UINT8_LUT_SIZE
+        and src1.dtype == np.uint8
+        and src2.dtype == np.uint8
+        and (dst is None or dst.shape == src1.shape)
+        # The full table evaluates pairs absent from the inputs, including zeros.
+        and np.geterr()["under"] == "ignore"
+        and all(
+            math.isfinite(weight) and abs(weight) <= _UINT8_LUT_MAX_WEIGHT
+            for weight in (alpha, beta, gamma)
+        )
+    ):
+        lut = _uint8_add_weighted_lut(
+            float(np.float32(alpha)),
+            float(np.float32(beta)),
+            float(np.float32(gamma)),
+        )
+        if (
+            src1.ndim >= 2
+            and src1.shape[0] > _ADD_WEIGHTED_STRIP_ROWS
+            and (dst is None or _can_stream_blend(src1, src2, dst))
+        ):
+            target = dst if dst is not None else np.empty(src1.shape, dtype=np.uint8)
+            for start in range(0, src1.shape[0], _ADD_WEIGHTED_STRIP_ROWS):
+                stop = min(start + _ADD_WEIGHTED_STRIP_ROWS, src1.shape[0])
+                target[start:stop] = lut[src1[start:stop], src2[start:stop]]
+            return target
+        # Materialize the lookup before writing an overlapping destination.
+        result = lut[src1, src2]
+    elif src1.dtype in _FLOAT32_BLEND_DTYPES:
         result = _cast_array_like_opencv(
             _blend_like_opencv_float32(src1, alpha, src2, beta, gamma), src1.dtype
         )
@@ -175,10 +256,11 @@ def _add_weighted(
             src1.astype(np.float64) * alpha + src2.astype(np.float64) * beta + gamma,
             src1.dtype,
         )
+
     if dst is not None:
         dst[...] = result
         return dst
-    return result
+    return np.asarray(result, order="C")
 
 
 def _convert_scale_abs(
@@ -225,7 +307,10 @@ def _mean(
         means = np.zeros(4, dtype=np.float64)
     else:
         means = np.zeros(4, dtype=np.float64)
-        means[: selected.shape[1]] = np.mean(selected, axis=0, dtype=np.float64)
+        # OpenCV multiplies the sum by `1. / count` rather than dividing by
+        # the count, so a 7x7 block of 100 averages to 99.99999999999999.
+        sums = np.sum(selected, axis=0, dtype=np.float64)
+        means[: selected.shape[1]] = sums * (1.0 / selected.shape[0])
     return cast(
         tuple[float, float, float, float],
         tuple(float(value) for value in means),
@@ -591,34 +676,84 @@ def _read_grayscale_pil_image(image: Any) -> npt.NDArray[np.uint8]:
     return np.array(image.convert("L"), dtype=np.uint8)
 
 
-def _read_pil_source(source: Any, flags: int) -> npt.NDArray[Any] | None:
-    """Decode any Pillow source into grayscale, BGR or BGRA arrays."""
-    from PIL import Image
+def _read_source_bytes(source: Any) -> bytes:
+    """Read a path or stream for unchanged decoding, rewinding when possible.
 
+    Example:
+        ```pycon
+        >>> _read_source_bytes(io.BytesIO(b"encoded"))
+        b'encoded'
+
+        ```
+    """
+    if isinstance(source, (str, bytes, os.PathLike)):
+        with open(source, "rb") as file:
+            return file.read()
     try:
-        with Image.open(source) as image:
-            if flags == _IMREAD_GRAYSCALE:
-                values = _read_grayscale_pil_image(image)
-            elif flags == _IMREAD_UNCHANGED:
-                unchanged_mode = _opencv_unchanged_mode(image)
-                if unchanged_mode is not None:
-                    converted = image.convert(unchanged_mode)
-                    values = np.asarray(converted)
-                    converted.close()
-                else:
-                    values = np.asarray(image)
-            elif image.mode in {"I", "I;16", "I;16B", "I;16L"}:
-                values = np.asarray(_exif_oriented(image)).astype(np.float64)
-                # OpenCV discards the low byte of 16-bit samples. Rounding would
-                # brighten values such as 129 to 1 instead of keeping their high byte.
-                values = np.clip(np.floor(values / 256), 0, 255).astype(np.uint8)
-                if values.ndim == 2:
-                    values = np.repeat(values[..., np.newaxis], 3, axis=2)
-            else:
-                values = np.asarray(_exif_oriented(image).convert("RGB"))
-    except (FileNotFoundError, OSError, ValueError):
-        return None
+        source.seek(0)
+    except (AttributeError, io.UnsupportedOperation):
+        pass
+    return cast(bytes, source.read())
 
+
+def _read_unchanged_pil_image(image: Any, data: bytes) -> npt.NDArray[Any]:
+    """Keep the source bit depth and alpha, using raw bytes for color PNGs.
+
+    Example:
+        ```pycon
+        >>> from PIL import Image
+        >>> with Image.new("LA", (1, 1), (12, 34)) as image:
+        ...     print(_read_unchanged_pil_image(image, b"").tolist())
+        [[[12, 12, 12, 34]]]
+
+        ```
+    """
+    values = _decode_png_16bit_color(data) if image.format == "PNG" else None
+    if values is not None:
+        return values
+    unchanged_mode = _opencv_unchanged_mode(image)
+    if unchanged_mode is None:
+        return np.asarray(image)
+    converted = image.convert(unchanged_mode)
+    values = np.asarray(converted)
+    converted.close()
+    return values
+
+
+def _read_color_pil_image(image: Any) -> npt.NDArray[Any]:
+    """Decode oriented RGB pixels, retaining only the high byte of 16-bit samples.
+
+    Example:
+        ```pycon
+        >>> from PIL import Image
+        >>> samples = np.array([[129, 256]], dtype=np.uint16)
+        >>> with Image.fromarray(samples) as image:
+        ...     print(_read_color_pil_image(image).tolist())
+        [[[0, 0, 0], [1, 1, 1]]]
+
+        ```
+    """
+    if image.mode in {"I", "I;16", "I;16B", "I;16L"}:
+        values: npt.NDArray[Any] = np.asarray(_exif_oriented(image)).astype(np.float64)
+        # OpenCV discards the low byte of 16-bit samples. Rounding would
+        # brighten values such as 129 to 1 instead of keeping their high byte.
+        values = np.clip(np.floor(values / 256), 0, 255).astype(np.uint8)
+        if values.ndim == 2:
+            values = np.repeat(values[..., np.newaxis], 3, axis=2)
+        return values
+    return np.asarray(_exif_oriented(image).convert("RGB"))
+
+
+def _pil_to_bgr_values(values: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Return contiguous OpenCV channel order while preserving grayscale layouts.
+
+    Example:
+        ```pycon
+        >>> _pil_to_bgr_values(np.array([[[1, 2, 3, 4]]])).tolist()
+        [[[3, 2, 1, 4]]]
+
+        ```
+    """
     if values.ndim == 3 and values.shape[2] == 3:
         values = values[..., ::-1]
     elif values.ndim == 3 and values.shape[2] == 4:
@@ -626,8 +761,39 @@ def _read_pil_source(source: Any, flags: int) -> npt.NDArray[Any] | None:
     return np.ascontiguousarray(values)
 
 
+def _read_pil_source(source: Any, flags: int) -> npt.NDArray[Any] | None:
+    """Decode grayscale, BGR or BGRA arrays, preserving 16-bit PNG color samples."""
+    from PIL import Image
+
+    values: npt.NDArray[Any]
+    is_path = isinstance(source, (str, bytes, os.PathLike))
+    try:
+        data = b""
+        if flags == _IMREAD_UNCHANGED and not is_path:
+            # A stream is read once, so Pillow and the PNG decoder see the same bytes.
+            data = _read_source_bytes(source)
+            source = io.BytesIO(data)
+
+        # Pillow checks image dimensions on open, before decoding pixel data.
+        with Image.open(source) as image:
+            if flags == _IMREAD_GRAYSCALE:
+                values = _read_grayscale_pil_image(image)
+            elif flags == _IMREAD_UNCHANGED:
+                if is_path and image.format == "PNG":
+                    # Only a PNG needs its raw bytes, and only once Pillow has
+                    # accepted its header, so other files are never buffered.
+                    data = _read_source_bytes(source)
+                values = _read_unchanged_pil_image(image, data)
+            else:
+                values = _read_color_pil_image(image)
+    except (FileNotFoundError, OSError, ValueError):
+        return None
+
+    return _pil_to_bgr_values(values)
+
+
 def _imread(filename: str, flags: int = _IMREAD_COLOR) -> npt.NDArray[Any] | None:
-    """Read an image with Pillow as grayscale, BGR or BGRA arrays."""
+    """Read an image file as a grayscale, BGR or BGRA array."""
     return _read_pil_source(filename, flags)
 
 
@@ -635,8 +801,6 @@ def _imdecode(
     buf: npt.NDArray[Any], flags: int = _IMREAD_COLOR
 ) -> npt.NDArray[Any] | None:
     """Decode encoded image bytes as grayscale, BGR or BGRA arrays."""
-    import io
-
     data = np.asarray(buf, dtype=np.uint8).tobytes()
     return _read_pil_source(io.BytesIO(data), flags)
 
@@ -685,6 +849,177 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_COLOR_TYPES = {3: 2, 4: 6}
 
 
+def _parse_png_16bit_header(data: bytes) -> tuple[int, int, int] | None:
+    """Return width, height and channels for a supported 16-bit color PNG.
+
+    Example:
+        ```pycon
+        >>> data = _encode_png_16bit_color(np.zeros((2, 1, 3), dtype=np.uint16))
+        >>> _parse_png_16bit_header(data)
+        (1, 2, 3)
+
+        ```
+    """
+    if len(data) < 45 or not data.startswith(_PNG_SIGNATURE):
+        return None
+    length, tag, width, height, depth, color, compression, filtering, interlace = (
+        struct.unpack_from(">I4sIIBBBBB", data, len(_PNG_SIGNATURE))
+    )
+    header = (13, b"IHDR", 16, 0, 0, 0)
+    if (length, tag, depth, compression, filtering, interlace) != header:
+        return None
+    if not (0 < width < 2**31 and 0 < height < 2**31 and color in (2, 6)):
+        return None
+    channels = 3 if color == 2 else 4
+    return width, height, channels
+
+
+def _collect_png_payloads(
+    data: bytes, channels: int
+) -> tuple[list[memoryview], tuple[int, int, int] | None] | None:
+    """Collect consecutive IDAT payloads and an optional RGB transparency key.
+
+    The header has already been checked. Reject malformed chunk framing and
+    unsupported critical chunks, leaving CRCs unchecked.
+
+    Example:
+        ```pycon
+        >>> data = _encode_png_16bit_color(np.zeros((1, 1, 3), dtype=np.uint16))
+        >>> payloads, transparent = _collect_png_payloads(data, channels=3)
+        >>> len(payloads), transparent
+        (1, None)
+
+        ```
+    """
+    payloads: list[memoryview] = []
+    idat_end = None
+    transparent = None
+    offset, data_end = 33, len(data) - 12  # Skip the fixed IHDR and IEND framing.
+    if data[data_end:-4] != b"\0\0\0\0IEND":
+        return None
+    while offset + 12 <= data_end:
+        length, tag = struct.unpack_from(">I4s", data, offset)
+        end = offset + length + 12
+        if end > data_end:
+            return None
+        if tag == b"IDAT":
+            if idat_end is not None and offset != idat_end:
+                return None
+            payloads.append(memoryview(data)[offset + 8 : end - 4])
+            idat_end = end
+        elif tag == b"tRNS":
+            if channels != 3 or length != 6 or transparent is not None or payloads:
+                return None
+            transparent = cast(
+                tuple[int, int, int], struct.unpack_from(">3H", data, offset + 8)
+            )
+        elif tag != b"PLTE" and tag[:1].isupper():
+            return None
+        offset = end
+    if offset != data_end:
+        return None
+    return payloads, transparent
+
+
+def _inflate_png_rows(
+    payloads: list[memoryview], height: int, row_size: int
+) -> npt.NDArray[np.uint8] | None:
+    """Inflate one complete zlib stream with exactly the expected scanline bytes.
+
+    Example:
+        ```pycon
+        >>> payloads = [memoryview(zlib.compress(bytes(range(7))))]
+        >>> _inflate_png_rows(payloads, height=1, row_size=7).tolist()
+        [[0, 1, 2, 3, 4, 5, 6]]
+
+        ```
+    """
+    size = height * row_size
+    stream = zlib.decompressobj()
+    try:
+        raw = stream.decompress(b"".join(payloads), size + 1)
+    except (zlib.error, OverflowError):
+        return None
+    if len(raw) != size or not stream.eof or stream.unused_data:
+        return None
+    return np.frombuffer(raw, dtype=np.uint8).reshape(height, row_size)
+
+
+def _unfilter_png_pixels(
+    pixels: npt.NDArray[np.uint8], filters: npt.NDArray[np.uint8]
+) -> npt.NDArray[np.uint8]:
+    """Undo the validated scanline filters in byte order before decoding samples.
+
+    Example:
+        ```pycon
+        >>> pixels = np.ones((1, 2, 6), dtype=np.uint8)
+        >>> _unfilter_png_pixels(pixels, np.array([1], dtype=np.uint8))[..., 0].tolist()
+        [[1, 2]]
+
+        ```
+    """
+    if not np.any(filters):
+        return pixels
+    height, width, pixel_size = pixels.shape
+    # A diagonal's left, up and upper-left neighbors are on earlier diagonals.
+    # Zero padding supplies missing neighbors. Reconstruct the whole diagonal
+    # at once so the filters can use the bytes of already reconstructed pixels.
+    decoded = np.zeros((height + 1, width + 1, pixel_size), dtype=np.uint8)
+    for diagonal in range(height + width - 1):
+        y = np.arange(max(0, diagonal - width + 1), min(height, diagonal + 1))
+        x = diagonal - y
+        left = decoded[y + 1, x].astype(np.int16)
+        up = decoded[y, x + 1].astype(np.int16)
+        corner = decoded[y, x].astype(np.int16)
+        dl = np.abs(up - corner)
+        du = np.abs(left - corner)
+        dc = np.abs(left + up - 2 * corner)
+        # The closest predictor breaks ties in left, up, then corner order.
+        nearest = np.where(du <= dc, up, corner)
+        nearest = np.where(dl <= np.minimum(du, dc), left, nearest)
+        kind = filters[y, np.newaxis]
+        predictor = np.select(
+            [kind == 1, kind == 2, kind == 3, kind == 4],
+            [left, up, (left + up) // 2, nearest],
+        )
+        decoded[y + 1, x + 1] = (pixels[y, x] + predictor).astype(np.uint8)
+    return decoded[1:, 1:]
+
+
+def _decode_png_16bit_color(data: bytes) -> npt.NDArray[np.uint16] | None:
+    """Decode non-interlaced RGB(A) PNG samples that Pillow reduces to 8 bits.
+
+    Return native-endian RGB(A) uint16 samples, or None for unsupported or structurally
+    invalid input. Chunk CRCs are left unchecked.
+    """
+    header = _parse_png_16bit_header(data)
+    if header is None:
+        return None
+    width, height, channels = header
+    pixel_size = 2 * channels
+    row_size = 1 + width * pixel_size
+
+    chunks = _collect_png_payloads(data, channels)
+    if chunks is None:
+        return None
+    payloads, transparent = chunks
+    rows = _inflate_png_rows(payloads, height, row_size)
+    if rows is None:
+        return None
+    filters = rows[:, 0]
+    if np.any(filters > 4):
+        return None
+    pixels = rows[:, 1:].reshape(height, width, pixel_size)
+    pixels = _unfilter_png_pixels(pixels, filters)
+
+    # NumPy 1.21 requires the entire array to be contiguous for a dtype-size view.
+    values = np.ascontiguousarray(pixels).view(">u2").astype(np.uint16)
+    if transparent is not None:
+        alpha = np.where(np.all(values == transparent, axis=2), 0, 65535)
+        values = np.dstack((values, alpha.astype(np.uint16)))
+    return values
+
+
 def _opencv_encoder_values(
     image: npt.NDArray[Any], image_format: str | None
 ) -> npt.NDArray[Any]:
@@ -720,9 +1055,6 @@ def _encode_png_16bit_color(values: npt.NDArray[np.uint16]) -> bytes:
     Pillow has no 16-bit color modes, so the PNG is assembled here: a header, one zlib
     stream of unfiltered big-endian scanlines, and the end marker.
     """
-    import struct
-    import zlib
-
     height, width, channels = values.shape
     if height == 0 or width == 0:
         raise ValueError("PNG dimensions must be nonzero")

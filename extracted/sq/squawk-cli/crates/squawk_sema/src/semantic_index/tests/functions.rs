@@ -898,11 +898,11 @@ create function f(a int) returns int language sql as 'select 1';
 "), @"
     error: function `p` already exists with same argument types
       ╭▸ 
-    4 │ create procedure p(a int, out b int) language sql as 'select 1';
+    3 │ create procedure p(a int) language sql as 'select 1';
       ╰╴                 ━
     error: function `p` already exists with same argument types
       ╭▸ 
-    5 │ create procedure p(a int, inout b int) language sql as 'select 1';
+    4 │ create procedure p(a int, out b int) language sql as 'select 1';
       ╰╴                 ━
     error: function `f` already exists with same argument types
       ╭▸ 
@@ -1777,5 +1777,327 @@ select percentile_cont('x') within group (order by 1);
       ╭▸ 
     8 │ select percentile_cont('x') within group (order by 1);
       ╰╴                       ━━━
+    ");
+}
+
+#[test]
+fn sql_function_composite_param_field() {
+    assert_snapshot!(check("
+create table onek (unique2 int);
+create function f(t onek) returns int as $$ select t.unique2; $$ language sql;
+create function g(t onek) returns int as $$ select t.nope; $$ language sql;
+"), @"
+    error: column `nope` does not exist
+      ╭▸ 
+    4 │ create function g(t onek) returns int as $$ select t.nope; $$ language sql;
+      ╰╴                                                     ━━━━
+    ");
+}
+
+#[test]
+fn procedure_signature_lookup() {
+    assert_snapshot!(check("
+create procedure p(out a int, in b int)
+  language sql
+  as 'select 1';
+create procedure p(in a int, in b int)
+  language sql
+  as 'select 1';
+create or replace procedure p(in b int, out a int)
+  language sql
+  as 'select 1';
+drop procedure p(int, int);
+drop procedure p(out int, in int);
+drop procedure p(int, int);
+drop procedure p(int, int);
+create procedure q(out a int, in b int)
+  language sql
+  as 'select 1';
+drop routine q(int, int);
+create procedure r(out a int, in b int)
+  language sql
+  as 'select 1';
+drop procedure r(in int, in int);
+drop procedure r(int);
+create procedure u(out a int, in b int)
+  language sql
+  as 'select 1';
+create function u(b int) returns int
+  language sql
+  as 'select 1';
+"), @"
+    error: procedure `p` is not unique
+       ╭▸ 
+    11 │ drop procedure p(int, int);
+       ╰╴               ━
+    error: procedure `p(int4, int4)` does not exist
+       ╭▸ 
+    14 │ drop procedure p(int, int);
+       ╰╴               ━
+    error: procedure `r(int4, int4)` does not exist
+       ╭▸ 
+    22 │ drop procedure r(in int, in int);
+       ╰╴               ━
+    error: function `u` already exists with same argument types
+       ╭▸ 
+    27 │ create function u(b int) returns int
+       ╰╴                ━
+    ");
+}
+
+#[test]
+fn drop_if_exists_missing_arg_type() {
+    assert_snapshot!(check("
+create function foo(int) returns int
+  language sql
+  as 'select 1';
+drop function if exists foo(no_such_type);
+drop function if exists foo(no_such_type[]);
+select foo(1);
+drop aggregate if exists foo(no_such_type);
+drop aggregate if exists foo(int order by no_such_type);
+drop procedure if exists foo(no_such_type);
+drop routine if exists foo(no_such_type);
+drop function foo(no_such_type);
+alter function foo(no_such_type) immutable;
+"), @"
+    error: type `no_such_type` does not exist
+       ╭▸ 
+    12 │ drop function foo(no_such_type);
+       ╰╴                  ━━━━━━━━━━━━
+    error: type `no_such_type` does not exist
+       ╭▸ 
+    13 │ alter function foo(no_such_type) immutable;
+       ╰╴                   ━━━━━━━━━━━━
+    ");
+}
+
+#[test]
+fn ambiguous_procedure_out_params() {
+    assert_snapshot!(check("
+create procedure p(out a int, in b int)
+  language sql
+  as 'select 1';
+create procedure p(in a int, in b int)
+  language sql
+  as 'select 1';
+call p(null, 1);
+call p(1, 1);
+call p(a => 1, b => 1);
+create procedure q(out a int, in b int)
+  language sql
+  as 'select 1';
+create procedure q(in b int, in c int)
+  language sql
+  as 'select 1';
+call q(null, 1);
+call q(b => 1, c => 1);
+create procedure r(out a text, in b int)
+  language sql
+  as 'select ''a''';
+create procedure r(in a int, in b int)
+  language sql
+  as 'select 1';
+call r(null, 1);
+call r(1, 1);
+create schema zs;
+create procedure zs.s(out a int, in b int)
+  language sql
+  as 'select 1';
+create procedure s(in a int, in b int)
+  language sql
+  as 'select 1';
+set search_path = zs, public;
+call s(null, 1);
+set search_path = public;
+create procedure u(inout a int, in b int)
+  language sql
+  as 'select 1';
+create procedure u(inout a int, out b int)
+  language sql
+  as 'select 1, 1';
+call u(1, 1);
+create procedure w(out a int, in b int)
+  language sql
+  as 'select 1';
+create or replace procedure w(in b int, out a int)
+  language sql
+  as 'select 1';
+call w(1, null);
+"), @"
+    error: procedure `p` is not unique
+      ╭▸ 
+    8 │ call p(null, 1);
+      ╰╴     ━
+    error: procedure `p` is not unique
+      ╭▸ 
+    9 │ call p(1, 1);
+      ╰╴     ━
+    error: procedure `p` is not unique
+       ╭▸ 
+    10 │ call p(a => 1, b => 1);
+       ╰╴     ━
+    error: procedure `q` is not unique
+       ╭▸ 
+    17 │ call q(null, 1);
+       ╰╴     ━
+    error: procedure `u` is not unique
+       ╭▸ 
+    43 │ call u(1, 1);
+       ╰╴     ━
+    ");
+}
+
+#[test]
+fn alter_function_set_schema_setting() {
+    assert_snapshot!(check("
+create function f() returns int language sql as 'select 1';
+alter function f() set schema 'public';
+"), @"no diagnostics");
+}
+
+#[test]
+fn drop_function_ignores_out_arg_types() {
+    assert_snapshot!(check("
+create function f() returns int language sql as 'select 1';
+drop function f(out nosuch.a%type);
+drop function if exists f(out nosuch.a%type);
+"), @"no diagnostics");
+}
+
+#[test]
+fn normalize_ignores_user_functions() {
+    assert_snapshot!(check(r#"
+create schema zz;
+set search_path = zz, public;
+create function zz.normalize(int) returns int
+  language sql
+  as 'select $1';
+create function "normalize"(int, int) returns int
+  language sql
+  as 'select $1 + $2';
+select zz.normalize(1), "normalize"(1), "normalize"(1, 2);
+select normalize(1);
+"#), @"
+    error: function `normalize` does not exist
+       ╭▸ 
+    11 │ select normalize(1);
+       ╰╴       ━━━━━━━━━
+    ");
+}
+
+#[test]
+fn normalize_form() {
+    assert_snapshot!(check("
+select
+  normalize('a', nfc),
+  normalize('a', nfd),
+  normalize('a', nfkc),
+  normalize('a', nfkd);
+"), @"no diagnostics");
+}
+
+#[test]
+fn function_qualified_param_field() {
+    assert_snapshot!(check("
+create type ht as (
+  name text
+);
+create table equipment (
+  name text,
+  hobby text
+);
+create function equipment_named(hobby ht) returns setof equipment
+  language sql
+  as $$
+  select * from equipment eq where eq.hobby = equipment_named.hobby.name
+$$;
+create function equipment_named_bad(hobby ht) returns setof equipment
+  language sql
+  as $$
+  select * from equipment eq where eq.hobby = equipment_named_bad.hobby.nosuch
+$$;
+"), @"
+    error: column `nosuch` does not exist
+       ╭▸ 
+    17 │   select * from equipment eq where eq.hobby = equipment_named_bad.hobby.nosuch
+       ╰╴                                                                        ━━━━━━
+    ");
+}
+
+#[test]
+fn check_function_bodies_off() {
+    assert_snapshot!(check("
+set check_function_bodies = false;
+create function f1() returns int
+  language sql
+  as 'select a from t';
+create function f2() returns int
+  language sql
+  return (select a from t);
+create procedure p1()
+  language sql
+  as $$insert into t values (1)$$;
+reset check_function_bodies;
+
+create function f3() returns int
+  language sql
+  as 'select a from t';
+
+begin;
+set local check_function_bodies = off;
+create function f4() returns int
+  language sql
+  as 'select a from t';
+commit;
+create function f5() returns int
+  language sql
+  as 'select a from t';
+
+set local check_function_bodies = off;
+create function f6() returns int
+  language sql
+  as 'select a from t';
+
+begin;
+set check_function_bodies = off;
+rollback;
+create function f7() returns int
+  language sql
+  as 'select a from t';
+
+set check_function_bodies = 0;
+create function f8() returns int
+  language sql
+  as 'select a from t';
+set check_function_bodies to default;
+create function f9() returns int
+  language sql
+  as 'select a from t';
+"), @"
+    error: relation `t` does not exist
+      ╭▸ 
+    8 │   return (select a from t);
+      ╰╴                        ━
+    error: relation `t` does not exist
+       ╭▸ 
+    16 │   as 'select a from t';
+       ╰╴                    ━
+    error: relation `t` does not exist
+       ╭▸ 
+    26 │   as 'select a from t';
+       ╰╴                    ━
+    error: relation `t` does not exist
+       ╭▸ 
+    31 │   as 'select a from t';
+       ╰╴                    ━
+    error: relation `t` does not exist
+       ╭▸ 
+    38 │   as 'select a from t';
+       ╰╴                    ━
+    error: relation `t` does not exist
+       ╭▸ 
+    47 │   as 'select a from t';
+       ╰╴                    ━
     ");
 }

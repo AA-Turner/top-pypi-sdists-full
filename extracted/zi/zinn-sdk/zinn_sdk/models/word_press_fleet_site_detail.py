@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.word_press_allowance import WordPressAllowance
     from ..models.word_press_component import WordPressComponent
     from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities
+    from ..models.word_press_fleet_site_site_mode_type_0 import WordPressFleetSiteSiteModeType0
     from ..models.word_press_site_label import WordPressSiteLabel
     from ..models.word_press_snapshot import WordPressSnapshot
 
@@ -107,6 +108,8 @@ class WordPressFleetSiteDetail:
         plugins (list[WordPressComponent]):
         themes (list[WordPressComponent]):
         admins (list[WordPressAdmin]):
+        site_mode (None | Unset | WordPressFleetSiteSiteModeType0): P3-136: the site is showing its coming-soon or
+            maintenance page. `null` when live.
         adopted_installs (list[WordPressAdoptedInstallSummary] | Unset): The WordPress copies in this site's sub-folders
             that are managed here (P3-062), by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
             `adoptWordPressInstall` and `detachWordPressInstall`.
@@ -140,10 +143,12 @@ class WordPressFleetSiteDetail:
     plugins: list[WordPressComponent]
     themes: list[WordPressComponent]
     admins: list[WordPressAdmin]
+    site_mode: None | Unset | WordPressFleetSiteSiteModeType0 = UNSET
     adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.word_press_fleet_site_site_mode_type_0 import WordPressFleetSiteSiteModeType0  # noqa: PLC0415
         from ..models.word_press_snapshot import WordPressSnapshot  # noqa: PLC0415
 
         site_id = str(self.site_id)
@@ -223,6 +228,14 @@ class WordPressFleetSiteDetail:
             admins_item = admins_item_data.to_dict()
             admins.append(admins_item)
 
+        site_mode: dict[str, Any] | None | Unset
+        if isinstance(self.site_mode, Unset):
+            site_mode = UNSET
+        elif isinstance(self.site_mode, WordPressFleetSiteSiteModeType0):
+            site_mode = self.site_mode.to_dict()
+        else:
+            site_mode = self.site_mode
+
         adopted_installs: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.adopted_installs, Unset):
             adopted_installs = []
@@ -264,6 +277,8 @@ class WordPressFleetSiteDetail:
                 "admins": admins,
             }
         )
+        if site_mode is not UNSET:
+            field_dict["site_mode"] = site_mode
         if adopted_installs is not UNSET:
             field_dict["adopted_installs"] = adopted_installs
 
@@ -276,6 +291,7 @@ class WordPressFleetSiteDetail:
         from ..models.word_press_allowance import WordPressAllowance  # noqa: PLC0415
         from ..models.word_press_component import WordPressComponent  # noqa: PLC0415
         from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities  # noqa: PLC0415
+        from ..models.word_press_fleet_site_site_mode_type_0 import WordPressFleetSiteSiteModeType0  # noqa: PLC0415
         from ..models.word_press_site_label import WordPressSiteLabel  # noqa: PLC0415
         from ..models.word_press_snapshot import WordPressSnapshot  # noqa: PLC0415
 
@@ -387,6 +403,23 @@ class WordPressFleetSiteDetail:
 
             admins.append(admins_item)
 
+        def _parse_site_mode(data: object) -> None | Unset | WordPressFleetSiteSiteModeType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                site_mode_type_0 = WordPressFleetSiteSiteModeType0.from_dict(data)
+
+                return site_mode_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | WordPressFleetSiteSiteModeType0, data)
+
+        site_mode = _parse_site_mode(d.pop("site_mode", UNSET))
+
         _adopted_installs = d.pop("adopted_installs", UNSET)
         adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
         if _adopted_installs is not UNSET:
@@ -425,6 +458,7 @@ class WordPressFleetSiteDetail:
             plugins=plugins,
             themes=themes,
             admins=admins,
+            site_mode=site_mode,
             adopted_installs=adopted_installs,
         )
 

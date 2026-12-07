@@ -4,23 +4,23 @@ import json
 import re
 import sys
 from dataclasses import FrozenInstanceError
-from pathlib import Path
 from types import ModuleType
 
 import pytest
 from blockether.vis import activity
+from sdk_paths import VIS
 
 
 @pytest.fixture
 def recipe(monkeypatch):
-    document = Path(__file__).parents[3] / "resources/vis-docs/extension-design.md"
+    document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
         r"```python\n# ci_report.py\n(.*?)\n```", document.read_text(), re.S
     )[1]
     module = ModuleType("ci_report_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, module.ext.to_declaration()
+    return module, module.ext._compile()._spec()
 
 
 def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_path):

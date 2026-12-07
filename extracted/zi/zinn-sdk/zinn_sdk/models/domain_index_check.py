@@ -35,7 +35,10 @@ class DomainIndexCheck:
             sample_urls (list[str] | Unset): A few URLs the search engine returned, so a customer can confirm the right site
                 was matched. Evidence, not a sitemap — capped at five.
             next_check_at (datetime.datetime | None | Unset): When this domain is next due for an automatic check. Indexed
-                sites are re-checked monthly, missing ones daily, and unknown ones within hours.
+                sites are re-checked monthly, missing ones daily, and unknown ones within hours. On the site door (`GET
+                /v1/sites/{siteId}/index-check`) a `never_checked` site carries the date its FIRST automatic check runs (a week
+                after the site was created, or now once that is past); `null` when the sweep will not check it (a preview
+                hostname, or a site that is not live).
     """
 
     fqdn: str

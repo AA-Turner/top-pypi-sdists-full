@@ -32,6 +32,8 @@ flow_editor/org_id,ws_id,flow_folder_id:
     - flow_execute_sandbox/org_id,ws_id,flow_folder_id
     # the Add Node pane lists connections; workspace-wide, as connections have no folder
     - connection_viewer/org_id,ws_id
+    # attaching a flow lists the Triggers; workspace-wide, as Triggers have no folder
+    - trigger_viewer/org_id,ws_id
     # test runs land in sandbox decision history; workspace-wide, as decision history has no folder
     - dh_viewer_sandbox/org_id,ws_id
     - w:flows/org_id,ws_id,flow_folder_id,{env=*}
@@ -93,6 +95,13 @@ connection_editor/org_id,ws_id:
 integration_builder/org_id,ws_id:
     - connection_editor/org_id,ws_id
     - w:workspace_integration_builder/org_id,ws_id
+
+# Triggers in workspace settings; attaching a flow to one is a right on the flow
+trigger_viewer/org_id,ws_id:
+    - r:workspace_trigger/org_id,ws_id
+trigger_editor/org_id,ws_id:
+    - trigger_viewer/org_id,ws_id
+    - w+d:workspace_trigger/org_id,ws_id
 
 # P141c decision-history roles, carved verbatim from ws_editor (capability-neutral)
 dh_viewer_sandbox/org_id,ws_id:

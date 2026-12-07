@@ -4,7 +4,7 @@ log = logging.getLogger(__name__)
 from ..types.native import Dictionary, Array, IndirectReference, Name
 from ..types.objects import DictBasedObject
 from ..types.objects import Page
-from ..exceptions import ResourceException
+from ..exceptions import ParserException, ResourceException
 
 
 class _LazyResourceMap(object):
@@ -94,6 +94,7 @@ class Resources(object):
 
     def __init__(self, **kwargs):
         self._font_references = kwargs.pop('_font_references', {})
+        self._xobject_references = kwargs.pop('_xobject_references', {})
         invalid_resources = kwargs.pop('_invalid_resources', {})
 
         def resource_value(name, default):
@@ -113,6 +114,10 @@ class Resources(object):
     def font_reference(self, name):
         """Return the original indirect reference for a font, if available."""
         return self._font_references.get(name)
+
+    def xobject_reference(self, name):
+        """Return the original indirect reference for an XObject, if available."""
+        return self._xobject_references.get(name)
 
     @classmethod
     def from_page(cls, page: Page, resources_stack=None, intent=None, lazy=False):
@@ -141,19 +146,19 @@ class Resources(object):
             resources_stack.append(node.Resources)
 
         # get parent pages tree nodes (Pages objects)
-        while node.Parent:
-            node = node.Parent
+        for node in _ancestors(node):
             if node.Resources:
                 resources_stack.append(node.Resources)
 
         # build resources inheriting from parents if missing
         kwargs = {}
         font_references = {}
+        xobject_references = {}
         while resources_stack:
             res = resources_stack.pop()
             try:
                 entries = res.items()
-            except AttributeError as error:
+            except (AttributeError, TypeError) as error:
                 raise ResourceException(
                     "Page resources must be a dictionary.",
                     resource="dictionary",
@@ -169,12 +174,18 @@ class Resources(object):
                     for k, v in dict_or_array.items():
                         kwargs[entry][k] = v
                         if entry == 'Font':
-                            reference = _raw_reference(dict_or_array, k)
-                            if reference is None:
-                                font_references.pop(k, None)
-                            else:
-                                font_references[k] = reference
+                            _track_reference(font_references, dict_or_array, k)
+                        elif entry == 'XObject':
+                            _track_reference(xobject_references, dict_or_array, k)
                 elif isinstance(dict_or_array, Array):
+                    if entry != 'ProcSet':
+                        if entry not in cls._fields:
+                            continue
+                        raise ResourceException(
+                            "PDF resource {!r} must be a dictionary.".format(entry),
+                            resource=str(entry),
+                            recovery_action="repair the page resource dictionary or use another PDF",
+                        )
                     if entry not in kwargs:
                         kwargs[entry] = set()
                     try:
@@ -183,7 +194,7 @@ class Resources(object):
                                 kwargs[entry].add(pname)
                             else:
                                 kwargs[entry].update(pname)
-                    except (AttributeError, TypeError, ValueError) as error:
+                    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
                         raise ResourceException(
                             "PDF resource {!r} has invalid array values.".format(entry),
                             resource=str(entry),
@@ -202,6 +213,7 @@ class Resources(object):
                     )
 
         kwargs['_font_references'] = font_references
+        kwargs['_xobject_references'] = xobject_references
         return Resources(**kwargs)
 
     @classmethod
@@ -225,14 +237,14 @@ class Resources(object):
         if page_resources:
             resources_stack.append(page_resources)
 
-        while node.Parent:
-            node = node.Parent
+        for node in _ancestors(node):
             parent_resources = node.Resources
             if parent_resources:
                 resources_stack.append(parent_resources)
 
         raw_fields = {}
         font_references = {}
+        xobject_references = {}
         invalid_resources = {}
 
         while resources_stack:
@@ -248,11 +260,9 @@ class Resources(object):
                     for key, item in _raw_items(value):
                         target[key] = item
                         if entry == 'Font':
-                            reference = _raw_reference(value, key)
-                            if reference is None:
-                                font_references.pop(key, None)
-                            else:
-                                font_references[key] = reference
+                            _track_reference(font_references, value, key)
+                        elif entry == 'XObject':
+                            _track_reference(xobject_references, value, key)
                 elif isinstance(value, Array):
                     if entry != 'ProcSet':
                         error = ResourceException(
@@ -274,7 +284,7 @@ class Resources(object):
                                 raw_fields[entry].add(pname)
                             else:
                                 raw_fields[entry].update(pname)
-                    except (AttributeError, TypeError, ValueError) as cause:
+                    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as cause:
                         error = ResourceException(
                             "PDF resource {!r} has invalid array values.".format(entry),
                             resource=str(entry),
@@ -310,8 +320,32 @@ class Resources(object):
             if isinstance(values, set)
         )
         kwargs["_font_references"] = font_references
+        kwargs["_xobject_references"] = xobject_references
         kwargs["_invalid_resources"] = invalid_resources
         return cls(**kwargs)
+
+
+def _ancestors(node):
+    """Yield the /Parent chain of a page-tree node, nearest first.
+
+    A cyclic chain raises :class:`ParserException` instead of looping forever.
+    """
+    seen = set()
+    while node.Parent:
+        reference = _raw_reference(node, 'Parent')
+        key = (reference.num, reference.gen) if reference is not None else id(node)
+        if key in seen:
+            raise ParserException(
+                "Cyclic page tree: a /Parent chain loops back on itself",
+                recovery_action="repair the page tree /Parent entries or use another PDF",
+            )
+        seen.add(key)
+        parent = node.Parent
+        if not isinstance(parent, DictBasedObject):
+            log.warning("Ignoring a /Parent that is not a dictionary: the page tree ends here")
+            return
+        node = parent
+        yield node
 
 
 def _raw_reference(dictionary, key):
@@ -320,6 +354,14 @@ def _raw_reference(dictionary, key):
     else:
         value = dictionary.get(key)
     return value if isinstance(value, IndirectReference) else None
+
+
+def _track_reference(references, dictionary, key):
+    reference = _raw_reference(dictionary, key)
+    if reference is None:
+        references.pop(key, None)
+    else:
+        references[key] = reference
 
 
 def _raw_items(dictionary):
@@ -331,7 +373,7 @@ def _raw_items(dictionary):
         ]
     try:
         return list(dictionary.items())
-    except AttributeError as error:
+    except (AttributeError, TypeError) as error:
         raise ResourceException(
             "Page resources must be a dictionary.",
             resource="dictionary",

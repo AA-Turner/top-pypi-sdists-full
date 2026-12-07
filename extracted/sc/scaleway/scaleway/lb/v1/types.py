@@ -451,14 +451,37 @@ class Ip:
     The zone the IP address is in.
     """
 
+    srn: str
+    """
+    The SRN of the IP address.
+    """
+
     lb_id: Optional[str] = None
     """
     Load Balancer ID.
     """
 
+    ipam_ip_id: Optional[str] = None
+    """
+    ID of the IPAM IP address associated with the flexible IP.
+    """
+
     region: Optional[ScwRegion] = None
     """
     The region the IP address is in.
+    """
+
+
+@dataclass
+class IpamIP:
+    id: str
+    """
+    IPAM IP ID.
+    """
+
+    ip_address: str
+    """
+    Actual IP address.
     """
 
 
@@ -476,6 +499,16 @@ class Subscriber:
     name: str
     """
     Subscriber name.
+    """
+
+    zone: ScwZone
+    """
+    The zone the subscriber is in.
+    """
+
+    srn: str
+    """
+    The SRN of the subscriber.
     """
 
     email_config: Optional[SubscriberEmailConfig] = None
@@ -572,6 +605,11 @@ class Lb:
     List of IP addresses attached to the Load Balancer.
     """
 
+    ipam_ips: list[IpamIP]
+    """
+    List of public IPAM IP addresses attached to the Load Balancer.
+    """
+
     tags: list[str]
     """
     Load Balancer tags.
@@ -610,6 +648,11 @@ class Lb:
     zone: ScwZone
     """
     The zone the Load Balancer is in.
+    """
+
+    srn: str
+    """
+    The SRN of the Load Balancer.
     """
 
     subscriber: Optional[Subscriber] = None
@@ -701,6 +744,16 @@ class Backend:
     proxy_protocol: ProxyProtocol
     """
     Protocol to use between the Load Balancer and backend servers. Allows the backend servers to be informed of the client's real IP address. The PROXY protocol must be supported by the backend servers' software.
+    """
+
+    zone: ScwZone
+    """
+    The zone the backend is in.
+    """
+
+    srn: str
+    """
+    The SRN of the backend.
     """
 
     health_check: Optional[HealthCheck] = None
@@ -821,6 +874,16 @@ class Certificate:
     Certificate name.
     """
 
+    zone: ScwZone
+    """
+    The zone the certificate is in.
+    """
+
+    srn: str
+    """
+    The SRN of the certificate.
+    """
+
     not_valid_before: Optional[datetime] = None
     """
     Lower validity bound.
@@ -928,6 +991,16 @@ class Frontend:
     enable_access_logs: bool
     """
     Defines whether to enable access logs on the frontend.
+    """
+
+    zone: ScwZone
+    """
+    The zone the frontend is in.
+    """
+
+    srn: str
+    """
+    The SRN of the frontend.
     """
 
     backend: Optional[Backend] = None
@@ -1074,6 +1147,16 @@ class Acl:
     ACL description.
     """
 
+    zone: ScwZone
+    """
+    The zone the ACL is in.
+    """
+
+    srn: str
+    """
+    The SRN of the ACL.
+    """
+
     match: Optional[AclMatch] = None
     """
     ACL match filter object. One of `ip_subnet`, `ips_edge_services` or `http_filter` & `http_filter_value` are required.
@@ -1171,6 +1254,11 @@ class LbType:
     The zone the Load Balancer stock is in.
     """
 
+    srn: str
+    """
+    The SRN of the Load Balancer offer type.
+    """
+
     region: Optional[ScwRegion] = None
     """
     The region the Load Balancer stock is in.
@@ -1192,6 +1280,16 @@ class Route:
     backend_id: str
     """
     ID of the target backend.
+    """
+
+    zone: ScwZone
+    """
+    The zone the route is in.
+    """
+
+    srn: str
+    """
+    The SRN of the route.
     """
 
     match: Optional[RouteMatch] = None
@@ -1601,6 +1699,11 @@ class CreateLbRequest:
     List of IP IDs to attach to the Load Balancer.
     """
 
+    ipam_ip_ids: Optional[list[str]] = field(default_factory=list)
+    """
+    List of IPAM IP IDs to attach to the Load Balancer.
+    """
+
     tags: Optional[list[str]] = field(default_factory=list)
     """
     List of tags for the Load Balancer.
@@ -1727,12 +1830,17 @@ class DeleteLbRequest:
 
     release_ip: bool
     """
-    Defines whether the Load Balancer's flexible IP should be deleted. Set to true to release the flexible IP, or false to keep it available in your account for future Load Balancers.
+    Defines whether the Load Balancer's flexible IP should be deleted. Set to true to release the flexible IP, or false to keep it available in your account for future Load Balancers. This flag only works for Flexible IPs; IPAM IPs are only detached regardless.
     """
 
     region: Optional[ScwRegion] = None
     """
     Region to target. If none is passed will use default region from the config.
+    """
+
+    migrate_flexip_to_ipam: Optional[bool] = False
+    """
+    If true and one or several ips of the LB are legacy flexible IP, they will be migrated to IPAM, free to use in other Scaleway products.
     """
 
 
@@ -2185,6 +2293,11 @@ class ListIPsRequest:
     tags: Optional[list[str]] = field(default_factory=list)
     """
     Tag to filter for, only IPs with one or more matching tags will be returned.
+    """
+
+    attached: Optional[bool] = False
+    """
+    Defines whether to filter only for Flexible IPs which are attached to a Load Balancer.
     """
 
 
@@ -2956,6 +3069,24 @@ class ZonedApiAddBackendServersRequest:
 
 
 @dataclass
+class ZonedApiAttachIpamIPRequest:
+    lb_id: str
+    """
+    Load Balancer ID.
+    """
+
+    ipam_ip_ids: list[str]
+    """
+    ID of an IPAM IP address to attach to the Load Balancer.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
 class ZonedApiAttachPrivateNetworkRequest:
     lb_id: str
     """
@@ -3300,6 +3431,11 @@ class ZonedApiCreateLbRequest:
     List of IP IDs to attach to the Load Balancer.
     """
 
+    ipam_ip_ids: Optional[list[str]] = field(default_factory=list)
+    """
+    List of IPAM IP IDs to attach to the Load Balancer.
+    """
+
     tags: Optional[list[str]] = field(default_factory=list)
     """
     List of tags for the Load Balancer.
@@ -3426,12 +3562,17 @@ class ZonedApiDeleteLbRequest:
 
     release_ip: bool
     """
-    Defines whether the Load Balancer's flexible IP should be deleted. Set to true to release the flexible IP, or false to keep it available in your account for future Load Balancers.
+    Defines whether the Load Balancer's flexible IP should be deleted. Set to true to release the flexible IP, or false to keep it available in your account for future Load Balancers. This flag only works for Flexible IPs; IPAM IPs are only detached regardless.
     """
 
     zone: Optional[ScwZone] = None
     """
     Zone to target. If none is passed will use default zone from the config.
+    """
+
+    migrate_flexip_to_ipam: Optional[bool] = False
+    """
+    If true and one or several ips of the LB are legacy flexible IP, they will be migrated to IPAM, free to use in other Scaleway products.
     """
 
 
@@ -3813,6 +3954,11 @@ class ZonedApiListIPsRequest:
     Tag to filter for, only IPs with one or more matching tags will be returned.
     """
 
+    attached: Optional[bool] = False
+    """
+    Defines whether to filter only for Flexible IPs which are attached to a Load Balancer.
+    """
+
 
 @dataclass
 class ZonedApiListLbPrivateNetworksRequest:
@@ -4075,6 +4221,19 @@ class ZonedApiSubscribeToLbRequest:
     subscriber_id: str
     """
     Subscriber ID.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
+class ZonedApiTransferToIpamRequest:
+    ip_id: str
+    """
+    ID of the LB Flexible IP to transfer to IPAM.
     """
 
     zone: Optional[ScwZone] = None

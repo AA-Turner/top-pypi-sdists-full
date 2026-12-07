@@ -8,7 +8,6 @@ import json
 import subprocess
 import sys
 import threading
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -28,14 +27,14 @@ from blockether.vis import (
 )
 from blockether.vis.activity import Activity
 from jsonschema import validate
+from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
 _SNAPSHOT = b"VISSNAP\0\xff\x04\x00"
 _SESSION_PATH = "/v1/sessions"
 _SCHEMA = json.loads(
     (
-        Path(__file__).resolve().parents[2]
-        / "vis-contract/resources/vis-contract/schema/gateway.json"
+        CONTRACT / "schema/gateway.json"
     ).read_text()
 )["$defs"]
 _TURN = {

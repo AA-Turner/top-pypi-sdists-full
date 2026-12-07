@@ -2,7 +2,6 @@
 
 import base64
 import json
-from pathlib import Path
 
 import pytest
 from blockether.vis import _contracts
@@ -12,10 +11,10 @@ from blockether.vis._ui_runtime import (
     probe_media,
     source_fields,
 )
+from sdk_paths import CONTRACT
 
 FIXTURE = (
-    Path(__file__).resolve().parents[2]
-    / "vis-contract/resources/vis-contract/fixtures/ui-media.json"
+    CONTRACT / "fixtures/ui-media.json"
 )
 _FIXTURE = json.loads(FIXTURE.read_text(encoding="utf-8"))
 CASES = _FIXTURE["cases"] + _FIXTURE["arrow_cases"]

@@ -1,0 +1,427 @@
+"""POSIX pseudo-terminal and pipe ownership for the background-process server."""
+
+import contextlib
+import ctypes
+import errno
+import fcntl
+import os
+import pty
+import pwd
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+from _thread import LockType
+from dataclasses import dataclass, field
+
+from ..shell import resolve_command_shell
+from .backend import ProcessBackend, ProcessHandle, helper_python_command
+from .protocol import (
+    CLEAN_ENV_LANG,
+    CLEAN_ENV_NETWORK_NAMES,
+    CLEAN_ENV_PATH,
+    PROCESS_STOP_GRACE_SECONDS,
+    STDERR_TAIL_BYTES,
+    ProcessCommandEnvironment,
+    ProcessEnvBase,
+    ProcessProtocolError,
+    ProcessStdio,
+)
+
+CONTROL_BYTES = {
+    "ctrl_c": b"\x03",
+    "ctrl_d": b"\x04",
+    "ctrl_z": b"\x1a",
+    "esc": b"\x1b",
+    "tab": b"\x09",
+    "enter": b"\r",
+    "backspace": b"\x7f",
+    "up": b"\x1b[A",
+    "down": b"\x1b[B",
+    "left": b"\x1b[D",
+    "right": b"\x1b[C",
+}
+_WRITE_RETRY_SECONDS = 1.0
+# A pipes process, such as a stdio MCP server, reads its input only between requests, so a
+# write to it also waits before the first byte. The limit stays under the client's 10 s
+# response timeout.
+_PIPES_WRITE_SECONDS = 5.0
+_PR_SET_CHILD_SUBREAPER = 36
+
+_CHILD_BOOTSTRAP = """\
+import fcntl
+import os
+import signal
+import sys
+import termios
+
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
+"""
+
+
+@dataclass(slots=True)
+class PosixProcessHandle(ProcessHandle):
+    process: subprocess.Popen[bytes]
+    # Both are the terminal's master descriptor unless the process uses pipes.
+    input_fd: int
+    output_fd: int
+    stdio: ProcessStdio = "terminal"
+    # A pipes process only: its stderr pipe, -1 once closed.
+    stderr_fd: int = -1
+    stderr_tail: bytearray | None = None
+    stopping: bool = False
+    terminal_closed: bool = False
+    _terminal_lock: LockType = field(default_factory=threading.Lock, repr=False)
+    _reap_lock: LockType = field(default_factory=threading.Lock, repr=False)
+
+    def poll(self) -> int | None:
+        return self.process.poll()
+
+    def wait(self) -> int:
+        return self.process.wait()
+
+    def write(self, value: bytes) -> int:
+        with self._terminal_lock:
+            if self.terminal_closed:
+                raise OSError(errno.EBADF, "terminal input is closed")
+            pipes = self.stdio == "pipes"
+            total = 0
+            deadline = time.monotonic() + (_PIPES_WRITE_SECONDS if pipes else _WRITE_RETRY_SECONDS)
+            while total < len(value):
+                blocked: BlockingIOError | None = None
+                try:
+                    written = os.write(self.input_fd, value[total:])
+                except BlockingIOError as error:
+                    blocked = error
+                    written = 0
+                if written:
+                    total += written
+                    continue
+                if total == 0 and not pipes:
+                    return 0
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    _, writable, _ = select.select([], [self.input_fd], [], remaining)
+                    if writable:
+                        continue
+                if total == 0:
+                    return 0
+                raise blocked or BlockingIOError(errno.EAGAIN, "terminal write would block")
+            return total
+
+    def read(self, max_bytes: int = 65_536) -> bytes | None:
+        self._reap_adopted_descendants()
+        descriptors = [self.output_fd] if self.stderr_fd < 0 else [self.output_fd, self.stderr_fd]
+        readable, _, _ = select.select(descriptors, [], [], 0.1)
+        if self.stderr_fd in readable:
+            self.read_stderr()
+        if self.output_fd not in readable:
+            return None
+        try:
+            output = os.read(self.output_fd, max_bytes)
+        except BlockingIOError:
+            return None
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            output = b""
+        return output
+
+    def read_stderr(self) -> None:
+        if self.stderr_fd < 0:
+            return
+        assert self.stderr_tail is not None
+        try:
+            chunk = os.read(self.stderr_fd, 65_536)
+        except BlockingIOError:
+            return
+        if not chunk:
+            os.close(self.stderr_fd)
+            self.stderr_fd = -1
+            return
+        self.stderr_tail += chunk
+        del self.stderr_tail[:-STDERR_TAIL_BYTES]
+
+    def group_is_alive(self) -> bool:
+        self._reap_adopted_descendants()
+        try:
+            os.killpg(self.process.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def _reap_adopted_descendants(self) -> None:
+        if sys.platform != "linux":
+            return
+        with self._reap_lock:
+            while True:
+                try:
+                    child = os.waitid(
+                        os.P_PGID,
+                        self.process.pid,
+                        os.WEXITED | os.WNOHANG | os.WNOWAIT,
+                    )
+                except ChildProcessError:
+                    return
+                if child is None:
+                    return
+                if child.si_pid == self.process.pid:
+                    self.process.poll()
+                    continue
+                with contextlib.suppress(ChildProcessError):
+                    os.waitid(os.P_PID, child.si_pid, os.WEXITED | os.WNOHANG)
+
+    def wait_for_group_exit(self, timeout: float | None = None) -> bool:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.group_is_alive():
+            self.process.poll()
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def stop(self, grace_seconds: float = PROCESS_STOP_GRACE_SECONDS) -> None:
+        with self._terminal_lock:
+            self.stopping = True
+            if not self.group_is_alive():
+                self.process.wait()
+                return
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                self.process.wait()
+                return
+            if self.wait_for_group_exit(grace_seconds):
+                self.process.wait()
+                return
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                self.process.wait()
+                return
+            if not self.wait_for_group_exit(grace_seconds):
+                raise subprocess.TimeoutExpired(self.process.args, grace_seconds)
+            self.process.wait()
+
+    def close_terminal(self) -> None:
+        with self._terminal_lock:
+            if self.terminal_closed:
+                return
+            self.terminal_closed = True
+            descriptors = {self.input_fd, self.output_fd, self.stderr_fd} - {-1}
+            self.input_fd = -1
+            self.output_fd = -1
+            self.stderr_fd = -1
+            for descriptor in descriptors:
+                try:
+                    os.close(descriptor)
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+
+
+def clean_environment() -> dict[str, str]:
+    """The base of a `clean` child: none of the server's variables but these.
+
+    The sandbox's CA bundle and proxy settings come from the server's own environment, never
+    from the request, so a server can reach the network the way the sandbox does and they never
+    travel in Workflow history.
+    """
+    environment = {
+        "PATH": CLEAN_ENV_PATH,
+        "LANG": CLEAN_ENV_LANG,
+        "HOME": os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir,
+    }
+    for name in ("TMPDIR", *CLEAN_ENV_NETWORK_NAMES):
+        if value := os.environ.get(name):
+            environment[name] = value
+    return environment
+
+
+class PosixProcessBackend(ProcessBackend):
+    command_environments: frozenset[ProcessCommandEnvironment] = frozenset({"unix"})
+    env_bases: frozenset[ProcessEnvBase] = frozenset({"inherit", "clean"})
+
+    def __init__(self) -> None:
+        # reap_orphans defers to its next call while a start runs: from fork to
+        # registration, the new command is a child it would mistake for an
+        # orphan. Starts do not wait for each other.
+        self._registry_lock = threading.Lock()
+        self._starting = 0
+        self._started: dict[int, subprocess.Popen[bytes]] = {}
+        self._is_subreaper = False
+
+    def configure_process_server(self) -> None:
+        if sys.platform != "linux":
+            return
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number))
+        self._is_subreaper = True
+
+    def reap_orphans(self) -> None:
+        # As a subreaper, the server adopts every orphaned descendant, including
+        # those that left their command's group with setsid, which no handle
+        # waits for: each stays a zombie for as long as the server lives unless
+        # reaped here. A command the server started keeps its exit status for
+        # its handle: Popen.poll collects it into the handle's process.
+        if sys.platform != "linux":
+            return
+        if not self._is_subreaper:
+            return
+        while True:
+            try:
+                child = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError:
+                return
+            if child is None:
+                return
+            with self._registry_lock:
+                if self._starting:
+                    return
+                process = self._started.pop(child.si_pid, None)
+                if process is not None and process.returncode is None:
+                    self._started[child.si_pid] = process
+                    if process.poll() is None:
+                        # Another thread is collecting the command's exit status.
+                        # waitid would report this child again, so stop here.
+                        return
+                    continue
+                with contextlib.suppress(ChildProcessError):
+                    os.waitid(os.P_PID, child.si_pid, os.WEXITED | os.WNOHANG)
+
+    def lock_file(self, descriptor: int, *, blocking: bool) -> None:
+        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+        fcntl.flock(descriptor, flags)
+
+    def start_process(
+        self,
+        command: str,
+        *,
+        command_environment: ProcessCommandEnvironment,
+        cwd: str,
+        env: dict[str, str],
+        env_base: ProcessEnvBase = "inherit",
+        stdio: ProcessStdio = "terminal",
+    ) -> PosixProcessHandle:
+        if command_environment != "unix":
+            raise ProcessProtocolError(
+                "unsupported_command_environment",
+                f"POSIX does not support the {command_environment} command environment",
+            )
+        child_env = clean_environment() if env_base == "clean" else os.environ.copy()
+        child_env.update(env)
+        if stdio == "pipes":
+            return self._start_with_pipes(command, cwd=cwd, env=child_env)
+        master_fd, slave_fd = pty.openpty()
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            shell = resolve_command_shell()
+            with self._registry_lock:
+                self._starting += 1
+            try:
+                process = subprocess.Popen(
+                    helper_python_command("-c", _CHILD_BOOTSTRAP, shell, command),
+                    cwd=cwd or None,
+                    env=child_env,
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    close_fds=True,
+                    start_new_session=True,
+                )
+            finally:
+                self._register_start(process)
+            os.close(slave_fd)
+            slave_fd = -1
+            os.set_blocking(master_fd, False)
+        except BaseException:
+            if process is not None:
+                with contextlib.suppress(OSError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    process.kill()
+                with contextlib.suppress(BaseException):
+                    process.wait(timeout=PROCESS_STOP_GRACE_SECONDS)
+            with contextlib.suppress(OSError):
+                os.close(master_fd)
+            if slave_fd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(slave_fd)
+            raise
+        assert process is not None
+        return PosixProcessHandle(process=process, input_fd=master_fd, output_fd=master_fd)
+
+    def _register_start(self, process: subprocess.Popen[bytes] | None) -> None:
+        with self._registry_lock:
+            self._starting -= 1
+            self._started = {
+                pid: started for pid, started in self._started.items() if started.returncode is None
+            }
+            if process is not None:
+                self._started[process.pid] = process
+
+    def _start_with_pipes(
+        self, command: str, *, cwd: str, env: dict[str, str]
+    ) -> PosixProcessHandle:
+        input_read, input_write = os.pipe()
+        output_read, output_write = os.pipe()
+        stderr_read, stderr_write = os.pipe()
+        child_descriptors = [input_read, output_write, stderr_write]
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            shell = resolve_command_shell()
+            with self._registry_lock:
+                self._starting += 1
+            try:
+                process = subprocess.Popen(
+                    [shell, "-c", command],
+                    cwd=cwd or None,
+                    env=env,
+                    stdin=input_read,
+                    stdout=output_write,
+                    stderr=stderr_write,
+                    close_fds=True,
+                    start_new_session=True,
+                )
+            finally:
+                self._register_start(process)
+            while child_descriptors:
+                os.close(child_descriptors.pop())
+            os.set_blocking(input_write, False)
+            os.set_blocking(output_read, False)
+            os.set_blocking(stderr_read, False)
+        except BaseException:
+            if process is not None:
+                with contextlib.suppress(OSError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    process.kill()
+                with contextlib.suppress(BaseException):
+                    process.wait(timeout=PROCESS_STOP_GRACE_SECONDS)
+            for descriptor in (*child_descriptors, input_write, output_read, stderr_read):
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+            raise
+        assert process is not None
+        return PosixProcessHandle(
+            process=process,
+            input_fd=input_write,
+            output_fd=output_read,
+            stdio="pipes",
+            stderr_fd=stderr_read,
+            stderr_tail=bytearray(),
+        )
+
+    def encode_controls(self, controls: list[str]) -> bytes:
+        try:
+            return b"".join(CONTROL_BYTES[control] for control in controls)
+        except KeyError as error:
+            raise ValueError(f"unsupported control key: {error.args[0]}") from error

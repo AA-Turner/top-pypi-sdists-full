@@ -8,9 +8,10 @@ import pytest
 from blockether.vis import Bash, Client, errors, types
 from blockether.vis._backend._routes import RouteBackend, RouteDispatch, RouteRequest
 from blockether.vis._binding import Binding
+from sdk_paths import SDK
 from test_client import compatible, endpoint
 
-CHECK = run_path(str(Path(__file__).resolve().parents[3] / "bin/check-sdk"))["check"]
+CHECK = run_path(str(SDK / "check_sdk.py"))["check"]
 
 
 def assert_rule(rule):

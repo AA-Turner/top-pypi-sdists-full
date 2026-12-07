@@ -98,7 +98,10 @@ def sync_detailed(
     the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
     `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
     (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call.
+    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
+    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
+    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
+    refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -142,7 +145,10 @@ def sync(
     the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
     `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
     (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call.
+    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
+    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
+    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
+    refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,7 +187,10 @@ async def asyncio_detailed(
     the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
     `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
     (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call.
+    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
+    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
+    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
+    refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -223,7 +232,10 @@ async def asyncio(
     the offer refuses it; `error.code` is one of `EMAIL_NOT_VERIFIED`, `NOT_IN_GOOD_STANDING`,
     `PREMIUM_NAME`, `CHECK_FAILED` or `FREE_TRANSFER_LIMIT`, and `error.refusal.key`
     (`refusal.freeTransfer.*`) is the sentence to show in the reader's language. Nothing is added to the
-    cart by a refused call.
+    cart by a refused call. One CDN tier per order: an `extra` line for a Premium CDN or Enterprise-
+    grade CDN rung beside one already in the cart is a `422` with `error.refusal.key`
+    `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an order that holds two rungs is
+    refused with the same key before any payment.
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

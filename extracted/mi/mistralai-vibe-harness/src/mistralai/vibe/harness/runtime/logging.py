@@ -1,0 +1,287 @@
+"""Module loggers that drop their events while a host replays Session code.
+
+A host whose Session code can run again from its history (the Workflows host) sets the replay
+probe once with ``set_replay_probe``. Every other host keeps the default probe, so every event is
+logged. The Runtime never imports a workflow framework here.
+
+The Runtime is a library: it never configures logging. Until the process configures structlog, an
+event goes to the stdlib logger of the same name, so the host's handlers and levels decide what is
+shown, and a process without logging set up shows only warnings and errors, on stderr, in
+structlog's console format.
+
+``bound_log_ids`` and ``session_log_ids`` bind the Session, Turn and Action ids that the lines
+logged in their scope, and in tasks started there, carry. ``failure_error_type`` names the
+``error_type`` a failure line logs, and ``error_stack`` the frames that raised an error.
+"""
+
+import logging
+import os
+import re
+import sys
+import traceback
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
+from functools import cache
+from typing import Any
+
+import structlog
+
+from ..core import protocol as core_protocol
+
+_SYNC_LOG_METHODS = (
+    "debug",
+    "info",
+    "warning",
+    "warn",
+    "error",
+    "exception",
+    "critical",
+    "fatal",
+    "msg",
+    "log",
+)
+_ASYNC_LOG_METHODS = frozenset(f"a{method}" for method in _SYNC_LOG_METHODS)
+_SYNC_LOG_METHOD_NAMES = frozenset(_SYNC_LOG_METHODS)
+_CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
+# A deep recursion must not make one log line huge.
+_ERROR_STACK_FRAMES = 32
+
+
+def _console_processors() -> list[Any]:
+    """structlog's default console chain, except that tracebacks render without frame locals.
+
+    A failing frame can hold a session's execution and route tokens. structlog defines
+    RichTracebackFormatter even without rich, so rich itself is checked; the plain fallback has no
+    locals. Keep in sync with ``console_processors`` in the Agents SDK's
+    ``_internal/replay_safe_logging.py``.
+    """
+    from structlog import dev  # noqa: PLC0415
+
+    try:
+        # rich is optional: the Harness does not depend on it, and only checks that it is there.
+        import rich  # noqa: F401, PLC0415  # pyright: ignore[reportMissingImports]
+    except ImportError:
+        exception_formatter = dev.plain_traceback
+    else:
+        exception_formatter = dev.RichTracebackFormatter(show_locals=False)
+    colors = not os.environ.get("NO_COLOR") and (
+        bool(os.environ.get("FORCE_COLOR")) or sys.stderr.isatty()
+    )
+    return [
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.StackInfoRenderer(),
+        dev.set_exc_info,
+        structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S", utc=False),
+        dev.ConsoleRenderer(colors=colors, exception_formatter=exception_formatter),
+    ]
+
+
+# One chain for every logger, built when the first logger needs it.
+_unconfigured_processors = cache(_console_processors)
+
+# Set by `print_every_event_until_configured()`, for a host's debug mode.
+_print_every_event = False
+
+
+def print_every_event_until_configured() -> None:
+    """Make the Runtime's loggers print every event while the process has not configured structlog.
+
+    They then use structlog's default output: every level, on stdout. A host calls this once, for
+    its debug mode. It changes only these loggers, not the root logger or structlog's
+    configuration, and a later ``structlog.configure()`` still applies.
+    """
+    global _print_every_event
+    _print_every_event = True
+
+
+def _never_replaying() -> bool:
+    return False
+
+
+_replay_probe: Callable[[], bool] = _never_replaying
+
+
+def set_replay_probe(probe: Callable[[], bool]) -> None:
+    """Set the function that says whether the caller runs in code that is replaying.
+
+    The probe runs at each log call, so it must be cheap, must not raise, and must return
+    ``False`` outside replayed code.
+    """
+    global _replay_probe
+    _replay_probe = probe
+
+
+def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[..., Any]:
+    """Return the ``method`` of the logger ``target()`` gives, which asks the replay probe each time
+    it is called.
+
+    A caller can keep the method (store it, or pass it as a callback) while code replays, and
+    call it later for new work. So the probe runs when the method is called, not when it is
+    looked up.
+    """
+    if method in _ASYNC_LOG_METHODS:
+
+        async def alog(*args: Any, **kwargs: Any) -> Any:
+            if _replay_probe():
+                return None
+            return await getattr(target(), method)(*args, **kwargs)
+
+        return alog
+
+    def log(*args: Any, **kwargs: Any) -> Any:
+        if _replay_probe():
+            return None
+        return getattr(target(), method)(*args, **kwargs)
+
+    return log
+
+
+class _ReplaySafeLogger:
+    """A structlog logger that follows the host's logging configuration and drops its events while
+    the replay probe says Session code replays.
+
+    Once the process has configured structlog, events follow that configuration. Until then, they
+    go through the stdlib logger of the same name, and never reach structlog's default output, which
+    prints every level to stdout, unless the host asked for that with
+    ``print_every_event_until_configured()``. This logger applies, to itself only, the
+    configuration that importing the Agents SDK once set for the whole process: the console chain
+    without frame locals and a floor at INFO. The host owns the process-wide logging configuration,
+    so this logger only reads it.
+
+    The probe runs when a log method is called, also for a method kept from an earlier lookup.
+    ``bind``, ``new``, ``unbind`` and ``try_unbind`` return a ``_ReplaySafeLogger`` with the new
+    bound values, so a derived logger keeps both rules. Every other attribute is the target
+    logger's. Keep in sync with ``_ReplaySafeLogger`` in the Agents SDK's
+    ``_internal/replay_safe_logging.py``, which its Harness-free packages use.
+    """
+
+    def __init__(self, name: str, context: dict[str, Any] | None = None) -> None:
+        self._name = name
+        self._context = context or {}
+        # Lazy proxies: each reads structlog's configuration when it logs, so a later
+        # `structlog.configure()` still applies. Building them once spares a module logger that work
+        # on every call.
+        self._structlog = structlog.get_logger(name)
+        self._unconfigured = structlog.wrap_logger(
+            logging.getLogger(name),
+            processors=_unconfigured_processors(),
+            wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
+            context_class=dict,
+        )
+
+    def _target(self) -> Any:
+        # Without a configuration, the structlog proxy prints every event to stdout.
+        if structlog.is_configured() or _print_every_event:
+            target = self._structlog
+        else:
+            target = self._unconfigured
+        return target.bind(**self._context) if self._context else target
+
+    def bind(self, **new_values: Any) -> "_ReplaySafeLogger":
+        return _ReplaySafeLogger(self._name, {**self._context, **new_values})
+
+    def new(self, **new_values: Any) -> "_ReplaySafeLogger":
+        return _ReplaySafeLogger(self._name, dict(new_values))
+
+    def unbind(self, *keys: str) -> "_ReplaySafeLogger":
+        context = dict(self._context)
+        for key in keys:
+            # A missing key raises KeyError, as structlog's `unbind` does.
+            del context[key]
+        return _ReplaySafeLogger(self._name, context)
+
+    def try_unbind(self, *keys: str) -> "_ReplaySafeLogger":
+        return _ReplaySafeLogger(
+            self._name, {key: value for key, value in self._context.items() if key not in keys}
+        )
+
+    def __getattr__(self, attribute: str) -> Any:
+        if attribute.startswith("_"):
+            # Private lookups (copy, pickle, half-built instances) must not reach the target.
+            raise AttributeError(attribute)
+        if attribute in _SYNC_LOG_METHOD_NAMES or attribute in _ASYNC_LOG_METHODS:
+            return _replay_checked_method(self._target, attribute)
+        return getattr(self._target(), attribute)
+
+
+def get_logger(name: str) -> Any:
+    """Return a structlog logger for ``name`` that drops its events while Session code replays."""
+    return _ReplaySafeLogger(name)
+
+
+@contextmanager
+def bound_log_ids(**ids: str | None) -> Iterator[None]:
+    """Bind the ids that log lines emitted here, and in tasks started here, carry.
+
+    A ``None`` id hides the outer value (structlog omits Ellipsis values). The outer ids
+    return on exit, and contextvars keep other tasks apart.
+    """
+    tokens = structlog.contextvars.bind_contextvars(
+        **{key: ... if value is None else value for key, value in ids.items()}
+    )
+    try:
+        yield
+    finally:
+        # A dead Workflow run's coroutine can be closed by the garbage collector inside
+        # another run's context; that context's ids are not this scope's to restore.
+        for key, token in tokens.items():
+            with suppress(ValueError):
+                structlog.contextvars.reset_contextvars(**{key: token})
+
+
+def session_log_ids(
+    session_id: str | None, turn_id: str | None = None
+) -> AbstractContextManager[None]:
+    """Bind a Session's ids, hiding the Turn and Action ids of a Session that started it."""
+    return bound_log_ids(session_id=session_id, turn_id=turn_id, action_id=None)
+
+
+def failure_error_type(error: core_protocol.ProtocolError) -> str:
+    """The ``error_type`` a failure line logs: the class name of the error that caused it.
+
+    A capability that raised names its error's class in ``details["error_type"]``. A failure
+    returned without one, or whose value is not shaped like a class name, logs its code, or the
+    failure's class when its code is empty: a capability can return any details, and its data
+    must not reach this field.
+    """
+    details = error.details
+    error_type = details.get("error_type") if isinstance(details, dict) else None
+    if isinstance(error_type, str) and _CLASS_NAME.fullmatch(error_type):
+        return error_type
+    return error.code or type(error).__name__
+
+
+def error_stack(error: BaseException) -> str:
+    """Return where ``error`` was raised, one ``file:line in function`` frame per line.
+
+    It holds no message, source line or local: a message can echo a tool's arguments, a URL or a
+    path, and a renderer given live frames (Rich's ``show_locals``) would print the locals. A
+    frame whose filename names no file, such as code compiled from a string, shows ``<dynamic>``:
+    whoever compiled it chose that name, and it can hold anything. Only the innermost
+    ``_ERROR_STACK_FRAMES`` frames are kept, and source files are never read.
+    """
+
+    frames = traceback.StackSummary.extract(
+        traceback.walk_tb(error.__traceback__),
+        limit=-_ERROR_STACK_FRAMES,
+        lookup_lines=False,
+    )
+    return "\n".join(
+        f"{_frame_file(frame.filename)}:{frame.lineno} in {frame.name}" for frame in frames
+    )
+
+
+def _frame_file(filename: str) -> str:
+    return filename if os.path.isfile(filename) else "<dynamic>"
+
+
+__all__ = [
+    "bound_log_ids",
+    "error_stack",
+    "failure_error_type",
+    "get_logger",
+    "print_every_event_until_configured",
+    "session_log_ids",
+    "set_replay_probe",
+]

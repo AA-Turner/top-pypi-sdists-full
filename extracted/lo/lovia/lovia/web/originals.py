@@ -29,8 +29,8 @@ import uuid
 import weakref
 import zlib
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence, Set
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -208,6 +208,7 @@ class Originals:
         version: Version,
         data: bytes | None = None,
         limits: bool = True,
+        spare: frozenset[str] = frozenset(),
     ) -> Version | None:
         """Append ``version`` of ``path`` in ``workspace``, holding ``data``
         (``None``: a record without content). ``None`` back when the chat
@@ -217,7 +218,9 @@ class Originals:
         Then, unless ``limits`` is off (:meth:`limit` later, or the next
         add), the limits: :data:`MAX_VERSIONS` per file (the first stays),
         :data:`MAX_CHAT_BYTES` of content per chat (oldest first, each
-        file's first version last; ``version``'s own content never)."""
+        file's first version last; ``version``'s own content never, nor the
+        contents ``spare`` names by SHA-256 — even past the quota, until a
+        later add)."""
         d = self._dir(chat)
         if d is None:
             return None
@@ -238,6 +241,7 @@ class Originals:
                 version,
                 blob,
                 limits,
+                spare,
             )
         return version if added else None
 
@@ -249,6 +253,7 @@ class Originals:
         version: Version,
         blob: bytes | None,
         limits: bool,
+        spare: frozenset[str],
     ) -> bool:
         entry = _read_entry(d, key) or new
         if version.kind == "before_turn" and version.turn is not None:
@@ -270,7 +275,7 @@ class Originals:
             _cut(entry)
         _write(d / f"{key}.json", entry.model_dump_json().encode())
         if limits:
-            _trim(d, keep=version.sha)
+            _trim(d, keep=spare | {version.sha} if version.sha else spare)
         return True
 
     async def limit(self, chat: str, key: str, keep: str | None) -> None:
@@ -286,7 +291,7 @@ class Originals:
         entry = _read_entry(d, key)
         if entry is not None and _cut(entry):
             _write(d / f"{key}.json", entry.model_dump_json().encode())
-        _trim(d, keep=keep)
+        _trim(d, keep={keep} if keep else frozenset())
 
     async def drop(self, chat: str, key: str, vid: str) -> None:
         """Remove version ``vid`` of file ``key`` (the entry, if it was the
@@ -306,7 +311,7 @@ class Originals:
             _write(d / f"{key}.json", entry.model_dump_json().encode())
         else:
             (d / f"{key}.json").unlink(missing_ok=True)
-        _trim(d, keep=None, quota=False)
+        _trim(d, keep=frozenset(), quota=False)
 
     async def sweep(
         self,
@@ -376,11 +381,11 @@ def _entries(d: Path) -> dict[str, Entry]:
     return out
 
 
-def _trim(d: Path, keep: str | None, quota: bool = True) -> None:
+def _trim(d: Path, keep: Set[str], quota: bool = True) -> None:
     """Delete content no kept version names, then (``quota``) empty the
     oldest versions until the chat's content fits :data:`MAX_CHAT_BYTES` —
     a blob at a time, every version holding it marked ``cleaned``; never
-    ``keep``."""
+    one in ``keep``."""
     entries = _entries(d)
     holders: dict[str, list[tuple[str, int]]] = {}
     for key, entry in entries.items():
@@ -402,7 +407,7 @@ def _trim(d: Path, keep: str | None, quota: bool = True) -> None:
         first = any(i == 0 for _, i in held)
         return first, max(entries[k].versions[i].at for k, i in held)
 
-    for sha in sorted((s for s in sizes if s != keep), key=rank):
+    for sha in sorted((s for s in sizes if s not in keep), key=rank):
         if total <= MAX_CHAT_BYTES:
             break
         dirty = set()
@@ -758,7 +763,10 @@ class _Kept:
 
 
 _RESTORE_INSTRUCTIONS = (
-    "## Restoring files\n"
+    "## Changing and restoring files\n"
+    "Change files with `edit_file` or `write_file`, not by running a script "
+    "that rewrites them: what those tools change is what the user can review "
+    "and undo.\n"
     "When the user asks to undo or go back on a change to a file, use "
     "`restore_file` rather than rewriting the file from memory. Versions are "
     "kept of files changed with the file tools or by a shell command that "
@@ -990,6 +998,40 @@ class RestoreRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     key: str = Field(min_length=1, max_length=64)
     version: str = Field(min_length=1, max_length=64)
+    # Versions of the chat whose content this restore's own keeping must not
+    # evict: the undos of a batch's earlier restores, so its Redo holds.
+    spare: list[Annotated[str, Field(max_length=64)]] = Field(
+        default_factory=list, max_length=500
+    )
+
+
+class Span(BaseModel):
+    """One reply's change to one file: from the version kept before it
+    (``start``) to the next one kept after it, or the file now (``end``
+    None)."""
+
+    key: str = Field(min_length=1, max_length=64)
+    start: str = Field(min_length=1, max_length=64)
+    end: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CountsRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=200)
+    spans: list[Span] = Field(max_length=500)
+
+
+class SpanCount(BaseModel):
+    added: int
+    removed: int
+
+
+class SpanCounts(BaseModel):
+    """``POST /api/originals/counts``: each span's lines, in order; None
+    where there is no count (a side not kept, too large, not UTF-8, the file
+    unreadable). ``uncounted``: the read budget left some uncounted too."""
+
+    counts: list[SpanCount | None]
+    uncounted: bool = False
 
 
 class Restored(BaseModel):
@@ -1227,6 +1269,7 @@ async def put_back(
     chat: str,
     entry: Entry,
     data: bytes,
+    spare: frozenset[str] = frozenset(),
 ) -> Version | Literal["created", "unchanged"]:
     """Write ``data`` (a version's content) back to ``entry``'s file through
     ``files`` (design §5), for the UI's restore and ``restore_file`` alike:
@@ -1234,8 +1277,9 @@ async def put_back(
     and returned. ``"created"``: the file was gone and is made again;
     ``"unchanged"``: it already holds ``data``, and nothing is kept or
     written. A file saved between the read and the write starts it over, up
-    to :data:`RESTORE_TRIES` times. Raises :class:`WebError`, and what
-    ``files`` raises."""
+    to :data:`RESTORE_TRIES` times. ``spare``: contents (SHA-256) keeping
+    this one must not evict — a batch's earlier undos. Raises
+    :class:`WebError`, and what ``files`` raises."""
     path = entry.path
     for _ in range(RESTORE_TRIES):
         try:
@@ -1265,7 +1309,9 @@ async def put_back(
             return "unchanged"
         kept = Version(kind="before_restore")
         try:
-            added = await store.add(chat, entry.workspace, path, kept, now.data)
+            added = await store.add(
+                chat, entry.workspace, path, kept, now.data, spare=spare
+            )
         except OSError as exc:
             added = None
             log.warning("could not keep %s before restoring it: %s", path, exc)
@@ -1436,6 +1482,127 @@ def build_originals_router(store: Originals, deps: "RouterDeps") -> APIRouter:
             return WorkspaceDiff(path=entry.path, diff="")
         return await asyncio.to_thread(_unified, entry.path, old, now.data)
 
+    # A span between two kept versions never changes: counted once. One that
+    # ends at the file now is kept by the file's size and mtime.
+    counted: OrderedDict[tuple[Any, ...], SpanCount | None] = OrderedDict()
+
+    @router.post("/api/originals/counts", response_model=SpanCounts)
+    async def span_counts(body: CountsRequest) -> SpanCounts:
+        """Lines each span added and removed — what a reply's "edited files"
+        card shows for it — reading up to :data:`COUNT_BUDGET`."""
+        chat, agent_key = await top(body.session_id)
+        entries = await store.entries(chat)
+        budget = COUNT_BUDGET
+        out: list[SpanCount | None] = []
+        cut = False
+        views: dict[str, Any] = {}  # workspace -> its view, or None
+        async with AsyncExitStack() as stack:
+
+            async def view(where: str) -> Any:
+                if where not in views:
+                    try:
+                        cfg = workspace(agent_key, where, None)
+                        views[where] = await stack.enter_async_context(_view(cfg))
+                    except (WebError, WorkspaceError, OSError):
+                        views[where] = None
+                return views[where]
+
+            for span in body.spans:
+                entry = entries.get(span.key)
+                by_id = {v.id: v for v in entry.versions} if entry else {}
+                start = by_id.get(span.start)
+                end = by_id.get(span.end) if span.end else None
+                if (
+                    entry is None
+                    or start is None
+                    or (span.end and end is None)
+                    # Checked before the cache: quota cleanup unkeeps a version.
+                    or not _countable(start)
+                    or (end is not None and not _countable(end))
+                ):
+                    out.append(None)
+                    continue
+                if end is not None:
+                    key: tuple[Any, ...] = (chat, start.id, end.id)
+                    sizes = (start.size or 0) + (end.size or 0)
+                    files, now = None, None
+                else:
+                    files = await view(entry.workspace)
+                    now = await _stat_now(files, entry.path) if files else None
+                    if now is None or (now.size or 0) > MAX_DIFF_BYTES:
+                        out.append(None)
+                        continue
+                    key = (chat, start.id, now.size, now.mtime)
+                    sizes = (start.size or 0) + (now.size or 0)
+                if key in counted:
+                    counted.move_to_end(key)
+                    out.append(counted[key])
+                    continue
+                if sizes > budget:
+                    out.append(None)
+                    cut = True
+                    continue
+                budget -= sizes
+                got = await _span_lines(chat, start, end, files, entry.path, now)
+                counted[key] = got
+                if len(counted) > COUNT_CACHE:
+                    counted.popitem(last=False)
+                out.append(got)
+        return SpanCounts(counts=out, uncounted=cut)
+
+    async def _stat_now(files: Any, path: str) -> DirEntry | None:
+        """The file now, as the panel may read it; ``size`` None once it
+        is gone. None: not readable unasked, or no stat."""
+        try:
+            await _must_read(files, path)
+            return await files.stat(path)  # type: ignore[no-any-return]
+        except FileNotFoundError:
+            return DirEntry(path=path, is_dir=False)
+        except (WebError, WorkspaceError, OSError):
+            return None
+
+    def _countable(version: Version) -> bool:
+        """Whether a version has a side to count: content of a size to diff,
+        or no file at all."""
+        if not version.existed:
+            return True
+        return version.kept and (version.size or 0) <= MAX_DIFF_BYTES
+
+    async def _side(chat: str, version: Version) -> bytes | None:
+        """A version's bytes; ``b""`` for a file that wasn't there."""
+        if not version.existed:
+            return b""
+        if not _countable(version):
+            return None
+        try:
+            return await store.content(chat, version)
+        except (OSError, ValueError):
+            return None
+
+    async def _span_lines(
+        chat: str,
+        start: Version,
+        end: Version | None,
+        files: Any,
+        path: str,
+        now: DirEntry | None,
+    ) -> SpanCount | None:
+        old = await _side(chat, start)
+        if end is not None:
+            new = await _side(chat, end)
+        elif now is not None and now.size is None:  # deleted since
+            new = b""
+        else:
+            try:
+                got = await files.read_bytes(path, max_bytes=MAX_DIFF_BYTES)
+                new = got.data if got.path == path else None
+            except (OSError, WorkspaceError):
+                new = None
+        if old is None or new is None:
+            return None
+        lines = await asyncio.to_thread(line_counts, old, new)
+        return SpanCount(added=lines[0], removed=lines[1]) if lines else None
+
     @router.post("/api/originals/restore", response_model=Restored)
     async def restore(body: RestoreRequest) -> Restored:
         """Write a version back (design §5): what the file holds now is kept
@@ -1457,12 +1624,23 @@ def build_originals_router(store: Originals, deps: "RouterDeps") -> APIRouter:
                 cfg = workspace(agent_key, entry.workspace, mode)
             except WebError as exc:  # its hint is about starting a chat there
                 raise _with_download(exc, own=False) from exc
+            spare: frozenset[str] = frozenset()
+            if body.spare:
+                ids = set(body.spare)
+                spare = frozenset(
+                    x.sha
+                    for e in (await store.entries(chat)).values()
+                    for x in e.versions
+                    if x.id in ids and x.kept and x.sha
+                )
             try:
-                return await _restore(cfg, chat, entry, data)
+                return await _restore(cfg, chat, entry, data, spare)
             except WebError as exc:
                 raise _with_download(exc) from exc
 
-    async def _restore(cfg: Any, chat: str, entry: Entry, data: bytes) -> Restored:
+    async def _restore(
+        cfg: Any, chat: str, entry: Entry, data: bytes, spare: frozenset[str]
+    ) -> Restored:
         remote = WorkspaceRef.parse(entry.workspace).remote
         root = cfg.root if remote else resolve_root(cfg.root).as_posix()
         path = entry.path
@@ -1478,7 +1656,7 @@ def build_originals_router(store: Originals, deps: "RouterDeps") -> APIRouter:
                 why = verdict.reason or "this file may not be read or written"
                 raise WebError(403, "path_denied", why)
         async with _view(cfg, policy=restore_policy(cfg.policy, target)) as files:
-            kept = await put_back(store, files, chat, entry, data)
+            kept = await put_back(store, files, chat, entry, data, spare)
         return Restored(path=path, undo=kept.id if isinstance(kept, Version) else None)
 
     return router

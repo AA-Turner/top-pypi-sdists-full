@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -122,7 +123,7 @@ class YahooFinanceNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "yahoo_finance.quote", dict(input), options
         )
-        return RunResult[YahooFinanceQuoteData].model_validate(raw)
+        return parse_run_result(raw, YahooFinanceQuoteData)
 
 
 class AsyncYahooFinanceNamespace:
@@ -148,4 +149,4 @@ class AsyncYahooFinanceNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "yahoo_finance.quote", dict(input), options
         )
-        return RunResult[YahooFinanceQuoteData].model_validate(raw)
+        return parse_run_result(raw, YahooFinanceQuoteData)

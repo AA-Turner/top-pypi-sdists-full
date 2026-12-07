@@ -153,6 +153,60 @@ void set_plan_allowance(int64_t bytes);  // TEST HOOK, <= 0 restores
 void set_class_limit(int64_t classes);   // TEST HOOK, 0: the coding's only
 void set_small_deck_segs(int64_t segs);  // TEST HOOK, < 0 restores
 int64_t small_deck_segs();
+
+// THE COST RULE (momwire#2249). A served plan swaps the fill's off-edge
+// kernel calls for its groups' calls, every pair's moments for a copy of its
+// class's, and each edge's same-edge block for its classes; it repays only
+// where the kernel work it saves outweighs the rest. In kernel NODE PAIRS (a
+// pair at quadrature order q costs q^2, its order the fill's ladder: centre
+// distance over the longer length against the thresholds), per frequency,
+//
+//     served   = R + COPY_NODE_PAIRS N^2 + EDGE_NODE_PAIRS E
+//     declined = K + EDGE_NODE_PAIRS E',
+//
+// R the groups' rectangles (`rep_evals`, at their orders); K what the fill
+// without the plan sends through the kernel: the pairs of two edges where
+// the tensor route splits its rows by edge (at most
+// `_OFFEDGE_SPLIT_MAX_EDGES`), every pair otherwise (the whole-mesh call, and
+// the chunked route's sweep, whose same-edge fixup follows). E counts the
+// edges, each one the plan's same-edge routine evaluates; E' the tensor
+// route's distinct edges (segments, h and radius: it copies an edge that
+// repeats an earlier one, momwire#1772), or E on the chunked route, whose
+// fixup runs per edge. A plan whose served estimate is not below its
+// declined one declines (`repay_reason`).
+//
+// The constants are the sse2 executable's, measured on Rocketlake at 8
+// threads (scratch/2249-bs2-reuse-slow): the kernel 4.85 ns a node pair,
+// the fill's own call and the groups' alike (4.5-5.6 over the study's
+// decks); the windowed assembly from class values 27 ns a pair over the
+// tensor's (23-29), 5.6 node pairs; the same-edge routine about 125 us an
+// edge of the study's short edges, either way (116-143), 26,000 node pairs.
+// sse2's copies are the dearest against its kernel (avx2: about 7 ns a pair
+// against 1.8-3.3 ns a node pair), so a plan served is served where it pays
+// least. FREE SPACE only: over a ground the plan also serves the image block
+// and the Sommerfeld remainder, whose savings the rule does not count.
+constexpr double COPY_NODE_PAIRS = 5.6;
+constexpr double EDGE_NODE_PAIRS = 26000.0;
+// The rule's counts of a plan, taken by its census: free space and the
+// ladder's orders given (`counted`), else none.
+struct FillCost {
+    bool counted = false;
+    int64_t pairs = 0;        // N^2
+    int64_t kernel_all = 0;   // every pair at its order, node pairs
+    int64_t kernel_off = 0;   // the pairs of two edges
+    int64_t kernel_reps = 0;  // the groups' rectangles
+    int64_t edges = 0, edge_kinds = 0;
+};
+FillCost fill_cost(const Plan &p);
+// Why `p` does not repay on its route, or "": the tensor route (`tensor`)
+// splitting its rows by edge (`off_edge_only`), or the chunked route. The
+// same function on both routes, so Python and the executables decline alike.
+std::string repay_reason(const Plan &p, bool tensor, bool off_edge_only);
+// TEST HOOK: false serves every plan the rule would decline, for the tests of
+// the plan's own mechanics on decks too small to repay it (as the small-deck
+// floor's hook); true restores. Read when a plan is asked for, not keyed.
+void set_cost_rule(bool on);
+bool cost_rule();
 void set_length_bits(int bits);           // TEST HOOK, < 0 restores
 int length_bits();
 
@@ -170,6 +224,10 @@ struct Geometry {
     const int64_t *group_j = nullptr;   // (n), with group_i
     const double *b_src = nullptr;      // (n) EK source tube radii, or null (b = a)
     std::vector<double> thresholds;     // the pair-order ladder's ratios
+    // The ladder's quadrature orders, the base order first (one more than
+    // `thresholds`), for THE COST RULE's counts; empty counts nothing and the
+    // rule then serves every plan.
+    std::vector<int64_t> orders;
     int degree = 2;
     // THE IMAGE BLOCK (momwire#2063 step 2a), or null for none: the sources'
     // end points mirrored in the ground plane, (n, 3) each, as the image fill
@@ -375,6 +433,32 @@ void image_tile(const ImageWindow &w, const int64_t *rows, size_t nr, const int6
 // THE CAP counts the unordered pairs, n (n + 1) / 2: the walk already forms
 // each node pair's grid read once for both orders, so reciprocity alone is
 // no saving here, and a deck with nothing else to share declines.
+//
+// THE CAP IS THE COST RULE (momwire#2159, B20). Priced as #2249 prices the
+// direct plan, in the walk's unordered segment pairs U: declined = U, served
+// = 0.93 C + W + 0.09 n^2, C the shared classes (each evaluated once, at its
+// representative), W = (singles + n) / 2 the unordered pairs the walk still
+// forms, 0.09 a served ordered pair's copy. Fitted on Rocketlake, sse2, one
+// thread, invented Sommerfeld decks at base order 3, where a copy is dearest
+// against the kernel's q^2 node pairs (scratch/b20-remainder-cost): within
+// 3 % on the seven decks of 1.38-1.47x compression, ratios 0.79-0.83 (8
+// threads: 0.69 C + W + 0.16 n^2). Inside the cap, C + singles <= 3 U / 4,
+// so served <= 0.93 * 0.75 U + 0.18 U = 0.88 U: every plan the cap passes
+// repays its fill, and a plan the rule would decline is one the cap
+// declines. So the remainder has no rule of its own beyond the cap; what
+// #2272's rule adds is THE SAMPLE: a deck the cap declines pays a whole
+// census to learn it (the invented 1,241-segment sloped-wire deck: 45 ms,
+// 8.6 % of its first solve), and a fixed draw (`pair_reuse::sample`, the
+// census's own key) bounds the classes from below first. Where that bound
+// already passes the cap, the plan declines with the cap's own sentence
+// before any census: a lower bound, so only a plan the census would also
+// decline. The draw is 16 sqrt(n^2) pairs (at most SAMPLE_DRAWS), so a
+// deck whose only repeat is reciprocity still expects about 256 collisions;
+// it costs 0.8 ms at 753 segments and 2.3 ms at 2,461, at 8 threads, where
+// the census it skips costs 12 ms and 219 ms (that deck: 47 ms -> 1.2 ms).
+// It runs only from 480,000 pairs (n >= 693); below, the census is cheap and
+// runs as before. Under the cost rule's switch, as #2254's, and the plan is
+// keyed on it.
 //
 // THE GRID'S REGION BREAKS. The interpolant is continuous across a stencil
 // shift inside a region (a 4-point Lagrange rule through the node it

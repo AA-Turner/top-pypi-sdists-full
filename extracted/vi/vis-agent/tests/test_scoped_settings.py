@@ -2,10 +2,10 @@
 
 import json
 from itertools import combinations
-from pathlib import Path
 
 import pytest
 from blockether.vis import Agent, Extension, testing
+from sdk_paths import CONTRACT
 from test_agent_extension_lifecycle import gateway as gateway
 
 
@@ -13,13 +13,12 @@ def declaration(**fields):
     ext = Extension("settings-test", description="Settings test")
     name = fields.pop("id")
     handle = ext.setting(name, **fields)
-    return ext.to_declaration()["settings"][0], handle
+    return ext._compile()._spec()["settings"][0], handle
 
 
 def test_every_nonempty_scope_combination():
     schema = (
-        Path(__file__).resolve().parents[2]
-        / "vis-contract/resources/vis-contract/schema/toggle.json"
+        CONTRACT / "schema/toggle.json"
     )
     scopes = json.loads(schema.read_text())["$defs"]["scope"]["enum"]
     for size in range(1, len(scopes) + 1):
@@ -207,19 +206,19 @@ def test_extension_compiles_once_and_batches_its_settings():
     host = HostBackend(SimpleNamespace(setting_declarations=validate))
     with _binding.bind(_binding.Binding(host, "host")):
         discover(module, resolve_env=lambda _: "{}")
-        first = extension.to_declaration()
-        assert extension.to_declaration() == first
+        first = extension._compile()._spec()
+        assert extension._compile()._spec() == first
         assert calls == [["test_0", "test_1", "test_2"]]
         first["settings"][0]["scopes"].append("project")
-        assert extension.to_declaration()["settings"][0]["scopes"] == ["global"]
+        assert extension._compile()._spec()["settings"][0]["scopes"] == ["global"]
         extension.setting("test_late", label="Late setting", default=False)
         extension.prompt = "New prompt."
-        late = extension.to_declaration()
+        late = extension._compile()._spec()
         assert late["prompt"] == "New prompt."
         assert late["settings"][-1]["id"] == "test_late"
         assert calls[-1] == ["test_0", "test_1", "test_2", "test_late"]
         extension.prompt = "Changed prompt."
-        assert extension.to_declaration()["prompt"] == "Changed prompt."
+        assert extension._compile()._spec()["prompt"] == "Changed prompt."
 
 
 def test_setting_declaration_keeps_the_host_error():

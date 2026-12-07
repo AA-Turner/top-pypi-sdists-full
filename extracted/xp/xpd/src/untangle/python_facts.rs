@@ -11,7 +11,7 @@ use crate::syntax::{Node, Root};
 use super::Finding;
 use super::module_graph::ModuleImportGraph;
 use super::symbol_reach::ProjectSymbolIndex;
-use super::zones::{EntryPoints, Zone, classify_file_zone};
+use crate::zones::{EntryPoints, Zone, classify_file_zone};
 
 /// One surveyed Python file of the project with its extracted syntax facts.
 #[derive(Debug)]
@@ -23,14 +23,6 @@ pub(super) struct SurveyedModule {
     /// The path below the top of the repository, which the history names.
     pub(super) tracked: Option<String>,
     pub(super) facts: ModuleFacts,
-}
-
-impl SurveyedModule {
-    /// The path that names the module in the id of a finding: the one git tracks, so that the
-    /// id is the same at another commit.
-    pub(super) fn key(&self) -> &str {
-        self.tracked.as_deref().unwrap_or(&self.shown)
-    }
 }
 
 /// Syntax and structural facts extracted from one Python file in isolation.
@@ -151,8 +143,22 @@ pub(super) fn extract_module_facts(
                 let trimmed = content.trim_start_matches('.');
                 if is_identifier_like(trimmed) {
                     facts.quoted.insert(trimmed.to_owned());
+                } else if let Some((module, attr)) = trimmed.split_once(':')
+                    && (is_dotted_module_string(module) || is_identifier_like(module))
+                    && (is_dotted_module_string(attr) || is_identifier_like(attr))
+                {
+                    facts.quoted_modules.insert(module.to_owned());
+                    if let Some(stem) = module.rsplit('.').next() {
+                        facts.quoted.insert(stem.to_owned());
+                    }
+                    if let Some(root_attr) = attr.split('.').next() {
+                        facts.quoted.insert(root_attr.to_owned());
+                    }
                 } else if is_dotted_module_string(trimmed) {
                     facts.quoted_modules.insert(trimmed.to_owned());
+                    if let Some(leaf) = trimmed.rsplit('.').next() {
+                        facts.quoted.insert(leaf.to_owned());
+                    }
                 }
                 facts.quoted.extend(names_used_as_code(&content));
             }
@@ -171,18 +177,15 @@ pub(super) fn extract_module_facts(
 /// Computes all cross-module untangle findings across the surveyed Python modules.
 pub(super) fn cross_module_findings(
     modules: &[SurveyedModule],
-    changes: &HashMap<&str, Vec<usize>>,
     entry_points: &EntryPoints,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     let graph = ModuleImportGraph::new(modules);
     let project = ProjectSymbolIndex::new(modules);
-    findings.extend(graph.volatile(changes));
     findings.extend(graph.cycles());
     findings.extend(graph.orphaned(entry_points, &project));
     findings.extend(graph.single_use(entry_points));
     findings.extend(project.unreferenced(entry_points));
-    findings.extend(project.parameters());
     findings
 }
 

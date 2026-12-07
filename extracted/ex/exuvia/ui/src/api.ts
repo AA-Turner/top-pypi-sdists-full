@@ -3,6 +3,7 @@ import type { SavedEvent } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
+import { runAllowed } from "./runGate";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -663,6 +664,12 @@ async function sendTo(
   return res;
 }
 
+/** A request that starts a run: once the page's run confirmation (if any) says yes. */
+async function runReq<T>(method: string, url: string, body?: unknown): Promise<T> {
+  await runAllowed();
+  return req<T>(method, url, body);
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return (await send(method, url, body)).json() as Promise<T>;
 }
@@ -826,18 +833,19 @@ export const api = {
   create: (b: { name: string; kind: string; deps: string[]; description: string }) =>
     req<Project>("POST", "/api/nodes", b),
   remove: (name: string) => req<Project>("DELETE", `/api/nodes/${name}`),
+  // Runs wait for the page's confirmation when the project asks for one (runGate.ts).
   run: (name: string, force = true, fullRefresh = false) =>
-    req("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
+    runReq("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
   /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
   runWith: (targets: string[], params: Record<string, unknown>) =>
-    req("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
+    runReq("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
   /** Run every stale, new or failed node, at the graph's parameters. */
-  runStale: () => req<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  runStale: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
-  runAll: () => req<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
+  runAll: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
-    req<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
+    runReq<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
   backfillStatus: async () => (await req<{ backfill: Backfill | null }>("GET", "/api/backfill")).backfill,
   cancelBackfill: () => req<{ ok: boolean }>("DELETE", "/api/backfill"),
   schedule: () => req<ScheduleState>("GET", "/api/schedule"),
@@ -936,6 +944,8 @@ export interface Me {
   } | null;
   /** Whether people can make agent tokens and data keys here (a user list, and EXUVIA_TOKENS not off). */
   tokens?: boolean;
+  /** Whether each person can mirror their own code here (`/api/mirror`: a hub with a user list, EXUVIA_MIRRORS not off). */
+  mirrors?: boolean;
   /** What an app hosting this server adds (exuvia/hosting.py); absent on an older server. */
   host?: HostInfo;
 }
@@ -1255,6 +1265,14 @@ export interface Access {
   requested?: { role: Role; message: string; created_at: number } | null;
   /** The group the project is in, and the caller's role on it (null: none). */
   group?: (GroupRef & { access: Role | null }) | null;
+  /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
+  locked?: ProjectLock | null;
+}
+
+/** Where a locked project's code comes from, and what to confirm before each run (null: nothing). */
+export interface ProjectLock {
+  source: string;
+  run_confirm: string | null;
 }
 
 /** One person a project is shared with by name. */
@@ -1452,6 +1470,107 @@ export interface HubStorage {
   artifact_store: { configured: boolean; where: string | null };
 }
 
+/** One project in the hub's backup to git (`GET /api/admin/backup`). */
+export type BackupProject = {
+  id: string;
+  name: string;
+  /** Its folder on the branch, given once. */
+  folder: string;
+  /** False: left out of the backup. */
+  included: boolean;
+  /** The last attempt: null when there was none. */
+  ok: boolean | null;
+  error: string | null;
+  revision: string | null;
+  commit: string | null;
+  attempted_at: number | null;
+  /** Backed up into its folder already: the folder can't change. */
+  folder_fixed: boolean;
+};
+
+/** The hub's backup to git (exuvia/backup.py): settings (never the token), run state, every project. */
+export interface BackupStatus {
+  enabled: boolean;
+  /** The repository; null with none, or when the host sets it (`managed`). */
+  remote: string | null;
+  managed: boolean;
+  /** The host's own page for it, when it sets the repository. */
+  manage_url: string | null;
+  branch: string;
+  username: string | null;
+  /** Where the token comes from: saved on this page, the environment, or none. */
+  token: "saved" | "environment" | null;
+  pending: boolean;
+  due_at: number | null;
+  running: boolean;
+  failures: number;
+  attention: boolean;
+  last_run_at: number | null;
+  last_ok_at: number | null;
+  last_error: string | null;
+  tip: string | null;
+  projects: BackupProject[];
+  /** git is installed on the hub's machine. */
+  git: boolean;
+  /** A signed-in admin: may change the settings. */
+  can_edit: boolean;
+}
+
+
+/** One project in a person's own code mirror (`GET /api/mirror`). */
+export type MirrorProject = BackupProject & {
+  /** Their role on it: `owner` or `editor`; null when they can no longer edit it. */
+  role: "owner" | "editor" | null;
+  /** They own it: in the mirror from the start. */
+  owned: boolean;
+  /** They can still edit it: false means it is skipped, its folder kept. */
+  allowed: boolean;
+};
+
+/** The signed-in person's own code mirror (exuvia/mirrors.py): settings (never the token), run state, the projects they can edit. */
+export interface MirrorStatus extends Omit<BackupStatus, "projects" | "token"> {
+  token: "saved" | null;
+  projects: MirrorProject[];
+  /** Whose mirror it is: their user id, null for the operator's. */
+  user: string | null;
+}
+
+/** One person's mirror, as an admin sees every one (`GET /api/admin/mirrors`). */
+export type MirrorOverview = {
+  user: string | null;
+  name: string;
+  email: string | null;
+  remote: string | null;
+  managed: boolean;
+  branch: string;
+  enabled: boolean;
+  projects: number;
+  last_ok_at: number | null;
+  last_run_at: number | null;
+  attention: boolean;
+  last_error: string | null;
+};
+
+/** The signed-in person's own code mirror (`/api/mirror`, not under a project). */
+export const mirrorApi = {
+  status: () => json<MirrorStatus>(sendTo("GET", "/api/mirror")),
+  /** Change the settings; each left out stays (`token: ""` removes the saved one). */
+  configure: (change: { remote?: string; branch?: string; username?: string; token?: string; enabled?: boolean }) =>
+    json<MirrorStatus>(sendTo("PUT", "/api/mirror", change)),
+  /** Forget the repository and the token. */
+  disconnect: () => json<MirrorStatus>(sendTo("DELETE", "/api/mirror")),
+  /** Push every project in the mirror now, and say how it went. */
+  run: () =>
+    json<{ ok: boolean; error: string | null; projects: { id: string; ok: boolean; error: string | null }[] }>(
+      sendTo("POST", "/api/mirror/run", { wait: true }),
+    ),
+  /** Put a project in the mirror, or leave it out. */
+  project: (id: string, change: { included?: boolean; folder?: string }) =>
+    json<MirrorStatus>(sendTo("PATCH", `/api/mirror/projects/${encodeURIComponent(id)}`, change)),
+  /** Where the browser downloads the history of every project you can edit, as one git bundle. */
+  bundleUrl: "/api/mirror/bundle",
+};
+
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */
 export const adminApi = {
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
@@ -1463,6 +1582,25 @@ export const adminApi = {
   state: () => json<{ version: number; busy: boolean }>(sendTo("GET", "/api/hub/state")),
   /** Where the browser downloads an export of every project (`GET`, admins only). */
   exportUrl: "/api/hub/export",
+  /** The backup to git: settings, state and every project. */
+  backup: () => json<BackupStatus>(sendTo("GET", "/api/admin/backup")),
+  /** Change the backup's settings; each left out stays (`token: ""` removes the saved one). */
+  configureBackup: (change: { remote?: string; branch?: string; username?: string; token?: string; enabled?: boolean }) =>
+    json<BackupStatus>(sendTo("PUT", "/api/admin/backup", change)),
+  /** Forget the repository and the token. */
+  disconnectBackup: () => json<BackupStatus>(sendTo("DELETE", "/api/admin/backup")),
+  /** Back up every project now, and say how it went. */
+  runBackup: () =>
+    json<{ ok: boolean; error: string | null; projects: { id: string; ok: boolean; error: string | null }[] }>(
+      sendTo("POST", "/api/admin/backup/run", { wait: true }),
+    ),
+  /** Leave a project out of the backup, or back it up again. */
+  backupProject: (id: string, change: { included?: boolean; folder?: string }) =>
+    json<BackupStatus>(sendTo("PATCH", `/api/admin/backup/projects/${encodeURIComponent(id)}`, change)),
+  /** Where the browser downloads every project's history as one git bundle. */
+  backupBundleUrl: "/api/admin/backup/bundle",
+  /** Every person's own code mirror: where it goes, how many projects, how it goes. */
+  mirrors: () => json<{ available: boolean; mirrors: MirrorOverview[] }>(sendTo("GET", "/api/admin/mirrors")),
   /** Restore projects from an export: those in it replace same-named ones, the rest stay. */
   importHub: async (file: File) => {
     const res = await fetch("/api/hub/import", { method: "POST", headers: { "Content-Type": "application/gzip" }, body: file });

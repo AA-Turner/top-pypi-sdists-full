@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from sqlbuild._native import Fingerprint
     from sqlbuild.executor.run.models import BatchWindow, MicrobatchPhaseOutcome
 
 
@@ -51,6 +52,7 @@ class RuntimeCursorWatermarkMode(StrEnum):
 
 
 class ExecutionPhase(StrEnum):
+    EXECUTE = "execute"
     PRE_HOOK = "pre_hook"
     STAGING = "staging"
     SCHEMA_CHANGE = "schema_change"
@@ -99,3 +101,11 @@ class AuditGateMetadataParseFailure(StrEnum):
 
 
 type FingerprintTableLocation = tuple[str | None, str]
+
+
+class FingerprintRowsWriter(Protocol):
+    """Write the fingerprint rows held for one table."""
+
+    def __call__(
+        self, *, location: FingerprintTableLocation, rows: tuple[Fingerprint, ...]
+    ) -> None: ...

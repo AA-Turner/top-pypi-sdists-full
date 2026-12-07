@@ -1,6 +1,48 @@
+//! Expression binding and sort-order structural rewrites for Python comprehensions and calls.
+
 use super::scope::fresh_name;
 use crate::names::FileIndex;
 use crate::syntax::Node;
+fn can_hoist_eager(expr: &Node<'_>, value: &Node<'_>) -> bool {
+    let all_eager = expr
+        .ancestors()
+        .take_while(|a| a.range() != value.range())
+        .all(|a| {
+            matches!(
+                a.kind().as_ref(),
+                "call"
+                    | "argument_list"
+                    | "keyword_argument"
+                    | "attribute"
+                    | "parenthesized_expression"
+                    | "tuple"
+                    | "list"
+                    | "dictionary"
+                    | "pair"
+                    | "binary_operator"
+                    | "unary_operator"
+                    | "subscript"
+                    | "slice"
+            )
+        });
+    if !all_eager {
+        return false;
+    }
+    !value.dfs().any(|n| {
+        n.kind() == "call"
+            && n.range().end <= expr.range().start
+            && !expr.ancestors().any(|a| a.range() == n.range())
+    })
+}
+
+fn direct_call_matches(value: &Node<'_>, call: &Node<'_>) -> Option<bool> {
+    let mut receiver = value.clone();
+    while receiver.kind() == "attribute" {
+        receiver = receiver.field("object")?;
+    }
+    Some(receiver.range() == call.range())
+}
+
 pub(super) fn bind_call_arguments(
     index: &FileIndex<'_>,
     expr: &Node<'_>,
@@ -14,7 +56,30 @@ pub(super) fn bind_call_arguments(
         keyword if keyword.kind() == "keyword_argument" => keyword,
         _ => expr.clone(),
     };
-    let args = argument.parent()?;
+    let parent = argument.parent()?;
+    if parent.kind() == "call"
+        && expr.kind() == "generator_expression"
+        && parent
+            .field("arguments")
+            .is_some_and(|a| a.range() == expr.range())
+    {
+        if direct_call_matches(value, &parent)? {
+            let callable = parent.field("function")?;
+            if !matches!(callable.kind().as_ref(), "identifier" | "attribute")
+                || callable.text().contains(char::is_whitespace)
+            {
+                return None;
+            }
+            let target = fresh_name(index, "call_target");
+            lines.push(format!("{target} = {}", callable.text()));
+            replacements.push((callable.range(), target));
+        } else if !can_hoist_eager(expr, value) {
+            return None;
+        }
+        replacements.push((expr.range(), format!("({collected})")));
+        return Some(());
+    }
+    let args = parent;
     let call = args.parent()?;
     if args.kind() != "argument_list"
         || call.kind() != "call"
@@ -27,12 +92,19 @@ pub(super) fn bind_call_arguments(
     {
         return None;
     }
-    let mut receiver = value.clone();
-    while receiver.kind() == "attribute" {
-        receiver = receiver.field("object")?;
-    }
-    if receiver.range() != call.range() {
-        return None;
+    if !direct_call_matches(value, &call)? {
+        if !can_hoist_eager(expr, value) {
+            return None;
+        }
+        if args.named_children().count() == 1
+            && argument.range() == expr.range()
+            && expr.kind() == "generator_expression"
+        {
+            replacements.push((args.range(), format!("({collected})")));
+        } else {
+            replacements.push((expr.range(), collected.to_owned()));
+        }
+        return Some(());
     }
     let callable = call.field("function")?;
     if !matches!(callable.kind().as_ref(), "identifier" | "attribute")
@@ -79,19 +151,37 @@ pub(super) fn bind_call_arguments(
 }
 
 pub(super) fn sort(
-    spec: super::CoreStructuralFix,
+    spec: super::StructuralFix,
     matched: &ast_grep_core::NodeMatch<
         '_,
         ast_grep_core::tree_sitter::StrDoc<ast_grep_language::SupportLang>,
     >,
     source: &str,
     index: &FileIndex<'_>,
-) -> Option<Vec<crate::scan::Replacement>> {
-    use super::CoreStructuralFix as StructuralFix;
-    use super::scope::{direct_value, enclosing_statement};
-    use crate::scan::Replacement;
+) -> Option<Vec<crate::text_edit::Replacement>> {
+    use super::StructuralFix;
+    use super::scope::enclosing_statement;
+    use crate::text_edit::Replacement;
     let (stmt, _, indent) = enclosing_statement(matched, source)?;
-    if direct_value(&stmt)?.range() != matched.range() {
+    if !matches!(
+        stmt.kind().as_ref(),
+        "return_statement" | "expression_statement"
+    ) || matched
+        .ancestors()
+        .take_while(|a| a.range() != stmt.range())
+        .any(|a| {
+            matches!(
+                a.kind().as_ref(),
+                "lambda"
+                    | "conditional_expression"
+                    | "boolean_operator"
+                    | "list_comprehension"
+                    | "dictionary_comprehension"
+                    | "set_comprehension"
+                    | "generator_expression"
+            )
+        })
+    {
         return None;
     }
     let env = matched.get_env();

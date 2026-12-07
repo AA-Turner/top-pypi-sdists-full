@@ -81,6 +81,8 @@ class CloneItems:
         """Clone or recreate one relation on a worker's own connection."""
 
         available: set[CompiledObjectKey] = set(self._available_keys)
+        if self._inputs.on_start is not None:
+            self._inputs.on_start(name=entry.name)
         return self._recorded(
             entry=entry,
             outcome=lambda: execute_clone_destination_item(
@@ -138,5 +140,7 @@ class CloneItems:
             ) as lifecycle:
                 item_result: CloneItemResult = outcome()
                 if item_result.status == CloneStatus.FAILED:
-                    lifecycle.failed(error_code="clone_item_failed")
+                    lifecycle.failed(
+                        error_code=None if item_result.failure is None else item_result.failure.code
+                    )
         return item_result

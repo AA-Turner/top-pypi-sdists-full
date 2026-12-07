@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -137,6 +138,7 @@ class EmailVerificationAllegrowData(BaseModel):
             "missing_email",
             "null",
         ]
+        | str
         | None
     ) = Field(
         description="Deliverability verdict; negative verdicts are successful billable results."
@@ -382,7 +384,7 @@ class EmailVerificationNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.allegrow", dict(input), options
         )
-        return RunResult[EmailVerificationAllegrowData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationAllegrowData)
 
     def bounceban(
         self,
@@ -401,7 +403,7 @@ class EmailVerificationNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.bounceban", dict(input), options
         )
-        return RunResult[EmailVerificationBouncebanData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationBouncebanData)
 
     def icypeas(
         self,
@@ -420,7 +422,7 @@ class EmailVerificationNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.icypeas", dict(input), options
         )
-        return RunResult[EmailVerificationIcypeasData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationIcypeasData)
 
     def zerobounce(
         self,
@@ -440,7 +442,7 @@ class EmailVerificationNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.zerobounce", dict(input), options
         )
-        return RunResult[EmailVerificationZerobounceData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationZerobounceData)
 
     def zerobounce_activity(
         self,
@@ -460,7 +462,7 @@ class EmailVerificationNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.zerobounce_activity", dict(input), options
         )
-        return RunResult[EmailVerificationZerobounceActivityData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationZerobounceActivityData)
 
 
 class AsyncEmailVerificationNamespace:
@@ -486,7 +488,7 @@ class AsyncEmailVerificationNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.allegrow", dict(input), options
         )
-        return RunResult[EmailVerificationAllegrowData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationAllegrowData)
 
     async def bounceban(
         self,
@@ -505,7 +507,7 @@ class AsyncEmailVerificationNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.bounceban", dict(input), options
         )
-        return RunResult[EmailVerificationBouncebanData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationBouncebanData)
 
     async def icypeas(
         self,
@@ -524,7 +526,7 @@ class AsyncEmailVerificationNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.icypeas", dict(input), options
         )
-        return RunResult[EmailVerificationIcypeasData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationIcypeasData)
 
     async def zerobounce(
         self,
@@ -544,7 +546,7 @@ class AsyncEmailVerificationNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.zerobounce", dict(input), options
         )
-        return RunResult[EmailVerificationZerobounceData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationZerobounceData)
 
     async def zerobounce_activity(
         self,
@@ -564,4 +566,4 @@ class AsyncEmailVerificationNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_verification.zerobounce_activity", dict(input), options
         )
-        return RunResult[EmailVerificationZerobounceActivityData].model_validate(raw)
+        return parse_run_result(raw, EmailVerificationZerobounceActivityData)

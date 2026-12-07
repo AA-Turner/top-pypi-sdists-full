@@ -1,13 +1,15 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: scan-build
-Version: 3.1.0
+Version: 3.2.0
 Summary: Run the Clang static analyzer on projects with a compilation database.
 Project-URL: Homepage, https://github.com/rizsotto/scan-build
 Project-URL: Repository, https://github.com/rizsotto/scan-build
 Project-URL: Issues, https://github.com/rizsotto/scan-build/issues
 Author-email: László Nagy <rizsotto@gmail.com>
-License-Expression: MIT
+License-Expression: MIT AND NCSA
 License-File: LICENSE.txt
+License-File: clanganalyzer/resources/LLVM.LICENSE
+License-File: clanganalyzer/resources/sorttable.LICENSE
 Keywords: Clang,scan-build,static analyzer
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
@@ -17,15 +19,15 @@ Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: C
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Compilers
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 
 .. image:: https://img.shields.io/pypi/v/scan-build.svg
@@ -68,7 +70,8 @@ Some commonly used options:
 
 - ``--output <path>`` — where to put the analyzer reports.
 - ``--status-bugs`` — exit with a non-zero status if potential bugs were
-  found; useful in CI.
+  found; useful in CI. It exits with status 2 if the analyzer
+  (``--use-analyzer`` or ``clang`` on the PATH) cannot be run.
 - ``--exclude <directory>`` — skip files in the given directory (e.g.
   third-party code); can be repeated.
 - ``--plist``, ``--plist-html`` — emit machine-readable plist output
@@ -101,7 +104,7 @@ To run the analysis you need:
    CMake can generate one with ``-DCMAKE_EXPORT_COMPILE_COMMANDS=ON``; for
    other build systems, use `Bear`_.
 
-The tool itself requires a **Python** interpreter (version 3.10 or later).
+The tool itself requires a **Python** interpreter (version 3.11 or later).
 It has been tested on FreeBSD, GNU/Linux, macOS and Windows.
 
 Unlike earlier versions, this package does not intercept build commands:
@@ -154,6 +157,10 @@ functionality was removed in version 3.0: the `Bear`_ project now covers
 all targeted platforms (including Windows, which was the original reason
 for the Python implementation), so this package focuses solely on running
 the analyzer.
+
+Release notes are on `GitHub Releases`_.
+
+.. _GitHub Releases: https://github.com/rizsotto/scan-build/releases
 
 
 License

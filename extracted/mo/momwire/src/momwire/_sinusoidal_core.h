@@ -25,6 +25,11 @@
 namespace mw {
 namespace sinusoidal {
 
+// The four real-k tensors' `a_rows` (momwire#1905 item 2): row m's observer
+// radius, (M,), in place of the scalar `a` for every row, so a deck with
+// mixed per-wire radii is one call rather than one per constant-radius run;
+// row m's arithmetic is the scalar call's with a = a_rows[m], to the bit.
+// Null (the default) is the scalar `a`.
 std::tuple<nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>>
 sinusoidal_field_tensor(
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> obs_centers,
@@ -37,7 +42,8 @@ sinusoidal_field_tensor(
     double eta,
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> gl_t,
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> gl_w,
-    uintptr_t cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows = nullptr);
 
 std::tuple<nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>>
 sinusoidal_field_tensor_refl(
@@ -57,7 +63,8 @@ sinusoidal_field_tensor_refl(
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> tm_p,
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows = nullptr);
 
 std::tuple<nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>>
 sinusoidal_field_tensor_ek(
@@ -74,7 +81,8 @@ sinusoidal_field_tensor_ek(
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> src_a,
     nd::array_t<int8_t, nd::array::c_style | nd::array::forcecast> ind1,
     nd::array_t<int8_t, nd::array::c_style | nd::array::forcecast> ind2,
-    uintptr_t cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows = nullptr);
 
 std::tuple<nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>>
 sinusoidal_field_tensor_ek_refl(
@@ -97,7 +105,8 @@ sinusoidal_field_tensor_ek_refl(
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> tm_p,
     nd::array_t<double, nd::array::c_style | nd::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows = nullptr);
 
 std::tuple<nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>, nd::array_t<std::complex<double>>>
 sinusoidal_field_tensor_cplx(
@@ -151,6 +160,19 @@ struct FillRowsArgs {
 // computed a row at a time and contracted in `reduce_phi_band`'s order, so
 // the two-pass fill's bits with no Φ band. The caller holds no GIL here.
 void sinusoidal_fill_rows(const FillRowsArgs &A);
+
+// momwire#2122: the sources' per-segment tables, each in ONE compiled copy
+// for every caller (`_sinusoidal_core.cpp` says why). The reduced kernel's,
+// H_n = seg_h/2, sin(kH_n), cos(kH_n), serves the two-pass tensors, the
+// fused fill and the `nec2_far_approx` kernels; the extended kernel's adds
+// the source radius and the two end gates (ind != 2), and takes libm's
+// scalar sin / cos.
+void sin_source_tables(size_t N, const double *seg_h, double k, double *H_n,
+                       double *sin_kH, double *cos_kH);
+void ek_source_tables(size_t N, const double *seg_h, const double *src_a,
+                      const int8_t *ind1, const int8_t *ind2, double k, double *H_n,
+                      double *sin_kH, double *cos_kH, double *sa,
+                      unsigned char *ext1, unsigned char *ext2);
 
 }  // namespace sinusoidal
 }  // namespace mw

@@ -55,6 +55,36 @@ class _Writer(sqlite3.Connection):
     teardown - its store is marked closing, the chat log's worker lets go of it first (chatlog.let_go), and the close waits for the store's
     lock, so it never lands under a statement another thread is running."""
     _owner = None
+    # ...AND IT KNOWS WHAT IT WROTE (request_reads): each table a statement writes - a trigger's tables with it - moves that table's count; a
+    # statement whose table cannot be read off its first words (DDL, a script, a WITH) moves every one. Grammar, never meaning.
+    # ...noted once the statement has run (a read memo'd between the note and the write would hold the rows from before it under the count
+    # after it); from then until its commit the writer is in a transaction, which no memo reads across (SQLiteStore._rows)
+    def execute(self, q, *a): r = super().execute(q, *a); self._wrote(q); return r
+    def executemany(self, q, *a): r = super().executemany(q, *a); self._wrote(q); return r
+    def executescript(self, q): r = super().executescript(q); self._wrote(None); return r
+    def cursor(self, factory=None): return super().cursor(factory or _WriterCursor)
+    def _wrote(self, q):
+        head = q.lstrip()[:10].upper() if isinstance(q, str) else ''
+        if head.startswith(('SELECT', 'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'END')) or (head.startswith('PRAGMA') and '=' not in q): return
+        gen = self.__dict__.setdefault('gen', {})
+        m = _WRITES.match(q) if isinstance(q, str) else None
+        if not m: gen.clear(); self.__dict__['epoch'] = self.__dict__.get('epoch', 0) + 1; self.__dict__.pop('fires', None); return
+        for x in self._fires(m[1].lower()): gen[x] = gen.get(x, 0) + 1
+    def _fires(self, tbl):
+        "The table and every table its triggers write, and theirs (read once from the schema; a DDL statement reads it again)."
+        if (f := self.__dict__.get('fires')) is None:
+            rows = super().execute("SELECT tbl_name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+            on = {}
+            for r in rows: on.setdefault(str(r[0]).lower(), set()).update(x.lower() for x in _WRITES_IN.findall(r[1] or ''))
+            f = self.__dict__['fires'] = {}
+            for k in on:
+                seen, todo = {k}, [k]
+                while todo: todo += [x for x in on.get(todo.pop(), ()) if x not in seen and not seen.add(x)]
+                f[k] = seen
+        return f.get(tbl, {tbl})
+    def read_gen(self, tables) -> tuple:
+        g = self.__dict__.get('gen', {})
+        return (self.__dict__.get('epoch', 0), *(g.get(x, 0) for x in tables))
     def close(self):
         st = o() if (o := getattr(self, '_owner', None)) else None
         if st is None: return super().close()
@@ -66,6 +96,20 @@ class _Writer(sqlite3.Connection):
                 from . import chatlog; chatlog.let_go(st)
             except Exception: pass
         with st.lock: st._closed = True; return super().close()
+
+
+class _WriterCursor(sqlite3.Cursor):
+    "A cursor of the writer's, noting what it writes as the writer does (_Writer._wrote)."
+    def execute(self, q, *a): r = super().execute(q, *a); self.connection._wrote(q); return r
+    def executemany(self, q, *a): r = super().executemany(q, *a); self.connection._wrote(q); return r
+    def executescript(self, q): r = super().executescript(q); self.connection._wrote(None); return r
+
+
+_WRITES = re.compile(r"\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+[\"`\[]?(\w+)", re.I)
+_WRITES_IN = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+[\"`\[]?(\w+)", re.I)
+# ...a read whose tables are not each named after FROM or JOIN (a comma join, a schema's name before its table) is never kept
+_UNSURE = re.compile(r"\bFROM\s+[\w\"`\[\]]+(?:\s+(?:AS\s+)?(?!WHERE|ORDER|GROUP|LIMIT|LEFT|JOIN|INNER|CROSS|ON|UNION)\w+)?\s*,|\b(?:FROM|JOIN)\s+\w+\.", re.I)
+_READS = re.compile(r"\b(?:FROM|JOIN)\s+[\"`\[]?(\w+)", re.I)
 
 
 class _TimedLock:
@@ -108,6 +152,24 @@ class _TimedLock:
 _OFF_WRITER, _ON_WRITER = threading.local(), threading.local()
 _PINNED = threading.local()      # pinned_read(): (the store, its reader cursor) - this thread's plain reads share one snapshot
 _HELD = threading.local()        # held_settings(): (the store, {name: its row}) for this thread while a build holds them
+# ONE READ PER FACT PER REQUEST, UNTIL SOMETHING IS WRITTEN (the owner, 2026-12-06: "reading the same thing a billion times? we fixed this
+# already"): his words on an item read its task 19 times, its mail 19, its comments 20 and its agent's events 21 in one press - each part of the
+# press asked again, and the read kept between them (cardqueue.fresh) let go at every write the press made. Inside `request_reads()` (every
+# answer the server gives) a plain SELECT asked again with the same arguments is answered with the rows it read, while the writer has changed
+# nothing to a table it reads since (_Writer._wrote: every
+# table a write touches, a trigger's too) and for at most READ_KEPT seconds - another process's write is
+# seen after that, as before. Never inside a transaction open on the writer: what it read may yet be rolled back, or be from before its commit.
+_REQ = contextvars.ContextVar('taskuary_request_reads', default=None)
+READ_KEPT = 1.0
+_VOLATILE = re.compile(r"\b(?:now|random|changes|last_insert_rowid|total_changes)\b|'now'", re.I)
+
+
+@contextlib.contextmanager
+def request_reads():
+    "Every plain read inside is asked of the database once while nothing is written (see _REQ). Re-entrant: an inner one shares the outer's."
+    tok = _REQ.set({} if _REQ.get() is None else _REQ.get())
+    try: yield
+    finally: _REQ.reset(tok)
 # ...and A WRITE TO WHAT IS HELD lets go of it, whoever wrote it (_exec): the statement's own target table, read off its grammar
 _HELD_TABLES = re.compile(r'^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(?:setting|doc)\b', re.I)
 CENSUS_CHUNK = 500     # census writes per turn on the writer: a press waits for one turn, never the whole pass
@@ -614,6 +676,9 @@ CREATE TABLE IF NOT EXISTS chatlog (Id INTEGER PRIMARY KEY, TaskId INTEGER NOT N
 -- ...and a card that is over, its view as it settled ({review id: view}, card.settle) - written once, drawn as it is; NULL while it is live
 CREATE INDEX IF NOT EXISTS idx_chatlog ON chatlog(TaskId, Id);
 DROP INDEX IF EXISTS one_live_card;
+-- ...A CARD'S PLACE IS WRITTEN ONCE (one transcript, pass 3): its row never changes its place in the log or the turn it stands in
+CREATE TRIGGER IF NOT EXISTS chatlog_card_stays BEFORE UPDATE OF Id, Parent ON chatlog WHEN OLD.Kind='card' AND (NEW.Id != OLD.Id OR NEW.Parent IS NOT OLD.Parent)
+  BEGIN SELECT RAISE(ABORT, 'a card row keeps its place in the chat'); END;
 CREATE TABLE IF NOT EXISTS chatlog_task (TaskId INTEGER PRIMARY KEY, Rev INTEGER NOT NULL DEFAULT 0, Migrated TEXT);
 -- ...and which review each settled card holds (chatlog.keep, with its View): "is this card over" read by its own column, never out of every View
 CREATE TABLE IF NOT EXISTS kept (ReviewId INTEGER PRIMARY KEY, TaskId INTEGER NOT NULL, Card INTEGER NOT NULL);
@@ -973,6 +1038,7 @@ DEFAULT_SETTINGS = {'attach_threshold': '0.42',
                     'general_agent_hands': 'cli',   # ...with the CLI agent's own permissions unless the owner narrows it (general.full_hands)
                     # who counts as ours on a GitHub repository (batch.outside_row), and what an outsider's PR gets (cloudfix.py)
                     'repo_trust_private': 'ours', 'repo_trust_public': 'writers', 'outside_prs': 'review',
+                    'agents_spend_limit': '',       # dollars an agent's paid calls may spend on one task before the next is his card; blank: never asks (presspolicy.over)
                     # a task bound to a chat with teammates runs as a stranger's unless the owner chose full power (origin.teammate_bound)
                     'teammate_chat_power': 'safe',
                     # who may start a worker UNATTENDED (senders.known, PW-079..081): the owner's own domains, verified
@@ -1696,6 +1762,8 @@ class SQLiteStore:
                 self.cx.execute('DELETE FROM setting WHERE Name=?', (old,))
             for k, v in DEFAULT_SETTINGS.items():
                 self.cx.execute('INSERT OR IGNORE INTO setting (Name, Value) VALUES (?,?)', (k, v))
+            from . import chatlog                 # ...each card row's place on it, once (chatlog.place_old)
+            chatlog.place_old(self.cx); chatlog.said_old(self.cx)
             # BACKUPS ARE SET PER LEVEL (the owner, 2026-12-04): the two lists - every job's (triage_backup_ai) and a coding session's
             # (backup_brains, CLI names; '*' was no list, every other one) - become each level's backups, in that order, where a level has
             # none of its own yet. Once: the old rows go with it
@@ -2288,6 +2356,15 @@ class SQLiteStore:
             try: yield
             finally: _PINNED.at = was
     def _rows(self, q, p=()):
+        if (m := _REQ.get()) is None or q.lstrip()[:6].upper() != 'SELECT' or _VOLATILE.search(q) or _UNSURE.search(q): return self._read(q, p)
+        k, now = (id(self), q, repr(p)), time.monotonic()
+        gen = self.cx.read_gen(sorted({x.lower() for x in _READS.findall(q)})) if hasattr(self.cx, 'read_gen') else self.cx.total_changes
+        if (got := m.get(k)) and got[0] == gen and now - got[1] < READ_KEPT: return [dict(r) for r in got[2]]
+        open_ = self.cx.in_transaction
+        rows = self._read(q, p)
+        if not open_ and not self.cx.in_transaction: m[k] = (gen, now, [dict(r) for r in rows])
+        return rows
+    def _read(self, q, p=()):
         if (pin := getattr(_PINNED, 'at', None)) and pin[0] is self and q.lstrip()[:6].upper() == 'SELECT' and not self.lock._is_owned():
             return [dict(r) for r in pin[1].execute(q, p).fetchall()]
         if q.lstrip()[:6].upper() == 'SELECT' and self._off_writer():
@@ -6133,7 +6210,7 @@ class SQLiteStore:
         only those that carried words; False, an answer with none too (an invite's Accept - rulebook.went_after)."""
         where, values = ["(rv.DeliveryState='sent' OR (rv.DeliveryState IS NULL AND rv.Status IN ('approved','edited','sent')))", "rv.Kind<>'action'", "rv.Kind<>'slot'",
                          *(["COALESCE(NULLIF(rv.FinalText,''), rv.DraftText, '')<>''"] if words else [])], []
-        if message_id is not None: where.append('rv.MessageId=?'); values.append(message_id)
+        if message_id is not None: where.append('COALESCE(rv.AnswersMid, rv.MessageId)=?'); values.append(message_id)      # ...the mail it answers, never its freshness pin
         elif task_id is not None: where.append('rv.TaskId=?'); values.append(task_id)
         elif conversation_id: where.append('m.ConversationId=?'); values.append(conversation_id)
         else: return []

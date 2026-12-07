@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.1.1
+Version: 9.2.2
 Summary: The official gpt4free repository | various collection of powerful language models
 Home-page: https://github.com/xtekky/gpt4free
 Author: Tekky
@@ -154,6 +154,14 @@ Dynamic: summary
 <p align="center">
 Live demo & docs: https://g4f.dev | Documentation: https://g4f.dev/docs
 </p>
+
+---
+
+> **🦀 Rust edition:** the server, CLI, web-GUI backend and a new Android/desktop app (Tauri) are rewritten in Rust in [`rust/`](rust/README.md). The providers stay in Python and are unchanged.
+>
+> ```bash
+> pip install -r requirements-min.txt && cd rust && cargo run --release -p g4f-cli -- api
+> ```
 
 ---
 

@@ -7,14 +7,18 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.cancellation_survey_answers import CancellationSurveyAnswers
 from ...models.error import Error
-from ...models.subscription import Subscription
+from ...models.subscription_cancelled import SubscriptionCancelled
 from ...types import Response
 
 
 def _get_kwargs(
     subscription_id: UUID,
+    *,
+    body: CancellationSurveyAnswers,
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -23,12 +27,19 @@ def _get_kwargs(
         ),
     }
 
+    _kwargs["json"] = body.to_dict()
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Error | Subscription | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Error | SubscriptionCancelled | None:
     if response.status_code == 200:
-        response_200 = Subscription.from_dict(response.json())
+        response_200 = SubscriptionCancelled.from_dict(response.json())
 
         return response_200
 
@@ -70,7 +81,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | Subscription]:
+) -> Response[Error | SubscriptionCancelled]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -83,7 +94,8 @@ def sync_detailed(
     subscription_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | Subscription]:
+    body: CancellationSurveyAnswers,
+) -> Response[Error | SubscriptionCancelled]:
     """Cancel a plan; it ends when the period already paid for ends.
 
      **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
@@ -92,22 +104,28 @@ def sync_detailed(
     with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
     /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
     another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`.
+    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
+    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
+    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
+    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
+    it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | Subscription]
+        Response[Error | SubscriptionCancelled]
     """
 
     kwargs = _get_kwargs(
         subscription_id=subscription_id,
+        body=body,
     )
 
     response = client.get_httpx_client().request(
@@ -121,7 +139,8 @@ def sync(
     subscription_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | Subscription | None:
+    body: CancellationSurveyAnswers,
+) -> Error | SubscriptionCancelled | None:
     """Cancel a plan; it ends when the period already paid for ends.
 
      **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
@@ -130,23 +149,29 @@ def sync(
     with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
     /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
     another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`.
+    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
+    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
+    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
+    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
+    it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | Subscription
+        Error | SubscriptionCancelled
     """
 
     return sync_detailed(
         subscription_id=subscription_id,
         client=client,
+        body=body,
     ).parsed
 
 
@@ -154,7 +179,8 @@ async def asyncio_detailed(
     subscription_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | Subscription]:
+    body: CancellationSurveyAnswers,
+) -> Response[Error | SubscriptionCancelled]:
     """Cancel a plan; it ends when the period already paid for ends.
 
      **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
@@ -163,22 +189,28 @@ async def asyncio_detailed(
     with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
     /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
     another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`.
+    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
+    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
+    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
+    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
+    it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | Subscription]
+        Response[Error | SubscriptionCancelled]
     """
 
     kwargs = _get_kwargs(
         subscription_id=subscription_id,
+        body=body,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -190,7 +222,8 @@ async def asyncio(
     subscription_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | Subscription | None:
+    body: CancellationSurveyAnswers,
+) -> Error | SubscriptionCancelled | None:
     """Cancel a plan; it ends when the period already paid for ends.
 
      **Cancel plan** (owner answer A022, ANS-022). Every day already paid for is kept; at
@@ -199,23 +232,29 @@ async def asyncio(
     with the plan untouched (`422`, or `503` to retry). Undo before the period ends with `POST
     /v1/subscriptions/{subscriptionId}/auto-renew` and `true`. Requires `billing.payment.manage`;
     another tenant's plan is `404`; an ended plan is `422` (`SUBSCRIPTION_ENDED`). Audited as
-    `billing.subscription.cancel`.
+    `billing.subscription.cancel`. **The exit survey is required** (DAY-0928): at least one `reasons`
+    code, refused (`422`) before any payment provider is touched. `accept_free_month: true` takes the
+    stay offer instead: nothing is cancelled, the plan's next period is free (`retained: true`, audited
+    as `billing.subscription.free_month`); refused with `FREE_MONTH_NOT_AVAILABLE` when the preview says
+    it does not apply.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (CancellationSurveyAnswers): The exit survey sent with a cancel (DAY-0928).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | Subscription
+        Error | SubscriptionCancelled
     """
 
     return (
         await asyncio_detailed(
             subscription_id=subscription_id,
             client=client,
+            body=body,
         )
     ).parsed

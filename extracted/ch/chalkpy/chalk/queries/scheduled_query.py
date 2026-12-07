@@ -9,6 +9,7 @@ from chalk.utils.duration import CronTab, Duration
 
 if TYPE_CHECKING:
     from chalk.client.models import FeatureReference, ResourceRequests, UnloadResolvers
+    from chalk.integrations import IcebergWriteTo
     from chalk.queries.data_quality import CompiledCheck, DataQualityCheck, DataQualityStage
 
 
@@ -40,7 +41,7 @@ class ScheduledQuery:
         resources: ResourceRequests | None = None,
         environment: str | None = None,
         use_metaplanner: bool | None = None,
-        write_to: str | None = None,
+        write_to: str | IcebergWriteTo | None = None,
     ):
         """Create an offline query which runs on a schedule.
 
@@ -107,8 +108,9 @@ class ScheduledQuery:
             Whether to route scheduled query runs through the metaplanner. If unset, the server chooses
             based on deployment configuration and other query settings.
         write_to
-            A storage URI (e.g. `s3://bucket/path/`) to which each run's output rows
-            are written directly, in addition to online/offline store persistence.
+            A storage URI (e.g. `s3://bucket/path/`) or an `IcebergWriteTo` destination
+            to which each run's output rows are written directly, in addition to
+            online/offline store persistence.
 
         Returns
         -------
@@ -207,9 +209,10 @@ class ScheduledQuery:
 
         self.num_shards = num_shards
         self.num_workers = num_workers
-        self.write_to = write_to
         from chalk.client.client_impl import encode_unload_resolvers
+        from chalk.integrations import IcebergWriteTo
 
+        self.write_to = write_to.to_write_to_uri() if isinstance(write_to, IcebergWriteTo) else write_to
         self.unload_resolvers = encode_unload_resolvers(unload_resolvers)
 
         self.input_checks: tuple[CompiledCheck, ...] = ()

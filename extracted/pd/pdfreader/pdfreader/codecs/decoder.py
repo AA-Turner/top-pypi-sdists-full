@@ -58,7 +58,7 @@ def _guess_encoding_by_font_name(name):
         log.debug("Symbol (aka cp1038) codec not implemented")
         encoding = 'Identity-H'
     elif name in ('Times-Roman', 'Helvetica', 'Courier', 'Symbol', 'Times-Bold', 'Helvetica-Bold', 'Courier-Bold',
-                  'Times-Italic', 'Helvetica-Qblique', 'Courier-Oblique', 'Times-BoldItalic', 'Helvetica-BoldOblique',
+                  'Times-Italic', 'Helvetica-Oblique', 'Courier-Oblique', 'Times-BoldItalic', 'Helvetica-BoldOblique',
                   'Courier-BoldOblique', 'ZapfDingbats'):
         # Predefined PostScript fonts
         encoding = 'Identity-H'
@@ -86,6 +86,17 @@ def _get_cmap_encoding(font, cmap_resolver=None):
         encoding = _guess_encoding_by_font_name(font.get('BaseFont'))
 
     return cmap, encoding
+
+
+def _is_control_text(text):
+    """True for text made of C0 or C1 control characters (no printable text).
+
+    >>> _is_control_text("\\x01"), _is_control_text("A"), _is_control_text("\\xe9")
+    (True, False, False)
+    """
+    return bool(text) and all(
+        ch < "\x20" or "\x7f" <= ch < "\xa0" for ch in text
+    )
 
 
 class BaseDecoder(object):
@@ -170,6 +181,18 @@ class CMAPDecoder(BaseDecoder):
         replacements = self._unmapped_replacements(s, on_unmapped)
         result = []
         offset = 0
+        code_lengths = self._code_lengths
+        fixed_width = None
+        if not self._source_code_lengths and len(self._mapped_code_lengths) == 1:
+            # No declared codespace and every mapped code has one width
+            # (the usual Identity-H font with a ToUnicode map): a string whose
+            # length is a multiple of that width is a sequence of such codes.
+            # Testing other widths would match the bytes of two neighbouring
+            # codes and shift every code after an unmapped one.
+            width = self._mapped_code_lengths[0]
+            if len(s) % width == 0:
+                fixed_width = width
+                code_lengths = self._mapped_code_lengths
         while offset < len(s):
             replacement = replacements.get(offset)
             if replacement is not None:
@@ -179,7 +202,7 @@ class CMAPDecoder(BaseDecoder):
                 continue
             remaining = len(s) - offset
             mapped = False
-            for code_length in self._code_lengths:
+            for code_length in code_lengths:
                 if code_length > remaining:
                     break
                 code = s[offset:offset + code_length]
@@ -193,18 +216,35 @@ class CMAPDecoder(BaseDecoder):
             if mapped:
                 continue
 
-            if remaining < 4:
+            if remaining < 4 and fixed_width is None:
                 result.append(
                     self._encoding_decoder.decode_hexstring(HexString(s[offset:]))
                 )
                 break
 
-            code = s[offset:offset + 2]
-            if code != "00":
-                result.append(
-                    self._encoding_decoder.decode_hexstring(HexString(code))
+            # Unmapped code. It is consumed whole when its width is known
+            # (declared codespace ranges, or one code width in the whole
+            # mapping), so the codes that follow stay aligned; otherwise it
+            # is read one byte at a time.
+            if self._source_code_lengths:
+                code = self._source_code(s, offset)
+            elif fixed_width is not None:
+                code = s[offset:offset + fixed_width]
+            else:
+                code = s[offset:offset + 2]
+            # A code that is a Latin-1 character with leading zero bytes
+            # (0041 is "A") decodes as that character. Any other multi-byte
+            # code has no such reading, and decoding its bytes one by one
+            # would only produce unrelated characters. A control character
+            # behind a zero byte (0001) is a glyph index, not text: it is
+            # dropped instead of leaking into the extracted text.
+            if not code[:-2].strip("0") and code[-2:] != "00":
+                text = self._encoding_decoder.decode_hexstring(
+                    HexString(code[-2:])
                 )
-            offset += 2
+                if len(code) == 2 or not _is_control_text(text):
+                    result.append(text)
+            offset += len(code)
 
         return "".join(result)
 
@@ -277,32 +317,49 @@ class CMAPDecoder(BaseDecoder):
 
 class EncodingDecoder(BaseDecoder):
 
+    # Built once per decoder: DifferencesCodec() creates a new class and a
+    # 256-entry table, so it must not run for every string shown.
+    _differences_codec = None
+
+    _named_codec = None
+
     def decode_hexstring(self, s: HexString, on_unmapped=None):
         return self.decode_string(s.to_bytes(), on_unmapped=on_unmapped)
+
+    def _lookup_named_codec(self):
+        """Return the codec of the encoding name and whether its codes are reliable."""
+        try:
+            return codecs.lookup(self.encoding), True
+        except LookupError:
+            log.debug("Unsupported encoding {}. Using default {}".format(self.encoding, DEFAULT_ENCODING))
+            # A guessed name for a font whose default encoding the spec
+            # defines (e.g. non-embedded Helvetica) still decodes Latin
+            # text correctly, so its codes are not unknown glyphs.
+            reliable = (
+                self._font.get("Encoding") is None
+                and _has_spec_default_encoding(self._font)
+            )
+            return codecs.lookup(DEFAULT_ENCODING), reliable
 
     def decode_string(self, s, on_unmapped=None):
         from ..types.objects import DictBasedObject
 
         reliable_encoding = True
         if isinstance(self.encoding, str):
-            # encoding name
-            try:
-                codec = codecs.lookup(self.encoding)
-            except LookupError:
-                log.debug("Unsupported encoding {}. Using default {}".format(self.encoding, DEFAULT_ENCODING))
-                codec = codecs.lookup(DEFAULT_ENCODING)
-                # A guessed name for a font whose default encoding the spec
-                # defines (e.g. non-embedded Helvetica) still decodes Latin
-                # text correctly, so its codes are not unknown glyphs.
-                reliable_encoding = (
-                    self._font.get("Encoding") is None
-                    and _has_spec_default_encoding(self._font)
+            # encoding name, looked up once: a failed lookup is expensive
+            named = self._named_codec
+            if named is None or named[0] != self.encoding:
+                named = self._named_codec = (
+                    (self.encoding,) + self._lookup_named_codec()
                 )
+            codec, reliable_encoding = named[1:]
         elif isinstance(self.encoding, DictBasedObject):
             # Encoding object - See PDF spec PDF32000_2008.pdf p.255 sec 9.6.1
             # Base encoding with differences
             # Type=Encoding is optional. See https://github.com/maxpmaxp/pdfreader/issues/29
-            codec = DifferencesCodec(self.encoding)
+            codec = self._differences_codec
+            if codec is None:
+                codec = self._differences_codec = DifferencesCodec(self.encoding)
         else:
             # This should never happen
             raise TypeError("Unexpected type. Probably a bug: {} type of {}".format(self.encoding, type(self.encoding)))

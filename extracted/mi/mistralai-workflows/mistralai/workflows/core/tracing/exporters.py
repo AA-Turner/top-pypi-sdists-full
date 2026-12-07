@@ -14,11 +14,8 @@ from typing import Any, Literal, Self, Sequence
 
 import requests
 from dotenv import dotenv_values
-from opentelemetry.exporter.otlp.proto.http._log_exporter import DEFAULT_LOGS_EXPORT_PATH, OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import DEFAULT_METRICS_EXPORT_PATH, OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import DEFAULT_TRACES_EXPORT_PATH, OTLPSpanExporter
-from opentelemetry.sdk._logs import ReadableLogRecord
-from opentelemetry.sdk._logs.export import LogRecordExporter, LogRecordExportResult
 from opentelemetry.sdk.metrics._internal.instrument import Counter, Histogram
 from opentelemetry.sdk.metrics.export import (
     AggregationTemporality,
@@ -34,6 +31,13 @@ from mistralai.workflows.core._logger import get_logger
 from mistralai.workflows.core.auth import TokenProvider, get_token_provider
 from mistralai.workflows.core.config.config import config, env_file
 from mistralai.workflows.core.logging import extract_error_context
+from mistralai.workflows.core.tracing._otel_logs_compat import (
+    DEFAULT_LOGS_EXPORT_PATH,
+    LogRecordExporter,
+    LogRecordExportResult,
+    OTLPLogExporter,
+    ReadableLogRecord,
+)
 
 logger = get_logger(__name__)
 

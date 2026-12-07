@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: shipmill
-Version: 0.242.0
+Version: 0.260.0
 Summary: The open-source AI software factory for GitHub: agents triage issues and land pull requests, and release lanes publish, deploy, and roll back by policy
 Project-URL: Homepage, https://shipmill.dev/
 Project-URL: Documentation, https://github.com/shipmill/shipmill/tree/main/docs

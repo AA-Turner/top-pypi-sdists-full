@@ -1158,12 +1158,9 @@ namespace sogen
         }
 
         const auto needed_switch = vcpu.switch_thread.exchange(false);
-        bool woken_by_signal = false;
 
         while (!switch_to_next_thread(*this, vcpu))
         {
-            woken_by_signal = false;
-
             if (this->vcpu_count_ > 1 && vcpu.active_thread)
             {
                 // Nothing runnable for this vCPU: detach the stale thread so another
@@ -1207,7 +1204,7 @@ namespace sogen
             }
             else
             {
-                woken_by_signal = this->wait_for_idle_wakeup(std::chrono::milliseconds(1));
+                this->wait_for_idle_wakeup(std::chrono::milliseconds(1));
             }
 
             --this->idle_vcpus_;
@@ -1220,11 +1217,6 @@ namespace sogen
                 vcpu.switch_thread = needed_switch;
                 return false;
             }
-        }
-
-        if (woken_by_signal)
-        {
-            this->wake_idle_vcpu();
         }
 
         // KiUpdateTime rewrites the KUSD's time at every clock interrupt. The vCPUs do it here, before a thread runs, and at
@@ -2319,7 +2311,7 @@ namespace sogen
                                 keyboard ? keyboard->target : hwnd{});
     }
 
-    void windows_emulator::set_foreground_window(const hwnd window)
+    void windows_emulator::set_foreground_window(const hwnd window, const bool update_focus)
     {
         const auto previous = this->process.foreground_window;
         if (previous == window)
@@ -2343,7 +2335,7 @@ namespace sogen
         {
             if (auto* owner = get_thread_by_id(this->process, previous_window->thread_id); owner && owner->active_window == previous)
             {
-                owner->set_active_window(0);
+                owner->set_active_window(0, update_focus);
             }
         }
 
@@ -2351,7 +2343,7 @@ namespace sogen
         {
             if (auto* owner = get_thread_by_id(this->process, new_window->thread_id))
             {
-                owner->set_active_window(window);
+                owner->set_active_window(window, update_focus);
             }
         }
 
@@ -2867,15 +2859,34 @@ namespace sogen
             // messages which carry client coordinates. Keep the routed target but preserve screen coords.
             m.lParam = is_mouse_wheel_message(event.message) ? pack_point(new_cursor_x, new_cursor_y) : pack_point(target.x, target.y);
         }
-        else if ((event.message == WM_ACTIVATE && event.wParam != 0) || event.message == WM_SETFOCUS)
+        else if (event.message == WM_ACTIVATE)
         {
-            // The window just became active/focused: make it the foreground window so polling APIs
-            // (GetForegroundWindow/GetActiveWindow) agree with the activation the game just received.
-            activate_from_input();
+            // Backends report activation as one event so a guest activation and its host echo can be compared once.
+            const bool activating = (event.wParam & 0xFFFF) != WA_INACTIVE;
+            const bool is_foreground = this->process.foreground_window == event.window;
+            if (activating == is_foreground)
+            {
+                return;
+            }
+
+            if (activating)
+            {
+                activate_from_input();
+            }
+            else
+            {
+                this->set_foreground_window(0);
+            }
+            thread->post_message(*this, m, true);
+            thread->post_message(
+                *this,
+                {.window = event.window, .message = static_cast<UINT>(activating ? WM_SETFOCUS : WM_KILLFOCUS), .wParam = 0, .lParam = 0},
+                true);
+            return;
         }
-        else if ((event.message == WM_ACTIVATE && event.wParam == 0) && this->process.foreground_window == event.window)
+        else if (event.message == WM_SETFOCUS)
         {
-            this->set_foreground_window(0);
+            activate_from_input();
         }
 
         // Maintain the polled key state from key and mouse-button transitions. GetKeyState reports the high
@@ -3146,29 +3157,41 @@ namespace sogen
         const auto shared = e.shared.has_value();
 
         const auto signal = sogen::signal_event(e);
-
+        auto readied = signal.readied;
         if (shared)
         {
-            for (auto& thread : this->process.threads | std::views::values)
-            {
-                // KeSetEvent ends wait-any waits (single-object waits included) right away. A wait-all waiter is only woken to
-                // check all its objects again when it runs, and the signal stays for that check.
-                if (!thread.await_any)
-                {
-                    continue;
-                }
+            readied += this->ready_unlisted_waiters(e);
+        }
 
-                const auto waits_on_event = std::ranges::any_of(
-                    thread.await_objects, [&](const object_reference& awaited) { return this->process.get_object(awaited) == &e; });
-                if (waits_on_event)
-                {
-                    (void)thread.is_thread_ready(*this);
-                }
+        this->wake_idle_vcpus(readied);
+        return signal.was_signaled;
+    }
+
+    void windows_emulator::hand_over_mutant(mutant& m)
+    {
+        const auto shared = m.shared.has_value();
+
+        auto readied = sogen::hand_over_mutant(m, this->process.process_id);
+        if (shared)
+        {
+            readied += this->ready_unlisted_waiters(m);
+        }
+
+        this->wake_idle_vcpus(readied);
+    }
+
+    size_t windows_emulator::ready_unlisted_waiters(const ref_counted_object& object)
+    {
+        size_t readied = 0;
+        for (auto& thread : this->process.threads | std::views::values)
+        {
+            if (thread.try_unwait(*this, object))
+            {
+                ++readied;
             }
         }
 
-        this->wake_idle_vcpu();
-        return signal.was_signaled;
+        return readied;
     }
 
     void windows_emulator::wake_idle_vcpu()
@@ -3176,6 +3199,14 @@ namespace sogen
         if (this->idle_vcpus_.load() != 0)
         {
             this->credit_idle_wakeup();
+        }
+    }
+
+    void windows_emulator::wake_idle_vcpus(const size_t count)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            this->wake_idle_vcpu();
         }
     }
 

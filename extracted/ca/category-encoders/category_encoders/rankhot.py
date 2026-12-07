@@ -46,6 +46,23 @@ class RankHotEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
         'ignore' will encode missing values as 0 in every rank column,
         NOT adding an additional category.
 
+    min_group_size: int or float, optional
+        minimum group size needed for a category to be encoded as its own
+        group; smaller categories are lumped into a single "leftovers" group
+        before fitting. An int is an absolute group size, a float is a
+        fraction of the number of rows. Default None, which disables lumping.
+    min_group_name: str, optional
+        name of the leftovers group created by `min_group_size`. Default
+        None, in which case the names of the lumped categories are joined
+        alphabetically with a `_` delimiter. The generated name is suffixed
+        with `#` as needed to keep it distinct from retained categories. An
+        explicit name that matches a retained category raises `ValueError`.
+    combine_min_nan_groups: bool or 'force', optional
+        whether the missing-values group is folded into the leftovers group
+        created by `min_group_size`. True folds it in when it is itself below
+        the threshold (the default), 'force' always folds it in, and False
+        never does. 'force' requires `handle_missing` != 'return_nan'.
+
     Example
     -------
      >>> from category_encoders import *
@@ -201,10 +218,17 @@ class RankHotEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
                         raise ValueError('Unhandled nan')
                 return encoding_dict.get(row.iloc[0], default_value)
 
-            encoded = encode_feature_series.to_frame().apply(
-                apply_coding, axis=1, result_type='expand'
-            )
-            encoded.columns = mod.columns
+            if encode_feature_series.empty:
+                # DataFrame.apply cannot infer the output columns without any rows
+                encoded = pd.DataFrame(
+                    {c: pd.Series(dtype=int) for c in mod.columns},
+                    index=encode_feature_series.index,
+                )
+            else:
+                encoded = encode_feature_series.to_frame().apply(
+                    apply_coding, axis=1, result_type='expand'
+                )
+                encoded.columns = mod.columns
 
             X = pd.concat([encoded, X], axis=1)
 
@@ -263,7 +287,8 @@ class RankHotEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
             last_index = cols.index(cats.columns[-1]) + 1
 
             del cols[first_inex:last_index]
-            cols.insert(self.ordinal_encoder.feature_names_out_.tolist().index(col), col)
+            # the encoded block replaced the original column in place, so restore it there
+            cols.insert(first_inex, col)
 
         X = X.reindex(columns=cols)
 
@@ -278,7 +303,7 @@ class RankHotEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
 
         """
         mapping = []
-        found_column_counts = {}
+        found_column_names: set[str] = set()
 
         for switch in self.ordinal_encoder.mapping:
             col: str = switch.get('col')
@@ -295,10 +320,9 @@ class RankHotEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
 
             for cat_name, class_ in values.items():
                 if self.use_cat_names:
-                    n_col_name = f'{col}_{cat_name}'
-                    found_count = found_column_counts.get(n_col_name, 0)
-                    found_column_counts[n_col_name] = found_count + 1
-                    n_col_name += '#' * found_count
+                    n_col_name = util.get_unique_column_name(
+                        f'{col}_{cat_name}', found_column_names
+                    )
                 else:
                     n_col_name = f'{col}_{class_}'
 

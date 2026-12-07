@@ -157,7 +157,10 @@ def push(
     """Upload ``value`` as push node ``node``'s output to the exuvia at
     ``url``: a hub project (``<hub>/p/<project>``) or an ``exuvia serve``
     address. Returns the run the hub recorded, with ``cascade``: the nodes
-    downstream its new output started.
+    downstream its new output started, ``up_to_date``: those downstream
+    already fresh, and ``already_running``: those a run already going
+    brings up to date, ``{node: that run's id}`` (both empty from a server
+    before they were told apart, which counted the second as up to date).
 
     ``cascade=False`` starts nothing downstream: for one of several related
     pushes, followed by ``cascade_from`` (or use ``push_many``, which does both).
@@ -196,16 +199,30 @@ def push(
             detail = str(r.json().get("detail", r.text))
         except ValueError:
             detail = r.text
-        if r.status_code == 404 and not detail.startswith("no node"):
-            detail = f"no exuvia project at {base}, or one too old to take pushes ({detail})"
+        # 405: the address has a page there but not the push route (a --url without its /p/<project>).
+        if r.status_code in (404, 405) and not detail.startswith("no node"):
+            asked = str(r.request.url).split("?", 1)[0]
+            detail = (
+                f"no exuvia project at {base}, or one too old to take pushes: POST {asked} answered {r.status_code} ({detail}). "
+                "--url is the project's address; a proxy in front of it must pass on "
+                "POST /api/nodes/<node>/push and /api/cascade"
+            )
         raise PushError(f"{base}: {detail}")
-    body = r.json()
+    try:
+        body = r.json()
+    except ValueError:  # a proxy's sign-in page, say
+        kind = r.headers.get("content-type", "").split(";")[0] or "no content type"
+        raise PushError(f"{base}: POST {str(r.request.url).split('?', 1)[0]} answered {r.status_code} with {kind}, "
+                        "not exuvia's JSON: is --url the project's address?") from None
     if not cascade and "cascade" not in body:
         raise PushError(
             f"{base} recorded the push of {node} but is too old to hold its cascade (exuvia before "
             "`cascade=false`): what is downstream is being rebuilt from it now. Upgrade the server."
         )
-    return {**body["run"], "cascade": body.get("cascade", [])}
+    return {
+        **body["run"], "cascade": body.get("cascade", []), "up_to_date": body.get("up_to_date", []),
+        "already_running": body.get("already_running", {}),
+    }
 
 
 def cascade_from(
@@ -216,7 +233,9 @@ def cascade_from(
     in one cascade (``POST /api/cascade``): after pushing them with
     ``cascade=False``. ``wait``: seconds to wait for it, to have its report.
     Returns the server's answer (``cascade``: the nodes it runs;
-    ``up_to_date``: those downstream already fresh, left alone)."""
+    ``up_to_date``: those downstream already fresh, and ``already_running``:
+    those a run already going brings up to date, ``{node: run id}``; both
+    left alone)."""
     from .remote import Unreachable
 
     body: dict[str, Any] = {"nodes": list(nodes)}
@@ -257,7 +276,8 @@ def push_many(
     value as for ``push``), then cascade once from all of them, so nothing
     downstream runs on half-updated inputs. Returns ``{"runs": {node: run},
     "cascade": [the nodes downstream it started], "up_to_date": [those
-    downstream that were already fresh]}``. A push that fails
+    downstream that were already fresh], "already_running": {node: the id of
+    the run already going that brings it up to date}}``. A push that fails
     raises PushError before the cascade, naming the ones already recorded:
     push again (unchanged data makes the same output and costs nothing)."""
     if not values:
@@ -271,7 +291,10 @@ def push_many(
             done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
             raise PushError(f"{node}: {e}{done}") from None
     answer = cascade_from(url, list(runs), params=params, token=token, allow_http=allow_http)
-    return {"runs": runs, "cascade": answer.get("cascade", []), "up_to_date": answer.get("up_to_date", [])}
+    return {
+        "runs": runs, "cascade": answer.get("cascade", []), "up_to_date": answer.get("up_to_date", []),
+        "already_running": answer.get("already_running", {}),
+    }
 
 
 def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: bool = False) -> None:

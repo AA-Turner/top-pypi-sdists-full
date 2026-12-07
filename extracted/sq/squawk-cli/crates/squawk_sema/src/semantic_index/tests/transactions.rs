@@ -171,3 +171,64 @@ select a from t;
        ╰╴              ━
     ");
 }
+
+#[test]
+fn on_commit_drop_temp_table() {
+    assert_snapshot!(check("
+begin;
+create temp table t (a int) on commit drop;
+commit;
+create temp table t (b int);
+
+begin;
+create temp table u on commit drop as select 1 a;
+commit;
+create temp table u (b int);
+"), @"no diagnostics");
+}
+
+#[test]
+fn discard_temp_and_all() {
+    assert_snapshot!(check("
+create temp table t (a int);
+create temp sequence s;
+discard temp;
+create temp table t (b int);
+create temp sequence s;
+
+create temp table t2 (a int);
+create schema sc;
+set search_path = sc;
+prepare p as select 1;
+discard all;
+create temp table t2 (b int);
+create table pt (a int);
+select a from public.pt;
+prepare p as select 1;
+"), @"no diagnostics");
+}
+
+#[test]
+fn rollback_prepared_catalog_changes() {
+    assert_snapshot!(check("
+begin;
+create table t (a int);
+prepare transaction 'g';
+rollback prepared 'g';
+create table t (b text);
+
+create table u (a int);
+begin;
+drop table u;
+prepare transaction 'g2';
+rollback prepared 'g2';
+select a from u;
+
+create table w (a int);
+begin;
+alter table w add column b int;
+prepare transaction 'g3';
+rollback prepared 'g3';
+alter table w add column b int;
+"), @"no diagnostics");
+}

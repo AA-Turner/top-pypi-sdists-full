@@ -7,7 +7,7 @@ rows through ``log_time``, ``time_report``, ``set_time_budget``, and ``fill_time
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
@@ -56,6 +56,10 @@ class TimerPlanBody(BaseModel):
     started_clock: str = ""
 
 
+class TimerStopLaterBody(BaseModel):
+    at: str = ""
+
+
 class SettingsBody(BaseModel):
     currency: str | None = None
     week_starts_on: str | None = None
@@ -64,6 +68,9 @@ class SettingsBody(BaseModel):
     hours_per_day: str | None = None
     working_weekdays: list[str] | None = None
     holiday_calendar: str | None = None
+    timer_focus_minutes: int | None = None
+    timer_break_minutes: int | None = None
+    timer_align_clock: bool | None = None
 
 
 class HolidayBody(BaseModel):
@@ -136,6 +143,38 @@ class WeekBody(BaseModel):
     date: str | None = None
 
 
+class ClientReportBody(BaseModel):
+    client: str
+    start: str
+    end: str
+    # Bill amounts are left out unless asked for; cost never appears.
+    include_amounts: bool = False
+    # Hours an earlier sent report carried are left out unless asked for.
+    include_reported: bool = False
+    # The document's language (en, sv, de, ...): a client may read another language.
+    language: str = "en"
+
+
+class ClientReportSendBody(BaseModel):
+    account: str = "default"
+    to: str
+    cc: str = ""
+    subject: str
+    body: str
+
+
+class WeekReviewBody(BaseModel):
+    date: str | None = None
+    # Approve: optional note. Reject: what needs to change (required).
+    comment: str = ""
+
+
+class WeekReopenBody(BaseModel):
+    date: str | None = None
+    # Required when the week is approved.
+    reason: str = ""
+
+
 class RangeBody(BaseModel):
     start: str | None = None
     end: str | None = None
@@ -176,6 +215,9 @@ def _status(code: str) -> int:
         "time_code_in_use",
         "time_code_budget_exceeded",
         "time_draft_accepted",
+        # A week in the wrong state for the step asked of it.
+        "time_week_not_submitted",
+        "time_week_approved",
     }:
         return 409
     if code in {"time_projects_unavailable", "time_tasks_unavailable", "time_calendar_unavailable"}:
@@ -299,15 +341,43 @@ async def preview_entry(
         raise _fail(exc) from exc
 
 
+def _report_filters(
+    client: list[str] = Query(default=[]),
+    project: list[str] = Query(default=[]),
+    subproject: list[str] = Query(default=[]),
+    task: list[str] = Query(default=[]),
+    code: list[str] = Query(default=[]),
+    kind: list[str] = Query(default=[]),
+    status: list[str] = Query(default=[]),
+    source: list[str] = Query(default=[]),
+    billable: str = "",
+    q: str = "",
+) -> dict:
+    """The report filters, shared by the report, the entry list and the CSV.
+
+    Each list may repeat (``project=a&project=b``) or hold commas. ``_none``
+    picks entries with no project (or client, sub-project, task, kind).
+    """
+    return {
+        "client": client, "project": project, "subproject": subproject, "task": task, "code": code,
+        "kind": kind, "status": status, "source": source, "billable": billable, "q": q,
+    }
+
+
 @router.get("/report")
 async def get_report(
     request: Request,
     start: str = Query(alias="from"),
     end: str = Query(alias="to"),
     group_by: str = "project",
+    then_by: str = "",
+    bucket: str = "",
+    filters: dict = Depends(_report_filters),
 ) -> dict:
     try:
-        return await _svc(request).report(start, end, group_by)
+        return await _svc(request).report(
+            start, end, group_by, then_by=then_by, bucket=bucket, filters=filters,
+        )
     except TimeError as exc:
         raise _fail(exc) from exc
 
@@ -317,9 +387,10 @@ async def export_csv(
     request: Request,
     start: str = Query(alias="from"),
     end: str = Query(alias="to"),
+    filters: dict = Depends(_report_filters),
 ) -> PlainTextResponse:
     try:
-        text = await _svc(request).export_csv(start, end)
+        text = await _svc(request).export_csv(start, end, filters=filters)
     except TimeError as exc:
         raise _fail(exc) from exc
     filename = f"time-{start}-to-{end}.csv"
@@ -337,9 +408,10 @@ async def list_entries(
     end: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    filters: dict = Depends(_report_filters),
 ) -> dict:
     try:
-        return await _svc(request).list_entries(start, end, limit=limit, offset=offset)
+        return await _svc(request).list_entries(start, end, limit=limit, offset=offset, filters=filters)
     except TimeError as exc:
         raise _fail(exc) from exc
 
@@ -411,6 +483,23 @@ async def stop_timer(request: Request) -> dict:
         raise _fail(exc) from exc
 
 
+@router.post("/timer/stop-later")
+async def schedule_timer_stop(request: Request, body: TimerStopLaterBody) -> dict:
+    """Stop the timer at ``at``, or at the end of the period it is in."""
+    try:
+        return await _svc(request).schedule_timer_stop(at=body.at)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.delete("/timer/stop-later")
+async def cancel_timer_stop(request: Request) -> dict:
+    try:
+        return await _svc(request).cancel_timer_stop()
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
 @router.put("/settings")
 async def save_settings(request: Request, body: SettingsBody) -> dict:
     try:
@@ -422,6 +511,9 @@ async def save_settings(request: Request, body: SettingsBody) -> dict:
             hours_per_day=body.hours_per_day,
             working_weekdays=body.working_weekdays,
             holiday_calendar=body.holiday_calendar,
+            timer_focus_minutes=body.timer_focus_minutes,
+            timer_break_minutes=body.timer_break_minutes,
+            timer_align_clock=body.timer_align_clock,
         )
     except TimeError as exc:
         raise _fail(exc) from exc
@@ -566,9 +658,150 @@ async def submit_week(request: Request, body: WeekBody) -> dict:
 
 
 @router.post("/weeks/reopen")
-async def reopen_week(request: Request, body: WeekBody) -> dict:
+async def reopen_week(request: Request, body: WeekReopenBody) -> dict:
     try:
-        return await _svc(request).reopen_week(body.date)
+        return await _svc(request).reopen_week(body.date, reason=body.reason)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/weeks/approve")
+async def approve_week(request: Request, body: WeekReviewBody) -> dict:
+    """Approve a submitted week: its hours lock and a client report may include them."""
+    try:
+        return await _svc(request).approve_week(body.date, comment=body.comment)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/weeks/reject")
+async def reject_week(request: Request, body: WeekReviewBody) -> dict:
+    """Send a submitted week back with a comment; its hours open for editing again."""
+    try:
+        return await _svc(request).reject_week(body.date, comment=body.comment)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/client-reports")
+async def create_client_report(request: Request, body: ClientReportBody) -> dict:
+    """Build a client's report for a period as PDF and CSV in a project's output folder.
+
+    Only approved hours are in it. The files go to the output folder of the
+    client's project with the most hours in the report, where an email may
+    attach them. The HTML comes back for the preview.
+    """
+    import uuid
+
+    from agntspace.artifacts import MAX_HTML_BYTES, render_html_pdf
+    from agntspace.text.slug import ascii_slug
+    from agntspace.time_reporting import client_report
+
+    svc = _svc(request)
+    try:
+        document = await svc.prepare_client_report(
+            body.client, body.start, body.end,
+            include_amounts=body.include_amounts, include_reported=body.include_reported,
+        )
+    except TimeError as exc:
+        raise _fail(exc) from exc
+    language = (body.language or "en").strip() or "en"
+    page = client_report.render_html(document, language)
+    if len(page.encode("utf-8")) > MAX_HTML_BYTES:
+        raise _fail(TimeError(
+            "time_client_report_too_large",
+            "This report is too long for one PDF. Choose a shorter period.",
+        ))
+    try:
+        pdf = await render_html_pdf(page)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail={"error": "time_pdf_failed", "message": str(exc)}) from exc
+    writer = request.app.state.vault_writer
+    report_id = uuid.uuid4().hex[:12]
+    stem = f"time-report-{ascii_slug(document['client']['slug'], max_len=60)}-{document['start']}-{document['end']}-{report_id[:6]}"
+    folder = f"projects/{document['file_project']}/output"
+    await writer.awrite_bytes(f"{folder}/{stem}.pdf", pdf, contract_action="write_vault")
+    await writer.awrite_bytes(
+        f"{folder}/{stem}.csv", client_report.render_csv(document, language).encode("utf-8"),
+        contract_action="write_vault",
+    )
+    record = await svc.save_client_report(
+        report_id, document, language=language, pdf_file=f"{stem}.pdf", csv_file=f"{stem}.csv",
+    )
+    return {
+        "report": record,
+        "projects": document["projects"],
+        "excluded": document["excluded"],
+        "html": page,
+    }
+
+
+@router.get("/client-reports")
+async def list_client_reports(
+    request: Request,
+    client: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    """Client reports, newest first: {items, total, has_more}."""
+    return await _svc(request).list_client_reports(client, limit=limit, offset=offset)
+
+
+@router.get("/client-reports/{report_id}")
+async def get_client_report(request: Request, report_id: str) -> dict:
+    try:
+        return await _svc(request).get_client_report(report_id)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/client-reports/{report_id}/send")
+async def send_client_report(request: Request, report_id: str, body: ClientReportSendBody) -> dict:
+    """Email the report's PDF and CSV, then mark its hours as reported.
+
+    The email goes through the email route itself: the same contract check
+    (428 until the owner confirms, then ``X-Contract-Confirmed: true``), the
+    same mailbox resolution and the same attachment rules.
+    """
+    from agntspace.api.routes.email import EmailAttachmentRef, EmailSendRequest
+    from agntspace.api.routes.email import send_email as send_mail
+
+    svc = _svc(request)
+    try:
+        report = await svc.get_client_report(report_id)
+    except TimeError as exc:
+        raise _fail(exc) from exc
+    sent = await send_mail(
+        request,
+        EmailSendRequest(
+            to=body.to,
+            cc=body.cc,
+            subject=body.subject,
+            body=body.body,
+            attachments=[
+                EmailAttachmentRef(project=report["file_project"], path=report["pdf_file"], area="output"),
+                EmailAttachmentRef(project=report["file_project"], path=report["csv_file"], area="output"),
+            ],
+        ),
+        account=body.account or "default",
+    )
+    updated = await svc.mark_client_report_sent(
+        report_id, account=str(sent.get("account") or ""), to=str(sent.get("to") or body.to),
+        cc=str(sent.get("cc") or ""), message_id=str(sent.get("message_id") or ""),
+    )
+    return {"report": updated, "email": sent}
+
+
+@router.get("/weeks")
+async def list_weeks(
+    request: Request,
+    status: str = Query(default="", description="submitted, approved, rejected; comma-separated"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    """Weeks in review, newest first: {items, total, has_more}."""
+    try:
+        return await _svc(request).list_weeks(status, limit=limit, offset=offset)
     except TimeError as exc:
         raise _fail(exc) from exc
 

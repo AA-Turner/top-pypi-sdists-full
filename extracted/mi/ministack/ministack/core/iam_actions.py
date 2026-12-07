@@ -1582,6 +1582,10 @@ def extract_resource_arn(service: str, method: str, path: str,
         name = _param(body, query_params, "Name")
         if name:
             return f"arn:aws:ssm:{region}:{account_id}:parameter{name if name.startswith('/') else '/' + name}"
+        # GetParameters: the first name here, the rest in the caller.
+        named = ssm_parameter_arns(action, body, region, account_id)
+        if named:
+            return named[0]
         return "*"
 
     if service == "route53":
@@ -2033,6 +2037,26 @@ def dynamodb_resource_arns(body: bytes, region: str, account_id: str) -> list[st
     return [
         _dynamodb_table_arn(name, region, account_id)
         for name in tables
+        if isinstance(name, str) and name
+    ]
+
+
+def ssm_parameter_arns(action: str, body: bytes, region: str, account_id: str) -> list[str]:
+    """The parameter ARNs a ``GetParameters`` request names in ``Names``, in request order.
+    AWS authorizes the call on each of them, before looking any up."""
+    if action != "GetParameters":
+        return []
+    try:
+        data = json.loads(body or b"{}")
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        return []
+    names = data.get("Names") if isinstance(data, dict) else None
+    if not isinstance(names, list):
+        return []
+    return [
+        name if name.startswith("arn:")
+        else f"arn:aws:ssm:{region}:{account_id}:parameter{name if name.startswith('/') else '/' + name}"
+        for name in names
         if isinstance(name, str) and name
     ]
 
@@ -2506,6 +2530,12 @@ def request_field_context(service: str, iam_action: str, body: bytes, params: di
             for field in ("Protocol", "Endpoint"):
                 if _query_param(params, field):
                     context[f"sns:{field}"] = _query_param(params, field)
+        elif action in ("GetSubscriptionAttributes", "SetSubscriptionAttributes", "Unsubscribe"):
+            from ministack.services.sns import subscription_owner
+
+            owner = subscription_owner(_query_param(params, "SubscriptionArn"))
+            if owner:
+                context["ministack:subscriptionowner"] = owner
     elif service == "ec2":
         context["ec2:Region"] = region
     elif service == "iam":

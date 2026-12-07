@@ -22,7 +22,6 @@ from mistralai.extra.workflows.encoding.config import PayloadEncryptionConfig as
 from mistralai.extra.workflows.encoding.config import WorkflowEncodingConfig
 from mistralai.extra.workflows.encoding.payload_encoder import PayloadEncoder
 from opentelemetry.instrumentation.utils import suppress_instrumentation
-from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from pydantic import SecretStr
 from temporalio.client import Client as TemporalClient
@@ -98,6 +97,7 @@ from mistralai.workflows.core.temporal.temporal_client import (
     refresh_temporal_credentials,
     set_worker_service_client,
 )
+from mistralai.workflows.core.tracing._otel_logs_compat import LoggerProvider
 from mistralai.workflows.core.tracing._temporal_tracing_interceptor import (
     get_span_recording_interceptors,
     get_trace_context_interceptors,

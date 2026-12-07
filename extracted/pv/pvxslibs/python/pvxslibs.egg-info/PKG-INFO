@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pvxslibs
-Version: 1.5.3
+Version: 1.5.4
 Summary: PVXS libraries packaged for python
 Home-page: https://epics-base.github.io/pvxs
 Author: Michael Davidsaver
@@ -21,7 +21,7 @@ Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: setuptools_dso>=2.7a1
-Requires-Dist: epicscorelibs<7.0.10.99.1,>=7.0.10.99.0.2
+Requires-Dist: epicscorelibs<7.0.11.99.1,>=7.0.11.99.0.0
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

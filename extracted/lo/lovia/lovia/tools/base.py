@@ -17,6 +17,7 @@ import dataclasses
 import enum
 import inspect
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -46,7 +47,7 @@ from ..exceptions import (
     UserError,
 )
 from ..run_context import RunContext
-from ..schema import build_args_validator, function_args_schema
+from ..schema import build_args_validator, function_args_schema, strictify
 
 # Argument contract for the callables below. ``PermissionFn``,
 # ``ToolInvoker``, and ``ToolPolicy`` all receive the *raw* arguments parsed
@@ -157,6 +158,13 @@ class Tool:
     # running is run again only when this is true; otherwise its result says
     # the outcome is unknown. False, as the MCP ``idempotentHint`` defaults.
     idempotent: bool = False
+    # Ask the provider to enforce ``parameters`` while it samples the call
+    # (OpenAI ``function.strict``, Anthropic ``strict``). ``parameters`` is
+    # then held in its strict form (:func:`lovia.schema.strictify`).
+    strict: bool = False
+    # The result is the run's answer: when this tool is the turn's only call
+    # and succeeds, the run ends with its output, with no further model call.
+    return_direct: bool = False
     # Set by a tool that only forwards to another (the MCP plugin's
     # ``call_mcp_tool``): given this call's arguments, the name and arguments
     # of the call it will make, or ``None`` when it names no such tool. Tool
@@ -165,6 +173,22 @@ class Tool:
     _forwards: "Callable[[dict[str, Any]], tuple[str, dict[str, Any]] | None] | None" = field(
         default=None, repr=False
     )
+
+    def __post_init__(self) -> None:
+        if not self.strict:
+            return
+        strict = strictify(self.parameters)
+        if strict is None:
+            raise UserError(
+                f"Tool {self.name!r} cannot be strict: its parameters have "
+                "no strict JSON Schema form",
+                hint="Strict mode needs every object to list its keys and "
+                "every type to be spelled out: replace a dict[str, X] "
+                "parameter with a list of key/value models, and avoid Any, "
+                "tuples, recursive models and discriminated unions — or "
+                "drop strict=True.",
+            )
+        self.parameters = strict
 
     def decide(
         self, args: dict[str, Any], ctx: "RunContext[Any]"
@@ -181,14 +205,14 @@ class Tool:
         return as_verdict(value)
 
     def openai_schema(self) -> JsonObject:
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            },
+        function: JsonObject = {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
         }
+        if self.strict:
+            function["strict"] = True
+        return {"type": "function", "function": function}
 
 
 def truncate_tool_output(text: str, limit: int) -> str:
@@ -208,6 +232,20 @@ def truncate_tool_output(text: str, limit: int) -> str:
         f"of {len(text):,} chars ...]\n\n"
     )
     return text[:head] + marker + (text[-tail:] if tail else "")
+
+
+_output_limit: ContextVar[int | None] = ContextVar("lovia_output_limit", default=None)
+
+
+def output_limit() -> int | None:
+    """The cap, in chars of the rendered output, on the tool call now running.
+
+    The tool's own ``max_output_chars``, else the agent's
+    ``max_tool_output_chars``; ``None`` outside a tool call or when nothing
+    caps it. A tool returning structured text can check its room and fail
+    with a useful error instead of being cut mid-structure.
+    """
+    return _output_limit.get()
 
 
 async def _awaited_verdict(value: "Awaitable[Decision | Verdict]") -> Verdict:
@@ -395,6 +433,7 @@ def tool(
     parallel: bool = True,
     returns_images: bool = False,
     idempotent: bool = False,
+    return_direct: bool = False,
     strict: bool = False,
 ) -> Tool: ...
 
@@ -414,6 +453,7 @@ def tool(
     parallel: bool = True,
     returns_images: bool = False,
     idempotent: bool = False,
+    return_direct: bool = False,
     strict: bool = False,
 ) -> Callable[[Callable[..., Any]], Tool]: ...
 
@@ -432,6 +472,7 @@ def tool(
     parallel: bool = True,
     returns_images: bool = False,
     idempotent: bool = False,
+    return_direct: bool = False,
     strict: bool = False,
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
     """Decorate a function to turn it into a :class:`Tool`.
@@ -446,9 +487,13 @@ def tool(
     ``Annotated[str, "the query"]`` (bare string description) and
     ``Annotated[int, Field(ge=0)]`` (full pydantic ``Field``) are recognised.
 
-    When ``strict=True`` the generated JSON Schema is marked
-    ``additionalProperties: False`` and every argument becomes required —
-    matching OpenAI's strict-mode requirements.
+    ``strict=True`` asks the provider to enforce the schema while it samples
+    the call. The schema is sent in its strict form
+    (:func:`lovia.schema.strictify`): every argument required — one with a
+    default is supplied by the model — and no extra keys at any depth. A
+    signature with no strict form (a ``dict[str, X]`` parameter, say) raises
+    :class:`UserError` here. Arguments are still validated against the
+    signature.
 
     ``max_output_chars`` caps the rendered output stored in the transcript:
     longer results are truncated (head + tail, with a marker) before they
@@ -468,6 +513,12 @@ def tool(
     say. A resumed run then reruns a call that may have been running when
     the run stopped; otherwise that call is not repeated and the model is
     told its outcome is unknown.
+
+    ``return_direct=True`` makes the result the run's answer: when this tool
+    is the only call of its turn and its result is not an error, the run ends
+    with that result's text verbatim (``RunResult.direct`` is true) instead of
+    asking the model again. Output guardrails still judge it. Not combinable
+    with structured output.
     """
 
     def make(func: Callable[..., Any]) -> Tool:
@@ -477,7 +528,7 @@ def tool(
             if description is not None
             else (inspect.getdoc(func) or "").strip()
         )
-        parameters, _ = function_args_schema(func, strict=strict)
+        parameters, _ = function_args_schema(func)
         # Built once here: per-call validation must not pay for
         # get_type_hints + create_model on every invocation.
         validate = build_args_validator(func)
@@ -533,6 +584,8 @@ def tool(
             parallel=parallel,
             returns_images=returns_images,
             idempotent=idempotent,
+            return_direct=return_direct,
+            strict=strict,
         )
 
     if fn is None:

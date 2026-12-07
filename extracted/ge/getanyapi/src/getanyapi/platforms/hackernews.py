@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -198,7 +199,7 @@ class HackernewsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.profile", dict(input), options
         )
-        return RunResult[HackernewsProfileData].model_validate(raw)
+        return parse_run_result(raw, HackernewsProfileData)
 
     def search(
         self,
@@ -217,7 +218,7 @@ class HackernewsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.search", dict(input), options
         )
-        return RunResult[HackernewsSearchData].model_validate(raw)
+        return parse_run_result(raw, HackernewsSearchData)
 
     def story(
         self,
@@ -236,7 +237,7 @@ class HackernewsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.story", dict(input), options
         )
-        return RunResult[HackernewsStoryData].model_validate(raw)
+        return parse_run_result(raw, HackernewsStoryData)
 
     def story_comments(
         self,
@@ -255,7 +256,7 @@ class HackernewsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.story_comments", dict(input), options
         )
-        return RunResult[HackernewsStoryCommentsData].model_validate(raw)
+        return parse_run_result(raw, HackernewsStoryCommentsData)
 
 
 class AsyncHackernewsNamespace:
@@ -281,7 +282,7 @@ class AsyncHackernewsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.profile", dict(input), options
         )
-        return RunResult[HackernewsProfileData].model_validate(raw)
+        return parse_run_result(raw, HackernewsProfileData)
 
     async def search(
         self,
@@ -300,7 +301,7 @@ class AsyncHackernewsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.search", dict(input), options
         )
-        return RunResult[HackernewsSearchData].model_validate(raw)
+        return parse_run_result(raw, HackernewsSearchData)
 
     async def story(
         self,
@@ -319,7 +320,7 @@ class AsyncHackernewsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.story", dict(input), options
         )
-        return RunResult[HackernewsStoryData].model_validate(raw)
+        return parse_run_result(raw, HackernewsStoryData)
 
     async def story_comments(
         self,
@@ -338,4 +339,4 @@ class AsyncHackernewsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "hackernews.story_comments", dict(input), options
         )
-        return RunResult[HackernewsStoryCommentsData].model_validate(raw)
+        return parse_run_result(raw, HackernewsStoryCommentsData)

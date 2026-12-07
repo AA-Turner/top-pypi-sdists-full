@@ -86,13 +86,24 @@ class GrepMatch:
 
 @dataclass(frozen=True, kw_only=True)
 class CommandResult:
-    """Outcome of a one-shot shell command."""
+    """Outcome of a one-shot shell command.
+
+    With ``process_id`` set, the command outlived its timeout and was moved
+    to the background (``run(on_timeout="background")``) instead of being
+    killed: it is a background process from then on, and ``stdout`` is what
+    it wrote up to that point — stdout and stderr together, in the order
+    they were read.
+    """
 
     exit_code: int | None
     stdout: str
     stderr: str
     timed_out: bool = False
     truncated: bool = False
+    timeout: float | None = None
+    """The wait that ran out, in seconds, when ``timed_out``."""
+    process_id: str | None = None
+    pid: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -185,6 +196,9 @@ class RootFacts:
     system: str = ""
     """The OS there, as ``platform.system()`` names it (``""``: not known).
     Shell commands run under cmd.exe on ``"Windows"``, ``/bin/sh`` elsewhere."""
+    scratch: str = ""
+    """Where scratch files go there: a folder outside the root under the
+    host's temp directory, absolute and POSIX (``""``: none could be made)."""
 
 
 @dataclass(frozen=True, kw_only=True)

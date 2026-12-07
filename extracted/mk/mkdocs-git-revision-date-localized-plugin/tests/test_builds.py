@@ -11,7 +11,6 @@ You can reproduce locally with:
 """
 
 # standard lib
-import io
 import itertools
 import logging
 import os
@@ -27,6 +26,7 @@ from unittest.mock import patch
 import git
 import pytest
 from click.testing import CliRunner
+from helpers import capture_plugin_logs, init_test_repo, set_ci_env
 
 # MkDocs
 from mkdocs.__main__ import build_command
@@ -35,7 +35,7 @@ from mkdocs.config import load_config
 from mkdocs.structure.files import File
 from mkdocs.structure.pages import Page
 
-from mkdocs_git_revision_date_localized_plugin.ci import commit_count, is_shallow_clone
+from mkdocs_git_revision_date_localized_plugin.ci import is_shallow_clone
 from mkdocs_git_revision_date_localized_plugin.dates import get_date_formats
 
 # package module
@@ -74,37 +74,6 @@ def working_directory(path):
         yield
     finally:
         os.chdir(prev_cwd)
-
-
-@contextmanager
-def capture_plugin_logs(level: int = logging.WARNING):
-    """
-    Capture log messages emitted by this plugin.
-
-    We cannot use pytest's `caplog` fixture here: the plugin logs through the
-    'mkdocs' logger tree, and MkDocs sets `propagate = False` on it, so records
-    never reach the root logger that `caplog` listens on.
-
-    Usage:
-    ```python
-    with capture_plugin_logs() as logs:
-        build_docs_setup(path)
-    assert "some message" in logs.getvalue()
-    ```
-    """
-    stream = io.StringIO()
-    handler = logging.StreamHandler(stream)
-    handler.setLevel(level)
-
-    logger = logging.getLogger("mkdocs.plugins.mkdocs_git_revision_date_localized_plugin")
-    previous_level = logger.level
-    logger.addHandler(handler)
-    logger.setLevel(level)
-    try:
-        yield stream
-    finally:
-        logger.removeHandler(handler)
-        logger.setLevel(previous_level)
 
 
 def get_plugin_config_from_mkdocs(mkdocs_path) -> dict:
@@ -169,40 +138,6 @@ def setup_clean_mkdocs_folder(mkdocs_yml_path, output_path):
         shutil.copytree("tests/fixtures/monorepo", str(testproject_path), dirs_exist_ok=True)
 
     return testproject_path
-
-
-def init_test_repo(path) -> git.Repo:
-    """
-    Initializes a git repo with deterministic, isolated configuration for tests.
-
-    The test suite creates many commits in rapid succession. Left to inherit the
-    ambient git configuration, this is non-deterministic across machines:
-    automatic gc/maintenance can run in the background and repack objects while a
-    subsequent commit is reading them, causing the intermittent
-    ``error: invalid object ... Error building trees`` failures we have seen in CI.
-    Inherited commit signing (``commit.gpgsign=true``) is a further source of
-    flakiness and slowness.
-
-    We therefore pin identity, disable signing, and disable automatic
-    gc/maintenance on the repository itself so the tests do not depend on the
-    contributor's (or CI runner's) global git config.
-
-    Args:
-        path: Path in which to initialize the repository
-
-    Returns:
-        repo (git.Repo): git.Repo object
-    """
-    repo = git.Repo.init(path, bare=False)
-    with repo.config_writer() as cw:
-        cw.set_value("user", "name", "Test Person")
-        cw.set_value("user", "email", "testtest@gmail.com")
-        cw.set_value("commit", "gpgsign", "false")
-        cw.set_value("tag", "gpgsign", "false")
-        cw.set_value("gc", "auto", "0")
-        cw.set_value("gc", "autoDetach", "false")
-        cw.set_value("maintenance", "auto", "false")
-    return repo
 
 
 def setup_commit_history(testproject_path):
@@ -418,7 +353,6 @@ MKDOCS_FILES = [
     "basic_project/mkdocs_datetime.yml",
     "basic_project/mkdocs_exclude.yml",
     "basic_project/mkdocs_fallback_to_build_date.yml",
-    "basic_project/mkdocs_locale.yml",
     "basic_project/mkdocs_meta.yml",
     "basic_project/mkdocs_no_parallel.yml",
     "basic_project/mkdocs_plugin_locale.yml",
@@ -477,12 +411,6 @@ def test_tags_are_replaced(tmp_path, mkdocs_file):
 
     if plugin_config.get("type") == "timeago":
         pytest.skip("Not necessary to test the JS library")
-
-    # Make sure count_commits() works
-    # We created 11 commits in setup_commit_history()
-    with working_directory(testproject_path):
-        u = Util(config={}, mkdocs_dir=os.getcwd())
-        assert commit_count(u._get_repo("docs/page_with_tag.md")) == 11
 
     # the revision date was in 'setup_commit_history' was set to 1642911026 (Sun Jan 23 2022 04:10:26 GMT+0000)
     # Assert {{ git_revision_date_localized }} is replaced
@@ -564,9 +492,9 @@ def test_material_theme_locale(tmp_path):
     # theme set to 'material' with 'locale' set to 'de'
     testproject_path = validate_mkdocs_file(tmp_path, "tests/fixtures/basic_project/mkdocs_theme_locale.yml")
 
-    # In mkdocs-material, a 'last update' should appear
-    # in english instead of German because you should use 'language' and not locale.
-    # The date will be in german though
+    # In mkdocs-material, a 'last update' should appear in english instead of German
+    # because material reads 'language' and not 'locale'. The dates are in English too,
+    # because material's default 'language: en' takes priority over 'locale'.
     index_file = testproject_path / "site/index.html"
     contents = index_file.read_text(encoding="utf8")
     assert re.search(r"Last update", contents)
@@ -679,11 +607,10 @@ def test_git_in_docs_dir(tmp_path):
     )
 
 
-def test_low_fetch_depth(tmp_path):
+def test_low_fetch_depth(tmp_path, monkeypatch):
     """
-    On gitlab and github runners, a GIT might have a low fetch
-    depth, which means commits are not available.
-    This should throw informative errors.
+    A shallow clone, as CI runners often make, misses commits.
+    This should log informative warnings.
     """
 
     testproject_path = setup_clean_mkdocs_folder("tests/fixtures/basic_project/mkdocs.yml", tmp_path)
@@ -707,23 +634,26 @@ def test_low_fetch_depth(tmp_path):
     repo.heads.master.set_tracking_branch(origin.refs.master)  # set local "master" to track remote "master
     repo.heads.master.checkout()  # checkout local "master" to working tree
 
-    # should not raise warning
-    result = build_docs_setup(cloned_folder)
-    assert result.exit_code == 0
-
-    # should raise warning
-    os.environ["GITLAB_CI"] = "1"
+    # A shallow clone warns outside CI too, also when the tests run on a CI runner
+    set_ci_env(monkeypatch)
     with capture_plugin_logs() as logs:
         result = build_docs_setup(cloned_folder)
     assert result.exit_code == 0
-    assert "Running on a GitLab runner" in logs.getvalue()
+    assert "shallow clone" in logs.getvalue()
+    assert "git fetch --unshallow" in logs.getvalue()
 
-    del os.environ["GITLAB_CI"]
-    os.environ["GITHUB_ACTIONS"] = "1"
+    # On CI the warning says how to fetch the full history there
+    set_ci_env(monkeypatch, "GITLAB_CI")
     with capture_plugin_logs() as logs:
         result = build_docs_setup(cloned_folder)
     assert result.exit_code == 0
-    assert "Running on GitHub Actions might" in logs.getvalue()
+    assert "set GIT_DEPTH to 0" in logs.getvalue()
+
+    set_ci_env(monkeypatch, "GITHUB_ACTIONS")
+    with capture_plugin_logs() as logs:
+        result = build_docs_setup(cloned_folder)
+    assert result.exit_code == 0
+    assert "set `fetch-depth: 0`" in logs.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -744,7 +674,7 @@ def test_low_fetch_depth_follows_strict(tmp_path, monkeypatch, mkdocs_yml, abort
     cloned_folder = tmp_path.parent / f"{tmp_path.name}-clone"
     git.Repo.clone_from(testproject_path.as_uri(), str(cloned_folder), depth=1)
 
-    monkeypatch.setenv("GITHUB_ACTIONS", "1")
+    set_ci_env(monkeypatch, "GITHUB_ACTIONS")
     cwd = os.getcwd()
     os.chdir(cloned_folder)
     try:
@@ -753,6 +683,165 @@ def test_low_fetch_depth_follows_strict(tmp_path, monkeypatch, mkdocs_yml, abort
         os.chdir(cwd)
 
     assert (result.exit_code != 0) == aborts, result.output
+
+
+@pytest.mark.parametrize(
+    "mkdocs_yml",
+    ["tests/fixtures/basic_project/mkdocs.yml", "tests/fixtures/basic_project/mkdocs_no_parallel.yml"],
+)
+def test_shallow_clone_warns_once_per_repository(tmp_path, monkeypatch, mkdocs_yml):
+    """
+    A depth of 2 on GitHub Actions used to pass without a warning. The docs have
+    pages in several folders, which must not each repeat the warning.
+    """
+    testproject_path = setup_clean_mkdocs_folder(mkdocs_yml, tmp_path)
+    setup_commit_history(testproject_path)
+    cloned_folder = tmp_path.parent / f"{tmp_path.name}-clone"
+    git.Repo.clone_from(testproject_path.as_uri(), str(cloned_folder), depth=2)
+
+    set_ci_env(monkeypatch, "GITHUB_ACTIONS")
+    with capture_plugin_logs() as logs:
+        result = build_docs_setup(str(cloned_folder))
+    assert result.exit_code == 0
+    assert logs.getvalue().count("is a shallow clone") == 1
+
+
+@pytest.mark.parametrize(
+    "start_method",
+    [
+        "spawn",
+        pytest.param("fork", marks=pytest.mark.skipif(sys.platform == "win32", reason="fork is not available")),
+    ],
+)
+@pytest.mark.parametrize(
+    "mkdocs_yml, level, aborts",
+    [
+        ("tests/fixtures/basic_project/mkdocs.yml", "WARNING", True),
+        ("tests/fixtures/basic_project/mkdocs_not_strict.yml", "INFO", False),
+    ],
+)
+def test_parallel_processing_logs_reach_mkdocs(tmp_path, monkeypatch, start_method, mkdocs_yml, level, aborts):
+    """
+    Messages logged in the worker processes of parallel processing are logged by
+    MkDocs once, so the warning for an uncommitted page fails `mkdocs build --strict`.
+    """
+    testproject_path = setup_committed_project(mkdocs_yml, tmp_path)
+    (testproject_path / "docs/uncommitted.md").write_text("# Uncommitted\n")
+    use_start_method(monkeypatch, start_method)
+
+    with working_directory(testproject_path):
+        result = CliRunner().invoke(build_command, ["--strict"])
+
+    output = plain_output(result)
+    if aborts:
+        assert result.exit_code == 1, output
+        assert "Aborted with 1 warnings in strict mode!" in output
+    else:
+        assert result.exit_code == 0, output
+    message = "uncommitted.md' has no git logs, using current timestamp"
+    assert output.count(message) == 1, output
+    assert re.search(rf"{level} - mkdocs_git_revision_date_localized_plugin: '[^']*{message}", output), output
+
+
+@pytest.mark.parametrize("option", ["exclude_docs", "draft_docs"])
+def test_parallel_processing_skips_excluded_pages(tmp_path, monkeypatch, option):
+    """Like a build without parallel processing, an uncommitted page that is not built does not warn."""
+    testproject_path = setup_committed_project("tests/fixtures/basic_project/mkdocs.yml", tmp_path)
+    (testproject_path / "docs/uncommitted.md").write_text("# Uncommitted\n")
+    with open(testproject_path / "mkdocs.yml", "a") as f:
+        f.write(f"{option}: uncommitted.md\n")
+
+    with working_directory(testproject_path):
+        result = CliRunner().invoke(build_command, ["--strict"])
+
+    assert result.exit_code == 0, result.output
+    assert "uncommitted.md" not in result.output
+
+
+def setup_committed_project(mkdocs_yml, tmp_path) -> Path:
+    """A test project with the commit history of setup_commit_history(), and every page committed."""
+    testproject_path = setup_clean_mkdocs_folder(mkdocs_yml, tmp_path)
+    repo = setup_commit_history(testproject_path)
+    repo.git.add(".")
+    repo.git.commit(message="commit every page")
+    return testproject_path
+
+
+def use_start_method(monkeypatch, start_method: str) -> None:
+    """Make parallel processing start its worker processes with `start_method`."""
+    import multiprocessing
+
+    monkeypatch.setattr(multiprocessing, "Pool", multiprocessing.get_context(start_method).Pool)
+
+
+def plain_output(result) -> str:
+    """The output of a CliRunner result without colors, and with all whitespace as single spaces."""
+    return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fork is not available")
+def test_parallel_processing_errors_are_logged_then_raised(tmp_path, monkeypatch):
+    """
+    What every worker logged is logged once, in file order, then the first exception
+    aborts the build, also when later pages still finished.
+    """
+    testproject_path = setup_clean_mkdocs_folder("tests/fixtures/basic_project/mkdocs.yml", tmp_path)
+    setup_commit_history(testproject_path)
+    # Forked workers inherit the patch below, spawned ones would not
+    use_start_method(monkeypatch, "fork")
+    get_git_commit_timestamp = Util.get_git_commit_timestamp
+
+    def fail_for_index(self, path, is_first_commit=False):
+        # index.md is the first page, subpage.md comes later and is not committed
+        if path.endswith("index.md"):
+            logging.getLogger("mkdocs.plugins.mkdocs_git_revision_date_localized_plugin.util").error("worker failed")
+            raise RuntimeError("boom")
+        return get_git_commit_timestamp(self, path, is_first_commit)
+
+    monkeypatch.setattr(Util, "get_git_commit_timestamp", fail_for_index)
+    with working_directory(testproject_path):
+        result = CliRunner().invoke(build_command)
+
+    assert isinstance(result.exception, RuntimeError), result.output
+    # Raised from the traceback in the worker, like multiprocessing does
+    assert "fail_for_index" in str(result.exception.__cause__)
+    output = plain_output(result)
+    assert output.count("worker failed") == 1, output
+    assert output.count("subpage.md' has no git logs") == 1, output
+    assert output.index("worker failed") < output.index("subpage.md' has no git logs")
+    assert "Could not read the git history in parallel: RuntimeError: boom" in output
+
+
+@pytest.mark.parametrize(
+    "start_method",
+    [
+        "spawn",
+        pytest.param("fork", marks=pytest.mark.skipif(sys.platform == "win32", reason="fork is not available")),
+    ],
+)
+def test_parallel_processing_logs_ci_warnings_once_per_directory(tmp_path, monkeypatch, start_method):
+    """Like a build without parallel processing, workers do not warn about a shallow clone again for every page."""
+    testproject_path = setup_clean_mkdocs_folder("tests/fixtures/basic_project/mkdocs.yml", tmp_path)
+    repo = setup_commit_history(testproject_path)
+    for name in ["sub/a.md", "sub/b.md", "sub/c.md"]:
+        (testproject_path / "docs" / name).parent.mkdir(exist_ok=True)
+        (testproject_path / "docs" / name).write_text("# Page\n")
+    shutil.copy("tests/fixtures/basic_project/mkdocs_no_parallel.yml", testproject_path)
+    repo.git.add(".")
+    repo.git.commit(message="add pages")
+    cloned_folder = tmp_path.parent / f"{tmp_path.name}-clone"
+    git.Repo.clone_from(testproject_path.as_uri(), str(cloned_folder), depth=1)
+
+    set_ci_env(monkeypatch, "GITHUB_ACTIONS")
+    use_start_method(monkeypatch, start_method)
+    counts = []
+    with working_directory(cloned_folder):
+        for config_file in ["mkdocs.yml", "mkdocs_no_parallel.yml"]:
+            result = CliRunner().invoke(build_command, ["--config-file", config_file])
+            assert result.exit_code == 0, result.output
+            counts.append(plain_output(result).count("is a shallow clone"))
+
+    assert counts == [1, 1]
 
 
 def test_mkdocs_genfiles_plugin(tmp_path):

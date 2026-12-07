@@ -40,6 +40,23 @@ _YEAR_FLOOR = {  # arch:deterministic — migration floor for a pre-year-balance
     "year_cover_kinds": ["work", "absence"],
     "holiday_name_max": 200,
 }
+# Vault copies written before report v2 omit this key.
+_REPORT_FLOOR = {  # arch:deterministic — migration floor for a pre-report-v2 policy.yaml
+    "report_bucket_auto": {"day_max_days": 31, "week_max_days": 183},
+}
+# Vault copies written before the timer rounds omit these keys.
+_TIMER_FLOOR = {  # arch:deterministic — migration floor for a pre-rounds policy.yaml
+    "timer_focus_minutes": 25,
+    "timer_break_minutes": 5,
+    "timer_align_clock": False,
+    "timer_presets": [{"id": "pomodoro", "focus": 25, "break": 5}],
+}
+# Structural bounds on one round, not a preference: a round longer than four
+# hours is a planned end, not a round.
+TIMER_FOCUS_RANGE = (1, 240)  # arch:deterministic — input bounds
+TIMER_BREAK_RANGE = (0, 120)  # arch:deterministic — input bounds
+# Rounds on the clock repeat inside the hour, so a round must divide 60.
+CLOCK_PERIOD_MINUTES = 60  # arch:deterministic — minutes in an hour
 _REQUIRED_POLICY = (  # arch:deterministic — required keys of the skill YAML, not a content rule
     "minute_increment",
     "max_minutes_per_entry",
@@ -173,6 +190,8 @@ def _normalize_policy(raw: dict) -> dict:
         "rounding": str(money["rounding"]),
         **budget,
         **_year_frame(raw, [str(item) for item in kinds]),
+        "report_bucket_auto": _report_bucket_auto(raw),
+        **_timer_rounds(raw),
         "weekdays": list(WEEKDAYS),
     }
 
@@ -261,6 +280,24 @@ def _budget_policy(raw: dict, kinds: list[str]) -> dict:
     }
 
 
+def _report_bucket_auto(raw: dict) -> dict:
+    """How long a period may be before its chart counts weeks, then months."""
+    block = raw["report_bucket_auto"] if "report_bucket_auto" in raw else _REPORT_FLOOR["report_bucket_auto"]
+    if not isinstance(block, dict):
+        raise TimeError("time_policy_invalid", "report_bucket_auto must be a mapping.")
+    try:
+        day_max = int(block["day_max_days"])
+        week_max = int(block["week_max_days"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise TimeError(
+            "time_policy_invalid",
+            f"report_bucket_auto needs whole-number day_max_days and week_max_days: {exc}",
+        ) from exc
+    if day_max < 1 or week_max < day_max:
+        raise TimeError("time_policy_invalid", "report_bucket_auto: 1 <= day_max_days <= week_max_days.")
+    return {"day_max_days": day_max, "week_max_days": week_max}
+
+
 def _year_frame(raw: dict, kinds: list[str]) -> dict:
     """Hours in a working day, which weekdays count, and which kinds cover a day."""
     hours = raw["hours_per_day"] if "hours_per_day" in raw else _YEAR_FLOOR["hours_per_day"]
@@ -300,6 +337,68 @@ def _year_frame(raw: dict, kinds: list[str]) -> dict:
         "working_weekdays": clean_days,
         "year_cover_kinds": clean_cover,
         "holiday_name_max": name_max_n,
+    }
+
+
+def timer_round(focus: object, rest: object, *, code: str = "time_timer_round_invalid") -> tuple[int, int]:
+    """One round's work and break minutes, checked against the round bounds."""
+    try:
+        focus_n = int(str(focus).strip())
+        rest_n = int(str(rest).strip())
+    except (TypeError, ValueError) as exc:
+        raise TimeError(code, "Timer rounds are whole minutes, such as 25 and 5.") from exc
+    low, high = TIMER_FOCUS_RANGE
+    if focus_n < low or focus_n > high:
+        raise TimeError(code, f"A round's work time must be from {low} to {high} minutes.")
+    low, high = TIMER_BREAK_RANGE
+    if rest_n < low or rest_n > high:
+        raise TimeError(code, f"A break must be from {low} to {high} minutes.")
+    return focus_n, rest_n
+
+
+def round_fits_clock(focus: int, rest: int) -> bool:
+    """True when rounds of this length can start at the same minutes every hour."""
+    length = focus + rest
+    return length > 0 and CLOCK_PERIOD_MINUTES % length == 0
+
+
+def _timer_rounds(raw: dict) -> dict:
+    """The default round, its presets, and whether rounds follow the clock."""
+    focus = raw["timer_focus_minutes"] if "timer_focus_minutes" in raw else _TIMER_FLOOR["timer_focus_minutes"]
+    rest = raw["timer_break_minutes"] if "timer_break_minutes" in raw else _TIMER_FLOOR["timer_break_minutes"]
+    focus_n, rest_n = timer_round(focus, rest, code="time_policy_invalid")
+    align = raw["timer_align_clock"] if "timer_align_clock" in raw else _TIMER_FLOOR["timer_align_clock"]
+    if not isinstance(align, bool):
+        raise TimeError("time_policy_invalid", "timer_align_clock must be true or false.")
+    if align and not round_fits_clock(focus_n, rest_n):
+        raise TimeError(
+            "time_policy_invalid",
+            "timer_align_clock needs a round (work + break) that divides 60 minutes.",
+        )
+    presets_raw = raw["timer_presets"] if "timer_presets" in raw else _TIMER_FLOOR["timer_presets"]
+    if not isinstance(presets_raw, list) or not presets_raw:
+        raise TimeError("time_policy_invalid", "timer_presets must be a non-empty list.")
+    presets: list[dict] = []
+    seen: set[str] = set()
+    for item in presets_raw:
+        if not isinstance(item, dict) or not str(item.get("id") or "").strip():
+            raise TimeError("time_policy_invalid", "Each timer preset needs an id, focus and break.")
+        preset_id = str(item["id"]).strip()
+        if preset_id in seen:
+            raise TimeError("time_policy_invalid", f"Timer preset {preset_id!r} is listed twice.")
+        seen.add(preset_id)
+        p_focus, p_rest = timer_round(item.get("focus"), item.get("break"), code="time_policy_invalid")
+        presets.append({
+            "id": preset_id,
+            "focus_minutes": p_focus,
+            "break_minutes": p_rest,
+            "fits_clock": round_fits_clock(p_focus, p_rest),
+        })
+    return {
+        "timer_focus_minutes": focus_n,
+        "timer_break_minutes": rest_n,
+        "timer_align_clock": align,
+        "timer_presets": presets,
     }
 
 

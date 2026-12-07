@@ -138,6 +138,12 @@ def sync_detailed(
     anything is recorded or charged (the refusal an order asking for both already gets). A machine
     without the panel still buys it.
 
+    ⭐ **CloudLinux FOR the Zinn® panel (PANEL-F, ANS-044).** `cloudlinux_panel_5` (up to 5 hosting
+    accounts) and `cloudlinux_panel_unlimited` are sold only on a machine whose panel is built, for an
+    org the `panel_cloudlinux` launch switch reaches (`ServerView.panel_cloudlinux_offered`); elsewhere
+    `422` `refusal.compute.panelCloudLinuxNotOffered`, and more than 5 sites refuses the 5-account code
+    with `refusal.compute.panelCloudLinuxTooManyAccounts`. Nothing is recorded or charged on a refusal.
+
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
     is then **forced on the house**: a machine that has a subscription is refused `422`
@@ -237,6 +243,12 @@ def sync(
     anything is recorded or charged (the refusal an order asking for both already gets). A machine
     without the panel still buys it.
 
+    ⭐ **CloudLinux FOR the Zinn® panel (PANEL-F, ANS-044).** `cloudlinux_panel_5` (up to 5 hosting
+    accounts) and `cloudlinux_panel_unlimited` are sold only on a machine whose panel is built, for an
+    org the `panel_cloudlinux` launch switch reaches (`ServerView.panel_cloudlinux_offered`); elsewhere
+    `422` `refusal.compute.panelCloudLinuxNotOffered`, and more than 5 sites refuses the 5-account code
+    with `refusal.compute.panelCloudLinuxTooManyAccounts`. Nothing is recorded or charged on a refusal.
+
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
     is then **forced on the house**: a machine that has a subscription is refused `422`
@@ -330,6 +342,12 @@ async def asyncio_detailed(
     on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
     anything is recorded or charged (the refusal an order asking for both already gets). A machine
     without the panel still buys it.
+
+    ⭐ **CloudLinux FOR the Zinn® panel (PANEL-F, ANS-044).** `cloudlinux_panel_5` (up to 5 hosting
+    accounts) and `cloudlinux_panel_unlimited` are sold only on a machine whose panel is built, for an
+    org the `panel_cloudlinux` launch switch reaches (`ServerView.panel_cloudlinux_offered`); elsewhere
+    `422` `refusal.compute.panelCloudLinuxNotOffered`, and more than 5 sites refuses the 5-account code
+    with `refusal.compute.panelCloudLinuxTooManyAccounts`. Nothing is recorded or charged on a refusal.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
@@ -427,6 +445,12 @@ async def asyncio(
     on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
     anything is recorded or charged (the refusal an order asking for both already gets). A machine
     without the panel still buys it.
+
+    ⭐ **CloudLinux FOR the Zinn® panel (PANEL-F, ANS-044).** `cloudlinux_panel_5` (up to 5 hosting
+    accounts) and `cloudlinux_panel_unlimited` are sold only on a machine whose panel is built, for an
+    org the `panel_cloudlinux` launch switch reaches (`ServerView.panel_cloudlinux_offered`); elsewhere
+    `422` `refusal.compute.panelCloudLinuxNotOffered`, and more than 5 sites refuses the 5-account code
+    with `refusal.compute.panelCloudLinuxTooManyAccounts`. Nothing is recorded or charged on a refusal.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on

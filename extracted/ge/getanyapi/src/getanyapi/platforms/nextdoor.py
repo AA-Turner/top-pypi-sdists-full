@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -290,7 +291,7 @@ class NextdoorNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "nextdoor.business", dict(input), options
         )
-        return RunResult[NextdoorBusinessData].model_validate(raw)
+        return parse_run_result(raw, NextdoorBusinessData)
 
     def search(
         self,
@@ -309,7 +310,7 @@ class NextdoorNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "nextdoor.search", dict(input), options
         )
-        return RunResult[NextdoorSearchData].model_validate(raw)
+        return parse_run_result(raw, NextdoorSearchData)
 
 
 class AsyncNextdoorNamespace:
@@ -335,7 +336,7 @@ class AsyncNextdoorNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "nextdoor.business", dict(input), options
         )
-        return RunResult[NextdoorBusinessData].model_validate(raw)
+        return parse_run_result(raw, NextdoorBusinessData)
 
     async def search(
         self,
@@ -354,4 +355,4 @@ class AsyncNextdoorNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "nextdoor.search", dict(input), options
         )
-        return RunResult[NextdoorSearchData].model_validate(raw)
+        return parse_run_result(raw, NextdoorSearchData)

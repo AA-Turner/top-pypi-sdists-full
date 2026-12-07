@@ -215,6 +215,11 @@ class Contract:
     The version of the contract.
     """
 
+    srn: str
+    """
+    The SRN of the contract.
+    """
+
     created_at: Optional[datetime] = None
     """
     The creation date of the contract.
@@ -310,6 +315,11 @@ class Project:
     status: ProjectStatus
     """
     Status of the Project.
+    """
+
+    srn: str
+    """
+    The SRN of the Project.
     """
 
     created_at: Optional[datetime] = None

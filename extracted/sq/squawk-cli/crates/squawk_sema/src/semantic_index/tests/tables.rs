@@ -350,6 +350,42 @@ create table if not exists t as select 1;
 }
 
 #[test]
+fn create_table_if_not_exists_keeps_existing() {
+    assert_snapshot!(check("
+create table t (a int);
+create table if not exists t (b int);
+create table if not exists t as
+  select 1 as c;
+create sequence s;
+create sequence if not exists s;
+select a, b from t;
+select c from t;
+select last_value from s;
+"), @"
+    error: column `b` does not exist
+      ╭▸ 
+    8 │ select a, b from t;
+      │           ━
+      ╰╴
+    help: a column with a similar name exists
+      ╭╴
+    8 - select a, b from t;
+    8 + select a, a from t;
+      ╰╴
+    error: column `c` does not exist
+      ╭▸ 
+    9 │ select c from t;
+      │        ━
+      ╰╴
+    help: a column with a similar name exists
+      ╭╴
+    9 - select c from t;
+    9 + select a from t;
+      ╰╴
+    ");
+}
+
+#[test]
 fn duplicate_table_after_drop() {
     assert_snapshot!(check("
 create table t (a int);
@@ -743,6 +779,17 @@ select h from t;
 }
 
 #[test]
+fn add_column_if_not_exists_skips_constraints() {
+    assert_snapshot!(check("
+create table t (c int);
+alter table t
+  add column if not exists c integer primary key,
+  add primary key (c);
+alter table t add column if not exists c int not null references nope;
+"), @"no diagnostics");
+}
+
+#[test]
 fn alter_table_alter_column() {
     assert_snapshot!(check("
 create table t (a int, b text);
@@ -1022,5 +1069,281 @@ alter table t alter column j type int;
        │                                   ━━━
        │
        ╰ hint: add a `using` clause that converts the existing values
+    ");
+}
+
+#[test]
+fn drop_column_cascade_generated() {
+    assert_snapshot!(check("
+create table t (
+  a int,
+  g int generated always as (a * 2) stored
+);
+alter table t drop column a cascade;
+alter table t add column g int;
+create table u (
+  a int,
+  g int generated always as (a * 2) stored,
+  h int
+);
+alter table u rename column a to b;
+alter table u drop column b cascade;
+select h from u;
+select g from u;
+"), @"
+    error: column `g` does not exist
+       ╭▸ 
+    16 │ select g from u;
+       │        ━
+       ╰╴
+    help: a column with a similar name exists
+       ╭╴
+    16 - select g from u;
+    16 + select h from u;
+       ╰╴
+    ");
+}
+
+#[test]
+fn alter_table_using_sees_original_table() {
+    assert_snapshot!(check("
+create table t (
+  f1 int,
+  f2 int,
+  f3 text
+);
+alter table t alter f1 type text, alter f2 type bigint using f1 * 10;
+create table u (
+  f1 int,
+  f2 int,
+  f3 text
+);
+alter table u alter f1 type text using f2 || f3, drop column f3;
+select f3 from u;
+alter table u alter f2 type text using f1 * 10;
+"), @"
+    error: column `f3` does not exist
+       ╭▸ 
+    14 │ select f3 from u;
+       │        ━━
+       ╰╴
+    help: a column with a similar name exists
+       ╭╴
+    14 - select f3 from u;
+    14 + select f1 from u;
+       ╰╴
+    error: operator does not exist: `text * int4`
+       ╭▸ 
+    15 │ alter table u alter f2 type text using f1 * 10;
+       │                                           ━
+       │
+       ╰ hint: consider adding explicit type casts
+    ");
+}
+
+#[test]
+fn if_not_exists_skips_references() {
+    assert_snapshot!(check("
+create table t (a int);
+create table if not exists t (a int) tablespace nosuch;
+create table if not exists t partition of nosuch for values in (1);
+create table if not exists t as execute nosuch;
+create foreign data wrapper w;
+create server s foreign data wrapper w;
+create server if not exists s foreign data wrapper nosuch;
+create foreign table ft () server s;
+create foreign table if not exists ft () server nosuch;
+create materialized view mv as
+  select 1;
+create materialized view if not exists mv
+  using nosuch
+  as
+  select 1;
+"), @"no diagnostics");
+}
+
+#[test]
+fn if_exists_skips_references() {
+    assert_snapshot!(check("
+alter table if exists nosuch detach partition other;
+alter table if exists nosuch set schema nosuch_schema;
+alter sequence if exists nosuch owned by nosuch.a;
+alter view if exists nosuch set schema nosuch_schema;
+alter foreign table if exists nosuch set schema nosuch_schema;
+"), @"no diagnostics");
+}
+
+#[test]
+fn rename_through_other_relation_kind() {
+    assert_snapshot!(check("
+create table t (a int);
+alter index t rename to u;
+alter view u rename a to b;
+alter foreign table u rename b to c;
+alter materialized view u rename c to d;
+create sequence s;
+alter table s rename last_value to x;
+"), @"
+    error: `s` is not a table, view, materialized view, or foreign table
+      ╭▸ 
+    8 │ alter table s rename last_value to x;
+      ╰╴            ━
+    ");
+}
+
+#[test]
+fn typed_table_row_type() {
+    assert_snapshot!(check("
+create type person_type as (
+  name text
+);
+create type other_type as (
+  name text
+);
+create function namelen(person_type) returns int
+  language sql
+  as $$ select length($1.name) $$;
+create function othlen(other_type) returns int
+  language sql
+  as $$ select length($1.name) $$;
+create table persons
+  of person_type;
+select namelen(persons) from persons;
+select othlen(persons) from persons;
+"), @"
+    error: argument 1 of `othlen` has type `persons`, expected `other_type`
+       ╭▸ 
+    17 │ select othlen(persons) from persons;
+       │               ━━━━━━━
+       │
+       ╰ hint: consider adding explicit type casts
+    ");
+}
+
+#[test]
+fn like_including_generated_and_identity() {
+    assert_snapshot!(check("
+create function f(int) returns int immutable language sql as $$select $1$$;
+create table t (a int, b int generated always as (f(a)) stored);
+create table u (like t including generated);
+drop function f(int) cascade;
+alter table u add column b int;
+
+create table t2 (a int generated always as identity);
+create table u2 (like t2 including identity);
+select nextval('u2_a_seq');
+alter sequence u2_a_seq restart;
+
+create table u3 (like t2 including all);
+select nextval('u3_a_seq');
+"), @"no diagnostics");
+}
+
+#[test]
+fn alter_table_on_matview_and_index() {
+    assert_snapshot!(check("
+create table t (f1 text);
+create materialized view m as select f1 as x from t;
+
+alter table only m alter column x set compression lz4;
+alter table m alter column x set storage plain;
+alter table m alter column x set statistics 100;
+alter table m alter column x set (n_distinct = 10);
+alter table m set (fillfactor = 50);
+
+create index i on m (x);
+alter table m cluster on i;
+alter table i set (fillfactor = 50);
+"), @"no diagnostics");
+}
+
+#[test]
+fn truncate_not_enforced_foreign_key() {
+    assert_snapshot!(check("
+create table p1 (a int primary key);
+create table c1 (
+  a int,
+  foreign key (a) references p1 not enforced
+);
+truncate p1;
+truncate p1 restrict;
+
+create table p2 (a int primary key);
+create table c2 (
+  a int,
+  constraint fk foreign key (a) references p2
+);
+alter table c2 alter constraint fk not enforced;
+truncate p2;
+
+create table p3 (a int primary key);
+create table c3 (
+  a int,
+  constraint fk foreign key (a) references p3 not enforced
+);
+begin;
+alter table c3 alter constraint fk enforced;
+rollback;
+truncate p3;
+alter table c3 alter constraint fk enforced;
+truncate p3;
+
+create table p4 (a int primary key);
+create table c4 (a int references p4 not enforced);
+create function tf() returns trigger
+  language plpgsql
+  as $$begin return null; end$$;
+create trigger tr
+  after insert
+  on p4
+  for each row
+  execute function tf();
+drop trigger tr on p4;
+truncate p4;
+
+create table p5 (a int primary key) partition by range (a);
+create table c5 (a int references p5 not enforced);
+truncate p5;
+"), @"
+    error: cannot truncate table `p2` because it is referenced in a foreign key constraint
+       ╭▸ 
+    16 │ truncate p2;
+       │          ━━
+       │
+       ╰ note: table `c2` references `p2`
+    help: truncate `c2` at the same time, or use `cascade`
+       ╭╴
+    16 │ truncate p2 cascade;
+       ╰╴            +++++++
+    error: cannot truncate table `p3` because it is referenced in a foreign key constraint
+       ╭▸ 
+    28 │ truncate p3;
+       │          ━━
+       │
+       ╰ note: table `c3` references `p3`
+    help: truncate `c3` at the same time, or use `cascade`
+       ╭╴
+    28 │ truncate p3 cascade;
+       ╰╴            +++++++
+    error: cannot truncate table `p4` because it is referenced in a foreign key constraint
+       ╭▸ 
+    41 │ truncate p4;
+       │          ━━
+       │
+       ╰ note: table `c4` references `p4`
+    help: truncate `c4` at the same time, or use `cascade`
+       ╭╴
+    41 │ truncate p4 cascade;
+       ╰╴            +++++++
+    error: cannot truncate table `p5` because it is referenced in a foreign key constraint
+       ╭▸ 
+    45 │ truncate p5;
+       │          ━━
+       │
+       ╰ note: table `c5` references `p5`
+    help: truncate `c5` at the same time, or use `cascade`
+       ╭╴
+    45 │ truncate p5 cascade;
+       ╰╴            +++++++
     ");
 }

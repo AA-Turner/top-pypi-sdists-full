@@ -1,0 +1,3 @@
+# rustc must not strip Apple targets: dyld on macOS 27 rejects the stripped library.
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-C", "strip=none"]

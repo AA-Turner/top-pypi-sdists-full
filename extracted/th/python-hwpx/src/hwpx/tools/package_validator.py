@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import re
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from collections.abc import Iterator
@@ -17,7 +18,13 @@ from ..oxml.namespaces import HWPML_COMPAT_ROOT_NAMESPACES
 from ..oxml.objects import _REQUIRED_SHAPE_CHILD_NAMES
 from ..oxml.utils import hancom_text_length, line_seg_past_text
 from ..opc.security import _duplicate_entry_notice, note_well_formed, open_archive
-from ..opc.security import HwpxSecurityError, MAX_ZIP_MEMBER_BYTES, MAX_ZIP_MIMETYPE_BYTES, MAX_ZIP_SMALL_PART_BYTES, read_member
+from ..opc.security import (
+    ArchiveReader,
+    HwpxSecurityError,
+    MAX_ZIP_MEMBER_BYTES,
+    MAX_ZIP_MIMETYPE_BYTES,
+    MAX_ZIP_SMALL_PART_BYTES,
+)
 from ..opc.relationships import (
     MAIN_ROOTFILE_MEDIA_TYPE,
     ManifestRelationships,
@@ -31,8 +38,6 @@ from ..opc.relationships import (
 )
 from ..opc.security import (
     guard_xml_bytes,
-    guard_xml_depth,
-    guard_zip_file,
     parse_xml_stdlib,
 )
 
@@ -68,10 +73,10 @@ __all__ = [
     "main",
 ]
 
-#: The error for a section whose ``hp:secPr`` sits in a later paragraph than its first one.
+#: The warning for a section whose ``hp:secPr`` sits in a later paragraph than its first one.
 SECTION_PROPERTIES_NOT_FIRST_MESSAGE = (
-    "hp:secPr is not in the section's first paragraph (section-properties-not-first): Hancom reads "
-    "a section's settings only from its first paragraph and gives the section default paper and margins"
+    "hp:secPr is not in the section's first paragraph (section-properties-not-first): Hancom starts a "
+    "new section at the paragraph that holds it, and the paragraphs before it get default paper and margins"
 )
 
 #: The error for a section whose first paragraph holds its ``hp:secPr`` but no column definition.
@@ -278,12 +283,32 @@ def _parse_xml(payload: bytes) -> ET.Element:
     return parse_xml_stdlib(payload)
 
 
+_ROOT_TAG_READ_STEP = 64 * 1024
+
+
 def _root_declared_namespaces(payload: bytes) -> dict[str, str]:
+    """The namespace declarations on the root element of *payload*.
+
+    Only the bytes up to the root's start tag are read (audit EFF-08): the declarations sit on
+    that tag, and the caller has already parsed the whole part, so it is well-formed. Reading the
+    rest again only repeated that parse.
+    """
     try:
         guard_xml_bytes(payload)
-        parser = LET.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
-        root = LET.fromstring(payload, parser=parser)
-        guard_xml_depth(root)
+        parser = LET.XMLPullParser(
+            events=("start",), resolve_entities=False, no_network=True, huge_tree=False
+        )
+        root = None
+        for offset in range(0, len(payload), _ROOT_TAG_READ_STEP):
+            parser.feed(payload[offset : offset + _ROOT_TAG_READ_STEP])
+            for _event, element in parser.read_events():
+                root = element
+                break
+            if root is not None:
+                break
+        if root is None:
+            parser.close()  # an empty or broken payload raises here
+            return {}
     except (LET.XMLSyntaxError, ValueError):
         return {}
     return {
@@ -711,11 +736,13 @@ def _check_section_properties_location(
         for run in _children_by_local(paragraph, "run")
     )
     if in_later_paragraph:
-        # Hancom reads a section's settings only from its first paragraph: Hangul 2024 opens such a
-        # part with default paper and margins and saves a default hp:secPr in the first paragraph
-        # (out/move8/sync/check/secpr_second_paragraph*.hwpx). None of 1,717 sections with a hp:secPr
-        # in tests/fixtures, the rhwp/kordoc samples and 250 Hangul 2024 conversions has it there.
-        _error(issues, part_name, SECTION_PROPERTIES_NOT_FIRST_MESSAGE)
+        # Hancom opens such a part and reads the paragraph that holds hp:secPr as the start of a new
+        # section: the paragraphs before it get default paper and margins, and that paragraph opens a
+        # new page with its settings. Saving it, Hancom splits the part into two sections, a default
+        # hp:secPr in the first (#912). A shape Hancom reads this plainly is not refused (7.0.0 refused
+        # to save it; 7.0.2 through 7.1.x moved the settings, which changed the pages Hancom shows).
+        # None of the 1,271 sections of tests/fixtures/hancom_saved has it.
+        _warning(issues, part_name, SECTION_PROPERTIES_NOT_FIRST_MESSAGE)
         return
     if (
         first_run is None
@@ -1038,6 +1065,7 @@ def _check_field_end_pairs(
                 end = element[0][0]
                 if _local_name(end) == "fieldEnd" and end.get("beginIDRef") is not None:
                     ends.append((path, root, end))
+    _check_pair_order(xml_roots, section_paths, issues)
     for path, root, end in ends:
         begin_ref = end.get("beginIDRef") or ""
         if begin_ref not in begins:
@@ -1047,6 +1075,45 @@ def _check_field_end_pairs(
                 f"hp:fieldEnd beginIDRef={begin_ref!r} names no hp:fieldBegin and starts its run; "
                 "Hancom refuses to open the document. " + _unpaired_field_end_hint(root, end),
             )
+
+
+def _check_pair_order(
+    xml_roots: dict[str, ET.Element], section_paths: list[str], issues: list[PackageValidationIssue]
+) -> None:
+    """A field or tracked-change end before its begin. Hancom writes every pair begin first, also across
+    paragraphs (none of the 1,352 corpus documents has it otherwise); an edit that moved part of a range
+    leaves it so. The pairs are :data:`hwpx._xml_text.PAIR_MARKS`, as the byte editors check them."""
+
+    from .._xml_text import PAIR_MARKS
+
+    for path in section_paths:
+        root = xml_roots.get(path)
+        if root is None:
+            continue
+        opened: set[tuple[str, str]] = set()
+        reported: set[tuple[str, str]] = set()
+        ends: set[tuple[str, str]] = set()
+        for element in root.iter():
+            mark = PAIR_MARKS.get(_local_name(element))
+            if mark is None:
+                continue
+            kind, key_name, opens = mark
+            key = element.get(key_name)
+            if key is None:
+                continue
+            pair = (kind, key)
+            if opens:
+                opened.add(pair)
+                if pair in ends and pair not in reported:
+                    reported.add(pair)
+                    _warning(
+                        issues,
+                        path,
+                        f"the end of {kind} {key!r} comes before its begin; Hancom never writes a range so. "
+                        "Move the paragraphs from its begin to its end together",
+                    )
+            elif pair not in opened:
+                ends.add(pair)
 
 
 #: The field type of each ``fieldid`` Hancom writes for a type (``hp:fieldEnd/@fieldid``).
@@ -1095,11 +1162,11 @@ def _warning(
 
 
 def _safe_read(
-    zf: ZipFile, part_name: str, *, limit: int = MAX_ZIP_MEMBER_BYTES
+    reader: ArchiveReader, part_name: str, *, limit: int = MAX_ZIP_MEMBER_BYTES
 ) -> bytes | None:
     try:
-        return read_member(zf, part_name, limit=limit)
-    except (BadZipFile, KeyError, OSError, HwpxSecurityError):
+        return reader.read(part_name, limit=limit)
+    except (BadZipFile, KeyError, OSError, HwpxSecurityError, zlib.error, EOFError):
         return None
 
 
@@ -1118,7 +1185,7 @@ def _fallback_named_parts(
 
 
 def _check_mimetype(
-    zf: ZipFile,
+    reader: ArchiveReader,
     infos: list[ZipInfo],
     name_set: set[str],
     issues: list[PackageValidationIssue],
@@ -1126,7 +1193,7 @@ def _check_mimetype(
     if MIMETYPE_PATH not in name_set:
         _error(issues, MIMETYPE_PATH, "missing required file")
         return
-    mimetype_bytes = _safe_read(zf, MIMETYPE_PATH, limit=MAX_ZIP_MIMETYPE_BYTES)
+    mimetype_bytes = _safe_read(reader, MIMETYPE_PATH, limit=MAX_ZIP_MIMETYPE_BYTES)
     if mimetype_bytes is None:
         _error(
             issues,
@@ -1144,10 +1211,12 @@ def _check_mimetype(
             MIMETYPE_PATH,
             f"expected {EXPECTED_MIMETYPE!r}, got {mimetype!r}",
         )
+    # Hancom opens and itself saves files whose mimetype is compressed or not first, and a save keeps
+    # the entry as it was read, so these are reported, not refused; `hwpx-repair` writes it first and stored.
     if infos[0].filename != MIMETYPE_PATH:
-        _error(issues, MIMETYPE_PATH, "must be the first ZIP entry")
-    if zf.getinfo(MIMETYPE_PATH).compress_type != ZIP_STORED:
-        _error(issues, MIMETYPE_PATH, "must use ZIP_STORED")
+        _warning(issues, MIMETYPE_PATH, "must be the first ZIP entry (Hancom opens it; `hwpx-repair` moves it)")
+    if reader.info(MIMETYPE_PATH).compress_type != ZIP_STORED:
+        _warning(issues, MIMETYPE_PATH, "must use ZIP_STORED (Hancom opens it; `hwpx-repair` stores it)")
 
 
 def _check_required_presence(
@@ -1164,7 +1233,7 @@ def _check_required_presence(
 
 
 def _check_preview_text(
-    zf: ZipFile, name_set: set[str], issues: list[PackageValidationIssue]
+    reader: ArchiveReader, name_set: set[str], issues: list[PackageValidationIssue]
 ) -> None:
     if PREVIEW_TEXT_PATH not in name_set:
         _warning(
@@ -1173,7 +1242,7 @@ def _check_preview_text(
             "missing Preview/PrvText.txt; macOS Hancom compatibility may require it",
         )
         return
-    preview_bytes = _safe_read(zf, PREVIEW_TEXT_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
+    preview_bytes = _safe_read(reader, PREVIEW_TEXT_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
     if preview_bytes is None:
         _error(issues, PREVIEW_TEXT_PATH, "unable to read preview text entry")
     elif len(preview_bytes) > 1024 * 1024:
@@ -1192,18 +1261,32 @@ def _parse_all_xml(
     narrowed: dict[str, float] = {}
     header_payload: bytes | None = None
     header_root: ET.Element | None = None
-    if HEADER_PATH in names:
-        header_payload = _safe_read(zf, HEADER_PATH)
+    unique_names = list(dict.fromkeys(names))
+    # This pass reads every XML part once, under one budget of its own.
+    reader = ArchiveReader(zf)
+    max_total = reader.limits.max_total_uncompressed_bytes
+    if HEADER_PATH in unique_names:
+        header_payload = _safe_read(reader, HEADER_PATH)
         try:
             header_root = _parse_xml(header_payload) if header_payload else None
             squeezed = squeezed_paragraph_shapes(header_root)
             narrowed = narrowed_char_shapes(header_root)
         except ValueError:
             header_root = None  # reported when the header is parsed below
-    for name in names:
+    for name in unique_names:
         if not (name.endswith(".xml") or name.endswith(".hpf")):
             continue
-        payload = _safe_read(zf, name)
+        if name == HEADER_PATH and header_payload is not None:
+            payload: bytes | None = header_payload
+        else:
+            if reader.bytes_read >= max_total:
+                _error(
+                    issues,
+                    name,
+                    f"ZIP archive exceeds total uncompressed size limit: >{max_total}",
+                )
+                break
+            payload = _safe_read(reader, name)
         if payload is None:
             _error(issues, name, "unable to read entry for XML parsing")
             continue
@@ -1530,6 +1613,24 @@ def _check_version_part(
         )
 
 
+def _verify_zip_crc_bounded(zf: ZipFile) -> str | None:
+    """The first member whose CRC or stream does not check, read under the archive's limits.
+
+    Every entry is read, earlier entries of a repeated name included: each one is checked."""
+
+    reader = ArchiveReader(zf)
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        try:
+            reader.verify(info)
+        except HwpxSecurityError:
+            raise
+        except (BadZipFile, zlib.error, RuntimeError, EOFError):
+            return info.filename
+    return None
+
+
 def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidationReport:
     checked_parts: list[str] = []
     issues: list[PackageValidationIssue] = []
@@ -1551,7 +1652,7 @@ def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidation
         if duplicates is not None:
             _warning(issues, "archive", duplicates)
         try:
-            guard_zip_file(zf)
+            reader = ArchiveReader(zf)
         except HwpxSecurityError as exc:
             _error(issues, "archive", str(exc))
             return PackageValidationReport(tuple(checked_parts), tuple(issues))
@@ -1560,13 +1661,17 @@ def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidation
             _error(issues, "archive", "empty archive")
             return PackageValidationReport(tuple(checked_parts), tuple(issues))
 
-        bad_entry = zf.testzip()
+        try:
+            bad_entry = _verify_zip_crc_bounded(zf)
+        except HwpxSecurityError as exc:
+            _error(issues, "archive", str(exc))
+            return PackageValidationReport(tuple(checked_parts), tuple(issues))
         if bad_entry is not None:
             _error(issues, bad_entry, "ZIP CRC/integrity check failed")
 
-        _check_mimetype(zf, infos, name_set, issues)
+        _check_mimetype(reader, infos, name_set, issues)
         _check_required_presence(name_set, issues)
-        _check_preview_text(zf, name_set, issues)
+        _check_preview_text(reader, name_set, issues)
 
         xml_roots = _parse_all_xml(zf, names, issues)
 

@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ class GoogleShoppingSearchInput(TypedDict, total=False):
             Literal[
                 "brand", "currency", "discountPercent", "listPriceText", "priceText"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `listPriceText` or `discountPercent`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a product that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -140,7 +142,7 @@ class GoogleShoppingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_shopping.search", dict(input), options
         )
-        return RunResult[GoogleShoppingSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleShoppingSearchData)
 
 
 class AsyncGoogleShoppingNamespace:
@@ -166,4 +168,4 @@ class AsyncGoogleShoppingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_shopping.search", dict(input), options
         )
-        return RunResult[GoogleShoppingSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleShoppingSearchData)

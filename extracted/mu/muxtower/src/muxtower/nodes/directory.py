@@ -14,7 +14,7 @@ from muxtower.nodes.media import node_stat as media_stat
 from muxtower.nodes.processes import NodeProcesses
 from muxtower.nodes.shared import node_read, node_stat
 from muxtower.nodes.source import NodeSource
-from muxtower.sessions.directory import SessionDirectory
+from muxtower.sessions.directory import PROMPT_STATES, SessionDirectory, shown_is_dialog
 from muxtower.sessions.images import ImageFile
 from muxtower.sessions.media import MediaInfo
 from muxtower.sessions.media_reading import MediaAsk
@@ -91,6 +91,43 @@ class HubDirectory(SessionDirectory):
         if body.key is not None and keys and body.key not in keys:
             raise Conflict(f"this session takes only these keys: {', '.join(keys)}")
         self.nodes.send_input(session_id, body)  # whole: typed into its terminal or sent as a message there
+
+    def send_or_hold(self, session_id: str, body: SendInput) -> bool:
+        if not self._on_node(session_id):
+            return super().send_or_hold(session_id, body)
+        result = self.nodes.owner_input(session_id, body)
+        if result is not None:
+            return result
+        # An older node can still take ordinary input, but cannot safely hold text across dialogs.
+        if body.text is not None:
+            session = self.get(session_id)
+            if body.dialog_rule is not None or self._at_prompt(session):
+                raise Conflict("update the node to send text while it shows a dialog")
+            runtime = self._dialog_runtime(session)
+            if runtime and runtime.config.hold_dialog_input:
+                if shown_is_dialog(runtime.classify(self.nodes.screen(session_id, 0).text)):
+                    raise Conflict("update the node to send text while it shows a dialog")
+        self.send_input(session_id, body)
+        return False
+
+    def send_if_no_dialog(self, session_id: str, body: SendInput) -> bool:
+        if not self._on_node(session_id):
+            return super().send_if_no_dialog(session_id, body)
+        sent = self.nodes.send_if_no_dialog(session_id, body)
+        if sent is not None:
+            return sent
+        # Older nodes accept plain input; use the state they last reported.
+        session = self.get(session_id)
+        if session.needs_attention or (self._dialog_runtime(session) and session.state in PROMPT_STATES):
+            return False
+        self.send_input(session_id, body)
+        return True
+
+    def resolve_held(self, session_id: str, input_id: str, *, type_now: bool) -> None:
+        if self._on_node(session_id):
+            self.nodes.resolve_held_input(session_id, input_id, type_now=type_now)
+        else:
+            super().resolve_held(session_id, input_id, type_now=type_now)
 
     def upload(self, session_id: str, name: str, media_type: str) -> Upload:
         if not self._on_node(session_id):

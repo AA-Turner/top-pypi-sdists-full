@@ -28,6 +28,7 @@ from .types import (
     SSLCompatibilityLevel,
     StickySessionsType,
     Ip,
+    IpamIP,
     SubscriberEmailConfig,
     SubscriberWebhookConfig,
     Subscriber,
@@ -95,6 +96,7 @@ from .types import (
     UpdateRouteRequest,
     UpdateSubscriberRequest,
     ZonedApiAddBackendServersRequest,
+    ZonedApiAttachIpamIPRequest,
     ZonedApiAttachPrivateNetworkRequest,
     ZonedApiCreateAclRequest,
     ZonedApiCreateBackendRequest,
@@ -173,11 +175,23 @@ def unmarshal_Ip(data: Any) -> Ip:
     else:
         args["zone"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("lb_id", None)
     if field is not None:
         args["lb_id"] = field
     else:
         args["lb_id"] = None
+
+    field = data.get("ipam_ip_id", None)
+    if field is not None:
+        args["ipam_ip_id"] = field
+    else:
+        args["ipam_ip_id"] = None
 
     field = data.get("region", None)
     if field is not None:
@@ -186,6 +200,29 @@ def unmarshal_Ip(data: Any) -> Ip:
         args["region"] = None
 
     return Ip(**args)
+
+
+def unmarshal_IpamIP(data: Any) -> IpamIP:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'IpamIP' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("id", None)
+    if field is not None:
+        args["id"] = field
+    else:
+        args["id"] = None
+
+    field = data.get("ip_address", None)
+    if field is not None:
+        args["ip_address"] = field
+    else:
+        args["ip_address"] = None
+
+    return IpamIP(**args)
 
 
 def unmarshal_SubscriberEmailConfig(data: Any) -> SubscriberEmailConfig:
@@ -241,6 +278,18 @@ def unmarshal_Subscriber(data: Any) -> Subscriber:
         args["name"] = field
     else:
         args["name"] = None
+
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("email_config", None)
     if field is not None:
@@ -600,6 +649,14 @@ def unmarshal_Lb(data: Any) -> Lb:
     else:
         args["ip"] = []
 
+    field = data.get("ipam_ips", None)
+    if field is not None:
+        args["ipam_ips"] = (
+            [unmarshal_IpamIP(v) for v in field] if field is not None else None
+        )
+    else:
+        args["ipam_ips"] = []
+
     field = data.get("tags", None)
     if field is not None:
         args["tags"] = field
@@ -649,6 +706,12 @@ def unmarshal_Lb(data: Any) -> Lb:
         args["zone"] = field
     else:
         args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("subscriber", None)
     if field is not None:
@@ -733,18 +796,6 @@ def unmarshal_Backend(data: Any) -> Backend:
     else:
         args["pool"] = []
 
-    field = data.get("on_marked_down_action", None)
-    if field is not None:
-        args["on_marked_down_action"] = field
-    else:
-        args["on_marked_down_action"] = OnMarkedDownAction.ON_MARKED_DOWN_ACTION_NONE
-
-    field = data.get("proxy_protocol", None)
-    if field is not None:
-        args["proxy_protocol"] = field
-    else:
-        args["proxy_protocol"] = ProxyProtocol.PROXY_PROTOCOL_UNKNOWN
-
     field = data.get("health_check", None)
     if field is not None:
         args["health_check"] = unmarshal_HealthCheck(field)
@@ -781,6 +832,18 @@ def unmarshal_Backend(data: Any) -> Backend:
     else:
         args["timeout_tunnel"] = None
 
+    field = data.get("on_marked_down_action", None)
+    if field is not None:
+        args["on_marked_down_action"] = field
+    else:
+        args["on_marked_down_action"] = OnMarkedDownAction.ON_MARKED_DOWN_ACTION_NONE
+
+    field = data.get("proxy_protocol", None)
+    if field is not None:
+        args["proxy_protocol"] = field
+    else:
+        args["proxy_protocol"] = ProxyProtocol.PROXY_PROTOCOL_UNKNOWN
+
     field = data.get("created_at", None)
     if field is not None:
         args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
@@ -810,6 +873,18 @@ def unmarshal_Backend(data: Any) -> Backend:
         args["ignore_ssl_server_verify"] = field
     else:
         args["ignore_ssl_server_verify"] = False
+
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("redispatch_attempt_count", None)
     if field is not None:
@@ -916,6 +991,18 @@ def unmarshal_Certificate(data: Any) -> Certificate:
     else:
         args["name"] = None
 
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("created_at", None)
     if field is not None:
         args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
@@ -969,6 +1056,12 @@ def unmarshal_Frontend(data: Any) -> Frontend:
     else:
         args["certificate_ids"] = []
 
+    field = data.get("enable_http3", None)
+    if field is not None:
+        args["enable_http3"] = field
+    else:
+        args["enable_http3"] = False
+
     field = data.get("backend", None)
     if field is not None:
         args["backend"] = unmarshal_Backend(field)
@@ -987,17 +1080,23 @@ def unmarshal_Frontend(data: Any) -> Frontend:
     else:
         args["timeout_client"] = None
 
-    field = data.get("enable_http3", None)
-    if field is not None:
-        args["enable_http3"] = field
-    else:
-        args["enable_http3"] = False
-
     field = data.get("enable_access_logs", None)
     if field is not None:
         args["enable_access_logs"] = field
     else:
         args["enable_access_logs"] = False
+
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("certificate", None)
     if field is not None:
@@ -1156,6 +1255,18 @@ def unmarshal_Acl(data: Any) -> Acl:
         args["description"] = field
     else:
         args["description"] = None
+
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("match", None)
     if field is not None:
@@ -1360,6 +1471,18 @@ def unmarshal_Route(data: Any) -> Route:
         args["backend_id"] = field
     else:
         args["backend_id"] = None
+
+    field = data.get("zone", None)
+    if field is not None:
+        args["zone"] = field
+    else:
+        args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("match", None)
     if field is not None:
@@ -1668,6 +1791,12 @@ def unmarshal_LbType(data: Any) -> LbType:
         args["zone"] = field
     else:
         args["zone"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("region", None)
     if field is not None:
@@ -2372,6 +2501,9 @@ def marshal_CreateLbRequest(
     if request.ip_ids is not None:
         output["ip_ids"] = request.ip_ids
 
+    if request.ipam_ip_ids is not None:
+        output["ipam_ip_ids"] = request.ipam_ip_ids
+
     if request.tags is not None:
         output["tags"] = request.tags
 
@@ -2845,6 +2977,18 @@ def marshal_ZonedApiAddBackendServersRequest(
     return output
 
 
+def marshal_ZonedApiAttachIpamIPRequest(
+    request: ZonedApiAttachIpamIPRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.ipam_ip_ids is not None:
+        output["ipam_ip_ids"] = request.ipam_ip_ids
+
+    return output
+
+
 def marshal_ZonedApiAttachPrivateNetworkRequest(
     request: ZonedApiAttachPrivateNetworkRequest,
     defaults: ProfileDefaults,
@@ -3124,6 +3268,9 @@ def marshal_ZonedApiCreateLbRequest(
 
     if request.ip_ids is not None:
         output["ip_ids"] = request.ip_ids
+
+    if request.ipam_ip_ids is not None:
+        output["ipam_ip_ids"] = request.ipam_ip_ids
 
     if request.tags is not None:
         output["tags"] = request.tags

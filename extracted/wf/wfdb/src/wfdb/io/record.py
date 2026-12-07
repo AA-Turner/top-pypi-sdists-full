@@ -2590,8 +2590,14 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
                             elif physical:
                                 mismatched_fields.append(field)
                             else:
-                                raise Exception(
-                                    "This variable layout multi-segment record cannot be converted to single segment, in digital format."
+                                raise ValueError(
+                                    f"Cannot combine {self.record_name} as digital "
+                                    f"values: channel {sig_name!r} has different "
+                                    f"{field} across segments "
+                                    f"({reference_fields[field][ch]!r} and "
+                                    f"{item_ch!r}); use "
+                                    'read_record(..., kind="digital") for a '
+                                    "calibration-rescaled read."
                                 )
             # Remove mismatched signal fields for physical signals
             for field in set(mismatched_fields):
@@ -4046,15 +4052,32 @@ def _rdrecord(
 
     # A single segment record
     elif isinstance(record, Record):
-        markerless_tails = [
-            min(
-                sampto - sampfrom,
-                max(0, sampto + (record.skew[channel] or 0) - record.sig_len),
+        if not physical:
+            for channel in channels:
+                if record.fmt[channel] == "0":
+                    raise ValueError(
+                        f"Signal {record.sig_name[channel]!r} (channel {channel}) "
+                        "has format 0 and cannot be represented in a digital "
+                        'legacy Record; use read_record(..., kind="digital") '
+                        "for masked values."
+                    )
+        markerless_tails = (
+            _signal._format8_missing_skew_tails(
+                record.file_name,
+                record.fmt,
+                record.samps_per_frame,
+                record.byte_offset,
+                record.skew,
+                channels,
+                sampfrom,
+                sampto,
+                dir_name,
+                pn_dir,
+                wfdb_archive,
             )
-            if not ignore_skew and record.fmt[channel] == "8"
-            else 0
-            for channel in channels
-        ]
+            if not ignore_skew
+            else [0] * len(channels)
+        )
         if not physical and any(markerless_tails):
             raise ValueError(
                 "Cannot represent the skewed tail of a format 8 signal in a "
@@ -5094,8 +5117,25 @@ def _write_model_header(writer, expanded, write_dir, archive):
         for field in (*_header.RECORD_SPECS.index, *_header.SIGNAL_SPECS.index)
     }
     header_fields["comments"] = values["comments"]
+    if writer.uncalibrated_channels:
+        header_fields["adc_gain"] = list(header_fields["adc_gain"])
+        for channel in writer.uncalibrated_channels:
+            header_fields["adc_gain"][channel] = 0.0
 
     def validate(field, required_channels="all", signal_snapshot=None):
+        if field == "adc_gain" and writer.uncalibrated_channels:
+            # Conversion used the effective gain of 200. The outgoing header
+            # keeps zero to distinguish an uncalibrated source signal.
+            effective = list(header_fields[field])
+            for channel in writer.uncalibrated_channels:
+                effective[channel] = 200.0
+            _check_field_value(
+                field,
+                effective,
+                required_channels,
+                lookup=header_fields.__getitem__,
+            )
+            return
         _check_field_value(
             field,
             header_fields[field],
@@ -5450,7 +5490,17 @@ class _FlattenedWriteFields(typing.NamedTuple):
 
 
 def _flattened_write_fields(
-    *, n_sig, units, formats, file_names, gains, baselines, digital, physical, expanded
+    *,
+    n_sig,
+    units,
+    formats,
+    file_names,
+    gains,
+    baselines,
+    digital,
+    physical,
+    expanded,
+    formats_explicit=False,
 ):
     """Choose flattened write fields from explicit metadata and signal arrays."""
     if units is None:
@@ -5483,7 +5533,12 @@ def _flattened_write_fields(
             and complete_baseline
         ):
             return _FlattenedWriteFields(
-                units, ["32"] * n_sig, gains, baselines, None, True
+                units,
+                formats if formats_explicit else ["32"] * n_sig,
+                gains,
+                baselines,
+                None,
+                True,
             )
         return _FlattenedWriteFields(units, formats, gains, baselines, None, False)
 
@@ -5512,7 +5567,7 @@ def _flattened_write_fields(
     return _FlattenedWriteFields(units, formats, gains, baselines, digital, False)
 
 
-def _apply_flattened_write_fields(writer, expanded):
+def _apply_flattened_write_fields(writer, expanded, *, formats_explicit=False):
     """Apply explicit flattened fields to either writable representation."""
     fields = _flattened_write_fields(
         n_sig=writer.n_sig,
@@ -5524,6 +5579,7 @@ def _apply_flattened_write_fields(writer, expanded):
         digital=writer.e_d_signal if expanded else writer.d_signal,
         physical=writer.e_p_signal if expanded else writer.p_signal,
         expanded=expanded,
+        formats_explicit=formats_explicit,
     )
     writer.units = fields.units
     writer.fmt = fields.formats
@@ -5555,6 +5611,7 @@ class _WriteModel:
     skew: tuple[int | None, ...] | None
     from_segments: bool
     checksums_from_values: bool = False
+    uncalibrated_channels: tuple[int, ...] = ()
 
     def _warn_about_replacing_other_files(self, write_dir):
         """Warn from this model's current destination fields."""
@@ -5686,6 +5743,7 @@ class _WriteModel:
         derive_features: bool = True,
         refresh_features: bool = False,
         signed_checksums: bool = False,
+        formats_explicit: bool = False,
     ) -> None:
         """Validate, prepare, and encode this model without a Record adapter."""
         self.record_name = name
@@ -5694,12 +5752,15 @@ class _WriteModel:
         physical = self.field in ("p_signal", "e_p_signal")
 
         if physical:
-            if self.fmt is None and (
-                self.adc_gain is not None or self.baseline is not None
-            ):
-                raise ValueError("fmt is required when adc_gain or baseline is set")
-            if (self.adc_gain is None) != (self.baseline is None):
-                raise ValueError("adc_gain and baseline must be provided together")
+            # Flattened reads can retain a baseline when segment gains
+            # disagree. Their incomplete calibration is replaced below.
+            if not self.from_segments:
+                if self.fmt is None and (
+                    self.adc_gain is not None or self.baseline is not None
+                ):
+                    raise ValueError("fmt is required when adc_gain or baseline is set")
+                if (self.adc_gain is None) != (self.baseline is None):
+                    raise ValueError("adc_gain and baseline must be provided together")
         else:
             missing = [
                 field
@@ -5727,7 +5788,9 @@ class _WriteModel:
                 # The modern Record writer defaults the selected header
                 # before adapting flattened segments to their target format.
                 self._prepare_defaults()
-            _apply_flattened_write_fields(self, expanded)
+            _apply_flattened_write_fields(
+                self, expanded, formats_explicit=formats_explicit
+            )
             digital = self.e_d_signal if expanded else self.d_signal
             if digital is None:
                 physical_checked = self._validate_physical_values_if_ready()

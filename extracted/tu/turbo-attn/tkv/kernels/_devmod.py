@@ -187,7 +187,7 @@ def nvcc_fatbin(
     cmd = [
         nvcc,
         "-fatbin",
-        *cflags,
+        *jc.with_nvcc_diagnostics(cflags),
         *(f"-I{p}" for p in include_paths),
         "-o",
         out_path,

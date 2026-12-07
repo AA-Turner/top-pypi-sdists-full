@@ -35,6 +35,11 @@ __all__ = [
     "AnnualReturnCapturedItemsItem",
     "AnnualReturnCapturedLossesItem",
     "AnnualReturnCapturedPendingDeductionsItem",
+    "AnnualReturnCapturedTaxIncentives",
+    "AnnualReturnCapturedTaxIncentivesCreditsItem",
+    "AnnualReturnCapturedTaxIncentivesInnovation",
+    "AnnualReturnCapturedTaxIncentivesLif",
+    "AnnualReturnCapturedTaxIncentivesTraining",
     "AnnualReturnCarryForward",
     "AnnualReturnCarryForwardLossesItem",
     "AnnualReturnCarryForwardPendingDeductionsItem",
@@ -49,6 +54,7 @@ __all__ = [
     "AnnualReturnNextYear",
     "AnnualReturnNextYearLossesItem",
     "AnnualReturnNextYearPendingDeductionsItem",
+    "AnnualReturnNextYearTaxCreditsItem",
     "AnnualReturnPtu",
     "AnnualReturnTaxAccounts",
     "AnnualReturnTaxAccountsMovementsItem",
@@ -58,6 +64,13 @@ __all__ = [
     "AnnualReturnTaxAccountsNextYearPendingDividendTaxItem",
     "AnnualReturnTaxAccountsOpening",
     "AnnualReturnTaxAccountsYearEnd",
+    "AnnualReturnTaxIncentives",
+    "AnnualReturnTaxIncentivesAdditionalDeductions",
+    "AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem",
+    "AnnualReturnTaxIncentivesLifCredits",
+    "AnnualReturnTaxIncentivesLifCreditsRowsItem",
+    "AnnualReturnTaxIncentivesTaxCredits",
+    "AnnualReturnTaxIncentivesTaxCreditsRowsItem",
     "AnswerCancellationRequestParams",
     "ApiError",
     "ApiErrorError",
@@ -753,6 +766,7 @@ __all__ = [
     "GetHiringParams",
     "GetIepsCustomersFileParams",
     "GetIepsCustomersParams",
+    "GetIndividualAnnualReturnParams",
     "GetInflationAdjustmentParams",
     "GetInventoryReportParams",
     "GetInventorySettingsParams",
@@ -760,6 +774,7 @@ __all__ = [
     "GetInvoiceParams",
     "GetInvoicePdfParams",
     "GetInvoiceXmlParams",
+    "GetNonprofitAnnualReturnParams",
     "GetOnlinePaymentSettingsParams",
     "GetOpeningBalancesParams",
     "GetOrgChartParams",
@@ -775,6 +790,7 @@ __all__ = [
     "GetPurchaseApprovalStepsParams",
     "GetRepseProfileParams",
     "GetRepseReturnParams",
+    "GetResicoAnnualReturnParams",
     "GetRetentionParams",
     "GetRetentionPdfParams",
     "GetRetentionXmlParams",
@@ -838,6 +854,41 @@ __all__ = [
     "ImssMovementImssRejection",
     "ImssMovementList",
     "IncomeUpTo4m",
+    "IndividualAnnualReturn",
+    "IndividualAnnualReturnCapture",
+    "IndividualAnnualReturnCaptureAssetAcquisition",
+    "IndividualAnnualReturnCaptureAssetSalesItem",
+    "IndividualAnnualReturnCaptureBusinessActivity",
+    "IndividualAnnualReturnCaptureDividends",
+    "IndividualAnnualReturnCaptureForeignIncomeItem",
+    "IndividualAnnualReturnCaptureInterest",
+    "IndividualAnnualReturnCaptureOtherIncome",
+    "IndividualAnnualReturnCapturePersonalDeductions",
+    "IndividualAnnualReturnCapturePersonalDeductionsTuitionItem",
+    "IndividualAnnualReturnCapturePlatforms",
+    "IndividualAnnualReturnCapturePriorAssetSaleLosses",
+    "IndividualAnnualReturnCapturePriorAssetSaleLossesByYearItem",
+    "IndividualAnnualReturnCaptureRental",
+    "IndividualAnnualReturnCaptureRentalPropertiesItem",
+    "IndividualAnnualReturnCaptureRentalTrust",
+    "IndividualAnnualReturnCaptureResico",
+    "IndividualAnnualReturnCaptureSalaries",
+    "IndividualAnnualReturnCaptureStockExchange",
+    "IndividualAnnualReturnChaptersItem",
+    "IndividualAnnualReturnChaptersItemLinesItem",
+    "IndividualAnnualReturnChaptersItemSourcesItem",
+    "IndividualAnnualReturnCredits",
+    "IndividualAnnualReturnInstallments",
+    "IndividualAnnualReturnPersonalDeductions",
+    "IndividualAnnualReturnPersonalDeductionsSourcesItem",
+    "IndividualAnnualReturnResico",
+    "IndividualAnnualReturnResicoSourcesItem",
+    "IndividualAnnualReturnSatPrefillItem",
+    "IndividualAnnualReturnStockExchange",
+    "IndividualAnnualReturnStockExchangeSourcesItem",
+    "IndividualAnnualReturnSummaryItem",
+    "IndividualAnnualReturnTransportFacility",
+    "IndividualAnnualReturnWarningsItem",
     "InflationAccounts",
     "InflationAccountsAccountsItem",
     "InflationAdjustment",
@@ -1163,6 +1214,16 @@ __all__ = [
     "NetToGross",
     "NetToGrossParams",
     "NetToGrossPeriod",
+    "NonprofitAnnualReturn",
+    "NonprofitAnnualReturnCaptured",
+    "NonprofitAnnualReturnDeadlines",
+    "NonprofitAnnualReturnDeemedSurplus",
+    "NonprofitAnnualReturnDeemedSurplusLinesItem",
+    "NonprofitAnnualReturnInformative",
+    "NonprofitAnnualReturnInformativeLinesItem",
+    "NonprofitAnnualReturnSources",
+    "NonprofitAnnualReturnThirdPartyWithholdings",
+    "NonprofitAnnualReturnUnrelatedActivities",
     "OnlinePaymentRules",
     "OnlinePaymentRulesMercadopago",
     "OnlinePaymentRulesMercadopagoChannels",
@@ -1460,6 +1521,8 @@ __all__ = [
     "RequisitionOrdersResult",
     "ResendEventParams",
     "ResetTestDataParams",
+    "ResicoAnnualReturn",
+    "ResicoAnnualReturnLinesItem",
     "ResolveAttendanceRequestParams",
     "Retention",
     "RetentionCanceledEvent",
@@ -1613,11 +1676,36 @@ __all__ = [
     "SaveAnnualReturnParamsTaxAccountsMovementsItem",
     "SaveAnnualReturnParamsTaxAccountsOpening",
     "SaveAnnualReturnParamsTaxAccountsPendingDividendTaxItem",
+    "SaveAnnualReturnParamsTaxIncentives",
+    "SaveAnnualReturnParamsTaxIncentivesCreditsItem",
+    "SaveAnnualReturnParamsTaxIncentivesInnovation",
+    "SaveAnnualReturnParamsTaxIncentivesLif",
+    "SaveAnnualReturnParamsTaxIncentivesTraining",
     "SaveBookDepreciationRateParams",
     "SaveBudgetParams",
     "SaveBudgetParamsLinesItem",
+    "SaveIndividualAnnualReturnParams",
+    "SaveIndividualAnnualReturnParamsAssetAcquisition",
+    "SaveIndividualAnnualReturnParamsAssetSalesItem",
+    "SaveIndividualAnnualReturnParamsBusinessActivity",
+    "SaveIndividualAnnualReturnParamsDividends",
+    "SaveIndividualAnnualReturnParamsForeignIncomeItem",
+    "SaveIndividualAnnualReturnParamsInterest",
+    "SaveIndividualAnnualReturnParamsOtherIncome",
+    "SaveIndividualAnnualReturnParamsPersonalDeductions",
+    "SaveIndividualAnnualReturnParamsPersonalDeductionsTuitionItem",
+    "SaveIndividualAnnualReturnParamsPlatforms",
+    "SaveIndividualAnnualReturnParamsPriorAssetSaleLosses",
+    "SaveIndividualAnnualReturnParamsPriorAssetSaleLossesByYearItem",
+    "SaveIndividualAnnualReturnParamsRental",
+    "SaveIndividualAnnualReturnParamsRentalPropertiesItem",
+    "SaveIndividualAnnualReturnParamsRentalTrust",
+    "SaveIndividualAnnualReturnParamsResico",
+    "SaveIndividualAnnualReturnParamsSalaries",
+    "SaveIndividualAnnualReturnParamsStockExchange",
     "SaveInflationAccountsParams",
     "SaveInflationAccountsParamsAccountsItem",
+    "SaveNonprofitAnnualReturnParams",
     "SavePaymentPlanTemplateParams",
     "SavePaymentPlanTemplateParamsStepsItem",
     "SavePayrollDepartmentParams",
@@ -11014,6 +11102,8 @@ class PortalSupplierRequirement(TypedDict):
     """Cuándo lo subió."""
     reviewed_at: str | None
     """Cuándo se revisó."""
+    revision: str | None
+    """Lo que subió, tal como está ahora: mándelo como revision al aprobarlo o rechazarlo para que no se decida un archivo que cambió después de revisarlo. null si no ha subido nada."""
 
 
 class RequisitionLinesItem(TypedDict):
@@ -13498,6 +13588,111 @@ class AnnualReturnPtu(TypedDict):
     """El 10% para los trabajadores."""
 
 
+class AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem(TypedDict):
+    key: Literal["disabled_workers", "senior_workers", "training", "innovation", "books"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    base: float
+    """Base del impuesto retenido (BaseRet)."""
+    rate: float
+    """Tasa en por ciento (TasadeTraslado o TasadeRetencion)."""
+    amount: float
+    """Importe."""
+    applied: float
+    """Lo aplicado de esta deducción adicional en el año."""
+    in_force: bool
+    """false si el estímulo no aplica en el ejercicio."""
+    legal_basis: str
+    """El fundamento legal de la deducción adicional."""
+    sat_field: str
+    """El campo del formulario del SAT."""
+
+
+class AnnualReturnTaxIncentivesAdditionalDeductions(TypedDict):
+    """Deducciones adicionales aplicadas antes de la PTU."""
+    cap: float
+    """Hasta cuánto se aplican: los ingresos acumulables menos las deducciones autorizadas (0 si no hay utilidad)."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    applied: float
+    """Lo restado de la utilidad antes de la PTU."""
+    not_applied: float
+    """Lo que no cupo; no pasa a otros ejercicios."""
+    rows: list[AnnualReturnTaxIncentivesAdditionalDeductionsRowsItem]
+    """Cada deducción adicional capturada."""
+
+
+class AnnualReturnTaxIncentivesLifCreditsRowsItem(TypedDict):
+    key: Literal["diesel_machinery", "diesel_transport", "tolls", "fossil_fuels", "mining_duty"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    base: float
+    """Base del impuesto retenido (BaseRet)."""
+    amount: float
+    """Importe."""
+    applied: float
+    """Lo acreditado contra el ISR causado del año."""
+    lost: float
+    """Lo que no alcanzó contra el ISR causado y se pierde."""
+    legal_basis: str
+    """El fundamento legal del estímulo."""
+    sat_field: str
+    """El campo del formulario del SAT."""
+
+
+class AnnualReturnTaxIncentivesLifCredits(TypedDict):
+    """Estímulos de la LIF (art. 20, apartado A) acreditados contra el ISR causado del ejercicio."""
+    applied: float
+    """Lo acreditado contra el ISR del ejercicio."""
+    lost: float
+    """Lo que no alcanzó y se pierde."""
+    rows: list[AnnualReturnTaxIncentivesLifCreditsRowsItem]
+    """Cada estímulo de la LIF capturado."""
+
+
+class AnnualReturnTaxIncentivesTaxCreditsRowsItem(TypedDict):
+    article: Literal["189", "190", "202", "203", "204"]
+    """El artículo de la LISR: 189 (cine), 190 (teatro, artes, música, obras literarias), 202 (investigación y desarrollo de tecnología), 203 (deporte de alto rendimiento) o 204 (equipos de alimentación para vehículos eléctricos)."""
+    year: int
+    """Año (Ejercicio)."""
+    amount: float
+    """Importe."""
+    applied: float
+    """Lo acreditado de este crédito en el ejercicio."""
+    remaining: float
+    """Lo que pasa al año siguiente."""
+    last_year: int
+    """El último ejercicio en que se puede aplicar."""
+    expired: bool
+    """true si ya pasaron los diez ejercicios siguientes al de su otorgamiento."""
+    legal_basis: str
+    """El fundamento legal del crédito fiscal."""
+    sat_field: str
+    """El campo del formulario del SAT."""
+
+
+class AnnualReturnTaxIncentivesTaxCredits(TypedDict):
+    """Créditos fiscales del Título VII de la LISR acreditados contra el ISR del ejercicio."""
+    applied: float
+    """Lo acreditado contra el ISR del ejercicio."""
+    rows: list[AnnualReturnTaxIncentivesTaxCreditsRowsItem]
+    """Cada crédito fiscal del Título VII capturado."""
+
+
+class AnnualReturnTaxIncentives(TypedDict):
+    """Los estímulos fiscales capturados con tax_incentives: deducciones adicionales (LISR art. 186, Plan México, LIF 2026 art. 20 apartado A fr. VIII), estímulos de la LIF acreditables contra el ISR del ejercicio y créditos del Título VII."""
+    additional_deductions: AnnualReturnTaxIncentivesAdditionalDeductions
+    """Deducciones adicionales aplicadas antes de la PTU."""
+    lif_credits: AnnualReturnTaxIncentivesLifCredits
+    """Estímulos de la LIF (art. 20, apartado A) acreditados contra el ISR causado del ejercicio."""
+    tax_credits: AnnualReturnTaxIncentivesTaxCredits
+    """Créditos fiscales del Título VII de la LISR acreditados contra el ISR del ejercicio."""
+    notices: list[str]
+    """El requisito y el fundamento de cada estímulo capturado, y lo que no se aplicó."""
+
+
 class AnnualReturnNetTaxProfit(TypedDict):
     """La utilidad fiscal neta."""
     non_deductibles: float
@@ -13649,12 +13844,25 @@ class AnnualReturnNextYearPendingDeductionsItem(TypedDict):
     """AAAA-MM de su última actualización."""
 
 
+class AnnualReturnNextYearTaxCreditsItem(TypedDict):
+    article: Literal["189", "190", "202", "203", "204"]
+    """El artículo de la LISR: 189 (cine), 190 (teatro, artes, música, obras literarias), 202 (investigación y desarrollo de tecnología), 203 (deporte de alto rendimiento) o 204 (equipos de alimentación para vehículos eléctricos)."""
+    year: int
+    """El ejercicio en que se determinó el crédito."""
+    amount: float
+    """Lo que queda por aplicar."""
+
+
 class AnnualReturnNextYear(TypedDict):
     """Lo que pasa al año siguiente: las pérdidas que quedan (con la de este año) y desde 2027 las deducciones pendientes del artículo 78-B."""
     losses: list[AnnualReturnNextYearLossesItem]
     """Las pérdidas que quedan."""
     pending_deductions: list[AnnualReturnNextYearPendingDeductionsItem]
     """Las deducciones pendientes del artículo 78-B."""
+    tax_credits: list[AnnualReturnNextYearTaxCreditsItem]
+    """Lo que queda de los créditos del Título VII."""
+    prior_year_income_tax: float
+    """El ISR causado del año, para el tope del 10% de los créditos de los artículos 189, 190 y 203 del año siguiente."""
 
 
 class AnnualReturnCapturedLossesItem(TypedDict):
@@ -13686,6 +13894,63 @@ class AnnualReturnCapturedItemsItem(TypedDict):
     """true si resta de la utilidad fiscal neta."""
 
 
+class AnnualReturnCapturedTaxIncentivesTraining(TypedDict):
+    year_amount: float
+    """Lo gastado en el ejercicio."""
+    prior_years: list[Any]
+    """Lo gastado en cada uno de los tres ejercicios anteriores, del más antiguo al más reciente."""
+
+
+class AnnualReturnCapturedTaxIncentivesInnovation(TypedDict):
+    year_amount: float
+    """Lo gastado en el ejercicio."""
+    prior_years: list[Any]
+    """Lo gastado en cada uno de los tres ejercicios anteriores, del más antiguo al más reciente."""
+
+
+class AnnualReturnCapturedTaxIncentivesLif(TypedDict):
+    """Estímulos de la LIF capturados contra el ISR causado."""
+    diesel_machinery: float
+    """Estímulo capturado de diésel en maquinaria (LIF art. 20, apartado A, fr. I y II)."""
+    diesel_transport: float
+    """Estímulo capturado de diésel en transporte (LIF art. 20, apartado A, fr. IV)."""
+    tolls: float
+    """Peajes pagados sin IVA capturados (LIF art. 20, apartado A, fr. V)."""
+    fossil_fuels: float
+    """Estímulo capturado de combustibles fósiles que no se queman (LIF art. 20, apartado A, fr. VI)."""
+    mining_duty: float
+    """Derecho especial sobre minería pagado capturado (LIF art. 20, apartado A, fr. VII)."""
+
+
+class AnnualReturnCapturedTaxIncentivesCreditsItem(TypedDict):
+    article: Literal["189", "190", "202", "203", "204"]
+    """El artículo de la LISR: 189 (cine), 190 (teatro, artes, música, obras literarias), 202 (investigación y desarrollo de tecnología), 203 (deporte de alto rendimiento) o 204 (equipos de alimentación para vehículos eléctricos)."""
+    year: int
+    """El ejercicio en que se determinó el crédito."""
+    amount: float
+    """Lo que queda por aplicar."""
+
+
+class AnnualReturnCapturedTaxIncentives(TypedDict):
+    """Los estímulos fiscales capturados para el ejercicio."""
+    disabled_workers_wages: float
+    """Salarios base de retención (art. 96) pagados a trabajadores con discapacidad del 80% o más o invidentes (LISR art. 186)."""
+    senior_workers_wages: float
+    """Salarios base de retención (art. 96) pagados a trabajadores de 65 años o más (LISR art. 186, tercer párrafo)."""
+    training: AnnualReturnCapturedTaxIncentivesTraining | None
+    """Gastos de capacitación capturados para el estímulo de Plan México."""
+    innovation: AnnualReturnCapturedTaxIncentivesInnovation | None
+    """Gastos de innovación capturados para el estímulo de Plan México."""
+    books_cost: float
+    """Costo de libros, periódicos y revistas adquiridos en 2026 (LIF 2026 art. 20, apartado A, fr. VIII)."""
+    lif: AnnualReturnCapturedTaxIncentivesLif
+    """Estímulos de la LIF capturados contra el ISR causado."""
+    credits: list[AnnualReturnCapturedTaxIncentivesCreditsItem]
+    """Créditos fiscales del Título VII de la LISR capturados."""
+    prior_year_income_tax: float | None
+    """ISR causado del ejercicio inmediato anterior, tope del 10% para los créditos de los artículos 189, 190 y 203."""
+
+
 class AnnualReturnCaptured(TypedDict):
     """Lo capturado con POST /v1/accounting/annual_returns/{year}."""
     losses: list[AnnualReturnCapturedLossesItem]
@@ -13698,6 +13963,8 @@ class AnnualReturnCaptured(TypedDict):
     """true si está en una excepción del artículo 78-E."""
     from_month: int
     """Mes inicial (MesIni), 1 a 12."""
+    tax_incentives: AnnualReturnCapturedTaxIncentives
+    """Los estímulos fiscales capturados para el ejercicio."""
 
 
 class AnnualReturn(TypedDict):
@@ -13760,6 +14027,8 @@ class AnnualReturn(TypedDict):
     """La base de la PTU."""
     dividend_tax_credited: float
     """El ISR del artículo 10 (dividendos que no salieron de la CUFIN, de este año y los dos anteriores) acreditado contra el ISR del ejercicio; ya restado en balance."""
+    tax_incentives: AnnualReturnTaxIncentives
+    """Los estímulos fiscales capturados con tax_incentives: deducciones adicionales (LISR art. 186, Plan México, LIF 2026 art. 20 apartado A fr. VIII), estímulos de la LIF acreditables contra el ISR del ejercicio y créditos del Título VII."""
     net_tax_profit: AnnualReturnNetTaxProfit
     """La utilidad fiscal neta."""
     tax_accounts: AnnualReturnTaxAccounts
@@ -13808,6 +14077,929 @@ class AnnualReturnCarryForward(TypedDict):
     """La suma de las pérdidas que pasaron."""
     provisional_payments_updated: bool
     """true si se pusieron en los pagos provisionales del año siguiente (no tenían pérdidas en Impuestos)."""
+
+
+class IndividualAnnualReturnChaptersItemLinesItem(TypedDict):
+    key: str
+    """La clave estable del renglón."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Importe."""
+    legal_basis: str
+    """El artículo de la ley o regla."""
+    sat_field: str | None
+    """Dónde va en el formulario de la declaración anual del SAT."""
+
+
+class IndividualAnnualReturnChaptersItemSourcesItem(TypedDict):
+    description: str
+    """Descripción."""
+    amount: float
+    """Importe."""
+    app_path: str | None
+    """La pantalla de la app que lo muestra (ruta relativa)."""
+
+
+class IndividualAnnualReturnChaptersItem(TypedDict):
+    chapter: Literal["salaries", "business_activity", "rental", "platforms", "interest", "dividends", "asset_sales", "asset_acquisition", "other_income"]
+    """El capítulo de la ley (título IV, capítulos I a IX)."""
+    title: str
+    """El nombre del capítulo, en español."""
+    taxable_amount: float
+    """Lo que acumula a la base."""
+    lines: list[IndividualAnnualReturnChaptersItemLinesItem]
+    """Sus renglones."""
+    sources: list[IndividualAnnualReturnChaptersItemSourcesItem]
+    """De dónde sale cada cifra."""
+
+
+class IndividualAnnualReturnPersonalDeductionsSourcesItem(TypedDict):
+    description: str
+    """Descripción."""
+    amount: float
+    """Importe."""
+    app_path: str | None
+    """La pantalla de la app que lo muestra (ruta relativa)."""
+
+
+class IndividualAnnualReturnPersonalDeductions(TypedDict):
+    """Las deducciones personales del artículo 151."""
+    cap: float
+    """Lo menor de 5 UMA anuales o 15% del total de ingresos."""
+    subject_to_cap: float
+    """Las deducciones sujetas al tope general."""
+    within_cap: float
+    """Lo que sí se deduce de ellas."""
+    over_cap: float
+    """Lo que pasó del tope y no se deduce."""
+    outside_cap: float
+    """Retiro, colegiaturas, incapacidad y artículo 185: con sus propios topes."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    sources: list[IndividualAnnualReturnPersonalDeductionsSourcesItem]
+    """De dónde sale cada cifra."""
+
+
+class IndividualAnnualReturnCredits(TypedDict):
+    """Lo que se acredita contra el ISR del ejercicio."""
+    dividend_tax: float
+    """El ISR que pagó la sociedad por los dividendos (artículo 140)."""
+    foreign_tax: float
+    """El ISR del extranjero que se acredita en el año, hasta su límite (artículo 5)."""
+    employment_subsidy: float
+    """El subsidio para el empleo causado que se acredita, hasta el ISR del ejercicio; no se devuelve."""
+    provisional_payments: float
+    """Los pagos provisionales del año."""
+    withholdings: float
+    """Las retenciones del año."""
+
+
+class IndividualAnnualReturnInstallments(TypedDict):
+    count: int
+    """De 1 a 6 parcialidades."""
+    first: float
+    """La primera, que se paga con la declaración."""
+    each_following: float
+    """Cada una de las siguientes, antes de actualización y recargos."""
+    factor: float
+    """El factor de la regla 3.17.3."""
+
+
+class IndividualAnnualReturnStockExchangeSourcesItem(TypedDict):
+    description: str
+    """Descripción."""
+    amount: float
+    """Importe."""
+    app_path: str | None
+    """La pantalla de la app que lo muestra (ruta relativa)."""
+
+
+class IndividualAnnualReturnStockExchange(TypedDict):
+    gain: float
+    """La ganancia neta del año en bolsa."""
+    loss_of_year: float
+    """La pérdida neta del año en bolsa."""
+    prior_losses_applied: float
+    """Las pérdidas de los diez años anteriores que se restaron."""
+    base: float
+    """La ganancia sobre la que se paga."""
+    tax: float
+    """El ISR del 10%, definitivo; se paga junto con la anual, aparte de balance_due."""
+    losses_to_carry: float
+    """La pérdida que queda para los siguientes años."""
+    sources: list[IndividualAnnualReturnStockExchangeSourcesItem]
+    """De dónde sale cada cifra."""
+
+
+class IndividualAnnualReturnTransportFacility(TypedDict):
+    expenses: float
+    """Gastos sin comprobante registrados (sin combustibles)."""
+    cap: float
+    """Tope legal: el menor entre 8% de los ingresos propios y $1,000,000."""
+    deducted: float
+    """Monto deducido en actividad empresarial (topado a ingresos menos deducciones autorizadas)."""
+    tax: float
+    """ISR anual definitivo del 16% sobre lo deducido; no es acreditable ni deducible (RFA 2026 reglas 2.2, 3.3 y 4.2, fr. III)."""
+    provisional_payments: float
+    """Pagos provisionales del 16% hechos por este mismo concepto (fr. IV)."""
+    balance_due: float
+    """Diferencia a cargo del ISR del 16%: se paga con la anual, aparte de balance_due."""
+    balance_in_favor: float
+    """Diferencia a favor del ISR del 16%."""
+
+
+class IndividualAnnualReturnResicoSourcesItem(TypedDict):
+    description: str
+    """Descripción."""
+    amount: float
+    """Importe."""
+    app_path: str | None
+    """La pantalla de la app que lo muestra (ruta relativa)."""
+
+
+class IndividualAnnualReturnResico(TypedDict):
+    income: float
+    """Los ingresos cobrados del año."""
+    rate: float
+    """La tasa de la tabla del artículo 113-F."""
+    tax: float
+    """El ISR anual de RESICO."""
+    monthly_payments: float
+    """Los pagos mensuales."""
+    withheld: float
+    """Total retenido (MontoTotRet)."""
+    balance_due: float
+    """El ISR a cargo."""
+    balance_in_favor: float
+    """El ISR a favor."""
+    over_cap: bool
+    """true si pasó del límite del artículo 113-E: desde el mes siguiente tributa en otro régimen y balance_due y balance_in_favor son 0."""
+    annual_required: bool
+    """true si la anual del artículo 113-F es obligatoria: en 2022 y 2023, y después de 2026 si la RMF no repite la regla 3.13.7."""
+    exit_month: int | None
+    """Mes (2 a 12) a partir del cual dejó RESICO durante el año, o null si siguió en RESICO (artículo 113-E, tercer párrafo; artículo 113-I)."""
+    prior_months_final: bool
+    """Al salir de RESICO: true si los pagos de los meses en RESICO quedan definitivos (regla 3.13.5, fr. I; ley desde 2027); false si se recalcula el año completo acreditando lo pagado (fr. II)."""
+    sources: list[IndividualAnnualReturnResicoSourcesItem]
+    """De dónde sale cada cifra."""
+
+
+class IndividualAnnualReturnSummaryItem(TypedDict):
+    key: str
+    """La clave estable del renglón."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Importe."""
+    legal_basis: str
+    """El artículo de la ley o regla."""
+    sat_field: str | None
+    """Dónde va en el formulario de la declaración anual del SAT."""
+
+
+class IndividualAnnualReturnWarningsItem(TypedDict):
+    level: Literal["error", "warning", "info"]
+    """Nivel educativo (nivelEducativo)."""
+    message: str
+    """Qué pasó y cómo corregirlo, para una persona."""
+
+
+class IndividualAnnualReturnSatPrefillItem(TypedDict):
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    fiscalisto: float
+    """La cifra de Fiscalisto."""
+    sat: float
+    """La cifra de la precarga del SAT."""
+    difference: float
+    """Fiscalisto menos el SAT."""
+
+
+class IndividualAnnualReturn(TypedDict):
+    """El borrador de la declaración anual de una persona física, con de dónde sale cada cifra."""
+    object: Literal["individual_annual_return"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    regime: Literal["business_activity", "rental", "resico"] | None
+    """El régimen de ISR de sus pagos provisionales en Impuestos."""
+    tax_systems: list[str]
+    """Los regímenes de su constancia de situación fiscal."""
+    must_file: bool
+    """true si está obligado a presentarla (artículo 98, fracción III, y 150)."""
+    filing_reasons: list[str]
+    """Por qué está obligado."""
+    relieved_from_filing: bool
+    """true si la regla 3.17.11 de la RMF lo releva: un patrón, intereses de hasta 20,000 y sin ISR a cargo."""
+    chapters: list[IndividualAnnualReturnChaptersItem]
+    """Los capítulos de ingresos."""
+    total_income: float
+    """Todos los ingresos, exentos incluidos: la base del tope de 15% del artículo 151."""
+    taxable_income: float
+    """Los ingresos acumulables, después de restar las pérdidas por intereses y por enajenación y las deducciones de arrendamiento mayores a sus ingresos (artículo 195 del Reglamento)."""
+    tax_base: float
+    """La base gravable después de deducciones personales."""
+    personal_deductions: IndividualAnnualReturnPersonalDeductions
+    """Las deducciones personales del artículo 151."""
+    tariff_tax: float
+    """La tarifa del artículo 152 sobre la base."""
+    non_cumulative_tax: float
+    """ISR de la parte no acumulable de una venta (art. 120)."""
+    separation_tax: float
+    """ISR de la separación no acumulable (art. 95)."""
+    retirement_withdrawal_tax: float
+    """ISR del retiro anticipado de un PPR (art. 142)."""
+    border_credit: float
+    """El crédito de la región fronteriza."""
+    tax: float
+    """El ISR del ejercicio."""
+    credits: IndividualAnnualReturnCredits
+    """Lo que se acredita contra el ISR del ejercicio."""
+    balance_due: float
+    """El ISR a cargo del artículo 152. El ISR definitivo de stock_exchange.tax y transport_facility.balance_due se paga aparte en la misma declaración."""
+    balance_in_favor: float
+    """A favor: solo hasta el ISR pagado o retenido (artículo 152)."""
+    installments: IndividualAnnualReturnInstallments | None
+    """Las parcialidades de la regla 3.17.3 de la RMF, si las pidió."""
+    stock_exchange: IndividualAnnualReturnStockExchange | None
+    """Acciones vendidas en bolsa o mercado reconocido (art. 129), si las capturó o hay constancia."""
+    transport_facility: IndividualAnnualReturnTransportFacility | None
+    """Facilidad administrativa de autotransporte terrestre (RFA 2026 reglas 2.2, 3.3 y 4.2): deducción de hasta 8% sin comprobante e ISR definitivo del 16%."""
+    resico: IndividualAnnualReturnResico | None
+    """El cálculo anual del artículo 113-F (annual_required dice si es obligatoria)."""
+    summary: list[IndividualAnnualReturnSummaryItem]
+    """La determinación del impuesto, como el formulario del SAT."""
+    warnings: list[IndividualAnnualReturnWarningsItem]
+    """Avisos que no impidieron timbrar (por ejemplo, el XML se guardará después)."""
+    sat_prefill: list[IndividualAnnualReturnSatPrefillItem]
+    """Contra la precarga del SAT."""
+    computed: IndividualAnnualReturnCapture
+    captured: IndividualAnnualReturnCapture
+
+
+class ResicoAnnualReturnLinesItem(TypedDict):
+    key: Literal["income", "deductions", "profit_sharing", "tax_profit", "prior_losses_applied", "tax_result", "income_tax", "provisional_payments", "withholdings"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Lo que se resta va negativo."""
+    legal_basis: str
+    """El artículo de la Ley del ISR."""
+
+
+class ResicoAnnualReturn(TypedDict):
+    """El borrador de la declaración anual de una persona moral del RESICO (artículos 206 a 215 de la Ley del ISR)."""
+    object: Literal["resico_annual_return"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    through_month: int
+    """Hasta qué mes van las cifras: 12 en un año cerrado; en el año en curso, el mes actual o el de through_month."""
+    estimated: bool
+    """true si el ejercicio no está completo (through_month menor a 12): es una estimación de enero a ese mes, no la anual."""
+    income: float
+    """Los ingresos cobrados en el año, sin IVA (artículo 207)."""
+    deductions: float
+    """Las deducciones autorizadas pagadas en el año, las inversiones con los porcientos del artículo 209 (artículos 208 a 210)."""
+    profit_sharing_paid: float
+    """La PTU pagada en el año (artículos 9 y 211)."""
+    tax_profit: float
+    """La utilidad fiscal: ingresos menos deducciones menos la PTU pagada, no menos de cero (artículo 212)."""
+    loss: float
+    """La pérdida fiscal del año: solo cuando las deducciones pasan los ingresos, más la PTU pagada (artículo 212). Se resta, actualizada, de la utilidad de los diez años siguientes (artículo 57)."""
+    prior_losses_applied: float
+    """Las pérdidas de años anteriores aplicadas, las capturadas en Impuestos › ISR (artículos 57 y 212)."""
+    tax_result: float
+    """El resultado fiscal: utilidad fiscal menos pérdidas aplicadas."""
+    income_tax: float
+    """El ISR del ejercicio: 30% del resultado fiscal (artículos 9 y 212)."""
+    provisional_payments: float
+    """Los pagos provisionales del año efectivamente pagados (artículo 212, fracción I)."""
+    withholdings: float
+    """El ISR que le retuvieron por intereses (artículos 54 y 211)."""
+    balance: float
+    """El ISR del ejercicio menos pagos provisionales y retenciones: positivo a cargo, negativo a favor."""
+    profit_sharing_base: float
+    """La renta gravable para la PTU: ingresos menos deducciones, sin restar la PTU pagada ni las pérdidas, y menos la nómina exenta no deducible por la fracción XXX del artículo 28 (artículos 9 y 212)."""
+    lines: list[ResicoAnnualReturnLinesItem]
+    """El cálculo renglón por renglón."""
+    warnings: list[str]
+    """Avisos: pérdidas que quedan, la pérdida del año, la base de la PTU."""
+
+
+class NonprofitAnnualReturnDeadlines(TypedDict):
+    """Plazos legales de presentación y pago (AAAA-MM-DD)."""
+    informative_return: str | None
+    """Plazo de la declaración anual informativa de ingresos y erogaciones (15 de febrero, artículo 86, fracción III y tercer párrafo; CFF artículo 12), o null si la fracción confirmada no está obligada y el remanente distribuible es 0."""
+    deemed_surplus_tax: str
+    """Plazo del entero definitivo del ISR del 35% por remanente distribuible ficto (último día de febrero, artículo 79, último párrafo; CFF artículo 12)."""
+    title_ii_tax: str
+    """Plazo de la declaración del ISR del Título II por actividades distintas sobre el límite (31 de marzo, artículos 9 y 80; CFF artículo 12)."""
+    transparency_report: str | None
+    """Plazo de la declaración informativa de transparencia para donatarias autorizadas (mayo del año siguiente, artículo 82, fracción VI; la regla de la RMF de ese año, en la RMF 2026 la 3.10.1.12), o null si no es donataria."""
+
+
+class NonprofitAnnualReturnSources(TypedDict):
+    """Cifras detectadas en Fiscalisto antes de ajustes capturados."""
+    cfdi_income: float
+    """Ingresos cobrados en CFDI emitidos (sin IVA ni IEPS)."""
+    cfdi_donations: float
+    """Recibos de donativo emitidos con complemento Donatarias cobrados en el periodo."""
+    cfdi_expenses: float
+    """Erogaciones pagadas en CFDI recibidos (sin IVA)."""
+    payroll_paid: float
+    """Nómina efectivamente pagada según recibos timbrados."""
+    exempt_payroll: float
+    """Remuneraciones exentas en nómina (reglas 3.10.1.20 y 3.10.2.7 de la RMF 2026)."""
+    cfdi_non_deductible_expenses: float
+    """Erogaciones no deducibles conforme al Título IV detectadas en CFDI pagados, con su IVA (efectivo > $2,000, S01, 69-B, gastos personales, bares y restaurantes al 100%, automóviles y donativos otorgados; artículos 147 y 148, fracción VIII, segundo párrafo). No incluye los CFDI marcados como movimiento de fondos o divisas ni los marcados «Requiere revisión»."""
+    cfdi_non_deductible_vat: float
+    """IVA trasladado en las erogaciones no deducibles detectadas, incluido en cfdi_non_deductible_expenses (artículo 148, fracción VIII, segundo párrafo). No se resta de las deducciones autorizadas porque cfdi_expenses es sin IVA."""
+    cfdi_pending_review: float
+    """CFDI pagados marcados «Requiere revisión» (sin IVA): quedan fuera del remanente ficto y de las deducciones autorizadas hasta que se clasifiquen."""
+    cfdi_pending_review_count: int
+    """Número de CFDI pagados marcados «Requiere revisión»."""
+    cfdi_vat_paid: float
+    """IVA trasladado en CFDI pagados (referencia para el artículo 148, fracción VIII)."""
+    has_books: bool
+    """true si la organización tiene resultados en contabilidad."""
+    book_income: float
+    """Ingresos contables en balanza (cuentas 4, 702 y 704)."""
+    book_expenses: float
+    """Erogaciones contables en balanza (cuentas 5, 6, 701 y 703)."""
+    book_non_deductible_expenses: float
+    """Gastos no deducibles registrados en cuentas 601.83 y 612 de la balanza."""
+
+
+class NonprofitAnnualReturnInformativeLinesItem(TypedDict):
+    key: Literal["total_income", "total_expenses", "difference", "exempt_income_art93", "authorized_deductions", "distributable_surplus", "omitted_income", "unmade_purchases", "non_deductible_expenses", "member_loans", "deemed_surplus", "deemed_surplus_tax"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Lo que se resta va negativo."""
+    legal_basis: str
+    """El artículo de la Ley del ISR."""
+
+
+class NonprofitAnnualReturnInformative(TypedDict):
+    """Declaración anual informativa de ingresos y erogaciones y remanente distribuible ordinario (artículos 80 y 86)."""
+    required: bool
+    """true si la organización debe presentar la declaración del 15 de febrero (fracciones V a XIX y XXV del artículo 79, donatarias autorizadas, fondos de inversión o cuando determine remanente distribuible; artículo 86, segundo y tercer párrafos)."""
+    to_confirm: bool
+    """true cuando no es donataria autorizada y aún no se captura la fracción del artículo 79."""
+    total_income: float
+    """Ingresos obtenidos totales del ejercicio."""
+    total_expenses: float
+    """Erogaciones efectuadas totales del ejercicio."""
+    difference: float
+    """Diferencia entre ingresos obtenidos y erogaciones efectuadas."""
+    exempt_income_art93: float
+    """Ingresos exentos del artículo 93 o con impuesto definitivo (artículo 80, primer párrafo)."""
+    authorized_deductions: float
+    """Deducciones autorizadas (erogaciones menos no deducibles)."""
+    distributable_surplus: float
+    """Remanente distribuible ordinario del ejercicio (artículo 80, primer párrafo)."""
+    distributed_surplus: float
+    """Remanente distribuible entregado en efectivo o en bienes a integrantes (artículo 80, tercer párrafo)."""
+    lines: list[NonprofitAnnualReturnInformativeLinesItem]
+    """Renglones de la declaración anual informativa y remanente ordinario."""
+
+
+class NonprofitAnnualReturnDeemedSurplusLinesItem(TypedDict):
+    key: Literal["total_income", "total_expenses", "difference", "exempt_income_art93", "authorized_deductions", "distributable_surplus", "omitted_income", "unmade_purchases", "non_deductible_expenses", "member_loans", "deemed_surplus", "deemed_surplus_tax"]
+    """El archivo .key en base64 (puede traer el prefijo data:)."""
+    concept: str
+    """Concepto del pago (ConceptoPago), c_TipoContribuyenteSujetoRetencion."""
+    amount: float
+    """Lo que se resta va negativo."""
+    legal_basis: str
+    """El artículo de la Ley del ISR."""
+
+
+class NonprofitAnnualReturnDeemedSurplus(TypedDict):
+    """Remanente distribuible ficto e ISR definitivo del 35% (artículo 79, penúltimo y último párrafos)."""
+    applies: bool
+    """true si aplica el remanente distribuible ficto (artículo 79, penúltimo párrafo)."""
+    estimated: bool
+    """true cuando no es donataria autorizada y aún no se confirma la fracción del artículo 79 ni subject_to_deemed_surplus."""
+    omitted_income: float
+    """Omisiones de ingresos."""
+    unmade_purchases: float
+    """Compras no realizadas e indebidamente registradas."""
+    non_deductible_expenses: float
+    """Erogaciones no deducibles conforme al Título IV usadas en el cálculo."""
+    non_deductible_expenses_source: Literal["cfdi", "books", "captured"]
+    """Origen de non_deductible_expenses: cfdi, books o captured."""
+    member_loans: float
+    """Préstamos a socios, integrantes o familiares en línea recta."""
+    total: float
+    """Total de remanente distribuible ficto."""
+    rate: float
+    """Tasa máxima de la tarifa del artículo 152 (0.35)."""
+    income_tax: float
+    """ISR definitivo a cargo de la persona moral sobre el remanente ficto (35%)."""
+    due_on: str
+    """Fecha límite de pago (AAAA-MM-DD, último día de febrero)."""
+    lines: list[NonprofitAnnualReturnDeemedSurplusLinesItem]
+    """Desglose renglón por renglón del remanente distribuible ficto."""
+
+
+class NonprofitAnnualReturnUnrelatedActivities(TypedDict):
+    """Actividades distintas al objeto autorizado o con terceros e ISR del Título II (artículo 80, sexto a octavo párrafos)."""
+    limit_rate: float
+    """Límite legal: 0.10 para donatarias autorizadas, 0.05 para las demás."""
+    limit_amount: float
+    """Importe del límite sobre los ingresos totales."""
+    income: float
+    """Ingresos capturados por actividades distintas o con terceros."""
+    share: float | None
+    """Proporción sobre ingresos totales (0 a 1), o null si ingresos son 0."""
+    exceeds_limit: bool
+    """true cuando los ingresos no relacionados exceden el límite."""
+    excess: float
+    """Excedente sobre el límite del 10% o 5%."""
+    taxable_income_base: float
+    """Ingresos gravables del Título II: solo el excedente en donatarias (artículo 80, séptimo párrafo) o el total no relacionado en las demás (sexto párrafo)."""
+    deductions: float
+    """Deducciones estrictamente indispensables atribuibles a toda la actividad distinta (RLISR artículo 137)."""
+    applicable_deductions: float
+    """Deducciones aplicadas al cálculo del ISR del Título II: en donatarias, prorrateadas a la proporción del excedente sobre el 10%; en las demás, el total cuando exceden el 5% (artículo 80, sexto y séptimo párrafos; RLISR artículo 137)."""
+    tax_profit: float
+    """Utilidad fiscal gravable conforme al Título II."""
+    rate: float
+    """Tasa del ISR del Título II (0.30, artículo 9)."""
+    income_tax: float
+    """ISR causado del Título II (30%)."""
+    provisional_payments: float
+    """Pagos provisionales o retenciones acreditables contra este ISR."""
+    balance: float
+    """ISR neto del Título II: positivo a cargo, negativo a favor."""
+    due_on: str
+    """Fecha límite de la declaración del Título II (31 de marzo)."""
+    revocation_risk: bool
+    """true en donatarias cuando los ingresos por actividades distintas superan el 50% del total (pérdida de autorización, artículo 80 último párrafo y 82-Quáter)."""
+    revocation_limit_rate: float | None
+    """0.50 para donatarias autorizadas, null para las demás."""
+    revocation_limit_amount: float | None
+    """50% de ingresos totales para donatarias autorizadas, o null."""
+
+
+class NonprofitAnnualReturnThirdPartyWithholdings(TypedDict):
+    """Retenciones a terceros detectadas en el periodo (artículo 86, fracción V)."""
+    payroll_isr: float
+    """ISR retenido en nómina (artículo 86, fracción V y 99)."""
+    cfdi_isr: float
+    """ISR retenido en CFDI recibidos por pagos a terceros."""
+    cfdi_vat: float
+    """IVA retenido en CFDI recibidos (LIVA artículo 1-A)."""
+
+
+class NonprofitAnnualReturnCaptured(TypedDict):
+    """Datos capturados por el usuario para este ejercicio."""
+    authorized_donee: NotRequired[bool]
+    """true si es donataria autorizada (artículo 82: límite del 10% en actividades distintas y declaración de transparencia en mayo). Sin este campo se toma de Datos fiscales."""
+    art79_fraction: NotRequired[Literal["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "investment_fund"]]
+    """Fracción del artículo 79 de la LISR (I a XXVI) o investment_fund para fondos de inversión. Define si está sujeta al remanente ficto (artículo 79, penúltimo párrafo), si debe la informativa del 15 de febrero (artículo 86, tercer párrafo) y si aplica la regla 3.10.2.7 de la RMF 2026."""
+    use_books: NotRequired[bool]
+    """true para tomar ingresos y erogaciones de la contabilidad (balanza) en lugar del flujo de efectivo de CFDI y nómina (artículo 80, segundo párrafo)."""
+    subject_to_deemed_surplus: NotRequired[bool]
+    """false si la organización no está comprendida en el artículo 79, penúltimo párrafo (por ejemplo sindicatos, cámaras o colegios, fracciones I a IV). Las donatarias autorizadas siempre lo están."""
+    other_income: NotRequired[float]
+    """Ingresos obtenidos en el ejercicio sin CFDI (cuotas, apoyos, intereses)."""
+    other_expenses: NotRequired[float]
+    """Erogaciones efectuadas en el ejercicio sin CFDI o no reflejadas en nómina."""
+    exempt_income_art93: NotRequired[float]
+    """Ingresos exentos del artículo 93 o con impuesto definitivo excluidos del remanente distribuible (artículo 80, primer párrafo)."""
+    distributed_surplus: NotRequired[float]
+    """Remanente distribuible entregado en efectivo o en bienes a los integrantes (artículo 80, tercer párrafo; prohibido para donatarias, artículo 82, fracción IV)."""
+    omitted_income: NotRequired[float]
+    """Omisiones de ingresos para el remanente distribuible ficto (artículo 79, penúltimo párrafo)."""
+    unmade_purchases: NotRequired[float]
+    """Compras no realizadas e indebidamente registradas (artículo 79, penúltimo párrafo)."""
+    non_deductible_expenses: NotRequired[float]
+    """Erogaciones no deducibles conforme al Título IV (artículo 79, penúltimo párrafo). Sin este campo se usan las detectadas en los CFDI pagados."""
+    member_loans: NotRequired[float]
+    """Préstamos a socios o integrantes, cónyuges, ascendientes o descendientes en línea recta (artículo 79, penúltimo párrafo, salvo SOCAP fracción XIII)."""
+    unrelated_income: NotRequired[float]
+    """Ingresos por actividades distintas al objeto autorizado (donatarias, límite 10%) o ventas/servicios a terceros (demás no lucrativas, límite 5%; artículo 80, sexto y séptimo párrafos)."""
+    unrelated_deductions: NotRequired[float]
+    """Deducciones estrictamente indispensables atribuibles a esas actividades conforme al Título II y artículo 137 del Reglamento de la LISR."""
+    title_ii_provisional_payments: NotRequired[float]
+    """Pagos provisionales o retenciones acreditables contra el ISR del Título II del artículo 80."""
+
+
+class NonprofitAnnualReturn(TypedDict):
+    """El papel de trabajo de la declaración anual de una persona moral con fines no lucrativos (régimen 603, LISR Título III, artículos 79 a 89)."""
+    object: Literal["nonprofit_annual_return"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    through_month: int
+    """Último mes incluido en el cálculo (12 en ejercicios cerrados)."""
+    estimated: bool
+    """true cuando through_month es menor a 12 (ejercicio en curso)."""
+    authorized_donee: bool
+    """true si es donataria autorizada (artículo 82: límite del 10% en actividades distintas y transparencia en mayo)."""
+    authorized_donee_in_profile: bool
+    """true si Datos fiscales tiene el número de oficio de donataria autorizada (aunque falte su fecha)."""
+    art79_fraction: Literal["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "investment_fund"] | None
+    """Fracción del artículo 79 de la LISR (I a XXVI) o investment_fund para fondos de inversión, o null si aún no se confirma."""
+    source: Literal["cfdi", "books"]
+    """Origen de ingresos y erogaciones: cfdi (flujo de efectivo de CFDI y nómina) o books (contabilidad)."""
+    subject_to_deemed_surplus: bool
+    """true si está sujeta al remanente distribuible ficto del artículo 79, penúltimo párrafo."""
+    deadlines: NonprofitAnnualReturnDeadlines
+    """Plazos legales de presentación y pago (AAAA-MM-DD)."""
+    sources: NonprofitAnnualReturnSources
+    """Cifras detectadas en Fiscalisto antes de ajustes capturados."""
+    informative: NonprofitAnnualReturnInformative
+    """Declaración anual informativa de ingresos y erogaciones y remanente distribuible ordinario (artículos 80 y 86)."""
+    deemed_surplus: NonprofitAnnualReturnDeemedSurplus
+    """Remanente distribuible ficto e ISR definitivo del 35% (artículo 79, penúltimo y último párrafos)."""
+    unrelated_activities: NonprofitAnnualReturnUnrelatedActivities
+    """Actividades distintas al objeto autorizado o con terceros e ISR del Título II (artículo 80, sexto a octavo párrafos)."""
+    third_party_withholdings: NonprofitAnnualReturnThirdPartyWithholdings
+    """Retenciones a terceros detectadas en el periodo (artículo 86, fracción V)."""
+    total_income_tax_due: float
+    """Total de ISR a cargo de la persona moral (remanente ficto más ISR neto del Título II)."""
+    captured: NonprofitAnnualReturnCaptured
+    """Datos capturados por el usuario para este ejercicio."""
+    warnings: list[str]
+    """Avisos fiscales: plazos, remanente ficto, límite del 10%/5%/50%, retenciones, PTU y transparencia."""
+
+
+class IndividualAnnualReturnCaptureSalaries(TypedDict):
+    """Sueldos y salarios (capítulo I)."""
+    taxable: NotRequired[float]
+    """Ingresos gravados."""
+    exempt: NotRequired[float]
+    """Ingresos exentos."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    employers: NotRequired[int]
+    """Número de patrones."""
+    simultaneous_employers: NotRequired[bool]
+    """Dos o más patrones a la vez."""
+    stopped_working: NotRequired[bool]
+    """Dejó de trabajar antes del 31 de diciembre."""
+    severance: NotRequired[bool]
+    """Recibió indemnización o pago por separación."""
+    severance_non_accumulable: NotRequired[float]
+    """Del pago por separación o retiro gravado, lo que pasa del último sueldo mensual ordinario: no se acumula y paga a la tasa del año (artículo 95)."""
+    employment_subsidy: NotRequired[float]
+    """Subsidio para el empleo causado que dicen sus recibos de nómina: no es ingreso y se acredita contra el ISR del ejercicio sin pasar de él (decreto del subsidio para el empleo, artículo Tercero)."""
+    unwithheld_income: NotRequired[bool]
+    """Le pagó alguien que no retiene."""
+    told_employer: NotRequired[bool]
+    """Le avisó a su patrón que presentaría su anual."""
+
+
+class IndividualAnnualReturnCaptureBusinessActivity(TypedDict):
+    """Actividad empresarial y profesional (capítulo II, sección I)."""
+    income: NotRequired[float]
+    """Ingresos cobrados."""
+    deductions: NotRequired[float]
+    """Deducciones pagadas e inversiones."""
+    profit_sharing_paid: NotRequired[float]
+    """PTU pagada en el año."""
+    prior_losses: NotRequired[float]
+    """Pérdidas de ejercicios anteriores por amortizar."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales hechos."""
+    withheld: NotRequired[float]
+    """ISR que le retuvieron."""
+    nondeductible_exempt_benefits: NotRequired[float]
+    """Parte no deducible de las prestaciones exentas (artículo 28, fracción XXX)."""
+    border_region_percent: NotRequired[float]
+    """Porcentaje de los ingresos en la región fronteriza."""
+    border_region: NotRequired[Literal["norte", "sur"]]
+    """Región fronteriza norte o sur; sin ella se toma del código postal fiscal."""
+    transport_unreceipted_expenses: NotRequired[float]
+    """Gastos sin documentación con requisitos fiscales (excluyendo combustibles) para dedicados exclusivamente al autotransporte terrestre: deducible hasta 8% de los ingresos propios, tope $1,000,000 y sin generar pérdida (RFA 2026 reglas 2.2, 3.3 y 4.2)."""
+    transport_provisional_16: NotRequired[float]
+    """Pagos provisionales efectuados a la tasa del 16% por la facilidad de autotransporte (RFA 2026 reglas 2.2, 3.3 y 4.2, fr. IV)."""
+
+
+class IndividualAnnualReturnCaptureRentalPropertiesItem(TypedDict):
+    description: str
+    """Nombre o dirección del inmueble."""
+    property_tax_account: NotRequired[str]
+    """Número de cuenta predial (artículo 199 del Reglamento)."""
+    income: float
+    """Rentas cobradas del inmueble completo en el año: con co_ownership_percent se aplica su porcentaje."""
+    deduction_method: NotRequired[Literal["flat_35", "actual"]]
+    """Si se omite usa la opción del capítulo; mezclar flat_35 y actual entre inmuebles genera error (artículo 196 del Reglamento)."""
+    actual_expenses: NotRequired[float]
+    """Gastos reales con CFDI del inmueble completo (artículo 115, fr. I a VI, sin predial), o renta pagada al arrendador si es subarrendamiento; con co_ownership_percent se aplica su porcentaje."""
+    property_tax: NotRequired[float]
+    """Impuesto predial pagado del inmueble completo (no aplica en subarrendamiento); con co_ownership_percent se aplica su porcentaje."""
+    sublease: NotRequired[bool]
+    """Subarrendamiento: solo se deduce la renta que paga al arrendador (artículo 115, tercer párrafo)."""
+    co_ownership_percent: NotRequired[float]
+    """Porcentaje de copropiedad que le corresponde (0 a 100; por omisión 100)."""
+    provisional_payments: NotRequired[float]
+    """Sus propios pagos provisionales por este inmueble (artículo 116): no se les aplica co_ownership_percent."""
+    withheld: NotRequired[float]
+    """ISR retenido (10%) por personas morales sobre las rentas del inmueble completo, como lo muestra el CFDI del representante común (artículo 92); con co_ownership_percent se aplica su porcentaje."""
+
+
+class IndividualAnnualReturnCaptureRentalTrust(TypedDict):
+    """Arrendamiento a través de fideicomiso y FIBRAs (artículos 117, 187 y 188; constancia clave 17)."""
+    income: NotRequired[float]
+    """Rendimientos de arrendamiento en fideicomiso de la constancia fiduciaria (artículo 117)."""
+    deductions: NotRequired[float]
+    """Deducciones correspondientes que reporta la constancia fiduciaria (se usan con deducción real)."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales cuatrimestrales del 10% efectuados por la fiduciaria en mayo, septiembre y enero (artículo 117, segundo párrafo)."""
+    withheld: NotRequired[float]
+    """ISR retenido por la fiduciaria (incluido el 30% de FIBRAs)."""
+    fibra_distributions: NotRequired[float]
+    """Resultado fiscal distribuido por FIBRAs (artículos 187 y 188; ya viene neto, sin deducción del 35%)."""
+
+
+class IndividualAnnualReturnCaptureRental(TypedDict):
+    """Arrendamiento (capítulo III)."""
+    income: NotRequired[float]
+    """Rentas cobradas."""
+    deduction_method: NotRequired[Literal["flat_35", "actual"]]
+    """flat_35 (35% de los ingresos) o actual (gastos con CFDI); la anual puede cambiarla (RLISR artículo 196)."""
+    actual_expenses: NotRequired[float]
+    """Gastos con CFDI pagados."""
+    property_tax: NotRequired[float]
+    """Impuesto predial pagado."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales hechos."""
+    withheld: NotRequired[float]
+    """ISR que le retuvieron."""
+    properties: NotRequired[list[IndividualAnnualReturnCaptureRentalPropertiesItem]]
+    """Desglose por inmueble (artículos 114 a 116; Reglamento artículos 196 y 199). Si se envía, reemplaza los totales del capítulo."""
+    trust: NotRequired[IndividualAnnualReturnCaptureRentalTrust]
+    """Arrendamiento a través de fideicomiso y FIBRAs (artículos 117, 187 y 188; constancia clave 17)."""
+
+
+class IndividualAnnualReturnCapturePlatforms(TypedDict):
+    """Plataformas tecnológicas (capítulo II, sección III)."""
+    income: NotRequired[float]
+    """Ingresos sin IVA."""
+    withheld: NotRequired[float]
+    """ISR que retuvo la plataforma."""
+    final_withholding: NotRequired[bool]
+    """Optó por pagos definitivos (artículo 113-B)."""
+    deductions: NotRequired[float]
+    """Deducciones, si acumula los ingresos."""
+
+
+class IndividualAnnualReturnCaptureInterest(TypedDict):
+    """Intereses (capítulo VI)."""
+    nominal: NotRequired[float]
+    """Intereses nominales."""
+    real: NotRequired[float]
+    """Intereses reales."""
+    exempt: NotRequired[float]
+    """Intereses exentos por cuentas bancarias de ahorro/nómina o inversiones en SOFIPO/cooperativas con saldo promedio diario de hasta 5 UMA anuales (artículo 93, fracción XX; artículo 96 del Reglamento)."""
+    loss: NotRequired[float]
+    """Pérdida por intereses del año."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    prior_losses: NotRequired[float]
+    """Pérdidas por intereses de los 5 años anteriores."""
+
+
+class IndividualAnnualReturnCaptureDividends(TypedDict):
+    """Dividendos (capítulo VIII)."""
+    amount: NotRequired[float]
+    """Dividendos de sociedades residentes en México, antes del 10% adicional que le retuvieron (artículo 140, segundo párrafo)."""
+    corporate_tax_credit: NotRequired[float]
+    """ISR que pagó la sociedad, que se acumula y se acredita (artículo 140)."""
+    has_certificate: NotRequired[bool]
+    """Tiene la constancia y el CFDI de los dividendos; sin ellos no se acredita el ISR de la sociedad (artículo 140). Si no se envía, se toma como que no."""
+    foreign_dividends: NotRequired[float]
+    """Dividendos de sociedades del extranjero, antes del impuesto retenido allá (artículo 142, fracción V). El impuesto extranjero se acredita en foreign_income."""
+
+
+class IndividualAnnualReturnCapturePriorAssetSaleLossesByYearItem(TypedDict):
+    year: int
+    """Año calendario en que ocurrió la pérdida (vigente solo en los tres años siguientes, artículo 122)."""
+    asset_type: NotRequired[Literal["real_estate", "shares"]]
+    """real_estate (inmueble; no se actualiza) o shares (acciones; sí se actualiza, artículo 121 último párrafo)."""
+    pending_parts: float
+    """Partes (pérdida ÷ años) de ese año aún no restadas."""
+    pending_credit: float
+    """Crédito en pesos (resto × tasa de ese año) aún no acreditado."""
+
+
+class IndividualAnnualReturnCapturePriorAssetSaleLosses(TypedDict):
+    """Pérdidas por venta de inmuebles o acciones de los tres años anteriores por aplicar (art. 122)."""
+    pending_parts: NotRequired[float]
+    """Partes (pérdida ÷ años) aún no restadas, actualizadas salvo las de inmuebles."""
+    pending_credit: NotRequired[float]
+    """Crédito (resto × tasa de ese año) aún no acreditado."""
+    by_year: NotRequired[list[IndividualAnnualReturnCapturePriorAssetSaleLossesByYearItem]]
+    """Pérdidas por venta desglosadas por año de origen (artículo 122): se aplican de la más antigua a la más reciente y vencen exactamente al tercer año."""
+
+
+class IndividualAnnualReturnCaptureStockExchange(TypedDict):
+    """Acciones vendidas en bolsa o mercado reconocido (art. 129): 10% definitivo que se declara con la anual."""
+    gain: NotRequired[float]
+    """La ganancia del año que dicen las constancias del intermediario."""
+    loss: NotRequired[float]
+    """La pérdida del año que dicen esas constancias."""
+    prior_losses: NotRequired[float]
+    """Pérdidas en bolsa de los diez años anteriores, actualizadas, que aún no ha restado: solo se restan de estas ganancias."""
+
+
+class IndividualAnnualReturnCaptureResico(TypedDict):
+    """Régimen simplificado de confianza (capítulo II, sección IV)."""
+    income: NotRequired[float]
+    """Ingresos cobrados."""
+    monthly_payments: NotRequired[float]
+    """Pagos mensuales."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    primary_sector: NotRequired[bool]
+    """Actividades agrícolas, ganaderas, silvícolas o pesqueras."""
+    exit_month: NotRequired[int]
+    """Mes (2 a 12) a partir del cual dejó RESICO y pasó a actividad empresarial o arrendamiento (artículo 113-E, tercer párrafo; artículo 113-I; regla 3.13.5 de la RMF)."""
+    prior_months_final: NotRequired[bool]
+    """Al salir de RESICO a mitad de año: true deja definitivos los pagos de los meses en RESICO y la anual cubre desde exit_month (regla 3.13.5, fr. I, solo si el ejercicio anterior tributó en RESICO); false recalcula todo el año desde enero acreditando lo pagado en RESICO (fr. II). Por omisión: hasta 2026, true solo si Impuestos › ISR del año anterior dice RESICO; desde 2027, true (artículo 113-E, tercer párrafo)."""
+
+
+class IndividualAnnualReturnCapturePersonalDeductionsTuitionItem(TypedDict):
+    level: Literal["preschool", "primary", "secondary", "technical", "high_school"]
+    """Nivel educativo (nivelEducativo)."""
+    amount: float
+    """Importe."""
+    student: NotRequired[str]
+    """Nombre del alumno. Si un alumno cursó dos niveles en el año, use el mismo nombre en ambos: aplica el tope mayor."""
+
+
+class IndividualAnnualReturnCapturePersonalDeductions(TypedDict):
+    """Deducciones personales (artículo 151)."""
+    medical: NotRequired[float]
+    """Honorarios médicos, dentales y hospitalarios."""
+    disability_medical: NotRequired[float]
+    """Gastos por incapacidad o discapacidad: fuera del tope solo con disability_certified."""
+    disability_certified: NotRequired[bool]
+    """Tiene el certificado público (50% o más) y cada CFDI relaciona el gasto (art. 151 fr. I)."""
+    eyeglasses: NotRequired[float]
+    """Lentes ópticos graduados."""
+    eyeglasses_people: NotRequired[int]
+    """Personas con lentes (2,500 por cada una)."""
+    funeral: NotRequired[float]
+    """Gastos funerales."""
+    donations: NotRequired[float]
+    """Donativos."""
+    government_donations: NotRequired[float]
+    """De ellos, a gobierno."""
+    mortgage_interest: NotRequired[float]
+    """Intereses reales del crédito hipotecario."""
+    retirement_contributions: NotRequired[float]
+    """Aportaciones complementarias de retiro."""
+    health_insurance: NotRequired[float]
+    """Primas de seguros de gastos médicos."""
+    school_transport: NotRequired[float]
+    """Transporte escolar obligatorio."""
+    local_payroll_tax: NotRequired[float]
+    """Impuesto local sobre sueldos y salarios, si su tasa no pasa de 5% (artículo 151, fracción VIII)."""
+    savings_185: NotRequired[float]
+    """Depósitos en cuentas personales de ahorro (artículo 185)."""
+    tuition: NotRequired[list[IndividualAnnualReturnCapturePersonalDeductionsTuitionItem]]
+    """Colegiaturas por nivel escolar, con su tope por alumno."""
+
+
+class IndividualAnnualReturnCaptureAssetAcquisition(TypedDict):
+    """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
+    income: NotRequired[float]
+    """Ingreso gravado por adquisición de bienes (artículo 130). En donaciones, solo la parte no exenta del artículo 93 fracción XXIII: el excedente sobre 3 UMA anuales de las que no vienen del cónyuge ni de ascendientes o descendientes en línea recta, o las de descendientes cuyos bienes se vendieron o donaron a otro descendiente."""
+    deductions: NotRequired[float]
+    """Deducciones anuales del artículo 131 (contribuciones salvo ISR, gastos notariales, gastos de juicio, avalúo y comisiones)."""
+    provisional_payments: NotRequired[float]
+    """Pago provisional del 20% enterado directamente dentro de los 15 días (artículo 132, primer párrafo)."""
+    withheld: NotRequired[float]
+    """ISR del 20% retenido y enterado por notario o fedatario público (artículo 132, segundo párrafo)."""
+    kind: NotRequired[Literal["donation", "treasure", "prescription", "appraisal_difference", "lease_improvements"]]
+    """Tipo de adquisición conforme al artículo 130 (opcional, para avisos específicos)."""
+
+
+class IndividualAnnualReturnCaptureOtherIncome(TypedDict):
+    """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    income: NotRequired[float]
+    """Ingresos."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales."""
+    retirement_plan_withdrawal: NotRequired[float]
+    """Retiro de un plan personal de retiro antes de los 65 años o sin invalidez: aportaciones deducidas, actualizadas, más intereses reales, actualizados (artículo 142, fracción XVIII)."""
+    retirement_plan_years: NotRequired[int]
+    """Años desde que abrió el plan hasta el retiro: el retiro se divide entre ellos (máximo cinco) y esa parte se acumula; con más de cinco, todo paga a la tasa promedio."""
+    retirement_plan_average_rate: NotRequired[float]
+    """Con más de cinco años: la tasa promedio de los cinco ejercicios anteriores, en decimal (0.2135 = 21.35%)."""
+    savings_account_withdrawal: NotRequired[float]
+    """Retiros de cuentas personales especiales para el ahorro, seguros o fondos de inversión del artículo 185: se acumulan en el año (fracción II)."""
+    savings_account_deposit_rate: NotRequired[float]
+    """La tasa del año de los depósitos, en decimal: el ISR del retiro no puede ser mayor (artículo 185, fracción II)."""
+    lodging_trust_net: NotRequired[float]
+    """Ingresos netos (después de la retención a la tasa máxima del artículo 152) como condómino o fideicomisario de inmueble destinado a hospedaje administrado por un tercero, si opta por acumularlos: se multiplican por 1.4286 y se acredita esa tasa máxima sobre la base acumulada (artículo 142, fracción XIII; artículo 145, noveno y décimo párrafos)."""
+
+
+class IndividualAnnualReturnCaptureAssetSalesItem(TypedDict):
+    description: str
+    """Descripción."""
+    asset_type: NotRequired[Literal["real_estate", "shares", "other"]]
+    """real_estate (inmueble), shares (acciones, partes sociales o certificados de aportación patrimonial) u other. Una pérdida solo se resta si es real_estate o shares (artículo 122); sin asset_type no se toma."""
+    sale_price: float
+    """El ingreso por la venta."""
+    gain: float
+    """Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
+    years_held: int
+    """Años completos que tuvo el bien, para el artículo 120."""
+    provisional_payment: float
+    """El pago provisional que hizo el notario (artículo 126), con el 5% que enteró a la entidad federativa (artículo 127): ese 5% se acredita contra él."""
+    average_rate: NotRequired[float]
+    """Tasa promedio de los últimos cinco ejercicios, incluido el de la venta, en decimal (0.2135 = 21.35%) (artículo 120, fracción III, inciso b)."""
+    installment_sale: NotRequired[bool]
+    """Enajenación en parcialidades (artículo 120, último párrafo; artículo 203 del Reglamento). El ISR de la parte no acumulable solo se difiere con term_months mayor a 18 y tax_interest_guaranteed."""
+    collected_in_year: NotRequired[float]
+    """Monto efectivamente cobrado en este año de la venta a plazos (proporciona el ISR no acumulable a enterar en el año)."""
+    sale_year: NotRequired[int]
+    """Año en que ocurrió la venta a plazos; si es anterior a este ejercicio, solo se entera la parte proporcional del ISR no acumulable diferido."""
+    total_non_accumulable_tax: NotRequired[float]
+    """Para parcialidades cobradas de una venta de años anteriores: el ISR no acumulable total determinado en el año de la venta."""
+    tax_interest_guaranteed: NotRequired[bool]
+    """Garantizó el interés fiscal y renovó la garantía anual conforme al artículo 203, fracción IV, del Reglamento."""
+    term_months: NotRequired[int]
+    """Plazo pactado para cobrar el precio, en meses. El ISR de la parte no acumulable solo se difiere a los años de cobro si el plazo es mayor a 18 meses y se garantizó el interés fiscal; si no, se paga completo en el año de la venta (artículo 120, último párrafo)."""
+
+
+class IndividualAnnualReturnCaptureForeignIncomeItem(TypedDict):
+    country: str
+    """País o territorio."""
+    income: float
+    """Ingreso de fuente extranjera de ese país, con el impuesto extranjero incluido y sus deducciones restadas; súmelo también en su capítulo."""
+    tax: float
+    """Impuesto sobre la renta pagado en ese país."""
+
+
+class IndividualAnnualReturnCapture(TypedDict):
+    """Las cifras de la declaración anual de una persona física, por capítulo: lo que calculó Fiscalisto o lo capturado con POST."""
+    salaries: NotRequired[IndividualAnnualReturnCaptureSalaries]
+    """Sueldos y salarios (capítulo I)."""
+    business_activity: NotRequired[IndividualAnnualReturnCaptureBusinessActivity]
+    """Actividad empresarial y profesional (capítulo II, sección I)."""
+    rental: NotRequired[IndividualAnnualReturnCaptureRental]
+    """Arrendamiento (capítulo III)."""
+    platforms: NotRequired[IndividualAnnualReturnCapturePlatforms]
+    """Plataformas tecnológicas (capítulo II, sección III)."""
+    interest: NotRequired[IndividualAnnualReturnCaptureInterest]
+    """Intereses (capítulo VI)."""
+    dividends: NotRequired[IndividualAnnualReturnCaptureDividends]
+    """Dividendos (capítulo VIII)."""
+    prior_asset_sale_losses: NotRequired[IndividualAnnualReturnCapturePriorAssetSaleLosses]
+    """Pérdidas por venta de inmuebles o acciones de los tres años anteriores por aplicar (art. 122)."""
+    stock_exchange: NotRequired[IndividualAnnualReturnCaptureStockExchange]
+    """Acciones vendidas en bolsa o mercado reconocido (art. 129): 10% definitivo que se declara con la anual."""
+    resico: NotRequired[IndividualAnnualReturnCaptureResico]
+    """Régimen simplificado de confianza (capítulo II, sección IV)."""
+    personal_deductions: NotRequired[IndividualAnnualReturnCapturePersonalDeductions]
+    """Deducciones personales (artículo 151)."""
+    asset_acquisition: NotRequired[IndividualAnnualReturnCaptureAssetAcquisition]
+    """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
+    other_income: NotRequired[IndividualAnnualReturnCaptureOtherIncome]
+    """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    asset_sales: NotRequired[list[IndividualAnnualReturnCaptureAssetSalesItem]]
+    """Ventas de bienes: inmuebles, acciones fuera de bolsa (capítulo IV)."""
+    foreign_income: NotRequired[list[IndividualAnnualReturnCaptureForeignIncomeItem]]
+    """Ingresos del extranjero por país: el ISR pagado allá se acredita hasta el impuesto mexicano sobre ese ingreso (artículo 5)."""
+    prior_year_taxable_income: NotRequired[float]
+    """Ingresos acumulables del año anterior, antes de deducciones personales, para el tope de donativos (7%; 4% a gobierno; artículo 151, fracción III). Sin él se toma el borrador del año anterior y, si no tiene ingresos, los donativos no se deducen."""
+    foreign_tax_paid: NotRequired[float]
+    """Obsoleto: ISR pagado en el extranjero sin su ingreso; no se acredita. Use foreign_income."""
+    prior_foreign_tax_pending: NotRequired[float]
+    """ISR extranjero de los diez años anteriores, dentro de su límite, aún sin acreditar, actualizado (art. 5)."""
+    loans_gifts_prizes: NotRequired[float]
+    """Préstamos, donativos y premios recibidos en el año; si pasan de $600,000 se informan en la anual (artículo 90)."""
+    other_exempt_income: NotRequired[float]
+    """Otros ingresos exentos (cuentan en el tope de 15%)."""
+    other_final_tax_income: NotRequired[float]
+    """Ingresos con pago definitivo."""
+    installments: NotRequired[int]
+    """Pagar el ISR a cargo en parcialidades (regla 3.17.3 de la RMF), de 2 a 6."""
 
 
 class ChartTemplateAccountsItem(TypedDict):
@@ -16155,6 +17347,8 @@ class PortalSupplierDocuments(TypedDict):
     """Cuántos vencieron."""
     expiring: int
     """Cuántos vencen en los próximos 7 días."""
+    revision: str | None
+    """Lo que subió en su alta, tal como está ahora: mándelo como revision al aprobar su alta (POST /v1/portal_suppliers/{id}/decision) para no aprobar un documento que cambió después de revisarlo. null si no ha subido nada."""
 
 
 class PortalSupplierBankAccount(TypedDict):
@@ -29484,7 +30678,7 @@ class CreatePurchaseOrderParamsLinesItem(TypedDict):
     quantity: float
     """Cuánto, en la unidad del producto."""
     unit_price: float
-    """Precio por unidad antes de impuestos, en la moneda de la orden."""
+    """Precio por unidad antes de impuestos, en la moneda de la orden. Sin el permiso inventario:costos (de la llave o de la persona) no se toma: cuenta el precio que la línea ya tenía, o el del catálogo del proveedor, y lo mismo con su IVA, IEPS y descuento."""
     iva_rate: NotRequired[Literal["0", "0.16", "0.08", "exempt"]]
     """Tasa de IVA: 0.16, 0.08, 0 o exempt. Por omisión, la del producto."""
     discount_percent: NotRequired[float | None]
@@ -29511,7 +30705,7 @@ class CreatePurchaseOrderParams(TypedDict):
     currency: NotRequired[str]
     """ISO 4217 (MXN, USD…). Por omisión, la del proveedor o MXN."""
     exchange_rate: NotRequired[float | None]
-    """Pesos por unidad de la moneda. Por omisión, el del día."""
+    """Pesos por unidad de la moneda. Por omisión, el del día. Sin el permiso inventario:costos no se toma: cuenta el que la orden ya tenía o el oficial del día."""
     discount_percent: NotRequired[float | None]
     """Un descuento a toda la orden, en % (o discount_amount)."""
     discount_amount: NotRequired[float | None]
@@ -29562,7 +30756,7 @@ class UpdatePurchaseOrderParamsLinesItem(TypedDict):
     quantity: float
     """Cuánto, en la unidad del producto."""
     unit_price: float
-    """Precio por unidad antes de impuestos, en la moneda de la orden."""
+    """Precio por unidad antes de impuestos, en la moneda de la orden. Sin el permiso inventario:costos (de la llave o de la persona) no se toma: cuenta el precio que la línea ya tenía, o el del catálogo del proveedor, y lo mismo con su IVA, IEPS y descuento."""
     iva_rate: NotRequired[Literal["0", "0.16", "0.08", "exempt"]]
     """Tasa de IVA: 0.16, 0.08, 0 o exempt. Por omisión, la del producto."""
     discount_percent: NotRequired[float | None]
@@ -29587,7 +30781,7 @@ class UpdatePurchaseOrderParams(TypedDict):
     currency: NotRequired[str]
     """ISO 4217 (MXN, USD…). Por omisión, la del proveedor o MXN."""
     exchange_rate: NotRequired[float | None]
-    """Pesos por unidad de la moneda. Por omisión, el del día."""
+    """Pesos por unidad de la moneda. Por omisión, el del día. Sin el permiso inventario:costos no se toma: cuenta el que la orden ya tenía o el oficial del día."""
     discount_percent: NotRequired[float | None]
     """Un descuento a toda la orden, en % (o discount_amount)."""
     discount_amount: NotRequired[float | None]
@@ -29690,7 +30884,7 @@ class CreateDirectPurchaseParamsLinesItem(TypedDict):
     quantity: float
     """Cuánto, en la unidad del producto."""
     unit_price: float
-    """Precio por unidad antes de impuestos, en la moneda de la orden."""
+    """Precio por unidad antes de impuestos, en la moneda de la orden. Sin el permiso inventario:costos (de la llave o de la persona) no se toma: cuenta el precio que la línea ya tenía, o el del catálogo del proveedor, y lo mismo con su IVA, IEPS y descuento."""
     iva_rate: NotRequired[Literal["0", "0.16", "0.08", "exempt"]]
     """Tasa de IVA: 0.16, 0.08, 0 o exempt. Por omisión, la del producto."""
     discount_percent: NotRequired[float | None]
@@ -30147,11 +31341,15 @@ class UpdateSupplierPortalRequirementParams(TypedDict):
 class ApprovePortalSupplierRequirementParams(TypedDict):
     note: NotRequired[str | None]
     """El motivo: obligatorio al rechazar (el proveedor lo ve y le llega por correo)."""
+    revision: NotRequired[str]
+    """El revision de lo que revisó (de GET /v1/portal_suppliers/{id}/requirements): si el proveedor subió otro archivo después, no se decide y contesta 409 supplier_requirement_changed. Sin él, se decide lo que haya."""
 
 
 class RejectPortalSupplierRequirementParams(TypedDict):
     note: NotRequired[str | None]
     """El motivo: obligatorio al rechazar (el proveedor lo ve y le llega por correo)."""
+    revision: NotRequired[str]
+    """El revision de lo que revisó (de GET /v1/portal_suppliers/{id}/requirements): si el proveedor subió otro archivo después, no se decide y contesta 409 supplier_requirement_changed. Sin él, se decide lo que haya."""
 
 
 class ListPaymentPlanTemplatesParams(TypedDict):
@@ -31009,6 +32207,8 @@ class DecidePortalSupplierParams(TypedDict):
     """approve: aprueba su alta (con todos sus documentos); reject: la rechaza; suspend: lo suspende (no puede mandar facturas); reactivate: lo vuelve a activar."""
     note: NotRequired[str | None]
     """El motivo: obligatorio al rechazar o suspender (el proveedor lo ve)."""
+    revision: NotRequired[str]
+    """Con approve: el documents.revision del proveedor que revisó. Aprobar el alta aprueba los documentos que esperan revisión: si el proveedor subió otro archivo (o cambió una respuesta) después, no se aprueba y contesta 409 supplier_requirement_changed. Sin él, se aprueba lo que haya."""
 
 
 class RejectPortalSupplierBankAccountParams(TypedDict):
@@ -32704,6 +33904,63 @@ class SaveAnnualReturnParamsTaxAccounts(TypedDict):
     """El ISR del artículo 10 pagado en los dos años anteriores que falta acreditar."""
 
 
+class SaveAnnualReturnParamsTaxIncentivesTraining(TypedDict):
+    year_amount: float
+    """Lo gastado en el año."""
+    prior_years: list[Any]
+    """Lo gastado en cada uno de los tres ejercicios anteriores, del más antiguo al más reciente (0 si no hubo gasto: también se promedia)."""
+
+
+class SaveAnnualReturnParamsTaxIncentivesInnovation(TypedDict):
+    year_amount: float
+    """Lo gastado en el año."""
+    prior_years: list[Any]
+    """Lo gastado en cada uno de los tres ejercicios anteriores, del más antiguo al más reciente (0 si no hubo gasto: también se promedia)."""
+
+
+class SaveAnnualReturnParamsTaxIncentivesLif(TypedDict):
+    """Estímulos de la LIF que se acreditan solo contra el ISR causado del ejercicio; lo que no alcance se pierde."""
+    diesel_machinery: NotRequired[float]
+    """Estímulo de diésel en maquinaria (LIF art. 20, apartado A, fr. I y II)."""
+    diesel_transport: NotRequired[float]
+    """Estímulo de diésel en transporte (fr. IV)."""
+    tolls: NotRequired[float]
+    """Peajes pagados sin IVA (fr. V): se acredita el 50% (regla 9.1.8 de la RMF)."""
+    fossil_fuels: NotRequired[float]
+    """Estímulo de combustibles fósiles que no se queman (fr. VI)."""
+    mining_duty: NotRequired[float]
+    """Derecho especial sobre minería pagado (fr. VII)."""
+
+
+class SaveAnnualReturnParamsTaxIncentivesCreditsItem(TypedDict):
+    article: Literal["189", "190", "202", "203", "204"]
+    """El artículo de la LISR: 189 (cine), 190 (teatro, artes, música, obras literarias), 202 (investigación y desarrollo de tecnología), 203 (deporte de alto rendimiento) o 204 (equipos de alimentación para vehículos eléctricos)."""
+    year: int
+    """El ejercicio en que se determinó el crédito."""
+    amount: float
+    """El monto autorizado, o lo que quedó por aplicar al cierre del año anterior."""
+
+
+class SaveAnnualReturnParamsTaxIncentives(TypedDict):
+    """Los estímulos fiscales del año, capturados por usted (Fiscalisto no decide si cumple los requisitos). Sin este campo se quedan los guardados."""
+    disabled_workers_wages: NotRequired[float]
+    """Salario base de retención (artículo 96) pagado a trabajadores con discapacidad del 80% o más o invidentes, con certificado del IMSS: se deduce 25% adicional (LISR art. 186, primer y segundo párrafos)."""
+    senior_workers_wages: NotRequired[float]
+    """Salario base de retención (artículo 96) pagado a trabajadores de 65 años o más: se deduce 25% adicional (LISR art. 186, tercer párrafo)."""
+    training: NotRequired[SaveAnnualReturnParamsTaxIncentivesTraining | None]
+    """Plan México: gastos de capacitación. Se deduce 25% de lo que pasa del promedio de los tres ejercicios anteriores (Decreto DOF 21-01-2025, artículo Cuarto, en 2025 y 2026; LISR, Artículo Tercero transitorio, apartado A, fr. I, inciso e), de 2027 a 2030)."""
+    innovation: NotRequired[SaveAnnualReturnParamsTaxIncentivesInnovation | None]
+    """Plan México: gastos de innovación, con la misma regla que training."""
+    books_cost: NotRequired[float]
+    """Solo 2026: costo de los libros, periódicos y revistas adquiridos; se deduce 8% adicional (LIF 2026 art. 20, apartado A, fr. VIII)."""
+    lif: NotRequired[SaveAnnualReturnParamsTaxIncentivesLif]
+    """Estímulos de la LIF que se acreditan solo contra el ISR causado del ejercicio; lo que no alcance se pierde."""
+    credits: NotRequired[list[SaveAnnualReturnParamsTaxIncentivesCreditsItem]]
+    """Créditos fiscales del Título VII de la LISR contra el ISR del ejercicio; lo que no alcance pasa a los diez ejercicios siguientes."""
+    prior_year_income_tax: NotRequired[float | None]
+    """El ISR causado del año anterior: los créditos de los artículos 189, 190 y 203 no pasan del 10% de él. Sin él, esos créditos quedan pendientes."""
+
+
 class SaveAnnualReturnParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
@@ -32719,11 +33976,430 @@ class SaveAnnualReturnParams(TypedDict):
     """El primer mes del ejercicio: 1, o el mes en que empezó si fue en el año."""
     tax_accounts: NotRequired[SaveAnnualReturnParamsTaxAccounts]
     """La CUFIN y la CUCA (artículos 77 y 78): saldos iniciales y movimientos del año. Sin este campo se quedan los guardados."""
+    tax_incentives: NotRequired[SaveAnnualReturnParamsTaxIncentives]
+    """Los estímulos fiscales del año, capturados por usted (Fiscalisto no decide si cumple los requisitos). Sin este campo se quedan los guardados."""
 
 
 class CarryForwardAnnualReturnParams(TypedDict):
     issuer: NotRequired[str]
     """El emisor (iss_…). Por omisión, su único emisor."""
+
+
+class GetResicoAnnualReturnParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/resico_annual_returns/{year}."""
+    issuer: NotRequired[str]
+    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    through_month: NotRequired[int]
+    """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
+
+
+class GetNonprofitAnnualReturnParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/nonprofit_annual_returns/{year}."""
+    issuer: NotRequired[str]
+    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    through_month: NotRequired[int]
+    """El último mes, de 1 a 12, para estimar el año en curso. Por omisión 12 en un año pasado y el mes actual en el año en curso."""
+
+
+class SaveNonprofitAnnualReturnParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Por omisión, su único emisor."""
+    authorized_donee: NotRequired[bool]
+    """true si es donataria autorizada (artículo 82: límite del 10% en actividades distintas y declaración de transparencia en mayo). Sin este campo se toma de Datos fiscales (número de oficio) o de la fracción, si es una que solo comprende donatarias (X, XI, XII, XVII, XIX o XX del artículo 79)."""
+    art79_fraction: NotRequired[Literal["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "investment_fund"]]
+    """Fracción del artículo 79 de la LISR (I a XXVI) o investment_fund para fondos de inversión. Define si está sujeta al remanente ficto (artículo 79, penúltimo párrafo), si debe la informativa del 15 de febrero (artículo 86, tercer párrafo) y si aplica la regla 3.10.2.7 de la RMF 2026."""
+    use_books: NotRequired[bool]
+    """true para tomar ingresos y erogaciones de la contabilidad (balanza) en lugar del flujo de efectivo de CFDI y nómina (artículo 80, segundo párrafo)."""
+    subject_to_deemed_surplus: NotRequired[bool]
+    """false si la organización no está comprendida en el artículo 79, penúltimo párrafo (por ejemplo sindicatos, cámaras o colegios, fracciones I a IV). Las donatarias autorizadas siempre lo están."""
+    other_income: NotRequired[float]
+    """Ingresos obtenidos en el ejercicio sin CFDI (cuotas, apoyos, intereses)."""
+    other_expenses: NotRequired[float]
+    """Erogaciones efectuadas en el ejercicio sin CFDI o no reflejadas en nómina."""
+    exempt_income_art93: NotRequired[float]
+    """Ingresos exentos del artículo 93 o con impuesto definitivo excluidos del remanente distribuible (artículo 80, primer párrafo)."""
+    distributed_surplus: NotRequired[float]
+    """Remanente distribuible entregado en efectivo o en bienes a los integrantes (artículo 80, tercer párrafo; prohibido para donatarias, artículo 82, fracción IV)."""
+    omitted_income: NotRequired[float]
+    """Omisiones de ingresos para el remanente distribuible ficto (artículo 79, penúltimo párrafo)."""
+    unmade_purchases: NotRequired[float]
+    """Compras no realizadas e indebidamente registradas (artículo 79, penúltimo párrafo)."""
+    non_deductible_expenses: NotRequired[float]
+    """Erogaciones no deducibles conforme al Título IV (artículo 79, penúltimo párrafo). Sin este campo se usan las detectadas en los CFDI pagados."""
+    member_loans: NotRequired[float]
+    """Préstamos a socios o integrantes, cónyuges, ascendientes o descendientes en línea recta (artículo 79, penúltimo párrafo, salvo SOCAP fracción XIII)."""
+    unrelated_income: NotRequired[float]
+    """Ingresos por actividades distintas al objeto autorizado (donatarias, límite 10%) o ventas/servicios a terceros (demás no lucrativas, límite 5%; artículo 80, sexto y séptimo párrafos)."""
+    unrelated_deductions: NotRequired[float]
+    """Deducciones estrictamente indispensables atribuibles a esas actividades conforme al Título II y artículo 137 del Reglamento de la LISR."""
+    title_ii_provisional_payments: NotRequired[float]
+    """Pagos provisionales o retenciones acreditables contra el ISR del Título II del artículo 80."""
+
+
+class GetIndividualAnnualReturnParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/individual_annual_returns/{year}."""
+    issuer: NotRequired[str]
+    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+
+
+class SaveIndividualAnnualReturnParamsSalaries(TypedDict):
+    """Sueldos y salarios (capítulo I)."""
+    taxable: NotRequired[float]
+    """Ingresos gravados."""
+    exempt: NotRequired[float]
+    """Ingresos exentos."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    employers: NotRequired[int]
+    """Número de patrones."""
+    simultaneous_employers: NotRequired[bool]
+    """Dos o más patrones a la vez."""
+    stopped_working: NotRequired[bool]
+    """Dejó de trabajar antes del 31 de diciembre."""
+    severance: NotRequired[bool]
+    """Recibió indemnización o pago por separación."""
+    severance_non_accumulable: NotRequired[float]
+    """Del pago por separación o retiro gravado, lo que pasa del último sueldo mensual ordinario: no se acumula y paga a la tasa del año (artículo 95)."""
+    employment_subsidy: NotRequired[float]
+    """Subsidio para el empleo causado que dicen sus recibos de nómina: no es ingreso y se acredita contra el ISR del ejercicio sin pasar de él (decreto del subsidio para el empleo, artículo Tercero)."""
+    unwithheld_income: NotRequired[bool]
+    """Le pagó alguien que no retiene."""
+    told_employer: NotRequired[bool]
+    """Le avisó a su patrón que presentaría su anual."""
+
+
+class SaveIndividualAnnualReturnParamsBusinessActivity(TypedDict):
+    """Actividad empresarial y profesional (capítulo II, sección I)."""
+    income: NotRequired[float]
+    """Ingresos cobrados."""
+    deductions: NotRequired[float]
+    """Deducciones pagadas e inversiones."""
+    profit_sharing_paid: NotRequired[float]
+    """PTU pagada en el año."""
+    prior_losses: NotRequired[float]
+    """Pérdidas de ejercicios anteriores por amortizar."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales hechos."""
+    withheld: NotRequired[float]
+    """ISR que le retuvieron."""
+    nondeductible_exempt_benefits: NotRequired[float]
+    """Parte no deducible de las prestaciones exentas (artículo 28, fracción XXX)."""
+    border_region_percent: NotRequired[float]
+    """Porcentaje de los ingresos en la región fronteriza."""
+    border_region: NotRequired[Literal["norte", "sur"]]
+    """Región fronteriza norte o sur; sin ella se toma del código postal fiscal."""
+    transport_unreceipted_expenses: NotRequired[float]
+    """Gastos sin documentación con requisitos fiscales (excluyendo combustibles) para dedicados exclusivamente al autotransporte terrestre: deducible hasta 8% de los ingresos propios, tope $1,000,000 y sin generar pérdida (RFA 2026 reglas 2.2, 3.3 y 4.2)."""
+    transport_provisional_16: NotRequired[float]
+    """Pagos provisionales efectuados a la tasa del 16% por la facilidad de autotransporte (RFA 2026 reglas 2.2, 3.3 y 4.2, fr. IV)."""
+
+
+class SaveIndividualAnnualReturnParamsRentalPropertiesItem(TypedDict):
+    description: str
+    """Nombre o dirección del inmueble."""
+    property_tax_account: NotRequired[str]
+    """Número de cuenta predial (artículo 199 del Reglamento)."""
+    income: float
+    """Rentas cobradas del inmueble completo en el año: con co_ownership_percent se aplica su porcentaje."""
+    deduction_method: NotRequired[Literal["flat_35", "actual"]]
+    """Si se omite usa la opción del capítulo; mezclar flat_35 y actual entre inmuebles genera error (artículo 196 del Reglamento)."""
+    actual_expenses: NotRequired[float]
+    """Gastos reales con CFDI del inmueble completo (artículo 115, fr. I a VI, sin predial), o renta pagada al arrendador si es subarrendamiento; con co_ownership_percent se aplica su porcentaje."""
+    property_tax: NotRequired[float]
+    """Impuesto predial pagado del inmueble completo (no aplica en subarrendamiento); con co_ownership_percent se aplica su porcentaje."""
+    sublease: NotRequired[bool]
+    """Subarrendamiento: solo se deduce la renta que paga al arrendador (artículo 115, tercer párrafo)."""
+    co_ownership_percent: NotRequired[float]
+    """Porcentaje de copropiedad que le corresponde (0 a 100; por omisión 100)."""
+    provisional_payments: NotRequired[float]
+    """Sus propios pagos provisionales por este inmueble (artículo 116): no se les aplica co_ownership_percent."""
+    withheld: NotRequired[float]
+    """ISR retenido (10%) por personas morales sobre las rentas del inmueble completo, como lo muestra el CFDI del representante común (artículo 92); con co_ownership_percent se aplica su porcentaje."""
+
+
+class SaveIndividualAnnualReturnParamsRentalTrust(TypedDict):
+    """Arrendamiento a través de fideicomiso y FIBRAs (artículos 117, 187 y 188; constancia clave 17)."""
+    income: NotRequired[float]
+    """Rendimientos de arrendamiento en fideicomiso de la constancia fiduciaria (artículo 117)."""
+    deductions: NotRequired[float]
+    """Deducciones correspondientes que reporta la constancia fiduciaria (se usan con deducción real)."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales cuatrimestrales del 10% efectuados por la fiduciaria en mayo, septiembre y enero (artículo 117, segundo párrafo)."""
+    withheld: NotRequired[float]
+    """ISR retenido por la fiduciaria (incluido el 30% de FIBRAs)."""
+    fibra_distributions: NotRequired[float]
+    """Resultado fiscal distribuido por FIBRAs (artículos 187 y 188; ya viene neto, sin deducción del 35%)."""
+
+
+class SaveIndividualAnnualReturnParamsRental(TypedDict):
+    """Arrendamiento (capítulo III)."""
+    income: NotRequired[float]
+    """Rentas cobradas."""
+    deduction_method: NotRequired[Literal["flat_35", "actual"]]
+    """flat_35 (35% de los ingresos) o actual (gastos con CFDI); la anual puede cambiarla (RLISR artículo 196)."""
+    actual_expenses: NotRequired[float]
+    """Gastos con CFDI pagados."""
+    property_tax: NotRequired[float]
+    """Impuesto predial pagado."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales hechos."""
+    withheld: NotRequired[float]
+    """ISR que le retuvieron."""
+    properties: NotRequired[list[SaveIndividualAnnualReturnParamsRentalPropertiesItem]]
+    """Desglose por inmueble (artículos 114 a 116; Reglamento artículos 196 y 199). Si se envía, reemplaza los totales del capítulo."""
+    trust: NotRequired[SaveIndividualAnnualReturnParamsRentalTrust]
+    """Arrendamiento a través de fideicomiso y FIBRAs (artículos 117, 187 y 188; constancia clave 17)."""
+
+
+class SaveIndividualAnnualReturnParamsPlatforms(TypedDict):
+    """Plataformas tecnológicas (capítulo II, sección III)."""
+    income: NotRequired[float]
+    """Ingresos sin IVA."""
+    withheld: NotRequired[float]
+    """ISR que retuvo la plataforma."""
+    final_withholding: NotRequired[bool]
+    """Optó por pagos definitivos (artículo 113-B)."""
+    deductions: NotRequired[float]
+    """Deducciones, si acumula los ingresos."""
+
+
+class SaveIndividualAnnualReturnParamsInterest(TypedDict):
+    """Intereses (capítulo VI)."""
+    nominal: NotRequired[float]
+    """Intereses nominales."""
+    real: NotRequired[float]
+    """Intereses reales."""
+    exempt: NotRequired[float]
+    """Intereses exentos por cuentas bancarias de ahorro/nómina o inversiones en SOFIPO/cooperativas con saldo promedio diario de hasta 5 UMA anuales (artículo 93, fracción XX; artículo 96 del Reglamento)."""
+    loss: NotRequired[float]
+    """Pérdida por intereses del año."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    prior_losses: NotRequired[float]
+    """Pérdidas por intereses de los 5 años anteriores."""
+
+
+class SaveIndividualAnnualReturnParamsDividends(TypedDict):
+    """Dividendos (capítulo VIII)."""
+    amount: NotRequired[float]
+    """Dividendos de sociedades residentes en México, antes del 10% adicional que le retuvieron (artículo 140, segundo párrafo)."""
+    corporate_tax_credit: NotRequired[float]
+    """ISR que pagó la sociedad, que se acumula y se acredita (artículo 140)."""
+    has_certificate: NotRequired[bool]
+    """Tiene la constancia y el CFDI de los dividendos; sin ellos no se acredita el ISR de la sociedad (artículo 140). Si no se envía, se toma como que no."""
+    foreign_dividends: NotRequired[float]
+    """Dividendos de sociedades del extranjero, antes del impuesto retenido allá (artículo 142, fracción V). El impuesto extranjero se acredita en foreign_income."""
+
+
+class SaveIndividualAnnualReturnParamsPriorAssetSaleLossesByYearItem(TypedDict):
+    year: int
+    """Año calendario en que ocurrió la pérdida (vigente solo en los tres años siguientes, artículo 122)."""
+    asset_type: NotRequired[Literal["real_estate", "shares"]]
+    """real_estate (inmueble; no se actualiza) o shares (acciones; sí se actualiza, artículo 121 último párrafo)."""
+    pending_parts: float
+    """Partes (pérdida ÷ años) de ese año aún no restadas."""
+    pending_credit: float
+    """Crédito en pesos (resto × tasa de ese año) aún no acreditado."""
+
+
+class SaveIndividualAnnualReturnParamsPriorAssetSaleLosses(TypedDict):
+    """Pérdidas por venta de inmuebles o acciones de los tres años anteriores por aplicar (art. 122)."""
+    pending_parts: NotRequired[float]
+    """Partes (pérdida ÷ años) aún no restadas, actualizadas salvo las de inmuebles."""
+    pending_credit: NotRequired[float]
+    """Crédito (resto × tasa de ese año) aún no acreditado."""
+    by_year: NotRequired[list[SaveIndividualAnnualReturnParamsPriorAssetSaleLossesByYearItem]]
+    """Pérdidas por venta desglosadas por año de origen (artículo 122): se aplican de la más antigua a la más reciente y vencen exactamente al tercer año."""
+
+
+class SaveIndividualAnnualReturnParamsStockExchange(TypedDict):
+    """Acciones vendidas en bolsa o mercado reconocido (art. 129): 10% definitivo que se declara con la anual."""
+    gain: NotRequired[float]
+    """La ganancia del año que dicen las constancias del intermediario."""
+    loss: NotRequired[float]
+    """La pérdida del año que dicen esas constancias."""
+    prior_losses: NotRequired[float]
+    """Pérdidas en bolsa de los diez años anteriores, actualizadas, que aún no ha restado: solo se restan de estas ganancias."""
+
+
+class SaveIndividualAnnualReturnParamsResico(TypedDict):
+    """Régimen simplificado de confianza (capítulo II, sección IV)."""
+    income: NotRequired[float]
+    """Ingresos cobrados."""
+    monthly_payments: NotRequired[float]
+    """Pagos mensuales."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    primary_sector: NotRequired[bool]
+    """Actividades agrícolas, ganaderas, silvícolas o pesqueras."""
+    exit_month: NotRequired[int]
+    """Mes (2 a 12) a partir del cual dejó RESICO y pasó a actividad empresarial o arrendamiento (artículo 113-E, tercer párrafo; artículo 113-I; regla 3.13.5 de la RMF)."""
+    prior_months_final: NotRequired[bool]
+    """Al salir de RESICO a mitad de año: true deja definitivos los pagos de los meses en RESICO y la anual cubre desde exit_month (regla 3.13.5, fr. I, solo si el ejercicio anterior tributó en RESICO); false recalcula todo el año desde enero acreditando lo pagado en RESICO (fr. II). Por omisión: hasta 2026, true solo si Impuestos › ISR del año anterior dice RESICO; desde 2027, true (artículo 113-E, tercer párrafo)."""
+
+
+class SaveIndividualAnnualReturnParamsPersonalDeductionsTuitionItem(TypedDict):
+    level: Literal["preschool", "primary", "secondary", "technical", "high_school"]
+    """Nivel educativo (nivelEducativo)."""
+    amount: float
+    """Importe."""
+    student: NotRequired[str]
+    """Nombre del alumno. Si un alumno cursó dos niveles en el año, use el mismo nombre en ambos: aplica el tope mayor."""
+
+
+class SaveIndividualAnnualReturnParamsPersonalDeductions(TypedDict):
+    """Deducciones personales (artículo 151)."""
+    medical: NotRequired[float]
+    """Honorarios médicos, dentales y hospitalarios."""
+    disability_medical: NotRequired[float]
+    """Gastos por incapacidad o discapacidad: fuera del tope solo con disability_certified."""
+    disability_certified: NotRequired[bool]
+    """Tiene el certificado público (50% o más) y cada CFDI relaciona el gasto (art. 151 fr. I)."""
+    eyeglasses: NotRequired[float]
+    """Lentes ópticos graduados."""
+    eyeglasses_people: NotRequired[int]
+    """Personas con lentes (2,500 por cada una)."""
+    funeral: NotRequired[float]
+    """Gastos funerales."""
+    donations: NotRequired[float]
+    """Donativos."""
+    government_donations: NotRequired[float]
+    """De ellos, a gobierno."""
+    mortgage_interest: NotRequired[float]
+    """Intereses reales del crédito hipotecario."""
+    retirement_contributions: NotRequired[float]
+    """Aportaciones complementarias de retiro."""
+    health_insurance: NotRequired[float]
+    """Primas de seguros de gastos médicos."""
+    school_transport: NotRequired[float]
+    """Transporte escolar obligatorio."""
+    local_payroll_tax: NotRequired[float]
+    """Impuesto local sobre sueldos y salarios, si su tasa no pasa de 5% (artículo 151, fracción VIII)."""
+    savings_185: NotRequired[float]
+    """Depósitos en cuentas personales de ahorro (artículo 185)."""
+    tuition: NotRequired[list[SaveIndividualAnnualReturnParamsPersonalDeductionsTuitionItem]]
+    """Colegiaturas por nivel escolar, con su tope por alumno."""
+
+
+class SaveIndividualAnnualReturnParamsAssetAcquisition(TypedDict):
+    """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
+    income: NotRequired[float]
+    """Ingreso gravado por adquisición de bienes (artículo 130). En donaciones, solo la parte no exenta del artículo 93 fracción XXIII: el excedente sobre 3 UMA anuales de las que no vienen del cónyuge ni de ascendientes o descendientes en línea recta, o las de descendientes cuyos bienes se vendieron o donaron a otro descendiente."""
+    deductions: NotRequired[float]
+    """Deducciones anuales del artículo 131 (contribuciones salvo ISR, gastos notariales, gastos de juicio, avalúo y comisiones)."""
+    provisional_payments: NotRequired[float]
+    """Pago provisional del 20% enterado directamente dentro de los 15 días (artículo 132, primer párrafo)."""
+    withheld: NotRequired[float]
+    """ISR del 20% retenido y enterado por notario o fedatario público (artículo 132, segundo párrafo)."""
+    kind: NotRequired[Literal["donation", "treasure", "prescription", "appraisal_difference", "lease_improvements"]]
+    """Tipo de adquisición conforme al artículo 130 (opcional, para avisos específicos)."""
+
+
+class SaveIndividualAnnualReturnParamsOtherIncome(TypedDict):
+    """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    income: NotRequired[float]
+    """Ingresos."""
+    withheld: NotRequired[float]
+    """ISR retenido."""
+    provisional_payments: NotRequired[float]
+    """Pagos provisionales."""
+    retirement_plan_withdrawal: NotRequired[float]
+    """Retiro de un plan personal de retiro antes de los 65 años o sin invalidez: aportaciones deducidas, actualizadas, más intereses reales, actualizados (artículo 142, fracción XVIII)."""
+    retirement_plan_years: NotRequired[int]
+    """Años desde que abrió el plan hasta el retiro: el retiro se divide entre ellos (máximo cinco) y esa parte se acumula; con más de cinco, todo paga a la tasa promedio."""
+    retirement_plan_average_rate: NotRequired[float]
+    """Con más de cinco años: la tasa promedio de los cinco ejercicios anteriores, en decimal (0.2135 = 21.35%)."""
+    savings_account_withdrawal: NotRequired[float]
+    """Retiros de cuentas personales especiales para el ahorro, seguros o fondos de inversión del artículo 185: se acumulan en el año (fracción II)."""
+    savings_account_deposit_rate: NotRequired[float]
+    """La tasa del año de los depósitos, en decimal: el ISR del retiro no puede ser mayor (artículo 185, fracción II)."""
+    lodging_trust_net: NotRequired[float]
+    """Ingresos netos (después de la retención a la tasa máxima del artículo 152) como condómino o fideicomisario de inmueble destinado a hospedaje administrado por un tercero, si opta por acumularlos: se multiplican por 1.4286 y se acredita esa tasa máxima sobre la base acumulada (artículo 142, fracción XIII; artículo 145, noveno y décimo párrafos)."""
+
+
+class SaveIndividualAnnualReturnParamsAssetSalesItem(TypedDict):
+    description: str
+    """Descripción."""
+    asset_type: NotRequired[Literal["real_estate", "shares", "other"]]
+    """real_estate (inmueble), shares (acciones, partes sociales o certificados de aportación patrimonial) u other. Una pérdida solo se resta si es real_estate o shares (artículo 122); sin asset_type no se toma."""
+    sale_price: float
+    """El ingreso por la venta."""
+    gain: float
+    """Precio menos las deducciones del artículo 121 (costo actualizado, mejoras, gastos notariales, impuestos y derechos, avalúo y comisiones); negativo si fue pérdida (artículo 122, solo inmuebles o acciones)."""
+    years_held: int
+    """Años completos que tuvo el bien, para el artículo 120."""
+    provisional_payment: float
+    """El pago provisional que hizo el notario (artículo 126), con el 5% que enteró a la entidad federativa (artículo 127): ese 5% se acredita contra él."""
+    average_rate: NotRequired[float]
+    """Tasa promedio de los últimos cinco ejercicios, incluido el de la venta, en decimal (0.2135 = 21.35%) (artículo 120, fracción III, inciso b)."""
+    installment_sale: NotRequired[bool]
+    """Enajenación en parcialidades (artículo 120, último párrafo; artículo 203 del Reglamento). El ISR de la parte no acumulable solo se difiere con term_months mayor a 18 y tax_interest_guaranteed."""
+    collected_in_year: NotRequired[float]
+    """Monto efectivamente cobrado en este año de la venta a plazos (proporciona el ISR no acumulable a enterar en el año)."""
+    sale_year: NotRequired[int]
+    """Año en que ocurrió la venta a plazos; si es anterior a este ejercicio, solo se entera la parte proporcional del ISR no acumulable diferido."""
+    total_non_accumulable_tax: NotRequired[float]
+    """Para parcialidades cobradas de una venta de años anteriores: el ISR no acumulable total determinado en el año de la venta."""
+    tax_interest_guaranteed: NotRequired[bool]
+    """Garantizó el interés fiscal y renovó la garantía anual conforme al artículo 203, fracción IV, del Reglamento."""
+    term_months: NotRequired[int]
+    """Plazo pactado para cobrar el precio, en meses. El ISR de la parte no acumulable solo se difiere a los años de cobro si el plazo es mayor a 18 meses y se garantizó el interés fiscal; si no, se paga completo en el año de la venta (artículo 120, último párrafo)."""
+
+
+class SaveIndividualAnnualReturnParamsForeignIncomeItem(TypedDict):
+    country: str
+    """País o territorio."""
+    income: float
+    """Ingreso de fuente extranjera de ese país, con el impuesto extranjero incluido y sus deducciones restadas; súmelo también en su capítulo."""
+    tax: float
+    """Impuesto sobre la renta pagado en ese país."""
+
+
+class SaveIndividualAnnualReturnParams(TypedDict):
+    salaries: NotRequired[SaveIndividualAnnualReturnParamsSalaries]
+    """Sueldos y salarios (capítulo I)."""
+    business_activity: NotRequired[SaveIndividualAnnualReturnParamsBusinessActivity]
+    """Actividad empresarial y profesional (capítulo II, sección I)."""
+    rental: NotRequired[SaveIndividualAnnualReturnParamsRental]
+    """Arrendamiento (capítulo III)."""
+    platforms: NotRequired[SaveIndividualAnnualReturnParamsPlatforms]
+    """Plataformas tecnológicas (capítulo II, sección III)."""
+    interest: NotRequired[SaveIndividualAnnualReturnParamsInterest]
+    """Intereses (capítulo VI)."""
+    dividends: NotRequired[SaveIndividualAnnualReturnParamsDividends]
+    """Dividendos (capítulo VIII)."""
+    prior_asset_sale_losses: NotRequired[SaveIndividualAnnualReturnParamsPriorAssetSaleLosses]
+    """Pérdidas por venta de inmuebles o acciones de los tres años anteriores por aplicar (art. 122)."""
+    stock_exchange: NotRequired[SaveIndividualAnnualReturnParamsStockExchange]
+    """Acciones vendidas en bolsa o mercado reconocido (art. 129): 10% definitivo que se declara con la anual."""
+    resico: NotRequired[SaveIndividualAnnualReturnParamsResico]
+    """Régimen simplificado de confianza (capítulo II, sección IV)."""
+    personal_deductions: NotRequired[SaveIndividualAnnualReturnParamsPersonalDeductions]
+    """Deducciones personales (artículo 151)."""
+    asset_acquisition: NotRequired[SaveIndividualAnnualReturnParamsAssetAcquisition]
+    """Adquisición de bienes (capítulo V, artículos 130 a 132): donaciones no exentas, tesoros, prescripción, diferencia de avalúo mayor al 10% o mejoras a beneficio del propietario."""
+    other_income: NotRequired[SaveIndividualAnnualReturnParamsOtherIncome]
+    """Demás ingresos (capítulo IX, artículos 141 a 146)."""
+    asset_sales: NotRequired[list[SaveIndividualAnnualReturnParamsAssetSalesItem]]
+    """Ventas de bienes: inmuebles, acciones fuera de bolsa (capítulo IV)."""
+    foreign_income: NotRequired[list[SaveIndividualAnnualReturnParamsForeignIncomeItem]]
+    """Ingresos del extranjero por país: el ISR pagado allá se acredita hasta el impuesto mexicano sobre ese ingreso (artículo 5)."""
+    prior_year_taxable_income: NotRequired[float]
+    """Ingresos acumulables del año anterior, antes de deducciones personales, para el tope de donativos (7%; 4% a gobierno; artículo 151, fracción III). Sin él se toma el borrador del año anterior y, si no tiene ingresos, los donativos no se deducen."""
+    foreign_tax_paid: NotRequired[float]
+    """Obsoleto: ISR pagado en el extranjero sin su ingreso; no se acredita. Use foreign_income."""
+    prior_foreign_tax_pending: NotRequired[float]
+    """ISR extranjero de los diez años anteriores, dentro de su límite, aún sin acreditar, actualizado (art. 5)."""
+    loans_gifts_prizes: NotRequired[float]
+    """Préstamos, donativos y premios recibidos en el año; si pasan de $600,000 se informan en la anual (artículo 90)."""
+    other_exempt_income: NotRequired[float]
+    """Otros ingresos exentos (cuentan en el tope de 15%)."""
+    other_final_tax_income: NotRequired[float]
+    """Ingresos con pago definitivo."""
+    installments: NotRequired[int]
+    """Pagar el ISR a cargo en parcialidades (regla 3.17.3 de la RMF), de 2 a 6."""
+    issuer: NotRequired[str]
+    """El emisor; por omisión, el de la llave."""
 
 
 class GetDepreciationReconciliationParams(TypedDict):

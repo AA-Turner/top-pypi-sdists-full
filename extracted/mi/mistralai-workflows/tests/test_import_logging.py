@@ -313,13 +313,15 @@ class RecordKeeper(logging.Handler):
     def emit(self, record):
         records.append(record)
 logging.getLogger().addHandler(RecordKeeper())
-# The host's own OTel log handler, with no formatter.
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
-host_exporter = InMemoryLogExporter()
+# The host's own OTel log handler, with no formatter (the SDK's base bridge: opentelemetry-sdk
+# 1.46 removed its LoggingHandler).
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+from mistralai.workflows.core.tracing._otel_logging_handler import OtelLoggingHandler
+host_exporter = InMemoryLogRecordExporter()
 host_provider = LoggerProvider()
 host_provider.add_log_record_processor(SimpleLogRecordProcessor(host_exporter))
-logging.getLogger().addHandler(LoggingHandler(logger_provider=host_provider))
+logging.getLogger().addHandler(OtelLoggingHandler(logger_provider=host_provider))
 get_logger("sdk.module").info("before_otlp_export")
 host_handler.setFormatter(logging.Formatter("%(filename)s:%(funcName)s:%(lineno)d %(message)s"))
 otlp_output = io.StringIO()

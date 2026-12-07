@@ -4,7 +4,7 @@ requires = [ "setuptools>=61" ]
 
 [project]
 name = "supervision"
-version = "0.32.3"
+version = "0.33.0"
 description = "Model-agnostic computer vision toolkit: load detections, annotate, filter, count, evaluate, manage data"
 readme = "README.md"
 keywords = [
@@ -62,12 +62,12 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "av>=14.2",
+  "av>=15.1",
   "defusedxml>=0.7.1",
   "matplotlib>=3.6",
   "numpy>=1.21.2",
-  "pillow>=9.4",
-  "pydeprecate>=0.9,<0.16",
+  "pillow>=10.4",
+  "pydeprecate>=0.14,<0.17",
   "pyyaml>=5.3",
   "requests>=2.26",
   "scipy>=1.10",
@@ -91,6 +91,7 @@ urls.Repository = "https://github.com/roboflow/supervision"
 
 [dependency-groups]
 dev = [
+  { include-group = "test" },
   "docutils!=0.21",
   "faster-coco-eval>=1.8",
   "ipywidgets>=8.1.1",
@@ -101,11 +102,13 @@ dev = [
   "packaging",
   "pre-commit>=3.8",
   "pycocotools>=2.0.11",
-  "pytest>=7.2.2,<10",
-  "pytest-cov>=4,<8",
   "scikit-learn>=1.7",
   "tox>=4.11.4",
   "types-tqdm",
+]
+test = [
+  "pytest>=7.2.2,<10",
+  "pytest-cov>=4,<8",
 ]
 docs = [
   "mike>=2",
@@ -113,6 +116,7 @@ docs = [
   "mkdocs-git-revision-date-localized-plugin>=1.2.4",
   "mkdocs-jupyter>=0.24.3",
   "mkdocs-material[imaging]>=9.7",
+  "mkdocs-redirects>=1.2.2,<1.2.3",
   "mkdocstrings>=1,<1.1",
   "mkdocstrings-python>=2,<3",
 ]
@@ -247,95 +251,7 @@ python_version = "3.10"
 warn_unused_ignores = true
 strict = true
 overrides = [
-  { module = [ "examples.*", "tests.*" ], ignore_errors = true },
-  { module = [
-    "tests",
-    "tests.annotators.*",
-    "tests.assets.*",
-    "tests.classification.*",
-    "tests.conftest",
-    "tests.cv2.*",
-    "tests.dataset.*",
-    "tests.depth.*",
-    "tests.detection.helpers",
-    "tests.detection.test_compact_mask",
-    "tests.detection.test_compact_mask_integration",
-    "tests.detection.test_compact_mask_iou",
-    "tests.detection.test_compact_mask_union",
-    "tests.detection.test_core",
-    "tests.detection.test_csv",
-    "tests.detection.test_from_adapters",
-    "tests.detection.test_from_sam",
-    "tests.detection.test_geometry_contract",
-    "tests.detection.test_geometry_dispatch",
-    "tests.detection.test_inference_slicer_compact",
-    "tests.detection.test_json",
-    "tests.detection.test_json_snapshot",
-    "tests.detection.test_line_counter",
-    "tests.detection.test_merge",
-    "tests.detection.test_nms",
-    "tests.detection.test_polygon_zone_annotator",
-    "tests.detection.test_polygonzone",
-    "tests.detection.test_transform",
-    "tests.detection.test_ultralytics_arrays",
-    "tests.detection.test_vlm",
-    "tests.detection.test_vlm_gemini",
-    "tests.detection.test_vlm_qwen",
-    "tests.detection.tools.test_inference_slicer",
-    "tests.detection.tools.test_inference_slicer_geotiff",
-    "tests.detection.tools.test_smoother",
-    "tests.detection.tools.test_transformers",
-    "tests.detection.utils.test_boxes",
-    "tests.detection.utils.test_converters",
-    "tests.detection.utils.test_internal",
-    "tests.detection.utils.test_iou",
-    "tests.detection.utils.test_iou_and_nms",
-    "tests.detection.utils.test_masks",
-    "tests.detection.utils.test_matching",
-    "tests.detection.utils.test_oriented_boxes",
-    "tests.detection.utils.test_polygons",
-    "tests.detection.utils.test_vlms",
-    "tests.draw.*",
-    "tests.geometry.*",
-    "tests.helpers",
-    "tests.key_points.test_annotator_validation",
-    "tests.key_points.test_docs",
-    "tests.key_points.test_skeletons",
-    "tests.metrics.coco_reference",
-    "tests.metrics.conftest",
-    "tests.metrics.test_core",
-    "tests.metrics.test_detection",
-    "tests.metrics.test_f1_score",
-    "tests.metrics.test_keypoint_mean_average_precision",
-    "tests.metrics.test_lazy_imports",
-    "tests.metrics.test_mean_average_precision",
-    "tests.metrics.test_mean_average_precision_area",
-    "tests.metrics.test_mean_average_precision_limits",
-    "tests.metrics.test_mean_average_recall",
-    "tests.metrics.test_oriented_bounding_box_metrics",
-    "tests.metrics.test_precision",
-    "tests.metrics.test_precision",
-    "tests.metrics.test_recall",
-    "tests.metrics.test_recall",
-    "tests.metrics.test_size_bucket_regressions",
-    "tests.metrics.test_sklearn_parity",
-    "tests.metrics.utils.*",
-    "tests.test_docstring_examples",
-    "tests.test_public_api",
-    "tests.test_validate_deprecations",
-    "tests.utils.conftest",
-    "tests.utils.test_conversion",
-    "tests.utils.test_file",
-    "tests.utils.test_image",
-    "tests.utils.test_image_window",
-    "tests.utils.test_internal",
-    "tests.utils.test_iterables",
-    "tests.utils.test_logger",
-    "tests.utils.test_notebook",
-    "tests.utils.test_sinks",
-    "tests.utils.test_video",
-    "tests.validators.*",
-  ], ignore_errors = false },
+  { module = [ "examples.*" ], ignore_errors = true },
   { module = [ "supervision._cv2" ], warn_unused_ignores = false },
 ]
 
@@ -346,7 +262,10 @@ ini_options.addopts = [
   "--doctest-modules",
   "--color=yes",
 ]
-ini_options.markers = [ "integration: tests requiring external integration dependencies" ]
+ini_options.markers = [
+  "integration: tests requiring external integration dependencies",
+  "metrics: tests requiring the optional metrics dependencies (pandas and the reference metric packages)",
+]
 ini_options.filterwarnings = [
   "error::DeprecationWarning",
 ]

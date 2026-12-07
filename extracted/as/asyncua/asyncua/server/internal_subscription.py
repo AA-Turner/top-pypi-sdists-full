@@ -7,13 +7,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from asyncua import ua
 
 from .address_space import AddressSpace
 from .monitored_item_service import MonitoredItemService
+
+NotificationT = TypeVar("NotificationT")
 
 if TYPE_CHECKING:
     from asyncua.server.uaprocessor import PublishRequestData
@@ -40,6 +43,7 @@ class InternalSubscription:
         no_acks_limit: int = 500,
         max_queue_size: int = 10_000,
         publishing_enabled: bool = True,
+        max_notifications_per_publish: int = 0,
     ) -> None:
         """
         :param loop: Event loop instance
@@ -61,8 +65,8 @@ class InternalSubscription:
         self.monitored_item_srv = MonitoredItemService(self, aspace)
         self.delete_callback: DeleteCallback | None = delete_callback
         self.session_id: ua.NodeId = session_id
-        self._triggered_datachanges: dict[int, list[ua.MonitoredItemNotification]] = {}
-        self._triggered_events: dict[int, list[ua.EventFieldList]] = {}
+        self._triggered_datachanges: dict[int, deque[ua.MonitoredItemNotification]] = {}
+        self._triggered_events: dict[int, deque[ua.EventFieldList]] = {}
         self._triggered_statuschanges: list[ua.StatusCode] = []
         self._notification_seq = 1
         self._no_acks_limit = no_acks_limit
@@ -70,6 +74,7 @@ class InternalSubscription:
         self._not_acknowledged_results: dict[int, ua.PublishResult] = {}
         self._startup = True
         self._publishing_enabled = publishing_enabled
+        self.max_notifications_per_publish = max_notifications_per_publish
         self._keep_alive_count = 0
         self._publish_cycles_count = 0
         self._task: asyncio.Task[None] | None = None
@@ -109,11 +114,10 @@ class InternalSubscription:
         Start the publication loop running at the RevisedPublishingInterval.
         """
         ts = time.monotonic()
-        period = self.data.RevisedPublishingInterval / 1000.0
         try:
             await self.publish_results()
             while not self._closing:
-                next_ts = ts + period
+                next_ts = ts + self.data.RevisedPublishingInterval / 1000.0
                 sleep_time = next_ts - time.monotonic()
                 ts = next_ts
                 await asyncio.sleep(max(sleep_time, 0))
@@ -133,7 +137,11 @@ class InternalSubscription:
             await self._trigger_publish()
 
     def has_published_results(self) -> bool:
-        if self._startup or (self._publishing_enabled and (self._triggered_datachanges or self._triggered_events)):
+        if (
+            self._startup
+            or self._triggered_statuschanges
+            or (self._publishing_enabled and (self._triggered_datachanges or self._triggered_events))
+        ):
             return True
         self._keep_alive_count += 1
         if self._keep_alive_count >= self.data.RevisedMaxKeepAliveCount:
@@ -178,26 +186,29 @@ class InternalSubscription:
             if requestdata is None:
                 self._publish_cycles_count += 1
                 return False
-        result = self._pop_publish_result()
-        # self.logger.info('publish_results for %s', self.data.SubscriptionId)
-        if requestdata is None:
-            # Subscription.publish_callback -> server internal subscription
-            await self.pub_result_callback(result)
-        else:
-            # UaProcessor.forward_publish_response -> client subscription
-            await self.pub_result_callback(result, requestdata)
-        return True
+        while True:
+            result = self._pop_publish_result()
+            if requestdata is None:
+                await self.pub_result_callback(result)
+            else:
+                await self.pub_result_callback(result, requestdata)
+            if not result.MoreNotifications:
+                return True
+            if self.pub_request_callback:
+                requestdata = self.pub_request_callback(self.data.SubscriptionId)
+                if requestdata is None:
+                    return True
 
     def _pop_publish_result(self) -> ua.PublishResult:
         """
-        Return a `PublishResult` with all enqueued data changes, events and status changes.
-        Clear all queues.
+        Return a `PublishResult` while retaining notifications above the client limit.
         """
         result = ua.PublishResult()
         result.SubscriptionId = self.data.SubscriptionId
         if self._publishing_enabled:
-            self._pop_triggered_datachanges(result)
-            self._pop_triggered_events(result)
+            limit = self.max_notifications_per_publish or None
+            count = self._pop_triggered_datachanges(result, limit)
+            self._pop_triggered_events(result, None if limit is None else limit - count)
         self._pop_triggered_statuschanges(result)
         self._keep_alive_count = 0
         self._publish_cycles_count = 0
@@ -210,24 +221,39 @@ class InternalSubscription:
             while len(self._not_acknowledged_results) > self._no_acks_limit:
                 oldest = next(iter(self._not_acknowledged_results))
                 self._not_acknowledged_results.pop(oldest)
-        result.MoreNotifications = False
+        result.MoreNotifications = self._publishing_enabled and bool(
+            self._triggered_datachanges or self._triggered_events
+        )
         result.AvailableSequenceNumbers = list(self._not_acknowledged_results.keys())
         return result
 
-    def _pop_triggered_datachanges(self, result: ua.PublishResult) -> None:
-        """Append all enqueued data changes to the given `PublishResult` and clear the queue."""
-        if self._triggered_datachanges:
-            notif = ua.DataChangeNotification()
-            notif.MonitoredItems = [item for sublist in self._triggered_datachanges.values() for item in sublist]
-            self._triggered_datachanges = {}
-            result.NotificationMessage.NotificationData.append(notif)
+    @staticmethod
+    def _pop_notifications(queues: dict[int, deque[NotificationT]], limit: int | None) -> list[NotificationT]:
+        items: list[NotificationT] = []
+        while queues and (limit is None or len(items) < limit):
+            mid = next(iter(queues))
+            queue = queues[mid]
+            count = len(queue) if limit is None else min(len(queue), limit - len(items))
+            if count == len(queue):
+                items.extend(queue)
+                del queues[mid]
+            else:
+                items.extend(queue.popleft() for _ in range(count))
+        return items
 
-    def _pop_triggered_events(self, result: ua.PublishResult) -> None:
-        """Append all enqueued events to the given `PublishResult` and clear the queue."""
-        if self._triggered_events:
+    def _pop_triggered_datachanges(self, result: ua.PublishResult, limit: int | None = None) -> int:
+        items = self._pop_notifications(self._triggered_datachanges, limit)
+        if items:
+            notif = ua.DataChangeNotification()
+            notif.MonitoredItems = items
+            result.NotificationMessage.NotificationData.append(notif)
+        return len(items)
+
+    def _pop_triggered_events(self, result: ua.PublishResult, limit: int | None = None) -> None:
+        items = self._pop_notifications(self._triggered_events, limit)
+        if items:
             notif = ua.EventNotificationList()
-            notif.Events = [item for sublist in self._triggered_events.values() for item in sublist]
-            self._triggered_events = {}
+            notif.Events = items
             result.NotificationMessage.NotificationData.append(notif)
 
     def _pop_triggered_statuschanges(self, result: ua.PublishResult) -> None:
@@ -248,12 +274,12 @@ class InternalSubscription:
 
     def republish(self, nb: int) -> ua.NotificationMessage:
         # self.logger.info("re-publish request for ack %s in subscription %s", nb, self)
-        result = self._not_acknowledged_results.pop(nb, None)
+        result = self._not_acknowledged_results.get(nb)
         if result:
             self.logger.info("re-publishing ack %s in subscription %s", nb, self)
             return result.NotificationMessage
         self.logger.info("Error request to re-published non existing ack %s in subscription %s", nb, self)
-        return ua.NotificationMessage()
+        raise ua.UaStatusCodeError(ua.StatusCodes.BadMessageNotAvailable)
 
     async def enqueue_datachange_event(self, mid: int, eventdata: ua.MonitoredItemNotification, maxsize: int) -> None:
         """
@@ -286,15 +312,15 @@ class InternalSubscription:
         mid: int,
         eventdata: ua.MonitoredItemNotification | ua.EventFieldList,
         size: int,
-        queue: dict[int, list[Any]],
+        queue: dict[int, deque[Any]],
     ) -> None:
         if mid not in queue:
             # New Monitored Item Id
-            queue[mid] = [eventdata]
+            queue[mid] = deque([eventdata])
             await self._trigger_publish()
             return
         if size != 0:
             # Limit queue size
             if len(queue[mid]) >= size:
-                queue[mid].pop(0)
+                queue[mid].popleft()
         queue[mid].append(eventdata)

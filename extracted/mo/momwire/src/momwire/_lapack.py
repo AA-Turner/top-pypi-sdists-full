@@ -162,8 +162,6 @@ import warnings
 import math
 
 import numpy as np
-import scipy.linalg
-from scipy.linalg import LinAlgWarning
 
 from . import _thread_policy, _times
 
@@ -332,6 +330,43 @@ def _square(a):
     return a.ndim == 2 and a.shape[0] == a.shape[1] and a.shape[0] > 0
 
 
+#: Elements per slab of `_all_finite`'s scan: 2**20 of them, a 1 MiB boolean
+#: temporary (16 MiB of complex128 read per slab).
+_FINITE_SLAB = 1 << 20
+
+
+def _all_finite(a):
+    """``np.isfinite(a).all()``, the same verdict, without its full-size
+    boolean temporary (momwire#1130, #1173 U4). On a contiguous 2-D array
+    the test runs over slabs of whole columns (F order) or whole rows
+    (C order), each a contiguous view, so the scan holds one slab's booleans
+    and never an n-by-n bool matrix beside the n-by-n Z it is about to
+    factor in place: 1/16 of Z (complex128), the dense factor's last
+    N-squared excess, ~30 MB at n = 5,400. Any other array takes the
+    one-shot test. Only a verdict is computed; no value is touched."""
+    if a.ndim != 2 or a.size <= _FINITE_SLAB:
+        return bool(np.isfinite(a).all())
+    if a.flags.f_contiguous:
+        lines, per = a.shape[1], a.shape[0]
+
+        def slab(i, j):
+            return a[:, i:j]
+
+    elif a.flags.c_contiguous:
+        lines, per = a.shape[0], a.shape[1]
+
+        def slab(i, j):
+            return a[i:j]
+
+    else:
+        return bool(np.isfinite(a).all())
+    step = max(1, _FINITE_SLAB // per)
+    for i in range(0, lines, step):
+        if not np.isfinite(slab(i, i + step)).all():
+            return False
+    return True
+
+
 # Wall seconds this thread has spent in the factor stage, always counted
 # (two clock reads per LU call): a printout's MATRIX TIMING reads the
 # difference around a solve so FACTOR= is the O(N^3) LU and FILL= the
@@ -390,14 +425,24 @@ def _factor_stage(fn):
 @_factor_stage
 def lu_factor(a, overwrite_a=False, check_finite=True):
     """``scipy.linalg.lu_factor``, on the host's getrf when one is published."""
+    import scipy.linalg
+    from scipy.linalg import LinAlgWarning
+
     _thread_policy.hold()
     a1 = np.asarray(a)
     fns = _host_for(a1.dtype)
     if fns is None or not _square(a1):
+        # scipy's own check (`asarray_chkfinite`) is `np.isfinite(a).all()`,
+        # an n-by-n bool beside Z; the same verdict by slabs, then scipy
+        # without it (momwire#1130). Same error text as scipy's.
+        if check_finite and _square(a1) and a1.dtype.kind in "fc":
+            if not _all_finite(a1):
+                raise ValueError("array must not contain infs or NaNs")
+            check_finite = False
         return scipy.linalg.lu_factor(
             a, overwrite_a=overwrite_a, check_finite=check_finite
         )
-    if check_finite and not np.isfinite(a1).all():
+    if check_finite and not _all_finite(a1):
         raise ValueError("array must not contain infs or NaNs")
     if not (overwrite_a and a1.flags.f_contiguous and a1.flags.writeable):
         a1 = _fortran_copy(a1, a1.dtype)
@@ -418,6 +463,8 @@ def lu_factor(a, overwrite_a=False, check_finite=True):
 @_factor_stage
 def lu_solve(lu_and_piv, b, trans=0, overwrite_b=False, check_finite=True):
     """``scipy.linalg.lu_solve``, on the host's getrs when one is published."""
+    import scipy.linalg
+
     lu, piv = lu_and_piv
     lu = np.asarray(lu)
     b0 = np.asarray(b)
@@ -488,6 +535,9 @@ def lu_factor_strict(a, overwrite_a=False, check_finite=True):
     warning). On, the norm is taken before getrf can overwrite ``a`` and an
     rcond below machine epsilon warns as `solve` does.
     """
+    import scipy.linalg
+    from scipy.linalg import LinAlgWarning
+
     _thread_policy.hold()
     anorm = None
     if condition_check():
@@ -934,6 +984,8 @@ def _mixed_refine(a1, at32, trans, b2, anorm, norm="1"):
     the solve falls back. At most `_mixed_sweeps_cap` corrections.
     Memory: the complex64 factors (half of a1) and (n, k) vectors; the
     factors are dropped before returning, either way."""
+    import scipy.linalg
+
     n = a1.shape[0]
     record: dict = {
         "n": n,
@@ -1070,6 +1122,8 @@ def solve(a, b):
     Under :func:`mixed_lu_scope` a C-ordered complex128 system on the
     no-host route is first tried by :func:`_mixed_refine`; where that
     falls back, everything below runs as with the flag off."""
+    import scipy.linalg
+
     a1 = np.asarray(a)
     b0 = np.asarray(b)
     dtype = np.result_type(a1.dtype, b0.dtype)
@@ -1184,6 +1238,8 @@ def _finite_1norm_c(a1):
     without it, lange("I") of the F-ordered view ``a1.T`` sums the same
     column chains (zlange's infinity-norm loop: row i of ``a1.T`` is column
     i of ``a1``, accumulated in ascending column order of ``a1.T``)."""
+    import scipy.linalg
+
     dtype = a1.dtype
     if (
         _SOLVE_PREP_ACCEL
@@ -1246,6 +1302,8 @@ def solve_transposed(a, b):
     flag-off answer to the bit. The factor clock counts the whole call,
     refinement and any fallback included.
     """
+    import scipy.linalg
+
     a1 = np.asarray(a)
     b0 = np.asarray(b)
     dtype = np.result_type(a1.dtype, b0.dtype)
@@ -1355,6 +1413,8 @@ def _gecon_beside(gecon, lu, anorm, norm="1"):
 def _warn_ill(rcond, dtype, x):
     """`solve`'s ill-conditioning warning, as scipy.linalg.solve raises it
     (named at `solve`'s caller); returns `x`."""
+    from scipy.linalg import LinAlgWarning
+
     if rcond < np.finfo(dtype).eps:
         warnings.warn(
             f"An ill-conditioned matrix detected: rcond = {rcond:.6g}.",

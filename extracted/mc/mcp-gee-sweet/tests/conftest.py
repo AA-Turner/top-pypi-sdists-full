@@ -1,13 +1,20 @@
 import os
 
+# Before importing the package, which imports server and registers tools: the
+# suite's checks over every registered tool need every tool, and an unset
+# ENABLED_TOOLS now loads only `default` (#1364). Set here rather than left to a
+# developer's .env, which the real env var beats. Tests of the selection itself
+# use a fresh interpreter or tool_groups directly.
+os.environ["ENABLED_TOOLS"] = "all"
+# Same reason: LOCAL_FILE_ACCESS=off in a developer's .env would leave the
+# local-only tools unregistered, and the suite-wide checks would pass without
+# seeing them. Tests of the policy itself build their own (fakes.use_local_file_policy,
+# or a subprocess env with LOCAL_FILE_ACCESS stripped).
+os.environ["LOCAL_FILE_ACCESS"] = "full"
+
 import pytest
 
 from mcp_gee_sweet import auth, cache, reauth
-
-# Windows-safe root check: os.geteuid does not exist there, and a direct call
-# inside a @pytest.mark.skipif decorator (evaluated at import time) makes the
-# whole module fail to collect instead of skipping the affected tests.
-IS_ROOT = getattr(os, "geteuid", lambda: -1)() == 0
 
 
 @pytest.fixture(autouse=True)
@@ -44,3 +51,20 @@ def _no_http_auth_settings(monkeypatch):
     """A developer's .env may set the HTTP auth settings; tests start from neither."""
     monkeypatch.delenv("MCP_SERVER_TOKEN", raising=False)
     monkeypatch.delenv("ALLOW_UNAUTHENTICATED_HTTP", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _own_hidden_tools(monkeypatch):
+    """Tests that call server.tool() under a narrower selection record into the
+    hidden-tool registry (#1750). Give each test its own copy, so the suite-wide
+    `all` state (nothing hidden) holds for the next one."""
+    from mcp_gee_sweet import tool_search
+
+    original = tool_search.HIDDEN
+    monkeypatch.setattr(
+        tool_search,
+        "HIDDEN",
+        tool_search.HiddenTools(
+            dict(original.tools), set(original.registered), set(original.excluded_local_only)
+        ),
+    )

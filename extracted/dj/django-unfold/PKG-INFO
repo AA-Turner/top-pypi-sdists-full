@@ -1,12 +1,12 @@
 Metadata-Version: 2.5
 Name: django-unfold
-Version: 0.111.0
+Version: 0.112.0
 Summary: Modern Django Admin
-Project-URL: Homepage, https://unfoldadmin.com
-Project-URL: Documentation, https://unfoldadmin.com/docs/
-Project-URL: Repository, https://github.com/unfoldadmin/django-unfold
-Project-URL: Issues, https://github.com/unfoldadmin/django-unfold/issues
 Project-URL: Changelog, https://github.com/unfoldadmin/django-unfold/blob/main/CHANGELOG.md
+Project-URL: Documentation, https://unfoldadmin.com/docs/
+Project-URL: Homepage, https://unfoldadmin.com
+Project-URL: Issues, https://github.com/unfoldadmin/django-unfold/issues
+Project-URL: Repository, https://github.com/unfoldadmin/django-unfold
 License-Expression: MIT
 License-File: LICENSE.md
 Keywords: admin,django,tailwind,theme
@@ -17,6 +17,7 @@ Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15

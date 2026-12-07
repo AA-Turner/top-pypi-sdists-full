@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ class WebCrawlInput(TypedDict, total=False):
                 "robots",
                 "siteName",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `language`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. Every source charges the same per page, so this never changes your price. A named field can still be empty on a page that genuinely lacks it."""
@@ -73,7 +75,7 @@ class WebMapInput(TypedDict, total=False):
 
 
 class WebScrapeInput(TypedDict, total=False):
-    """Input for Web Scrape."""
+    """Input for Scrape Markdown."""
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
@@ -93,12 +95,12 @@ class WebScrapeInput(TypedDict, total=False):
     """When true, return only the main article content, stripping navigation, headers, footers, and other boilerplate. Defaults to false to capture the full page. Default: false."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["statusCode"]]]
+    requireFields: NotRequired[list[Literal["statusCode"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `statusCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. A source that reports a field only in some cases, such as only when the website answered with an error, does not count as returning it."""
     source: NotRequired[list[str]]
-    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`. On this endpoint, a source marked `byName` in `lanes` serves only requests that name it in `source`: a request that does not name it is never answered by it, even when every other source fails, except a next page continuing a cursor it issued. Its results can differ from the other sources', so name it after testing it."""
     url: Required[str]
-    """The full web address of the page to scrape, including its domain, for example https://example.com. The https:// prefix is optional."""
+    """The full web address of the page to scrape, including its domain, for example https://example.com. The https:// prefix may be left out."""
     waitFor: NotRequired[int]
     """Milliseconds to wait for the page to finish rendering before capture. Use this for JavaScript-heavy pages or single-page apps whose content loads after the initial paint. Capped at 15000 to stay within the request timeout. This wait is time you asked us to spend, so your response takes this much longer, and it is excluded from the latency published for this endpoint. If every provider that can wait fails, the page may still be returned, captured without the wait. Range: 0 to 15000."""
 
@@ -137,7 +139,7 @@ class WebCrawlData(BaseModel):
 class WebCrawlIssue(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    outcome: Literal["failed", "robots_disallowed", "skipped"] = Field(
+    outcome: Literal["failed", "robots_disallowed", "skipped"] | str = Field(
         description="failed: the page could not be fetched or answered with an HTTP error. robots_disallowed: the site's robots.txt does not allow crawling it. skipped: the crawl did not fetch it, for example because it is outside the crawled site."
     )
     status_code: int | None = Field(
@@ -339,7 +341,7 @@ class WebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "web.crawl", dict(input), options
         )
-        return RunResult[WebCrawlData].model_validate(raw)
+        return parse_run_result(raw, WebCrawlData)
 
     def map(
         self, *, options: RequestOptions | None = None, **input: Unpack[WebMapInput]
@@ -355,12 +357,12 @@ class WebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "web.map", dict(input), options
         )
-        return RunResult[WebMapData].model_validate(raw)
+        return parse_run_result(raw, WebMapData)
 
     def scrape(
         self, *, options: RequestOptions | None = None, **input: Unpack[WebScrapeInput]
     ) -> RunResult[WebScrapeData]:
-        """Web Scrape
+        """Scrape Markdown
 
         Scrape any URL into clean Markdown: a web page's content as LLM-ready
         Markdown or HTML, with title and metadata.
@@ -371,7 +373,7 @@ class WebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "web.scrape", dict(input), options
         )
-        return RunResult[WebScrapeData].model_validate(raw)
+        return parse_run_result(raw, WebScrapeData)
 
     def screenshot(
         self,
@@ -389,7 +391,7 @@ class WebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "web.screenshot", dict(input), options
         )
-        return RunResult[WebScreenshotData].model_validate(raw)
+        return parse_run_result(raw, WebScreenshotData)
 
 
 class AsyncWebNamespace:
@@ -415,7 +417,7 @@ class AsyncWebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "web.crawl", dict(input), options
         )
-        return RunResult[WebCrawlData].model_validate(raw)
+        return parse_run_result(raw, WebCrawlData)
 
     async def map(
         self, *, options: RequestOptions | None = None, **input: Unpack[WebMapInput]
@@ -431,12 +433,12 @@ class AsyncWebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "web.map", dict(input), options
         )
-        return RunResult[WebMapData].model_validate(raw)
+        return parse_run_result(raw, WebMapData)
 
     async def scrape(
         self, *, options: RequestOptions | None = None, **input: Unpack[WebScrapeInput]
     ) -> RunResult[WebScrapeData]:
-        """Web Scrape
+        """Scrape Markdown
 
         Scrape any URL into clean Markdown: a web page's content as LLM-ready
         Markdown or HTML, with title and metadata.
@@ -447,7 +449,7 @@ class AsyncWebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "web.scrape", dict(input), options
         )
-        return RunResult[WebScrapeData].model_validate(raw)
+        return parse_run_result(raw, WebScrapeData)
 
     async def screenshot(
         self,
@@ -465,4 +467,4 @@ class AsyncWebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "web.screenshot", dict(input), options
         )
-        return RunResult[WebScreenshotData].model_validate(raw)
+        return parse_run_result(raw, WebScreenshotData)

@@ -1,0 +1,110 @@
+[project]
+name = "mistralai-vibe-harness"
+version = "0.1.37"
+description = "Mistral Vibe Harness runtime & bindings"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.16"
+dependencies = [
+    "httpx>=0.27",
+    "jsonpatch>=1.33,<2",
+    # 2.0 to 2.2 cap one SSE event at 1 MiB and cannot lift it, which fails a large tool result.
+    "mcp>=1.30.0,!=2.0.*,!=2.1.*,!=2.2.*,<3",
+    "mistralai>=2.6.0",
+    "pydantic>=2.12.4,<3; python_full_version < '3.15'",
+    "pydantic>=2.14.0,<3; python_full_version >= '3.15'",
+    "PyYAML>=6.0",
+    "structlog>=24.0",
+    "tenacity>=9.1.4",
+]
+
+[project.optional-dependencies]
+workflows = ["mistralai-workflows>=4.0.2; python_full_version < '3.15'"]
+observability = ["mistralai-otel-observability>=0.4.4"]
+
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+module-name = "mistralai.vibe.harness.core._native"
+features = ["extension-module"]
+exclude = ["**/__pycache__/**", "**/*.pyc", { path = "**/ruff.toml", format = "wheel" }]
+include = [{ path = ".cargo/config.toml", format = "sdist" }]
+strip = true
+manifest-path = "harness/core/Cargo.toml"
+python-source = "src"
+
+[tool.maturin.sbom]
+rust = false
+auditwheel = false
+
+[tool.harness-release]
+wheel-tags = [
+    "cp312-abi3-macosx_10_12_x86_64",
+    "cp312-abi3-macosx_11_0_arm64",
+    "cp312-abi3-manylinux_2_28_aarch64",
+    "cp312-abi3-manylinux_2_28_x86_64",
+    "cp312-abi3-win_amd64",
+    "cp312-abi3-musllinux_1_2_x86_64",
+]
+sdist = true
+
+[tool.uv]
+default-groups = ["dev"]
+exclude-newer = "2 days"
+exclude-newer-package = { "mistralai-otel-observability" = false, "mistralai-workflows" = false }
+# Rebuild the native extension when Core changes; uv otherwise only watches pyproject.toml.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = ".cargo/config.toml" },
+    { file = "../../.cargo/config.toml" },
+    { file = "../../harness/core/Cargo.toml" },
+    { file = "../../harness/core/Cargo.lock" },
+    { file = "../../harness/core/src/**/*.rs" },
+    { file = "../../harness/core/src/**/*.json" },
+]
+
+[dependency-groups]
+dev = [
+    # The HTTP library of mistralai 3.x, so the tests cover its transport errors under 2.x too.
+    "httpx2>=2.13.0",
+    "maturin==1.14.1",
+    "mistralai-otel-observability>=0.4.4",
+    "mistralai-workflows>=4.0.2; python_full_version < '3.15'",
+    "pyright==1.1.408",
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff==0.14.5",
+    "ziglang==0.16.0; sys_platform == 'linux'",
+    # Compresses a sealed value above 64 KiB, as on an Agents SDK worker, which installs it.
+    "zstandard>=0.25.0; python_full_version < '3.15'",
+]
+release = ["python-minifier==3.3.0"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+# TypeForm, which pydantic 2.14's TypeAdapter takes; on by default from pyright 1.1.412.
+enableExperimentalFeatures = true
+venvPath = "."
+venv = ".venv"
+extraPaths = ["../.."]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+asyncio_mode = "auto"
+markers = [
+    "platform: host-OS-sensitive tests rerun on macOS in addition to the primary Linux suite",
+]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"temporalio.workflow.patched".msg = "Workflow code is pinned (ADR 0017): change it without a patch."
+"temporalio.workflow.deprecate_patch".msg = "Workflow code is pinned (ADR 0017): change it without a patch."

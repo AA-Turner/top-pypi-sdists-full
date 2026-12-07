@@ -18,7 +18,7 @@ from lovia.exceptions import UserError  # noqa: E402
 from lovia.web import ChatStore  # noqa: E402
 from lovia.web import __main__ as cli  # noqa: E402
 from lovia.web import builder, default  # noqa: E402
-from lovia.workspace import Workspace  # noqa: E402
+from lovia.workspace import Workspace, workspace_of  # noqa: E402
 from lovia.web.config import (  # noqa: E402
     AssistantConfig,
     ModelProfile,
@@ -475,7 +475,7 @@ def test_main_launched_from_home_works_in_the_general_workspace(
     # DIR given — even the home directory itself — is taken as it is.
     assert cli.main([] if where == "home" else [str(fake_home)]) == 0
     agent = seen["agent"]["lovia"]  # type: ignore[index]
-    root = Path(agent.workspace.root).resolve()
+    root = Path(workspace_of(agent).root).resolve()
     general = fake_home / ".lovia" / "workspace"
     if where == "home":
         assert root == general.resolve() and general.is_dir()
@@ -512,7 +512,8 @@ def test_project_agent_reads_the_chat_directory(
         (proj.resolve() / "AGENTS.md", "proj rules")
     )
     (skills,) = [p for p in moved.plugins if isinstance(p, Skills)]
-    assert moved.plugins[0] is skills
+    # Ahead of the others, after the workspace (which stays first).
+    assert moved.plugins[0] is workspace_of(moved) and moved.plugins[1] is skills
     # Back in a directory with no skills: none.
     back = builder.project_agent(moved, launch, config)
     assert not any(isinstance(p, Skills) for p in back.plugins)
@@ -674,6 +675,82 @@ def test_main_refuses_a_built_app_without_auth_off_loopback(
     rc = cli.main(["--app", "appmod_c:app", "--host", "0.0.0.0"])
     assert rc == 2
     assert "without authentication" in capsys.readouterr().err
+
+
+def test_reload_needs_app(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("LOVIA_APP", raising=False)
+    assert cli.main(["--reload"]) == 2
+    assert "--reload works with --app" in capsys.readouterr().err
+    assert cli.main(["--app", "x:y", "--reload-dir", "src"]) == 2
+    assert "--reload-dir works with --reload" in capsys.readouterr().err
+
+
+def test_reload_hands_the_worker_what_it_rebuilds_the_app_from(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    monkeypatch.chdir(tmp_path)
+    _write_module(
+        tmp_path,
+        "agentmod_reload",
+        "from lovia import Agent\n"
+        "from lovia.testing import ScriptedProvider\n"
+        "agent = Agent(name='r', model=ScriptedProvider([]))\n",
+    )
+    run: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **k: run.update(app=app, **k))
+    monkeypatch.setenv(cli._RELOAD_ENV, "")  # restored after the test
+    argv = ["--app", "agentmod_reload:agent", "--host", "0.0.0.0", "--port", "9200"]
+    argv += ["--title", "Dev", "--db", "chats.db", "--reload", "--reload-dir", "src"]
+    assert cli.main(argv) == 0
+    assert run["app"] == "lovia.web.__main__:_reload_app"
+    assert run["factory"] is True and run["reload"] is True
+    assert run["reload_dirs"] == ["src"]
+    assert (run["host"], run["port"]) == ("0.0.0.0", 9200)
+    out = capsys.readouterr().out
+    # Generated, announced and linked once, in the parent.
+    assert out.count("web API token (generated)") == 1
+    assert out.count("web API auth enabled") == 1
+    assert out.count("agentmod_reload:agent") == 1  # the startup summary
+    handoff = json.loads(os.environ[cli._RELOAD_ENV])
+    assert handoff["argv"] == argv and handoff["token"] in out
+
+    # The worker: the same app, on the same token, and silent.
+    app = cli._reload_app()
+    assert cli._RELOAD_ENV not in os.environ
+    assert app.title == "Dev"
+    assert app.state.lovia_serving.token == handoff["token"]
+    assert (tmp_path / "chats.db").is_file()
+    assert TestClient(app).get("/health").status_code == 200
+    assert capsys.readouterr().out == ""
+
+
+def test_the_reload_worker_keeps_serves_rules(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    _write_module(tmp_path, "appmod_reload", _BUILT_APP_MODULE)
+
+    def handoff(*extra: str) -> None:
+        argv = ["--app", "appmod_reload:app", "--reload", *extra]
+        payload = {"argv": argv, "app": "appmod_reload:app", "token": None}
+        monkeypatch.setenv(cli._RELOAD_ENV, json.dumps(payload))
+
+    handoff("--allowed-host", "proxy.example")
+    app = cli._reload_app()
+    # An unguarded app on loopback answers local names, plus the proxy's.
+    assert app.state.lovia_serving.local_hosts == frozenset({"proxy.example"})
+    handoff("--host", "0.0.0.0")
+    with pytest.raises(UserError, match="without authentication"):
+        cli._reload_app()
 
 
 def test_load_app_bad_module() -> None:
@@ -856,9 +933,10 @@ def test_build_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert agent.name == "lovia"
     assert agent.model is provider
     assert agent.instructions == builder.GENERIC_INSTRUCTIONS
-    # ./.agents/skills -> Skills, plus the on-by-default Todo + Scheduling +
-    # Introspection + Goal + Memory + Subagents plugins.
+    # The workspace, ./.agents/skills -> Skills, plus the on-by-default Todo +
+    # Scheduling + Introspection + Goal + Memory + Subagents plugins.
     assert {type(p).__name__ for p in agent.plugins} == {
+        "LocalWorkspace",
         "Skills",
         "Todo",
         "Scheduling",
@@ -869,7 +947,8 @@ def test_build_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     }
     # Always-on built-in tools (web_search only when its backend is installed).
     assert {"now", "web_fetch"} <= {t.name for t in agent.tools}
-    assert agent.workspace is not None
+    # The workspace first: a later plugin's setup may read its session.
+    assert agent.plugins[0] is workspace_of(agent) is not None
 
 
 def test_build_agent_no_memory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -893,8 +972,12 @@ def test_build_agent_subagents_child_composition(
     # The child keeps the basic capabilities (Skills, Todo) and sheds the
     # ones that must not ride along (Subagents, Scheduling, Introspection,
     # Memory).
-    assert {type(p).__name__ for p in child.plugins} == {"Skills", "Todo"}
-    assert child.workspace is agent.workspace
+    assert [type(p).__name__ for p in child.plugins] == [
+        "LocalWorkspace",
+        "Skills",
+        "Todo",
+    ]
+    assert workspace_of(child) is workspace_of(agent)
     parent_only = {"show_chart", "show_table", "show_html"}  # no one watches a child
     assert child.tools == [t for t in agent.tools if t.name not in parent_only]
 
@@ -1438,7 +1521,7 @@ def test_main_app_warns_when_workspace_exposed(
         "from lovia import Agent\n"
         "from lovia.workspace import Workspace\n"
         "agent = Agent(name='x', model='m',"
-        " workspace=Workspace.local('.', mode='trusted'))\n",
+        " plugins=[Workspace.local('.', mode='trusted')])\n",
     )
     warned: list[object] = []
     monkeypatch.setattr(cli.log, "warning", lambda *a, **k: warned.append(a))
@@ -1723,7 +1806,7 @@ def test_main_launched_in_the_home_directory_names_no_legacy_config(
     assert not any("--home ./.lovia" in w for w in warned)
 
 
-def test_main_wires_the_aux_role_into_titles_and_followups(
+def test_main_wires_the_aux_role_into_titles(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, write_config: Callable[..., Path]
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -1736,11 +1819,9 @@ def test_main_wires_the_aux_role_into_titles_and_followups(
     )
     seen = _capture_serving(monkeypatch)
     assert cli.main([]) == 0
-    aux = seen["followup_model"]
+    aux = seen["title_model"]
     assert aux is not None
     assert getattr(aux, "model", None) == "gpt-small"
-    # One aux model serves both jobs, as the Settings hint promises.
-    assert seen["title_model"] is aux
 
 
 def test_main_boots_with_the_saved_extra_body(
@@ -1764,7 +1845,7 @@ def test_main_boots_with_the_saved_extra_body(
     assert seen["agent"]["lovia"].model._extra_body == {"reasoning_effort": "medium"}  # type: ignore[index]
 
 
-# ------------------------------------------------------------- followups -
+# ------------------------------------------------------------- aux model -
 
 
 def test_resolve_aux_model_unassigned() -> None:
@@ -1794,16 +1875,15 @@ def test_resolve_aux_model_bad_spec_falls_back(
     assert "falling back" in caplog.text
 
 
-def test_main_passes_followups_to_serve(
+def test_main_passes_the_turn_limit_to_serve(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, write_config: Callable[..., Path]
 ) -> None:
     monkeypatch.chdir(tmp_path)
     write_config()
     seen = _capture_serving(monkeypatch)
     assert cli.main([]) == 0
-    # The runtime's suggester: the Settings switch decides.
-    assert seen["followups"] == seen["config_runtime"].followups  # type: ignore[union-attr]
-    assert seen["followup_model"] is None
+    # Follow-ups are the Settings switch's (RouterDeps.chat_agent), not a kwarg.
+    assert "followups" not in seen
     assert seen["max_turns"] == 500
 
     seen.clear()

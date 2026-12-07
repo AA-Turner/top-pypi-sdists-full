@@ -16,6 +16,9 @@ from .types import (
     AuthenticationEventMethod,
     AuthenticationEventOrigin,
     AuthenticationEventResult,
+    CustomAlertRuleFieldFieldType,
+    CustomAlertRuleFieldIntOperator,
+    CustomAlertRuleFieldStringOperator,
     CustomAlertRuleSeverity,
     CustomAlertRuleStatus,
     SystemEventKind,
@@ -33,6 +36,8 @@ from .types import (
     AccountOrganizationInfo,
     AccountProjectInfo,
     AccountUserInfo,
+    AnnotationsBindingInfo,
+    AnnotationsValueInfo,
     AppleSiliconRunnerInfo,
     AppleSiliconServerInfo,
     AuditTrailAlertRuleInfo,
@@ -53,6 +58,7 @@ from .types import (
     InstancePrivateNetworkInterfaceInfo,
     InstanceServerInfo,
     IpamIpInfo,
+    KafkClusterInfo,
     KeyManagerKeyInfo,
     KubernetesACLInfo,
     KubernetesClusterInfo,
@@ -85,6 +91,9 @@ from .types import (
     VpcPrivateNetworkInfo,
     VpcRouteInfo,
     VpcSubnetInfo,
+    WoflWorkflowDefinitionInfo,
+    WoflWorkflowRunInfo,
+    WoflWorkflowVersionInfo,
     EventPrincipal,
     Resource,
     Event,
@@ -102,8 +111,15 @@ from .types import (
     Product,
     ListProductsResponse,
     ListSystemEventsResponse,
+    CustomAlertRuleFieldIntOperators,
+    CustomAlertRuleFieldStringOperators,
+    CustomAlertRuleField,
+    RetrieveAvailableFieldsForCustomAlertRulesResponse,
     SetEnabledAlertRulesResponse,
     SetEnabledCustomAlertRulesResponse,
+    TestCustomAlertRuleResponse,
+    TrailCockpit,
+    Trail,
     CreateCustomAlertRuleRequest,
     CreateExportJobRequest,
     DisableAlertRulesRequest,
@@ -112,7 +128,9 @@ from .types import (
     EnableCustomAlertRulesRequest,
     SetEnabledAlertRulesRequest,
     SetEnabledCustomAlertRulesRequest,
+    TestCustomAlertRuleRequest,
     UpdateCustomAlertRuleRequest,
+    UpdateTrailRequest,
 )
 from ...std.types import (
     CountryCode as StdCountryCode,
@@ -132,6 +150,12 @@ def unmarshal_CustomAlertRule(data: Any) -> CustomAlertRule:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("name", None)
     if field is not None:
@@ -162,6 +186,12 @@ def unmarshal_CustomAlertRule(data: Any) -> CustomAlertRule:
         args["severity"] = field
     else:
         args["severity"] = CustomAlertRuleSeverity.UNKNOWN_SEVERITY
+
+    field = data.get("region", None)
+    if field is not None:
+        args["region"] = field
+    else:
+        args["region"] = None
 
     field = data.get("description", None)
     if field is not None:
@@ -262,6 +292,12 @@ def unmarshal_ExportJob(data: Any) -> ExportJob:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("organization_id", None)
     if field is not None:
         args["organization_id"] = field
@@ -279,6 +315,12 @@ def unmarshal_ExportJob(data: Any) -> ExportJob:
         args["tags"] = field
     else:
         args["tags"] = []
+
+    field = data.get("region", None)
+    if field is not None:
+        args["region"] = field
+    else:
+        args["region"] = None
 
     field = data.get("s3", None)
     if field is not None:
@@ -323,6 +365,12 @@ def unmarshal_AlertRule(data: Any) -> AlertRule:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("name", None)
     if field is not None:
         args["name"] = field
@@ -340,6 +388,12 @@ def unmarshal_AlertRule(data: Any) -> AlertRule:
         args["status"] = field
     else:
         args["status"] = AlertRuleStatus.UNKNOWN_STATUS
+
+    field = data.get("region", None)
+    if field is not None:
+        args["region"] = field
+    else:
+        args["region"] = None
 
     return AlertRule(**args)
 
@@ -559,6 +613,70 @@ def unmarshal_AccountUserInfo(data: Any) -> AccountUserInfo:
         args["phone_number"] = None
 
     return AccountUserInfo(**args)
+
+
+def unmarshal_AnnotationsBindingInfo(data: Any) -> AnnotationsBindingInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'AnnotationsBindingInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("target_srn", None)
+    if field is not None:
+        args["target_srn"] = field
+    else:
+        args["target_srn"] = None
+
+    field = data.get("value_id", None)
+    if field is not None:
+        args["value_id"] = field
+    else:
+        args["value_id"] = None
+
+    field = data.get("value_name", None)
+    if field is not None:
+        args["value_name"] = field
+    else:
+        args["value_name"] = None
+
+    field = data.get("key_id", None)
+    if field is not None:
+        args["key_id"] = field
+    else:
+        args["key_id"] = None
+
+    field = data.get("key_name", None)
+    if field is not None:
+        args["key_name"] = field
+    else:
+        args["key_name"] = None
+
+    return AnnotationsBindingInfo(**args)
+
+
+def unmarshal_AnnotationsValueInfo(data: Any) -> AnnotationsValueInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'AnnotationsValueInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("key_id", None)
+    if field is not None:
+        args["key_id"] = field
+    else:
+        args["key_id"] = None
+
+    field = data.get("key_name", None)
+    if field is not None:
+        args["key_name"] = field
+    else:
+        args["key_name"] = None
+
+    return AnnotationsValueInfo(**args)
 
 
 def unmarshal_AppleSiliconRunnerInfo(data: Any) -> AppleSiliconRunnerInfo:
@@ -907,6 +1025,41 @@ def unmarshal_IpamIpInfo(data: Any) -> IpamIpInfo:
         args["address"] = None
 
     return IpamIpInfo(**args)
+
+
+def unmarshal_KafkClusterInfo(data: Any) -> KafkClusterInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'KafkClusterInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("version", None)
+    if field is not None:
+        args["version"] = field
+    else:
+        args["version"] = None
+
+    field = data.get("tags", None)
+    if field is not None:
+        args["tags"] = field
+    else:
+        args["tags"] = None
+
+    field = data.get("endpoint", None)
+    if field is not None:
+        args["endpoint"] = field
+    else:
+        args["endpoint"] = None
+
+    field = data.get("pn_id", None)
+    if field is not None:
+        args["pn_id"] = field
+    else:
+        args["pn_id"] = None
+
+    return KafkClusterInfo(**args)
 
 
 def unmarshal_KeyManagerKeyInfo(data: Any) -> KeyManagerKeyInfo:
@@ -1577,6 +1730,87 @@ def unmarshal_VpcSubnetInfo(data: Any) -> VpcSubnetInfo:
     return VpcSubnetInfo(**args)
 
 
+def unmarshal_WoflWorkflowDefinitionInfo(data: Any) -> WoflWorkflowDefinitionInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'WoflWorkflowDefinitionInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("name", None)
+    if field is not None:
+        args["name"] = field
+    else:
+        args["name"] = None
+
+    field = data.get("description", None)
+    if field is not None:
+        args["description"] = field
+    else:
+        args["description"] = None
+
+    return WoflWorkflowDefinitionInfo(**args)
+
+
+def unmarshal_WoflWorkflowRunInfo(data: Any) -> WoflWorkflowRunInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'WoflWorkflowRunInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("workflow_definition_id", None)
+    if field is not None:
+        args["workflow_definition_id"] = field
+    else:
+        args["workflow_definition_id"] = None
+
+    field = data.get("status", None)
+    if field is not None:
+        args["status"] = field
+    else:
+        args["status"] = None
+
+    field = data.get("workflow_definition_name", None)
+    if field is not None:
+        args["workflow_definition_name"] = field
+    else:
+        args["workflow_definition_name"] = None
+
+    return WoflWorkflowRunInfo(**args)
+
+
+def unmarshal_WoflWorkflowVersionInfo(data: Any) -> WoflWorkflowVersionInfo:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'WoflWorkflowVersionInfo' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("workflow_definition_id", None)
+    if field is not None:
+        args["workflow_definition_id"] = field
+    else:
+        args["workflow_definition_id"] = None
+
+    field = data.get("name", None)
+    if field is not None:
+        args["name"] = field
+    else:
+        args["name"] = None
+
+    field = data.get("workflow_definition_name", None)
+    if field is not None:
+        args["workflow_definition_name"] = field
+    else:
+        args["workflow_definition_name"] = None
+
+    return WoflWorkflowVersionInfo(**args)
+
+
 def unmarshal_EventPrincipal(data: Any) -> EventPrincipal:
     if not isinstance(data, dict):
         raise TypeError(
@@ -2041,6 +2275,44 @@ def unmarshal_Resource(data: Any) -> Resource:
         )
     else:
         args["serverless_functions_trigger_info"] = None
+
+    field = data.get("annotations_value_info", None)
+    if field is not None:
+        args["annotations_value_info"] = unmarshal_AnnotationsValueInfo(field)
+    else:
+        args["annotations_value_info"] = None
+
+    field = data.get("annotations_binding_info", None)
+    if field is not None:
+        args["annotations_binding_info"] = unmarshal_AnnotationsBindingInfo(field)
+    else:
+        args["annotations_binding_info"] = None
+
+    field = data.get("wofl_workflow_definition_info", None)
+    if field is not None:
+        args["wofl_workflow_definition_info"] = unmarshal_WoflWorkflowDefinitionInfo(
+            field
+        )
+    else:
+        args["wofl_workflow_definition_info"] = None
+
+    field = data.get("wofl_workflow_run_info", None)
+    if field is not None:
+        args["wofl_workflow_run_info"] = unmarshal_WoflWorkflowRunInfo(field)
+    else:
+        args["wofl_workflow_run_info"] = None
+
+    field = data.get("wofl_workflow_version_info", None)
+    if field is not None:
+        args["wofl_workflow_version_info"] = unmarshal_WoflWorkflowVersionInfo(field)
+    else:
+        args["wofl_workflow_version_info"] = None
+
+    field = data.get("kafk_cluster_info", None)
+    if field is not None:
+        args["kafk_cluster_info"] = unmarshal_KafkClusterInfo(field)
+    else:
+        args["kafk_cluster_info"] = None
 
     return Resource(**args)
 
@@ -2622,6 +2894,116 @@ def unmarshal_ListSystemEventsResponse(data: Any) -> ListSystemEventsResponse:
     return ListSystemEventsResponse(**args)
 
 
+def unmarshal_CustomAlertRuleFieldIntOperators(
+    data: Any,
+) -> CustomAlertRuleFieldIntOperators:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'CustomAlertRuleFieldIntOperators' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("operators", None)
+    if field is not None:
+        args["operators"] = (
+            [CustomAlertRuleFieldIntOperator(v) for v in field]
+            if field is not None
+            else None
+        )
+    else:
+        args["operators"] = None
+
+    return CustomAlertRuleFieldIntOperators(**args)
+
+
+def unmarshal_CustomAlertRuleFieldStringOperators(
+    data: Any,
+) -> CustomAlertRuleFieldStringOperators:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'CustomAlertRuleFieldStringOperators' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("operators", None)
+    if field is not None:
+        args["operators"] = (
+            [CustomAlertRuleFieldStringOperator(v) for v in field]
+            if field is not None
+            else None
+        )
+    else:
+        args["operators"] = None
+
+    return CustomAlertRuleFieldStringOperators(**args)
+
+
+def unmarshal_CustomAlertRuleField(data: Any) -> CustomAlertRuleField:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'CustomAlertRuleField' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("name", None)
+    if field is not None:
+        args["name"] = field
+    else:
+        args["name"] = None
+
+    field = data.get("type", None)
+    if field is not None:
+        args["type_"] = field
+    else:
+        args["type_"] = CustomAlertRuleFieldFieldType.UNKNOWN_FIELD_TYPE
+
+    field = data.get("string_operators", None)
+    if field is not None:
+        args["string_operators"] = unmarshal_CustomAlertRuleFieldStringOperators(field)
+    else:
+        args["string_operators"] = None
+
+    field = data.get("int_operators", None)
+    if field is not None:
+        args["int_operators"] = unmarshal_CustomAlertRuleFieldIntOperators(field)
+    else:
+        args["int_operators"] = None
+
+    return CustomAlertRuleField(**args)
+
+
+def unmarshal_RetrieveAvailableFieldsForCustomAlertRulesResponse(
+    data: Any,
+) -> RetrieveAvailableFieldsForCustomAlertRulesResponse:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'RetrieveAvailableFieldsForCustomAlertRulesResponse' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("fields", None)
+    if field is not None:
+        args["fields"] = (
+            [unmarshal_CustomAlertRuleField(v) for v in field]
+            if field is not None
+            else None
+        )
+    else:
+        args["fields"] = []
+
+    field = data.get("total_count", None)
+    if field is not None:
+        args["total_count"] = field
+    else:
+        args["total_count"] = 0
+
+    return RetrieveAvailableFieldsForCustomAlertRulesResponse(**args)
+
+
 def unmarshal_SetEnabledAlertRulesResponse(data: Any) -> SetEnabledAlertRulesResponse:
     if not isinstance(data, dict):
         raise TypeError(
@@ -2660,6 +3042,63 @@ def unmarshal_SetEnabledCustomAlertRulesResponse(
         args["custom_alert_rules"] = []
 
     return SetEnabledCustomAlertRulesResponse(**args)
+
+
+def unmarshal_TestCustomAlertRuleResponse(data: Any) -> TestCustomAlertRuleResponse:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'TestCustomAlertRuleResponse' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("firing", None)
+    if field is not None:
+        args["firing"] = field
+    else:
+        args["firing"] = False
+
+    return TestCustomAlertRuleResponse(**args)
+
+
+def unmarshal_TrailCockpit(data: Any) -> TrailCockpit:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'TrailCockpit' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("target_project_id", None)
+    if field is not None:
+        args["target_project_id"] = field
+    else:
+        args["target_project_id"] = None
+
+    return TrailCockpit(**args)
+
+
+def unmarshal_Trail(data: Any) -> Trail:
+    if not isinstance(data, dict):
+        raise TypeError(
+            "Unmarshalling the type 'Trail' failed as data isn't a dictionary."
+        )
+
+    args: dict[str, Any] = {}
+
+    field = data.get("organization_id", None)
+    if field is not None:
+        args["organization_id"] = field
+    else:
+        args["organization_id"] = None
+
+    field = data.get("cockpit", None)
+    if field is not None:
+        args["cockpit"] = unmarshal_TrailCockpit(field)
+    else:
+        args["cockpit"] = None
+
+    return Trail(**args)
 
 
 def marshal_CreateCustomAlertRuleRequest(
@@ -2848,6 +3287,29 @@ def marshal_SetEnabledCustomAlertRulesRequest(
     return output
 
 
+def marshal_TestCustomAlertRuleRequest(
+    request: TestCustomAlertRuleRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.query is not None:
+        output["query"] = request.query
+
+    if request.occurrences is not None:
+        output["occurrences"] = request.occurrences
+
+    if request.organization_id is not None:
+        output["organization_id"] = request.organization_id
+    else:
+        output["organization_id"] = defaults.default_organization_id
+
+    if request.evaluation_window is not None:
+        output["evaluation_window"] = request.evaluation_window
+
+    return output
+
+
 def marshal_UpdateCustomAlertRuleRequest(
     request: UpdateCustomAlertRuleRequest,
     defaults: ProfileDefaults,
@@ -2859,5 +3321,29 @@ def marshal_UpdateCustomAlertRuleRequest(
 
     if request.description is not None:
         output["description"] = request.description
+
+    return output
+
+
+def marshal_TrailCockpit(
+    request: TrailCockpit,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.target_project_id is not None:
+        output["target_project_id"] = request.target_project_id
+
+    return output
+
+
+def marshal_UpdateTrailRequest(
+    request: UpdateTrailRequest,
+    defaults: ProfileDefaults,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+
+    if request.cockpit is not None:
+        output["cockpit"] = marshal_TrailCockpit(request.cockpit, defaults)
 
     return output

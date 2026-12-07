@@ -378,6 +378,9 @@ _ACCEL_HEADERS = [
     # The explicit fused multiply-adds (momwire#1194), included by
     # `_accel_common.h` (so every TU above) and `_contour_engine_inline.h`.
     "src/momwire/_fma_inline.h",
+    # The interface-crossing sentences' shared tail (momwire#2057), included by
+    # the razor and bspline front halves.
+    "src/momwire/_crossing_refusal_text.h",
     # A buried wire's free end in the plane read into the soil (momwire#2222),
     # included by the razor, bspline and sinusoidal front halves.
     "src/momwire/_soil_ends_inline.h",
@@ -447,6 +450,9 @@ _ACCEL_HEADERS = [
     # The crossing fill's shared pieces, razor's and bs2's (momwire#1517 step 4).
     "src/momwire/_crossing_shared_inline.h",
     "src/momwire/_crossing_split_inline.h",
+    # The cross family's keyed triples (momwire#2237 step 6): the class map
+    # the binding (`_accel_triple_keys.cpp`) and bs2's crossing serve share.
+    "src/momwire/_triple_keys_core.h",
     "src/momwire/_razor_wire_loading_core.h",
     # The exact ring kernel's point moments, Python-free (momwire#1479): the
     # text `_accel_exact_kernel_point.cpp` and its core twin both compile,
@@ -469,6 +475,8 @@ _ACCEL_HEADERS = [
     # B-spline core's entry points (momwire#1517 step 0).
     "src/momwire/_mw_nd.h",
     "src/momwire/_mw_nd_binding.h",
+    # the executable fill host that recycles its large arrays (momwire#2256)
+    "src/momwire/_mw_nd_recycle.h",
     "src/momwire/_bspline_core.h",
     "src/momwire/_nec5_deck_core.h",
     "src/momwire/_nec4_deck_core.h",
@@ -604,6 +612,10 @@ _ACCEL_SOURCES = [
     # momwire#1224: exact-equality grouping by hashing (the crossing fill's
     # dedups). No floating-point arithmetic, and its own TU regardless.
     "src/momwire/_accel_factorize.cpp",
+    # momwire#2237: the cross family's keyed triples in one pass (the key,
+    # the class map, the representatives and their groups). Its own TU: its
+    # float arithmetic is `_key_round`'s numpy order, nothing else.
+    "src/momwire/_accel_triple_keys.cpp",
     # momwire#1224: the crossing main sandwich's left products read straight
     # from the product tiles. Its own TU: it does float arithmetic whose
     # order is the numpy route's, and nothing else may move its codegen.

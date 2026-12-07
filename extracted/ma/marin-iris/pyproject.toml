@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-iris"
-version = "0.2.432.dev47662595949"
+version = "0.2.436.dev47864636549"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "marin-finestore==0.2.432.dev47662595949",
-    "marin-rigging==0.2.432.dev47662595949",
+    "marin-finestore==0.2.436.dev47864636549",
+    "marin-rigging==0.2.436.dev47864636549",
     # marin-finelog is the pure-Python client/deploy/proto. The native log server
     # the controller embeds lives in the `controller` extra below.
     "marin-finelog >= 0.2.10",
@@ -47,7 +47,7 @@ controller = [
     # signing key) at startup via rigging.secrets, which imports the Secret
     # Manager client. Only the controller runs resolve_config_secrets, so this
     # stays off the worker/CLI import path.
-    "marin-rigging[secrets]==0.2.432.dev47662595949",
+    "marin-rigging[secrets]==0.2.436.dev47864636549",
     # The controller (and LocalCluster) starts an in-process native log server
     # (module `finelog_server`) from the separate marin-finelog-server platform
     # wheel. The floor must stay at or above 0.2.46.dev33324331711, which added the
@@ -58,7 +58,7 @@ controller = [
 worker = []
 # Interactive `iris login` against an IAP-fronted cluster (desktop OAuth flow).
 # Kept out of core so the controller/worker import path stays free of oauthlib.
-iap = ["marin-rigging[iap]==0.2.432.dev47662595949"]
+iap = ["marin-rigging[iap]==0.2.436.dev47864636549"]
 
 [project.scripts]
 iris = "iris.cli:main"

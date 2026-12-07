@@ -1,4 +1,4 @@
-"""The shared recognizers, each with a name (design sections 4.2, 4.3, 5.3).
+"""The shared recognizers, each with a name (design.md#design-4-2, #design-4-3, #design-5-3).
 
 A recognizer reads characters, not tokens: money, telephone numbers and colours cross token gaps. Each
 regular expression here uses the portable subset of section 8, and runs on the text with its digits folded to
@@ -86,7 +86,7 @@ def _free_after(text: str, end: int, symbols) -> bool:
 
 def _currency_sign_touches(text: str, start: int, end: int, request: Request) -> bool:
     """Whether a currency sign (category `Sc`) that the `SYMBOL` form of the language does not read touches the
-    number, as in `a¥5` and `¥-5`: such a number reads only as an amount (design section 10)."""
+    number, as in `a¥5` and `¥-5`: such a number reads only as an amount (design.md#design-10)."""
     return any(0 <= index < len(text) and unicodedata.category(text[index]) == "Sc"
                and not (SYMBOL in request.language.recognizers and reads_symbol(text, index, request))
                for index in (start - 1, end))
@@ -359,8 +359,8 @@ class Decimal:
 class RbnfDecimal(Decimal):
     """The decimal of a language with no file (section 6.1), in the CLDR marks of the locale, as `RbnfCardinal`
     reads a cardinal. A sign with no word in `sign_words` and an integer part with a leading zero, as in `03.5`, keep
-    the number as written, as they keep a cardinal. So does a fraction of zeros, as in `3.0`: RBNF and
-    ovos-number-parser read it as the integer, without the zeros that the text writes."""
+    the number as written, as they keep a cardinal. So does a fraction of zeros, as in `3.0`: RBNF reads it as
+    the integer, without the zeros that the text writes."""
 
     def numbers(self, text: str, request: Request) -> Sequence[Number]:
         sign_words = request.data.get("sign_words", FrozenMap())
@@ -1361,7 +1361,7 @@ class Telephone:
             else:
                 # Thousands that spaces group stay as written, as `1 000 000` in `1 000 000 2nd`, less a last group
                 # that may be an hour or a count, as `8` in `US$5 023 8am`. Any other run of 7 to 15 digits that no
-                # number reading groups stays as written too (design section 10): read group by group, `31 3330 5200`
+                # number reading groups stays as written too (design.md#design-10): read group by group, `31 3330 5200`
                 # and `030-477 05 342` would give quantities that the text does not hold. Such a run keeps a last
                 # group that may be a count, so that a second pass sees the same run, and the run is such a run with
                 # or without that group, as `(01 60) 9 76`.
@@ -1435,13 +1435,13 @@ def speak_rbnf_decimal(span: Span, context: SpanContext) -> str:
 
 
 def speak_spoken_date(span: Span, context: SpanContext) -> str:
-    """The date words of `ovos_date_parser.spoken_date`, as "negen november tweeduizend zesentwintig"."""
+    """The date words of `chronologia.spoken.spoken_date`, as "negen november tweeduizend zesentwintig"."""
     fields = span.fields
     try:
         return parsers.spoken_date(context.request.variety.tag, day=fields["day"], month=fields["month"],
                                    year=fields["year"])
     except ValueError as error:
-        raise DeclinedReading(f"ovos-date-parser reads no date {fields['day']}/{fields['month']}: {error}") from error
+        raise DeclinedReading(f"chronologia reads no date {fields['day']}/{fields['month']}: {error}") from error
 
 
 def speak_cldr_date(span: Span, context: SpanContext) -> str:
@@ -1500,9 +1500,9 @@ def speak_decimal(span: Span, context: SpanContext) -> str:
 
 def speak_mixed_half(span: Span, context: SpanContext) -> str:
     """A mixed number of a half, in a language whose data gives `mixed_word` and `mixed_half`: the whole part, the
-    word and the half, both in the gender of `default_gender` (design section 5.6), as pt "dois e meio" and es "dos
+    word and the half, both in the gender of `default_gender` (design.md#design-5-6), as pt "dois e meio" and es "dos
     y medio". `mixed_half` gives the half by gender, and under "other" for any other gender or none. A language
-    with no grammatical gender takes no gender (design section 2.3), so nl reads "twee en een half" for any
+    with no grammatical gender takes no gender (design.md#design-2-3), so nl reads "twee en een half" for any
     `default_gender`. The noun that the number counts sets the gender of the half, and in pt, es, fr and it it stands
     between the whole part and the half, as in pt "uma página e meia", so a mixed number before a word declines, as
     does any other fraction and any language with no `mixed_half`."""
@@ -1672,7 +1672,7 @@ KEPT_FIELDS = freeze(dict.fromkeys(FIELDS[Form.CARDINAL], ""))
 
 
 class KeptCardinal(Written):
-    """`Written` with cardinal spans: the language file contract (design section 5.2) asks that each span has the
+    """`Written` with cardinal spans: the language file contract (design.md#design-5-2) asks that each span has the
     form of its recognizer."""
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:

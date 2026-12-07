@@ -1,0 +1,1 @@
+export{t as fetchAndStoreModelMetadata}from"./missingModelMetadata-DnPY0-Cf.js";

@@ -14,19 +14,19 @@ from supervision.config import (
     KEYPOINT_ALIGNED_DATA_FIELDS,
     KEYPOINT_COVARIANCE_DATA_FIELD,
 )
-from supervision.detection.core import Detections
-from supervision.detection.utils._typing import (
-    _DetectionDataType,
-    _DetectionDataValueType,
-)
-from supervision.detection.utils.internal import (
+from supervision.detection._data import (
     get_data_item,
     is_data_equal,
     merge_data,
 )
-from supervision.detection.utils.iou_and_nms import (
-    OverlapMetric,
-    box_non_max_suppression,
+from supervision.detection.core import Detections
+from supervision.detection.overlap.iou import OverlapMetric
+from supervision.detection.overlap.nms import _box_non_max_suppression
+from supervision.detection.shapes._typing import (
+    _DetectionDataType,
+    _DetectionDataValueType,
+    _is_bool_list,
+    _is_scalar_row_index,
 )
 from supervision.utils.internal import _to_numpy
 from supervision.validators import _validate_data, _validate_keypoints_fields
@@ -145,15 +145,19 @@ def _normalize_row_index(
     - list of bool                     -> np.flatnonzero(np.array(i))
     - slice, list of ints, 1-D ndarray -> returned as-is
     """
-    if isinstance(i, (int, np.integer)):
-        return cast(_NormalizedRowIndex, np.array([int(i)]))
-    if isinstance(i, np.ndarray) and i.dtype == bool:
-        return cast(_NormalizedRowIndex, np.flatnonzero(i.ravel()))
-    if isinstance(i, np.ndarray) and i.ndim == 0:
-        return cast(_NormalizedRowIndex, i.reshape(1))
-    if isinstance(i, list) and i and all(isinstance(x, bool) for x in i):
-        return cast(_NormalizedRowIndex, np.flatnonzero(np.array(i)))
-    return i
+    if isinstance(i, np.ndarray):
+        if i.dtype == bool:
+            return np.flatnonzero(i.ravel())
+        if i.ndim == 0:
+            return i.reshape(1)
+        return i
+    if isinstance(i, list):
+        if i and all(isinstance(x, bool) for x in i):
+            return np.flatnonzero(np.array(i))
+        return i
+    if _is_scalar_row_index(i):
+        return np.array([int(i)])
+    return cast(_NormalizedRowIndex, i)
 
 
 @dataclass(init=False)
@@ -1270,9 +1274,12 @@ class KeyPoints:
             containing the selected rows or anchors.
 
         Raises:
-            IndexError: If a nonempty one-dimensional boolean mask does not
-                match the selected axis. Anchor selection on
-                :meth:`~supervision.key_points.core.KeyPoints.empty` stays empty.
+            IndexError:
+                - A nonempty one-dimensional boolean row mask has a different
+                  length from the object count.
+                - A nonempty one-dimensional boolean anchor mask has a different
+                  length from the keypoint count. Anchor selection on
+                  :meth:`~supervision.key_points.core.KeyPoints.empty` stays empty.
 
         Example:
             ```pycon
@@ -1301,24 +1308,12 @@ class KeyPoints:
 
         if isinstance(i, int):
             i = [i]
-        elif (
-            isinstance(i, np.ndarray)
-            and i.ndim == 0
-            and np.issubdtype(i.dtype, np.integer)
-        ):
-            i = i.reshape(1)
+        elif isinstance(i, np.ndarray) and _is_scalar_row_index(i):
+            i = cast(npt.NDArray[Any], i).reshape(1)
 
-        if (
-            isinstance(i, list)
-            and i
-            and all(isinstance(x, (bool, np.bool_)) for x in i)
-        ):
+        if _is_bool_list(i):
             i = np.array(i)
-        if (
-            isinstance(j, list)
-            and j
-            and all(isinstance(x, (bool, np.bool_)) for x in j)
-        ):
+        if _is_bool_list(j):
             j = np.array(j)
 
         if isinstance(i, np.ndarray) and i.dtype == bool:
@@ -1723,6 +1718,24 @@ class KeyPoints:
             data=data,
         )
 
+    def _usable_mask(self) -> npt.NDArray[np.bool_]:
+        """Return the ``(n, m)`` mask of key points whose x/y position can be used.
+
+        A key point is usable when its x/y coordinates are finite, are not exactly
+        ``[0, 0]`` (the marker some frameworks use for a missing point), and, when
+        ``visible`` is set, it is marked visible; callers hide unreliable key points
+        that way instead of removing them. An extra coordinate such as depth is
+        ignored. :meth:`~supervision.key_points.core.KeyPoints.with_nms`,
+        :meth:`~supervision.key_points.core.KeyPoints.as_detections` and
+        :func:`~supervision.key_points.angles.joint_angles` share this rule.
+        """
+        xy = self.xy[..., :2]
+        not_missing = ~np.all(xy == 0, axis=-1)
+        usable: npt.NDArray[np.bool_] = not_missing & np.isfinite(xy).all(axis=-1)
+        if self.visible is not None:
+            usable &= self.visible.astype(bool)
+        return usable
+
     def with_nms(
         self,
         threshold: float = 0.5,
@@ -1812,11 +1825,8 @@ class KeyPoints:
         # A non-finite keypoint marks an undetected joint, so it must not reach the
         # box: `xy == 0` does not catch it and `np.min`/`np.max` propagate it into
         # every corner, leaving an all-`NaN` box that compares False against every
-        # IoU threshold and therefore suppresses nothing. `as_detections` applies
-        # the same rule.
-        valid = ~np.all(xy == 0, axis=-1) & np.isfinite(xy).all(axis=-1)
-        if self.visible is not None:
-            valid = valid & self.visible
+        # IoU threshold and therefore suppresses nothing.
+        valid = self._usable_mask()
         has_valid = valid.any(axis=1)
         x_min = np.min(np.where(valid, xy[..., 0], np.inf), axis=1, initial=np.inf)
         y_min = np.min(np.where(valid, xy[..., 1], np.inf), axis=1, initial=np.inf)
@@ -1839,7 +1849,7 @@ class KeyPoints:
                 ]
             )
 
-        keep = box_non_max_suppression(
+        keep = _box_non_max_suppression(
             predictions=predictions,
             iou_threshold=threshold,
             overlap_metric=overlap_metric,
@@ -1923,17 +1933,11 @@ class KeyPoints:
             return detections.select(np.zeros(count, dtype=bool))
 
         xy = self.xy[..., :2]
+        valid = self._usable_mask()  # (N, M)
         if indices is not None:
             xy = xy[:, indices, :]
-
-        # [0, 0] is used by some frameworks to indicate a missing keypoint. Non-finite
-        # coordinates cannot form a valid detection box, so both cases are excluded.
-        valid = ~np.all(xy == 0, axis=2) & np.isfinite(xy).all(axis=2)  # (N, M)
-        # Callers hide unreliable keypoints through `visible` instead of removing
-        # them; `with_nms` already builds its boxes from visible keypoints only.
-        if self.visible is not None:
-            valid &= self.visible if indices is None else self.visible[:, indices]
-        has_valid = valid.any(axis=1)  # (N,)
+            valid = valid[:, indices]
+        has_valid = cast(npt.NDArray[np.bool_], valid.any(axis=1))  # (N,)
 
         x, y = xy[:, :, 0], xy[:, :, 1]
         x_min = np.where(valid, x, np.inf).min(axis=1)

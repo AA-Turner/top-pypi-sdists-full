@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: openviking-sdk
-Version: 0.1.22
+Version: 0.1.23
 Summary: Lightweight Python HTTP SDK for OpenViking
 License: Apache-2.0
 Classifier: License :: OSI Approved :: Apache Software License

@@ -210,6 +210,12 @@ def unmarshal_Deployment(data: Any) -> Deployment:
     else:
         args["region"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("error_message", None)
     if field is not None:
         args["error_message"] = field
@@ -391,6 +397,12 @@ def unmarshal_Model(data: Any) -> Model:
         args["size_bytes"] = field
     else:
         args["size_bytes"] = 0
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("error_message", None)
     if field is not None:

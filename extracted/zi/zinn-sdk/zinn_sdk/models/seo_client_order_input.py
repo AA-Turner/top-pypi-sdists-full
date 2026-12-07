@@ -40,7 +40,8 @@ class SeoClientOrderInput:
         allowance_override (bool | Unset):
         search_engines (list[SeoClientOrderInputSearchEnginesItem] | Unset): Engines the keywords are tracked on (ruling
             R6). Google is always first; omit it to use the country's map (KR: google + naver). An engine the rank supplier
-            does not cover is dropped. Each keyword is searched once per engine and reported per engine.
+            does not cover is dropped. Each keyword is searched once per engine and reported per engine. `bing` is offered
+            everywhere (the desk's "Also track on Bing"); each extra engine is one more `rank_check` per keyword per report.
         keywords (list[SeoClientKeyword] | Unset):
         saved_as (str | Unset):
         main_language (str | Unset):

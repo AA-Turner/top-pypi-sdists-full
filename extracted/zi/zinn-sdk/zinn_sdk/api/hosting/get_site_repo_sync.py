@@ -1,5 +1,5 @@
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 from uuid import UUID
 
@@ -26,11 +26,17 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Error | SiteRepoSync | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Any | Error | SiteRepoSync | None:
     if response.status_code == 200:
         response_200 = SiteRepoSync.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 204:
+        response_204 = cast(Any, None)
+        return response_204
 
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
@@ -60,7 +66,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | SiteRepoSync]:
+) -> Response[Any | Error | SiteRepoSync]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -73,14 +79,15 @@ def sync_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteRepoSync]:
+) -> Response[Any | Error | SiteRepoSync]:
     """Two-way sync settings, state and recent runs for a site.
 
      Whether this site's own files are committed back to its repository, where the sync currently stands,
     and the last runs. `available` is false when the customer has not connected their own account — two-
     way sync is free but only ever writes to a repository on an account the customer owns, so a pooled
     account of ours is never enough. `state` of `conflict` or `adopt` means the sync is HELD, waiting
-    for the customer to choose; it is not an error and it will not clear itself. Requires `sites.view`.
+    for the customer to choose; it is not an error and it will not clear itself. A 204 with no body
+    means no repository is connected, so there is nothing to sync. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -91,7 +98,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteRepoSync]
+        Response[Any | Error | SiteRepoSync]
     """
 
     kwargs = _get_kwargs(
@@ -109,14 +116,15 @@ def sync(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteRepoSync | None:
+) -> Any | Error | SiteRepoSync | None:
     """Two-way sync settings, state and recent runs for a site.
 
      Whether this site's own files are committed back to its repository, where the sync currently stands,
     and the last runs. `available` is false when the customer has not connected their own account — two-
     way sync is free but only ever writes to a repository on an account the customer owns, so a pooled
     account of ours is never enough. `state` of `conflict` or `adopt` means the sync is HELD, waiting
-    for the customer to choose; it is not an error and it will not clear itself. Requires `sites.view`.
+    for the customer to choose; it is not an error and it will not clear itself. A 204 with no body
+    means no repository is connected, so there is nothing to sync. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -127,7 +135,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteRepoSync
+        Any | Error | SiteRepoSync
     """
 
     return sync_detailed(
@@ -140,14 +148,15 @@ async def asyncio_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteRepoSync]:
+) -> Response[Any | Error | SiteRepoSync]:
     """Two-way sync settings, state and recent runs for a site.
 
      Whether this site's own files are committed back to its repository, where the sync currently stands,
     and the last runs. `available` is false when the customer has not connected their own account — two-
     way sync is free but only ever writes to a repository on an account the customer owns, so a pooled
     account of ours is never enough. `state` of `conflict` or `adopt` means the sync is HELD, waiting
-    for the customer to choose; it is not an error and it will not clear itself. Requires `sites.view`.
+    for the customer to choose; it is not an error and it will not clear itself. A 204 with no body
+    means no repository is connected, so there is nothing to sync. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -158,7 +167,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteRepoSync]
+        Response[Any | Error | SiteRepoSync]
     """
 
     kwargs = _get_kwargs(
@@ -174,14 +183,15 @@ async def asyncio(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteRepoSync | None:
+) -> Any | Error | SiteRepoSync | None:
     """Two-way sync settings, state and recent runs for a site.
 
      Whether this site's own files are committed back to its repository, where the sync currently stands,
     and the last runs. `available` is false when the customer has not connected their own account — two-
     way sync is free but only ever writes to a repository on an account the customer owns, so a pooled
     account of ours is never enough. `state` of `conflict` or `adopt` means the sync is HELD, waiting
-    for the customer to choose; it is not an error and it will not clear itself. Requires `sites.view`.
+    for the customer to choose; it is not an error and it will not clear itself. A 204 with no body
+    means no repository is connected, so there is nothing to sync. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -192,7 +202,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteRepoSync
+        Any | Error | SiteRepoSync
     """
 
     return (

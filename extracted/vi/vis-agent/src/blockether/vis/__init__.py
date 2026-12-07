@@ -5,13 +5,13 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING
 
 if _TYPE_CHECKING:
     from blockether.vis import (
+        access,
         activity,
         aio,
         brand,
         context,
         contracts,
         errors,
-        evals,
         events,
         fs,
         hitl,
@@ -64,12 +64,12 @@ _OBJECTS = {
     "AsyncAgent": "_agent",
 }
 _MODULES = {
+    "access",
     "activity",
     "brand",
     "context",
     "contracts",
     "errors",
-    "evals",
     "events",
     "fs",
     "hitl",
@@ -106,13 +106,13 @@ __all__ = [
     "Bash",
     "View",
     "Voice",
+    "access",
     "activity",
     "aio",
     "brand",
     "context",
     "contracts",
     "errors",
-    "evals",
     "events",
     "fs",
     "hitl",

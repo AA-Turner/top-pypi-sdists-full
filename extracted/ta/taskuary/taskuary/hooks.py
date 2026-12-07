@@ -419,6 +419,11 @@ def _events(t, p: dict) -> None:
             if r['Kind'] in kinds and (r.get('Source') or 'api') != 'screen':
                 ws.record(st, tid, sid, 'answered', request_id=r['RequestId'], text=why, source='hook')
     try:
+        if ev in ('PostToolUse', 'PostToolUseFailure'):
+            # ...a call the wall refused at a folder of his: that folder's card (readgate.refused, every road's one read); his press tells it
+            from . import readgate
+            try: readgate.refused(st, tid, sid, [p.get('tool_response'), p.get('error')], write=str(p.get('tool_name') or '') in readgate.WRITE_TOOLS)
+            except Exception as e: logger.warning(f'task {tid}: no card for a folder the wall refused - {e}')
         if ev == 'UserPromptSubmit':
             # the turn at work began now: its clock in the chat (codingchat.live_of `turnStarted`) - an ACP session's own turn set it already, once
             if not getattr(t, 'acp', False): t.turn_at = time.time()
@@ -803,7 +808,7 @@ def safety(payload: dict, sid: str = '', task: str = '') -> dict:
     out = shellgate.check(st, t.task_id, t.sid, cmd, tool if cmd else 'Bash', cwd, about=str(inp.get('description') or ''), reads=[ask], waits=True)
     if not out.get('wait'): return dec(False)
     got, said = presswait.wait(out['wait'], PRESS_WAIT - 30, gone=lambda: getattr(t, 'alive', True) is False)
-    return dec(True) if got == presswait.APPROVED else dec(False, said if got == presswait.DISMISSED else '')
+    return dec(True) if got == presswait.APPROVED else dec(False, said if got in (presswait.DISMISSED, presswait.RAN) else '')
 
 
 def own_gate(payload: dict) -> bool:
@@ -960,14 +965,15 @@ def pressed(payload: dict, token: str, held: dict, sid: str = '', task: str = ''
         from .agenttools import wait_for
         said = wait_for(t.store, t.task_id, [held['hold']], gone=lambda: getattr(t, 'alive', True) is False) if t is not None and getattr(t, 'store', None) else None
         if not said: return bare
-        came = f"Not run by you - it was the owner's card, and Taskuary did it at his press. What came of it:\n{said}"     # ...his press's result, not a no
-        return gate.deny(came)
+        from .card import failed                                  # ...his press's result, not a no (gate.press_did)
+        cmd = str((payload.get('tool_input') or {}).get('command') or '')
+        return gate.deny(gate.press_did(f"`{cmd[:200]}`" if cmd else 'That step', said, failed(t.store.get_review(held['hold']) or {})))
     got, said = presswait.wait(token, PRESS_WAIT - 30, gone=lambda: t is not None and getattr(t, 'alive', True) is False)
     if got == presswait.APPROVED:
         if str(payload.get('tool_name') or '') in readgate.WRITE_TOOLS:        # ...what it was let write is its own work (readgate.wrote)
             readgate.wrote(getattr(t, 'task_id', None), readgate.tool_paths(payload.get('tool_input') or {}, cwd=str(payload.get('cwd') or '')))
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'allow', 'permissionDecisionReason': 'the owner approved it on his card'}}
-    return gate.deny(said) if got == presswait.DISMISSED and said else bare
+    return gate.deny(said) if got in (presswait.DISMISSED, presswait.RAN) and said else bare
 
 
 def _outside(tool: str):

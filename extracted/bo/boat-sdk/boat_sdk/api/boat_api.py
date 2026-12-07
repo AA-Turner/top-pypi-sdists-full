@@ -56,6 +56,10 @@ from boat_sdk.models.credential_id import CredentialId
 from boat_sdk.models.credential_profile_deleted_response import CredentialProfileDeletedResponse
 from boat_sdk.models.credential_profile_list_response import CredentialProfileListResponse
 from boat_sdk.models.credential_profile_response import CredentialProfileResponse
+from boat_sdk.models.customer_key_challenge200_response import CustomerKeyChallenge200Response
+from boat_sdk.models.customer_key_challenge_request import CustomerKeyChallengeRequest
+from boat_sdk.models.customer_key_register_request import CustomerKeyRegisterRequest
+from boat_sdk.models.customer_key_status import CustomerKeyStatus
 from boat_sdk.models.data_retention_policy_response import DataRetentionPolicyResponse
 from boat_sdk.models.data_retention_update_request import DataRetentionUpdateRequest
 from boat_sdk.models.deletion_operation_list_response import DeletionOperationListResponse
@@ -85,6 +89,7 @@ from boat_sdk.models.fork_request import ForkRequest
 from boat_sdk.models.host_port_request import HostPortRequest
 from boat_sdk.models.host_port_response import HostPortResponse
 from boat_sdk.models.limits_response import LimitsResponse
+from boat_sdk.models.list_customer_key_rewraps200_response import ListCustomerKeyRewraps200Response
 from boat_sdk.models.me_response import MeResponse
 from boat_sdk.models.named_snapshot_deleted_response import NamedSnapshotDeletedResponse
 from boat_sdk.models.named_snapshot_info_response import NamedSnapshotInfoResponse
@@ -137,6 +142,8 @@ from boat_sdk.models.steer_request import SteerRequest
 from boat_sdk.models.steer_response import SteerResponse
 from boat_sdk.models.stop_operation_response import StopOperationResponse
 from boat_sdk.models.stop_request import StopRequest
+from boat_sdk.models.store_customer_key_rewraps200_response import StoreCustomerKeyRewraps200Response
+from boat_sdk.models.store_customer_key_rewraps_request import StoreCustomerKeyRewrapsRequest
 from boat_sdk.models.telemetry_response import TelemetryResponse
 from boat_sdk.models.telemetry_set_request import TelemetrySetRequest
 from boat_sdk.models.telemetry_set_response import TelemetrySetResponse
@@ -6503,6 +6510,283 @@ class BoatApi:
 
 
     @validate_call
+    def customer_key_challenge(
+        self,
+        customer_key_challenge_request: CustomerKeyChallengeRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> CustomerKeyChallenge200Response:
+        """Get a proof-of-possession challenge
+
+        32 random bytes encrypted (age) to `publicKey`. Decrypt them with the private key and send them back, base64, as `proof.answer` with `proof.token`. Valid for 10 minutes.
+
+        :param customer_key_challenge_request: (required)
+        :type customer_key_challenge_request: CustomerKeyChallengeRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._customer_key_challenge_serialize(
+            customer_key_challenge_request=customer_key_challenge_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyChallenge200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def customer_key_challenge_with_http_info(
+        self,
+        customer_key_challenge_request: CustomerKeyChallengeRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[CustomerKeyChallenge200Response]:
+        """Get a proof-of-possession challenge
+
+        32 random bytes encrypted (age) to `publicKey`. Decrypt them with the private key and send them back, base64, as `proof.answer` with `proof.token`. Valid for 10 minutes.
+
+        :param customer_key_challenge_request: (required)
+        :type customer_key_challenge_request: CustomerKeyChallengeRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._customer_key_challenge_serialize(
+            customer_key_challenge_request=customer_key_challenge_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyChallenge200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def customer_key_challenge_without_preload_content(
+        self,
+        customer_key_challenge_request: CustomerKeyChallengeRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Get a proof-of-possession challenge
+
+        32 random bytes encrypted (age) to `publicKey`. Decrypt them with the private key and send them back, base64, as `proof.answer` with `proof.token`. Valid for 10 minutes.
+
+        :param customer_key_challenge_request: (required)
+        :type customer_key_challenge_request: CustomerKeyChallengeRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._customer_key_challenge_serialize(
+            customer_key_challenge_request=customer_key_challenge_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyChallenge200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _customer_key_challenge_serialize(
+        self,
+        customer_key_challenge_request,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if customer_key_challenge_request is not None:
+            _body_params = customer_key_challenge_request
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/account/key/challenge',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
     def delete_credential_account(
         self,
         profile: Annotated[StrictStr, Field(description="Profile id or name.")],
@@ -11397,6 +11681,550 @@ class BoatApi:
 
 
     @validate_call
+    def disable_customer_key(
+        self,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> CustomerKeyStatus:
+        """Stop locking new data
+
+        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._disable_customer_key_serialize(
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def disable_customer_key_with_http_info(
+        self,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[CustomerKeyStatus]:
+        """Stop locking new data
+
+        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._disable_customer_key_serialize(
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def disable_customer_key_without_preload_content(
+        self,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Stop locking new data
+
+        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._disable_customer_key_serialize(
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _disable_customer_key_serialize(
+        self,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='DELETE',
+            resource_path='/account/key',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def enable_customer_key(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> CustomerKeyStatus:
+        """Turn on a customer-held key
+
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._enable_customer_key_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+            '426': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def enable_customer_key_with_http_info(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[CustomerKeyStatus]:
+        """Turn on a customer-held key
+
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._enable_customer_key_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+            '426': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def enable_customer_key_without_preload_content(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Turn on a customer-held key
+
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._enable_customer_key_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+            '426': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _enable_customer_key_serialize(
+        self,
+        customer_key_register_request,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if customer_key_register_request is not None:
+            _body_params = customer_key_register_request
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/account/key',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
     def environments(
         self,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
@@ -11689,6 +12517,7 @@ class BoatApi:
         sort: Annotated[Optional[StrictStr], Field(description="Sort direction for cursor pagination.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         if_none_match: Annotated[Optional[StrictStr], Field(description="The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.")] = None,
         _request_timeout: Union[
             None,
@@ -11719,6 +12548,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param if_none_match: The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.
         :type if_none_match: str
         :param _request_timeout: timeout setting for this request. If one
@@ -11750,6 +12581,7 @@ class BoatApi:
             sort=sort,
             type=type,
             conversation=conversation,
+            tools=tools,
             if_none_match=if_none_match,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -11784,6 +12616,7 @@ class BoatApi:
         sort: Annotated[Optional[StrictStr], Field(description="Sort direction for cursor pagination.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         if_none_match: Annotated[Optional[StrictStr], Field(description="The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.")] = None,
         _request_timeout: Union[
             None,
@@ -11814,6 +12647,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param if_none_match: The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.
         :type if_none_match: str
         :param _request_timeout: timeout setting for this request. If one
@@ -11845,6 +12680,7 @@ class BoatApi:
             sort=sort,
             type=type,
             conversation=conversation,
+            tools=tools,
             if_none_match=if_none_match,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -11879,6 +12715,7 @@ class BoatApi:
         sort: Annotated[Optional[StrictStr], Field(description="Sort direction for cursor pagination.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         if_none_match: Annotated[Optional[StrictStr], Field(description="The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.")] = None,
         _request_timeout: Union[
             None,
@@ -11909,6 +12746,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only return events for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox. See [Integrated agents](/integrated-agents).
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param if_none_match: The `ETag` of the last page you read. If the page is unchanged, the answer is `304` with no body.
         :type if_none_match: str
         :param _request_timeout: timeout setting for this request. If one
@@ -11940,6 +12779,7 @@ class BoatApi:
             sort=sort,
             type=type,
             conversation=conversation,
+            tools=tools,
             if_none_match=if_none_match,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -11969,6 +12809,7 @@ class BoatApi:
         sort,
         type,
         conversation,
+        tools,
         if_none_match,
         _request_auth,
         _content_type,
@@ -12013,6 +12854,10 @@ class BoatApi:
         if conversation is not None:
             
             _query_params.append(('conversation', conversation))
+            
+        if tools is not None:
+            
+            _query_params.append(('tools', tools))
             
         # process the header parameters
         if if_none_match is not None:
@@ -12060,6 +12905,7 @@ class BoatApi:
         cursor: Annotated[Optional[StrictStr], Field(description="Send the events after this cursor first. Use the `cursor` of an `event` or `reconnect` line, or a cursor of `GET /events`. Omit to start now.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`. Text deltas are sent only when `response` passes the filter.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         prompt_id: Annotated[Optional[StrictStr], Field(description="Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.")] = None,
         _request_timeout: Union[
             None,
@@ -12086,6 +12932,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param prompt_id: Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.
         :type prompt_id: str
         :param _request_timeout: timeout setting for this request. If one
@@ -12115,6 +12963,7 @@ class BoatApi:
             cursor=cursor,
             type=type,
             conversation=conversation,
+            tools=tools,
             prompt_id=prompt_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -12147,6 +12996,7 @@ class BoatApi:
         cursor: Annotated[Optional[StrictStr], Field(description="Send the events after this cursor first. Use the `cursor` of an `event` or `reconnect` line, or a cursor of `GET /events`. Omit to start now.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`. Text deltas are sent only when `response` passes the filter.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         prompt_id: Annotated[Optional[StrictStr], Field(description="Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.")] = None,
         _request_timeout: Union[
             None,
@@ -12173,6 +13023,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param prompt_id: Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.
         :type prompt_id: str
         :param _request_timeout: timeout setting for this request. If one
@@ -12202,6 +13054,7 @@ class BoatApi:
             cursor=cursor,
             type=type,
             conversation=conversation,
+            tools=tools,
             prompt_id=prompt_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -12234,6 +13087,7 @@ class BoatApi:
         cursor: Annotated[Optional[StrictStr], Field(description="Send the events after this cursor first. Use the `cursor` of an `event` or `reconnect` line, or a cursor of `GET /events`. Omit to start now.")] = None,
         type: Annotated[Optional[StrictStr], Field(description="Comma-separated event type filter, for example `prompt,response,steer`. Text deltas are sent only when `response` passes the filter.")] = None,
         conversation: Annotated[Optional[StrictStr], Field(description="Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.")] = None,
+        tools: Annotated[Optional[StrictStr], Field(description="`names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.")] = None,
         prompt_id: Annotated[Optional[StrictStr], Field(description="Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.")] = None,
         _request_timeout: Union[
             None,
@@ -12260,6 +13114,8 @@ class BoatApi:
         :type type: str
         :param conversation: Only send events and text for this conversation id. Repeat the parameter (or comma-separate) for several. Omit to stream every conversation on the sandbox.
         :type conversation: str
+        :param tools: `names`: each record of `data.tools` holds only `use.id` and `use.name`, with no tool input and no result. Use it when you show no tool input or output: the answer is smaller and faster.
+        :type tools: str
         :param prompt_id: Only send the events and text of this prompt. The stream then ends with a `done` line when the prompt ends.
         :type prompt_id: str
         :param _request_timeout: timeout setting for this request. If one
@@ -12289,6 +13145,7 @@ class BoatApi:
             cursor=cursor,
             type=type,
             conversation=conversation,
+            tools=tools,
             prompt_id=prompt_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -12316,6 +13173,7 @@ class BoatApi:
         cursor,
         type,
         conversation,
+        tools,
         prompt_id,
         _request_auth,
         _content_type,
@@ -12352,6 +13210,10 @@ class BoatApi:
         if conversation is not None:
             
             _query_params.append(('conversation', conversation))
+            
+        if tools is not None:
+            
+            _query_params.append(('tools', tools))
             
         if prompt_id is not None:
             
@@ -15265,6 +16127,270 @@ class BoatApi:
         return self.api_client.param_serialize(
             method='GET',
             resource_path='/sandboxes/{sandboxId}/command-history/{commandId}',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def get_customer_key(
+        self,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> CustomerKeyStatus:
+        """Get the customer-held key status
+
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_customer_key_serialize(
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def get_customer_key_with_http_info(
+        self,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[CustomerKeyStatus]:
+        """Get the customer-held key status
+
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_customer_key_serialize(
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def get_customer_key_without_preload_content(
+        self,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Get the customer-held key status
+
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_customer_key_serialize(
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '401': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _get_customer_key_serialize(
+        self,
+        x_boat_org,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        if x_boat_org is not None:
+            _header_params['X-Boat-Org'] = x_boat_org
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/account/key',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -19671,6 +20797,7 @@ class BoatApi:
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
         team_id: Annotated[Optional[StrictStr], Field(description="Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -19694,6 +20821,8 @@ class BoatApi:
         :type x_boat_org: str
         :param team_id: Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.
         :type team_id: str
+        :param include: Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.
+        :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -19720,6 +20849,7 @@ class BoatApi:
             org=org,
             x_boat_org=x_boat_org,
             team_id=team_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -19747,6 +20877,7 @@ class BoatApi:
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
         team_id: Annotated[Optional[StrictStr], Field(description="Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -19770,6 +20901,8 @@ class BoatApi:
         :type x_boat_org: str
         :param team_id: Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.
         :type team_id: str
+        :param include: Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.
+        :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -19796,6 +20929,7 @@ class BoatApi:
             org=org,
             x_boat_org=x_boat_org,
             team_id=team_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -19823,6 +20957,7 @@ class BoatApi:
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
         team_id: Annotated[Optional[StrictStr], Field(description="Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -19846,6 +20981,8 @@ class BoatApi:
         :type x_boat_org: str
         :param team_id: Legacy alias for `org`. Takes precedence over `org` / `X-Boat-Org` when set.
         :type team_id: str
+        :param include: Optional fields of the answer. `features`: the answer holds `features`, each plan feature and whether this wallet has it. Without it, the answer has the fields that it had before.
+        :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -19872,6 +21009,7 @@ class BoatApi:
             org=org,
             x_boat_org=x_boat_org,
             team_id=team_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -19894,6 +21032,7 @@ class BoatApi:
         org,
         x_boat_org,
         team_id,
+        include,
         _request_auth,
         _content_type,
         _headers,
@@ -19903,6 +21042,7 @@ class BoatApi:
         _host = None
 
         _collection_formats: Dict[str, str] = {
+            'include': 'csv',
         }
 
         _path_params: Dict[str, str] = {}
@@ -19923,6 +21063,10 @@ class BoatApi:
         if team_id is not None:
             
             _query_params.append(('teamId', team_id))
+            
+        if include is not None:
+            
+            _query_params.append(('include', include))
             
         # process the header parameters
         if x_boat_org is not None:
@@ -20485,6 +21629,283 @@ class BoatApi:
         return self.api_client.param_serialize(
             method='GET',
             resource_path='/credential-profiles',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def list_customer_key_rewraps(
+        self,
+        limit: Optional[Annotated[int, Field(le=500, strict=True, ge=1)]] = None,
+        after: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ListCustomerKeyRewraps200Response:
+        """List data keys still under an old key
+
+
+        :param limit:
+        :type limit: int
+        :param after:
+        :type after: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._list_customer_key_rewraps_serialize(
+            limit=limit,
+            after=after,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "ListCustomerKeyRewraps200Response",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def list_customer_key_rewraps_with_http_info(
+        self,
+        limit: Optional[Annotated[int, Field(le=500, strict=True, ge=1)]] = None,
+        after: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[ListCustomerKeyRewraps200Response]:
+        """List data keys still under an old key
+
+
+        :param limit:
+        :type limit: int
+        :param after:
+        :type after: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._list_customer_key_rewraps_serialize(
+            limit=limit,
+            after=after,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "ListCustomerKeyRewraps200Response",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def list_customer_key_rewraps_without_preload_content(
+        self,
+        limit: Optional[Annotated[int, Field(le=500, strict=True, ge=1)]] = None,
+        after: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """List data keys still under an old key
+
+
+        :param limit:
+        :type limit: int
+        :param after:
+        :type after: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._list_customer_key_rewraps_serialize(
+            limit=limit,
+            after=after,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "ListCustomerKeyRewraps200Response",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _list_customer_key_rewraps_serialize(
+        self,
+        limit,
+        after,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        if limit is not None:
+            
+            _query_params.append(('limit', limit))
+            
+        if after is not None:
+            
+            _query_params.append(('after', after))
+            
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/account/key/rotation/wraps',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -24454,7 +25875,7 @@ class BoatApi:
     ) -> Recover200Response:
         """Recover a sandbox that stopped responding
 
-        Power-cycle the machine of a sandbox that stopped answering. The disk is not touched. The sandbox usually answers again within 1-2 minutes and then saves your work by itself; `sandbox.recovered` fires when it does.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `no_machine`: the sandbox has no machine. Resume it instead. - `recover_unsupported`: its machine cannot be power-cycled. Wait for it to   answer, or stop it with `{\"force\": true}` and resume it from its last   good snapshot. With no snapshot, a forced stop loses everything. - `reset_failed`: the power-cycle failed. Reply to the incident email. 
+        Bring back a sandbox that stopped answering. The call answers at once; the work runs in the background. `sandbox.recovered` fires when it answers again. - Its machine runs: boat restarts the boat agent, then the machine if the   sandbox still does not answer after 2 minutes. The disk is kept. - Its machine is gone: boat moves the sandbox to a new machine from its last   snapshot. Anything written after that snapshot is lost. `message` gives   its time.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `node_unreachable`: the server that holds its disk does not answer, so the   disk can come back. Wait, or stop it with `{\"force\": true}` and resume it   from its last snapshot. - `no_snapshot`: its machine is gone and it never completed a snapshot.   Contact support. - `no_machine`, `sandbox_stopped`: the sandbox is stopped or stopping. Resume it. - `sandbox_asleep`: the sandbox sleeps. Resume it. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -24524,7 +25945,7 @@ class BoatApi:
     ) -> ApiResponse[Recover200Response]:
         """Recover a sandbox that stopped responding
 
-        Power-cycle the machine of a sandbox that stopped answering. The disk is not touched. The sandbox usually answers again within 1-2 minutes and then saves your work by itself; `sandbox.recovered` fires when it does.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `no_machine`: the sandbox has no machine. Resume it instead. - `recover_unsupported`: its machine cannot be power-cycled. Wait for it to   answer, or stop it with `{\"force\": true}` and resume it from its last   good snapshot. With no snapshot, a forced stop loses everything. - `reset_failed`: the power-cycle failed. Reply to the incident email. 
+        Bring back a sandbox that stopped answering. The call answers at once; the work runs in the background. `sandbox.recovered` fires when it answers again. - Its machine runs: boat restarts the boat agent, then the machine if the   sandbox still does not answer after 2 minutes. The disk is kept. - Its machine is gone: boat moves the sandbox to a new machine from its last   snapshot. Anything written after that snapshot is lost. `message` gives   its time.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `node_unreachable`: the server that holds its disk does not answer, so the   disk can come back. Wait, or stop it with `{\"force\": true}` and resume it   from its last snapshot. - `no_snapshot`: its machine is gone and it never completed a snapshot.   Contact support. - `no_machine`, `sandbox_stopped`: the sandbox is stopped or stopping. Resume it. - `sandbox_asleep`: the sandbox sleeps. Resume it. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -24594,7 +26015,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Recover a sandbox that stopped responding
 
-        Power-cycle the machine of a sandbox that stopped answering. The disk is not touched. The sandbox usually answers again within 1-2 minutes and then saves your work by itself; `sandbox.recovered` fires when it does.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `no_machine`: the sandbox has no machine. Resume it instead. - `recover_unsupported`: its machine cannot be power-cycled. Wait for it to   answer, or stop it with `{\"force\": true}` and resume it from its last   good snapshot. With no snapshot, a forced stop loses everything. - `reset_failed`: the power-cycle failed. Reply to the incident email. 
+        Bring back a sandbox that stopped answering. The call answers at once; the work runs in the background. `sandbox.recovered` fires when it answers again. - Its machine runs: boat restarts the boat agent, then the machine if the   sandbox still does not answer after 2 minutes. The disk is kept. - Its machine is gone: boat moves the sandbox to a new machine from its last   snapshot. Anything written after that snapshot is lost. `message` gives   its time.  Refused with `409`: - `sandbox_is_reachable`: the sandbox answers normally. - `too_soon`: a recover started less than 10 minutes ago. - `node_unreachable`: the server that holds its disk does not answer, so the   disk can come back. Wait, or stop it with `{\"force\": true}` and resume it   from its last snapshot. - `no_snapshot`: its machine is gone and it never completed a snapshot.   Contact support. - `no_machine`, `sandbox_stopped`: the sandbox is stopped or stopping. Resume it. - `sandbox_asleep`: the sandbox sleeps. Resume it. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -32268,6 +33689,286 @@ class BoatApi:
 
 
     @validate_call
+    def start_customer_key_rotation(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> CustomerKeyStatus:
+        """Start a key rotation
+
+        Register a new public key (with its proof) and make it the key new data locks with. Then re-wrap every data key of the old key: `GET` and `POST /account/key/rotation/wraps`.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._start_customer_key_rotation_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def start_customer_key_rotation_with_http_info(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[CustomerKeyStatus]:
+        """Start a key rotation
+
+        Register a new public key (with its proof) and make it the key new data locks with. Then re-wrap every data key of the old key: `GET` and `POST /account/key/rotation/wraps`.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._start_customer_key_rotation_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def start_customer_key_rotation_without_preload_content(
+        self,
+        customer_key_register_request: CustomerKeyRegisterRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Start a key rotation
+
+        Register a new public key (with its proof) and make it the key new data locks with. Then re-wrap every data key of the old key: `GET` and `POST /account/key/rotation/wraps`.
+
+        :param customer_key_register_request: (required)
+        :type customer_key_register_request: CustomerKeyRegisterRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._start_customer_key_rotation_serialize(
+            customer_key_register_request=customer_key_register_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _start_customer_key_rotation_serialize(
+        self,
+        customer_key_register_request,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if customer_key_register_request is not None:
+            _body_params = customer_key_register_request
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/account/key/rotation',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
     def steer(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
@@ -32608,7 +34309,7 @@ class BoatApi:
     ) -> SandboxActionResponse:
         """Stop and archive sandbox
 
-        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`. A failed attempt shows `failing` with its `error` and is retried until the sandbox archives; commands and prompts you send meanwhile do not cancel it. Only a resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
+        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`, `superseded` or `failed`. A failed attempt shows `failing` with its `error` and is retried; commands and prompts you send meanwhile do not cancel it. A resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  A stop that still fails 5 minutes after the request ends `failed`, with the reason in `error`. If a save attempt runs at that moment, the stop ends when that attempt fails. The sandbox keeps running with all its data. You are not billed until you use or resume the sandbox. Until then, boat keeps trying to save and stop it. Call stop again to start a new stop, or use `force: true`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop: the response carries it with `forced: true`. When the sandbox's saves are failing, the force tries one last save for at most 30 seconds, then stops the sandbox.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -32683,7 +34384,7 @@ class BoatApi:
     ) -> ApiResponse[SandboxActionResponse]:
         """Stop and archive sandbox
 
-        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`. A failed attempt shows `failing` with its `error` and is retried until the sandbox archives; commands and prompts you send meanwhile do not cancel it. Only a resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
+        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`, `superseded` or `failed`. A failed attempt shows `failing` with its `error` and is retried; commands and prompts you send meanwhile do not cancel it. A resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  A stop that still fails 5 minutes after the request ends `failed`, with the reason in `error`. If a save attempt runs at that moment, the stop ends when that attempt fails. The sandbox keeps running with all its data. You are not billed until you use or resume the sandbox. Until then, boat keeps trying to save and stop it. Call stop again to start a new stop, or use `force: true`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop: the response carries it with `forced: true`. When the sandbox's saves are failing, the force tries one last save for at most 30 seconds, then stops the sandbox.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -32758,7 +34459,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Stop and archive sandbox
 
-        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`. A failed attempt shows `failing` with its `error` and is retried until the sandbox archives; commands and prompts you send meanwhile do not cancel it. Only a resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
+        Stop active work and archive/snapshot the sandbox for later resume or fork.  A stop always saves the sandbox's disk first. If that save is failing, the stop is refused and the sandbox keeps running so your work is not discarded, we retry automatically and email you. You are not billed for time spent in that state.  The stop is an operation: the response and the sandbox carry it as `stop`, with an `id` and a `status`. Poll `GET /sandboxes/{sandboxId}` until `stop.status` is `completed`, `superseded` or `failed`. A failed attempt shows `failing` with its `error` and is retried; commands and prompts you send meanwhile do not cancel it. A resume ends it early (`superseded`). Calling stop again while one is pending returns the same `id`.  A stop that still fails 5 minutes after the request ends `failed`, with the reason in `error`. If a save attempt runs at that moment, the stop ends when that attempt fails. The sandbox keeps running with all its data. You are not billed until you use or resume the sandbox. Until then, boat keeps trying to save and stop it. Call stop again to start a new stop, or use `force: true`.  Set `force: true` to stop anyway, keeping the last successful snapshot and losing everything written since then. This is irreversible; only reach for it after a stop has already failed. A force on a stop that is already pending escalates that stop: the response carries it with `forced: true`. When the sandbox's saves are failing, the force tries one last save for at most 30 seconds, then stops the sandbox.  A stop never fails because the sandbox is already stopping or stopped: you get `202` with the stop in progress, or `200` with the last stop once the sandbox is stopped. `statusUrl` is the path that reads the stop. 
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -33162,6 +34863,283 @@ class BoatApi:
         return self.api_client.param_serialize(
             method='DELETE',
             resource_path='/sandboxes/{sandboxId}/commands/{processId}',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def store_customer_key_rewraps(
+        self,
+        store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> StoreCustomerKeyRewraps200Response:
+        """Store re-wrapped data keys
+
+        Each item wraps the SAME data key to the new public key. `keyCheck` must equal the stored one (hex of HMAC-SHA256(dataKey, \"boat-key-check:<id>\"), first 16 bytes). When no data key is left under the old key, boat retires it.
+
+        :param store_customer_key_rewraps_request: (required)
+        :type store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._store_customer_key_rewraps_serialize(
+            store_customer_key_rewraps_request=store_customer_key_rewraps_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "StoreCustomerKeyRewraps200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def store_customer_key_rewraps_with_http_info(
+        self,
+        store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[StoreCustomerKeyRewraps200Response]:
+        """Store re-wrapped data keys
+
+        Each item wraps the SAME data key to the new public key. `keyCheck` must equal the stored one (hex of HMAC-SHA256(dataKey, \"boat-key-check:<id>\"), first 16 bytes). When no data key is left under the old key, boat retires it.
+
+        :param store_customer_key_rewraps_request: (required)
+        :type store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._store_customer_key_rewraps_serialize(
+            store_customer_key_rewraps_request=store_customer_key_rewraps_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "StoreCustomerKeyRewraps200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def store_customer_key_rewraps_without_preload_content(
+        self,
+        store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Store re-wrapped data keys
+
+        Each item wraps the SAME data key to the new public key. `keyCheck` must equal the stored one (hex of HMAC-SHA256(dataKey, \"boat-key-check:<id>\"), first 16 bytes). When no data key is left under the old key, boat retires it.
+
+        :param store_customer_key_rewraps_request: (required)
+        :type store_customer_key_rewraps_request: StoreCustomerKeyRewrapsRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._store_customer_key_rewraps_serialize(
+            store_customer_key_rewraps_request=store_customer_key_rewraps_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "StoreCustomerKeyRewraps200Response",
+            '400': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _store_customer_key_rewraps_serialize(
+        self,
+        store_customer_key_rewraps_request,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if store_customer_key_rewraps_request is not None:
+            _body_params = store_customer_key_rewraps_request
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/account/key/rotation/wraps',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -34069,7 +36047,7 @@ class BoatApi:
     ) -> AiProxySettings:
         """Turn the AI credentials proxy on or off
 
-        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. While on, the wallet of the account pays $1 for each UTC day, plus $1 per 1,000 proxied requests, charged to the wallet each sandbox bills. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
+        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. The proxy is free. Turning it on needs the $500 plan or higher (accounts from before December 2026 keep it on any plan); below it, `403` with `error: plan_required`, `requiredPlanDollars` and `billingUrl`. Turning it off never needs a plan. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
 
         :param update_ai_proxy_request: (required)
         :type update_ai_proxy_request: UpdateAiProxyRequest
@@ -34147,7 +36125,7 @@ class BoatApi:
     ) -> ApiResponse[AiProxySettings]:
         """Turn the AI credentials proxy on or off
 
-        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. While on, the wallet of the account pays $1 for each UTC day, plus $1 per 1,000 proxied requests, charged to the wallet each sandbox bills. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
+        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. The proxy is free. Turning it on needs the $500 plan or higher (accounts from before December 2026 keep it on any plan); below it, `403` with `error: plan_required`, `requiredPlanDollars` and `billingUrl`. Turning it off never needs a plan. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
 
         :param update_ai_proxy_request: (required)
         :type update_ai_proxy_request: UpdateAiProxyRequest
@@ -34225,7 +36203,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Turn the AI credentials proxy on or off
 
-        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. While on, the wallet of the account pays $1 for each UTC day, plus $1 per 1,000 proxied requests, charged to the wallet each sandbox bills. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
+        With the proxy on, sandboxes get placeholder keys and base URLs that point at Boat. Boat swaps in the real key on each request. Real keys never enter the sandbox.  Running sandboxes switch at their next start. The proxy is free. Turning it on needs the $500 plan or higher (accounts from before December 2026 keep it on any plan); below it, `403` with `error: plan_required`, `requiredPlanDollars` and `billingUrl`. Turning it off never needs a plan. For an organization, only its owner can change the switch. Needs an API key with `account.admin`. 
 
         :param update_ai_proxy_request: (required)
         :type update_ai_proxy_request: UpdateAiProxyRequest

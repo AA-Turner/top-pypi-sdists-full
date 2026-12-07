@@ -31,6 +31,35 @@ def clamp_max_results(value: int, cap: int) -> int:
     return min(max(1, value), cap)
 
 
+def pagination_hint(page_param: str) -> str:
+    """The shared full-sentence hint for a list tool that pages via
+    next_page_token, taking the tool's own page-size parameter name (#1465): it
+    was previously hand-copied in three tools and drifted out of sync. Every
+    hint passed to the size-cap checks below is a complete sentence ending in
+    `". "` — the shared text after it always starts a fresh, capitalized
+    sentence (#1430)."""
+    return f"Lower {page_param} and paginate via next_page_token. "
+
+
+def finish_list_page(
+    result: dict[str, Any], response: dict[str, Any], *, tool_name: str, page_param: str
+) -> dict[str, Any]:
+    """Finish one page of a list tool that pages via next_page_token (#329): add
+    the API response's `nextPageToken` to `result` as `next_page_token` when
+    there is one, then check the page against the response-size cap with
+    `pagination_hint(page_param)`. A page has no local_path bypass: a smaller
+    page is the fix. Returns `result`."""
+    if npt := response.get("nextPageToken"):
+        result["next_page_token"] = npt
+    enforce_response_size_cap(
+        result,
+        tool_name=tool_name,
+        hint=pagination_hint(page_param),
+        local_path_available=False,
+    )
+    return result
+
+
 def enforce_response_size_cap(
     result: Any,
     *,
@@ -39,7 +68,10 @@ def enforce_response_size_cap(
     local_path_available: bool = True,
     local_path_param: str = "local_path",
 ) -> None:
-    """Raise ValueError if the serialized result exceeds the configured cap."""
+    """Raise ValueError if the serialized result exceeds the configured cap.
+
+    `hint`, when given, is a complete sentence ending in `". "` — the shared
+    text after it always starts a fresh, capitalized sentence (#1430, #1465)."""
     size = len(json.dumps(result))
     if size > MAX_TOOL_RESPONSE_CHARS:
         raise _over_cap_error(
@@ -61,7 +93,10 @@ def enforce_response_size_floor(
 ) -> None:
     """Raise the same error as enforce_response_size_cap, before any expensive fetch,
     when a known lower bound on the response's serialized size already exceeds the cap
-    (e.g. get_message's large Gmail bodies, #825)."""
+    (e.g. get_message's large Gmail bodies, #825).
+
+    `hint`, when given, is a complete sentence ending in `". "` — the shared
+    text after it always starts a fresh, capitalized sentence (#1430, #1465)."""
     if min_size > MAX_TOOL_RESPONSE_CHARS:
         raise _over_cap_error(
             f"the response would be at least {min_size} characters",
@@ -81,11 +116,13 @@ def _over_cap_error(
     local_path_param: str,
 ) -> ValueError:
     # Not offered when this server's LOCAL_FILE_ACCESS policy would refuse it (#796).
+    # A hint, when given, is a complete sentence ending in ". " — the shared
+    # text always starts a fresh sentence after it, capitalized either way (#1430).
     local_path_clause = (
         f"Pass {local_path_param} to write the result to disk instead of returning it "
         "inline (bypasses this cap), or set"
         if local_path_available and local_files.local_paths_usable()
-        else "set"
+        else "Set"
     )
     return ValueError(
         f"{tool_name}: {size_clause}, over the "

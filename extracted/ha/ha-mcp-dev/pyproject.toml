@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "9.5.0.dev3925"
+version = "9.5.0.dev3945"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -228,6 +228,7 @@ markers = [
     "addon_disruptive: restarts the server-under-test's own process (addon self-restart); must never run concurrently with other tests on lanes where the MCP server is out-of-process - the lane workflow runs these in a single-worker phase AFTER the parallel run",
     "unit: unit tests (isolated, fast)",
     "loop_debug: unit tests whose code crosses threads keep asyncio debug mode on, which Core's test plugin turns on for every test (tests/src/unit/conftest.py)",
+    "legacy_component_fallback: unit tests that run with the legacy_component_fallback setting on, so an outdated or failing ha_mcp_tools component takes the no-component route (tests/src/unit/conftest.py)",
     "e2e: end-to-end tests with full system",
     "performance: performance and load tests",
     "automation: automation lifecycle tests",
@@ -367,6 +368,7 @@ dev = [
     "aiohasupervisor==0.11.0",
     "aiousbwatcher==1.1.2",
     "av==19.0.2",
+    "cronsim==2.8",
     "gazetteer-matcher==1.1.0",
     "ha-ffmpeg==3.2.2",
     "ha-silabs-firmware-client==0.4.0",
@@ -385,6 +387,7 @@ dev = [
     "openai==3.26.0",
     "pygbl==1.2.0",
     "pymicro-vad==1.0.1",
+    "pyotp==2.10.0",
     "pyroute2==0.9.6",
     "pyspeex-noise==1.0.2",
     "python-otbr-api==3.1.0",

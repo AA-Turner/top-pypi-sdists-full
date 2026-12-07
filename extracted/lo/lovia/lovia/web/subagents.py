@@ -36,6 +36,7 @@ from ..agent import Agent
 from ..approvals import Verdict
 from ..exceptions import RunCancelled
 from ..messages import ToolCall, user
+from ..plugins import Memory
 from ..plugins.subagents import (
     ChildSpec,
     DeliverFn,
@@ -50,12 +51,13 @@ from ..plugins.subagents import (
 from ..run_context import RunContext
 from ..session import STATE_META_KEY
 from .errors import WebError
+from ..workspace import workspace_of
 from ..workspace.remote import RemoteWorkspace
-from ..workspace.workspace import WorkspaceSessionBinding
+from ..workspace.workspace import WorkspaceSessionBinding, with_workspace
 from .workspaces import workspace_config
 from .notify import notify_chat
-from .originals import FileOriginals
 from .run_deps import RunTrigger, build_run_deps
+from .scheduling import Scheduling
 from .sse import SessionCreatedData
 from .waiting import find_waiting, stop_waiting
 
@@ -147,25 +149,37 @@ def _served(
     return None
 
 
+def _is_own_clone(deps: "RouterDeps", key: str | None, spec: ChildSpec) -> bool:
+    """Whether the child is a fresh self-clone (``Subagents()`` with no
+    catalog) of the agent served as ``key``."""
+    served = deps.agents.get(key or "")
+    return (
+        served is not None
+        and spec.context == "fresh"
+        and spec.agent.name == f"{served.name}-sub"
+        and any(isinstance(p, Subagents) and not p._catalog for p in served.plugins)
+    )
+
+
+def _task_plugins(agent: "Agent[Any]") -> "Agent[Any]":
+    """A self-clone as a task runs it here: the core keeps every plugin but
+    Subagents; a task also schedules nothing, and its transcript is not user
+    memory (as the default assistant's own child, web/builder.py)."""
+    kept = [
+        p for p in agent.plugins if not isinstance(p, (Subagents, Memory, Scheduling))
+    ]
+    return agent.clone(plugins=kept)
+
+
 def _own_clone(
     deps: "RouterDeps", key: str | None, spec: ChildSpec
 ) -> "Agent[Any] | None":
-    """A fresh self-clone (``Subagents()`` with no catalog), made again from
-    the agent served as ``key``, on the model its spawn chose. ``None`` for
-    any other child."""
-    served = deps.agents.get(key or "")
-    if (
-        served is None
-        or spec.context != "fresh"
-        or spec.agent.name != f"{served.name}-sub"
-        or not any(isinstance(p, Subagents) and not p._catalog for p in served.plugins)
-    ):
+    """A fresh self-clone, made again from the agent served as ``key``, on
+    the model its spawn chose. ``None`` for any other child."""
+    if not _is_own_clone(deps, key, spec):
         return None
-    # The core's self-clone drops every plugin; a task's writes keep their
-    # originals all the same.
-    kept = [p for p in served.plugins if isinstance(p, FileOriginals)]
-    child = served.clone(name=spec.agent.name, plugins=kept)
-    if spec.model is not None and deps.config_runtime is None:
+    child = _task_plugins(deps.agents[key or ""]).clone(name=spec.agent.name)
+    if spec.model is not None and deps.models is None:
         child = child.clone(model=spec.model)
     return child
 
@@ -260,7 +274,7 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             agent_key = row.agent
         inherited = deps.inherited(spawned_by, row)
         child = spec.agent
-        runtime = deps.config_runtime
+        runtime = deps.models
         # One of the configured models, by profile id (default_app's list).
         chosen = spec.model is not None and runtime is not None
         if spec.model is not None and runtime is not None:
@@ -286,7 +300,10 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             else None
         )
         inherits = remade is not None and runtime is not None
-        pinned = picked if fork or chosen or inherits else None
+        # A child built with no model of its own (create_app(settings_dir=)'s
+        # agents are) has none to run on but its chat's.
+        unmodeled = runtime is not None and child.model is None
+        pinned = picked if fork or chosen or inherits or unmodeled else None
         model = task.model if task is not None else pinned
         if fork or chosen or model is not None:
             # The supervisor puts that model on the served agent a fork is,
@@ -309,10 +326,10 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             # binding. With per-chat modes that session's policy changes
             # when the parent switches, so the task gets a session of its
             # own, judged by the spawning run's permissions throughout.
-            ws = child.workspace
+            ws = workspace_of(child)
             if isinstance(ws, WorkspaceSessionBinding):
                 ws = ws.workspace
-                child = child.clone(workspace=ws)
+                child = with_workspace(child, ws)
             if isinstance(ws, RemoteWorkspace):
                 # … and when that chat is on a remote host, the remote
                 # workspace the run was given. A chat's place and mode are
@@ -320,7 +337,9 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
                 # run gets the remote one built again), so put that back.
                 own = workspace_config(deps.agents.get(agent_key or "") or child)
                 if own is not None:
-                    child = child.clone(workspace=own)
+                    child = with_workspace(child, own)
+        elif _is_own_clone(deps, agent_key, spec):
+            child = _task_plugins(child)
         # The agent picked above may be a served one, without the tool a
         # fresh child messages its parent with (a fork has it from its
         # plugin). The supervisor keeps this agent across a suspension, and
@@ -596,7 +615,7 @@ def _wire(deps: "RouterDeps") -> int:
     """
     deliver = subagent_deliver(deps)
     run_child = subagent_runner(deps)
-    current = _run_model(deps) if deps.config_runtime is not None else None
+    current = _run_model(deps) if deps.models is not None else None
     wired: set[int] = set()
     for agent in _reachable(deps.agents.values()):
         for plugin in agent.plugins:

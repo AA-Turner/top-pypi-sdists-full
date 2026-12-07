@@ -43,6 +43,24 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = ROOT / "src" / "momwire"
 SPLIT = ROOT / "scripts" / "core_split"
 FIXTURE = ROOT / "tests" / "fixtures" / "razor_window_n12.npz"
+
+
+def _pragma_free(path: pathlib.Path) -> bool:
+    """Whether a fixture deck carries no `CM momwire: <name>` card. The
+    razor2p printout driver answers a deck as its text, with no feature
+    asked: a deck's pragma is read by an executable's entry (`DeckPragmas`,
+    standalone/momwire_razor2p.cpp) and by the launcher's, not by that
+    driver, so its test holds a pragma deck
+    (tests/fixtures/bs2_buried_cross_reuse_2237, momwire#2237) to the
+    launcher through the executables' gates instead (exe_compare.py,
+    tests/test_standalone_nopython.py). bs2's driver reads the cards as the
+    executable does (`_deck_pragmas.h`), so bs2's test keeps every deck."""
+    from momwire import _features
+
+    text = path.read_bytes().decode("latin-1")
+    return not _features.deck_pragmas(text)
+
+
 # `_razor_solve_core.cpp` is the whole-solve prototype's driver of the other
 # two, and `_razor_front_core.cpp` its front half (construction, geometry,
 # the prepared tables, the port columns); both are compiled and linked here
@@ -1306,7 +1324,7 @@ def test_deck_text_to_printout_in_cxx_alone_is_the_launchers(driver, tmp_path):
     decks = [
         p
         for p in sorted((ROOT / "tests" / "fixtures").rglob("*"))
-        if p.is_file() and p.suffix in (".nec", ".deck")
+        if p.is_file() and p.suffix in (".nec", ".deck") and _pragma_free(p)
     ]
     saved = {k: os.environ.get(k) for k in _ONE_THREAD}
     os.environ.update(_ONE_THREAD)
@@ -1401,12 +1419,15 @@ def test_the_printout_decks_take_the_paths_they_name(driver, tmp_path):
     written for -- a dense node-gap column through zgemm, numpy's zgesv
     under two set currents, a complex EX 4 scale, three complex volts over a
     GD, an NX chain ending on a refusal, a three-run deck sharing one
-    preparation, the echo's two raises -- is compared above, not skipped."""
+    preparation, the echo's two raises, two real current sources whose
+    `coeffs @ w` cancels to ~1e-17 in one entry (momwire#1563: the no-Python
+    exe printed it from another BLAS call) -- is compared above, not
+    skipped."""
     pc = _printout_compare_module()
     if pc.scipy_openblas() is None or pc.numpy_openblas() is None:
         pytest.skip("no bundled OpenBLAS beside SciPy / numpy (not a wheel install)")
     decks = sorted(PRINTOUT_DECKS.glob("*.nec"))
-    assert len(decks) == 7
+    assert len(decks) == 8
     answers = pc.run_driver(driver[0]["nec5_razor_printout_driver"], decks, tmp_path)
     routes = {
         p.stem: (a["route"], a["seam"], a["raised"])
@@ -1420,6 +1441,7 @@ def test_the_printout_decks_take_the_paths_they_name(driver, tmp_path):
         "node_gap_ex4_complex": ("printed", "served", ""),
         "node_gap_two_sources": ("printed", "served", ""),
         "three_voltages_gd": ("printed", "served", ""),
+        "two_current_sources_cancel_1563": ("printed", "served", ""),
     }, routes
     chain = answers[0]["printout"]
     assert chain.count(b"- - - ANTENNA INPUT PARAMETERS - - -") == 2

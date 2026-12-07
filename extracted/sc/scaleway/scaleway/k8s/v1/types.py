@@ -89,6 +89,15 @@ class CoreV1TaintEffect(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class GetClusterKubeConfigRequestEndpoint(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_ENDPOINT = "unknown_endpoint"
+    PUBLIC = "public"
+    VPC = "vpc"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class ListClustersRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
     CREATED_AT_ASC = "created_at_asc"
     CREATED_AT_DESC = "created_at_desc"
@@ -401,6 +410,11 @@ class ACLRule:
     ID of the ACL rule.
     """
 
+    srn: str
+    """
+    The SRN of the ACL rule.
+    """
+
     description: str
     """
     Description of the ACL.
@@ -647,7 +661,7 @@ class CreateClusterRequestPoolConfig:
 
     max_termination_grace_period: Optional[str] = None
     """
-    Maximum amount of time before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
+    Maximum amount of time in seconds before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
     """
 
 
@@ -669,6 +683,11 @@ class ClusterType:
     name: str
     """
     Cluster type name.
+    """
+
+    srn: str
+    """
+    The SRN of the cluster type.
     """
 
     availability: ClusterTypeAvailability
@@ -729,6 +748,11 @@ class Version:
     Name of the Kubernetes version.
     """
 
+    srn: str
+    """
+    The SRN of the version.
+    """
+
     label: str
     """
     Label of the Kubernetes version.
@@ -742,11 +766,6 @@ class Version:
     available_cnis: list[CNI]
     """
     Supported Container Network Interface (CNI) plugins for this version.
-    """
-
-    available_container_runtimes: list[Runtime]
-    """
-    Supported container runtimes for this version.
     """
 
     available_feature_gates: list[str]
@@ -790,6 +809,11 @@ class Cluster:
     id: str
     """
     Cluster ID.
+    """
+
+    srn: str
+    """
+    The SRN of the cluster.
     """
 
     type_: str
@@ -877,6 +901,11 @@ class Cluster:
     IAM group that nodes are members of (this field might be empty during early stage of cluster creation).
     """
 
+    iam_control_plane_application_id: str
+    """
+    IAM application ID for the control plane (this field might be empty during early stage of cluster creation).
+    """
+
     pod_cidr: str
     """
     Subnet used for the Pod CIDR.
@@ -938,6 +967,11 @@ class Node:
     id: str
     """
     Node ID.
+    """
+
+    srn: str
+    """
+    The SRN of the node.
     """
 
     pool_id: str
@@ -1111,6 +1145,11 @@ class Pool:
     Kubernetes taints applied at node creation but not reconciled afterwards.
     """
 
+    srn: str
+    """
+    The SRN of the pool.
+    """
+
     region: ScwRegion
     """
     Cluster region of the pool.
@@ -1153,7 +1192,7 @@ class Pool:
 
     max_termination_grace_period: Optional[str] = None
     """
-    Maximum amount of time before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
+    Maximum amount of time in seconds before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
     """
 
 
@@ -1562,7 +1601,7 @@ class CreatePoolRequest:
 
     max_termination_grace_period: Optional[str] = None
     """
-    Maximum amount of time before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
+    Maximum amount of time in seconds before the API forces the drain and deletion of a `deleting` node. It overrides pods `PodDisruptionBudget` and `terminationGracePeriodSeconds`. Defaults to 15 minutes, up to 1 hour.
     """
 
 
@@ -1649,6 +1688,13 @@ class GetClusterKubeConfigRequest:
     redacted: Optional[bool] = False
     """
     Hide the legacy token from the kubeconfig.
+    """
+
+    endpoint: Optional[GetClusterKubeConfigRequestEndpoint] = (
+        GetClusterKubeConfigRequestEndpoint.UNKNOWN_ENDPOINT
+    )
+    """
+    Which endpoint to use to reach the APIServer (default: public).
     """
 
 
@@ -2331,7 +2377,7 @@ class UpdatePoolRequest:
 
     max_termination_grace_period: Optional[str] = None
     """
-    New maximum amount of time before the API forces the drain and deletion of a `deleting` node.
+    New maximum amount of time in seconds before the API forces the drain and deletion of a `deleting` node.
     """
 
 

@@ -968,6 +968,16 @@ class BillingDetailsParams(BaseModel):
         return m
 
 
+class UpdateCustomerDiscountsTypedDict(TypedDict):
+    reward_id: str
+    r"""Autumn discount reward ID or Stripe coupon ID."""
+
+
+class UpdateCustomerDiscounts(BaseModel):
+    reward_id: str
+    r"""Autumn discount reward ID or Stripe coupon ID."""
+
+
 class UpdateCustomerParamsTypedDict(TypedDict):
     customer_id: str
     r"""ID of the customer to update"""
@@ -990,6 +1000,8 @@ class UpdateCustomerParamsTypedDict(TypedDict):
     r"""Miscellaneous configurations for the customer."""
     billing_details: NotRequired[BillingDetailsParamsTypedDict]
     r"""Billing details stored on the linked Stripe customer. Requires a Stripe customer."""
+    discounts: NotRequired[Nullable[List[UpdateCustomerDiscountsTypedDict]]]
+    r"""Replaces the customer-level discount (at most one), even before the customer has a paid subscription. Send null or [] to clear it, or omit to keep it. Subscription discounts are unchanged."""
     new_customer_id: NotRequired[str]
     r"""Your unique identifier for the customer"""
 
@@ -1027,6 +1039,9 @@ class UpdateCustomerParams(BaseModel):
     billing_details: Optional[BillingDetailsParams] = None
     r"""Billing details stored on the linked Stripe customer. Requires a Stripe customer."""
 
+    discounts: OptionalNullable[List[UpdateCustomerDiscounts]] = UNSET
+    r"""Replaces the customer-level discount (at most one), even before the customer has a paid subscription. Send null or [] to clear it, or omit to keep it. Subscription discounts are unchanged."""
+
     new_customer_id: Optional[str] = None
     r"""Your unique identifier for the customer"""
 
@@ -1044,11 +1059,20 @@ class UpdateCustomerParams(BaseModel):
                 "billing_controls",
                 "config",
                 "billing_details",
+                "discounts",
                 "new_customer_id",
             ]
         )
         nullable_fields = set(
-            ["name", "email", "fingerprint", "metadata", "stripe_id", "currency"]
+            [
+                "name",
+                "email",
+                "fingerprint",
+                "metadata",
+                "stripe_id",
+                "currency",
+                "discounts",
+            ]
         )
         serialized = handler(self)
         m = {}

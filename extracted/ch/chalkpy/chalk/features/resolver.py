@@ -899,20 +899,26 @@ class Resolver(ResolverProtocol[P, T], abc.ABC):
                 elif not isinstance(val, DataFrame):
                     val = DataFrame(val)
 
+                # Build the filters locally: `annotation` is the resolver's cached input type, shared
+                # by every call, so assigning to `annotation.filters` would add one more frozen-time
+                # filter on each call made while time is frozen (as it always is inside the engine).
+                filters = annotation.filters
                 if time_is_frozen():
                     frozen_filter = Filter(lhs=CHALK_TS_FEATURE, operation="<=", rhs=TimeDelta(hours_ago=0))
-                    annotation.filters = (frozen_filter, *annotation.filters)
+                    filters = (frozen_filter, *filters)
 
                 # chalkdf frames and placeholders have no Filter-based __getitem__; static resolvers
                 # apply their own filters, so skip the chalk.features.DataFrame filter pass for them.
                 if (
-                    annotation.filters
-                    and len(annotation.filters) > 0
+                    filters
+                    and len(filters) > 0
                     and not isinstance(val, LazyFramePlaceholder)
                     and not is_chalkdf_dataframe(val)
                 ):
                     try:
-                        val = val[annotation.filters]
+                        # Not `val[filters]`: `DataFrame.__getitem__` re-reads this subscript from source
+                        # (chalk.df.ast_parser.parse_dataframe_getitem), and skips subscripts that are a bare name.
+                        val = val[tuple(filters)]
                         val._materialize()  # pyright: ignore[reportPrivateUsage]
                     except:
                         kwarg_name = list(bound.signature.parameters)[i]

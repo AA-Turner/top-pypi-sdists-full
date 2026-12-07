@@ -1,0 +1,457 @@
+use insta::assert_snapshot;
+
+use super::hover;
+
+#[track_caller]
+fn hover_title(sql: &str) -> String {
+    hover(sql)
+        .split('\n')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn sema_type_nullif_promotes() {
+    assert_snapshot!(hover_title("select nullif('01:00'::time, '1 day'::interval) x$0;"), @"hover: column x interval");
+    assert_snapshot!(hover_title("select nullif(1::int8, 'pg_class'::regclass) x$0;"), @"hover: column x oid");
+    assert_snapshot!(hover_title("select nullif('x'::char(3), 'a'::name) x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select nullif(array[1], array[2]) x$0;"), @"hover: column x int4[]");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select nullif(1::d, 1::d) x$0;
+"), @"hover: column x int4");
+}
+
+#[test]
+fn sema_type_domain_common_type_with_unknown() {
+    assert_snapshot!(hover_title("
+create domain d as int;
+select coalesce(1::d, null) x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select greatest(1::d, null) x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select array[1::d, null] x$0;
+"), @"hover: column x int4[]");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select case when true then 1::d else null end x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select case when true then 1::d end x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select (select 1::d union all select null) x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select (values (1::d), (null)) x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create domain d as text;
+select coalesce('x'::d, 'y') x$0;
+"), @"hover: column x text");
+    assert_snapshot!(hover_title("
+create domain d as int;
+select coalesce(1::d, 2::d) x$0;
+"), @"hover: column x d");
+}
+
+#[test]
+fn sema_type_json_constructor_jsonb() {
+    assert_snapshot!(hover_title("select json_object('foo': '{}'::jsonb) x$0;"), @"hover: column x jsonb");
+    assert_snapshot!(hover_title("select json_array('{}'::jsonb format json) x$0;"), @"hover: column x jsonb");
+    assert_snapshot!(hover_title("select json_array(select '{}'::jsonb) x$0;"), @"hover: column x jsonb");
+    assert_snapshot!(hover_title("select json_arrayagg(v) x$0 from (select '{}'::jsonb v) t;"), @"hover: column x jsonb");
+    assert_snapshot!(hover_title("select json_objectagg('k': v) x$0 from (select '{}'::jsonb v) t;"), @"hover: column x jsonb");
+    assert_snapshot!(hover_title("select json_object('foo': 1) x$0;"), @"hover: column x json");
+    assert_snapshot!(hover_title("select json_object('foo': '{}'::jsonb returning json) x$0;"), @"hover: column x json");
+}
+
+#[test]
+fn sema_type_polymorphic_default_arguments() {
+    assert_snapshot!(hover_title("
+create function f(a anyelement default 1) returns anyelement
+  as 'select a'
+  language sql;
+select f() x$0;
+"), @"hover: column x int4");
+    assert_snapshot!(hover_title("
+create function f(a anyarray default array[1]) returns anyarray
+  as 'select a'
+  language sql;
+select f() x$0;
+"), @"hover: column x int4[]");
+    assert_snapshot!(hover_title("
+create function f(a anyrange default int4range(1, 3)) returns anyrange
+  as 'select a'
+  language sql;
+select f() x$0;
+"), @"hover: column x int4range");
+    assert_snapshot!(hover_title("
+create function f(variadic a anyarray default array[1]) returns anyarray
+  as 'select a'
+  language sql;
+select f() x$0;
+"), @"hover: column x int4[]");
+    assert_snapshot!(hover_title("
+create function f(
+  a anycompatible default 1,
+  b anycompatible default 1.5
+) returns anycompatible
+  as 'select a'
+  language sql;
+select f() x$0;
+"), @"hover: column x numeric");
+    assert_snapshot!(hover_title("
+create function f(
+  a anycompatible default 1,
+  b anycompatible default 1.5
+) returns anycompatible
+  as 'select a'
+  language sql;
+select f(2) x$0;
+"), @"hover: column x numeric");
+}
+
+#[test]
+fn sema_type_polymorphic_out_params() {
+    assert_snapshot!(hover_title("
+create function duplic(in i anyelement, out j anyelement, out k anyarray)
+  as 'select $1, array[$1]'
+  language sql;
+select j$0 from duplic(42);
+"), @"hover: column public.duplic.j int4");
+    assert_snapshot!(hover_title("
+create function duplic(in i anyelement, out j anyelement, out k anyarray)
+  as 'select $1, array[$1]'
+  language sql;
+select k$0 from duplic(42);
+"), @"hover: column public.duplic.k int4[]");
+    assert_snapshot!(hover_title("
+create function dr(inout r anyrange)
+  as 'select $1'
+  language sql;
+select r$0 from dr(int4range(1, 2));
+"), @"hover: column public.dr.r int4range");
+}
+
+#[test]
+fn sema_type_unknown_view_column_is_text() {
+    assert_snapshot!(hover_title("
+create view v as select null as x;
+select x$0 from v;
+"), @"hover: column public.v.x text");
+    assert_snapshot!(hover_title("select 'foo'::unknown x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select (select v from (values (null)) t(v)) x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select (select array_agg(v) from (values (null)) t(v)) x$0;"), @"hover: column x text[]");
+    assert_snapshot!(hover_title("select x$0 from (select 'a' x) s;"), @"hover: column x text");
+    assert_snapshot!(hover_title("
+create table t (a int);
+insert into t select null x$0;
+"), @"hover: column x");
+}
+
+#[test]
+fn sema_type_unknown_set_operation() {
+    assert_snapshot!(hover_title("select x$0 from (select null x union select null) s;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select x$0 from (select null x union all select '1') s;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select x$0 from (select null x intersect select null) s;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select x$0 from (select null x except select '1') s;"), @"hover: column x text");
+}
+
+#[test]
+fn sema_type_all_null_array() {
+    assert_snapshot!(hover_title("select x$0 from (select array[null] x) s;"), @"hover: column x text[]");
+    assert_snapshot!(hover_title("select x$0 from (select array[null, null] x) s;"), @"hover: column x text[]");
+    assert_snapshot!(hover_title("select x$0 from (select array[array[null]] x) s;"), @"hover: column x text[]");
+    assert_snapshot!(hover_title("select x$0 from (select array[null] = array[null] x) s;"), @"hover: column x bool");
+}
+
+#[test]
+fn sema_type_collated_null() {
+    assert_snapshot!(hover_title(r#"select x$0 from (select null collate "C" x) s;"#), @"hover: column x text");
+    assert_snapshot!(hover_title(r#"select x$0 from (select length(null collate "C") x) s;"#), @"hover: column x int4");
+    assert_snapshot!(hover_title(r#"select x$0 from (select array_prepend(1, null collate "C") x) s;"#), @"hover: column x int4[]");
+    assert_snapshot!(hover_title(r#"select x$0 from (select (null collate "C") + 1 x) s;"#), @"hover: column x int4");
+}
+
+#[test]
+fn sema_type_case_else_priority() {
+    assert_snapshot!(hover_title("
+create type a as enum ('x');
+create type b as enum ('x');
+create cast (a as b) with inout as implicit;
+create cast (b as a) with inout as implicit;
+select case when true then 'x'::a else 'x'::b end x$0;
+"), @"hover: column x b");
+    assert_snapshot!(hover_title("
+create type a as enum ('x');
+create type b as enum ('x');
+create cast (a as b) with inout as implicit;
+create cast (b as a) with inout as implicit;
+select case when true then 'x'::b else 'x'::a end x$0;
+"), @"hover: column x a");
+    assert_snapshot!(hover_title("
+create type a as enum ('x');
+create type b as enum ('x');
+create cast (a as b) with inout as implicit;
+create cast (b as a) with inout as implicit;
+create function f(a) returns int
+  language sql
+  return 1;
+create function f(b) returns text
+  language sql
+  return 'b';
+select f(case when true then 'x'::a else 'x'::b end) x$0;
+"), @"hover: column x text");
+}
+
+#[test]
+fn sema_type_nullif_composite_domain() {
+    assert_snapshot!(hover_title("
+create type pair as (a int);
+create domain d as pair;
+select nullif(row(1)::d, row(2)::d) x$0;
+"), @"hover: column x d");
+    assert_snapshot!(hover_title("
+create type pair as (a int);
+create domain d as pair;
+select nullif(row(1)::d, row(2)::pair) x$0;
+"), @"hover: column x d");
+    assert_snapshot!(hover_title("
+create type pair as (a int);
+create domain d as pair;
+select nullif(row(1)::d, null) x$0;
+"), @"hover: column x d");
+    assert_snapshot!(hover_title("
+create type pair as (a int);
+create domain d as pair;
+create function f(d) returns text
+  language sql
+  return 'domain';
+create function f(pair) returns int
+  language sql
+  return 1;
+select f(nullif(row(1)::d, row(2)::d)) x$0;
+"), @"hover: column x text");
+}
+
+#[test]
+fn sema_type_aggregate_finalfunc_extra_false() {
+    assert_snapshot!(hover_title("
+create function f(int) returns int
+  language sql
+  return $1;
+create function f(int, int) returns text
+  language sql
+  return 'extra';
+create aggregate agg(int) (
+  sfunc = int4pl,
+  stype = int,
+  finalfunc = f,
+  finalfunc_extra = false,
+  initcond = '0'
+);
+select agg(1) x$0;
+"), @"hover: column x int4");
+}
+
+#[test]
+fn sema_type_multiple_subscripts() {
+    assert_snapshot!(hover_title("select ('{{1,2},{3,4}}'::int[])[1][1] x$0;"), @"hover: column x int4");
+    assert_snapshot!(hover_title("select ('{{1,2},{3,4}}'::int[])[1:1][2] x$0;"), @"hover: column x int4[]");
+    assert_snapshot!(hover_title("select ('{{1,2},{3,4}}'::int[])[1][1:2] x$0;"), @"hover: column x int4[]");
+}
+
+#[test]
+fn sema_type_composite_function_whole_row_alias() {
+    assert_snapshot!(hover_title("
+create type pair as (
+  a int,
+  b text
+);
+create function f() returns pair
+  as 'select 1, ''a'''
+  language sql;
+select (select r from f() r) x$0;
+"), @"hover: column x pair");
+    assert_snapshot!(hover_title("
+create type pair as (
+  a int,
+  b text
+);
+create function f() returns setof pair
+  as 'select 1, ''a'''
+  language sql;
+select (select r from f() r) x$0;
+"), @"hover: column x pair");
+    assert_snapshot!(hover_title("
+create type pair as (
+  a int,
+  b text
+);
+create domain dp as pair;
+create function f() returns dp
+  as 'select 1, ''a'''
+  language sql;
+select (select r from f() r) x$0;
+"), @"hover: column x dp");
+    assert_snapshot!(hover_title("
+create type pair as (
+  a int,
+  b text
+);
+create function f() returns pair
+  as 'select 1, ''a'''
+  language sql;
+select (select quote_literal(r) from f() r) x$0;
+"), @"hover: column x text");
+    assert_snapshot!(hover_title("
+create type pair as (
+  a int,
+  b text
+);
+create function f() returns pair
+  as 'select 1, ''a'''
+  language sql;
+select (select array_agg(r) from f() r) x$0;
+"), @"hover: column x pair[]");
+}
+
+#[test]
+fn sema_type_ordered_set_aggregates() {
+    assert_snapshot!(hover_title("select percentile_disc(0.5) within group (order by x) y$0 from (select 1 x) t;"), @"hover: column y int4");
+    assert_snapshot!(hover_title("select percentile_disc(array[0.5]) within group (order by x) y$0 from (select 1 x) t;"), @"hover: column y int4[]");
+    assert_snapshot!(hover_title("select mode() within group (order by x) y$0 from (select 1 x) t;"), @"hover: column y int4");
+}
+
+#[test]
+fn sema_type_row_argument_to_polymorphic() {
+    assert_snapshot!(hover_title("select quote_literal(row(1, 'a')) x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select quote_nullable(row(1, 'a')) x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select 'a'::text || row(1, 'a') x$0;"), @"hover: column x text");
+    assert_snapshot!(hover_title("select row(1, 'a') || 'x'::char(3) x$0;"), @"hover: column x text");
+}
+
+#[test]
+fn sema_type_functional_notation_field() {
+    assert_snapshot!(hover_title("
+create table fullname (first text, last text);
+create function longname(fullname) returns text
+  as 'select $1.first'
+  language sql;
+select f.longname x$0 from fullname f;
+"), @"hover: column x text");
+    assert_snapshot!(hover_title("
+create table fullname (first text, last text);
+create function longname(fullname) returns text
+  as 'select $1.first'
+  language sql;
+select fullname.longname x$0 from fullname;
+"), @"hover: column x text");
+}
+
+#[test]
+fn sema_type_aggregate_polymorphic_finalfunc() {
+    assert_snapshot!(hover_title("
+create function ffp(anyarray) returns anyarray
+  as 'select $1'
+  language sql;
+create function sfp(int[], int) returns int[]
+  as 'select $1'
+  language sql;
+create aggregate agg(int) (
+  sfunc = sfp,
+  stype = int[],
+  finalfunc = ffp
+);
+select agg(1) x$0;
+"), @"hover: column x int4[]");
+}
+
+#[test]
+fn sema_type_unnamed_out_param() {
+    assert_snapshot!(hover_title("
+create function f(in f1 int, out f2 int, out text)
+  as 'select 1, ''a'''
+  language sql;
+select column2$0 from f(42);
+"), @"hover: column public.f.column2 text");
+}
+
+#[test]
+fn sema_type_json_table_ordinality() {
+    assert_snapshot!(hover_title("
+select a$0
+from json_table('[1]', '$[*]' columns (a for ordinality, b int path '$')) jt;
+"), @"hover: column a int4");
+    assert_snapshot!(hover_title("
+select a$0
+from json_table(
+  '[1]',
+  '$[*]'
+  columns (nested path '$' columns (a for ordinality))
+) jt;
+"), @"hover: column a int4");
+}
+
+#[test]
+fn hover_type_name_before_rename() {
+    assert_snapshot!(hover_title("
+create type bogus as enum ('a');
+create view v as select null::bogus as x;
+select x$0 from v;
+alter type bogus rename to bogon;
+"), @"hover: column public.v.x bogus");
+    assert_snapshot!(hover_title("
+create domain bogus as int;
+create view v as select null::bogus as x;
+select x$0 from v;
+alter domain bogus rename to bogon;
+"), @"hover: column public.v.x bogus");
+    assert_snapshot!(hover_title("
+create type bogus as enum ('a');
+select null::bogus$0;
+alter type bogus rename to bogon;
+"), @"hover: type public.bogus as enum ('a')");
+    assert_snapshot!(hover_title("
+create table t (a int);
+select a from t$0;
+alter table t rename to u;
+"), @"hover: table public.t(a int4)");
+    assert_snapshot!(hover_title("
+create table t (a int);
+select a$0 from t;
+alter table t rename to u;
+"), @"hover: column public.t.a int4");
+    assert_snapshot!(hover_title("
+create table t (a int);
+select a from t$0;
+alter table t add column b int;
+"), @"hover: table public.t(a int4)");
+    assert_snapshot!(hover_title("
+create schema s;
+create table t (a int);
+select a from t$0;
+alter table t set schema s;
+"), @"hover: table public.t(a int4)");
+    assert_snapshot!(hover_title("
+create table t (a int);
+alter table t rename to u;
+select a from u$0;
+"), @"hover: table public.u(a int4)");
+    assert_snapshot!(hover_title("
+create table t (a int);
+begin;
+alter table t rename to u;
+rollback;
+select a from t$0;
+"), @"hover: table public.t(a int4)");
+}

@@ -105,6 +105,11 @@ def sync_detailed(
     address is canonicalised before it is stored, so the same address typed two ways cannot appear twice
     and a rule the customer thinks they removed cannot survive under another spelling.
 
+    The server write runs in the background: the response already shows the new list with
+    `apply_pending: true`; poll `getSiteProtection` until it clears, and read `apply_error` for a write
+    the server refused. A rule matches the visitor's address exactly, so to block one visitor list BOTH
+    their IPv4 and their IPv6 address (or a range covering each).
+
     An input that is neither an address nor a CIDR range is refused `422` before the vendor is called.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
@@ -145,6 +150,11 @@ def sync(
     address is canonicalised before it is stored, so the same address typed two ways cannot appear twice
     and a rule the customer thinks they removed cannot survive under another spelling.
 
+    The server write runs in the background: the response already shows the new list with
+    `apply_pending: true`; poll `getSiteProtection` until it clears, and read `apply_error` for a write
+    the server refused. A rule matches the visitor's address exactly, so to block one visitor list BOTH
+    their IPv4 and their IPv6 address (or a range covering each).
+
     An input that is neither an address nor a CIDR range is refused `422` before the vendor is called.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
 
@@ -179,6 +189,11 @@ async def asyncio_detailed(
      A replace, like the country rule: the array is the whole list, and an empty array clears it. Each
     address is canonicalised before it is stored, so the same address typed two ways cannot appear twice
     and a rule the customer thinks they removed cannot survive under another spelling.
+
+    The server write runs in the background: the response already shows the new list with
+    `apply_pending: true`; poll `getSiteProtection` until it clears, and read `apply_error` for a write
+    the server refused. A rule matches the visitor's address exactly, so to block one visitor list BOTH
+    their IPv4 and their IPv6 address (or a range covering each).
 
     An input that is neither an address nor a CIDR range is refused `422` before the vendor is called.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.
@@ -217,6 +232,11 @@ async def asyncio(
      A replace, like the country rule: the array is the whole list, and an empty array clears it. Each
     address is canonicalised before it is stored, so the same address typed two ways cannot appear twice
     and a rule the customer thinks they removed cannot survive under another spelling.
+
+    The server write runs in the background: the response already shows the new list with
+    `apply_pending: true`; poll `getSiteProtection` until it clears, and read `apply_error` for a write
+    the server refused. A rule matches the visitor's address exactly, so to block one visitor list BOTH
+    their IPv4 and their IPv6 address (or a range covering each).
 
     An input that is neither an address nor a CIDR range is refused `422` before the vendor is called.
     `404` for a site with no vendor hosting package. Requires `sites.view` and `sites.panel_access`.

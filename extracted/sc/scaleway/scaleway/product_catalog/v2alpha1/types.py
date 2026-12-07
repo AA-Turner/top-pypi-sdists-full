@@ -43,6 +43,8 @@ class ListPublicCatalogProductsRequestProductType(str, Enum, metaclass=StrEnumMe
     INSTANCE_LOCAL_SSD_STORAGE = "instance_local_ssd_storage"
     FILE_STORAGE = "file_storage"
     SERVERLESS_SQL_DATABASE = "serverless_sql_database"
+    COCKPIT = "cockpit"
+    SUPPORT_PLAN = "support_plan"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -108,6 +110,8 @@ class PublicCatalogProductPropertiesGenerativeApisTask(
     VISION = "vision"
     AUDIO_TRANSCRIPTION = "audio_transcription"
     CODE = "code"
+    OCR = "ocr"
+    DECISION = "decision"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -119,7 +123,6 @@ class PublicCatalogProductPropertiesGenerativeApisTokenType(
     UNKNOWN_TOKEN_TYPE = "unknown_token_type"
     INPUT_TOKEN = "input_token"
     OUTPUT_TOKEN = "output_token"
-    INPUT_DURATION = "input_duration"
     INPUT_CACHED_TOKEN = "input_cached_token"
     INPUT_AUDIO = "input_audio"
 
@@ -260,6 +263,7 @@ class PublicCatalogProductUnitOfMeasureCountableUnit(str, Enum, metaclass=StrEnu
     SAMPLE_DAY = "sample_day"
     GIGABYTE_DAY = "gigabyte_day"
     MVCPU = "mvcpu"
+    GIGABYTE_HOUR = "gigabyte_hour"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -707,6 +711,11 @@ class PublicCatalogProductPropertiesBlockStorage:
 
 
 @dataclass
+class PublicCatalogProductPropertiesCockpit:
+    pass
+
+
+@dataclass
 class PublicCatalogProductPropertiesDedibox:
     range: str
     """
@@ -960,6 +969,11 @@ class PublicCatalogProductPropertiesServerlessSqlDatabase:
 
 
 @dataclass
+class PublicCatalogProductPropertiesSupportPlan:
+    pass
+
+
+@dataclass
 class PublicCatalogProductEnvironmentalImpactEstimation:
     kg_co2_equivalent: Optional[float] = None
     m3_water_usage: Optional[float] = None
@@ -1052,6 +1066,10 @@ class PublicCatalogProductProperties:
     ] = None
 
     file_storage: Optional[PublicCatalogProductPropertiesFileStorage] = None
+
+    cockpit: Optional[PublicCatalogProductPropertiesCockpit] = None
+
+    support_plan: Optional[PublicCatalogProductPropertiesSupportPlan] = None
 
 
 @dataclass

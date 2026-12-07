@@ -1,4 +1,4 @@
-"""UGRID topology detection and NetCDF I/O.
+"""UGRID topology detection and NetCDFBase I/O.
 
 Handles reading UGRID mesh topology from NetCDF files using the
 GDAL MDIM API, and writing UGRID-compliant NetCDF files.
@@ -10,6 +10,7 @@ Depends on:
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -40,12 +41,14 @@ from pyramids.netcdf.ugrid.models import (
     DEFAULT_MESH1D_NAME,
     DEFAULT_MESH3D_NAME,
     DEFAULT_MESH_NAME,
+    LAYER_COORDINATE_STANDARD_NAMES,
     PYRAMIDS_ROLE_ATTR,
     VOLUME_ROLE_INTERFACE_Z,
     VOLUME_ROLE_LAYER_COUNT,
     VOLUME_ROLE_LAYER_Z,
     VOLUME_ROLE_VOLUME_OFFSET,
     BoundaryNodeString,
+    LayerCoordinate,
     MeshGroup,
     MeshTopologyInfo,
     MeshVariable,
@@ -813,6 +816,12 @@ def write_ugrid_network1d(
     return dims
 
 
+#: Name of the variable holding a coupled model's per-contact identifiers, and the value of the
+#: ``contact_ids`` pointer attribute that makes it discoverable (issue #1751). Matches the name
+#: both Deltares writers use, so a D-Flow FM consumer finds it where it expects to.
+CONTACT_IDS_VAR = "link1d2d_ids"
+
+
 def write_ugrid_1d2d(
     rg: gdal.Group,
     model: Mesh1d2d,
@@ -826,11 +835,27 @@ def write_ugrid_1d2d(
     surface (:func:`write_ugrid_topology`), and a ``mesh_topology_contact`` variable
     ``link1d2d`` holding the ``(n_contact, 2)`` index table -- column 0 the 1D node, column 1
     the 2D face, both 0-based positional with ``start_index: 0`` -- whose ``contact`` attribute
-    names the two topologies and their locations (issue #1738). When the model carries per-contact
-    ids, they are written as a ``link1d2d_ids`` variable (integer or string, matching the ids'
-    dtype). The two topologies share the ``Two`` dimension and a single ``crs`` grid-mapping
-    variable, written once here rather than by either sub-topology (which run with
-    ``write_crs=False``).
+    names the two topologies and their locations (issue #1738). The two topologies share the
+    ``Two`` dimension and a single ``crs`` grid-mapping variable, written once here rather than by
+    either sub-topology (which run with ``write_crs=False``).
+
+    When the model carries per-contact ids, they go into a :data:`CONTACT_IDS_VAR` variable, and
+    ``link1d2d`` additionally gains a ``contact_ids`` attribute holding that variable's name. The
+    pointer is what makes the ids reachable: the UGRID contacts convention has a reader follow it
+    rather than guess a name, so writing the array without it left the ids in the file but
+    unreachable, and a round trip came back with none (issue #1751). A model carrying no ids gets
+    neither the variable nor the attribute, so a reader sees no dangling pointer. The ids' own
+    layout follows their dtype -- integer ids land as ``Int64``, anything else is stringified and
+    lands as ``String`` -- in both cases one-dimensional over ``{mesh1d}_{mesh2d}_nContacts``.
+
+    Known deviation, measured rather than assumed: Deltares writes the ids as
+    ``char(nLink1D2D_edge, idstrlength)``, which GDAL's multidimensional API cannot express --
+    probing it, a string array comes back ``String`` (NC_STRING) and a two-dimensional byte array
+    comes back ``Byte`` (NC_BYTE), neither of which is NC_CHAR. The layout therefore stays
+    NC_STRING; only the discoverability half of the convention, which is what blocked a reader, is
+    reproduced. ``contact_type`` and ``contact_long_names`` are not written at all, because
+    :class:`~pyramids.netcdf.ugrid.mesh1d2d.Mesh1d2d` carries no such fields and inventing values
+    would be worse than omitting the pointers.
 
     Args:
         rg: GDAL root group to write into.
@@ -859,27 +884,33 @@ def write_ugrid_1d2d(
         )
     )
     contact_arr.Write(np.ascontiguousarray(table))
-    write_attributes_to_md_array(
-        contact_arr,
-        {
-            "cf_role": "mesh_topology_contact",
-            "contact": f"{mesh1d_name}: node {mesh2d_name}: face",
-            "start_index": 0,
-        },
-    )
+    contact_attrs: dict[str, Any] = {
+        "cf_role": "mesh_topology_contact",
+        "contact": f"{mesh1d_name}: node {mesh2d_name}: face",
+        "start_index": 0,
+    }
+    if model.contact_ids is not None:
+        # The UGRID contacts convention makes the ids discoverable through a pointer attribute
+        # on the contact variable, not by a reserved name a reader has to guess (issue #1751).
+        # Both independent Deltares writers emit exactly this -- HYDROLIB-core
+        # `hydrolib/core/dflowfm/net/writer.py` and openearth/delft3dfmpy `io/UgridWriter.py`
+        # set `contact_ids = "link1d2d_ids"`. Without it a conforming reader returns no ids even
+        # though the array is in the file, which is what #1751 reported.
+        contact_attrs["contact_ids"] = CONTACT_IDS_VAR
+    write_attributes_to_md_array(contact_arr, contact_attrs)
 
     if model.contact_ids is not None:
         ids = np.asarray(model.contact_ids)
         if np.issubdtype(ids.dtype, np.integer):
             id_arr = rg.CreateMDArray(
-                "link1d2d_ids",
+                CONTACT_IDS_VAR,
                 [n_contact_dim],
                 gdal.ExtendedDataType.Create(gdal.GDT_Int64),
             )
             id_arr.Write(ids.astype(np.int64))
         else:
             id_arr = rg.CreateMDArray(
-                "link1d2d_ids", [n_contact_dim], gdal.ExtendedDataType.CreateString()
+                CONTACT_IDS_VAR, [n_contact_dim], gdal.ExtendedDataType.CreateString()
             )
             id_arr.Write([str(value) for value in ids.tolist()])
         write_attributes_to_md_array(id_arr, {"long_name": "contact (link) identifier"})
@@ -1321,6 +1352,241 @@ def _dimension_list(
     return dim_list
 
 
+def _network_crs_wkt(rg: gdal.Group) -> str | None:
+    """Resolve the CRS WKT a branch layer's file declares, or ``None`` when it declares none.
+
+    :func:`write_ugrid_network1d` emits the grid mapping through :func:`_write_crs_variable`, as
+    a variable named ``crs`` carrying ``crs_wkt`` / ``spatial_ref``. Scans the same candidate
+    names :func:`_detect_crs` scans, in that same order -- ``projected_coordinate_system``,
+    ``crs``, ``spatial_ref`` -- and resolves each through
+    :func:`_crs_wkt_from_grid_mapping_attrs`, so a CF ``grid_mapping_name`` is honoured too
+    rather than only a stored WKT (issue #1752).
+
+    The first candidate that carries a CRS signal decides the answer and ends the scan; a
+    candidate carrying none is skipped rather than ending it, so a signal-less placeholder ahead
+    of a real grid mapping does not hide it.
+
+    Args:
+        rg: Root group of an open multidimensional store.
+
+    Returns:
+        str | None: The WKT of the first candidate carrying a CRS signal. ``None`` when no
+            candidate carries one -- and also when the first that does declares a
+            ``grid_mapping_name`` that cannot be converted, since the match ends the scan rather
+            than falling through to a later candidate.
+    """
+    result = None
+    for candidate in ("projected_coordinate_system", "crs", "spatial_ref"):
+        # `open_mdarray` answers None for a name the group lacks; `rg.OpenMDArray` raises
+        # `RuntimeError` instead, which is how the first draft of this broke 7 tests.
+        arr = open_mdarray(rg, candidate)
+        if arr is None:
+            continue
+        matched, wkt = _crs_wkt_from_grid_mapping_attrs(_read_attributes(arr))
+        if matched:
+            result = wkt
+            break
+    return result
+
+
+def parse_network1d(rg: gdal.Group, mesh_name: str = "network1d") -> Network | None:
+    """Rebuild a :class:`Network` from a branch layer in the root group, or ``None`` (#1752).
+
+    The read counterpart of :func:`write_ugrid_network1d`, so a driver reading a 1D model does
+    not hand-roll the UGRID branch layer -- the division ADR-0005 draws, where serialisation
+    lives in core and a driver only dispatches. It opens the variables that writer emits
+    (``{mesh}_geom_x`` / ``_geom_y`` for the flat vertex geometry, ``{mesh}_geom_node_count``
+    for the per-branch vertex counts, ``{mesh}_branch_id`` for the identifiers, and the
+    optional ``{mesh}_edge_length``) and returns ``None`` when the file carries no such layer.
+
+    The three geometry variables are what a layer is: miss any one of them and the group is
+    treated as carrying no branch layer, so ``None`` comes back rather than a half-built
+    ``Network``. The remaining two variables are genuinely optional:
+
+    * ``{mesh}_branch_id`` absent -- the branches fall back to **positional ids**, ``0 ..
+      n_branch - 1`` taken from the per-branch vertex-count array, so branch order (which is
+      what the flat geometry is sliced by) survives even when a file names nothing. Present, it
+      is read as written: a string array through ``Read`` (the SWIG bindings reject
+      ``ReadAsArray`` on a string buffer), a numeric one through ``ReadAsArray``.
+    * ``{mesh}_edge_length`` absent -- :attr:`Network.edge_length` is ``None``, matching a
+      writer that emits the variable only for a network that declares lengths.
+
+    The CRS the file declares is read as well and handed to the ``Network``, so the parsed layer
+    is projected rather than arriving CRS-less inside a dataset that has one -- which is what
+    made :meth:`Network.to_geodataframe` yield an unprojected frame (issue #1752). It does not
+    live under a ``{mesh}_`` name: :func:`_network_crs_wkt` scans the grid-mapping variables
+    ``projected_coordinate_system``, ``crs`` and ``spatial_ref`` in that order (the names
+    :func:`_detect_crs` already scanned for the mesh), and the first carrying a ``crs_wkt`` /
+    ``spatial_ref`` WKT or a CF ``grid_mapping_name`` wins. ``crs`` is the one pyramids' own
+    writer emits; a file declaring no grid mapping leaves :attr:`Network.crs` ``None``.
+
+    ``mesh_name`` is matched exactly and nothing is auto-detected: a file whose branch layer is
+    named something else returns ``None`` under the default, and has to be named explicitly.
+
+    Args:
+        rg: GDAL root group.
+        mesh_name: Name of the branch-layer topology variable. Defaults to ``"network1d"``.
+
+    Returns:
+        Network | None: The parsed branch layer -- geometry, identifiers, the optional declared
+            lengths and the CRS the file declares -- or ``None`` when the group has none.
+
+    Examples:
+        - Round-trip a two-branch layer and read its geometry back:
+            ```python
+            >>> import numpy as np, os, tempfile
+            >>> from osgeo import gdal
+            >>> from pyramids.netcdf.ugrid.branches import Network
+            >>> from pyramids.netcdf.ugrid.io import parse_network1d, write_ugrid_network1d
+            >>> net = Network(
+            ...     branch_ids=["A", "B"],
+            ...     geom_x=np.array([0.0, 1.0, 2.0, 0.0, 0.0]),
+            ...     geom_y=np.array([0.0, 0.0, 0.0, 1.0, 3.0]),
+            ...     vertices_per_branch=np.array([3, 2]),
+            ...     edge_length=np.array([2.0, 2.0]),
+            ... )
+            >>> out = os.path.join(tempfile.mkdtemp(), "branches_net.nc")
+            >>> ds = gdal.GetDriverByName("netCDF").CreateMultiDimensional(out)
+            >>> dims = write_ugrid_network1d(ds.GetRootGroup(), net, "network1d")
+            >>> dims, ds = None, None
+            >>> ds = gdal.OpenEx(out, gdal.OF_MULTIDIM_RASTER)
+            >>> back = parse_network1d(ds.GetRootGroup())
+            >>> back.n_branch, back.n_vertex
+            (2, 5)
+            >>> back.branch_ids.tolist()
+            ['A', 'B']
+            >>> back.vertices_per_branch.tolist()
+            [3, 2]
+            >>> back.edge_length.tolist()
+            [2.0, 2.0]
+            >>> list(back.branch_geometry(1).coords)
+            [(0.0, 1.0), (0.0, 3.0)]
+            >>> ds = None
+
+            ```
+        - A layer written without declared lengths comes back with ``edge_length`` unset:
+            ```python
+            >>> import numpy as np, os, tempfile
+            >>> from osgeo import gdal
+            >>> from pyramids.netcdf.ugrid.branches import Network
+            >>> from pyramids.netcdf.ugrid.io import parse_network1d, write_ugrid_network1d
+            >>> net = Network(
+            ...     branch_ids=[7, 9],
+            ...     geom_x=np.array([0.0, 1.0, 2.0, 3.0]),
+            ...     geom_y=np.array([0.0, 0.0, 1.0, 1.0]),
+            ...     vertices_per_branch=np.array([2, 2]),
+            ... )
+            >>> out = os.path.join(tempfile.mkdtemp(), "plain_net.nc")
+            >>> ds = gdal.GetDriverByName("netCDF").CreateMultiDimensional(out)
+            >>> dims = write_ugrid_network1d(ds.GetRootGroup(), net, "network1d")
+            >>> dims, ds = None, None
+            >>> ds = gdal.OpenEx(out, gdal.OF_MULTIDIM_RASTER)
+            >>> back = parse_network1d(ds.GetRootGroup())
+            >>> back.branch_ids.tolist()
+            [7, 9]
+            >>> back.edge_length is None
+            True
+            >>> ds = None
+
+            ```
+        - A layer written with a grid mapping comes back carrying the CRS, so its vector view
+          is projected rather than coordinate-only:
+            ```python
+            >>> import numpy as np, os, tempfile
+            >>> from osgeo import gdal
+            >>> from pyproj import CRS
+            >>> from pyramids.netcdf.ugrid.branches import Network
+            >>> from pyramids.netcdf.ugrid.io import parse_network1d, write_ugrid_network1d
+            >>> net = Network(
+            ...     branch_ids=["A"],
+            ...     geom_x=np.array([0.0, 1.0]),
+            ...     geom_y=np.array([0.0, 0.0]),
+            ...     vertices_per_branch=np.array([2]),
+            ... )
+            >>> out = os.path.join(tempfile.mkdtemp(), "crs_net.nc")
+            >>> ds = gdal.GetDriverByName("netCDF").CreateMultiDimensional(out)
+            >>> dims = write_ugrid_network1d(
+            ...     ds.GetRootGroup(), net, "network1d", crs_wkt=CRS.from_epsg(28992).to_wkt()
+            ... )
+            >>> dims, ds = None, None
+            >>> ds = gdal.OpenEx(out, gdal.OF_MULTIDIM_RASTER)
+            >>> back = parse_network1d(ds.GetRootGroup())
+            >>> back.crs.to_epsg()
+            28992
+            >>> back.to_geodataframe().crs.to_epsg()
+            28992
+            >>> ds = None
+
+            ```
+        - A group that declares no branch layer under ``mesh_name`` yields ``None``, which is
+          also what a layer stored under another name looks like under the default:
+            ```python
+            >>> import numpy as np, os, tempfile
+            >>> from osgeo import gdal
+            >>> from pyramids.netcdf.ugrid.branches import Network
+            >>> from pyramids.netcdf.ugrid.io import parse_network1d, write_ugrid_network1d
+            >>> net = Network(
+            ...     branch_ids=["A"],
+            ...     geom_x=np.array([0.0, 1.0]),
+            ...     geom_y=np.array([0.0, 0.0]),
+            ...     vertices_per_branch=np.array([2]),
+            ... )
+            >>> out = os.path.join(tempfile.mkdtemp(), "named_net.nc")
+            >>> ds = gdal.GetDriverByName("netCDF").CreateMultiDimensional(out)
+            >>> dims = write_ugrid_network1d(ds.GetRootGroup(), net, "mynetwork")
+            >>> dims, ds = None, None
+            >>> ds = gdal.OpenEx(out, gdal.OF_MULTIDIM_RASTER)
+            >>> parse_network1d(ds.GetRootGroup()) is None
+            True
+            >>> parse_network1d(ds.GetRootGroup(), "mynetwork").branch_ids.tolist()
+            ['A']
+            >>> ds = None
+
+            ```
+
+    See Also:
+        write_ugrid_network1d: The writer this function reads back.
+        pyramids.netcdf.ugrid.dataset.MeshDataset.network: Where a driver hands the parsed layer
+            so a read -> write keeps it.
+    """
+    # Local import: `branches` imports `_read_object_through_driver` from `dataset`, which
+    # imports this module, so a module-level import here is the io -> branches -> dataset -> io
+    # cycle. Pushed into the one function that needs `Network` at runtime.
+    from pyramids.netcdf.ugrid.branches import Network
+
+    result = None
+    geom_x = open_mdarray(rg, f"{mesh_name}_geom_x")
+    geom_y = open_mdarray(rg, f"{mesh_name}_geom_y")
+    counts = open_mdarray(rg, f"{mesh_name}_geom_node_count")
+    if geom_x is not None and geom_y is not None and counts is not None:
+        ids_arr = open_mdarray(rg, f"{mesh_name}_branch_id")
+        if ids_arr is None:
+            branch_ids: list[Any] = list(
+                range(int(np.asarray(counts.ReadAsArray()).size))
+            )
+        elif ids_arr.GetDataType().GetClass() == gdal.GEDTC_STRING:
+            # A string array is unreadable through `ReadAsArray` (the SWIG bindings reject the
+            # string buffer type); `Read` hands back a Python list instead.
+            branch_ids = list(ids_arr.Read())
+        else:
+            branch_ids = list(np.asarray(ids_arr.ReadAsArray()))
+        length_arr = open_mdarray(rg, f"{mesh_name}_edge_length")
+        result = Network(
+            branch_ids=branch_ids,
+            geom_x=np.asarray(geom_x.ReadAsArray()),
+            geom_y=np.asarray(geom_y.ReadAsArray()),
+            vertices_per_branch=np.asarray(counts.ReadAsArray()),
+            edge_length=None
+            if length_arr is None
+            else np.asarray(length_arr.ReadAsArray()),
+            # The writer emits the grid mapping, so its counterpart reads it: without this the
+            # branch layer arrives CRS-less inside a dataset that has one, and
+            # `Network.to_geodataframe()` yields an unprojected frame (issue #1752).
+            crs=_network_crs_wkt(rg),
+        )
+    return result
+
+
 def write_ugrid_data_variable(
     rg: gdal.Group,
     var: MeshVariable,
@@ -1369,8 +1635,8 @@ def write_ugrid_data_variable(
         # name + role regardless). Written here, before the data, with the other attributes —
         # matching the xarray bridge and the documented on-disk contract (review L2).
         var_attrs["ancillary_variables"] = f"{var.name}{ACTIVE_MASK_SUFFIX}"
-    # Attributes BEFORE the data; the order here is load-bearing. NetCDF refuses to define a
-    # fill value once a variable holds data ("NetCDF: Attempt to define fill value when data
+    # Attributes BEFORE the data; the order here is load-bearing. NetCDFBase refuses to define a
+    # fill value once a variable holds data ("NetCDFBase: Attempt to define fill value when data
     # already exists"), and `write_attributes_to_md_array` swallows the failure as a DEBUG
     # log -- so writing the data first silently dropped every `_FillValue`, and a `-999`
     # sentinel read back as ordinary data.
@@ -1516,6 +1782,219 @@ def write_volume_topology(
             iface_arr, {PYRAMIDS_ROLE_ATTR: VOLUME_ROLE_INTERFACE_Z}
         )
         iface_arr.Write(np.asarray(volume_topology.interface_z, dtype=np.float64))
+
+
+def write_layer_coordinate(
+    rg: gdal.Group,
+    mesh_name: str,
+    coordinate: LayerCoordinate,
+    dims: dict[str, Any],
+) -> None:
+    """Write a uniform-layer mesh's vertical coordinate to the root group (issue #1743).
+
+    The write counterpart of :func:`parse_layer_coordinate`, so ``read -> to_file -> read``
+    keeps the coordinate instead of returning a file that still declares N layers with no way
+    to tell what depths they are. Emits a 1-D array over a ``{mesh_name}_nLayers`` dimension,
+    named from :attr:`LayerCoordinate.name` when the source file supplied one -- which keeps a
+    D-Flow FM round trip byte-recognisable (``mesh2d_layer_sigma``) -- and
+    ``{mesh_name}_layer_coordinate`` otherwise, so :func:`parse_layer_coordinate`'s per-mesh
+    scoping finds it again.
+
+    The dimension is the writer's own, not the one the layered data variables sit on (a file read
+    from D-Flow FM keeps its ``nmesh2d_layer`` for those), because a mesh-qualified name is what
+    the per-mesh scoping needs. Nothing re-attaches the two: :func:`parse_layer_coordinate`
+    matches on the CF ``standard_name``, not on a shared dimension.
+
+    ``units`` is written as an attribute. GDAL's netCDF driver promotes it to the array's
+    first-class unit, which is where the parser reads it from.
+
+    Args:
+        rg: GDAL root group to write into.
+        mesh_name: Name of the mesh topology the coordinate belongs to.
+        coordinate: The vertical coordinate to serialise.
+        dims: Dimension map from the topology writer; the layer dimension is added to it so a
+            later writer can reuse it.
+    """
+    # Already a 1-D float64 ndarray: `LayerCoordinate.__post_init__` coerces on build.
+    values = coordinate.values
+    dim_name = f"{mesh_name}_nLayers"
+    layer_dim = _get_or_create_dimension(rg, dim_name, int(values.size))
+    dims[dim_name] = layer_dim
+    name = coordinate.name or f"{mesh_name}_layer_coordinate"
+    arr = rg.CreateMDArray(
+        name, [layer_dim], gdal.ExtendedDataType.Create(gdal.GDT_Float64)
+    )
+    arr.Write(np.ascontiguousarray(values))
+    attrs: dict[str, Any] = {}
+    if coordinate.standard_name is not None:
+        attrs["standard_name"] = coordinate.standard_name
+    if coordinate.units is not None:
+        attrs["units"] = coordinate.units
+    if coordinate.positive is not None:
+        attrs["positive"] = coordinate.positive
+    if attrs:
+        write_attributes_to_md_array(arr, attrs)
+
+
+def _owned_by_mesh(var_name: str, dim_name: str, mesh_name: str) -> bool:
+    """Whether a coordinate array belongs to the named mesh topology.
+
+    D-Flow FM qualifies both halves with the mesh name -- ``mesh2d_layer_sigma`` over the
+    ``nmesh2d_layer`` dimension -- which is what lets a multi-topology file be read one mesh at
+    a time. Both tests use the ``<mesh>_`` prefix form rather than a bare substring, so a mesh
+    called ``mesh`` does not claim ``mesh2d``'s coordinate (issue #1743).
+
+    Args:
+        var_name: The candidate array's name.
+        dim_name: The name of the candidate's single dimension.
+        mesh_name: The mesh topology to test ownership against.
+
+    Returns:
+        bool: ``True`` when either the array or its dimension is qualified by ``mesh_name``.
+    """
+    prefix = f"{mesh_name}_"
+    return var_name.startswith(prefix) or prefix in dim_name
+
+
+def _layer_coordinate_candidate(
+    arr: gdal.MDArray, name: str
+) -> tuple[LayerCoordinate, str] | None:
+    """Build a layer-coordinate candidate from a 1-D array, or ``None`` if it is not one.
+
+    Args:
+        arr: The opened array, already known to have exactly one dimension.
+        name: Its name in the root group, kept as the coordinate's source name.
+
+    Returns:
+        tuple | None: The candidate and the name of its dimension, or ``None`` when the array
+        declares no CF vertical ``standard_name``.
+    """
+    attrs = _read_attributes(arr)
+    standard_name = attrs.get("standard_name")
+    if standard_name not in LAYER_COORDINATE_STANDARD_NAMES:
+        return None
+    # GDAL's netCDF driver maps the CF `units` attribute onto the array's first-class unit, so
+    # it is absent from the attribute map; fall back to the attribute for a driver that does
+    # expose it there. An empty unit means "unset", not "the empty string".
+    attr_units = attrs.get("units")
+    unit = arr.GetUnit() or (attr_units if isinstance(attr_units, str) else None)
+    positive = attrs.get("positive")
+    coordinate = LayerCoordinate(
+        values=np.asarray(arr.ReadAsArray()),
+        # It matched a member of the tuple of names above, so it is a `str`.
+        standard_name=str(standard_name),
+        units=unit or None,
+        positive=positive if isinstance(positive, str) else None,
+        name=name,
+    )
+    return coordinate, arr.GetDimensions()[0].GetName()
+
+
+def _layer_coordinate_candidates(
+    rg: gdal.Group,
+    element_dims: Collection[str],
+    data_variables: Collection[str],
+) -> list[tuple[LayerCoordinate, str]]:
+    """Every array in the root group that could be a layer coordinate, with its dimension.
+
+    Separated from :func:`parse_layer_coordinate` so finding the candidates and choosing
+    between them stay independently readable (SonarCloud python:S3776).
+
+    Args:
+        rg: GDAL root group.
+        element_dims: Dimension names belonging to the mesh's elements; a candidate on one of
+            those describes elements, not layers.
+        data_variables: Names read as mesh data; such a candidate is a result field.
+
+    Returns:
+        list: ``(coordinate, dimension name)`` pairs, in file order.
+    """
+    candidates = []
+    for name in rg.GetMDArrayNames() or []:
+        arr = open_mdarray(rg, name)
+        if arr is None or len(arr.GetDimensions()) != 1:
+            continue
+        if name in data_variables or arr.GetDimensions()[0].GetName() in element_dims:
+            continue
+        candidate = _layer_coordinate_candidate(arr, name)
+        if candidate is not None:
+            candidates.append(candidate)
+    return candidates
+
+
+def parse_layer_coordinate(
+    rg: gdal.Group,
+    mesh_name: str,
+    known_mesh_names: Sequence[str] = (),
+    *,
+    element_dims: Collection[str] = (),
+    data_variables: Collection[str] = (),
+) -> LayerCoordinate | None:
+    """Read a mesh's vertical layer coordinate from the root group, or ``None`` (#1743).
+
+    Scans the root group for a one-dimensional array whose CF ``standard_name`` is one of
+    :data:`~pyramids.netcdf.ugrid.models.LAYER_COORDINATE_STANDARD_NAMES` --
+    any CF vertical ``standard_name`` the project recognises -- and rebuilds it as a
+    :class:`~pyramids.netcdf.ugrid.models.LayerCoordinate` with the metadata needed to
+    interpret it (``units`` and the ``positive`` sense).
+
+    The coordinate is matched on its ``standard_name`` rather than a reserved variable name,
+    because this reads *foreign* files: D-Flow FM names it ``mesh2d_layer_sigma``, another code
+    names it something else, and only the CF attribute is portable.
+
+    Scoping, in order:
+
+    1. A candidate qualified by ``mesh_name`` (see :func:`_owned_by_mesh`) wins, so a
+       multi-topology file gives each mesh its own coordinate rather than the file's first.
+    2. Failing that, an **unqualified** candidate wins -- a single-topology file, or a code
+       that does not put the mesh name in either the variable or the dimension.
+    3. If every candidate is qualified by one of the file's *other* meshes, the answer is
+       ``None``: inheriting a neighbour's vertical coordinate would be worse than having none.
+
+    Within a step, the **shortest** candidate wins: a 3-D file often declares the layer
+    interfaces as well as the centres, under the same ``standard_name`` and one value longer,
+    and the centres are what the layered results sit on. Ties keep the first in file order.
+
+    A CF vertical ``standard_name`` on a 1-D array is NOT sufficient on its own: a mesh's
+    per-node bed level (``mesh2d_node_z``, ``standard_name: altitude``) is also a 1-D vertical
+    array, and claiming it would attach a node-length "coordinate" to the layer axis. Either of
+    two further tests rejects a candidate -- it sits on one of the mesh's element dimensions, or
+    it is itself a data variable.
+
+    Args:
+        rg: GDAL root group.
+        mesh_name: The mesh topology the coordinate is being read for.
+        known_mesh_names: Every mesh topology the file declares, so a candidate owned by
+            another one can be told apart from an unqualified one. Defaults to empty, which
+            treats any unowned candidate as unqualified -- right for a single-topology file.
+        element_dims: Names of the mesh's element dimensions (node / face / edge / volume). A
+            candidate sitting on one of those describes elements, not layers.
+        data_variables: Names of the variables read as mesh data. A candidate that is one of
+            them is a result field, not a coordinate.
+
+    Returns:
+        LayerCoordinate | None: The parsed coordinate, or ``None`` when the file carries none
+        for this mesh.
+    """
+    candidates = _layer_coordinate_candidates(rg, element_dims, data_variables)
+    owned = [
+        coord
+        for coord, dim_name in candidates
+        if _owned_by_mesh(coord.name or "", dim_name, mesh_name)
+    ]
+    foreign = [name for name in known_mesh_names if name != mesh_name]
+    unqualified = [
+        coord
+        for coord, dim_name in candidates
+        if not any(
+            _owned_by_mesh(coord.name or "", dim_name, other) for other in foreign
+        )
+    ]
+    # One return, per the project's single-return rule: choose the pool first, then the
+    # shortest candidate in it. An empty pool -- no candidates at all, or every one owned by
+    # another mesh -- answers None.
+    pool = owned or unqualified
+    return min(pool, key=lambda coord: coord.n_layer) if pool else None
 
 
 def parse_volume_topology(rg: gdal.Group, mesh_name: str) -> VolumeTopology | None:

@@ -23,7 +23,7 @@ from ..common.node import Node
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
-from ..common.subscription import OverflowPolicy, Subscription, SubscriptionHandler
+from ..common.subscription import Subscription, SubscriptionHandler
 from ..common.ua_utils import copy_dataclass_attr, value_to_datavalue
 from ..common.utils import ServiceError, create_nonce
 from ..common.xmlexporter import XmlExporter
@@ -138,7 +138,7 @@ class Client:
         self._renew_channel_task: asyncio.Task[None] | None = None
         self._supervisor_task: asyncio.Task[None] | None = None
         self._stale_watchdog_task: asyncio.Task[None] | None = None
-        self._locale = ["en"]
+        self._locale: Sequence[str] = ["en"]
         self._watchdog_intervall = watchdog_intervall
         # Tracked so the auto-reconnect supervisor can re-create them; delete()
         # flips Subscription.is_deleted and the supervisor skips those.
@@ -173,6 +173,15 @@ class Client:
     def state(self) -> UaClientState:
         """Current connection state. Mirrors `self.uaclient.state`."""
         return self.uaclient.state
+
+    @property
+    def session_id(self) -> ua.NodeId | None:
+        """
+        SessionId the server assigned to the default session, or None when no session is open.
+        The server exposes the session's diagnostics under this NodeId.
+        """
+        session = self.uaclient.session
+        return session.session_id if session.has_session else None
 
     def subscribe_state(self) -> StateSubscription:
         """Subscribe to state transitions; see `UaClient.subscribe_state`."""
@@ -328,7 +337,7 @@ class Client:
         self.security_policy = policy(server_cert, cert, pk, mode, host_cert_chain=chain)
         self.uaclient.set_security(self.security_policy)
 
-    async def load_client_certificate(self, path: str, extension: str | None = None) -> None:
+    async def load_client_certificate(self, path: bytes | str | Path, extension: str | None = None) -> None:
         """
         Load user certificate from file, either pem or der
         """
@@ -343,7 +352,7 @@ class Client:
         )
 
     async def load_private_key(
-        self, path: Path, password: str | bytes | None = None, extension: str | None = None
+        self, path: bytes | str | Path, password: str | bytes | None = None, extension: str | None = None
     ) -> None:
         """
         Load user private key. This is used for authenticating using certificate
@@ -471,6 +480,9 @@ class Client:
         persisted or the server has expired the session.
         """
         await self.connect_socket()
+        await self._connect_handshake()
+
+    async def _connect_handshake(self) -> None:
         try:
             await self.send_hello()
             await self.open_secure_channel()
@@ -549,6 +561,10 @@ class Client:
             await self.close_session()
         except Exception:
             _logger.exception("close_session raised during disconnect; continuing teardown")
+        try:
+            await self.uaclient.close_all_sessions()
+        except Exception:
+            _logger.exception("close_all_sessions raised during disconnect; continuing teardown")
         try:
             await self.close_secure_channel()
         except Exception:
@@ -806,7 +822,7 @@ class Client:
         if self.session_timeout != response.RevisedSessionTimeout:
             _logger.warning(
                 "Requested session timeout to be %dms, got %dms instead",
-                self.secure_channel_timeout,
+                self.session_timeout,
                 response.RevisedSessionTimeout,
             )
             self.session_timeout = response.RevisedSessionTimeout
@@ -847,7 +863,7 @@ class Client:
         async with self.uaclient.subscribe_state() as sub:
             try:
                 await sub.wait_for_state(UaClientState.CONNECTED, timeout=self._reconnect_request_timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 raise ConnectionError(
                     f"Timed out waiting for client to reconnect (state={self.uaclient.state.value})"
                 ) from None
@@ -890,7 +906,7 @@ class Client:
             await self._wait_for_health_signal()
             if self.uaclient.state is not UaClientState.CONNECTED:
                 raise ConnectionError("transport lost")
-        except (OSError, asyncio.TimeoutError, ua.UaStatusCodeError) as exc:
+        except (TimeoutError, OSError, ua.UaStatusCodeError) as exc:
             return exc
         return None
 
@@ -943,7 +959,7 @@ class Client:
         async with self.uaclient.subscribe_state() as sub:
             try:
                 await sub.next_change(self._watchdog_intervall)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
         if self.uaclient.state is UaClientState.CONNECTED:
             probe_timeout = min(self.session_timeout / 1000 / 2, self._watchdog_intervall)
@@ -1021,7 +1037,6 @@ class Client:
         Returns True if the server still held the session; False (after closing it)
         when a fresh CreateSession is needed.
         """
-        self.uaclient.session.rebind_authentication_token()
         try:
             await self._activate_with_credentials()
         except BadSessionIdInvalid:
@@ -1248,7 +1263,6 @@ class Client:
         publishing: bool = True,
         *,
         queue_maxsize: int = 1000,
-        overflow: OverflowPolicy = OverflowPolicy.DROP_OLDEST,
     ) -> Subscription:
         """
         Create a subscription.
@@ -1256,8 +1270,7 @@ class Client:
         Returns a Subscription object which can be used either:
         - **Callback mode** (legacy): pass a `handler` and implement
           `datachange_notification` / `event_notification` /
-          `status_change_notification`. The handler is invoked from a task
-          so the publish loop never awaits user code.
+          `status_change_notification`.
         - **Iterator mode**: pass `handler=None` and use the subscription as
           an async context manager + async iterator:
 
@@ -1266,14 +1279,12 @@ class Client:
                   async for ev in sub:
                       ...
 
-          `queue_maxsize` bounds the internal buffer; `overflow` selects what
-          happens when the consumer falls behind.
+          `queue_maxsize` bounds the internal buffer.
 
         :param period: Either a publishing interval in milliseconds or a
             `CreateSubscriptionParameters` instance.
         :param handler: Optional callback handler. If None, iterator mode.
         :param queue_maxsize: Iterator-mode queue bound (default 1000).
-        :param overflow: Iterator-mode overflow policy (default DROP_OLDEST).
         """
         if isinstance(period, ua.CreateSubscriptionParameters):
             params = period
@@ -1290,10 +1301,7 @@ class Client:
             params,
             handler,
             queue_maxsize=queue_maxsize,
-            overflow=overflow,
         )
-        # Wire the DISCONNECT overflow policy to the supervisor's reconnect path.
-        subscription.set_overflow_disconnect_handler(self.uaclient.notify_transport_lost)
         results = await subscription.init()
         new_params = self.get_subscription_revised_params(params, results)
         if new_params:
@@ -1416,9 +1424,17 @@ class Client:
         self, node: Node | None = None, overwrite_existing: bool = False
     ) -> dict[str, type]:
         """
-        Load custom types (custom structures/extension objects) definition from server
-        Generate Python classes for custom structures/extension objects defined in server
-        These classes will be available in ua module
+        Load custom structures, enums and option sets from the server.
+
+        Return only classes and base type aliases generated by this call. Already
+        loaded types remain usable after disconnecting and are skipped by default,
+        so repeated calls can return an empty dict. Set overwrite_existing to
+        regenerate enums, option sets and structures and replace their registrations.
+        Base type aliases are not regenerated.
+
+        Types are registered globally in ua, not per client. Namespace indexes in
+        NodeIds are server-specific; overwriting does not isolate clients connected
+        to servers with conflicting type definitions.
         """
         return await load_data_type_definitions(self, node, overwrite_existing=overwrite_existing)
 
@@ -1504,7 +1520,20 @@ class Client:
         parameters.RequestedMaxReferencesPerNode = 0
         parameters.NodesToBrowse = nodestobrowse
         results = await self.uaclient.browse(parameters)
+        for result in results:
+            await self._browse_remaining_references(result)
         return list(zip(nodes, results))
+
+    async def _browse_remaining_references(self, result: ua.BrowseResult) -> None:
+        while result.ContinuationPoint:
+            params = ua.BrowseNextParameters()
+            params.ContinuationPoints = [result.ContinuationPoint]
+            params.ReleaseContinuationPoints = False
+            next_results = await self.uaclient.browse_next(params)
+            if not next_results:
+                break
+            result.References.extend(next_results[0].References)
+            result.ContinuationPoint = next_results[0].ContinuationPoint
 
     async def translate_browsepaths(
         self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]

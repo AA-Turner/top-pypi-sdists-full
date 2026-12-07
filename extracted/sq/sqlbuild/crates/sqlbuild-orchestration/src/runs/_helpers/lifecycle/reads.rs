@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::runs::_helpers::groups::lifecycle::live_group_counts;
 use crate::runs::_helpers::groups::versions::{skipped_versions, version_policies};
 use crate::runs::_helpers::lifecycle::cancellations::with_cancellations;
 use crate::runs::_helpers::lifecycle::failure_causes::failure_causes;
@@ -175,6 +176,7 @@ async fn describe_runs(
     let transaction = skipped_versions(transaction, &mut runs).await?;
     let transaction = failure_causes(transaction, &mut runs).await?;
     let transaction = with_cancellations(transaction, &mut runs).await?;
+    let transaction = live_group_counts(transaction, &mut runs).await?;
     let transaction = if queue {
         queue_states(transaction, (location_id, target), &mut runs).await?
     } else {
@@ -188,9 +190,10 @@ pub(crate) async fn run_nodes_in(
     transaction: ControlTransaction,
     run_id: Uuid,
 ) -> Result<(ControlTransaction, Vec<RunNodeRecord>), ControlError> {
+    let order = transaction.byte_order("node_key");
     let (transaction, nodes) = query_records(transaction,
-        "SELECT node_key, status, started_at, ended_at, rows_affected, table_rows, rows_so_far, no_change_reason, \
-         materialization, action, error_code, warning_count, skipped_because_of FROM sqb_run_nodes WHERE run_id=$1 AND kind='node' ORDER BY node_key",
+        &format!("SELECT node_key, status, started_at, ended_at, rows_affected, table_rows, rows_so_far, no_change_reason, \
+         materialization, action, error_code, warning_count, skipped_because_of FROM sqb_run_nodes WHERE run_id=$1 AND kind='node' ORDER BY {order}"),
         vec![Parameter::Id(run_id)]).await?;
     let (transaction, mut runs) = with_missing_secrets(
         transaction,
@@ -259,11 +262,12 @@ pub(crate) async fn node_changes_in(
             parameters.push(Parameter::Integer(since));
             format!(" AND changed_storage_id>${}", count + 1)
         });
+        let order = transaction.byte_order("node_key");
         let rows;
         (transaction, rows) = query(transaction,
             &format!("SELECT run_id, node_key, status, started_at, ended_at, rows_affected, table_rows, rows_so_far, \
              no_change_reason, materialization, action, error_code, warning_count, skipped_because_of FROM sqb_run_nodes \
-             WHERE run_id IN ({}) AND kind='node'{changed_since} ORDER BY run_id, node_key",
+             WHERE run_id IN ({}) AND kind='node'{changed_since} ORDER BY run_id, {order}",
              Parameter::placeholders(1..=count)),
             parameters).await?;
         for row in rows {

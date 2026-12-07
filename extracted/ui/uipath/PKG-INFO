@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uipath
-Version: 2.15.16
+Version: 2.15.17
 Summary: Python SDK and CLI for UiPath Platform, enabling programmatic interaction with automation services, process management, and deployment tools.
 Project-URL: Homepage, https://uipath.com
 Project-URL: Repository, https://github.com/UiPath/uipath-python
@@ -19,6 +19,7 @@ Requires-Dist: graphtty==0.1.8
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: mermaid-builder==0.0.3
 Requires-Dist: mockito>=1.5.4
+Requires-Dist: opentelemetry-instrumentation-logging<1.0.0,>=0.66b2
 Requires-Dist: pathlib>=1.0.1
 Requires-Dist: pydantic-function-models>=0.1.11
 Requires-Dist: pyjwt<3.0.0,>=2.15.0
@@ -29,7 +30,7 @@ Requires-Dist: pyyaml<7.0,>=6.0
 Requires-Dist: rich>=14.2.0
 Requires-Dist: tenacity>=9.0.0
 Requires-Dist: truststore>=0.10.1
-Requires-Dist: uipath-core<0.6.0,>=0.5.35
+Requires-Dist: uipath-core<0.7.0,>=0.5.36
 Requires-Dist: uipath-ipc<2.6.0,>=2.5.1
 Requires-Dist: uipath-platform<0.4.0,>=0.3.25
 Requires-Dist: uipath-runtime<0.14.0,>=0.13.7

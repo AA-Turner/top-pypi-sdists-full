@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -10,6 +11,8 @@ import torch
 from tkv.config import tkv_flags
 from tkv.core import is_exact_head, lane_dim, padded_dim
 from tkv.errors import TkvConfigError
+from tkv.kernels import mma_stats
+from tkv.route_spec import LayerRouteSpec, device_facts
 from tkv.runtime._attend_config import (
     _env_fuse_q_rot_default,
     _layer_fuse_oscar,
@@ -88,6 +91,8 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         mtp_block_m: int = 1,
         engine_name: str = "prefill",
         engine: str = "",
+        rel_bias_form: int = 0,
+        verify_width: Any = None,
     ) -> None:
         "Construct a per-layer attention core."
         self._ops = ops
@@ -118,7 +123,13 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         self._bypass_enabled = bool(bypass_enabled)
         self._kv_sharing_owner = kv_sharing_owner
         self._mtp_enabled = bool(mtp_enabled)
-        self._mtp_block_m = int(mtp_block_m)
+        # The step's verify width is read from its owner (an engine's per-layer op publishes it once
+        # per step); a core built without one holds its own.
+        self._verify_width = (
+            verify_width
+            if verify_width is not None
+            else SimpleNamespace(mtp_block_m=int(mtp_block_m))
+        )
         # Tag for error messages (e.g., "prefill", "triton", "cuda").
         self._engine_name = str(engine_name)
         # Top-level engine selection (TKV_ENGINE env). ``""`` /
@@ -147,6 +158,22 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             # head's Q is rotated (and widened to d_pad) by ``rotate_q``
             # instead, even when TKV_FUSE_QROT forces the fusion on.
             self._fuse_q_rot = False
+        capability, device_name = device_facts(self._device)
+        self.route_spec = LayerRouteSpec(
+            head_dim=self._head_size,
+            d_pad=self._d_pad,
+            num_heads=self._num_heads,
+            num_kv_heads=self._num_kv_heads,
+            k_bits=self._k_bw,
+            v_bits=self._v_bw,
+            vq_k=bool(getattr(ops, "vq_mode_k", False)),
+            vq_v=bool(getattr(ops, "vq_mode_v", False)),
+            fused_oscar=bool(self._fuse_oscar),
+            rel_bias_form=int(rel_bias_form),
+            sliding_window=int(sliding_window or 0),
+            capability=capability,
+            device_name=device_name,
+        )
         # The fused Q-rotation prescale is a per-launch kernel argument:
         # each layer passes its own ``q_prescale`` tensor to the decode
         # / MTP kernel wrappers, so there is no shared per-module state
@@ -202,6 +229,14 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         for k in (decode_attend, prefill_attend, mtp_attend):
             if k is not None and getattr(k, "_core", None) is None:
                 k._core = self
+
+    @property
+    def _mtp_block_m(self) -> int:
+        return int(self._verify_width.mtp_block_m)
+
+    @_mtp_block_m.setter
+    def _mtp_block_m(self, value: int) -> None:
+        self._verify_width.mtp_block_m = int(value)
 
     @property
     def is_kv_sharing(self) -> bool:
@@ -375,6 +410,7 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
                 "TKV ragged verify on the Turbo prefill verify route returned used_native=False; "
                 "there is no fallback kernel."
             )
+        mma_stats.record("verify_prefill")
         if not self._o_proj_folded:
             self._finish_output(out_3d)
         return output
@@ -553,6 +589,8 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             if ancestor_mask is None:
                 used_native = self._decode_attend(q_rot, kv_cache, attn_metadata, out_3d)
             used_decode = used_native
+            if used_native and is_mtp_verify:
+                mma_stats.record("verify_split_k")
             # High-K MTP verify: the register-resident decode kernel holds
             # all K query rows per thread, so it spills past its spill-free
             # block_m ceiling (see decode_attend._mtp_gate_block_m_max) and
@@ -591,6 +629,8 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
                     num_actual_tokens,
                     ancestor_mask=ancestor_mask,
                 )
+                if used_native:
+                    mma_stats.record("verify_prefill")
         elif self._prefill_attend is not None:
             # A mixed step's decode rows go to the decode kernel, as in a
             # pure decode step (tkv.runtime._decode_rows).

@@ -173,6 +173,13 @@ class TestBoatApi(unittest.TestCase):
         """
         pass
 
+    def test_customer_key_challenge(self) -> None:
+        """Test case for customer_key_challenge
+
+        Get a proof-of-possession challenge
+        """
+        pass
+
     def test_delete_credential_account(self) -> None:
         """Test case for delete_credential_account
 
@@ -292,6 +299,20 @@ class TestBoatApi(unittest.TestCase):
         """
         pass
 
+    def test_disable_customer_key(self) -> None:
+        """Test case for disable_customer_key
+
+        Stop locking new data
+        """
+        pass
+
+    def test_enable_customer_key(self) -> None:
+        """Test case for enable_customer_key
+
+        Turn on a customer-held key
+        """
+        pass
+
     def test_environments(self) -> None:
         """Test case for environments
 
@@ -380,6 +401,13 @@ class TestBoatApi(unittest.TestCase):
         """Test case for get_command
 
         Get one command from the history
+        """
+        pass
+
+    def test_get_customer_key(self) -> None:
+        """Test case for get_customer_key
+
+        Get the customer-held key status
         """
         pass
 
@@ -513,6 +541,13 @@ class TestBoatApi(unittest.TestCase):
         """Test case for list_credential_profiles
 
         List credential profiles
+        """
+        pass
+
+    def test_list_customer_key_rewraps(self) -> None:
+        """Test case for list_customer_key_rewraps
+
+        List data keys still under an old key
         """
         pass
 
@@ -796,6 +831,13 @@ class TestBoatApi(unittest.TestCase):
         """
         pass
 
+    def test_start_customer_key_rotation(self) -> None:
+        """Test case for start_customer_key_rotation
+
+        Start a key rotation
+        """
+        pass
+
     def test_steer(self) -> None:
         """Test case for steer
 
@@ -814,6 +856,13 @@ class TestBoatApi(unittest.TestCase):
         """Test case for stop_command
 
         Stop a detached command
+        """
+        pass
+
+    def test_store_customer_key_rewraps(self) -> None:
+        """Test case for store_customer_key_rewraps
+
+        Store re-wrapped data keys
         """
         pass
 

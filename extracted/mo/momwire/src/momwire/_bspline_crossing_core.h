@@ -39,5 +39,35 @@ void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, 
                     double a_above = 0.0, double a_below = 0.0,
                     const std::vector<double> *wire_radius = nullptr);
 
+// momwire#2237 step 1b: the two-radius pairs whose above block took the
+// below block's main sandwich (one radius, every below wire at it), those
+// that evaluated it again, and the rows the shared main's restricted memo
+// held, summed over the process since the last reset
+// (`_crossing_fill._ROUTES`' two_radius_main_shared / _twice).
+struct TwoRadiusRoutes {
+    int64_t main_shared, main_twice, rows_held;
+};
+TwoRadiusRoutes two_radius_routes();
+void reset_two_radius_routes();
+// momwire#2237 step 6, `pair_reuse`'s keyed cross family in the C++ crossing
+// serve: the main sandwiches that keyed their triples and those that
+// declined (`_keyed_pays`), the far blocks each route took (every
+// `main_split`, keyed or not), and what the keyed tables did -- the
+// counters of `_crossing_fill._ROUTES` and `_TRIPLE_KEY_STATS` (bar
+// peak_classes), summed over the process since the last reset.
+struct CrossTripleRoutes {
+    int64_t keyed_main_splits = 0, keyed_declined = 0, far_aca_blocks = 0, far_dense_blocks = 0;
+    int64_t calls = 0, asked = 0, distinct = 0, classes = 0, merged = 0, evaluated = 0;
+    int64_t sample_rows = 0, sample_classes = 0;
+};
+CrossTripleRoutes cross_triple_routes();
+void reset_cross_triple_routes();
+// TEST-ONLY: false evaluates the main twice at one radius too (the path the
+// bit-identity gate compares against); returns the previous setting.
+bool set_share_two_radius_main(bool on);
+// TEST-ONLY: false runs a `pair_reuse` fill without the keyed cross family
+// (`_crossing_fill._KEYED_CROSS`); returns the previous setting.
+bool set_keyed_cross(bool on);
+
 }  // namespace bspline
 }  // namespace mw

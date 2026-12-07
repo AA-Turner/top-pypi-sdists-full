@@ -53,7 +53,8 @@ def test_it_is_the_app_lovia_web_serves(
         assert info["agents"] == ["lovia"] and info["configured"] is True
         # Every permission mode, follow-ups on: what `lovia web` gives.
         assert info["workspace_modes"]["modes"] == ["readonly", "coding", "trusted"]
-        assert info["features"]["followups"] is True
+        deps = c.app.state.deps
+        assert deps.chat_agent(deps.agents["lovia"], None)._fragments
         assert c.app.state.deps.max_turns_for("lovia") == 500
 
 
@@ -74,6 +75,35 @@ def test_the_switches_are_the_command_lines(
     elsewhere = tmp_path / "chats.db"
     default_app(home=home, workspace=tmp_path, db_path=elsewhere)
     assert elsewhere.is_file()
+
+
+def test_desktop_reaches_create_app(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    assert default_app(home=home, workspace=tmp_path).state.deps.desktop is True
+    off = default_app(home=home, workspace=tmp_path, desktop=False)
+    assert off.state.deps.desktop is False
+
+
+async def test_budget_and_background_runs_reach_create_app_and_outlive_a_save(
+    tmp_path: Path, write_config: Callable[..., Path]
+) -> None:
+    from lovia import RunBudget
+
+    home = tmp_path / "home"
+    write_config(home=home)
+    budget = RunBudget(max_total_tokens=1000)
+    app = default_app(
+        home=home, workspace=tmp_path, budget=budget, max_background_runs=3
+    )
+    deps = app.state.deps
+    assert deps.budget is budget and deps.max_background_runs == 3
+    runtime = deps.config_runtime
+    assistant = runtime.config.assistant.model_copy(update={"max_turns": 7})
+    await runtime.models.apply(
+        runtime.config.model_copy(update={"assistant": assistant}), persist=False
+    )
+    assert deps.max_turns_for("lovia") == 7
+    assert deps.budget is budget and deps.max_background_runs == 3
 
 
 def test_relative_paths_are_settled_when_the_app_is_built(
@@ -180,3 +210,49 @@ def test_lovia_web_can_serve_a_customized_default_app(
     assert cli.main(["--app", "mine:app", "--port", "9001"]) == 0
     assert served["port"] == 9001
     assert list(served["app"].state.deps.agents) == ["lovia"]
+
+
+def test_get_config_has_the_models_keys_and_the_assistants(
+    tmp_path: Path, write_config: Callable[..., Path]
+) -> None:
+    """Two routers answer ``GET /api/config`` as one document: the models'
+    keys, then the assistant's, with ``scope`` holding both halves'."""
+    home = tmp_path / "home"
+    write_config(home=home)
+    with _client(default_app(home=home, workspace=tmp_path)) as c:
+        body = c.get("/api/config").json()
+    assert list(body) == [
+        "configured",
+        "missing",
+        "writable",
+        "scope",
+        "defaults",
+        "models",
+        "roles",
+        "search",
+        "skills",
+        "mcp",
+        "assistant",
+        "permissions",
+        "proxy",
+        "keep_awake",
+        "voice",
+    ]
+    assert list(body["scope"]) == ["label", "exists", "history", "memory"]
+    assert list(body["models"][0]) == [
+        "id",
+        "name",
+        "display_name",
+        "model",
+        "flavor",
+        "base_url",
+        "api_key",
+        "context_window",
+        "window",
+        "max_tokens",
+        "vision",
+        "sees_images",
+        "extra_body",
+        "trust_env",
+        "note",
+    ]

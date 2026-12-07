@@ -20,6 +20,8 @@ class SiteSecurityFixesResponseData:
     """
     Attributes:
         enabled (bool): Whether this site receives automatic security fixes.
+        deactivate_unfixed (bool): P3-074. Whether a vulnerable plugin with no published fix is switched off by the
+            daily check (false = reported only, the default).
         plugin_auto_updates (SiteSecurityFixesResponseDataPluginAutoUpdates): What the site's plugin auto-update policy
             really covers. `site_wide` is the site-wide switch; `except` names the plugins whose own setting differs from it
             (on when the site is off, off when the site is on).
@@ -28,6 +30,7 @@ class SiteSecurityFixesResponseData:
     """
 
     enabled: bool
+    deactivate_unfixed: bool
     plugin_auto_updates: SiteSecurityFixesResponseDataPluginAutoUpdates
     last_fix: None | SiteSecurityFixesResponseDataLastFixType1
 
@@ -35,6 +38,8 @@ class SiteSecurityFixesResponseData:
         from ..models.site_security_fixes_response_data_last_fix_type_1 import SiteSecurityFixesResponseDataLastFixType1  # noqa: PLC0415
 
         enabled = self.enabled
+
+        deactivate_unfixed = self.deactivate_unfixed
 
         plugin_auto_updates = self.plugin_auto_updates.to_dict()
 
@@ -49,6 +54,7 @@ class SiteSecurityFixesResponseData:
         field_dict.update(
             {
                 "enabled": enabled,
+                "deactivate_unfixed": deactivate_unfixed,
                 "plugin_auto_updates": plugin_auto_updates,
                 "last_fix": last_fix,
             }
@@ -65,6 +71,8 @@ class SiteSecurityFixesResponseData:
 
         d = dict(src_dict)
         enabled = d.pop("enabled")
+
+        deactivate_unfixed = d.pop("deactivate_unfixed")
 
         plugin_auto_updates = SiteSecurityFixesResponseDataPluginAutoUpdates.from_dict(d.pop("plugin_auto_updates"))
 
@@ -85,6 +93,7 @@ class SiteSecurityFixesResponseData:
 
         site_security_fixes_response_data = cls(
             enabled=enabled,
+            deactivate_unfixed=deactivate_unfixed,
             plugin_auto_updates=plugin_auto_updates,
             last_fix=last_fix,
         )

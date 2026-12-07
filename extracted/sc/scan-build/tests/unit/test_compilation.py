@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
 
 import json
+import ntpath
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import clanganalyzer.compilation as sut
 
@@ -47,6 +50,63 @@ class CompilationEntryTest(unittest.TestCase):
         self.assertEqual(entry.directory, "/home/user/project")
         self.assertEqual(entry.file, "src/test.c")
         self.assertEqual(entry.arguments, ["gcc", "-DVERSION=1.0.0", "-c", "src/test.c"])
+
+    def test_from_db_entry_prefers_arguments(self):
+        """The 'arguments' field wins over 'command' when both are present."""
+        entry_data = {
+            "directory": "/home/user/project",
+            "file": "src/main.c",
+            "arguments": ["gcc", "-c", "-DFROM_ARGUMENTS", "src/main.c"],
+            "command": "gcc -c -DFROM_COMMAND src/main.c",
+        }
+
+        entry = sut.CompilationEntry.from_db_entry(entry_data)
+
+        self.assertEqual(entry.arguments, ["gcc", "-c", "-DFROM_ARGUMENTS", "src/main.c"])
+
+    def test_from_db_entry_with_command_on_windows(self):
+        """Test parsing compilation database entry with Windows paths in command."""
+        entry_data = {
+            "directory": "C:\\src",
+            "file": "C:\\src\\a.c",
+            "command": "C:\\LLVM\\bin\\clang.exe -IC:\\src\\inc -c C:\\src\\a.c",
+        }
+
+        with mock.patch.object(sut.os, "name", "nt"):
+            entry = sut.CompilationEntry.from_db_entry(entry_data)
+
+        self.assertEqual(entry.arguments, ["C:\\LLVM\\bin\\clang.exe", "-IC:\\src\\inc", "-c", "C:\\src\\a.c"])
+
+
+class SplitWindowsTest(unittest.TestCase):
+    def test_simple(self):
+        self.assertEqual([], sut._split_windows(""))
+        self.assertEqual(["clang", "-c", "a.c"], sut._split_windows("  clang  -c\ta.c  "))
+
+    def test_backslashes_are_literal(self):
+        self.assertEqual(
+            ["C:\\LLVM\\clang.exe", "-IC:\\src\\inc", "C:\\src\\\\a.c", "C:\\dir\\"],
+            sut._split_windows("C:\\LLVM\\clang.exe -IC:\\src\\inc C:\\src\\\\a.c C:\\dir\\"),
+        )
+
+    def test_quotes(self):
+        self.assertEqual(
+            ["C:\\Program Files\\clang.exe", "-c", "C:\\my src\\a.c", "-DX=a b", ""],
+            sut._split_windows(r'"C:\Program Files\clang.exe" -c "C:\my src\a.c" -DX="a b" ""'),
+        )
+
+    def test_backslashes_before_quote(self):
+        # 2n+1 backslashes and a quote give n backslashes and a literal quote
+        self.assertEqual(["clang", '-DX="y"', 'a\\"b'], sut._split_windows(r"clang -DX=\"y\" a\\\"b"))
+        # 2n backslashes and a quote give n backslashes and the quote toggles
+        self.assertEqual(["clang", "-DX=a\\", "b"], sut._split_windows(r'clang "-DX=a\\" b'))
+
+    def test_double_quote_inside_quotes(self):
+        self.assertEqual(["clang", 'a"b'], sut._split_windows('clang "a""b"'))
+
+    def test_program_name_has_the_same_rules(self):
+        self.assertEqual(['C:\\dir" x'], sut._split_windows('"C:\\dir\\" x'))
+        self.assertEqual(['a"b', "x"], sut._split_windows('"a""b" x'))
 
 
 class CompilationTest(unittest.TestCase):
@@ -238,23 +298,42 @@ class CommonPrefixTest(unittest.TestCase):
     def test_with_single_file(self):
         self.assertEqual(sut._commonprefix(["/tmp/a.c"]), Path("/tmp"))
 
-    @unittest.skipIf(os.name != "nt", "windows has different path patterns")
+    @unittest.skipIf(os.name == "nt", "windows has different path patterns")
+    def test_with_similar_dirnames(self):
+        self.assertEqual(sut._commonprefix(["/p/ab/x.c", "/p/abc/y.c"]), Path("/p"))
+
+    def test_with_similar_dirnames_that_exist(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.mkdir(os.path.join(tmpdir, "ab"))
+            os.mkdir(os.path.join(tmpdir, "abc"))
+            files = [os.path.join(tmpdir, "ab", "x.c"), os.path.join(tmpdir, "abc", "y.c")]
+            self.assertEqual(sut._commonprefix(files), Path(tmpdir))
+
+    @unittest.skipIf(os.name == "nt", "windows has different path patterns")
+    def test_with_same_file_twice(self):
+        self.assertEqual(sut._commonprefix(["/tmp/a.c", "/tmp/a.c"]), Path("/tmp"))
+
+    @unittest.skipIf(os.name == "nt", "windows has different path patterns")
+    def test_with_absolute_and_relative_files(self):
+        self.assertEqual(sut._commonprefix(["/tmp/a.c", "src/b.c"]), None)
+
+    @mock.patch.object(sut, "os", SimpleNamespace(path=ntpath))
     def test_with_different_filenames_on_windows(self):
         self.assertEqual(sut._commonprefix(["c:\\tmp\\a.c", "c:\\tmp\\b.c"]), Path("c:\\tmp"))
 
-    @unittest.skipIf(os.name != "nt", "windows has different path patterns")
+    @mock.patch.object(sut, "os", SimpleNamespace(path=ntpath))
     def test_with_different_dirnames_on_windows(self):
         self.assertEqual(sut._commonprefix(["c:\\tmp\\abs\\a.c", "c:\\tmp\\ack\\b.c"]), Path("c:\\tmp"))
 
-    @unittest.skipIf(os.name != "nt", "windows has different path patterns")
+    @mock.patch.object(sut, "os", SimpleNamespace(path=ntpath))
     def test_no_common_prefix_on_windows(self):
         self.assertEqual(sut._commonprefix(["z:\\tmp\\abs\\a.c", "z:\\usr\\ack\\b.c"]), Path("z:\\"))
 
-    @unittest.skipIf(os.name != "nt", "windows has different path patterns")
+    @mock.patch.object(sut, "os", SimpleNamespace(path=ntpath))
     def test_different_drive_on_windows(self):
         self.assertEqual(sut._commonprefix(["c:\\tmp\\abs\\a.c", "z:\\usr\\ack\\b.c"]), None)
 
-    @unittest.skipIf(os.name != "nt", "windows has different path patterns")
+    @mock.patch.object(sut, "os", SimpleNamespace(path=ntpath))
     def test_with_single_file_on_windows(self):
         self.assertEqual(sut._commonprefix(["z:\\tmp\\a.c"]), Path("z:\\tmp"))
 
@@ -275,6 +354,24 @@ class CommonPrefixFromTest(unittest.TestCase):
         try:
             result = sut.CompilationDatabase.file_commonprefix(temp_path)
             self.assertEqual(result, Path("/project"))
+        finally:
+            os.unlink(temp_path)
+
+    @unittest.skipIf(os.name == "nt", "windows has different path patterns")
+    def test_commonprefix_from_relative_files(self):
+        """Relative file names are relative to the entry's directory."""
+        database_content = [
+            {"directory": "/project", "file": "src/a.c"},
+            {"directory": "/project/src", "file": "../src/sub/b.c"},
+        ]
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(database_content, f)
+            temp_path = f.name
+
+        try:
+            result = sut.CompilationDatabase.file_commonprefix(temp_path)
+            self.assertEqual(result, Path("/project/src"))
         finally:
             os.unlink(temp_path)
 

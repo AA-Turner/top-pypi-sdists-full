@@ -9,7 +9,6 @@ import json
 import math
 import mimetypes
 import os
-import re
 import time
 from collections.abc import (
     AsyncGenerator,
@@ -22,59 +21,23 @@ from collections.abc import (
 from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, TypeVar
-from urllib.parse import quote, urlencode
+from typing import Any, TypeVar
 
 from blockether.vis import _attachments, _binding, _records, errors, hooks, secrets
 from blockether.vis._backend import Args
-from blockether.vis._backend._routes import RouteBackend
-from blockether.vis._backend._transport import Response, SessionOptions, _decode_route
+from blockether.vis._backend._live_view_routes import (
+    _VIEW_DOORS,
+    _VIEW_WATCH_DOORS,
+    LiveViewRoutes,
+)
+from blockether.vis._backend._transport import Response, SessionOptions
 from blockether.vis._binding import Binding
-from blockether.vis._contracts import schema
-from blockether.vis._ops import table
 from blockether.vis._symbols import _app_hook_ref
-from blockether.vis._wire import JSONValue, to_wire
-
-if TYPE_CHECKING:
-    from blockether.vis._entities.view import _EventRelay
-
-_OPERATIONS = {
-    (method.upper(), entry["path"]): spec
-    for entry in schema("gateway")["x-vis-routes"]
-    if entry["audience"] == "sdk"
-    for method, spec in entry["operations"].items()
-}
+from blockether.vis._wire import JSONValue
 
 
-_VIEW_WATCH_DOORS = {
-    "View._watch": "watch",
-    "View._watch_result": "watch_result",
-    "View._unwatch": "unwatch",
-}
-
-
-_VIEW_DOORS = {
-    "View.update": "patch",
-    "View.flush": "patch",
-    "View.log": "patch",
-    "View.add": "patch",
-    "View.drop": "patch",
-    "View.set_agent_note": "patch",
-    "View.set_shortcuts": "patch",
-    "View.state": "state",
-    "View.values": "state",
-    "View.submission": "state",
-    "View.submissions": "state",
-    "View.thread": "state",
-    "View.changed": "events",
-    "View.events": "events",
-    "View.run": "events",
-    "View.close": "close",
-    "View.archive": "archive",
-    "View.reply": "reply",
-    "View.set_status": "submission",
-    "View._validated": "validated",
-}
+def _compiled_reload_ref(_key: object, callback: Callable[..., object]) -> str:
+    return _app_hook_ref("on_reload", callback)
 
 
 _Validator = Callable[..., object]
@@ -154,7 +117,7 @@ class _AttachmentLimit:
         return self.value
 
 
-class HostBackend(RouteBackend):
+class HostBackend(LiveViewRoutes):
     """Use the engine's extension door, not a separate gateway connection."""
 
     def __init__(self, door: Any) -> None:
@@ -181,76 +144,6 @@ class HostBackend(RouteBackend):
         saved = setting["read"](root)
         return setting["default"] if saved is None else saved
 
-    @staticmethod
-    def _admit(op: str) -> None:
-        if op in table()["host_denied"]:
-            raise errors.PermissionDenied(f"An extension cannot call {op}")
-
-    def _frame(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-    ) -> str:
-        def segment(part: str) -> str:
-            if not part.startswith(":"):
-                return part
-            value = str(path_params[part[1:]])
-            if not value or value in {".", ".."}:
-                raise ValueError("path identifiers must be nonempty, non-dot segments")
-            return quote(value, safe="")
-
-        frame = {
-            "method": method,
-            "route": "/".join(map(segment, path.split("/"))),
-            "query": urlencode(query) if query else None,
-        }
-        if _OPERATIONS[(method, path)]["request"] == "binary":
-            frame["content"] = base64.b64encode(bytes(body)).decode("ascii")
-        elif body is not None:
-            wire_body = to_wire(body)
-            if method == "POST" and path == "/v1/events":
-                frame["body_json"] = json.dumps(wire_body, allow_nan=False)
-            else:
-                frame["body"] = wire_body
-        return json.dumps(frame, allow_nan=False)
-
-    @staticmethod
-    def _response(text: str) -> Response:
-        try:
-            envelope = json.loads(text)
-            status = envelope["status"]
-            headers = envelope.get("headers") or {}
-            content = base64.b64decode(envelope["content"], validate=True)
-            if type(status) is not int or not isinstance(headers, dict):
-                raise ValueError("bad host reply fields")
-        except (ValueError, TypeError, KeyError):
-            raise errors.ProtocolError("malformed host reply") from None
-        if not 200 <= status < 300:
-            code = "http_error"
-            try:
-                reply = json.loads(content[:65536])
-                candidate = (reply.get("error") or {}).get("type") or reply.get(
-                    "reason"
-                )
-                if isinstance(candidate, str) and re.fullmatch(
-                    r"[a-z][a-z0-9_-]{0,63}", candidate
-                ):
-                    code = candidate
-            except (AttributeError, ValueError):
-                pass
-            error = errors.GatewayError(status, code)
-            if status == 403:
-                raise errors.PermissionDenied(str(error)) from None
-            raise error from None
-        return Response(status, content, headers)
-
-    @staticmethod
-    def _decode(method: str, path: str, response: Response) -> Any:
-        return _decode_route(path, response, _OPERATIONS[(method, path)])
-
     def request(
         self,
         method: str,
@@ -265,21 +158,15 @@ class HostBackend(RouteBackend):
         frame = self._frame(
             method, route, path, query, body if content is None else content
         )
-        return self._response(self.door.request(frame))
+        raw = self.door.request(json.dumps(frame, allow_nan=False))
+        return self._door_response(raw)
 
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        reply = self.request(
-            method, path, path=path_params, query=query, body=body, timeout=timeout
-        )
-        return self._decode(method, path, reply)
+    def _door_response(self, text: str) -> Response:
+        try:
+            raw = json.loads(text)
+        except (ValueError, TypeError):
+            raise errors.ProtocolError("malformed host reply") from None
+        return self._response(raw)
 
     async def _door(self, member: str, *args: Any) -> Any:
         if not hasattr(self.door, "async_start"):
@@ -308,21 +195,8 @@ class HostBackend(RouteBackend):
         frame = self._frame(
             method, route, path, query, body if content is None else content
         )
-        return self._response(await self._door("request", frame))
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        reply = await self.arequest(
-            method, path, path=path_params, query=query, body=body, timeout=timeout
-        )
-        return self._decode(method, path, reply)
+        raw = await self._door("request", json.dumps(frame, allow_nan=False))
+        return self._door_response(raw)
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
@@ -349,16 +223,23 @@ class HostBackend(RouteBackend):
         if op == "hitl.ask":
             return json.loads(self.door.request_input(*self._input(args)))
         if (params := self._view_open_args(op, args)) is not None and (
-            opening := self._view_listener(params, binding)
+            opening := self._view_listener(params, binding, _compiled_reload_ref)
         ) is not None:
             request, relay = opening
             return self._view_reply(
-                request, self.door.live(request, relay), params, relay
+                request,
+                json.loads(self.door.live(json.dumps(request), relay)),
+                params,
+                relay,
             )
         if op in _VIEW_WATCH_DOORS and self._owns_view(args, binding):
-            return json.loads(self.door.live(self._view_watch_request(op, args)))
+            return json.loads(
+                self.door.live(json.dumps(self._view_watch_payload(op, args)))
+            )
         if op in _VIEW_DOORS and self._owns_view(args, binding):
-            return json.loads(self.door.live(self._view_request(op, args, binding)))
+            return json.loads(
+                self.door.live(json.dumps(self._view_payload(op, args, binding)))
+            )
         if (door := self._callback_attachment_door(op, args, binding)) is not None:
             if self.door.has_attachment_store():
                 raw = getattr(self.door, door[0])(*door[1:])
@@ -391,18 +272,20 @@ class HostBackend(RouteBackend):
         if op == "hitl.ask":
             return json.loads(await self._door("request_input", *self._input(args)))
         if (params := self._view_open_args(op, args)) is not None and (
-            opening := self._view_listener(params, binding)
+            opening := self._view_listener(params, binding, _compiled_reload_ref)
         ) is not None:
             request, relay = opening
-            raw = await self._door("live", request, relay)
-            return self._view_reply(request, raw, params, relay)
+            raw = await self._door("live", json.dumps(request), relay)
+            return self._view_reply(request, json.loads(raw), params, relay)
         if op in _VIEW_WATCH_DOORS and self._owns_view(args, binding):
             return json.loads(
-                await self._door("live", self._view_watch_request(op, args))
+                await self._door("live", json.dumps(self._view_watch_payload(op, args)))
             )
         if op in _VIEW_DOORS and self._owns_view(args, binding):
             return json.loads(
-                await self._door("live", self._view_request(op, args, binding))
+                await self._door(
+                    "live", json.dumps(self._view_payload(op, args, binding))
+                )
             )
         if (door := self._callback_attachment_door(op, args, binding)) is not None:
             if await self._door("has_attachment_store"):
@@ -446,142 +329,6 @@ class HostBackend(RouteBackend):
             if name is None
             else [row for row in rows if row.get("filename") == name]
         )
-
-    @staticmethod
-    def _owns_view(args: Args, binding: Binding) -> bool:
-        return (
-            args["self"].get("placement") == "global"
-            or args["self"].get("session_id") == binding.session_id
-        )
-
-    @staticmethod
-    def _view_watch_request(op: str, args: Args) -> str:
-        envelope = {"op": _VIEW_WATCH_DOORS[op], "view_id": args["self"]["id"]}
-        envelope.update(
-            {
-                key: args[key]
-                for key in ("after", "after_seq", "watch_id")
-                if key in args
-            }
-        )
-        if op == "View._watch_result":
-            envelope["timeout_ms"] = args["wait_ms"]
-        return json.dumps(envelope)
-
-    def _view_request(self, op: str, args: Args, binding: Binding) -> str:
-        route = (
-            self._view_verdict_route(args)
-            if op == "View._validated"
-            else self._dispatch.require(op, args, binding)
-        )
-        verb = _VIEW_DOORS[op]
-        body = dict(route.body or {})
-        envelope = {"op": verb, "view_id": route.path_params["view-id"]}
-        if verb == "patch":
-            if "validators" in body:
-                envelope["validators"] = body.pop("validators")
-            envelope.update({"patch": body} if "ops" in body else body)
-        elif verb == "close":
-            envelope["ending"] = body
-        elif verb == "events":
-            envelope.update(
-                after=route.query.get("after", 0),
-                timeout_ms=route.query.get("wait_ms", 0),
-                public_only=True,
-            )
-        else:
-            envelope.update(body)
-        return json.dumps(to_wire(envelope))
-
-    @staticmethod
-    def _view_open_args(op: str, args: Args) -> Args | None:
-        if op not in {"View.open", "View.attach"}:
-            return None
-        if op == "View.open":
-            return args
-        app = args["app"]
-        if not isinstance(app, Mapping):
-            raise TypeError(
-                "an app must be a ui.app declaration or an app attachment row"
-            )
-        if app.get("placement") != "attachment":
-            return None
-        options = dict(app)
-        title = options.pop("title")
-        nodes = options.pop("nodes")
-        options.pop("placement")
-        key = options.pop("key", None)
-        placement = "global" if options.get("scope") == "global" else "attachment"
-        return {
-            "title": title,
-            "nodes": nodes,
-            "key": key,
-            "on_event": args["on_event"],
-            "placement": placement,
-            "session": args.get("session"),
-            "options": options,
-            "on_reload": args.get("on_reload"),
-        }
-
-    def _view_listener(
-        self, args: Args, binding: Binding
-    ) -> tuple[str, _EventRelay] | None:
-        route, relay = self._view_relay(
-            self._dispatch.require("View.open", args, binding), args
-        )
-        placement = args["placement"]
-        sid = route.path_params.get("sid")
-        on_reload = args.get("on_reload")
-        hooks = {}
-        if on_reload is not None:
-            if not str(args.get("key") or "").strip():
-                raise ValueError("on_reload needs an app with a key")
-            hooks["reload"] = _app_hook_ref("on_reload", on_reload)
-        if sid is not None and sid != binding.session_id:
-            if relay.callback is not None or relay.validators or hooks:
-                raise errors.PermissionDenied("A view callback needs the bound session")
-            return None
-        wire_placement = "attachment"
-        if placement == "inline" or (
-            placement == "session"
-            and not (args.get("key") or relay.callback or relay.validators)
-        ):
-            wire_placement = "inline"
-        elif placement == "session":
-            wire_placement = "panel"
-        view = {**route.body, "placement": wire_placement}
-        if placement == "global":
-            view["scope"] = "global"
-        if sid is not None:
-            view["session_id"] = sid
-        if wire_placement != "inline" and "key" not in view:
-            from uuid import uuid4
-
-            view["key"] = str(uuid4())
-        validators = view.pop("validators")
-        envelope = {"op": "open", "view": to_wire(view), "validators": validators}
-        if hooks:
-            envelope["hooks"] = hooks
-        return json.dumps(envelope), relay
-
-    @staticmethod
-    def _view_reply(request: str, raw: str, args: Args, relay: _EventRelay) -> Any:
-        view = json.loads(request)["view"]
-        placement = "session" if view["placement"] == "panel" else view["placement"]
-        if view.get("scope") == "global":
-            placement = "global"
-        return {
-            "session_id": view.get("session_id"),
-            "placement": placement,
-            "_is_pushed": placement != "inline",
-            "_event_relay": relay,
-            **(
-                {"_flush_ms": options["flush_ms"]}
-                if (options := args["options"]).get("flush_ms") is not None
-                else {}
-            ),
-            **json.loads(raw),
-        }
 
     def _input(self, args: Args) -> tuple[Any, ...]:
         from blockether.vis._entities.view import _validator_arity

@@ -65,6 +65,18 @@ BIT_RES = {
     "524": 24,
 }
 
+
+def _default_adc_res(fmt):
+    """Return the WFDB specification's default ADC resolution for a format."""
+    if fmt == "80":
+        return 8
+    if fmt == "160":
+        return 16
+    if fmt in ("310", "311"):
+        return 10
+    return 12
+
+
 # Numpy dtypes used to load dat files of each format.
 DATA_LOAD_TYPES = {
     "8": "<i1",
@@ -100,6 +112,7 @@ SAMPLE_VALUE_RANGE = {
 # Digital value used to represent a missing/invalid sample, in each of the
 # WFDB dat formats.
 INVALID_SAMPLE_VALUE = {
+    "0": None,
     "80": -(2**7),
     "508": -(2**7),
     "310": -(2**9),
@@ -1162,6 +1175,12 @@ def _rd_segment(
     signals = [None] * len(channels)
 
     for fn in w_file_name:
+        if w_fmt[fn] == "0":
+            for channel in w_channel[fn]:
+                output = channels.index(channel)
+                count = (sampto - sampfrom) * samps_per_frame[channel]
+                signals[output] = np.zeros(count, dtype=f"int{return_res}")
+            continue
         # Get the list of all signals contained in the dat file
         datsignals = _rd_dat_signals(
             file_name=fn,
@@ -1316,6 +1335,20 @@ def _rd_dat_signals(
         else None
     )
 
+    # A skewed channel may need frames beyond the header's declared length.
+    # Only complete frames present in the file can supply those samples.
+    available_frames = sig_len
+    if max(skew) > 0 and not no_file and fmt not in COMPRESSED_FMTS:
+        available_frames = _infer_sig_len(
+            file_name,
+            fmt,
+            tsamps_per_frame,
+            byte_offset,
+            dir_name,
+            pn_dir,
+            wfdb_archive,
+        )
+
     # Calculate parameters used to read and process the dat file
     (
         start_byte,
@@ -1324,7 +1357,7 @@ def _rd_dat_signals(
         extra_flat_samples,
         nan_replace,
     ) = _dat_read_params(
-        fmt, sig_len, byte_offset, skew, tsamps_per_frame, sampfrom, sampto
+        fmt, available_frames, byte_offset, skew, tsamps_per_frame, sampfrom, sampto
     )
 
     # Number of bytes to be read from the dat file
@@ -1450,7 +1483,7 @@ def _rd_dat_signals(
 
 
 def _dat_read_params(
-    fmt, sig_len, byte_offset, skew, tsamps_per_frame, sampfrom, sampto
+    fmt, available_frames, byte_offset, skew, tsamps_per_frame, sampfrom, sampto
 ):
     """Calculate the parameters to read and process a dat file.
 
@@ -1460,8 +1493,8 @@ def _dat_read_params(
     ----------
     fmt : str
         The format of the dat file.
-    sig_len : int
-        The signal length (per channel) of the dat file.
+    available_frames : int
+        The number of complete frames in the dat file.
     byte_offset : int
         The byte offset of the dat file.
     skew : list
@@ -1491,7 +1524,7 @@ def _dat_read_params(
 
     Notes
     -----
-    sig_len=100, t = 4 (total samples/frame), skew = [0, 2, 4, 5]
+    available_frames=100, t = 4 (total samples/frame), skew = [0, 2, 4, 5]
     sampfrom=0, sampto=100 --> read_len = 100, n_sampread = 100*t, extralen = 5,
     nan_replace = [0, 2, 4, 5]
     sampfrom=50, sampto=100 --> read_len = 50, n_sampread = 50*t, extralen = 5,
@@ -1505,17 +1538,11 @@ def _dat_read_params(
     # First flat sample number to read (if all channels were flattened)
     start_flat_sample = sampfrom * tsamps_per_frame
 
-    # Calculate the last flat sample number to read.
-    # Cannot exceed sig_len * tsamps_per_frame, the number of samples
-    # stored in the file. If extra 'samples' are desired by the skew,
-    # keep track.
-    # Where was the -sampfrom derived from? Why was it in the formula?
-    if (sampto + max(skew)) > sig_len:
-        end_flat_sample = sig_len * tsamps_per_frame
-        extra_flat_samples = (sampto + max(skew) - sig_len) * tsamps_per_frame
-    else:
-        end_flat_sample = (sampto + max(skew)) * tsamps_per_frame
-        extra_flat_samples = 0
+    # Read the requested tail only as far as the complete frames on disk.
+    desired_end = sampto + max(skew)
+    read_end = min(desired_end, max(sampfrom, available_frames))
+    end_flat_sample = read_end * tsamps_per_frame
+    extra_flat_samples = (desired_end - read_end) * tsamps_per_frame
 
     # Adjust the starting sample number to read from start of blocks for special fmts.
     # Keep track of how many preceeding samples are read, to be discarded later.
@@ -1538,7 +1565,9 @@ def _dat_read_params(
 
     # The number of samples to replace with NAN at the end of each signal
     # due to skew wanting samples beyond the file
-    nan_replace = [max(0, sampto + s - sig_len) for s in skew]
+    nan_replace = [
+        min(sampto - sampfrom, max(0, sampto + s - available_frames)) for s in skew
+    ]
 
     return (
         start_byte,
@@ -2692,3 +2721,45 @@ def _infer_sig_len(
     sig_len = int(data_size / (BYTES_PER_SAMPLE[fmt] * tsamps_per_frame))
 
     return sig_len
+
+
+def _format8_missing_skew_tails(
+    file_names,
+    formats,
+    samples_per_frame,
+    byte_offsets,
+    skews,
+    channels,
+    start,
+    stop,
+    dir_name,
+    pn_dir=None,
+    wfdb_archive=None,
+):
+    """Count absent aligned format-8 frames for selected channels."""
+    available = {}
+    for channel in channels:
+        if formats[channel] != "8" or not skews[channel]:
+            continue
+        file_name = file_names[channel]
+        if file_name not in available:
+            total_samples = sum(
+                spf or 1
+                for name, spf in zip(file_names, samples_per_frame)
+                if name == file_name
+            )
+            available[file_name] = _infer_sig_len(
+                file_name,
+                "8",
+                total_samples,
+                byte_offsets[channel],
+                dir_name,
+                pn_dir,
+                wfdb_archive,
+            )
+    return [
+        min(stop - start, max(0, stop + (skews[ch] or 0) - available[file_names[ch]]))
+        if formats[ch] == "8" and skews[ch]
+        else 0
+        for ch in channels
+    ]

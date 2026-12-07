@@ -1,45 +1,55 @@
 [project]
 name = "pyjarowinkler"
-version = "3.0.0"
+version = "3.2.4"
 description = "Finds the Jaro Winkler Distance indicating a distance or similarity score between two strings."
-readme = { file = "README.md", content-type = "text/markdown" }
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">= 3.10"
 keywords = [
-  "delta",
-  "diff",
-  "distance",
-  "similarity",
-  "jaro",
-  "score",
-  "string",
-  "winkler",
-]
-authors = [
-  { name = "Jean-Bernard Ratte", email = "jean.bernard.ratte@unary.ca" },
-]
-maintainers = [
-  { name = "Jean-Bernard Ratte", email = "jean.bernard.ratte@unary.ca" },
+    "delta",
+    "diff",
+    "distance",
+    "similarity",
+    "jaro",
+    "score",
+    "string",
+    "winkler",
 ]
 classifiers = [
-  "Development Status :: 5 - Production/Stable",
-  "Intended Audience :: Developers",
-  "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: Apache Software License",
-  "Operating System :: OS Independent",
-  "Programming Language :: Python",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-  "Programming Language :: Python :: 3.14",
-  "Topic :: Text Processing",
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Text Processing",
 ]
 dependencies = []
 
+[project.readme]
+file = "README.md"
+content-type = "text/markdown"
+
+[[project.authors]]
+name = "Jean-Bernard Ratte"
+email = "jean.bernard.ratte@unary.ca"
+
+[[project.maintainers]]
+name = "Jean-Bernard Ratte"
+email = "jean.bernard.ratte@unary.ca"
+
 [project.optional-dependencies]
-dev = ["mypy", "ruff", "coverage", "coverage[toml]"]
+dev = [
+    "mypy",
+    "ruff",
+    "coverage",
+    "coverage[toml]",
+]
 
 [project.urls]
 Homepage = "https://pypi.org/project/pyjarowinkler/"
@@ -49,24 +59,53 @@ Source = "https://github.com/nap/jaro-winkler-distance"
 Repository = "https://github.com/nap/jaro-winkler-distance.git"
 
 [build-system]
-requires = ["uv_build"]
+requires = ["uv_build>=0.13.12,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
 module-name = ["pyjarowinkler"]
-source-exclude = [".*", "*.sh"]
+source-exclude = [
+    ".*",
+    "*.sh",
+]
 
 [tool.ruff]
 line-length = 130
-extend-exclude = [".github", "*.pyi"]
+extend-exclude = [
+    ".github",
+    "*.pyi",
+]
 
 [tool.ruff.lint]
-select = ["E", "F", "N", "D", "B", "Q", "I", "PL", "ARG", "RUF"]
-ignore = ["D212", "D203"]
+select = [
+    "E",
+    "F",
+    "N",
+    "D",
+    "B",
+    "Q",
+    "I",
+    "PL",
+    "ARG",
+    "RUF",
+]
+ignore = [
+    "D212",
+    "D203",
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*" = ["D", "PT"]
+"tests/**/*" = [
+    "D",
+    "PT",
+    "RUF001",
+    "RUF003",
+]
+
+[tool.ruff.lint.pylint]
+max-args = 7
+max-positional-args = 7
 
 [tool.ruff.lint.isort]
 case-sensitive = true
@@ -82,13 +121,16 @@ warn_no_return = true
 
 [tool.coverage.run]
 dynamic_context = "test_function"
-source = ["pyjarowinkler", "tests"]
+source = [
+    "pyjarowinkler",
+    "tests",
+]
 branch = true
 
 [tool.coverage.report]
 omit = ["tests/*"]
 exclude_lines = [
-  "no cov",
-  "if __name__ == .__main__.:",
-  "if TYPE_CHECKING:",
+    "no cov",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
 ]

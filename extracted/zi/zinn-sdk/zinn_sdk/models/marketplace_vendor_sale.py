@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.marketplace_billing_mode import MarketplaceBillingMode
 from ..models.marketplace_sale_state import MarketplaceSaleState
+from ..models.marketplace_vendor_sale_commission_banding import MarketplaceVendorSaleCommissionBanding
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -50,6 +51,8 @@ class MarketplaceVendorSale:
             billing_interval (None | str | Unset):
             period_index (int | Unset):
             commission_bps (int | Unset):
+            commission_banding (MarketplaceVendorSaleCommissionBanding | Unset): How a tiered success fee priced this sale
+                (Q4); blank when the flat commission rate did. On a marginal sale commission_bps is the effective rate.
             commission_minor (int | Unset):
             vendor_net_minor (int | Unset): gross - commission, always. Never a second independent rounding: a half-penny
                 landing in neither figure is too small to find and too persistent to ignore.
@@ -80,6 +83,7 @@ class MarketplaceVendorSale:
     billing_interval: None | str | Unset = UNSET
     period_index: int | Unset = UNSET
     commission_bps: int | Unset = UNSET
+    commission_banding: MarketplaceVendorSaleCommissionBanding | Unset = UNSET
     commission_minor: int | Unset = UNSET
     vendor_net_minor: int | Unset = UNSET
     auto_accepts: bool | Unset = UNSET
@@ -145,6 +149,10 @@ class MarketplaceVendorSale:
         period_index = self.period_index
 
         commission_bps = self.commission_bps
+
+        commission_banding: str | Unset = UNSET
+        if not isinstance(self.commission_banding, Unset):
+            commission_banding = self.commission_banding.value
 
         commission_minor = self.commission_minor
 
@@ -223,6 +231,8 @@ class MarketplaceVendorSale:
             field_dict["period_index"] = period_index
         if commission_bps is not UNSET:
             field_dict["commission_bps"] = commission_bps
+        if commission_banding is not UNSET:
+            field_dict["commission_banding"] = commission_banding
         if commission_minor is not UNSET:
             field_dict["commission_minor"] = commission_minor
         if vendor_net_minor is not UNSET:
@@ -326,6 +336,13 @@ class MarketplaceVendorSale:
 
         commission_bps = d.pop("commission_bps", UNSET)
 
+        _commission_banding = d.pop("commission_banding", UNSET)
+        commission_banding: MarketplaceVendorSaleCommissionBanding | Unset
+        if isinstance(_commission_banding, Unset):
+            commission_banding = UNSET
+        else:
+            commission_banding = MarketplaceVendorSaleCommissionBanding(_commission_banding)
+
         commission_minor = d.pop("commission_minor", UNSET)
 
         vendor_net_minor = d.pop("vendor_net_minor", UNSET)
@@ -428,6 +445,7 @@ class MarketplaceVendorSale:
             billing_interval=billing_interval,
             period_index=period_index,
             commission_bps=commission_bps,
+            commission_banding=commission_banding,
             commission_minor=commission_minor,
             vendor_net_minor=vendor_net_minor,
             auto_accepts=auto_accepts,

@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -150,6 +151,7 @@ class LinkedinCompanyInput(TypedDict, total=False):
                 "postalCode",
                 "similarOrganizations",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `city` or `postalCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -191,6 +193,7 @@ class LinkedinCompanyEmployeesInput(TypedDict, total=False):
                 "openToWork",
                 "premium",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `openToWork` or `premium`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an employee who genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -249,7 +252,7 @@ class LinkedinCompanyThinInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["companyType", "coverImage"]]]
+    requireFields: NotRequired[list[Literal["companyType", "coverImage"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `companyType` or `coverImage`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a company page that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -407,7 +410,7 @@ class LinkedinJobsThinInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Job title or keywords to search."""
-    requireFields: NotRequired[list[Literal["logoUrl"]]]
+    requireFields: NotRequired[list[Literal["logoUrl"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `logoUrl`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -424,7 +427,7 @@ class LinkedinPostInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorImage", "image"]]]
+    requireFields: NotRequired[list[Literal["authorImage", "image"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `image`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -464,7 +467,7 @@ class LinkedinPostReactionsInput(TypedDict, total=False):
     """Maximum number of reactions to return (1-100, default 100). Range: 1 to 100. Default: 100."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["postId"]]]
+    requireFields: NotRequired[list[Literal["postId"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `postId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -501,6 +504,7 @@ class LinkedinProfileInput(TypedDict, total=False):
             Literal[
                 "endorsements", "positions", "schoolId", "topSkills", "workplaceType"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `topSkills` or `workplaceType`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -523,7 +527,7 @@ class LinkedinProfileCommentsInput(TypedDict, total=False):
     """Only return comments posted within this window (default any)."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["edited", "isAuthor"]]]
+    requireFields: NotRequired[list[Literal["edited", "isAuthor"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `edited` or `isAuthor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a comment that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -556,7 +560,7 @@ class LinkedinProfilePostsFullInput(TypedDict, total=False):
     """Only return posts published on or after this date or timestamp, using a JavaScript-compatible date-time string."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["nextCursor"]]]
+    requireFields: NotRequired[list[Literal["nextCursor"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -577,7 +581,7 @@ class LinkedinProfilePostsThinInput(TypedDict, total=False):
     """Most posts to return (10-100, default 10). Ignored on sources that page: each call returns one full page of 50 posts; follow nextCursor for more. Sources that cannot page return up to `limit` posts in one call with no nextCursor. Range: 10 to 100. Default: 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["nextCursor"]]]
+    requireFields: NotRequired[list[Literal["nextCursor"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -630,6 +634,7 @@ class LinkedinProfileThinInput(TypedDict, total=False):
                 "text",
                 "url",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `headline` or `recentPosts`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -1736,7 +1741,7 @@ class LinkedinSearchLeadsInput(TypedDict, total=False):
     """When true, only return people who recently changed jobs (a strong sales/recruiting signal)."""
     recentlyPostedOnLinkedIn: NotRequired[bool]
     """When true, only return people who recently posted on LinkedIn (an activity signal)."""
-    requireFields: NotRequired[list[Literal["premium"]]]
+    requireFields: NotRequired[list[Literal["premium"] | str]]
     """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `premium`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a lead who genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     salesNavUrl: NotRequired[str]
     """Alternatively, a LinkedIn Sales Navigator lead-search URL you built in Sales Navigator (e.g. https://www.linkedin.com/sales/search/people?query=(keywords%3Aengineer)). When set it overrides query and every other filter on this request; only page still applies."""
@@ -1842,6 +1847,7 @@ class LinkedinSearchPostsFullInput(TypedDict, total=False):
                 "pollQuestion",
                 "pollTotalVotes",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `attachmentType` or `pollOptions`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -5890,7 +5896,7 @@ class LinkedinSearchPostsFullAuthor(BaseModel):
         alias="publicIdentifier",
         description='LinkedIn public identifier (vanity slug) for the author, for example "williamhgates". Stable across lanes, unlike the raw id.',
     )
-    type_: Literal["person", "company", "showcase"] | None = Field(
+    type_: Literal["person", "company", "showcase"] | str | None = Field(
         default=None,
         alias="type",
         description="Kind of LinkedIn entity that authored the post, derived from the author URL.",
@@ -6299,7 +6305,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ad", dict(input), options
         )
-        return RunResult[LinkedinAdData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdData)
 
     def ads(
         self,
@@ -6318,7 +6324,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ads", dict(input), options
         )
-        return RunResult[LinkedinAdsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdsData)
 
     def ads_search(
         self,
@@ -6338,7 +6344,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ads_search", dict(input), options
         )
-        return RunResult[LinkedinAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdsSearchData)
 
     def iter_ads_search(
         self,
@@ -6380,7 +6386,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.article", dict(input), options
         )
-        return RunResult[LinkedinArticleData].model_validate(raw)
+        return parse_run_result(raw, LinkedinArticleData)
 
     def comment_reactions(
         self,
@@ -6399,7 +6405,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.comment_reactions", dict(input), options
         )
-        return RunResult[LinkedinCommentReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCommentReactionsData)
 
     def comment_replies(
         self,
@@ -6418,7 +6424,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.comment_replies", dict(input), options
         )
-        return RunResult[LinkedinCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCommentRepliesData)
 
     def company(
         self,
@@ -6437,7 +6443,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company", dict(input), options
         )
-        return RunResult[LinkedinCompanyData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyData)
 
     def company_employees(
         self,
@@ -6456,7 +6462,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_employees", dict(input), options
         )
-        return RunResult[LinkedinCompanyEmployeesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyEmployeesData)
 
     def company_posts(
         self,
@@ -6476,7 +6482,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_posts", dict(input), options
         )
-        return RunResult[LinkedinCompanyPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyPostsData)
 
     def company_posts_thin(
         self,
@@ -6495,7 +6501,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_posts_thin", dict(input), options
         )
-        return RunResult[LinkedinCompanyPostsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyPostsThinData)
 
     def company_thin(
         self,
@@ -6515,7 +6521,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_thin", dict(input), options
         )
-        return RunResult[LinkedinCompanyThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyThinData)
 
     def email(
         self,
@@ -6535,7 +6541,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.email", dict(input), options
         )
-        return RunResult[LinkedinEmailData].model_validate(raw)
+        return parse_run_result(raw, LinkedinEmailData)
 
     def group(
         self,
@@ -6555,7 +6561,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.group", dict(input), options
         )
-        return RunResult[LinkedinGroupData].model_validate(raw)
+        return parse_run_result(raw, LinkedinGroupData)
 
     def group_posts(
         self,
@@ -6576,7 +6582,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.group_posts", dict(input), options
         )
-        return RunResult[LinkedinGroupPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinGroupPostsData)
 
     def job(
         self,
@@ -6598,7 +6604,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.job", dict(input), options
         )
-        return RunResult[LinkedinJobData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobData)
 
     def jobs(
         self,
@@ -6618,7 +6624,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.jobs", dict(input), options
         )
-        return RunResult[LinkedinJobsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobsData)
 
     def iter_jobs(
         self,
@@ -6660,7 +6666,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.jobs_thin", dict(input), options
         )
-        return RunResult[LinkedinJobsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobsThinData)
 
     def iter_jobs_thin(
         self,
@@ -6702,7 +6708,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post", dict(input), options
         )
-        return RunResult[LinkedinPostData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostData)
 
     def post_comments(
         self,
@@ -6721,7 +6727,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_comments", dict(input), options
         )
-        return RunResult[LinkedinPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostCommentsData)
 
     def post_reactions(
         self,
@@ -6740,7 +6746,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_reactions", dict(input), options
         )
-        return RunResult[LinkedinPostReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostReactionsData)
 
     def post_transcript(
         self,
@@ -6758,7 +6764,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_transcript", dict(input), options
         )
-        return RunResult[LinkedinPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostTranscriptData)
 
     def profile(
         self,
@@ -6777,7 +6783,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile", dict(input), options
         )
-        return RunResult[LinkedinProfileData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileData)
 
     def profile_comments(
         self,
@@ -6797,7 +6803,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_comments", dict(input), options
         )
-        return RunResult[LinkedinProfileCommentsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileCommentsData)
 
     def profile_posts_full(
         self,
@@ -6816,7 +6822,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_posts_full", dict(input), options
         )
-        return RunResult[LinkedinProfilePostsFullData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfilePostsFullData)
 
     def iter_profile_posts_full(
         self,
@@ -6858,7 +6864,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_posts_thin", dict(input), options
         )
-        return RunResult[LinkedinProfilePostsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfilePostsThinData)
 
     def iter_profile_posts_thin(
         self,
@@ -6900,7 +6906,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_reactions", dict(input), options
         )
-        return RunResult[LinkedinProfileReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileReactionsData)
 
     def profile_thin(
         self,
@@ -6926,7 +6932,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_thin", dict(input), options
         )
-        return RunResult[LinkedinProfileThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileThinData)
 
     def search_accounts(
         self,
@@ -6951,7 +6957,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_accounts", dict(input), options
         )
-        return RunResult[LinkedinSearchAccountsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchAccountsData)
 
     def search_companies(
         self,
@@ -6970,7 +6976,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_companies", dict(input), options
         )
-        return RunResult[LinkedinSearchCompaniesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchCompaniesData)
 
     def search_groups(
         self,
@@ -6989,7 +6995,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_groups", dict(input), options
         )
-        return RunResult[LinkedinSearchGroupsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchGroupsData)
 
     def search_leads(
         self,
@@ -7014,7 +7020,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_leads", dict(input), options
         )
-        return RunResult[LinkedinSearchLeadsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchLeadsData)
 
     def search_posts(
         self,
@@ -7034,7 +7040,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_posts", dict(input), options
         )
-        return RunResult[LinkedinSearchPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchPostsData)
 
     def iter_search_posts(
         self,
@@ -7076,7 +7082,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_posts_full", dict(input), options
         )
-        return RunResult[LinkedinSearchPostsFullData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchPostsFullData)
 
     def search_profiles(
         self,
@@ -7099,7 +7105,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesData)
 
     def search_profiles_email(
         self,
@@ -7130,7 +7136,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles_email", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesEmailData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesEmailData)
 
     def search_profiles_thin(
         self,
@@ -7150,7 +7156,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles_thin", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesThinData)
 
     def iter_search_profiles_thin(
         self,
@@ -7195,7 +7201,7 @@ class LinkedinNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_services", dict(input), options
         )
-        return RunResult[LinkedinSearchServicesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchServicesData)
 
 
 class AsyncLinkedinNamespace:
@@ -7219,7 +7225,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ad", dict(input), options
         )
-        return RunResult[LinkedinAdData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdData)
 
     async def ads(
         self,
@@ -7238,7 +7244,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ads", dict(input), options
         )
-        return RunResult[LinkedinAdsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdsData)
 
     async def ads_search(
         self,
@@ -7258,7 +7264,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.ads_search", dict(input), options
         )
-        return RunResult[LinkedinAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, LinkedinAdsSearchData)
 
     def iter_ads_search(
         self,
@@ -7300,7 +7306,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.article", dict(input), options
         )
-        return RunResult[LinkedinArticleData].model_validate(raw)
+        return parse_run_result(raw, LinkedinArticleData)
 
     async def comment_reactions(
         self,
@@ -7319,7 +7325,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.comment_reactions", dict(input), options
         )
-        return RunResult[LinkedinCommentReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCommentReactionsData)
 
     async def comment_replies(
         self,
@@ -7338,7 +7344,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.comment_replies", dict(input), options
         )
-        return RunResult[LinkedinCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCommentRepliesData)
 
     async def company(
         self,
@@ -7357,7 +7363,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company", dict(input), options
         )
-        return RunResult[LinkedinCompanyData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyData)
 
     async def company_employees(
         self,
@@ -7376,7 +7382,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_employees", dict(input), options
         )
-        return RunResult[LinkedinCompanyEmployeesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyEmployeesData)
 
     async def company_posts(
         self,
@@ -7396,7 +7402,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_posts", dict(input), options
         )
-        return RunResult[LinkedinCompanyPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyPostsData)
 
     async def company_posts_thin(
         self,
@@ -7415,7 +7421,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_posts_thin", dict(input), options
         )
-        return RunResult[LinkedinCompanyPostsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyPostsThinData)
 
     async def company_thin(
         self,
@@ -7435,7 +7441,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.company_thin", dict(input), options
         )
-        return RunResult[LinkedinCompanyThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinCompanyThinData)
 
     async def email(
         self,
@@ -7455,7 +7461,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.email", dict(input), options
         )
-        return RunResult[LinkedinEmailData].model_validate(raw)
+        return parse_run_result(raw, LinkedinEmailData)
 
     async def group(
         self,
@@ -7475,7 +7481,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.group", dict(input), options
         )
-        return RunResult[LinkedinGroupData].model_validate(raw)
+        return parse_run_result(raw, LinkedinGroupData)
 
     async def group_posts(
         self,
@@ -7496,7 +7502,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.group_posts", dict(input), options
         )
-        return RunResult[LinkedinGroupPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinGroupPostsData)
 
     async def job(
         self,
@@ -7518,7 +7524,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.job", dict(input), options
         )
-        return RunResult[LinkedinJobData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobData)
 
     async def jobs(
         self,
@@ -7538,7 +7544,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.jobs", dict(input), options
         )
-        return RunResult[LinkedinJobsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobsData)
 
     def iter_jobs(
         self,
@@ -7580,7 +7586,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.jobs_thin", dict(input), options
         )
-        return RunResult[LinkedinJobsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinJobsThinData)
 
     def iter_jobs_thin(
         self,
@@ -7622,7 +7628,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post", dict(input), options
         )
-        return RunResult[LinkedinPostData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostData)
 
     async def post_comments(
         self,
@@ -7641,7 +7647,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_comments", dict(input), options
         )
-        return RunResult[LinkedinPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostCommentsData)
 
     async def post_reactions(
         self,
@@ -7660,7 +7666,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_reactions", dict(input), options
         )
-        return RunResult[LinkedinPostReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostReactionsData)
 
     async def post_transcript(
         self,
@@ -7678,7 +7684,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.post_transcript", dict(input), options
         )
-        return RunResult[LinkedinPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, LinkedinPostTranscriptData)
 
     async def profile(
         self,
@@ -7697,7 +7703,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile", dict(input), options
         )
-        return RunResult[LinkedinProfileData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileData)
 
     async def profile_comments(
         self,
@@ -7717,7 +7723,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_comments", dict(input), options
         )
-        return RunResult[LinkedinProfileCommentsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileCommentsData)
 
     async def profile_posts_full(
         self,
@@ -7736,7 +7742,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_posts_full", dict(input), options
         )
-        return RunResult[LinkedinProfilePostsFullData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfilePostsFullData)
 
     def iter_profile_posts_full(
         self,
@@ -7778,7 +7784,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_posts_thin", dict(input), options
         )
-        return RunResult[LinkedinProfilePostsThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfilePostsThinData)
 
     def iter_profile_posts_thin(
         self,
@@ -7820,7 +7826,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_reactions", dict(input), options
         )
-        return RunResult[LinkedinProfileReactionsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileReactionsData)
 
     async def profile_thin(
         self,
@@ -7846,7 +7852,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.profile_thin", dict(input), options
         )
-        return RunResult[LinkedinProfileThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinProfileThinData)
 
     async def search_accounts(
         self,
@@ -7871,7 +7877,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_accounts", dict(input), options
         )
-        return RunResult[LinkedinSearchAccountsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchAccountsData)
 
     async def search_companies(
         self,
@@ -7890,7 +7896,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_companies", dict(input), options
         )
-        return RunResult[LinkedinSearchCompaniesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchCompaniesData)
 
     async def search_groups(
         self,
@@ -7909,7 +7915,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_groups", dict(input), options
         )
-        return RunResult[LinkedinSearchGroupsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchGroupsData)
 
     async def search_leads(
         self,
@@ -7934,7 +7940,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_leads", dict(input), options
         )
-        return RunResult[LinkedinSearchLeadsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchLeadsData)
 
     async def search_posts(
         self,
@@ -7954,7 +7960,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_posts", dict(input), options
         )
-        return RunResult[LinkedinSearchPostsData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchPostsData)
 
     def iter_search_posts(
         self,
@@ -7996,7 +8002,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_posts_full", dict(input), options
         )
-        return RunResult[LinkedinSearchPostsFullData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchPostsFullData)
 
     async def search_profiles(
         self,
@@ -8019,7 +8025,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesData)
 
     async def search_profiles_email(
         self,
@@ -8050,7 +8056,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles_email", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesEmailData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesEmailData)
 
     async def search_profiles_thin(
         self,
@@ -8070,7 +8076,7 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_profiles_thin", dict(input), options
         )
-        return RunResult[LinkedinSearchProfilesThinData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchProfilesThinData)
 
     def iter_search_profiles_thin(
         self,
@@ -8115,4 +8121,4 @@ class AsyncLinkedinNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "linkedin.search_services", dict(input), options
         )
-        return RunResult[LinkedinSearchServicesData].model_validate(raw)
+        return parse_run_result(raw, LinkedinSearchServicesData)

@@ -1275,9 +1275,6 @@ def _inlined_by_every_reader(plan: _Plan, reads: _PlannedReads, gid: str) -> boo
         return False
     # the cheap set tests first: the reader checks below recurse, and copy the
     # group graph to judge a fold
-    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
-    if gid in ownership.owner_by_span.values():
-        return False
     final_reads = {c.address for c in reads.mandatory_list} | _row_argument_addresses(
         attrs[FINAL_NODE_ID].condition_atoms
     )
@@ -1371,9 +1368,6 @@ def _fold_into_readers(
     """Take `gid` out of the plan: its readers read its parents, and nothing
     else names it."""
     _read_parents_in_place(group_graph, group_edges, attrs, gid)
-    final = attrs[FINAL_NODE_ID]
-    if final.extent_ownership is not None:
-        final.extent_ownership.permitted.pop(gid, None)
     logger.info(f"[v4] {gid} is computed inline by its readers; not built")
     trace_group_graph(f"inlined {gid}", group_graph, group_edges, attrs)
 
@@ -3609,7 +3603,6 @@ def _fold_covered_contributors(
     environment: BuildEnvironment,
     needed: set[str],
     cover_nodes: set[int],
-    extent_owners: set[int],
     columns: list[set[str]],
     reads: list[frozenset[str]],
     absorbed: dict[int, list[StrategyNode]] | None = None,
@@ -3637,9 +3630,9 @@ def _fold_covered_contributors(
 
     - The contributor was elected to cover a mandatory concept. An axis-only
       contributor (`_add_partial_completion_contributors`) is deliberately
-      column-invisible
-      (the axis IS its contribution), and so is an elected extent owner, whose
-      contribution is the span's extension rows. Neither is ever folded.
+      column-invisible (the axis IS its contribution), and is never folded.
+      Nor is one holding a region's rows no survivor holds (`reads`), which
+      covers an extent owner.
     - Dropping it leaves the survivors no less connected: it may be the only
       parent bridging two siblings that share no axis with each other.
     - A surviving sibling renders every needed address it carries, no less
@@ -3659,8 +3652,6 @@ def _fold_covered_contributors(
         if visible[idx] & relation_members:
             continue
         if not _descends_from_any(parent, cover_nodes):
-            continue
-        if _descends_from_any(parent, extent_owners):
             continue
         live = [j for j in range(len(parents)) if j not in dropped]
         others = [j for j in live if j != idx]
@@ -3976,7 +3967,7 @@ def _raise_if_rowset_islanded(
 
 
 def _final_span_scope(scope: SpanScope) -> SpanScope:
-    return dc_replace(scope, extent_free=scope.owned, held_elsewhere=frozenset())
+    return dc_replace(scope, extent_free=scope.owned, absent=frozenset())
 
 
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
@@ -3991,18 +3982,19 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     parent's, less the spans none of the reader's values exists on
     (`absent_spans`). Any other span the reader may not extend it reads as
     the parent padded it: that padding is absence the reader's merge sheds."""
-    return dc_replace(parent, extent_free=parent.extent_free | absent)
+    return dc_replace(
+        parent, extent_free=parent.extent_free | absent, absent=parent.absent | absent
+    )
 
 
 def _group_span_scope(
-    scope: SpanScope, ownership: ExtentOwnership, gid: str, group: GroupAttrs
+    scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
 ) -> SpanScope:
+    absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        extent_free=ownership.suppressed_for(gid)
-        | scope.owned
-        | absent_spans(group, scope.keyspace),
-        held_elsewhere=ownership.suppressed_for(gid) & ownership.domain_spans,
+        extent_free=suppressed | scope.owned | absent,
+        absent=absent,
     )
 
 
@@ -5233,6 +5225,7 @@ def _add_partial_completion_contributors(
     attrs: dict[str, GroupAttrs],
     rendered: dict[str, frozenset[str]],
     environment: BuildEnvironment,
+    group_graph: nx.DiGraph,
 ) -> None:
     """A mandatory scoped-join member completes through its group-mate's
     boundary: add as an axis-only contributor a group rendering a COMPLETE
@@ -5248,6 +5241,11 @@ def _add_partial_completion_contributors(
       demanded member projects the unified axis, so every side's boundary must
       join the merge even though it covers no mandatory output (bare-member
       projection).
+
+    A coalescing mate is not added beside a contributor that shows the member
+    and already reads the mate's boundary: that contributor's rows are the completed axis, filtered by
+    the WHERE, and the boundary joined again pads back the rows it rejected
+    (`Rowsets.completed_axis_read_once`).
 
     Decided off what each group renders (`renders.renders`). Edits
     `per_group` in place."""
@@ -5303,9 +5301,15 @@ def _add_partial_completion_contributors(
                 ),
                 None,
             )
-            if provider is not None:
-                per_group.setdefault(provider, [])
-                chosen.add(provider)
+            if provider is None:
+                continue
+            if expose is _outputs and any(
+                triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
+                for gid in chosen
+            ):
+                continue
+            per_group.setdefault(provider, [])
+            chosen.add(provider)
 
 
 def _fold_descendant_contributors(
@@ -5777,6 +5781,14 @@ def _add_aggregate_needed_concepts(
                 _add_needed_concept(needed, row_input)
 
 
+def _scalar_of_aggregate(concept: BuildConcept) -> bool:
+    if concept.derivation == Derivation.AGGREGATE:
+        return True
+    return concept.derivation == Derivation.BASIC and any(
+        _scalar_of_aggregate(c) for c in concept.concept_arguments
+    )
+
+
 def _reads_inner_aggregate_rows(
     outputs: list[BuildConcept],
     primary_addrs: set[str],
@@ -5796,12 +5808,38 @@ def _reads_inner_aggregate_rows(
     )
 
 
-def _scalar_of_aggregate(concept: BuildConcept) -> bool:
-    if concept.derivation == Derivation.AGGREGATE:
-        return True
-    return concept.derivation == Derivation.BASIC and any(
-        _scalar_of_aggregate(c) for c in concept.concept_arguments
-    )
+def _scoped_join_twins(
+    environment: BuildEnvironment, grain: frozenset[str]
+) -> set[str]:
+    """The other members of a scoped join relation a grain key is in, which
+    pair with it wherever both sides hold the row."""
+    twins: set[str] = set()
+    for relation in environment.scoped_join_relations():
+        if relation & grain:
+            twins |= relation
+    return twins - grain
+
+
+def _applied_condition_reads(parents: list[StrategyNode]) -> set[str]:
+    """Every concept the WHERE a parent already applied reads, through
+    lineage: `min(r.v1) by r.city <= 2` reads `r.city`. A twin it reads kept
+    through the dedup lets FINAL prove the aggregate side's padding fails it,
+    as it does over the undeduped rows (36913)."""
+    stack = [
+        c
+        for p in parents
+        if p.preexisting_conditions is not None
+        for c in p.preexisting_conditions.concept_arguments
+    ]
+    seen: set[str] = set()
+    while stack:
+        c = stack.pop()
+        if c.address in seen:
+            continue
+        seen.add(c.address)
+        if c.lineage:
+            stack.extend(c.lineage.concept_arguments)
+    return seen
 
 
 def _parent_supplied_args(
@@ -6976,7 +7014,7 @@ def _resourced_root_contributor(
     projection_grain: frozenset[str],
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
-    ownership: ExtentOwnership,
+    suppressed: frozenset[str],
     root_request: RootRequest,
     graph: ReferenceGraph,
     history: V4History,
@@ -7025,7 +7063,7 @@ def _resourced_root_contributor(
     # FINAL's scope.
     scope = environment.span_scope
     if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, ownership, gid, attrs[gid])
+        scope = _group_span_scope(scope, suppressed, attrs[gid])
     with under_span_scope(environment, scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
@@ -7507,7 +7545,7 @@ def _elect_final_cover(
     if not cover.per_group:
         return cover
     _add_partial_completion_contributors(
-        groups, cover.per_group, attrs, rendered, environment
+        groups, cover.per_group, attrs, rendered, environment, group_graph
     )
     plan = _Plan(group_graph, group_edges, attrs)
     _fold_descendant_contributors(plan, cover, environment)
@@ -7725,7 +7763,7 @@ def _assemble_final_node(
             final_merge_grain | carry,
             attrs,
             environment,
-            ownership,
+            ownership.suppressed_for(gid, group_graph),
             root_requests[gid],
             graph,
             history,
@@ -7857,7 +7895,6 @@ def _assemble_final_node(
         environment,
         final_needed | filter_only_addrs | _final_gate_keys(attrs, environment),
         {id(built[gid]) for gid, concepts in per_group.items() if concepts},
-        {id(built[gid]) for gid in ownership.owner_by_span.values() if gid in built},
         [side_cols(p) for p in parents],
         _planned_region_reads(group_graph, attrs, parents, origin),
         covered,
@@ -8712,27 +8749,36 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # arguments before the aggregate runs. This is generic across aggregate
     # functions: the normalization preserves both the input-grain keys and
     # the argument columns the aggregate will read.
-    if (
+    repeats_input = (
         derivation == Derivation.AGGREGATE
-        and a.aggregate_input_grain
-        and (
-            a.aggregate_input_grain != a.grain_components
-            or _reads_inner_aggregate_rows(
-                outputs,
-                primary_addrs,
-                a.aggregate_input_grain,
-                environment.partial_sources,
-            )
-        )
-        and parents
+        and bool(a.aggregate_input_grain)
+        and bool(parents)
         and not _aggregate_inputs_are_row_preserving(
             outputs, primary_addrs, parents, environment.partial_sources
         )
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
-    ):
-        normalize_addrs = set(a.aggregate_input_grain)
+    )
+    # An input grain that is the group's own is one input row per group: each
+    # aggregate is that row's value, read off the repeated rows without a dedup
+    # (`QueryDatasource.at_grain_aggregates`). A subtotal row spans many groups.
+    at_grain = (
+        repeats_input
+        and a.aggregate_input_grain == a.grain_components
+        and not any(environment.pass_of(c) is not None for c in outputs)
+        and not _reads_inner_aggregate_rows(
+            outputs,
+            primary_addrs,
+            a.aggregate_input_grain,
+            environment.partial_sources,
+        )
+    )
+    if repeats_input and not at_grain:
+        normalize_addrs = set(a.aggregate_input_grain) | (
+            _scoped_join_twins(environment, a.aggregate_input_grain)
+            & _applied_condition_reads(parents)
+        )
         aggregate_arg_addrs: set[str] = set()
         for c in outputs:
             normalize_addrs.add(c.address)
@@ -8898,6 +8944,12 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         )
         if node is not None and derivation == Derivation.AGGREGATE:
             node.distinct_counts = frozenset(a.aggregate_distinct_addrs)
+            if at_grain:
+                node.at_grain_aggregates = frozenset(
+                    c.address
+                    for c in outputs
+                    if c.address in primary_addrs and c.is_aggregate
+                )
         if node is not None and element_filters:
             node = _join_element_filters(node, element_filters, environment)
     # a generator may hand back a parent's node; that one keeps its group
@@ -9388,7 +9440,9 @@ def build_strategy_node(
             (
                 _final_span_scope(plan_scope)
                 if a.extent_spans
-                else _group_span_scope(plan_scope, ownership, gid, a)
+                else _group_span_scope(
+                    plan_scope, ownership.suppressed_for(gid, group_graph), a
+                )
             ),
         ):
             node = _build_group(gid, ctx)

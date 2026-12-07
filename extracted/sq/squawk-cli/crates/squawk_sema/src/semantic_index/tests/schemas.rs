@@ -202,3 +202,182 @@ select a from r.t;
       ╰╴                ━
     ");
 }
+
+#[test]
+fn set_schema_to_same_schema() {
+    assert_snapshot!(check("
+create schema s;
+create table s.w (
+  a int,
+  b int
+);
+alter table s.w set schema s;
+create view s.v as
+  select a from s.w;
+alter view s.v set schema s;
+create sequence s.q;
+alter sequence s.q set schema s;
+create function s.f() returns int
+  as $$ select 1 $$
+  language sql;
+alter function s.f() set schema s;
+create aggregate s.agg(int) (
+  sfunc = int4pl,
+  stype = int
+);
+alter aggregate s.agg(int) set schema s;
+create type s.e as enum (
+  'a'
+);
+alter type s.e set schema s;
+create domain s.d as int;
+alter domain s.d set schema s;
+create function s.eq(int, s.e) returns bool
+  as $$ select true $$
+  language sql;
+create operator s.=== (
+  leftarg = int,
+  rightarg = s.e,
+  function = s.eq
+);
+alter operator s.=== (int, s.e) set schema s;
+create collation s.c (
+  locale = 'C'
+);
+alter collation s.c set schema s;
+create statistics s.st on a, b from s.w;
+alter statistics s.st set schema s;
+create text search configuration s.ts (
+  copy = english
+);
+alter text search configuration s.ts set schema s;
+create operator family s.fam
+  using btree;
+alter operator family s.fam using btree set schema s;
+create operator class s.cls
+  for type int
+  using hash as
+    operator 1 =;
+alter operator class s.cls using hash set schema s;
+create conversion s.conv for 'LATIN1' to 'UTF8' from iso8859_1_to_utf8;
+alter conversion s.conv set schema s;
+"), @"no diagnostics");
+}
+
+#[test]
+fn if_exists_missing_schema() {
+    assert_snapshot!(check("
+drop table if exists nos.t;
+drop view if exists nos.t;
+drop materialized view if exists nos.t;
+drop sequence if exists nos.t;
+drop index if exists nos.t;
+drop type if exists nos.t;
+drop domain if exists nos.t;
+drop function if exists nos.t;
+drop aggregate if exists nos.t(int);
+drop routine if exists nos.t(nos.x);
+drop cast if exists (nos.x as int);
+drop collation if exists nos.t;
+drop conversion if exists nos.t;
+drop statistics if exists nos.t;
+drop text search parser if exists nos.t;
+drop operator class if exists nos.t using btree;
+drop operator family if exists nos.t using btree;
+drop trigger if exists x on nos.t;
+drop rule if exists x on nos.t;
+drop policy if exists x on nos.t;
+alter table if exists nos.t add column b int;
+alter index if exists nos.t rename to u;
+create function int_add(int, int) returns int
+  language sql
+  as 'select 1';
+create operator @#@ (
+  leftarg = int,
+  rightarg = int,
+  function = int_add
+);
+drop operator if exists @#@ (nos.x, int);
+drop operator if exists nos.@#@ (int, int);
+select 1 @#@ 1;
+create function foo(int) returns int
+  language sql
+  as 'select 1';
+drop function if exists foo(nos.x);
+drop function if exists nos.foo(int);
+drop function if exists foo(nos.t.a%type);
+select foo(1);
+drop table nos.t;
+"), @"
+    error: schema `nos` does not exist
+       ╭▸ 
+    42 │ drop table nos.t;
+       ╰╴           ━━━
+    error: relation `t` does not exist
+       ╭▸ 
+    42 │ drop table nos.t;
+       ╰╴               ━
+    ");
+}
+
+#[test]
+fn alter_if_exists_missing_matview_graph_index() {
+    assert_snapshot!(check("
+alter materialized view if exists nosuch set schema nosuch;
+alter property graph if exists nosuch set schema nosuch;
+alter index if exists nosuch set tablespace nosuch;
+"), @"no diagnostics");
+}
+
+#[test]
+fn create_schema_element_order() {
+    assert_snapshot!(check("
+create schema s
+  create view v as select a from s.t
+  create table t (a int);
+
+create schema s2
+  create view v as select a from t
+  create table t (a int);
+
+create schema s3
+  create table t (a int default nextval('s3.seq'))
+  create sequence seq;
+
+create schema s4
+  create index i on s4.t (a)
+  create table t (a int);
+"), @"no diagnostics");
+}
+
+#[test]
+fn schema_element_foreign_key_forward_reference() {
+    assert_snapshot!(check("
+create schema
+  s
+  create table b (
+    x int references a (x),
+    y int,
+    foreign key (y) references a (y)
+  )
+  create table a (
+    x int primary key,
+    y int unique
+  );
+"), @"no diagnostics");
+}
+
+#[test]
+fn schema_element_foreign_key_forward_reference_missing_column() {
+    assert_snapshot!(check("
+create schema
+  s
+  create table b (x int references a (z))
+  create table a (x int primary key);
+"), @"
+    error: column `z` does not exist
+      ╭▸ 
+    4 │   create table b (x int references a (z))
+      ╰╴                                      ━
+    ");
+}

@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -488,12 +489,12 @@ class VrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-05", checkOut="2027-01-08", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-06", checkOut="2027-01-09", propertyId="69764328")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
         )
-        return RunResult[VrboListingData].model_validate(raw)
+        return parse_run_result(raw, VrboListingData)
 
     def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[VrboSearchInput]
@@ -508,12 +509,12 @@ class VrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-05", checkOut="2027-01-08", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-06", checkOut="2027-01-09", location="Lake Tahoe")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options
         )
-        return RunResult[VrboSearchData].model_validate(raw)
+        return parse_run_result(raw, VrboSearchData)
 
 
 class AsyncVrboNamespace:
@@ -539,12 +540,12 @@ class AsyncVrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-05", checkOut="2027-01-08", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-06", checkOut="2027-01-09", propertyId="69764328")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
         )
-        return RunResult[VrboListingData].model_validate(raw)
+        return parse_run_result(raw, VrboListingData)
 
     async def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[VrboSearchInput]
@@ -559,9 +560,9 @@ class AsyncVrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-05", checkOut="2027-01-08", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-06", checkOut="2027-01-09", location="Lake Tahoe")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options
         )
-        return RunResult[VrboSearchData].model_validate(raw)
+        return parse_run_result(raw, VrboSearchData)

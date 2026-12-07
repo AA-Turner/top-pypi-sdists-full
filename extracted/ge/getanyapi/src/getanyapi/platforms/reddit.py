@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -62,7 +63,7 @@ class RedditPostCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["media", "type"]]]
+    requireFields: NotRequired[list[Literal["media", "type"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `media`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -96,7 +97,7 @@ class RedditProfileInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["verified"]]]
+    requireFields: NotRequired[list[Literal["verified"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `verified`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -118,7 +119,7 @@ class RedditSearchInput(TypedDict, total=False):
     query: Required[str]
     """Free-text search across all of Reddit. The words are searched exactly as given: Reddit's default spelling correction is not applied. Reddit's field operators are supported inside the string: subreddit:<name> to scope to one subreddit, author:<user>, title:<text>, selftext:<text>, self:yes|no, nsfw:yes|no, and boolean AND/OR/NOT. To restrict to a single subreddit you can use subreddit:<name> here, or use the reddit.subreddit_posts SKU for a plain subreddit listing."""
     requireFields: NotRequired[
-        list[Literal["isArchived", "isLocked", "media", "nextCursor"]]
+        list[Literal["isArchived", "isLocked", "media", "nextCursor"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor` or `media`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Name `nextCursor` only if you will fetch more than the first page: when you leave it out, a cheaper source that cannot paginate may serve the request, and its nextCursor is null, so there is no next page to ask for. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["relevance", "hot", "top", "new", "comments"]]
@@ -138,7 +139,9 @@ class RedditSubredditDetailsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["advertiserCategory", "weeklyActiveUsers"]]]
+    requireFields: NotRequired[
+        list[Literal["advertiserCategory", "weeklyActiveUsers"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `weeklyActiveUsers` or `advertiserCategory`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a subreddit that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -161,7 +164,7 @@ class RedditSubredditPostsInput(TypedDict, total=False):
     """Page size to ask for (up to 100). Some sources honor it; others always return their whole page of about 25 posts. A page is never trimmed after the call, so pass nextCursor back as cursor to continue exactly where this response ended. Range: 1 to 100. Default: 100."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["isArchived", "isLocked"]]]
+    requireFields: NotRequired[list[Literal["isArchived", "isLocked"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isArchived`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["hot", "new", "top"]]
     """Listing sort order. Default: hot."""
@@ -187,7 +190,7 @@ class RedditSubredditSearchInput(TypedDict, total=False):
     query: NotRequired[str]
     """Optional search query to match posts (e.g. 'push ups')."""
     requireFields: NotRequired[
-        list[Literal["isArchived", "isLocked", "nextCursor", "selftext"]]
+        list[Literal["isArchived", "isLocked", "nextCursor", "selftext"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor` or `selftext`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Name `nextCursor` only if you will fetch more than the first page: when you leave it out, a cheaper source that cannot paginate may serve the request, and its nextCursor is null, so there is no next page to ask for. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["relevance", "hot", "top", "new", "comments"]]
@@ -249,7 +252,7 @@ class RedditUserPostsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["isArchived", "isLocked"]]]
+    requireFields: NotRequired[list[Literal["isArchived", "isLocked"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isArchived` or `isLocked`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["new", "top", "hot", "controversial"]]
     """Sort order for the user's posts. Defaults to new (most recent first)."""
@@ -1021,7 +1024,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.avatar", dict(input), options
         )
-        return RunResult[RedditAvatarData].model_validate(raw)
+        return parse_run_result(raw, RedditAvatarData)
 
     def post(
         self, *, options: RequestOptions | None = None, **input: Unpack[RedditPostInput]
@@ -1037,7 +1040,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post", dict(input), options
         )
-        return RunResult[RedditPostData].model_validate(raw)
+        return parse_run_result(raw, RedditPostData)
 
     def post_comments(
         self,
@@ -1056,7 +1059,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post_comments", dict(input), options
         )
-        return RunResult[RedditPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, RedditPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -1097,7 +1100,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post_transcript", dict(input), options
         )
-        return RunResult[RedditPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, RedditPostTranscriptData)
 
     def profile(
         self,
@@ -1116,7 +1119,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.profile", dict(input), options
         )
-        return RunResult[RedditProfileData].model_validate(raw)
+        return parse_run_result(raw, RedditProfileData)
 
     def search(
         self,
@@ -1134,7 +1137,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.search", dict(input), options
         )
-        return RunResult[RedditSearchData].model_validate(raw)
+        return parse_run_result(raw, RedditSearchData)
 
     def iter_search(
         self,
@@ -1176,7 +1179,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_details", dict(input), options
         )
-        return RunResult[RedditSubredditDetailsData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditDetailsData)
 
     def subreddit_posts(
         self,
@@ -1194,7 +1197,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_posts", dict(input), options
         )
-        return RunResult[RedditSubredditPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditPostsData)
 
     def iter_subreddit_posts(
         self,
@@ -1235,7 +1238,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_search", dict(input), options
         )
-        return RunResult[RedditSubredditSearchData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditSearchData)
 
     def iter_subreddit_search(
         self,
@@ -1277,7 +1280,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.trending_posts", dict(input), options
         )
-        return RunResult[RedditTrendingPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditTrendingPostsData)
 
     def user_comments(
         self,
@@ -1300,7 +1303,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.user_comments", dict(input), options
         )
-        return RunResult[RedditUserCommentsData].model_validate(raw)
+        return parse_run_result(raw, RedditUserCommentsData)
 
     def iter_user_comments(
         self,
@@ -1342,7 +1345,7 @@ class RedditNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.user_posts", dict(input), options
         )
-        return RunResult[RedditUserPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditUserPostsData)
 
     def iter_user_posts(
         self,
@@ -1392,7 +1395,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.avatar", dict(input), options
         )
-        return RunResult[RedditAvatarData].model_validate(raw)
+        return parse_run_result(raw, RedditAvatarData)
 
     async def post(
         self, *, options: RequestOptions | None = None, **input: Unpack[RedditPostInput]
@@ -1408,7 +1411,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post", dict(input), options
         )
-        return RunResult[RedditPostData].model_validate(raw)
+        return parse_run_result(raw, RedditPostData)
 
     async def post_comments(
         self,
@@ -1427,7 +1430,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post_comments", dict(input), options
         )
-        return RunResult[RedditPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, RedditPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -1468,7 +1471,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.post_transcript", dict(input), options
         )
-        return RunResult[RedditPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, RedditPostTranscriptData)
 
     async def profile(
         self,
@@ -1487,7 +1490,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.profile", dict(input), options
         )
-        return RunResult[RedditProfileData].model_validate(raw)
+        return parse_run_result(raw, RedditProfileData)
 
     async def search(
         self,
@@ -1505,7 +1508,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.search", dict(input), options
         )
-        return RunResult[RedditSearchData].model_validate(raw)
+        return parse_run_result(raw, RedditSearchData)
 
     def iter_search(
         self,
@@ -1547,7 +1550,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_details", dict(input), options
         )
-        return RunResult[RedditSubredditDetailsData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditDetailsData)
 
     async def subreddit_posts(
         self,
@@ -1565,7 +1568,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_posts", dict(input), options
         )
-        return RunResult[RedditSubredditPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditPostsData)
 
     def iter_subreddit_posts(
         self,
@@ -1606,7 +1609,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.subreddit_search", dict(input), options
         )
-        return RunResult[RedditSubredditSearchData].model_validate(raw)
+        return parse_run_result(raw, RedditSubredditSearchData)
 
     def iter_subreddit_search(
         self,
@@ -1648,7 +1651,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.trending_posts", dict(input), options
         )
-        return RunResult[RedditTrendingPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditTrendingPostsData)
 
     async def user_comments(
         self,
@@ -1671,7 +1674,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.user_comments", dict(input), options
         )
-        return RunResult[RedditUserCommentsData].model_validate(raw)
+        return parse_run_result(raw, RedditUserCommentsData)
 
     def iter_user_comments(
         self,
@@ -1713,7 +1716,7 @@ class AsyncRedditNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "reddit.user_posts", dict(input), options
         )
-        return RunResult[RedditUserPostsData].model_validate(raw)
+        return parse_run_result(raw, RedditUserPostsData)
 
     def iter_user_posts(
         self,

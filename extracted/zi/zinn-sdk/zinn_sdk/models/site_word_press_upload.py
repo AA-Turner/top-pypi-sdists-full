@@ -32,6 +32,9 @@ class SiteWordPressUpload:
             expires_at (datetime.datetime):
             created_at (datetime.datetime):
             finished_at (datetime.datetime | None):
+            message_key (str | Unset): The refusal key of `message` when it is one a screen can show in the reader's
+                language (a database import refused for a client command, or one that could not be loaded and changed nothing).
+                Empty otherwise.
             received_parts (list[int] | Unset): Present while `open` — the part numbers already stored.
     """
 
@@ -47,6 +50,7 @@ class SiteWordPressUpload:
     expires_at: datetime.datetime
     created_at: datetime.datetime
     finished_at: datetime.datetime | None
+    message_key: str | Unset = UNSET
     received_parts: list[int] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +82,8 @@ class SiteWordPressUpload:
         else:
             finished_at = self.finished_at
 
+        message_key = self.message_key
+
         received_parts: list[int] | Unset = UNSET
         if not isinstance(self.received_parts, Unset):
             received_parts = self.received_parts
@@ -100,6 +106,8 @@ class SiteWordPressUpload:
                 "finished_at": finished_at,
             }
         )
+        if message_key is not UNSET:
+            field_dict["message_key"] = message_key
         if received_parts is not UNSET:
             field_dict["received_parts"] = received_parts
 
@@ -145,6 +153,8 @@ class SiteWordPressUpload:
 
         finished_at = _parse_finished_at(d.pop("finished_at"))
 
+        message_key = d.pop("message_key", UNSET)
+
         received_parts = cast(list[int], d.pop("received_parts", UNSET))
 
         site_word_press_upload = cls(
@@ -160,6 +170,7 @@ class SiteWordPressUpload:
             expires_at=expires_at,
             created_at=created_at,
             finished_at=finished_at,
+            message_key=message_key,
             received_parts=received_parts,
         )
 

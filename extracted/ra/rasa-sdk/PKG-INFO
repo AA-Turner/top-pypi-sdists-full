@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rasa-sdk
-Version: 3.22.1
+Version: 3.22.2
 Summary: Open source machine learning framework to automate text- and voice-based conversations: NLU, dialogue management, connect to Slack, Facebook, and more - Create chatbots and voice assistants
 License: Apache-2.0
 License-File: LICENSE.txt
@@ -34,7 +34,8 @@ Requires-Dist: pydantic (>=2.14.0,<2.15.0)
 Requires-Dist: ruamel.yaml (>=0.19.1,<0.20.0)
 Requires-Dist: sanic (>=25.12,<25.13)
 Requires-Dist: typing-extensions (>=4.16.0,<4.17.0)
-Requires-Dist: websockets (>=10.0,<16)
+Requires-Dist: websockets (>=10.0,<16) ; python_version < "3.11"
+Requires-Dist: websockets (>=17.4,<18) ; python_version >= "3.11"
 Project-URL: Documentation, https://rasa.com/docs
 Project-URL: Homepage, https://rasa.com
 Project-URL: Repository, https://github.com/rasahq/rasa-sdk

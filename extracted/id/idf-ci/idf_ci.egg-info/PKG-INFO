@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: idf-ci
-Version: 1.6.1
+Version: 1.6.2
 Summary: The python library for CI/CD of ESP-IDF projects
 Author-email: Fu Hanxi <fuhanxi@espressif.com>
 Project-URL: Homepage, https://github.com/espressif/idf-ci
@@ -31,11 +31,11 @@ Requires-Dist: python-gitlab
 Requires-Dist: minio
 Requires-Dist: idf-build-apps<4,>=3.1.1; python_version >= "3.10"
 Requires-Dist: idf-build-apps<3,>=2.17.1; python_version < "3.10"
-Requires-Dist: pytest-embedded<3,>=1.16
-Requires-Dist: pytest-embedded-idf[serial]<3,>=1.16
-Requires-Dist: pytest-embedded-jtag<3,>=1.16
-Requires-Dist: pytest-embedded-qemu<3,>=1.16
-Requires-Dist: pytest-ignore-test-results<1,>=0.3.0
+Requires-Dist: pytest-embedded!=2.0.*,!=2.1.*,!=2.10.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,<3,>=1.19
+Requires-Dist: pytest-embedded-idf[serial]<3,>=1.19
+Requires-Dist: pytest-embedded-jtag<3,>=1.19
+Requires-Dist: pytest-embedded-qemu<3,>=1.19
+Requires-Dist: pytest-ignore-test-results<1,>=0.5.0
 Requires-Dist: pytest-timeout
 Requires-Dist: pytest-rerunfailures
 Requires-Dist: rich

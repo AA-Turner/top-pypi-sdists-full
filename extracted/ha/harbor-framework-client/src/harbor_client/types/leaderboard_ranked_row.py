@@ -31,6 +31,8 @@ class LeaderboardRankedRow(BaseModel):
     :type updated_at: str
     :param n_trials: n_trials
     :type n_trials: int
+    :param is_hosted: Whether the row links trials and every linked trial the caller can read comes from a job Harbor Hub launched and ran. A trial whose job the caller cannot read counts as not hosted.
+    :type is_hosted: bool
     """
 
     id: str
@@ -42,3 +44,6 @@ class LeaderboardRankedRow(BaseModel):
     created_at: str
     updated_at: str
     n_trials: int
+    is_hosted: bool = Field(
+        description="Whether the row links trials and every linked trial the caller can read comes from a job Harbor Hub launched and ran. A trial whose job the caller cannot read counts as not hosted."
+    )

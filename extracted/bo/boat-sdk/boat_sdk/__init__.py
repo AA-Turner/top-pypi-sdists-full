@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.15.0"
+__version__ = "1.15.1"
 
 # Define package exports
 __all__ = [
@@ -76,6 +76,7 @@ __all__ = [
     "CommandInfoResponse",
     "CommandListResponse",
     "CommandLogsResponse",
+    "CommandLogsResponseAllOfChunks",
     "CommandRecord",
     "CommandRequest",
     "CommandResponse",
@@ -102,6 +103,18 @@ __all__ = [
     "CredentialProfileListResponse",
     "CredentialProfileOwner",
     "CredentialProfileResponse",
+    "CustomerKeyChallenge200Response",
+    "CustomerKeyChallengeRequest",
+    "CustomerKeyRegisterRequest",
+    "CustomerKeyRegisterRequestOwner",
+    "CustomerKeyRegisterRequestProof",
+    "CustomerKeyStatus",
+    "CustomerKeyStatusKey",
+    "CustomerKeyStatusKeysInner",
+    "CustomerKeyStatusPasskeysInner",
+    "CustomerKeyStatusPlan",
+    "CustomerKeyStatusRotation",
+    "CustomerKeyWrap",
     "DataRetentionPolicyResponse",
     "DataRetentionUpdateRequest",
     "DeletionOperation",
@@ -138,8 +151,10 @@ __all__ = [
     "ForkRequest",
     "HostPortRequest",
     "HostPortResponse",
+    "KeyRequiredError",
     "LimitsFields",
     "LimitsFieldsCurrentLimits",
+    "LimitsFieldsFeaturesInner",
     "LimitsFieldsGiftLimit",
     "LimitsFieldsMachineTypesInner",
     "LimitsFieldsOveragePrices",
@@ -151,6 +166,7 @@ __all__ = [
     "LimitsFieldsStarts",
     "LimitsFieldsWallet",
     "LimitsResponse",
+    "ListCustomerKeyRewraps200Response",
     "MeResponse",
     "MeResponseAllOfUser",
     "NamedSnapshot",
@@ -248,6 +264,9 @@ __all__ = [
     "StopOperation",
     "StopOperationResponse",
     "StopRequest",
+    "StoreCustomerKeyRewraps200Response",
+    "StoreCustomerKeyRewrapsRequest",
+    "StoreCustomerKeyRewrapsRequestItemsInner",
     "SuccessBase",
     "TelemetryConfig",
     "TelemetryConfigLastError",
@@ -343,6 +362,7 @@ from boat_sdk.models.command_attach_frame import CommandAttachFrame as CommandAt
 from boat_sdk.models.command_info_response import CommandInfoResponse as CommandInfoResponse
 from boat_sdk.models.command_list_response import CommandListResponse as CommandListResponse
 from boat_sdk.models.command_logs_response import CommandLogsResponse as CommandLogsResponse
+from boat_sdk.models.command_logs_response_all_of_chunks import CommandLogsResponseAllOfChunks as CommandLogsResponseAllOfChunks
 from boat_sdk.models.command_record import CommandRecord as CommandRecord
 from boat_sdk.models.command_request import CommandRequest as CommandRequest
 from boat_sdk.models.command_response import CommandResponse as CommandResponse
@@ -369,6 +389,18 @@ from boat_sdk.models.credential_profile_deleted_response import CredentialProfil
 from boat_sdk.models.credential_profile_list_response import CredentialProfileListResponse as CredentialProfileListResponse
 from boat_sdk.models.credential_profile_owner import CredentialProfileOwner as CredentialProfileOwner
 from boat_sdk.models.credential_profile_response import CredentialProfileResponse as CredentialProfileResponse
+from boat_sdk.models.customer_key_challenge200_response import CustomerKeyChallenge200Response as CustomerKeyChallenge200Response
+from boat_sdk.models.customer_key_challenge_request import CustomerKeyChallengeRequest as CustomerKeyChallengeRequest
+from boat_sdk.models.customer_key_register_request import CustomerKeyRegisterRequest as CustomerKeyRegisterRequest
+from boat_sdk.models.customer_key_register_request_owner import CustomerKeyRegisterRequestOwner as CustomerKeyRegisterRequestOwner
+from boat_sdk.models.customer_key_register_request_proof import CustomerKeyRegisterRequestProof as CustomerKeyRegisterRequestProof
+from boat_sdk.models.customer_key_status import CustomerKeyStatus as CustomerKeyStatus
+from boat_sdk.models.customer_key_status_key import CustomerKeyStatusKey as CustomerKeyStatusKey
+from boat_sdk.models.customer_key_status_keys_inner import CustomerKeyStatusKeysInner as CustomerKeyStatusKeysInner
+from boat_sdk.models.customer_key_status_passkeys_inner import CustomerKeyStatusPasskeysInner as CustomerKeyStatusPasskeysInner
+from boat_sdk.models.customer_key_status_plan import CustomerKeyStatusPlan as CustomerKeyStatusPlan
+from boat_sdk.models.customer_key_status_rotation import CustomerKeyStatusRotation as CustomerKeyStatusRotation
+from boat_sdk.models.customer_key_wrap import CustomerKeyWrap as CustomerKeyWrap
 from boat_sdk.models.data_retention_policy_response import DataRetentionPolicyResponse as DataRetentionPolicyResponse
 from boat_sdk.models.data_retention_update_request import DataRetentionUpdateRequest as DataRetentionUpdateRequest
 from boat_sdk.models.deletion_operation import DeletionOperation as DeletionOperation
@@ -405,8 +437,10 @@ from boat_sdk.models.file_write_response import FileWriteResponse as FileWriteRe
 from boat_sdk.models.fork_request import ForkRequest as ForkRequest
 from boat_sdk.models.host_port_request import HostPortRequest as HostPortRequest
 from boat_sdk.models.host_port_response import HostPortResponse as HostPortResponse
+from boat_sdk.models.key_required_error import KeyRequiredError as KeyRequiredError
 from boat_sdk.models.limits_fields import LimitsFields as LimitsFields
 from boat_sdk.models.limits_fields_current_limits import LimitsFieldsCurrentLimits as LimitsFieldsCurrentLimits
+from boat_sdk.models.limits_fields_features_inner import LimitsFieldsFeaturesInner as LimitsFieldsFeaturesInner
 from boat_sdk.models.limits_fields_gift_limit import LimitsFieldsGiftLimit as LimitsFieldsGiftLimit
 from boat_sdk.models.limits_fields_machine_types_inner import LimitsFieldsMachineTypesInner as LimitsFieldsMachineTypesInner
 from boat_sdk.models.limits_fields_overage_prices import LimitsFieldsOveragePrices as LimitsFieldsOveragePrices
@@ -418,6 +452,7 @@ from boat_sdk.models.limits_fields_start_limits_with_wallet import LimitsFieldsS
 from boat_sdk.models.limits_fields_starts import LimitsFieldsStarts as LimitsFieldsStarts
 from boat_sdk.models.limits_fields_wallet import LimitsFieldsWallet as LimitsFieldsWallet
 from boat_sdk.models.limits_response import LimitsResponse as LimitsResponse
+from boat_sdk.models.list_customer_key_rewraps200_response import ListCustomerKeyRewraps200Response as ListCustomerKeyRewraps200Response
 from boat_sdk.models.me_response import MeResponse as MeResponse
 from boat_sdk.models.me_response_all_of_user import MeResponseAllOfUser as MeResponseAllOfUser
 from boat_sdk.models.named_snapshot import NamedSnapshot as NamedSnapshot
@@ -515,6 +550,9 @@ from boat_sdk.models.steer_response import SteerResponse as SteerResponse
 from boat_sdk.models.stop_operation import StopOperation as StopOperation
 from boat_sdk.models.stop_operation_response import StopOperationResponse as StopOperationResponse
 from boat_sdk.models.stop_request import StopRequest as StopRequest
+from boat_sdk.models.store_customer_key_rewraps200_response import StoreCustomerKeyRewraps200Response as StoreCustomerKeyRewraps200Response
+from boat_sdk.models.store_customer_key_rewraps_request import StoreCustomerKeyRewrapsRequest as StoreCustomerKeyRewrapsRequest
+from boat_sdk.models.store_customer_key_rewraps_request_items_inner import StoreCustomerKeyRewrapsRequestItemsInner as StoreCustomerKeyRewrapsRequestItemsInner
 from boat_sdk.models.success_base import SuccessBase as SuccessBase
 from boat_sdk.models.telemetry_config import TelemetryConfig as TelemetryConfig
 from boat_sdk.models.telemetry_config_last_error import TelemetryConfigLastError as TelemetryConfigLastError

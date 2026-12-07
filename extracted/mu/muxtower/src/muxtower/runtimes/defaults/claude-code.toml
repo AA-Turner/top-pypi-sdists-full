@@ -29,6 +29,16 @@ prompt = '^─{8,}[^\n]*\n❯[^\n]*(?:\n[^─\n][^\n]*)*\n─{8,}|^>[^\n]*\n\s*\
 panel_rule = '^─{8,}\s*$'
 
 [[rules]]
+# Both /login and first start replace the composer with a framed field under this cue.
+name = "login-code"
+state = "needs_answer"
+takes_text = true
+login = true
+replaces_prompt = true
+last_lines = 12
+pattern = '(?m)^[ \t]*Paste code here if prompted[ \t]*\n(?:[ \t]*\n)*[ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*Esc to (?:cancel|go back)[ \t]*\Z'
+
+[[rules]]
 # A message from another Claude session (its SendMessage, or Remote Control from no app of the owner's)
 # held for the owner: delivered or denied by its own two choices, never by a default.
 name = "peer-message"
@@ -41,9 +51,18 @@ sender = '^[ \t]*Another\s+Claude\s+session\s+sent\s+a\s+message:\s+from\s+([^\n
 
 [[rules]]
 name = "tool-permission"
+deliver_after = true
 state = "needs_permission"
 pattern = 'Tab\s+to\s+amend.*ctrl\+e\s+to\s+explain'
 last_lines = 4
+
+[[rules]]
+# The tool approval's own prompt and rejection choice together identify it.
+name = "tool-permission-confirm"
+state = "needs_permission"
+deliver_after = true
+pattern = 'Do\s+you\s+want\s+to\s+proceed\?[^\n]*\n[ \t]*❯?[ \t]*1\.[ \t]*Yes\b(?:[^\n]*\n){1,8}?[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No, and tell Claude what to do differently[^\n]*\Z'
+last_lines = 12
 
 [[rules]]
 name = "tool-permission-generic"
@@ -95,9 +114,12 @@ pattern = 'Choose\s+the\s+text\s+style\b.*(?:\(ctrl\+t\s+to\s+(?:dis|en)able\)|L
 last_lines = 30
 
 [[rules]]
+# The in-session selector has a footer; first start can end with the options.
 name = "first-start-login"
 state = "needs_answer"
-pattern = 'Select\s+login\s+method:(?:[ \t]*\n)+(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n|\Z))+\Z'
+login = true
+replaces_prompt = true
+pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*Esc to (?:cancel|go back)[ \t]*)?\Z'
 last_lines = 12
 
 [[rules]]
@@ -105,6 +127,15 @@ name = "plan-review"
 state = "plan_review"
 pattern = 'How\s+would\s+you\s+like\s+to\s+proceed\?'
 last_lines = 12
+
+[[rules]]
+name = "teach-auto-mode"
+state = "needs_answer"
+kind = "dialog"
+deliver_after = true
+last_lines = 20
+pattern = '(?m)^[ \t]*Teach auto mode about your environment\?[ \t]*\n(?:[^\n]*\n){0,16}?[ \t]*(?:Enter to confirm|↑/↓ to navigate)[^\n]*Esc to cancel[ \t]*\Z'
+detail = ['(?m)^([ \t]*Teach auto mode about your environment\?)[ \t]*$']
 
 # Any other dialog of Claude Code's (a tip, /config, /model, /resume, "Resume this conversation?"…): the owner's
 # to answer, and nothing typed goes into it. Tried after every dialog known by name, and seen only where a

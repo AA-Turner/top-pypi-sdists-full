@@ -104,6 +104,19 @@ impl fmt::Debug for LazyTokio {
     }
 }
 
+/// Builds a single-threaded Tokio runtime and runs `future` to completion.
+pub(crate) fn run_local_tokio<F: std::future::Future>(label: &str, future: F) -> Result<F::Output> {
+    let runtime = build_local_tokio(label)?;
+    Ok(runtime.block_on(future))
+}
+
+fn build_local_tokio(label: &str) -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .with_context(|| format!("cannot build the Tokio runtime for {label}"))
+}
+
 impl LazyTokio {
     pub(crate) fn new() -> Self {
         Self { runtime: None }
@@ -112,10 +125,7 @@ impl LazyTokio {
     /// The runtime, built on this first call.
     pub(crate) fn runtime(&mut self) -> Result<&tokio::runtime::Runtime> {
         if self.runtime.is_none() {
-            let built = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .context("cannot build the Tokio runtime of a ledger run")?;
+            let built = build_local_tokio("a ledger run")?;
             self.runtime = Some(built);
         }
         Ok(self
@@ -534,7 +544,7 @@ pub(crate) async fn wait_for_workflow_receipt<T: DeserializeOwned>(
         biased;
         reply = client.wait_for_kv_value_typed::<Option<String>>(run_id, receipt, timeout) => {
             if let Some(rejected) = reply? {
-                bail!("{rejected}");
+                bail!("workflow command rejected: {rejected}");
             }
             read_mirrored_workflow_state(client, run_id, None, workflow_label)
                 .await?

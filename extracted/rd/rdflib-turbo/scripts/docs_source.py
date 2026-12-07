@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/legra-ai/rdflib-turbo/blob/main/"
+ARCHITECTURE_IMAGE = "crates/engine/src/architecture.svg"
 SECTIONS = (
     ("Performance", "performance", None),
     ("Overview", "getting-started", "Getting started"),
@@ -62,11 +63,17 @@ def rewrite_links(text, original):
 
     def replace(match):
         destination = match[2]
+        if match[1].startswith("![") and destination == (
+            "https://raw.githubusercontent.com/legra-ai/rdflib-turbo/main/" + ARCHITECTURE_IMAGE
+        ):
+            return f"{match[1]}(assets/architecture.svg)"
         if urlsplit(destination).scheme or destination.startswith(("#", "//")):
             return match[0]
         path, separator, fragment = destination.partition("#")
         resolved = (original.parent / path).resolve()
         relative = resolved.relative_to(ROOT).as_posix()
+        if match[1].startswith("![") and relative.startswith("docs/assets/fletcher/"):
+            return f"{match[1]}({relative.removeprefix('docs/')})"
         target = REPOSITORY + relative + (separator + fragment if separator else "")
         return f"{match[1]}({target})"
 
@@ -177,6 +184,8 @@ Historical audits name their original versions; they do not certify the current 
     # Retain real package/license metadata rather than maintaining a second theme profile.
     for filename in ("pyproject.toml", "LICENSE-MIT", "LICENSE-APACHE"):
         shutil.copyfile(ROOT / filename, output / filename)
+    shutil.copytree(ROOT / "docs/assets/fletcher", output / "assets/fletcher")
+    shutil.copyfile(ROOT / ARCHITECTURE_IMAGE, output / "assets/architecture.svg")
 
 
 if __name__ == "__main__":

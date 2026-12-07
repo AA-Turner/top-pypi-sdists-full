@@ -20,6 +20,7 @@ class TimeEntryCreate:
         work_date (datetime.date):
         minutes (int):
         task_id (None | Unset | UUID):
+        board_card_id (None | Unset | UUID): A live Boards card in the project's own organisation.
         description (str | Unset):
         billable (bool | Unset):  Default: True.
         user_id (None | Unset | UUID): Log on somebody else's behalf. Requires `agency.time.manage`; without it a caller
@@ -30,6 +31,7 @@ class TimeEntryCreate:
     work_date: datetime.date
     minutes: int
     task_id: None | Unset | UUID = UNSET
+    board_card_id: None | Unset | UUID = UNSET
     description: str | Unset = UNSET
     billable: bool | Unset = True
     user_id: None | Unset | UUID = UNSET
@@ -48,6 +50,14 @@ class TimeEntryCreate:
             task_id = str(self.task_id)
         else:
             task_id = self.task_id
+
+        board_card_id: None | str | Unset
+        if isinstance(self.board_card_id, Unset):
+            board_card_id = UNSET
+        elif isinstance(self.board_card_id, UUID):
+            board_card_id = str(self.board_card_id)
+        else:
+            board_card_id = self.board_card_id
 
         description = self.description
 
@@ -72,6 +82,8 @@ class TimeEntryCreate:
         )
         if task_id is not UNSET:
             field_dict["task_id"] = task_id
+        if board_card_id is not UNSET:
+            field_dict["board_card_id"] = board_card_id
         if description is not UNSET:
             field_dict["description"] = description
         if billable is not UNSET:
@@ -107,6 +119,23 @@ class TimeEntryCreate:
 
         task_id = _parse_task_id(d.pop("task_id", UNSET))
 
+        def _parse_board_card_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                board_card_id_type_0 = UUID(data)
+
+                return board_card_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        board_card_id = _parse_board_card_id(d.pop("board_card_id", UNSET))
+
         description = d.pop("description", UNSET)
 
         billable = d.pop("billable", UNSET)
@@ -133,6 +162,7 @@ class TimeEntryCreate:
             work_date=work_date,
             minutes=minutes,
             task_id=task_id,
+            board_card_id=board_card_id,
             description=description,
             billable=billable,
             user_id=user_id,

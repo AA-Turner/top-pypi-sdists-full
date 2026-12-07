@@ -134,6 +134,48 @@ def _defaulted(amount: int = 1) -> None: ...
         ),
         param(
             lambda count=1: count,
+            [":param count: the count", ":type count: int, optional"],
+            [":param count: the count", ":type count: int, optional"],
+            id="optional-already-in-docstring-type",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            lambda count=1: count,
+            [":param count: the count", ":type count: :py:class:`int`, *optional*"],
+            [":param count: the count", ":type count: :py:class:`int`, *optional*"],
+            id="optional-already-in-preprocessed-docstring-type",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            lambda count=1: count,
+            [":param count: the count", ":type count: :class:`python:int`, :obj:`optional`"],
+            [":param count: the count", ":type count: :class:`python:int`, :obj:`optional`"],
+            id="optional-already-in-cross-referenced-docstring-type",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            lambda count=1: count,
+            [":param count: the count", ":type count: dict[str,", "    int], optional"],
+            [":param count: the count", ":type count: dict[str,", "    int], optional"],
+            id="optional-already-in-multi-line-docstring-type",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            lambda count=1: count,
+            [":param count: the count", ":type count: Optional[int]"],
+            [":param count: the count", ":type count: Optional[int], optional"],
+            id="optional-after-a-docstring-type-named-optional",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            _defaulted,
+            [":param amount: the amount", ":type amount: int, optional"],
+            [":param amount: the amount", f":type amount: {INT}, optional"],
+            id="optional-after-the-annotation-replacing-the-docstring-type",
+            marks=without_rtype(typehints_defaults="optional"),
+        ),
+        param(
+            lambda count=1: count,
             [":param count: the count", ":type count: dict[str,", "    int]"],
             [
                 ":param count: the count",
@@ -230,6 +272,12 @@ def _described(first: Annotated[int, Doc("the first")], second: str) -> None: ..
 def _described_external(first: Annotated[int, AnnotatedDoc("the first")], second: str) -> None: ...
 
 
+def _variadic(first: int, *args: str, **kwargs: float) -> None: ...
+
+
+def _described_variadic(*args: Annotated[int, Doc("the values")]) -> None: ...
+
+
 def _field_description(
     metadata: object,  # simplint: ignore[imprecise-annotation]  # metadata may be any object
 ) -> str | None:
@@ -274,6 +322,38 @@ def _field_description(
             [],
             [_FIRST_TYPE, ":param first: the first", _SECOND_TYPE, ":param second:"],
             id="doc-description-alone",
+        ),
+        param(
+            _variadic,
+            [":param first: the first"],
+            [
+                _FIRST_TYPE,
+                ":param first: the first",
+                rf":type \*args: {STR}",
+                r":param \*args:",
+                rf":type \*\*kwargs: {FLOAT}",
+                r":param \*\*kwargs:",
+            ],
+            id="variadic-keeps-stars",
+        ),
+        param(
+            _variadic,
+            [r":param \*\*kwargs: the rest"],
+            [
+                _FIRST_TYPE,
+                ":param first:",
+                rf":type \*args: {STR}",
+                r":param \*args:",
+                rf":type \*\*kwargs: {FLOAT}",
+                r":param \*\*kwargs: the rest",
+            ],
+            id="variadic-before-a-later-starred-param",
+        ),
+        param(
+            _described_variadic,
+            [],
+            [rf":type \*args: {INT}", r":param \*args: the values"],
+            id="variadic-doc-description",
         ),
     ],
 )

@@ -1,5 +1,7 @@
 import logging
-from typing import Any
+from collections.abc import Callable
+from contextlib import nullcontext
+from typing import Any, Literal
 
 from googleapiclient.errors import HttpError
 from mcp.server.mcpserver import Context
@@ -7,8 +9,11 @@ from mcp.types import ToolAnnotations
 
 from ...auth import execute_in_thread
 from ...cache import CACHE_VALIDATE_MODIFIED_TIME, SheetInfo, fetch_sheets, get_modified_time
+from ...deprecation import deprecated_tool
+from ...http_transport import invalidating
 from ...local_files import check_write
 from ..concurrency import gather_with_fallback, report_progress_safe
+from ..params import NullableRef, NullableText
 from ..response_limits import enforce_response_size_cap, write_capped_result_to_disk
 from .helpers import (
     _column_index_to_letter,
@@ -21,16 +26,25 @@ from .helpers import (
 logger = logging.getLogger(__name__)
 
 
-async def _execute_or_error(func, service) -> tuple[dict[str, Any] | None, Any]:
+async def _execute_or_error(
+    func, service, invalidate: Callable[[], None] | None = None
+) -> tuple[dict[str, Any] | None, Any]:
     """Runs execute_in_thread(func, service) and returns (error, result): a clean
     {"error": ...} dict on HttpError instead of letting it propagate uncaught, or
     (None, result) on success — matching this codebase's established error-or-None
     convention (_parse_a1_notation_or_error, _resolve_grid_range) instead of
     duplicating try/except HttpError at every call site in this file that hands a
     raw caller-supplied range/request straight to the Sheets API with no local
-    validation (issue #757)."""
+    validation (issue #757).
+
+    A write passes `invalidate`, its cache invalidation, which runs through
+    `invalidating`: on success, on a failure that may have landed (a 5xx, a timeout),
+    on a cancellation, and again when an abandoned request lands, but not on a 4xx,
+    which ran nothing (#1265). The HttpError is caught outside that block, so
+    `invalidating` sees it before it becomes an error dict."""
     try:
-        return None, await execute_in_thread(func, service)
+        with invalidating(invalidate) if invalidate is not None else nullcontext():
+            return None, await execute_in_thread(func, service)
     except HttpError as e:
         return {"error": str(e)}, None
 
@@ -81,18 +95,32 @@ def _build_rich_text_cell(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return cell
 
 
+# get_sheet_data's value_render, as the Sheets API's valueRenderOption (#1526).
+_VALUE_RENDER_OPTIONS = {
+    "formatted": "FORMATTED_VALUE",
+    "unformatted": "UNFORMATTED_VALUE",
+    "formula": "FORMULA",
+}
+
+# get_sheet_formulas, folded into get_sheet_data(value_render="formula") (#1526), goes
+# in the next feature release, per docs/design.md "Renaming or Removing a Tool".
+_GET_SHEET_FORMULAS_REMOVED_IN = "the next feature release"
+
+
 def register(tool):
-    @tool(annotations=ToolAnnotations(title="Get Sheet Data", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="Get Sheet Data", readOnlyHint=True), default=True)
     async def get_sheet_data(
         spreadsheet_id: str,
         sheet: str,
-        range: str | None = None,
+        range: NullableRef = None,
         include_grid_data: bool = False,
-        local_path: str | None = None,
+        local_path: NullableRef = None,
+        value_render: Literal["formatted", "unformatted", "formula"] = "formatted",
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
-        Get data from a specific sheet in a Google Spreadsheet.
+        Get data from a specific sheet in a Google Spreadsheet: its values, as
+        displayed or unformatted, or its formulas.
 
         Args:
             spreadsheet_id: The ID of the spreadsheet (found in the URL)
@@ -110,8 +138,8 @@ def register(tool):
                 padded grid instead of just your data can produce a response large enough to break the
                 client connection.
                 Default is False (returns values only, more efficient).
-                Raises ValueError if the actual response size exceeds a safety cap (see
-                MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured default —
+                Raises ValueError if the actual response size exceeds a safety cap (set by the
+                server's MAX_TOOL_RESPONSE_CHARS —
                 raise it to match a higher MAX_MCP_OUTPUT_TOKENS in your MCP client) and
                 local_path is not set — narrow the range, retry, or pass local_path to
                 bypass the cap entirely.
@@ -119,15 +147,32 @@ def register(tool):
                 to instead of returning it inline. Bypasses the include_grid_data response-size cap.
                 A path ending in '/' is a directory, created if missing. A file in place
                 of a parent directory, or at a path ending in '/', raises ValueError; an
-                existing file at a plain file path is replaced.
+                existing file at a plain file path is replaced. In a directory the file is
+                named '<sheet>_data.json', or '<sheet>_<value_render>_data.json' for
+                'unformatted' or 'formula'.
                 Same caveat as download_file/download_folder: this path is resolved on the
                 *server's* filesystem, not the caller's — over SSE that's only useful if the
                 path is on a volume the caller can also reach; for stdio it's the same machine.
+            value_render: How each cell's value is returned when include_grid_data is False:
+                'formatted' (default) as displayed in the sheet, e.g. "$1,234.50" or "3/14/2026";
+                'unformatted' as the underlying value, e.g. 1234.5, with dates and times
+                as serial numbers; 'formula' as the cell's formula (e.g. "=SUM(A1:A3)"),
+                or its underlying (unformatted) value for a cell without one, e.g. 1234.5
+                rather than "$1,234.50", with dates and times as serial numbers.
+                Ignored with include_grid_data=True,
+                whose grid already carries each cell's formula (userEnteredValue),
+                underlying value (effectiveValue) and displayed text (formattedValue).
 
         Returns:
             Grid data structure with either full metadata or just values from Google Sheets API,
-            depending on include_grid_data parameter. If local_path is set, returns
-            {local_path, spreadsheet_id, sheet, range, bytes_written} instead.
+            depending on include_grid_data parameter. Without include_grid_data,
+            valueRanges[0].range is the range Sheets read, as Sheets writes it: a
+            plain tab name bare (Sales!A1:Z1000), one that needs quotes quoted
+            ('Q1'!A1:Z1000, 'My Data'!A1:B2). If local_path is set, returns
+            {local_path, spreadsheet_id, sheet, range, bytes_written} instead, plus
+            value_render when include_grid_data is False; range there is that same
+            range, or with include_grid_data the range requested, its tab name
+            always quoted.
         """
         if local_path:
             # Before any fetch, so a refused destination costs no API call (#796).
@@ -183,40 +228,68 @@ def register(tool):
                     tool_name="get_sheet_data(include_grid_data=True)",
                     hint="Densely formatted cells serialize to ~700+ bytes each, so even a "
                     "modest range can produce a response large enough to break the client "
-                    "connection. Narrow the range, or ",
+                    "connection. Narrow the range. ",
                 )
         else:
+            # The API's own default is FORMATTED_VALUE, so the default call sends the
+            # same request it always has.
+            render_kwargs = (
+                {}
+                if value_render == "formatted"
+                else {"valueRenderOption": _VALUE_RENDER_OPTIONS[value_render]}
+            )
             error, values_result = await _execute_or_error(
                 sheets_service.spreadsheets()
                 .values()
-                .get(spreadsheetId=spreadsheet_id, range=full_range)
+                .get(spreadsheetId=spreadsheet_id, range=full_range, **render_kwargs)
                 .execute,
                 sheets_service,
             )
             if error:
                 return error
+            # Echo the range Sheets says it read, not the one sent: every tab name
+            # goes out quoted (#1792), and Sheets writes a plain one bare
+            # (`Sales!A1:B2`), as update_cells and clear_values report it.
+            full_range = values_result.get("range", full_range)
             result = {
                 "spreadsheetId": spreadsheet_id,
                 "valueRanges": [{"range": full_range, "values": values_result.get("values", [])}],
             }
 
         if local_path:
+            # A rendering other than the default gets its own file name and says so in
+            # the manifest, so a formula dump doesn't replace a values dump of the same
+            # sheet (PR #1544 QA round 1). The grid ignores value_render.
+            rendered = None if include_grid_data else value_render
+            suffix = "" if rendered in (None, "formatted") else f"_{rendered}"
+            manifest_extra: dict[str, Any] = {
+                "spreadsheet_id": spreadsheet_id,
+                "sheet": sheet,
+                "range": full_range,
+            }
+            if rendered is not None:
+                manifest_extra["value_render"] = rendered
             return await write_capped_result_to_disk(
                 result,
                 local_path,
-                default_filename=f"{sheet}_data.json",
-                manifest_extra={
-                    "spreadsheet_id": spreadsheet_id,
-                    "sheet": sheet,
-                    "range": full_range,
-                },
+                default_filename=f"{sheet}{suffix}_data.json",
+                manifest_extra=manifest_extra,
             )
 
         return result
 
+    # Out of `default`: get_sheet_data(value_render="formula") replaces it there (#1526).
     @tool(annotations=ToolAnnotations(title="Get Sheet Formulas", readOnlyHint=True))
+    @deprecated_tool(
+        use=(
+            "`get_sheet_data` with `value_render='formula'` (it returns "
+            "`{spreadsheetId, valueRanges: [{range, values}]}`, so the formulas this "
+            "tool returned are in its `valueRanges[0].values`)"
+        ),
+        removed_in=_GET_SHEET_FORMULAS_REMOVED_IN,
+    )
     async def get_sheet_formulas(
-        spreadsheet_id: str, sheet: str, range: str | None = None, ctx: Context = None
+        spreadsheet_id: str, sheet: str, range: NullableRef = None, ctx: Context = None
     ) -> list[list[Any]] | dict[str, Any]:
         """
         Get formulas from a specific sheet in a Google Spreadsheet.
@@ -228,7 +301,7 @@ def register(tool):
 
         Returns:
             A 2D array of the sheet formulas, or {"error": ...} if the range is
-            rejected by the Sheets API (issue #757).
+            rejected by the Sheets API.
         """
         sheets_service = ctx.request_context.lifespan_context.sheets_service
 
@@ -249,14 +322,14 @@ def register(tool):
 
     @tool(annotations=ToolAnnotations(title="Get Multiple Sheet Data", readOnlyHint=True))
     async def get_multiple_sheet_data(
-        queries: list[dict[str, str]], local_path: str | None = None, ctx: Context = None
+        queries: list[dict[str, str]], local_path: NullableRef = None, ctx: Context = None
     ) -> list[dict[str, Any]] | dict[str, Any]:
         """
         Get data from multiple specific ranges in Google Spreadsheets.
 
         Queries fetch concurrently rather than one at a time. If the caller supplied
         a progressToken, a `notifications/progress` update is sent as each query
-        finishes (#355).
+        finishes.
 
         Args:
             queries: A list of dictionaries, each specifying a query.
@@ -275,8 +348,8 @@ def register(tool):
         Returns:
             A list of dictionaries, each containing the original query parameters
             and the fetched 'data' or an 'error'. Raises ValueError if the response
-            exceeds a safety cap (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md
-            for the configured default) and local_path is not set — split into fewer queries per call,
+            exceeds a safety cap (set by the server's MAX_TOOL_RESPONSE_CHARS) and local_path is not
+            set — split into fewer queries per call,
             or pass local_path. If local_path is set, returns
             {local_path, query_count, bytes_written} instead.
         """
@@ -370,7 +443,7 @@ def register(tool):
     async def get_multiple_spreadsheet_summary(
         spreadsheet_ids: list[str],
         rows_to_fetch: int = 5,
-        local_path: str | None = None,
+        local_path: NullableRef = None,
         ctx: Context = None,
     ) -> list[dict[str, Any]] | dict[str, Any]:
         """
@@ -379,7 +452,7 @@ def register(tool):
 
         Spreadsheets summarize concurrently rather than one at a time. If the caller
         supplied a progressToken, a `notifications/progress` update is sent as each
-        summary finishes (#355).
+        summary finishes.
 
         Args:
             spreadsheet_ids: A list of spreadsheet IDs to summarize.
@@ -397,8 +470,8 @@ def register(tool):
             Includes spreadsheet title, sheet summaries (title, headers, first rows), or an error.
             Results are cached; call refresh_cache(spreadsheet_id=<id>) to invalidate,
             or refresh_cache() to clear all caches. Raises ValueError if the response
-            exceeds a safety cap (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md
-            for the configured default) and local_path is not set — summarize fewer spreadsheets per
+            exceeds a safety cap (set by the server's MAX_TOOL_RESPONSE_CHARS) and local_path is not
+            set — summarize fewer spreadsheets per
             call, lower rows_to_fetch, or pass local_path. If local_path is set, returns
             {local_path, spreadsheet_count, bytes_written} instead.
         """
@@ -575,14 +648,14 @@ def register(tool):
         enforce_response_size_cap(summaries, tool_name="get_multiple_spreadsheet_summary")
         return summaries
 
-    @tool(annotations=ToolAnnotations(title="Find Cells", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="Find Cells", readOnlyHint=True), default=True)
     async def find_in_spreadsheet(
         spreadsheet_id: str,
         query: str,
-        sheet: str | None = None,
+        sheet: NullableText = None,
         case_sensitive: bool = False,
         max_results: int = 50,
-        local_path: str | None = None,
+        local_path: NullableRef = None,
         ctx: Context = None,
     ) -> list[dict[str, Any]] | dict[str, Any]:
         """
@@ -606,8 +679,8 @@ def register(tool):
             List of found cells with their location (sheet, cell in A1 notation) and value.
             max_results bounds match count, not response size — matched cell values can
             still be large. Raises ValueError if the response exceeds a safety cap
-            (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured
-            default) and local_path is not set — lower max_results, or pass local_path. If local_path
+            (set by the server's MAX_TOOL_RESPONSE_CHARS) and local_path is not set — lower
+            max_results, or pass local_path. If local_path
             is set, returns {local_path, spreadsheet_id, query, match_count, bytes_written}
             instead.
         """
@@ -680,7 +753,7 @@ def register(tool):
     async def clear_values(
         spreadsheet_id: str,
         sheet: str,
-        range: str | None = None,
+        range: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -705,12 +778,13 @@ def register(tool):
             .clear(spreadsheetId=spreadsheet_id, range=full_range, body={})
             .execute,
             lc.sheets_service,
+            invalidate=lambda: lc.sheet_data_cache.mark_dirty(spreadsheet_id),
         )
         if error:
             return error
         return result
 
-    @tool(annotations=ToolAnnotations(title="Update Cells", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Update Cells", destructiveHint=True), default=True)
     async def update_cells(
         spreadsheet_id: str, sheet: str, range: str, data: list[list[Any]], ctx: Context = None
     ) -> dict[str, Any]:
@@ -764,6 +838,9 @@ def register(tool):
 
         result: dict[str, Any] = {}
 
+        def invalidate_data() -> None:
+            lc.sheet_data_cache.mark_dirty(spreadsheet_id)
+
         # Parsed once up front and reused by both branches below, rather than
         # separately by each — the mixed-cells branch and the rich-text branch
         # both key off the same `range` string, and rich_text_cells being
@@ -796,11 +873,11 @@ def register(tool):
                 )
                 .execute,
                 sheets_service,
+                invalidate=invalidate_data,
             )
             if error:
                 return error
             result["values_update"] = values_update
-            lc.sheet_data_cache.mark_dirty(spreadsheet_id)
         elif plain_cells:
             # Mixed call: write only the actual plain-cell positions, addressed
             # individually, rather than the whole rectangle. Writing the whole
@@ -836,12 +913,9 @@ def register(tool):
                 )
                 .execute,
                 sheets_service,
+                invalidate=invalidate_data,
             )
-            if error:
-                result["values_update"] = error
-            else:
-                result["values_update"] = values_update
-                lc.sheet_data_cache.mark_dirty(spreadsheet_id)
+            result["values_update"] = error or values_update
 
         if rich_text_cells:
             sheet_id = await _get_sheet_id(
@@ -876,12 +950,9 @@ def register(tool):
                 .batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests})
                 .execute,
                 sheets_service,
+                invalidate=invalidate_data,
             )
-            if error:
-                result["rich_text_update"] = error
-            else:
-                result["rich_text_update"] = rich_text_update
-                lc.sheet_data_cache.mark_dirty(spreadsheet_id)
+            result["rich_text_update"] = error or rich_text_update
 
         if len(result) == 1:
             return next(iter(result.values()))
@@ -899,10 +970,21 @@ def register(tool):
             sheet: The name of the sheet
             ranges: Dictionary mapping range strings to 2D arrays of values
                    e.g., {'A1:B2': [[1, 2], [3, 4]], 'D1:E2': [['a', 'b'], ['c', 'd']]}
+                   An empty row ([]) is not skipped: it is written as blank cells,
+                   as wide as the widest row in its array, clearing those cells.
+                   To leave a row as it is, split the write into two ranges.
+                   An array whose rows are all empty has no width, so it writes
+                   nothing and clears nothing; to clear a range, use clear_values.
 
         Returns:
-            Result of the batch update operation
+            Result of the batch update operation, or {"error": ...} if `ranges`
+            holds no cells to write (an empty dict, or only empty value arrays)
         """
+        # Sheets answers a batchUpdate with no cells as a success that wrote
+        # nothing (checked live), so an empty call would read as a write (#32).
+        if not any(row for values in ranges.values() for row in values):
+            return {"error": "ranges holds no cells to write"}
+
         lc = ctx.request_context.lifespan_context
         sheets_service = lc.sheets_service
 
@@ -931,11 +1013,10 @@ def register(tool):
             )
             .execute,
             sheets_service,
+            invalidate=lambda: lc.sheet_data_cache.mark_dirty(spreadsheet_id),
         )
         if error:
             return error
-
-        lc.sheet_data_cache.mark_dirty(spreadsheet_id)
 
         logger.debug(
             "batch_update_cells raw response: input_ranges=%s row_counts=%s response=%s",
@@ -946,7 +1027,7 @@ def register(tool):
 
         return result
 
-    @tool(annotations=ToolAnnotations(title="Batch Update", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Batch Update", destructiveHint=True), default=True)
     async def batch_update(
         spreadsheet_id: str, requests: list[dict[str, Any]], ctx: Context = None
     ) -> dict[str, Any]:
@@ -1011,13 +1092,14 @@ def register(tool):
         if not all(isinstance(req, dict) for req in requests):
             return {"error": "Each request must be a dictionary"}
 
-        result = await execute_in_thread(
-            sheets_service.spreadsheets()
-            .batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests})
-            .execute,
-            sheets_service,
-        )
+        def _invalidate() -> None:
+            lc.cache.mark_dirty(spreadsheet_id)
+            lc.sheet_data_cache.mark_dirty(spreadsheet_id)
 
-        lc.cache.mark_dirty(spreadsheet_id)
-        lc.sheet_data_cache.mark_dirty(spreadsheet_id)
-        return result
+        with invalidating(_invalidate):
+            return await execute_in_thread(
+                sheets_service.spreadsheets()
+                .batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests})
+                .execute,
+                sheets_service,
+            )

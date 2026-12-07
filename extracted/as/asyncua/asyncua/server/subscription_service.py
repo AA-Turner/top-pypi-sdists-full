@@ -14,6 +14,7 @@ from asyncua.common import uamethod, utils
 
 from .address_space import AddressSpace
 from .internal_subscription import InternalSubscription
+from .monitored_item_service import ReadDenial
 
 if TYPE_CHECKING:
     from .internal_server import InternalServer
@@ -64,6 +65,7 @@ class SubscriptionService:
             no_acks_limit=no_acks_limit,
             max_queue_size=max_queue_size,
             publishing_enabled=params.PublishingEnabled,
+            max_notifications_per_publish=params.MaxNotificationsPerPublish,
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
@@ -82,11 +84,17 @@ class SubscriptionService:
         return min(requested, cap) if requested > 0 else cap
 
     def modify_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
-        # Requested params are ignored, result = params set during create_subscription.
         self.logger.info("modify subscription")
         result = ua.ModifySubscriptionResult()
         try:
             sub = self.subscriptions[params.SubscriptionId]
+            sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
+            if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
+                sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
+            if params.RequestedLifetimeCount > 0:
+                sub.data.RevisedLifetimeCount = self._clamp_lifetime_count(params.RequestedLifetimeCount)
+            if params.RequestedMaxKeepAliveCount > 0:
+                sub.data.RevisedMaxKeepAliveCount = self._clamp_keep_alive_count(params.RequestedMaxKeepAliveCount)
             result.RevisedPublishingInterval = sub.data.RevisedPublishingInterval
             result.RevisedLifetimeCount = sub.data.RevisedLifetimeCount
             result.RevisedMaxKeepAliveCount = sub.data.RevisedMaxKeepAliveCount
@@ -127,16 +135,16 @@ class SubscriptionService:
         return len(self.subscriptions), results
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
     ) -> list[ua.MonitoredItemCreateResult]:
         self.logger.info("create monitored items")
         if params.SubscriptionId not in self.subscriptions:
             raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.create_monitored_items(params)
+        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.create_monitored_items(
+            params, read_denial
+        )
 
-    def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
-    ) -> list[ua.MonitoredItemModifyResult]:
+    def modify_monitored_items(self, params: ua.ModifyMonitoredItemsParameters) -> list[ua.MonitoredItemModifyResult]:
         self.logger.info("modify monitored items")
         if params.SubscriptionId not in self.subscriptions:
             raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
@@ -172,8 +180,7 @@ class SubscriptionService:
 
     def republish(self, params: ua.RepublishParameters) -> ua.NotificationMessage:
         if params.SubscriptionId not in self.subscriptions:
-            # TODO: what should I do?
-            return ua.NotificationMessage()
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadSubscriptionIdInvalid)
         return self.subscriptions[params.SubscriptionId].republish(params.RetransmitSequenceNumber)
 
     async def transfer_subscriptions(

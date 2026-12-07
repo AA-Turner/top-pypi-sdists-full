@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -129,7 +130,7 @@ class ContactEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.aviato", dict(input), options
         )
-        return RunResult[ContactEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, ContactEnrichmentAviatoData)
 
     def crustdata_v3(
         self,
@@ -149,7 +150,7 @@ class ContactEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.crustdata_v3", dict(input), options
         )
-        return RunResult[ContactEnrichmentCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, ContactEnrichmentCrustdataV3Data)
 
 
 class AsyncContactEnrichmentNamespace:
@@ -175,7 +176,7 @@ class AsyncContactEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.aviato", dict(input), options
         )
-        return RunResult[ContactEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, ContactEnrichmentAviatoData)
 
     async def crustdata_v3(
         self,
@@ -195,4 +196,4 @@ class AsyncContactEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.crustdata_v3", dict(input), options
         )
-        return RunResult[ContactEnrichmentCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, ContactEnrichmentCrustdataV3Data)

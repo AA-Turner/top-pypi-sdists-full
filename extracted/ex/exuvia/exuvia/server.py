@@ -34,15 +34,19 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, hosting, mcp_http, presence, serving
+from . import _STARTED, __version__, auth, dataapi, hosting, locks, mcp_http, presence, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
+from .backup import Backup, BackupStore
+from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, Agent
 from .project import NODE_NAME
 from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
 from .routes_apps import APP_SCOPE, _AppHosts, _app_meta, _app_routes
+from .routes_backup import _backup_routes
+from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _origin
 from .routes_data import data_routes, query_routes
@@ -113,7 +117,18 @@ class _ClosingStream(StreamingResponse):
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
-    r = APIRouter(dependencies=[Depends(_origin)])
+    async def locked(request: Request, ctx: Ctx = Depends(get_ctx)) -> None:
+        """A project whose code is managed elsewhere (locks.py) takes reads,
+        runs and publishing, and nothing that changes its code or settings."""
+        lock = ctx.ws.lock
+        if lock is None:
+            return
+        m = _PROJECT_API.match(request.url.path)
+        rest = (m.group(1) or "/") if m else request.url.path
+        if not locks.allows(request.method, rest):
+            raise HTTPException(403, {"message": lock.refusal(), "locked": lock.as_dict()})
+
+    r = APIRouter(dependencies=[Depends(_origin), Depends(locked)])
     # Each area adds its routes (routes_*.py). Routes match in the order they
     # are added: no two areas' paths can match the same request (each starts
     # with its own words: /views, /timeline, /nodes/{name}/run, ...), and
@@ -299,10 +314,12 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
-    # Behind a sign-in proxy with no API token, the headless browser drawing a
-    # view (render.py) can get in no other way: a pass of its own per picture
-    # (auth.RenderPasses, mail.render_access).
-    passes = auth.RenderPasses() if auth.header_auth() and not os.environ.get("EXUVIA_API_TOKEN") else None
+    # With any auth on (a sign-in proxy, an API token or both), the headless
+    # browser drawing a view (render.py) gets a pass of its own per picture
+    # (auth.RenderPasses, mail.render_access): the view's page and its reads,
+    # never the API token, which would give the view's own code, running in
+    # that browser, the operator's rights. A server without auth needs none.
+    passes = auth.RenderPasses() if auth.header_auth() or os.environ.get("EXUVIA_API_TOKEN") else None
     if passes is not None:
         ws.render_access = passes.issue
     _install_common(app, users, render_passes=passes)
@@ -328,6 +345,10 @@ def create_app(root: str | Path) -> FastAPI:
 
         @app.get("/{path:path}")
         def spa(path: str) -> FileResponse:
+            # Unknown API routes stay 404s, as on a hub: a client (exuvia mirror,
+            # a script) asking for one gets no page in place of JSON.
+            if path == "api" or path.startswith("api/"):
+                raise HTTPException(404, "not found")
             # Asked for again every time: the page names the build's hashed assets.
             return FileResponse(static_file(STATIC, path) or STATIC / "index.html", headers=NO_CACHE)
 
@@ -336,6 +357,8 @@ def create_app(root: str | Path) -> FastAPI:
 
 # A hub project's API path, after /p/<id>/api.
 _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
+# The same for a hub's project or the one project of ``exuvia serve`` (/api/...).
+_PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
 _READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$|^/presence$")
@@ -387,6 +410,11 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.apps = AppStore(hub.groups.db, scope=hub.groups.scope)
     if apps_cfg is not None:
         hub.apps.reserved = apps_cfg.reserved  # the hub's own host's label too
+    # Every project's code backed up to a git repository (backup.py).
+    hub.backup = Backup(hub, BackupStore(hub.groups.db, scope=hub.groups.scope))
+    # Each person's own mirror of the projects they pick (mirrors.py).
+    if mirrors_enabled():
+        hub.mirrors = Mirrors(hub, hub.groups.db, scope=hub.groups.scope)
 
     def note_use(project: str, need: str) -> None:
         """Who opened (and, needing edit access, changed) the project: the
@@ -454,6 +482,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
+        hub.backup.start()
+        if hub.mirrors is not None:
+            hub.mirrors.start()
         if SCHEDULER == "internal":
             # Each workspace runs its own schedule loop, so every project
             # with a schedule is loaded, in the background; the others, and
@@ -506,6 +537,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None  # type: ignore[union-attr]
         group = hub.groups.group_of(project) if role else None
         out["group"] = {**group, "access": hub.groups.role(group["id"], ident)} if group else None
+        # Code managed elsewhere (locks.py): the page shows it and offers no edits.
+        lock = hub.locks.get(project) if role else None
+        out["locked"] = lock.as_dict() if lock else None
         return out
 
     app.include_router(project_router(get_ctx), prefix="/p/{project}/api")
@@ -520,6 +554,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     _sharing_routes(app, hub, require, sharing_store)
     _group_routes(app, hub, require, role_on)
     _app_routes(app, hub, require, apps_cfg, require_admin)
+    _backup_routes(app, hub, is_admin, require_admin)
+    _mirror_routes(app, hub, require_admin)
 
     # The UI: the hub's home page at / (list, create, delete and open
     # projects, through /api/projects) and the workbench, one per project, at

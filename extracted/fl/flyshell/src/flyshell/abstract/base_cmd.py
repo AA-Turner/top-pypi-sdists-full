@@ -1,14 +1,15 @@
 # src/flyshell/abstract/base_cmd.py
 
-from typing import List, Optional, Tuple
+from flyshell.descriptors import stdout
 
 
 class BaseCmd:
     name: str = ""
     description: str = ""
     min_args: int = 0
-    options: Optional[str] = None
-    aliases: Optional[List[str]] = None
+    options: str | None = None
+    aliases: list[str] | None = None
+    streamed: bool = False
 
     def __init__(self) -> None:
         if self.aliases is None:
@@ -16,33 +17,33 @@ class BaseCmd:
         else:
             self.aliases = list(self.aliases)
 
-    def header(self, args: List[str]) -> Optional[str]:
+    def header(self, args: list[str]) -> str | None:
         return None
 
-    def footer(self, args: List[str]) -> Optional[str]:
+    def footer(self, args: list[str]) -> str | None:
         return None
 
     def render_frame(
-        self, args: List[str], *, is_tty: bool
-    ) -> Tuple[Optional[str], Optional[str]]:
+        self, args: list[str], *, is_tty: bool
+    ) -> tuple[str | None, str | None]:
         if not is_tty:
             return (None, None)
         return (self.header(args), self.footer(args))
 
-    def execute(self, args: List[str]) -> Tuple[int, str]:
+    def execute(self, args: list[str]) -> int | tuple[int, str]:
         raise NotImplementedError(
             f"Command '{self.__class__.__name__}' has not implemented the execute method"
         )
 
     def help(self, prefix: str = "") -> None:
         full_name = f"{prefix} {self.name}".strip() if prefix else self.name
-        print(f"\nCommand: {full_name}")
+        stdout(f"\nCommand: {full_name}")
         if prefix:
-            print(f"Parent: Part of the '{prefix}' family of commands")
+            stdout(f"Parent: Part of the '{prefix}' family of commands")
         if self.aliases:
-            print(f"Aliases: {', '.join(self.aliases)}")
-        print(f"Description: {self.description}")
-        print(f"Required Arguments: {self.min_args}")
+            stdout(f"Aliases: {', '.join(self.aliases)}")
+        stdout(f"Description: {self.description}")
+        stdout(f"Required Arguments: {self.min_args}")
         if self.options:
-            print(f"Accepted Arguments: {self.options}")
-        print()
+            stdout(f"Accepted Arguments: {self.options}")
+        stdout()

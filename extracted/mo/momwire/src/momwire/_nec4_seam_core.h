@@ -105,7 +105,7 @@ struct Seam {
 
 // `_nec4.render(text, basis=...)` up to the solve. `basis` must be one this
 // copy serves ("sinusoidal", "bs2", "sg"); any other
-// name is Declined. `refuse_duplicates=false` skips the sinusoidal and bs2
+// name is Declined. `refuse_duplicates=false` skips the sinusoidal, bs2 and sg
 // bases' refusal of a wire listed twice (`_nec4._REFUSES_DUPLICATES`,
 // momwire#2107),
 // for the front and fill comparisons alone, which hold the constructor's
@@ -117,6 +117,10 @@ Seam seam(const std::string &latin1_text, const std::string &basis, bool refuse_
 // where this copy declines. The NEC-2 portal's executable reads every deck
 // through it (momwire#2065).
 PortalDeck parse_portal_deck(const std::string &latin1_text, Dialect dialect);
+
+// `_nec4.duplicate_wire_refusal(structure, portal=True)`: the NEC-2 portal's
+// refusal of a wire listed twice (momwire#2115), or "" when no two rows coincide.
+std::string portal_duplicate_wire_refusal(const Geometry &g);
 
 // The comparison format (`scripts/core_split/nec4_seam_compare.py`).
 std::string dump_seam(const std::string &latin1_text, const std::string &basis);

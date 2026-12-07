@@ -1,14 +1,14 @@
 """The listing shim passes the host page envelope to the runtime."""
 
 import sys
-from pathlib import Path
 from runpy import run_path
 
 import pytest
+from sdk_paths import RUNTIME
 
 
 def test_listing_passes_the_host_page_to_the_runtime(monkeypatch):
-    shim = Path(__file__).parents[3] / "resources/vis-host-python/ls.py"
+    shim = RUNTIME / "resources/vis-host-python/ls.py"
     if not shim.is_file():
         pytest.skip("The host shim is not in this checkout.")
     monkeypatch.setattr(sys, "dont_write_bytecode", True)

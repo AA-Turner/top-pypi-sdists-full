@@ -13,6 +13,7 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
       - id: check-merge-conflict
+        exclude: ^.*\.raw$
 
   - repo: https://github.com/jorisroovers/gitlint
     rev: v0.19.1
@@ -39,7 +40,7 @@ repos:
         args: [--no-progress, --offline]
 
   - repo: https://github.com/crate-ci/typos
-    rev: v1.52.2
+    rev: v1.53.0
     hooks:
       - id: typos
         # Report, don't rewrite

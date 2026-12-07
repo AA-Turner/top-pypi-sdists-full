@@ -456,7 +456,18 @@ TOOL_DEFINITIONS = [
             "currency; do not add different currencies together. Pass detail "
             "cards to list each day with each project's start, stop, and hours. "
             "A running timer is listed there and is not included in the totals "
-            "until it is stopped. detail totals is the grouped report."
+            "until it is stopped. detail totals is the grouped report: filter it by "
+            "client, project, sub-project, task, code, kind, billable, status, source or "
+            "text, and add then_by for a second level (groups[].children). A "
+            "project's client is a Contacts card; a sub-project without one uses "
+            "its parent's. detail weeks lists the weeks that were submitted, "
+            "approved or rejected (week_status narrows it), newest first, with "
+            "their hours and the reviewer's comment. Approving and rejecting are "
+            "the owner's decisions: this tool cannot do them; point the owner to "
+            "Time > Reports > Approvals or `agntspace time approve`. detail "
+            "client_reports lists the time reports prepared or sent to clients "
+            "(client narrows it), with recipients and dates; preparing and "
+            "sending one is done by the owner in Time > Reports > Client report."
         ),
         "input_schema": {
             "type": "object",
@@ -471,17 +482,77 @@ TOOL_DEFINITIONS = [
                 },
                 "detail": {
                     "type": "string",
-                    "enum": ["totals", "cards"],
+                    "enum": ["totals", "cards", "weeks", "client_reports"],
                     "description": (
                         "totals is the grouped report. cards lists each day, "
                         "each project's start and stop, and the hours. A running "
-                        "timer is listed and is not part of those totals."
+                        "timer is listed and is not part of those totals. weeks "
+                        "lists weeks in review (start and end are not used)."
                     ),
+                },
+                "week_status": {
+                    "type": "array", "items": {"type": "string", "enum": ["submitted", "approved", "rejected"]},
+                    "description": "With detail weeks: only weeks in these states. Default all three.",
                 },
                 "group_by": {
                     "type": "string",
-                    "enum": ["project", "subproject", "task", "code", "day"],
+                    "enum": [
+                        "client", "project", "subproject", "task", "code", "kind", "status",
+                        "billable", "source", "day", "week", "month",
+                    ],
                     "description": "How to group the rows. Default project.",
+                },
+                "then_by": {
+                    "type": "string",
+                    "description": (
+                        "A second level under each group, from the same list "
+                        "as group_by (for example project then code)."
+                    ),
+                },
+                "bucket": {
+                    "type": "string",
+                    "enum": ["day", "week", "month"],
+                    "description": "Chart buckets in series. Default chosen from the period's length.",
+                },
+                "client": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these clients (Contacts card slugs). _none means projects with no client.",
+                },
+                "project": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these project slugs. _none means entries with no project.",
+                },
+                "subproject": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these sub-projects, as project/subproject.",
+                },
+                "task": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these tasks, as project/subproject/task (subproject may be empty).",
+                },
+                "code": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these time-code slugs.",
+                },
+                "kind": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only these time-code kinds: work, overtime, absence.",
+                },
+                "status": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only entries with these statuses (draft, submitted).",
+                },
+                "source": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Only entries from these sources (manual, timer, calendar).",
+                },
+                "billable": {
+                    "type": "boolean",
+                    "description": "true for billable entries only, false for non-billable only.",
+                },
+                "q": {
+                    "type": "string",
+                    "description": "Only entries whose note, project, task or code name contains this text.",
                 },
                 "year": {
                     "type": "string",
@@ -1817,7 +1888,12 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "update_project",
-        "description": "Update a project's metadata: title, description, target date, linked goals, assigned agents, linked KBs.",
+        "description": (
+            "Update a project's metadata: title, description, target date, linked goals, "
+            "assigned agents, linked KBs, and its client (a Contacts card slug; find it with "
+            "find_contact, never guess one). NEVER tell the user a client is set unless this "
+            "returned updated true."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -1828,6 +1904,10 @@ TOOL_DEFINITIONS = [
                 "related_goals": {"type": "array", "items": {"type": "string"}, "description": "Goal slugs to link"},
                 "assigned_agents": {"type": "array", "items": {"type": "string"}, "description": "Subagent keys to assign"},
                 "linked_kbs": {"type": "array", "items": {"type": "string"}, "description": "Knowledge base slugs to link"},
+                "client": {
+                    "type": "string",
+                    "description": "Slug of the client's card in Contacts. Empty string clears it.",
+                },
             },
             "required": ["project"],
         },
@@ -6336,13 +6416,23 @@ class ToolExecutor:
             }
         from agntspace.time_reporting.errors import TimeError
         detail = str(inp.get("detail") or "totals").strip() or "totals"
-        if detail not in {"totals", "cards"}:
+        if detail not in {"totals", "cards", "weeks", "client_reports"}:
             return {
                 "ok": False,
                 "error": "time_report_detail_invalid",
-                "message": "detail must be totals or cards.",
+                "message": "detail must be totals, cards, weeks or client_reports.",
             }
         try:
+            if detail == "client_reports":
+                client = inp.get("client") or ""
+                if isinstance(client, list):
+                    client = client[0] if client else ""
+                return {"ok": True, "client_reports": await self._time.list_client_reports(str(client), limit=200)}
+            if detail == "weeks":
+                states = inp.get("week_status") or []
+                if isinstance(states, str):
+                    states = [states]
+                return {"ok": True, "weeks": await self._time.list_weeks(",".join(str(s) for s in states), limit=200)}
             if detail == "cards":
                 cards = await self._time.day_cards(
                     start=str(inp.get("start") or ""),
@@ -6363,7 +6453,16 @@ class ToolExecutor:
                 start=str(inp.get("start") or ""),
                 end=str(inp.get("end") or ""),
                 group_by=str(inp.get("group_by") or "project"),
+                then_by=str(inp.get("then_by") or ""),
+                bucket=str(inp.get("bucket") or ""),
+                filters={
+                    key: inp.get(key)
+                    for key in ("client", "project", "subproject", "task", "code", "kind", "status", "source", "billable", "q")
+                    if inp.get(key) not in (None, "", [])
+                },
             )
+            # The chart series is for the page; the agent reads groups and totals.
+            report.pop("series", None)
             year = str(inp.get("year") or "").strip()
             if year:
                 if not year.isdigit():
@@ -9273,6 +9372,15 @@ class ToolExecutor:
         for key in ("title", "description", "target_date", "related_goals", "assigned_agents", "linked_kbs"):
             if key in inp:
                 updates[key] = inp[key]
+        client = str(inp["client"]).strip() if "client" in inp and inp["client"] is not None else None
+        if client:
+            people = self._self_state("people")
+            if people is None:
+                return {"updated": False, "project": slug, "error": "project_client_unavailable",
+                        "message": "Contacts are not available, so the client cannot be checked."}
+            if not await asyncio.to_thread(people.card_title, client):
+                return {"updated": False, "project": slug, "error": "project_client_missing",
+                        "message": f"No card {client!r} in Contacts. Use find_contact for the slug."}
         from agntspace.learning.project_association_corrections import (
             ProjectAssociationValidationError,
             apply_project_association_corrections,
@@ -9300,6 +9408,8 @@ class ToolExecutor:
             updates, applied = apply_project_association_corrections(
                 updates, corrections, allowed_values=allowed_values,
             )
+        if client is not None:
+            updates["client"] = client
         await asyncio.to_thread(self._projects.update_project, slug, **updates)
         return {
             "updated": True,

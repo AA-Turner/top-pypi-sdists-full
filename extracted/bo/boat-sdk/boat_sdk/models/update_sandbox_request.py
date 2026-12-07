@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
 from typing import Optional, Set
@@ -31,8 +31,9 @@ class UpdateSandboxRequest(BaseModel):
     name: Optional[Annotated[str, Field(min_length=1, strict=True, max_length=120)]] = Field(default=None, description="New display name. Empty strings are rejected; longer names are truncated to 120 chars by the backend.")
     labels: Optional[Dict[str, StrictStr]] = Field(default=None, description="Replaces all labels of the sandbox. `{}` or `null` removes them. Same rules as `CreateSandboxRequest.labels`.")
     ttl_seconds: Optional[Annotated[int, Field(le=2592000, strict=True, ge=1)]] = Field(default=None, description="New auto-stop TTL. The deadline becomes now + `ttlSeconds`, so calling this again extends a running sandbox's life. `null` disables auto-stop.", alias="ttlSeconds")
+    extend_only: Optional[StrictBool] = Field(default=False, description="With `ttlSeconds`: the auto-stop only moves later, never earlier. A sandbox whose auto-stop is already later, or that has none, keeps it. Several scripts that keep one sandbox alive for their own work can each call this safely.", alias="extendOnly")
     subdomain: Optional[Annotated[str, Field(min_length=3, strict=True, max_length=40)]] = Field(default=None, description="Rename the sandbox's stable subdomain (the `<subdomain>.on.boat.dev` label). Lowercase letters, digits and hyphens; no leading/trailing/double hyphens; cannot end in `-desktop` or `-<number>` (reserved for the desktop and hosted-port URLs). Must be globally unique. The base URL, desktop URL and every live `host <port>` URL are re-pointed to the new name with no downtime and their access tokens preserved; the old URLs stop resolving. On a transient routing error the rename is saved but returns 502 `gateway_error` - retry with the same value to finish activating routes.")
-    __properties: ClassVar[List[str]] = ["name", "labels", "ttlSeconds", "subdomain"]
+    __properties: ClassVar[List[str]] = ["name", "labels", "ttlSeconds", "extendOnly", "subdomain"]
 
     @field_validator('subdomain')
     def subdomain_validate_regular_expression(cls, value):
@@ -111,6 +112,7 @@ class UpdateSandboxRequest(BaseModel):
             "name": obj.get("name"),
             "labels": obj.get("labels"),
             "ttlSeconds": obj.get("ttlSeconds"),
+            "extendOnly": obj.get("extendOnly") if obj.get("extendOnly") is not None else False,
             "subdomain": obj.get("subdomain")
         })
         return _obj

@@ -19,6 +19,9 @@ def ua_type_to_python(val, uatype_as_str):
     """
     Converts a string value to a python value according to ua_utils.
     """
+    if uatype_as_str == "ByteString":
+        # XML encodes a ByteString as xs:base64Binary
+        return base64.b64decode(val)
     if hasattr(ua.VariantType, uatype_as_str):
         return string_to_val(val, getattr(ua.VariantType, uatype_as_str))
     if hasattr(ua, uatype_as_str):
@@ -167,9 +170,11 @@ class XMLParser:
         nodes = []
         for child in self.root:
             tag = self._retag.match(child.tag).groups()[1]
-            if tag not in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
-                node = self._parse_node(tag, child)
-                nodes.append(node)
+            if tag in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
+                continue
+            if _to_bool(child.attrib.get("DesignToolOnly", "false")):
+                continue
+            nodes.append(self._parse_node(tag, child))
         return nodes
 
     def _parse_node(self, nodetype, child):
@@ -264,7 +269,7 @@ class XMLParser:
         """
         Parse the node val_el as a constant.
         """
-        if val_el is not None and val_el.text is not None:
+        if val_el is not None and (val_el.text is not None or len(val_el)):
             ntag = self._retag.match(val_el.tag).groups()[1]
         else:
             ntag = "Null"

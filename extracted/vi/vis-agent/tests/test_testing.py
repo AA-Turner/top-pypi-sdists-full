@@ -4,6 +4,7 @@ import json
 
 import blockether.vis as vis
 import pytest
+from sdk_paths import VIS
 
 
 def test_live_recorder_isolates_extension_output_from_surface_actions():
@@ -156,10 +157,9 @@ class _Watch:
 def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
     # The example previously omitted conclusion from the query and skipped final rows.
     import re
-    from pathlib import Path
     from types import SimpleNamespace
 
-    document = Path(__file__).parents[3] / "resources/vis-docs/live-views.md"
+    document = VIS / "resources/vis-docs/live-views.md"
     example = re.search(
         r"```python\n(.*?)\n```", document.read_text(), re.DOTALL
     ).group(1)
@@ -246,9 +246,8 @@ def test_live_view_documentation_handles_queued_and_growing_job_lists(
 ):
     # #180: the documented example must accept no jobs, later additions and empty polls.
     import re
-    from pathlib import Path
 
-    document = Path(__file__).parents[3] / "resources/vis-docs/live-views.md"
+    document = VIS / "resources/vis-docs/live-views.md"
     example = re.search(r"```python\n(.*?)\n```", document.read_text(), re.S)[1]
     namespace = {}
     exec(compile(example, str(document), "exec"), namespace)

@@ -520,3 +520,90 @@ alter table t add exclude using gist (j with =);
        ╰╴                                             ━
     ");
 }
+
+#[test]
+fn alter_table_rename_index() {
+    assert_snapshot!(check("
+create table t (a int);
+create index i on t (a);
+alter table i rename to j;
+alter index j rename to k;
+drop index k;
+drop index i;
+"), @"
+    error: index `i` does not exist
+      ╭▸ 
+    7 │ drop index i;
+      ╰╴           ━
+    ");
+}
+
+#[test]
+fn catalog_index() {
+    assert_snapshot!(check("
+reindex index pg_index_indrelid_index;
+reindex index pg_catalog.pg_depend_reference_index;
+"), @"no diagnostics");
+}
+
+#[test]
+fn index_name_multiple_expressions() {
+    assert_snapshot!(check("
+create table t (a int, b text);
+create index on t (a, (a + 1), (b || 'x'));
+drop index t_a_expr_expr1_idx;
+"), @"no diagnostics");
+}
+
+#[test]
+fn like_including_indexes_and_statistics() {
+    assert_snapshot!(check("
+create table r4 (a int, b int);
+create index on r4 (a);
+create statistics on a, (a + b) from r4;
+
+create table r9 (like r4 including all);
+drop index r9_a_idx;
+
+create table r10 (like r4 including statistics);
+drop statistics r10_a_expr_stat;
+"), @"no diagnostics");
+}
+
+#[test]
+fn alter_table_on_matview_and_index() {
+    assert_snapshot!(check("
+create table t (a int);
+create materialized view m as
+  select a from t;
+alter table m replica identity full;
+alter table m set tablespace pg_default;
+alter table m set access method heap;
+
+create index i on t (a);
+alter table i owner to current_user;
+alter table i set tablespace pg_default;
+alter table i set (fillfactor = 50), set tablespace pg_default;
+alter index i rename to j;
+alter table j set tablespace pg_default;
+alter table j owner to nope;
+
+create view v as
+  select 1 as a;
+alter table v replica identity full;
+alter table v set tablespace pg_default;
+"), @"
+    error: role `nope` does not exist
+       ╭▸ 
+    15 │ alter table j owner to nope;
+       ╰╴                       ━━━━
+    error: `v` is not a table or materialized view
+       ╭▸ 
+    19 │ alter table v replica identity full;
+       ╰╴            ━
+    error: `v` is not a table or materialized view
+       ╭▸ 
+    20 │ alter table v set tablespace pg_default;
+       ╰╴            ━
+    ");
+}

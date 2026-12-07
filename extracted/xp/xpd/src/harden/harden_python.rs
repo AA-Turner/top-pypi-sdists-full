@@ -1,7 +1,9 @@
+//! Static Python AST detectors for the `harden` rule pack.
+
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::ledger::python_ast::imports_of;
+use crate::python_ast::imports_of;
 use crate::source;
 use crate::syntax::{Node, Root};
 

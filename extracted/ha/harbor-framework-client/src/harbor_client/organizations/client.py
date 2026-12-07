@@ -7,6 +7,7 @@ from ..types import (
     BadGatewayEncoded,
     BadRequestEncoded,
     ConflictEncoded,
+    DeletedOrganization,
     EnsureOrganizationResponse,
     ForbiddenEncoded,
     GatewayTimeoutEncoded,
@@ -14,6 +15,7 @@ from ..types import (
     NotFoundEncoded,
     OrganizationDetail,
     OrganizationsEnsureRequest,
+    RemovedMember,
     ServiceUnavailableEncoded,
     TooManyRequestsEncoded,
     UnauthorizedEncoded,
@@ -41,7 +43,9 @@ class OrganizationsClient(BaseService):
         super().__init__(*args, **kwargs)
         self._raw_client = self.with_raw_response
         self._get_config: SdkConfig = {}
+        self._delete_config: SdkConfig = {}
         self._get_by_name_config: SdkConfig = {}
+        self._leave_config: SdkConfig = {}
         self._ensure_config: SdkConfig = {}
 
     def set_get_config(self, config: SdkConfig):
@@ -54,6 +58,16 @@ class OrganizationsClient(BaseService):
         self._get_config = config
         return self
 
+    def set_delete_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for delete.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._delete_config = config
+        return self
+
     def set_get_by_name_config(self, config: SdkConfig):
         """
         Sets method-level configuration for get_by_name.
@@ -62,6 +76,16 @@ class OrganizationsClient(BaseService):
         :return: The service instance for method chaining.
         """
         self._get_by_name_config = config
+        return self
+
+    def set_leave_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for leave.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._leave_config = config
         return self
 
     def set_ensure_config(self, config: SdkConfig):
@@ -136,6 +160,68 @@ class OrganizationsClient(BaseService):
         )
 
     @cast_models
+    def delete(
+        self,
+        organization_id: str,
+        *,
+        confirm_name: str,
+        request_options: Optional[RequestOptions] = None,
+    ) -> DeletedOrganization:
+        """delete
+
+        :param organization_id: organization_id
+        :type organization_id: str
+        :param confirm_name: confirm_name
+        :type confirm_name: str
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: DeletedOrganization
+        """
+
+        Validator(str).validate(organization_id, "organization_id")
+        Validator(str).validate(confirm_name, "confirm_name")
+
+        resolved_config = self._get_resolved_config(
+            self._delete_config, request_options
+        )
+
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/organizations/{{organization_id}}",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_path("organization_id", organization_id)
+            .add_query("confirm_name", confirm_name)
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("DELETE")
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                DeletedOrganization.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(DeletedOrganization, response)
+            )
+        )
+
+    @cast_models
     def get_by_name(
         self, name: str, *, request_options: Optional[RequestOptions] = None
     ) -> OrganizationDetail:
@@ -186,6 +272,58 @@ class OrganizationsClient(BaseService):
                 OrganizationDetail.model_validate(response)
                 if should_validate_response(resolved_config)
                 else construct_lenient(OrganizationDetail, response)
+            )
+        )
+
+    @cast_models
+    def leave(
+        self, organization_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> RemovedMember:
+        """leave
+
+        :param organization_id: organization_id
+        :type organization_id: str
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: RemovedMember
+        """
+
+        Validator(str).validate(organization_id, "organization_id")
+
+        resolved_config = self._get_resolved_config(self._leave_config, request_options)
+
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/organizations/{{organization_id}}/leave",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_path("organization_id", organization_id)
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("POST")
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                RemovedMember.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(RemovedMember, response)
             )
         )
 
@@ -268,11 +406,34 @@ class RawOrganizationsClient:
         )
         return HttpResponse(data=data, response=self._client._last_response)
 
+    def delete(
+        self,
+        organization_id: str,
+        *,
+        confirm_name: str,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[DeletedOrganization]:
+        data = OrganizationsClient.delete(
+            self._client,
+            organization_id,
+            confirm_name=confirm_name,
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
     def get_by_name(
         self, name: str, *, request_options: Optional[RequestOptions] = None
     ) -> HttpResponse[OrganizationDetail]:
         data = OrganizationsClient.get_by_name(
             self._client, name, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    def leave(
+        self, organization_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[RemovedMember]:
+        data = OrganizationsClient.leave(
+            self._client, organization_id, request_options=request_options
         )
         return HttpResponse(data=data, response=self._client._last_response)
 
@@ -309,10 +470,26 @@ class AsyncOrganizationsClient(OrganizationsClient):
     ) -> Awaitable[OrganizationDetail]:  # type: ignore[override]
         return to_async(super().get)(organization_id, request_options=request_options)
 
+    def delete(
+        self,
+        organization_id: str,
+        *,
+        confirm_name: str,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Awaitable[DeletedOrganization]:  # type: ignore[override]
+        return to_async(super().delete)(
+            organization_id, confirm_name=confirm_name, request_options=request_options
+        )
+
     def get_by_name(
         self, name: str, *, request_options: Optional[RequestOptions] = None
     ) -> Awaitable[OrganizationDetail]:  # type: ignore[override]
         return to_async(super().get_by_name)(name, request_options=request_options)
+
+    def leave(
+        self, organization_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> Awaitable[RemovedMember]:  # type: ignore[override]
+        return to_async(super().leave)(organization_id, request_options=request_options)
 
     def ensure(
         self,
@@ -342,11 +519,34 @@ class AsyncRawOrganizationsClient:
         )
         return HttpResponse(data=data, response=self._client._last_response)
 
+    async def delete(
+        self,
+        organization_id: str,
+        *,
+        confirm_name: str,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[DeletedOrganization]:
+        data = await AsyncOrganizationsClient.delete(
+            self._client,
+            organization_id,
+            confirm_name=confirm_name,
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
     async def get_by_name(
         self, name: str, *, request_options: Optional[RequestOptions] = None
     ) -> HttpResponse[OrganizationDetail]:
         data = await AsyncOrganizationsClient.get_by_name(
             self._client, name, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    async def leave(
+        self, organization_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[RemovedMember]:
+        data = await AsyncOrganizationsClient.leave(
+            self._client, organization_id, request_options=request_options
         )
         return HttpResponse(data=data, response=self._client._last_response)
 

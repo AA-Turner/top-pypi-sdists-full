@@ -25,11 +25,12 @@ class ComputeServerSites:
     Attributes:
         server_id (UUID):
         application_choices (list[ComputeServerSitesApplicationChoicesItem]): CP-APPS. Every application the deploy
-            dialog lists, grouped like the create-site picker (`website` for wordpress/php/static, else the application's
-            category). An entry the server's standard stack cannot run carries `available: false` and its `refusal` code
-            (`app_needs_runtime`, `app_needs_magento_pool`, `app_needs_more_memory` when Magento is asked for on a server
-            with under 8 GB of memory). An entry with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller
-            pool by default (`application_licence_source: zinn`), or the customer's own key (`own` plus
+            dialog lists, grouped like the create-site picker (`website` for wordpress/php/static/node/python, else the
+            application's category; ANS-043: `node` is the customer's own Node.js app, named `Node.js`; `python` their own
+            WSGI app, named `Python`). An entry the server's standard stack cannot run carries `available: false` and its
+            `refusal` code (`app_needs_runtime`, `app_needs_magento_pool`, `app_needs_more_memory` when Magento is asked for
+            on a server with under 8 GB of memory). An entry with `needs_licence_key` (WHMCS) takes a licence: from our
+            WHMCS reseller pool by default (`application_licence_source: zinn`), or the customer's own key (`own` plus
             `application_licence_key`).
         licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3 (owner order A326). The WHMCS licence we
             sell with a deploy (the default `application_licence_source: zinn`): its tier and monthly price, billed from the

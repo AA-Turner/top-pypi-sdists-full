@@ -2,6 +2,7 @@
 # If you have any remark or suggestion do not hesitate to open an issue.
 
 from typing import Any
+from dateutil import parser
 
 from scaleway_core.profile import ProfileDefaults
 from .types import (
@@ -10,9 +11,6 @@ from .types import (
     Binding,
     Key,
     Value,
-    DeleteAllBindingsMatchingSRNResponse,
-    DeleteAllBindingsMatchingValueResponse,
-    DeleteAllValuesMatchingKeyResponse,
     ListAllKeysAndValuesResponseValue,
     ListAllKeysAndValuesResponseKey,
     ListAllKeysAndValuesResponse,
@@ -41,6 +39,12 @@ def unmarshal_BindingKey(data: Any) -> BindingKey:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("name", None)
     if field is not None:
         args["name"] = field
@@ -63,6 +67,12 @@ def unmarshal_BindingValue(data: Any) -> BindingValue:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("name", None)
     if field is not None:
@@ -93,6 +103,12 @@ def unmarshal_Binding(data: Any) -> Binding:
     else:
         args["srn"] = None
 
+    field = data.get("target_srn", None)
+    if field is not None:
+        args["target_srn"] = field
+    else:
+        args["target_srn"] = None
+
     field = data.get("key", None)
     if field is not None:
         args["key"] = unmarshal_BindingKey(field)
@@ -104,6 +120,18 @@ def unmarshal_Binding(data: Any) -> Binding:
         args["value"] = unmarshal_BindingValue(field)
     else:
         args["value"] = None
+
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
 
     return Binding(**args)
 
@@ -122,6 +150,12 @@ def unmarshal_Key(data: Any) -> Key:
     else:
         args["id"] = None
 
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
+
     field = data.get("name", None)
     if field is not None:
         args["name"] = field
@@ -133,6 +167,18 @@ def unmarshal_Key(data: Any) -> Key:
         args["description"] = field
     else:
         args["description"] = None
+
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
 
     return Key(**args)
 
@@ -150,6 +196,12 @@ def unmarshal_Value(data: Any) -> Value:
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("key_id", None)
     if field is not None:
@@ -169,64 +221,19 @@ def unmarshal_Value(data: Any) -> Value:
     else:
         args["description"] = None
 
+    field = data.get("created_at", None)
+    if field is not None:
+        args["created_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["created_at"] = None
+
+    field = data.get("updated_at", None)
+    if field is not None:
+        args["updated_at"] = parser.isoparse(field) if isinstance(field, str) else field
+    else:
+        args["updated_at"] = None
+
     return Value(**args)
-
-
-def unmarshal_DeleteAllBindingsMatchingSRNResponse(
-    data: Any,
-) -> DeleteAllBindingsMatchingSRNResponse:
-    if not isinstance(data, dict):
-        raise TypeError(
-            "Unmarshalling the type 'DeleteAllBindingsMatchingSRNResponse' failed as data isn't a dictionary."
-        )
-
-    args: dict[str, Any] = {}
-
-    field = data.get("total_deleted", None)
-    if field is not None:
-        args["total_deleted"] = field
-    else:
-        args["total_deleted"] = 0
-
-    return DeleteAllBindingsMatchingSRNResponse(**args)
-
-
-def unmarshal_DeleteAllBindingsMatchingValueResponse(
-    data: Any,
-) -> DeleteAllBindingsMatchingValueResponse:
-    if not isinstance(data, dict):
-        raise TypeError(
-            "Unmarshalling the type 'DeleteAllBindingsMatchingValueResponse' failed as data isn't a dictionary."
-        )
-
-    args: dict[str, Any] = {}
-
-    field = data.get("total_deleted", None)
-    if field is not None:
-        args["total_deleted"] = field
-    else:
-        args["total_deleted"] = 0
-
-    return DeleteAllBindingsMatchingValueResponse(**args)
-
-
-def unmarshal_DeleteAllValuesMatchingKeyResponse(
-    data: Any,
-) -> DeleteAllValuesMatchingKeyResponse:
-    if not isinstance(data, dict):
-        raise TypeError(
-            "Unmarshalling the type 'DeleteAllValuesMatchingKeyResponse' failed as data isn't a dictionary."
-        )
-
-    args: dict[str, Any] = {}
-
-    field = data.get("total_deleted", None)
-    if field is not None:
-        args["total_deleted"] = field
-    else:
-        args["total_deleted"] = 0
-
-    return DeleteAllValuesMatchingKeyResponse(**args)
 
 
 def unmarshal_ListAllKeysAndValuesResponseValue(
@@ -244,6 +251,12 @@ def unmarshal_ListAllKeysAndValuesResponseValue(
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("name", None)
     if field is not None:
@@ -275,6 +288,12 @@ def unmarshal_ListAllKeysAndValuesResponseKey(
         args["id"] = field
     else:
         args["id"] = None
+
+    field = data.get("srn", None)
+    if field is not None:
+        args["srn"] = field
+    else:
+        args["srn"] = None
 
     field = data.get("name", None)
     if field is not None:
@@ -401,8 +420,8 @@ def marshal_CreateBindingRequest(
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
 
-    if request.srn is not None:
-        output["srn"] = request.srn
+    if request.target_srn is not None:
+        output["target_srn"] = request.target_srn
 
     if request.value_id is not None:
         output["value_id"] = request.value_id

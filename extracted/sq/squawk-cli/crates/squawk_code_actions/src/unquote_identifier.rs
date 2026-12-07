@@ -20,11 +20,15 @@ pub(super) fn unquote_identifier(
 
     let name_node = ast::AnyName::cast(parent)?.syntax().clone();
 
-    let unquoted = unquote_ident(&name_node)?;
+    let text = name_node.text().to_string();
+    let unquoted = unquote_ident(&text)?;
+    if unquoted == "operator" && name_node.parent().and_then(ast::CallExpr::cast).is_some() {
+        return None;
+    }
 
     actions.push(CodeAction {
         title: "Unquote identifier".to_owned(),
-        edits: vec![Edit::replace(name_node.text_range(), unquoted)],
+        edits: vec![Edit::replace(name_node.text_range(), unquoted.to_owned())],
         kind: ActionKind::RefactorRewrite,
     });
 
@@ -167,6 +171,39 @@ mod test {
             unquote_identifier,
             r#"create table T("x"$0 int);"#),
             @"create table T(x int);"
+        );
+    }
+
+    #[test]
+    fn unquote_identifier_not_applicable_col_name_keyword() {
+        assert!(code_action_not_applicable(
+            unquote_identifier,
+            r#"select '1'::"char$0";"#
+        ));
+        assert!(code_action_not_applicable(
+            unquote_identifier,
+            r#"call "int$0"();"#
+        ));
+        assert!(code_action_not_applicable(
+            unquote_identifier,
+            r#"select "coalesce$0"(1);"#
+        ));
+    }
+
+    #[test]
+    fn unquote_identifier_not_applicable_operator_call() {
+        assert!(code_action_not_applicable(
+            unquote_identifier,
+            r#"select "operator$0"(1);"#
+        ));
+    }
+
+    #[test]
+    fn unquote_identifier_qualified_operator_call() {
+        assert_snapshot!(apply_code_action(
+            unquote_identifier,
+            r#"select s."operator$0"(1);"#),
+            @"select s.operator(1);"
         );
     }
 }

@@ -2,12 +2,29 @@
 
 from __future__ import print_function
 
+import contextlib
+import copy
 import datetime
+import functools
 import logging
-import random  # for generating a UID
-import socket
+import re
 import string
+import uuid
 import base64
+
+try:
+    import contextvars
+except ImportError:
+    contextvars = None
+    import threading
+
+try:
+    import zoneinfo
+except ImportError:
+    try:
+        from backports import zoneinfo
+    except ImportError:
+        zoneinfo = None
 
 from dateutil import rrule, tz
 import six
@@ -31,7 +48,7 @@ except ImportError:
 from . import behavior
 from .base import (VObjectError, NativeError, ValidateError, ParseError,
                    Component, ContentLine, get_prodid, logger, registerBehavior,
-                   backslashEscape, foldOneLine)
+                   backslashEscape, foldOneLine, isTextValue)
 
 
 # ------------------------------- Constants ------------------------------------
@@ -46,9 +63,52 @@ FREQUENCIES = ('YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY', 'HOURLY', 'MINUTELY',
 ZERO_DELTA = datetime.timedelta(0)
 twoHours = datetime.timedelta(hours=2)
 
+# Years covered by a generated VTIMEZONE when no datetime needs more
+VTIMEZONE_START_YEAR = 2000
+VTIMEZONE_END_YEAR = 2030
+# Earliest start year; settzinfo costs one pass per year
+VTIMEZONE_MIN_START_YEAR = 1900
+# pytz has no transitions after 2037, so a later end year would drop DST
+VTIMEZONE_MAX_END_YEAR = 2037
+
+UTC_UNTIL_RE = re.compile(r"(?<![^;:])(UNTIL=)(\d{8}T\d{6})Z(?=;|$)", re.IGNORECASE)
+OFFSET_RE = re.compile(r"^([+-])(\d{2})(\d{2})(\d{2})?$")
 
 # ---------------------------- TZID registry -----------------------------------
 __tzidMap = {}
+
+if contextvars is not None:
+    _scoped_tzid_state = contextvars.ContextVar("_scoped_tzid_state", default=None)
+else:
+    class _ThreadLocalContextVar(object):
+        def __init__(self, default=None):
+            self._local = threading.local()
+            self._default = default
+
+        def get(self):
+            return getattr(self._local, "value", self._default)
+
+        def set(self, value):
+            old = self.get()
+            self._local.value = value
+            return old
+
+        def reset(self, token):
+            self._local.value = token
+
+    _scoped_tzid_state = _ThreadLocalContextVar(default=None)
+
+_HAS_FOLD = hasattr(datetime.datetime(2000, 1, 1), "fold")
+
+
+def _with_fold(dt):
+    return dt.replace(fold=1) if _HAS_FOLD else dt
+
+
+if zoneinfo is not None:
+    @functools.lru_cache(maxsize=4)
+    def _zoneinfo_lower_map(tzpath):
+        return dict((name.lower(), name) for name in zoneinfo.available_timezones())
 
 
 def toUnicode(s):
@@ -67,22 +127,54 @@ def registerTzid(tzid, tzinfo):
     __tzidMap[toUnicode(tzid)] = tzinfo
 
 
+# The shape of an IANA time zone name, e.g. America/Argentina/Buenos_Aires.
+_IANA_KEY_RE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")
+
+
 def getTzid(tzid, smart=True):
     """
     Return the tzid if it exists, or None.
     """
-    tz = __tzidMap.get(toUnicode(tzid))
-    if smart and tzid and not tz:
-        try:
-            from pytz import timezone, UnknownTimeZoneError
+    if tzid is None:
+        return None
+    key = toUnicode(tzid)
+    state = _scoped_tzid_state.get()
+    _tz = state[1].get(key) if state is not None else None
+    if _tz is None:
+        _tz = __tzidMap.get(key)
+    if smart and key and _tz is None:
+        if zoneinfo is not None:
             try:
-                tz = timezone(tzid)
-                registerTzid(toUnicode(tzid), tz)
-            except UnknownTimeZoneError as e:
-                logging.error("Unknown Timezone: %r", e.args[0])
-        except ImportError as e:
-            logging.error(e)
-    return tz
+                _tz = zoneinfo.ZoneInfo(key)
+            except zoneinfo.ZoneInfoNotFoundError as e:
+                canonical = _zoneinfo_lower_map(zoneinfo.TZPATH).get(key.lower())
+                if canonical is not None:
+                    try:
+                        _tz = zoneinfo.ZoneInfo(canonical)
+                    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as err:
+                        logging.error("Unknown Timezone: %r (%s)", key, err)
+                else:
+                    logging.error("Unknown Timezone: %r (%s)", key, e)
+            except (ValueError, OSError) as e:
+                logging.error("Unknown Timezone: %r (%s)", key, e)
+        else:
+            # No zoneinfo (Python 2.7, or 3.6-3.8 without backports.zoneinfo):
+            # dateutil's zones get DST right, unlike pytz's fixed-offset
+            # localize().  They don't know their IANA name, so record the
+            # TZID asked for; pickTzid() writes it back.
+            # Only names shaped like IANA keys are looked up: gettz() reads
+            # any file named by an absolute path.
+            _tz = None
+            if _IANA_KEY_RE.match(key):
+                try:
+                    _tz = tz.gettz(key)
+                except (ValueError, IOError, OSError):
+                    _tz = None
+            if _tz is None:
+                logging.error("Unknown Timezone: %r", key)
+            elif not hasattr(_tz, 'tzid'):
+                _tz.tzid = key
+    return _tz
 
 utc = tz.tzutc()
 registerTzid("UTC", utc)
@@ -125,8 +217,14 @@ class TimezoneComponent(Component):
         Register tzinfo if it's not already registered, return its tzid.
         """
         tzid = cls.pickTzid(tzinfo)
-        if tzid and not getTzid(tzid, False):
-            registerTzid(tzid, tzinfo)
+        if tzid:
+            key = toUnicode(tzid)
+            state = _scoped_tzid_state.get()
+            if state is not None:
+                if key not in state[1]:
+                    state[1][key] = tzinfo
+            elif not getTzid(key, False):
+                registerTzid(key, tzinfo)
         return tzid
 
     def gettzinfo(self):
@@ -144,8 +242,14 @@ class TimezoneComponent(Component):
         def customSerialize(obj):
             if isinstance(obj, Component):
                 foldOneLine(buffer, u"BEGIN:" + obj.name)
+                offsetfrom = getattr(obj, "tzoffsetfrom", None)
                 for child in obj.lines():
                     if child.name.lower() in good_lines:
+                        if child.name.lower() == "rrule" and offsetfrom is not None:
+                            value = localUntil(child.value, offsetfrom.value)
+                            if value != child.value:
+                                child = copy.copy(child)
+                                child.value = value
                         child.serialize(buffer, 75, validate=False)
                 for comp in obj.components():
                     customSerialize(comp)
@@ -227,8 +331,8 @@ class TimezoneComponent(Component):
                     # an offset transition was found
                     try:
                         old_offset = tzinfo.utcoffset(transition - twoHours)
-                        name = tzinfo.tzname(transition)
-                        offset = tzinfo.utcoffset(transition)
+                        name = tzinfo.tzname(_with_fold(transition))
+                        offset = tzinfo.utcoffset(_with_fold(transition))
                     except (pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
                         # guaranteed that tzinfo is a pytz timezone
                         is_dst = (transitionTo == "daylight")
@@ -237,6 +341,7 @@ class TimezoneComponent(Component):
                         offset = tzinfo.utcoffset(transition, is_dst=is_dst)
                     rule = {'end'     : None,  # None, or an integer year
                             'start'   : transition,  # the datetime of transition
+                            'last'    : transition,
                             'month'   : transition.month,
                             'weekday' : transition.weekday(),
                             'hour'    : transition.hour,
@@ -261,6 +366,7 @@ class TimezoneComponent(Component):
                                 oldrule['plus'] = None
                             if not minusMatch:
                                 oldrule['minus'] = None
+                            oldrule['last'] = transition
                         else:
                             # the new rule did not match the old
                             oldrule['end'] = year - 1
@@ -305,14 +411,7 @@ class TimezoneComponent(Component):
                         # all year offset, with no rule
                         endDate = datetime.datetime(rule['end'], 1, 1)
                     else:
-                        weekday = rrule.weekday(rule['weekday'], num)
-                        du_rule = rrule.rrule(rrule.YEARLY,
-                            bymonth=rule['month'], byweekday=weekday,
-                            dtstart=datetime.datetime(
-                               rule['end'], 1, 1, rule['hour']
-                            )
-                        )
-                        endDate = du_rule[0]
+                        endDate = rule['last']
                     endDate = endDate.replace(tzinfo=utc) - rule['offsetfrom']
                     endString = ";UNTIL=" + dateTimeToString(endDate)
                 else:
@@ -439,19 +538,44 @@ class RecurringComponent(Component):
 
                 if name in DATENAMES:
                     if type(line.value[0]) == datetime.datetime:
-                        list(map(addfunc, line.value))
+                        for dt in line.value:
+                            # Match DTSTART's time zone handling, as UNTIL
+                            # does: a floating value takes DTSTART's time
+                            # zone, and a zoned value is read as floating
+                            # when DTSTART is a DATE or floating.
+                            if isinstance(dtstart, datetime.datetime) and dtstart.tzinfo is not None:
+                                if dt.tzinfo is None:
+                                    dt = dt.replace(tzinfo=dtstart.tzinfo)
+                            elif isinstance(dtstart, datetime.date):
+                                dt = dt.replace(tzinfo=None)
+                            addfunc(dt)
                     elif type(line.value[0]) == datetime.date:
                         for dt in line.value:
-                            addfunc(datetime.datetime(dt.year, dt.month, dt.day))
-                    elif type(line.value[0] == type(tuple())):
-                        # PERIOD can be (datetime,datetime) or (datetime,duration)
-                        period = line.value[0]
-                        if type(period[1]) == datetime.datetime:
-                            addfunc(period[0])
-                        elif type(period[1]) == datetime.timedelta:
-                            addfunc(period[0])
-                        else:
-                            raise TypeError("Failed to convert PERIOD value")
+                            if isinstance(dtstart, datetime.datetime):
+                                # A DATE value is given DTSTART's time of day
+                                # and time zone, so it can be compared with
+                                # the (time zone aware) occurrences: an EXDATE
+                                # only takes effect if it equals one, and an
+                                # RDATE must sort with them.
+                                #
+                                # This is a deliberate, narrow choice: only the
+                                # occurrence at DTSTART's time of day is
+                                # excluded, so with FREQ=DAILY;BYHOUR=9,17 and
+                                # DTSTART at 09:00, EXDATE;VALUE=DATE:20260102
+                                # removes 09:00 but keeps 17:00.  Likewise an
+                                # RDATE;VALUE=DATE adds a single occurrence at
+                                # DTSTART's time of day.  RFC 5545 does not say
+                                # how a DATE applies to DATE-TIME occurrences.
+                                addfunc(datetime.datetime.combine(dt, dtstart.timetz()))
+                            else:
+                                addfunc(datetime.datetime(dt.year, dt.month, dt.day))
+                    elif type(line.value[0]) is tuple:
+                        # PERIOD can be (datetime,datetime) or (datetime,duration);
+                        # every period's start is an occurrence
+                        for start, end in line.value:
+                            if not isinstance(end, (datetime.datetime, datetime.timedelta)):
+                                raise TypeError("Failed to convert PERIOD value")
+                            addfunc(start)
                     else:
                         raise TypeError("Failed to convert RDATE value")
                 elif name in RULENAMES:
@@ -681,8 +805,8 @@ class TextBehavior(behavior.Behavior):
             encoding = getattr(line, 'encoding_param', None)
             if encoding and encoding.upper() == cls.base64string:
                 line.value = base64.b64decode(line.value)
-            else:
-                line.value = stringToTextValues(line.value)[0]
+            elif isTextValue(line):
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -694,7 +818,7 @@ class TextBehavior(behavior.Behavior):
             encoding = getattr(line, 'encoding_param', None)
             if encoding and encoding.upper() == cls.base64string:
                 line.value = base64.b64encode(line.value.encode('utf-8')).decode('utf-8').replace('\n', '')
-            else:
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 
@@ -730,17 +854,13 @@ class RecurringBehavior(VCalendarComponentBehavior):
     @staticmethod
     def generateImplicitParameters(obj):
         """
-        Generate a UID and DTSTAMP if one does not exist.
+        Generate a UID and DTSTAMP if either is missing.
 
-        This is just a dummy implementation, for now.
+        A generated UID is a random UUID (RFC 7986 section 5.3); it used to
+        include the local hostname.
         """
         if not hasattr(obj, 'uid'):
-            rand = int(random.random() * 100000)
-            now = datetime.datetime.now(utc)
-            now = dateTimeToString(now)
-            host = socket.gethostname()
-            obj.add(ContentLine('UID', [], "{0} - {1}@{2}".format(now, rand,
-                                                                  host)))
+            obj.add(ContentLine('UID', [], str(uuid.uuid4())))
 
         if not hasattr(obj, 'dtstamp'):
             now = datetime.datetime.now(utc)
@@ -962,6 +1082,29 @@ class VCalendar2_0(VCalendarComponentBehavior):
         'VAVAILABILITY': (0, None, None),
     }
 
+    @staticmethod
+    @contextlib.contextmanager
+    def transformContext(obj):
+        current = _scoped_tzid_state.get()
+        if current is not None and current[0] is obj:
+            yield
+            return
+        tzid_map = {}
+        for vtz in obj.contents.get('vtimezone', ()):
+            if vtz.isNative and hasattr(vtz, 'tzid'):
+                tzinfo = vtz.tzinfo
+                if tzinfo is not None:
+                    tzid = TimezoneComponent.pickTzid(tzinfo)
+                    if tzid:
+                        key = toUnicode(tzid)
+                        if key not in tzid_map:
+                            tzid_map[key] = tzinfo
+        token = _scoped_tzid_state.set((obj, tzid_map))
+        try:
+            yield
+        finally:
+            _scoped_tzid_state.reset(token)
+
     @classmethod
     def generateImplicitParameters(cls, obj):
         """
@@ -970,6 +1113,11 @@ class VCalendar2_0(VCalendarComponentBehavior):
         VTIMEZONEs will need to exist whenever TZID parameters exist or when
         datetimes with tzinfo exist.
         """
+        with cls.transformContext(obj):
+            cls._generateImplicitParameters(obj)
+
+    @classmethod
+    def _generateImplicitParameters(cls, obj):
         for comp in obj.components():
             if comp.behavior is not None:
                 comp.behavior.generateImplicitParameters(comp)
@@ -978,12 +1126,14 @@ class VCalendar2_0(VCalendarComponentBehavior):
         if not hasattr(obj, 'version'):
             obj.add(ContentLine('VERSION', [], cls.versionString))
         tzidsUsed = {}
+        tzidYears = {}
 
         def findTzids(obj, table):
             if isinstance(obj, ContentLine) and (obj.behavior is None or
                                                  not obj.behavior.forceUTC):
                 if getattr(obj, 'tzid_param', None):
                     table[obj.tzid_param] = 1
+                    tzidYears.setdefault(toUnicode(obj.tzid_param), []).extend(datetimeYears(obj.value))
                 else:
                     if type(obj.value) == list:
                         for item in obj.value:
@@ -991,11 +1141,13 @@ class VCalendar2_0(VCalendarComponentBehavior):
                             tzid = TimezoneComponent.registerTzinfo(tzinfo)
                             if tzid:
                                 table[tzid] = 1
+                                tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
                     else:
                         tzinfo = getattr(obj.value, 'tzinfo', None)
                         tzid = TimezoneComponent.registerTzinfo(tzinfo)
                         if tzid:
                             table[tzid] = 1
+                            tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
             for child in obj.getChildren():
                 if obj.name != 'VTIMEZONE':
                     findTzids(child, table)
@@ -1005,7 +1157,29 @@ class VCalendar2_0(VCalendarComponentBehavior):
         for tzid in tzidsUsed.keys():
             tzid = toUnicode(tzid)
             if tzid != u'UTC' and tzid not in oldtzids:
-                obj.add(TimezoneComponent(tzinfo=getTzid(tzid)))
+                tzinfo = getTzid(tzid)
+                start, end = vtimezoneYears(tzidYears.get(tzid, ()))
+                if tzinfo is None or (start, end) == (VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR):
+                    obj.add(TimezoneComponent(tzinfo=tzinfo))
+                else:
+                    vtimezone = TimezoneComponent()
+                    try:
+                        vtimezone.settzinfo(tzinfo, start, end)
+                    except (OverflowError, ValueError, pytz.AmbiguousTimeError, pytz.NonExistentTimeError) as exc:
+                        # some zones' early history breaks settzinfo's
+                        # assumptions; keep the default range instead
+                        logger.warning(
+                            "Could not generate VTIMEZONE for %s covering %d-%d (%s); "
+                            "falling back to default range %d-%d",
+                            tzid,
+                            start,
+                            end,
+                            exc,
+                            VTIMEZONE_START_YEAR,
+                            VTIMEZONE_END_YEAR,
+                        )
+                        vtimezone = TimezoneComponent(tzinfo=tzinfo)
+                    obj.add(vtimezone)
 
     @classmethod
     def serialize(cls, obj, buf, lineLength, validate=True):
@@ -1018,6 +1192,11 @@ class VCalendar2_0(VCalendarComponentBehavior):
         Default is to call base.defaultSerialize.
 
         """
+        with cls.transformContext(obj):
+            return cls._serialize(obj, buf, lineLength, validate=validate)
+
+    @classmethod
+    def _serialize(cls, obj, buf, lineLength, validate=True):
 
         cls.generateImplicitParameters(obj)
         if validate:
@@ -1692,6 +1871,76 @@ def dateToString(date):
     return year + month + day
 
 
+def datetimeYears(value):
+    """
+    Return the years of the datetimes in a property value.
+
+    The value may be a datetime, a list of datetimes, or a list of PERIOD
+    tuples. Anything else, such as a DATE or an unparsed string, is ignored.
+    """
+    values = value if isinstance(value, list) else [value]
+    years = []
+    for item in values:
+        parts = item if isinstance(item, tuple) else (item,)
+        for part in parts:
+            if isinstance(part, datetime.datetime):
+                years.append(part.year)
+    return years
+
+
+def vtimezoneYears(years):
+    """
+    Return the (start, end) years a generated VTIMEZONE must cover.
+
+    The default range is kept unless a datetime needs more. The range
+    starts a year before the earliest datetime, so the observance already
+    in effect on its January 1 is defined; in the southern hemisphere that
+    is daylight time. The start year is not earlier than 1900, which bounds
+    the cost. The end year is capped at 2037, after which pytz knows no
+    transitions; the last rule then stays open-ended.
+    """
+    start, end = VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR
+    if years:
+        start = max(VTIMEZONE_MIN_START_YEAR, min(start, min(years) - 1))
+        end = max(end, min(max(years), VTIMEZONE_MAX_END_YEAR))
+    return start, end
+
+
+def localUntil(rule, offsetfrom):
+    """
+    Express a UTC UNTIL in an observance RRULE as local time.
+
+    RFC 5545 requires UNTIL in a VTIMEZONE RRULE to be UTC, while the
+    observance's DTSTART is local time in its TZOFFSETFROM offset.
+    dateutil's tzical parses the RRULE with ignoretz=True, so it compares
+    the UTC UNTIL to local onsets as if it were local time. East of UTC,
+    that drops the rule's final onset. Converting UNTIL to local time
+    first gives the comparison RFC 5545 intends.
+
+    Only offsets east of UTC are converted. West of UTC the conversion
+    moves UNTIL earlier, which would change how existing VTIMEZONEs read
+    when a client wrote UNTIL as local time marked with Z. Return rule
+    unchanged if it has no UTC UNTIL or offsetfrom cannot be parsed.
+    """
+    match = OFFSET_RE.match(str(offsetfrom).strip())
+    if not match:
+        return rule
+    sign, hours, minutes, seconds = match.groups()
+    delta = datetime.timedelta(hours=int(hours), minutes=int(minutes), seconds=int(seconds or 0))
+    if sign == "-" or not delta:
+        return rule
+
+    def toLocal(until):
+        try:
+            utc_until = datetime.datetime.strptime(until.group(2), "%Y%m%dT%H%M%S")
+            local_until = utc_until + delta
+        except (ValueError, OverflowError):
+            return until.group(0)
+        return until.group(1) + dateTimeToString(local_until)
+
+    return UTC_UNTIL_RE.sub(toLocal, rule)
+
+
 def dateTimeToString(dateTime, convertToUTC=False):
     """
     Ignore tzinfo unless convertToUTC.  Output string.
@@ -1713,16 +1962,17 @@ def dateTimeToString(dateTime, convertToUTC=False):
 
 
 def deltaToOffset(delta):
-    absDelta = abs(delta)
-    hours = int(absDelta.seconds / 3600)
-    hoursString = numToDigits(hours, 2)
-    minutes = int(absDelta.seconds / 60) % 60
-    minutesString = numToDigits(minutes, 2)
-    if absDelta == delta:
-        signString = "+"
-    else:
-        signString = "-"
-    return signString + hoursString + minutesString
+    """Format an RFC 5545 UTC-OFFSET, including seconds when present."""
+    magnitude = abs(delta)
+    if magnitude.days or magnitude.microseconds:
+        raise ValueError("UTC-OFFSET requires a whole-second offset of less than 24 hours")
+    hours, remainder = divmod(magnitude.seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    sign = "-" if delta < ZERO_DELTA else "+"
+    offset = "%s%02d%02d" % (sign, hours, minutes)
+    if seconds:
+        offset += "%02d" % seconds
+    return offset
 
 
 def periodToString(period, convertToUTC=False):
@@ -1766,6 +2016,11 @@ def stringToDateTime(s, tzinfo=None, strict=False):
     except:
         raise ParseError("'{0!s}' is not a valid DATE-TIME".format(s))
     year = year if year else 2000
+    if second == 60:
+        # A positive leap second.  datetime can't hold one, and RFC 5545 3.3.12
+        # says "Implementations that do not support leap seconds SHOULD
+        # interpret the second 60 as equivalent to the second 59".
+        second = 59
     if tzinfo is not None and hasattr(tzinfo,'localize'):  # Cater for pytz tzinfo instanes
         return tzinfo.localize(datetime.datetime(year, month, day, hour, minute, second))
     return datetime.datetime(year, month, day, hour, minute, second, 0, tzinfo)
@@ -2024,16 +2279,16 @@ def getTransition(transitionTo, year, tzinfo):
         hours = range(0, 24)
         if month is None:
             for month in months:
-                yield datetime.datetime(year, month, 1)
+                yield _with_fold(datetime.datetime(year, month, 1))
         elif day is None:
             for day in days:
                 try:
-                    yield datetime.datetime(year, month, day)
+                    yield _with_fold(datetime.datetime(year, month, day))
                 except ValueError:
                     pass
         else:
             for hour in hours:
-                yield datetime.datetime(year, month, day, hour)
+                yield _with_fold(datetime.datetime(year, month, day, hour))
 
     assert transitionTo in ('daylight', 'standard')
     if transitionTo == 'daylight':
@@ -2082,10 +2337,16 @@ def tzinfo_eq(tzinfo1, tzinfo2, startYear=2000, endYear=2020):
     elif tzinfo1 is None or tzinfo2 is None:
         return False
 
-    def dt_test(dt):
+    def offset_at(tzinfo, dt, is_dst=False):
+        try:
+            return tzinfo.utcoffset(_with_fold(dt))
+        except (pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
+            return tzinfo.utcoffset(dt, is_dst=is_dst)
+
+    def dt_test(dt, is_dst=False):
         if dt is None:
             return True
-        return tzinfo1.utcoffset(dt) == tzinfo2.utcoffset(dt)
+        return offset_at(tzinfo1, dt, is_dst) == offset_at(tzinfo2, dt, is_dst)
 
     if not dt_test(datetime.datetime(startYear, 1, 1)):
         return False
@@ -2093,7 +2354,7 @@ def tzinfo_eq(tzinfo1, tzinfo2, startYear=2000, endYear=2020):
         for transitionTo in 'daylight', 'standard':
             t1 = getTransition(transitionTo, year, tzinfo1)
             t2 = getTransition(transitionTo, year, tzinfo2)
-            if t1 != t2 or not dt_test(t1):
+            if t1 != t2 or not dt_test(t1, transitionTo == 'daylight'):
                 return False
     return True
 

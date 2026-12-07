@@ -49,6 +49,10 @@ class EventCodeEnum(str, Enum):
     MANUAL_DELETE_SA_COMMENT_SERVICE_TICKET = "manual_delete_sa_comment_service_ticket"
     MANUAL_MODIFY_PICK_UP_CONTACT_SERVICE_TICKET = "manual_modify_pick_up_contact_service_ticket"
     MANUAL_MODIFY_DROP_OFF_CONTACT_SERVICE_TICKET = "manual_modify_drop_off_contact_service_ticket"
+    MANUAL_MODIFY_PICK_UP_COMMENT_SERVICE_TICKET = "manual_modify_pick_up_comment_service_ticket"
+    MANUAL_DELETE_PICK_UP_COMMENT_SERVICE_TICKET = "manual_delete_pick_up_comment_service_ticket"
+    MANUAL_MODIFY_DROP_OFF_COMMENT_SERVICE_TICKET = "manual_modify_drop_off_comment_service_ticket"
+    MANUAL_DELETE_DROP_OFF_COMMENT_SERVICE_TICKET = "manual_delete_drop_off_comment_service_ticket"
     MANUAL_MODIFY_SHUTTLE_REQUIREMENT_SERVICE_TICKET = "manual_modify_shuttle_requirement_service_ticket"
     MANUAL_SEND_MESSAGE_SERVICE_TICKET = "manual_send_message_service_ticket"
 

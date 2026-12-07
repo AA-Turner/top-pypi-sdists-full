@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -218,7 +219,7 @@ class TruthsocialNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.post", dict(input), options
         )
-        return RunResult[TruthsocialPostData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialPostData)
 
     def profile(
         self,
@@ -237,7 +238,7 @@ class TruthsocialNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.profile", dict(input), options
         )
-        return RunResult[TruthsocialProfileData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialProfileData)
 
     def user_posts(
         self,
@@ -256,7 +257,7 @@ class TruthsocialNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.user_posts", dict(input), options
         )
-        return RunResult[TruthsocialUserPostsData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialUserPostsData)
 
     def iter_user_posts(
         self,
@@ -305,7 +306,7 @@ class AsyncTruthsocialNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.post", dict(input), options
         )
-        return RunResult[TruthsocialPostData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialPostData)
 
     async def profile(
         self,
@@ -324,7 +325,7 @@ class AsyncTruthsocialNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.profile", dict(input), options
         )
-        return RunResult[TruthsocialProfileData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialProfileData)
 
     async def user_posts(
         self,
@@ -343,7 +344,7 @@ class AsyncTruthsocialNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "truthsocial.user_posts", dict(input), options
         )
-        return RunResult[TruthsocialUserPostsData].model_validate(raw)
+        return parse_run_result(raw, TruthsocialUserPostsData)
 
     def iter_user_posts(
         self,

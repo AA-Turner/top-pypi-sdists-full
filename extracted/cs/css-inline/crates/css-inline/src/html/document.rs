@@ -9,7 +9,7 @@ use super::{
     variables::{contains_var, CssVariables},
     InliningMode,
 };
-use crate::{html::DocumentStyleMap, InlineError};
+use crate::{html::DocumentStyleMap, InlineError, Url};
 use html5ever::{local_name, tendril::StrTendril, LocalName};
 use rustc_hash::FxHashMap;
 use selectors::{context::SelectorCaches, parser::Component};
@@ -60,6 +60,8 @@ pub(crate) struct Document {
     /// Ids of `link` nodes, specifically those with the `rel` attribute value set as `stylesheet`.
     /// They represent the locations (URLs) of all linked stylesheet resources in the document.
     linked_stylesheets: Vec<NodeId>,
+    /// Ids of `style` and `link` nodes kept as written, as their `media` does not apply.
+    kept_stylesheets: Vec<NodeId>,
     /// Whether element indexes are enabled for this document.
     use_indexes: bool,
     /// Index: ID attribute value -> `NodeId`s with that ID.
@@ -113,6 +115,7 @@ impl Document {
             elements: Vec::with_capacity(capacity),
             styles: Vec::new(),
             linked_stylesheets: Vec::new(),
+            kept_stylesheets: Vec::new(),
             use_indexes,
             by_id: FxHashMap::default(),
             by_class: FxHashMap::default(),
@@ -153,6 +156,39 @@ impl Document {
                 .as_element()
                 .and_then(|data| data.attributes.get(local_name!("href")))
         })
+    }
+
+    /// Stop collecting `style` and `link` tags whose `media` attribute does not apply,
+    /// keeping them in the output as written if requested.
+    pub(crate) fn skip_other_media(
+        &mut self,
+        applies: impl Fn(&str) -> bool,
+        keep_styles: bool,
+        keep_links: bool,
+    ) {
+        let nodes = &self.nodes;
+        let kept = &mut self.kept_stylesheets;
+        let mut filter = |ids: &mut Vec<NodeId>, keep: bool| {
+            ids.retain(|node_id| {
+                let media = nodes[node_id.get()]
+                    .as_element()
+                    .and_then(|element| element.attributes.get(local_name!("media")));
+                if media.is_none_or(&applies) {
+                    return true;
+                }
+                if keep {
+                    kept.push(*node_id);
+                }
+                false
+            });
+        };
+        filter(&mut self.styles, keep_styles);
+        filter(&mut self.linked_stylesheets, keep_links);
+    }
+
+    /// Whether this `style` or `link` node is kept as written.
+    pub(crate) fn is_kept_stylesheet(&self, node: NodeId) -> bool {
+        self.kept_stylesheets.contains(&node)
     }
 
     /// Add a new linked stylesheet location.
@@ -585,10 +621,10 @@ impl Document {
 
     /// Serialize the document to HTML string.
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
-    pub(crate) fn serialize<W: Write>(
+    pub(crate) fn serialize<'a, W: Write>(
         &self,
         writer: &mut W,
-        styles: DocumentStyleMap<'_>,
+        styles: DocumentStyleMap<'a>,
         keep_style_tags: bool,
         keep_link_tags: bool,
         minify_css: bool,
@@ -597,6 +633,8 @@ impl Document {
         apply_width_attributes: bool,
         apply_height_attributes: bool,
         keep_classes: bool,
+        keep_ids: bool,
+        rewrite_urls_against: Option<&'a Url>,
         variables: CssVariables,
     ) -> Result<(), InlineError> {
         serialize_to(
@@ -611,6 +649,8 @@ impl Document {
             apply_width_attributes,
             apply_height_attributes,
             keep_classes,
+            keep_ids,
+            rewrite_urls_against,
             variables,
         )
     }
@@ -772,6 +812,8 @@ mod tests {
             false,
             false,
             true,
+            true,
+            None,
             CssVariables::Keep,
         )
         .expect("Failed to serialize");

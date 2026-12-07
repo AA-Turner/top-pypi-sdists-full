@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from functools import partial
 from itertools import chain
+from typing import Any
 
 from sortedcontainers import SortedDict  # type: ignore
 
@@ -148,6 +149,15 @@ class HaClient:
         self.security_config: HaSecurityConfig = security if security else HaSecurityConfig()
         self.manager = HaManager(self, self._config.manager_timer)
         self.reconciliator = Reconciliator(self._config.reconciliator_timer, self)
+
+    async def __aenter__(self) -> "HaClient":
+        await self.start()
+        return self
+
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: Any
+    ) -> None:
+        await self.stop()
 
     async def start(self) -> None:
         for client, server in self.clients.items():
@@ -483,7 +493,7 @@ class KeepAlive:
                 except ConnectionError:
                     _logger.warning("No connection.")
                     server_info.status = ConnectionStates.NO_DATA
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     _logger.warning("Timeout when fetching state")
                     server_info.status = ConnectionStates.NO_DATA
                 except asyncio.CancelledError:

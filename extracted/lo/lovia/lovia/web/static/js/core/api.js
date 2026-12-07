@@ -309,14 +309,6 @@ export const api = {
   deleteAllSessions: () => request('/api/sessions', { method: 'DELETE' }),
   getTodos: (id) =>
     request(`/api/sessions/${encodeURIComponent(id)}/todos`).then(_json),
-  // Questions the user might ask next → { followups: string[] }. POST because
-  // it spends model tokens; `[]` whenever the server has nothing to suggest.
-  /** @param {string} id @param {{ signal?: AbortSignal }} [opts] */
-  getFollowups: (id, { signal } = {}) =>
-    request(`/api/sessions/${encodeURIComponent(id)}/followups`, {
-      method: 'POST',
-      signal,
-    }).then(_json),
   // Rewind to just before the userTurn-th user message (edit / regenerate);
   // resolves to { removed, entries } — the authoritative post-rewind view.
   // `target` names the user message: `{ ref }`, or `{ user_turn }` for one
@@ -444,8 +436,18 @@ export const api = {
   /** @param {{ session_id: string, key: string, version: string }} opts */
   originalDiff: ({ session_id, key, version }) =>
     request(`/api/originals/diff${qs({ session_id, key, version })}`).then(_json),
+  // The lines each span changed — from version `start` to version `end`, or
+  // to the file now: { counts: [{ added, removed } | null], uncounted }.
+  /** @param {{ session_id: string, spans: { key: string, start: string, end: string | null }[] }} body */
+  originalCounts: (body) =>
+    request('/api/originals/counts', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    }).then(_json),
   // Write a version back: { path, undo } — restoring `undo` undoes it.
-  /** @param {{ session_id: string, key: string, version: string }} body */
+  // `spare`: versions (a batch's earlier undos) keeping this one may not evict.
+  /** @param {{ session_id: string, key: string, version: string, spare?: string[] }} body */
   restoreOriginal: (body) =>
     request('/api/originals/restore', {
       method: 'POST',
@@ -541,7 +543,8 @@ export const api = {
     ),
 
   // ---- configuration (Settings → Models/Web search/Skills/Agents; the CLI's) ----
-  // Only served when /api/info reports features.settings. API keys never
+  // The models' routes are served when /api/info reports features.chat_model,
+  // the rest only with features.settings too. API keys never
   // round-trip: reads carry { set, hint }; writes use null=keep, ''=clear.
   getConfig: () => request('/api/config').then(_json),
   /** @param {object} body Profile fields: { id?, name?, model, flavor?, base_url?, api_key?, context_window?, max_tokens?, vision?, extra_body?, trust_env? }. */

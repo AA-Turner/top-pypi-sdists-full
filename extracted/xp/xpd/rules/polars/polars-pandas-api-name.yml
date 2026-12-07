@@ -166,6 +166,9 @@ rule:
   - not:
       matches: polars-compatibility-guard
 metadata:
+  fixPlan:
+    kind: replaceNode
+    example: "df.group_by"
   holds:
     R:
       any:

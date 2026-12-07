@@ -81,3 +81,32 @@ explain execute p;
       ╰╴                ━
     ");
 }
+
+#[test]
+fn explain_refresh_is_not_run() {
+    assert_snapshot!(check("
+create table t (a int);
+explain
+  refresh materialized view nosuch;
+explain
+  analyze
+  refresh materialized view t;
+refresh materialized view nosuch;
+"), @"
+    error: relation `nosuch` does not exist
+      ╭▸ 
+    8 │ refresh materialized view nosuch;
+      ╰╴                          ━━━━━━
+    ");
+}
+
+#[test]
+fn explain_analyze_last_option_wins() {
+    assert_snapshot!(check("
+explain (analyze true, analyze false) create table t as select 1 a;
+create table t (a int);
+
+explain (analyse true, analyze false) select 1 a into t2;
+create table t2 (a int);
+"), @"no diagnostics");
+}

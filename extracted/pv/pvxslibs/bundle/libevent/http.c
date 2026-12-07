@@ -81,6 +81,7 @@
 #include <winsock2.h>
 #endif
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,7 +127,6 @@
 #ifndef NI_NUMERICSERV
 #define NI_NUMERICSERV 2
 #endif
-
 static int
 fake_getnameinfo(const struct sockaddr *sa, size_t salen, char *host,
 	size_t hostlen, char *serv, size_t servlen, int flags)
@@ -166,6 +166,8 @@ fake_getnameinfo(const struct sockaddr *sa, size_t salen, char *host,
 
 #endif
 
+static int evhttp_validate_len_and_encoding_(struct evhttp_request *req);
+
 #define REQ_VERSION_BEFORE(req, major_v, minor_v)			\
 	((req)->major < (major_v) ||					\
 	    ((req)->major == (major_v) && (req)->minor < (minor_v)))
@@ -178,12 +180,25 @@ fake_getnameinfo(const struct sockaddr *sa, size_t salen, char *host,
 #define MIN(a,b) (((a)<(b))?(a):(b))
 #endif
 
+/** The request obj owns the evhttp connection and needs to free it */
+#define EVHTTP_REQ_OWN_CONNECTION	0x0001
+/** The request object is owned by the user; the user must free it */
+#define EVHTTP_USER_OWNED		0x0004
+/** The request will be used again upstack; freeing must be deferred */
+#define EVHTTP_REQ_DEFER_FREE		0x0008
+/** The request should be freed upstack */
+#define EVHTTP_REQ_NEEDS_FREE		0x0010
+
 extern int debug;
 
 static evutil_socket_t create_bind_socket_nonblock(struct evutil_addrinfo *, int reuse);
 static evutil_socket_t bind_socket(const char *, ev_uint16_t, int reuse);
 static void name_from_addr(struct sockaddr *, ev_socklen_t, char **, char **);
 static struct evhttp_uri *evhttp_uri_parse_authority(char *source_uri, unsigned flags);
+static enum message_read_status evhttp_parse_headers_impl_(
+	struct evhttp_request *req,
+	struct evbuffer *buffer,
+	struct evkeyvalq *headers);
 static int evhttp_associate_new_request_with_connection(
 	struct evhttp_connection *evcon);
 static void evhttp_connection_start_detectclose(
@@ -504,8 +519,6 @@ evhttp_make_header_request(struct evhttp_connection *evcon,
 	/* NOTE: some version of GCC reports a warning that flags may be uninitialized, hence assignment */
 	ev_uint16_t flags = 0;
 
-	evhttp_remove_header(req->output_headers, "Proxy-Connection");
-
 	/* Generate request line */
 	if (!(method = evhttp_method_(evcon, req->type, &flags))) {
 		method = "NULL";
@@ -528,21 +541,16 @@ evhttp_make_header_request(struct evhttp_connection *evcon,
 	}
 }
 
-/** Return true if the list of headers in 'headers', intepreted with respect
+/** Return true if the list of headers in 'headers', interpreted with respect
  * to flags, means that we should send a "connection: close" when the request
  * is done. */
 static int
 evhttp_is_connection_close(int flags, struct evkeyvalq* headers)
 {
-	if (flags & EVHTTP_PROXY_REQUEST) {
-		/* proxy connection */
-		const char *connection = evhttp_find_header(headers, "Proxy-Connection");
-		return (connection == NULL || evutil_ascii_strcasecmp(connection, "keep-alive") != 0);
-	} else {
-		const char *connection = evhttp_find_header(headers, "Connection");
-		return (connection != NULL && evutil_ascii_strcasecmp(connection, "close") == 0);
-	}
+	const char *connection = evhttp_find_header(headers, "Connection");
+	return (connection != NULL && evutil_ascii_strcasecmp(connection, "close") == 0);
 }
+
 static int
 evhttp_is_request_connection_close(struct evhttp_request *req)
 {
@@ -582,7 +590,7 @@ evhttp_maybe_add_content_length_header(struct evkeyvalq *headers,
     size_t content_length)
 {
 	if (evhttp_find_header(headers, "Transfer-Encoding") == NULL &&
-	    evhttp_find_header(headers,	"Content-Length") == NULL) {
+	    evhttp_find_header(headers, "Content-Length") == NULL) {
 		char len[22];
 		evutil_snprintf(len, sizeof(len), EV_SIZE_FMT,
 		    EV_SIZE_ARG(content_length));
@@ -599,6 +607,8 @@ evhttp_make_header_response(struct evhttp_connection *evcon,
     struct evhttp_request *req)
 {
 	int is_keepalive = evhttp_is_connection_keepalive(req->input_headers);
+	int need_body = evhttp_response_needs_body(req);
+
 	evbuffer_add_printf(bufferevent_get_output(evcon->bufev),
 	    "HTTP/%d.%d %d %s\r\n",
 	    req->major, req->minor, req->response_code,
@@ -616,8 +626,7 @@ evhttp_make_header_response(struct evhttp_connection *evcon,
 			evhttp_add_header(req->output_headers,
 			    "Connection", "keep-alive");
 
-		if ((req->minor >= 1 || is_keepalive) &&
-		    evhttp_response_needs_body(req)) {
+		if ((req->minor >= 1 || is_keepalive) && need_body) {
 			/*
 			 * we need to add the content length if the
 			 * user did not give it, this is required for
@@ -630,7 +639,7 @@ evhttp_make_header_response(struct evhttp_connection *evcon,
 	}
 
 	/* Potentially add headers for unidentified content. */
-	if (evhttp_response_needs_body(req)) {
+	if (need_body) {
 		if (evhttp_find_header(req->output_headers,
 			"Content-Type") == NULL
 		    && evcon->http_server->default_content_type) {
@@ -643,9 +652,7 @@ evhttp_make_header_response(struct evhttp_connection *evcon,
 	/* if the request asked for a close, we send a close, too */
 	if (evhttp_is_connection_close(req->flags, req->input_headers)) {
 		evhttp_remove_header(req->output_headers, "Connection");
-		if (!(req->flags & EVHTTP_PROXY_REQUEST))
-		    evhttp_add_header(req->output_headers, "Connection", "close");
-		evhttp_remove_header(req->output_headers, "Proxy-Connection");
+		evhttp_add_header(req->output_headers, "Connection", "close");
 	}
 }
 
@@ -843,6 +850,9 @@ evhttp_connection_fail_(struct evhttp_connection *evcon,
 
 	bufferevent_disable(evcon->bufev, EV_READ|EV_WRITE);
 
+	error_cb = req->error_cb;
+	error_cb_arg = req->cb_arg;
+
 	if (evcon->flags & EVHTTP_CON_INCOMING) {
 		/*
 		 * for incoming requests, there are two different
@@ -854,11 +864,11 @@ evhttp_connection_fail_(struct evhttp_connection *evcon,
 		 */
 		if (evhttp_connection_incoming_fail(req, error) == -1)
 			evhttp_connection_free(evcon);
+		if (error_cb != NULL)
+			error_cb(error, error_cb_arg);
 		return;
 	}
 
-	error_cb = req->error_cb;
-	error_cb_arg = req->cb_arg;
 	/* when the request was canceled, the callback is not executed */
 	if (error != EVREQ_HTTP_REQUEST_CANCEL) {
 		/* save the callback for later; the cb might free our object */
@@ -1024,15 +1034,26 @@ evhttp_handle_chunked_read(struct evhttp_request *req, struct evbuffer *buf)
 		if (req->ntoread < 0) {
 			/* Read chunk size */
 			ev_int64_t ntoread;
-			char *p = evbuffer_readln(buf, NULL, EVBUFFER_EOL_CRLF);
+			char *p = evbuffer_readln(buf, NULL, EVBUFFER_EOL_CRLF_STRICT);
 			char *endp;
 			int error;
+			size_t len_p;
 			if (p == NULL)
 				break;
+			len_p = strlen(p);
 			/* the last chunk is on a new line? */
-			if (strlen(p) == 0) {
+			if (len_p == 0) {
 				mm_free(p);
 				continue;
+			}
+			/* strtoll(,,16) lets through whitespace, 0x, +, and - prefixes, but HTTP doesn't. */
+			error = isspace(p[0]) ||
+				p[0] == '-' ||
+				p[0] == '+' ||
+				(len_p >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X'));
+			if (error) {
+				mm_free(p);
+				return (DATA_CORRUPTED);
 			}
 			ntoread = evutil_strtoll(p, &endp, 16);
 			error = (*p == '\0' ||
@@ -1096,8 +1117,10 @@ static void
 evhttp_read_trailer(struct evhttp_connection *evcon, struct evhttp_request *req)
 {
 	struct evbuffer *buf = bufferevent_get_input(evcon->bufev);
+	struct evkeyvalq tmp_headers;
+	TAILQ_INIT(&tmp_headers);
 
-	switch (evhttp_parse_headers_(req, buf)) {
+	switch (evhttp_parse_headers_impl_(req, buf, &tmp_headers)) {
 	case DATA_CORRUPTED:
 	case DATA_TOO_LONG:
 		evhttp_connection_fail_(evcon, EVREQ_HTTP_DATA_TOO_LONG);
@@ -1111,6 +1134,8 @@ evhttp_read_trailer(struct evhttp_connection *evcon, struct evhttp_request *req)
 	default:
 		break;
 	}
+
+	evhttp_clear_headers(&tmp_headers);
 }
 
 static void
@@ -1155,8 +1180,11 @@ evhttp_read_body(struct evhttp_connection *evcon, struct evhttp_request *req)
 			evhttp_read_trailer(evcon, req);
 			return;
 		case DATA_CORRUPTED:
-		case DATA_TOO_LONG:
 			/* corrupted data */
+			evhttp_connection_fail_(evcon,
+			    EVREQ_HTTP_INVALID_HEADER);
+			return;
+		case DATA_TOO_LONG:
 			evhttp_connection_fail_(evcon,
 			    EVREQ_HTTP_DATA_TOO_LONG);
 			return;
@@ -1193,7 +1221,7 @@ evhttp_read_body(struct evhttp_connection *evcon, struct evhttp_request *req)
 	if (req->body_size > req->evcon->max_body_size ||
 	    (!req->chunked && req->ntoread >= 0 &&
 		(size_t)req->ntoread > req->evcon->max_body_size)) {
-		/* XXX: The above casted comparison must checked for overflow */
+		/* XXX: The above cast comparison must be checked for overflow */
 		/* failed body length test */
 
 		evhttp_lingering_fail(evcon, req);
@@ -1738,16 +1766,16 @@ evhttp_valid_response_code(int code)
 static int
 evhttp_parse_http_version(const char *version, struct evhttp_request *req)
 {
-	int major, minor;
+	char major, minor;
 	char ch;
-	int n = sscanf(version, "HTTP/%d.%d%c", &major, &minor, &ch);
-	if (n != 2 || major > 1) {
+	int n = sscanf(version, "HTTP/%c.%c%c", &major, &minor, &ch);
+	if (n != 2 || major > '1' || major < '0' || minor > '9' || minor < '0') {
 		event_debug(("%s: bad version %s on message %p from %s",
 			__func__, version, (void *)req, req->remote_host));
 		return (-1);
 	}
-	req->major = major;
-	req->minor = minor;
+	req->major = major - '0';
+	req->minor = minor - '0';
 	return (0);
 }
 
@@ -1796,8 +1824,6 @@ evhttp_parse_request_line(struct evhttp_request *req, char *line, size_t len)
 	char *method;
 	char *uri;
 	char *version;
-	const char *hostname;
-	const char *scheme;
 	size_t method_len;
 	enum evhttp_cmd_type type = 0;
 
@@ -2041,17 +2067,6 @@ evhttp_parse_request_line(struct evhttp_request *req, char *line, size_t len)
 		}
 	}
 
-	/* If we have an absolute-URI, check to see if it is an http request
-	   for a known vhost or server alias. If we don't know about this
-	   host, we consider it a proxy request. */
-	scheme = evhttp_uri_get_scheme(req->uri_elems);
-	hostname = evhttp_uri_get_host(req->uri_elems);
-	if (scheme && (!evutil_ascii_strcasecmp(scheme, "http") ||
-		       !evutil_ascii_strcasecmp(scheme, "https")) &&
-	    hostname &&
-	    !evhttp_find_vhost(req->evcon->http_server, NULL, hostname))
-		req->flags |= EVHTTP_PROXY_REQUEST;
-
 	return 0;
 }
 
@@ -2066,6 +2081,32 @@ evhttp_find_header(const struct evkeyvalq *headers, const char *key)
 	}
 
 	return (NULL);
+}
+
+/* Like evhttp_find_header, but set *duplicate to 1 if the header appears
+ * more than once, and to 0 otherwise.
+ */
+static const char *
+evhttp_find_unique_header(const struct evkeyvalq *headers, const char *key,
+    int *duplicate)
+{
+	const char *result = NULL;
+	struct evkeyval *header;
+
+	*duplicate = 0;
+
+	TAILQ_FOREACH(header, headers, next) {
+		if (evutil_ascii_strcasecmp(header->key, key) == 0) {
+			if (result == NULL) {
+				result = header->value;
+			} else {
+				*duplicate = 1;
+				break;
+			}
+		}
+	}
+
+	return (result);
 }
 
 void
@@ -2115,13 +2156,11 @@ evhttp_header_is_valid_value(const char *value)
 {
 	const char *p = value;
 
-	while ((p = strpbrk(p, "\r\n")) != NULL) {
-		/* we really expect only one new line */
-		p += strspn(p, "\r\n");
-		/* we expect a space or tab for continuation */
-		if (*p != ' ' && *p != '\t')
-			return (0);
+	if (strpbrk(p, "\r\n") != NULL) {
+		/* Reject any header containing CR or LF. */
+		return (0);
 	}
+
 	return (1);
 }
 
@@ -2131,7 +2170,12 @@ evhttp_add_header(struct evkeyvalq *headers,
 {
 	event_debug(("%s: key: %s val: %s\n", __func__, key, value));
 
-	if (strchr(key, '\r') != NULL || strchr(key, '\n') != NULL) {
+	/* RFC 9110 defines field-names as case-sensitive non-empty strings made of the following characters */
+	// field-name     = 1*tchar
+	// tchar          = "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~" / 0-9 / A-Z / a-z
+	/* For simplicity, we'll reject field-names containing the documented most dangerous characters */
+	// "Field values containing CR, LF, or NUL characters are invalid and dangerous, due to the varying ways that implementations might parse and interpret those characters; a recipient of CR, LF, or NUL within a field value MUST either reject the message or replace each of those characters with SP before further processing or forwarding of that message."
+	if (strchr(key, '\r') != NULL || strchr(key, '\n') != NULL || key[0] == '\0') {
 		/* drop illegal headers */
 		event_debug(("%s: dropping illegal header key\n", __func__));
 		return (-1);
@@ -2252,14 +2296,17 @@ evhttp_append_to_last_header(struct evkeyvalq *headers, char *line)
 	return (0);
 }
 
-enum message_read_status
-evhttp_parse_headers_(struct evhttp_request *req, struct evbuffer* buffer)
+/* As `evhttp_parse_headers_`, but put any headers we find into `headers`. */
+static enum message_read_status
+evhttp_parse_headers_impl_(
+	struct evhttp_request *req,
+	struct evbuffer *buffer,
+	struct evkeyvalq *headers)
 {
 	enum message_read_status errcode = DATA_CORRUPTED;
 	char *line;
 	enum message_read_status status = MORE_DATA_EXPECTED;
 
-	struct evkeyvalq* headers = req->input_headers;
 	size_t len;
 	while ((line = evbuffer_readln(buffer, &len, EVBUFFER_EOL_CRLF))
 	       != NULL) {
@@ -2315,6 +2362,132 @@ evhttp_parse_headers_(struct evhttp_request *req, struct evbuffer* buffer)
 	return (errcode);
 }
 
+/* Return true if 'ch' is a single linear WS character (per the HTTP spec).
+ * We reject CR and LF elsewhere. */
+#define IS_LWS(ch) \
+	(((ch) == ' ' ) || ((ch) == '\t'))
+
+/* Returns true when the string beginning at `value` and ending at `eos`
+ * (non-inclusive) is a `transfer-coding`  "chunked".  Case insensitive.
+ */
+int
+evhttp_str_is_chunked_(const char *value, const char *eos)
+{
+	/* the end of the encoding. */
+	const char *end;
+
+	if (eos == NULL) {
+		eos = value + strlen(value);
+	}
+
+	while (value < eos && IS_LWS(*value)) {
+		++value;
+	}
+	end = value;
+	/* A transfer-coding can end with OWS ; OWS to indicate a
+	 * transfer-parameter.  (See RFC 9110)
+	 */
+	while (end < eos && !IS_LWS(*end) && *end != ';') {
+		++end;
+	}
+
+	return (end - value) == strlen("chunked")
+	    && evutil_ascii_strncasecmp(value, "chunked", strlen("chunked")) == 0;
+}
+
+/* Check a single Transfer-Encoding header value.
+ *
+ * Returns an evhttp_transfer_encoding_header_status value depending
+ * on its contents.
+ */
+enum evhttp_transfer_encoding_header_status
+evhttp_check_transfer_encoding_(const char *value)
+{
+	const char *comma;
+
+	while ((comma = strchr(value, ',')) != NULL) {
+		if (evhttp_str_is_chunked_(value, comma)) {
+			/* If we find that an encoding is chunked
+			 * and it is followed by a comma, it is not the final
+			 * encoding
+			 */
+			return TE_INVALID;
+		}
+		value = comma + 1;
+	}
+
+	if (evhttp_str_is_chunked_(value, NULL)) {
+		return TE_ENDS_IN_CHUNKED;
+	} else {
+		return TE_NO_CHUNKED;
+	}
+}
+
+
+/* Return 0 if the Transfer-Encoding and Content-Length heeaders appear to be consistent,
+ * and -1 otherwise.
+ *
+ * Sets "req->chunked" if appropriate.
+ *
+ * Used to prevent request smuggling.
+ */
+static int
+evhttp_validate_len_and_encoding_(struct evhttp_request *req)
+{
+	struct evkeyvalq *headers = req->input_headers;
+	struct evkeyval *h = NULL;
+	int is_chunked = 0;
+	int dup_cl = 0;
+
+	if (evhttp_find_header(headers, "Transfer-Encoding") != NULL &&
+	    evhttp_find_unique_header(headers, "Content-Length", &dup_cl) != NULL) {
+		/* Both TE and CL were present: Not allowed. */
+		return -1;
+	}
+	if (dup_cl) {
+		/* CL was present twice: Not allowed.
+		 * (Technically we can permit this if the values are the same,
+		 * but we don't.) */
+		return -1;
+	}
+
+	/* Now walk through the Transfer-Encoding headers. */
+	TAILQ_FOREACH(h, headers, next) {
+		if (evutil_ascii_strcasecmp(h->key, "Transfer-Encoding") == 0) {
+			if (is_chunked) {
+				/* We already encountered a chunked
+				   encoding; no further encodings are allowed */
+				return -1;
+			}
+
+			switch (evhttp_check_transfer_encoding_(h->value))
+			{
+			case TE_INVALID:
+				/* We found "chunked" somewhere not at the end. */
+				return -1;
+			case TE_ENDS_IN_CHUNKED:
+				/* We found chunked at the end. */
+				is_chunked = 1;
+				break;
+			case TE_NO_CHUNKED:
+				/* "chunked" didn't appear; this is fine. */
+				break;
+			}
+		}
+	}
+
+	req->chunked = is_chunked;
+
+	return 0;
+}
+
+
+enum message_read_status
+evhttp_parse_headers_(struct evhttp_request *req, struct evbuffer *buffer)
+{
+	return evhttp_parse_headers_impl_(req, buffer, req->input_headers);
+}
+
 static int
 evhttp_get_body_length(struct evhttp_request *req)
 {
@@ -2362,8 +2535,6 @@ evhttp_method_may_have_body_(struct evhttp_connection *evcon, enum evhttp_cmd_ty
 static void
 evhttp_get_body(struct evhttp_connection *evcon, struct evhttp_request *req)
 {
-	const char *xfer_enc;
-
 	/* If this is a request without a body, then we are done */
 	if (req->kind == EVHTTP_REQUEST &&
 	    !evhttp_method_may_have_body_(evcon, req->type)) {
@@ -2371,9 +2542,8 @@ evhttp_get_body(struct evhttp_connection *evcon, struct evhttp_request *req)
 		return;
 	}
 	evcon->state = EVCON_READING_BODY;
-	xfer_enc = evhttp_find_header(req->input_headers, "Transfer-Encoding");
-	if (xfer_enc != NULL && evutil_ascii_strcasecmp(xfer_enc, "chunked") == 0) {
-		req->chunked = 1;
+
+	if (req->chunked) {
 		req->ntoread = -1;
 	} else {
 		if (evhttp_get_body_length(req) == -1) {
@@ -2459,6 +2629,13 @@ evhttp_read_header(struct evhttp_connection *evcon,
 		return;
 	}
 
+	if (evhttp_validate_len_and_encoding_(req) < 0) {
+		event_debug(("%s: bad combination of headers on "EV_SOCK_FMT"\n",
+			__func__, EV_SOCK_ARG(fd)));
+		evhttp_connection_fail_(evcon, EVREQ_HTTP_INVALID_HEADER);
+		return;
+	}
+
 	/* Callback can shut down connection with negative return value */
 	if (req->header_cb != NULL) {
 		if ((*req->header_cb)(req, req->cb_arg) < 0) {
@@ -2523,6 +2700,18 @@ evhttp_connection_new(const char *address, ev_uint16_t port)
 	return (evhttp_connection_base_new(NULL, NULL, address, port));
 }
 
+/* We were passed a bev with file descriptor set.
+ * Assume that this is an already-open connection that we
+ * can start sending requests on.
+ */
+static int
+evhttp_connection_set_existing_(struct evhttp_connection *evcon, struct bufferevent* bev)
+{
+	evcon->state = EVCON_IDLE;
+	evcon->flags |= EVHTTP_CON_OUTGOING;
+	return 0;
+}
+
 static struct evhttp_connection *
 evhttp_connection_new_(struct event_base *base, struct bufferevent* bev)
 {
@@ -2571,6 +2760,35 @@ evhttp_connection_new_(struct event_base *base, struct bufferevent* bev)
 
 	return (evcon);
 
+ error:
+	if (evcon != NULL)
+		evhttp_connection_free(evcon);
+	return (NULL);
+}
+
+struct evhttp_connection *
+evhttp_connection_base_bufferevent_reuse_new(struct event_base *base, struct evdns_base *dnsbase, struct bufferevent* bev)
+{
+	struct evhttp_connection *evcon = NULL;
+	if (bev == NULL)
+		goto error;
+
+	evcon = evhttp_connection_new_(base, bev);
+
+	if (evcon == NULL)
+		goto error;
+
+	if (evhttp_connection_set_existing_(evcon, bev))
+		goto error;
+
+	evcon->dns_base = dnsbase;
+	evcon->address = NULL;
+	evcon->port = 0;
+#ifndef _WIN32
+	evcon->unixsocket = NULL;
+#endif
+
+	return (evcon);
  error:
 	if (evcon != NULL)
 		evhttp_connection_free(evcon);
@@ -2985,7 +3203,7 @@ evhttp_start_read_(struct evhttp_connection *evcon)
 	    evcon);
 
 	/* If there's still data pending, process it next time through the
-	 * loop.  Don't do it now; that could get recusive. */
+	 * loop.  Don't do it now; that could get recursive. */
 	if (evbuffer_get_length(bufferevent_get_input(evcon->bufev))) {
 		event_deferred_cb_schedule_(get_deferred_queue(evcon),
 		    &evcon->read_more_deferred_cb);
@@ -3431,10 +3649,6 @@ evhttp_uriencode(const char *uri, ev_ssize_t len, int space_as_plus)
 			goto out;
 		}
 
-		if (uri + slen < uri) {
-			goto out;
-		}
-
 		end = uri + slen;
 	}
 
@@ -3555,7 +3769,6 @@ evhttp_parse_query_impl(const char *str, struct evkeyvalq *headers,
     int is_whole_uri, unsigned flags)
 {
 	char *line=NULL;
-	char *argument;
 	char *p;
 	const char *query_part;
 	int result = -1;
@@ -3583,13 +3796,12 @@ evhttp_parse_query_impl(const char *str, struct evkeyvalq *headers,
 		goto error;
 	}
 
-	p = argument = line;
+	p = line;
 	while (p != NULL && *p != '\0') {
 		char *key, *value, *decoded_value;
 		int err;
-		argument = strsep(&p, "&");
 
-		value = argument;
+		value = strsep(&p, "&");
 		key = strsep(&value, "=");
 		if (flags & EVHTTP_URI_QUERY_NONCONFORMANT) {
 			if (value == NULL)
@@ -4633,7 +4845,9 @@ evhttp_get_request_connection(
 		goto err;
 	if (bufferevent_disable(evcon->bufev, EV_WRITE))
 		goto err;
-	bufferevent_socket_set_conn_address_(evcon->bufev, sa, salen);
+	if (bufferevent_socket_set_conn_address_(evcon->bufev, sa, salen)) {
+		goto err;
+	}
 
 	return (evcon);
 
@@ -4784,7 +4998,7 @@ create_bind_socket_nonblock(struct evutil_addrinfo *ai, int reuse)
 {
 	evutil_socket_t fd;
 
-	int on = 1, r;
+	int r;
 	int serrno;
 
 	/* Create listen socket */
@@ -4795,7 +5009,8 @@ create_bind_socket_nonblock(struct evutil_addrinfo *ai, int reuse)
 			return (-1);
 	}
 
-	if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (void *)&on, sizeof(on))<0)
+	/* TODO(panjf2000): make this TCP keep-alive value configurable */
+	if (evutil_set_tcp_keepalive(fd, 1, 300) < 0)
 		goto out;
 	if (reuse) {
 		if (evutil_make_listen_socket_reuseable(fd) < 0)
@@ -4885,7 +5100,7 @@ struct evhttp_uri {
 struct evhttp_uri *
 evhttp_uri_new(void)
 {
-	struct evhttp_uri *uri = mm_calloc(sizeof(struct evhttp_uri), 1);
+	struct evhttp_uri *uri = mm_calloc(1, sizeof(struct evhttp_uri));
 	if (uri)
 		uri->port = -1;
 	return uri;
@@ -5367,7 +5582,7 @@ evhttp_uri_free(struct evhttp_uri *uri)
 }
 
 char *
-evhttp_uri_join(struct evhttp_uri *uri, char *buf, size_t limit)
+evhttp_uri_join(const struct evhttp_uri *uri, char *buf, size_t limit)
 {
 	struct evbuffer *tmp = 0;
 	size_t joined_size = 0;

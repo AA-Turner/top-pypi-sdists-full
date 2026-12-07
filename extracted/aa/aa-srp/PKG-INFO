@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aa-srp
-Version: 5.13.0
+Version: 5.14.0
 Summary: Improved SRP Module for Alliance Auth
 Project-URL: Changelog, https://github.com/ppfeufer/aa-srp/blob/master/CHANGELOG.md
 Project-URL: Codecov, https://codecov.io/gh/ppfeufer/aa-srp
@@ -695,13 +695,12 @@ Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
-Requires-Python: <3.15,>=3.11
+Requires-Python: <3.15,>=3.12
 Requires-Dist: allianceauth<6,>=5.5
 Requires-Dist: django-eveonline-sde>=2
 Provides-Extra: tests-allianceauth-latest
@@ -748,6 +747,7 @@ ______________________________________________________________________
     - [Your SRP Requests](#your-srp-requests)
     - [SRP Requests Overview](#srp-requests-overview)
     - [SRP Request Details](#srp-request-details)
+- [Requirements](#requirements)
 - [Installation](#installation)
   - [Prerequisites](#prerequisites)
   - [Bare Metal Installation](#bare-metal-installation)
@@ -772,6 +772,8 @@ ______________________________________________________________________
 - [Permissions](#permissions)
   - [In-Game UI Actions](#in-game-ui-actions)
 - [Changelog](#changelog)
+  - [5.14.0 - 2026-12-07](#5140---2026-12-07)
+    - [Removed](#removed)
 - [Translation Status](#translation-status)
 - [Contributing](#contributing)
 
@@ -822,6 +824,24 @@ ______________________________________________________________________
 
 ![Image: SRP Request Details]
 
+<!-- requirements:generated:start -->
+
+## Requirements<a name="requirements"></a>
+
+> [!NOTE]
+>
+> All requirements except Python are installed or updated automatically if needed.
+>
+> If the required Alliance Auth version is higher than your installed version, update Alliance Auth manually first to prevent issues.
+
+| Requirement                                                            | Version constraint |
+| ---------------------------------------------------------------------- | ------------------ |
+| Python                                                                 | `>=3.12,<3.15`     |
+| [Alliance Auth](https://pypi.org/project/allianceauth/)                | `>=5.5,<6`         |
+| [Django EVEOnline SDE](https://pypi.org/project/django-eveonline-sde/) | `>=2`              |
+
+<!-- requirements:generated:end -->
+
 ## Installation<a name="installation"></a>
 
 ### Prerequisites<a name="prerequisites"></a>
@@ -843,7 +863,7 @@ Make sure you're in the virtual environment (venv) of your Alliance Auth
 installation Then install the latest release directly from PyPi.
 
 ```shell
-pip install aa-srp==5.13.0
+pip install aa-srp==5.14.0
 ```
 
 #### Step 2: Configure Alliance Auth<a name="step-2-configure-alliance-auth"></a>
@@ -907,7 +927,7 @@ Restart your supervisor services for Auth
 Add the app to your `conf/requirements.txt`
 
 ```requirements
-aa-srp==5.13.0
+aa-srp==5.14.0
 ```
 
 #### Step 2: Update Your AA Settings<a name="step-2-update-your-aa-settings"></a>
@@ -1034,7 +1054,7 @@ To update your existing installation of AA SRP, first enable your virtual enviro
 Then run the following command to update AA SRP to the latest version.
 
 ```shell
-pip install aa-srp==5.13.0
+pip install aa-srp==5.14.0
 
 python manage.py collectstatic
 python manage.py migrate
@@ -1050,7 +1070,7 @@ To update your existing installation of AA SRP, first update the version in your
 `conf/requirements.txt` to the latest version.
 
 ```requirements
-aa-srp==5.13.0
+aa-srp==5.14.0
 ```
 
 Then build your Auth container and restart your containers.
@@ -1096,9 +1116,19 @@ To use it:
 The button is only shown once a character is selected. The character has to be logged
 in to EVE for the window to open.
 
+<!-- changelog:generated:start -->
+
 ## Changelog<a name="changelog"></a>
 
-See [CHANGELOG.md]
+### [5.14.0](https://github.com/ppfeufer/aa-srp/compare/v5.13.0...v5.14.0) - 2026-12-07<a name="5140---2026-12-07"></a>
+
+#### Removed<a name="removed"></a>
+
+- Support for Python 3.11
+
+See the [full changelog](https://github.com/ppfeufer/aa-srp/blob/master/CHANGELOG.md).
+
+<!-- changelog:generated:end -->
 
 ## Translation Status<a name="translation-status"></a>
 
@@ -1136,7 +1166,6 @@ Please make sure to read the [Contribution Guidelines].\
 [badge: translation status]: https://weblate.ppfeufer.de/widget/alliance-auth-apps/aa-srp/svg-badge.svg "Translation Status"
 [badge: version]: https://img.shields.io/pypi/v/aa-srp?label=release "Version"
 [black code formatter documentation]: http://black.readthedocs.io/en/latest/
-[changelog.md]: https://github.com/ppfeufer/aa-srp/blob/master/CHANGELOG.md "CHANGELOG.md"
 [code of conduct]: https://github.com/ppfeufer/aa-srp/blob/master/CODE_OF_CONDUCT.md
 [contribution guidelines]: https://github.com/ppfeufer/aa-srp/blob/master/CONTRIBUTING.md "Contribution Guidelines"
 [discord notify]: https://gitlab.com/ErikKalkoken/aa-discordnotify "Discord Notify"

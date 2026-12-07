@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: pysmi
-Version: 2.0.0
+Version: 2.0.1
 Summary: A pure-Python implementation of SNMP/SMI MIB parsing and conversion library.
 Author-email: Ilya Etingof <etingof@gmail.com>, "LeXtudio Inc." <support@lextudio.com>
 Requires-Python: >=3.10
@@ -41,6 +41,7 @@ Requires-Dist: bump2version>=1.0.1 ; extra == "dev"
 Project-URL: Homepage, https://pysnmp.com
 Project-URL: Repository, https://github.com/lextudio/pysmi
 Provides-Extra: dev
+Import-Name: pysmi
 
 # SNMP MIB Compiler
 
@@ -63,7 +64,7 @@ from ASN.1 MIBs.
 * Maintains an index of MIB objects over many MIB modules
 * Automatically pulls ASN.1 MIBs from local directories, ZIP archives,
   and HTTP servers
-* 100% Python, works with Python 3.9+
+* 100% Python, works with Python 3.10+
 
 PySMI documentation can be found at [PySMI site](https://www.pysnmp.com/pysmi).
 

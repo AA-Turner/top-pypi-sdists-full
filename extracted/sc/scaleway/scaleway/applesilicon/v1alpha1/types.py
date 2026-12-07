@@ -60,6 +60,16 @@ class ListServersRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class RunnerConfigurationAction(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_ACTION = "unknown_action"
+    REMOVE = "remove"
+    UPDATE = "update"
+    ADD = "add"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class RunnerConfigurationProvider(str, Enum, metaclass=StrEnumMeta):
     UNKNOWN_PROVIDER = "unknown_provider"
     GITHUB = "github"
@@ -225,6 +235,11 @@ class OS:
     List of server types which supports the OS configuration. Also gives information about immediate stock availability.
     """
 
+    zone: ScwZone
+    """
+    Zone of OS.
+    """
+
     compatible_server_types: Optional[list[str]] = field(default_factory=list)
     """
     List of compatible server types. Deprecated.
@@ -237,6 +252,10 @@ class RunnerConfiguration:
     url: str
     token: str
     provider: RunnerConfigurationProvider
+    download_runner: bool
+    action: RunnerConfigurationAction
+    id: str
+    labels: list[str]
 
 
 @dataclass
@@ -343,6 +362,11 @@ class Server:
     VNC port to use for remote desktop connection.
     """
 
+    full_os_version: str
+    """
+    Initially installed OS, this does not necessarily reflect the current OS version.
+    """
+
     status: ServerStatus
     """
     Current status of the server.
@@ -356,6 +380,11 @@ class Server:
     zone: ScwZone
     """
     Zone of the server.
+    """
+
+    srn: str
+    """
+    SRN of the server.
     """
 
     delivered: bool
@@ -437,9 +466,34 @@ class AppliedRunnerConfigurations:
 @dataclass
 class Runner:
     id: str
+    """
+    UUID of the runner.
+    """
+
     status: RunnerStatus
+    """
+    Status of the runner.
+    """
+
     error_message: str
+    """
+    Error message of the runner (if any).
+    """
+
+    zone: ScwZone
+    """
+    Zone of the runner.
+    """
+
+    srn: str
+    """
+    SRN of the runner.
+    """
+
     configuration: Optional[RunnerConfigurationV2] = None
+    """
+    Configuration of the runner.
+    """
 
 
 @dataclass
@@ -500,6 +554,11 @@ class ServerType:
     stock: ServerTypeStock
     """
     Current stock.
+    """
+
+    zone: ScwZone
+    """
+    Zone of the server type.
     """
 
     cpu: Optional[ServerTypeCPU] = None
@@ -613,6 +672,12 @@ class ConnectivityDiagnostic:
     is_healthy: bool
     supported_actions: list[ConnectivityDiagnosticActionType]
     error_message: str
+    zone: ScwZone
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    srn: str
     health_details: Optional[ConnectivityDiagnosticServerHealth] = None
 
 
@@ -773,6 +838,14 @@ class GetServerTypeRequest:
     Server type identifier.
     """
 
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
+class GetUserConfigurationRequest:
     zone: Optional[ScwZone] = None
     """
     Zone to target. If none is passed will use default zone from the config.
@@ -1104,6 +1177,21 @@ class StartConnectivityDiagnosticResponse:
 
 
 @dataclass
+class UpdateRunnerConfigurationStatusRequest:
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    runner_errors: Optional[dict[str, str]] = field(default_factory=dict)
+
+
+@dataclass
+class UpdateRunnerConfigurationStatusResponse:
+    pass
+
+
+@dataclass
 class UpdateRunnerRequest:
     runner_id: str
     """
@@ -1162,3 +1250,10 @@ class UpdateServerRequest:
     """
     Runner configurations to apply on the server, existing ones missing from the specified configuration will be removed from the server.
     """
+
+
+@dataclass
+class UserConfiguration:
+    vnc_password: str
+    ssh_keys: list[str]
+    runner_configurations: list[RunnerConfiguration]

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jcodemunch-mcp
-Version: 1.108.532
+Version: 1.108.533
 Summary: MCP server that gives AI coding agents the exact function or class they asked for, not the whole file. Runs on your machine, 81 languages. Free for non-commercial use; commercial use needs a one-time license.
 Project-URL: Homepage, https://github.com/jgravelle/jcodemunch-mcp
 Project-URL: Repository, https://github.com/jgravelle/jcodemunch-mcp
@@ -302,9 +302,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.533](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.533)** (2026-12-06) — a non-ASCII path is read as it is written
 - **[v1.108.532](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.532)** (2026-12-06) — a trailing comma adds no parameter
 - **[v1.108.531](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.531)** (2026-12-06) — a version nothing checks stops moving
-- **[v1.108.530](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.530)** (2026-12-05) — a fix that cannot reach one interpreter says so
 <!-- WHATSNEW:END -->
 
 ---

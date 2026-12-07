@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
     from chalk.client._chalkdf_import import ChalkDfDataFrame
     from chalk.features._encoding.inputs import InputSchemaHint
+    from chalk.integrations import IcebergWriteTo
     from chalk.queries.named_query import NamedQuery
 
     QueryInput = Mapping[FeatureReference, Any] | pd.DataFrame | pl.DataFrame | DataFrame | str
@@ -712,7 +713,7 @@ class AsyncChalkClient:
         use_metaplanner: bool | None = None,
         unload_resolvers: UnloadResolvers = None,
         feature_for_lower_upper_bound: FeatureReference | None = None,
-        write_to: str | None = None,
+        write_to: str | IcebergWriteTo | None = None,
         input_checks: Collection[Union[str, DataQualityCheck]] = (),
         output_checks: Collection[Union[str, DataQualityCheck]] = (),
         namespace_filters: Mapping[str, NamespaceFilter | Mapping[str, datetime | None]] | None = None,
@@ -841,8 +842,8 @@ class AsyncChalkClient:
             Partition expressions can be strings (raw FQNs), `Filter` objects
             (e.g., ``Bean.jar_id == Jar.id``), or ``Underscore`` expressions.
         write_to
-            A storage URI (e.g. `s3://bucket/path`) to which the engine should write
-            the query's output rows directly.
+            A storage URI (e.g. `s3://bucket/path`) or an `IcebergWriteTo` destination
+            to which the engine should write the query's output rows directly.
         namespace_filters
             A map from feature namespace to optional feature_time_min/feature_time_max bounds, e.g.
             `namespace_filters={'user': {'feature_time_min': <datetime>, 'feature_time_max': <datetime>}}`.

@@ -42,7 +42,7 @@ pub struct StaleRead {
 #[serde(deny_unknown_fields)]
 pub struct SkippedVersion {
     pub generation: i64,
-    /// Why: `group_removed`, `member_removed`, `selection_removed`, `writes_more`, `rewrites_history` or `unreadable`.
+    /// Why: `group_removed`, `member_removed`, `selection_removed`, `writes_more`, `rewrites_history`, `database_file_changed` or `unreadable`.
     pub reason_code: String,
     /// The reason as one plain sentence, such as `removes support_job from the group`.
     pub message: String,
@@ -497,6 +497,10 @@ pub enum QueueWait {
     PoolFull { pool: String, holders: Vec<Uuid> },
     /// An earlier queued run takes the same pool, so it goes first.
     EarlierRun { run_id: Option<Uuid>, pool: String },
+    /// A running run of this location holds the local DuckDB or SQLite file this run's target uses, which one run opens at a time; one running for another target is not named.
+    DatabaseFile { file: String, holders: Vec<Uuid> },
+    /// An earlier queued run of this location uses the same database file, so it goes first; one queued for another target is not named.
+    EarlierFileRun { run_id: Option<Uuid>, file: String },
     /// An automatic retry waits out the job's retry delay.
     RetryDelay { attempt: u8, due_at: DateTime<Utc> },
 }
@@ -1172,6 +1176,10 @@ pub enum RunChange {
     Compiled {
         node_hashes: BTreeMap<String, String>,
     },
+    /// A clone's or janitor's plan is ready and these are its nodes, which become the run's: a clone's selected nodes outside its plan leave the run, and a janitor's objects join it. Sent once, before any of them starts.
+    Planned {
+        node_keys: BTreeSet<String>,
+    },
     Unresponsive,
     Recovered,
     CancelRequested {
@@ -1234,6 +1242,7 @@ impl RunChange {
                 | Self::CheckStarted { .. }
                 | Self::CheckFinished { .. }
                 | Self::Compiled { .. }
+                | Self::Planned { .. }
                 | Self::ClaimsReleased { .. }
                 | Self::AuditFailuresIgnored { .. }
                 | Self::SinkDeliveries { .. }
@@ -1252,6 +1261,7 @@ impl RunChange {
             Self::CheckStarted { .. } => "run_check_started",
             Self::CheckFinished { .. } => "run_check_finished",
             Self::Compiled { .. } => "run_compiled",
+            Self::Planned { .. } => "run_planned",
             Self::Unresponsive => "run_unresponsive",
             Self::Recovered => "run_recovered",
             Self::CancelRequested { .. } => CANCEL_REQUESTED_EVENT,
@@ -1375,11 +1385,11 @@ pub(crate) struct WaitingNode {
     pub(crate) holder: Option<Uuid>,
 }
 
-/// A running run's hold on a concurrency slot.
+/// A running run's hold on a concurrency slot; the run is named only when it belongs to the listed target.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct QueueHolder {
     pub(crate) held: String,
-    pub(crate) run_id: Uuid,
+    pub(crate) run_id: Option<Uuid>,
 }
 
 /// A run of a job that holds the job while it runs.

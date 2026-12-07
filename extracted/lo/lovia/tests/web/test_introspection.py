@@ -31,8 +31,7 @@ async def _run(store: ChatStore, root: Path, calls: list, tmp_path: Path) -> lis
     agent = Agent(
         name="bot",
         model=ScriptedProvider([*script, text("done")]),
-        workspace=Workspace.local(str(root)),
-        plugins=[Introspection()],
+        plugins=[Workspace.local(str(root)), Introspection()],
     )
     switch = WorkspaceSwitch(roots="any", general=tmp_path / "general")
     app = create_app(agent, store=store, titles=False, workspaces=switch)
@@ -215,7 +214,7 @@ async def test_lovia_status_models_and_mcp() -> None:
         store=store,
         workspace_switch=None,
         run_snapshot=lambda _sid: None,
-        config_runtime=SimpleNamespace(config=config),
+        models=SimpleNamespace(config=config),
     )
     agent = SimpleNamespace(
         model=SimpleNamespace(model="gpt-x", name="openai"),
@@ -264,7 +263,7 @@ async def test_lovia_status_project_servers_not_started(
         store=ChatStore.in_memory(),
         workspace_switch=None,
         run_snapshot=lambda _sid: None,
-        config_runtime=None,
+        models=None,
     )
     plugin = SettingsMCP([], MCPBook(), project=ProjectMCP(tmp_path / "home"))
     agent = SimpleNamespace(

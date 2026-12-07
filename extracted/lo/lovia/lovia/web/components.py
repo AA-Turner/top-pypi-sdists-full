@@ -14,9 +14,12 @@ from __future__ import annotations
 import contextvars
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import ToolError, UserError
+from ..tools.base import output_limit
 
 if TYPE_CHECKING:
     from .store import ChatStore
@@ -56,7 +59,8 @@ async def put_ui_data(value: Any) -> str | None:
 
     Outside a ``lovia web`` run (a script, an eval), or once the chat has
     been deleted, there is no chat to keep it in: returns None, and
-    ``ui_result(..., data=None)`` is a plain envelope — the preview.
+    ``ui_result(..., data=None)`` is a plain envelope — the preview. To
+    test the stored path, run under :func:`keep_ui_data`.
     """
     sink = UI_DATA_SINK.get()
     if sink is None:
@@ -69,6 +73,29 @@ async def put_ui_data(value: Any) -> str | None:
     )
     store, session_id = sink
     return await store.put_ui_data(session_id, payload)
+
+
+@contextmanager
+def keep_ui_data(store: ChatStore, session_id: str) -> Iterator[None]:
+    """Keep what :func:`put_ui_data` stores with chat ``session_id`` in ``store``.
+
+    What a ``lovia web`` run does for its chat, for a run outside one — a
+    test calling a tool through ``Runner.run``, say::
+
+        store = ChatStore.in_memory()
+        await store.upsert("chat-1")
+        with keep_ui_data(store, "chat-1"):
+            result = await Runner.run(agent, "top products?")
+        # read a ref back with: await store.get_ui_data("chat-1", ref)
+
+    The chat must exist in ``store``; ``put_ui_data`` returns None for one
+    that doesn't.
+    """
+    token = UI_DATA_SINK.set((store, session_id))
+    try:
+        yield
+    finally:
+        UI_DATA_SINK.reset(token)
 
 
 def ui_result(
@@ -100,9 +127,10 @@ def ui_result(
     Props reach the browser as untrusted data: a renderer must write text with
     ``textContent`` (or sanitize), never as raw HTML.
 
-    Keep the envelope under the agent's ``max_tool_output_chars`` (200K chars
-    by default): a longer output is truncated, which breaks its JSON, and the
-    card falls back to showing it as text.
+    Inside a tool call, an envelope longer than the call's
+    :func:`~lovia.tools.output_limit` raises ``ToolError`` rather than be
+    truncated into broken JSON: the model reads the error and can narrow the
+    result or move the bulk to :func:`put_ui_data`.
     """
     if not isinstance(kind, str) or not _KIND_RE.fullmatch(kind):
         raise UserError(
@@ -148,13 +176,22 @@ def ui_result(
         body["data"] = data
     try:
         # allow_nan=False: NaN/Infinity aren't JSON — the browser can't parse them.
-        return json.dumps({ENVELOPE_KEY: body}, ensure_ascii=False, allow_nan=False)
+        out = json.dumps({ENVELOPE_KEY: body}, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise UserError(
             f"ui_result props are not JSON-serializable: {exc}",
             hint="convert values to plain dict/list/str/number/bool/None "
             "first (finite numbers only — use None for NaN)",
         ) from exc
+    limit = output_limit()
+    if limit is not None and len(out) > limit:
+        raise ToolError(
+            f"the UI result is {len(out):,} chars; this tool's output is capped "
+            f"at {limit:,} chars",
+            hint="return fewer rows or aggregate, or keep the full data with "
+            "put_ui_data and return a preview",
+        )
+    return out
 
 
 def _check_json_size(value: Any, *, what: str, limit: int, hint: str) -> bytes:

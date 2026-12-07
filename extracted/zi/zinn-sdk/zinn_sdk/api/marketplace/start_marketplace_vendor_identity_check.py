@@ -81,12 +81,13 @@ def sync_detailed(
     """Start (or resume) this person's Stripe Identity check.
 
      The identity check is the payout gate (owner, 2026-11-13): a seller approved to sell verifies the
-    identity of each person on the file once their first payout is due. Returns the provider's hosted
-    page to send the seller to; `url` is null when the check is already with the provider and nothing is
-    left for the seller to do. The return URL is built by the server, never taken from the request.
-    Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
-    `PAYOUT_NOT_DUE`, `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An
-    open session is resumed, never paid for twice.
+    identity of each person on the file by their first payout, and may do it early, before that payout
+    is due (owner, 2026-12-06). Returns the provider's hosted page to send the seller to; `url` is null
+    when the check is already with the provider and nothing is left for the seller to do. The return URL
+    is built by the server, never taken from the request. Refusals (422, `details[].code`):
+    `NOT_SUBMITTED` (no submitted or automatically approved file), `NOT_IN_GOOD_STANDING`,
+    `ALREADY_VERIFIED`; none of them opens a paid session. An open session is resumed, never paid for
+    twice.
 
     Args:
         subject_id (UUID):
@@ -118,12 +119,13 @@ def sync(
     """Start (or resume) this person's Stripe Identity check.
 
      The identity check is the payout gate (owner, 2026-11-13): a seller approved to sell verifies the
-    identity of each person on the file once their first payout is due. Returns the provider's hosted
-    page to send the seller to; `url` is null when the check is already with the provider and nothing is
-    left for the seller to do. The return URL is built by the server, never taken from the request.
-    Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
-    `PAYOUT_NOT_DUE`, `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An
-    open session is resumed, never paid for twice.
+    identity of each person on the file by their first payout, and may do it early, before that payout
+    is due (owner, 2026-12-06). Returns the provider's hosted page to send the seller to; `url` is null
+    when the check is already with the provider and nothing is left for the seller to do. The return URL
+    is built by the server, never taken from the request. Refusals (422, `details[].code`):
+    `NOT_SUBMITTED` (no submitted or automatically approved file), `NOT_IN_GOOD_STANDING`,
+    `ALREADY_VERIFIED`; none of them opens a paid session. An open session is resumed, never paid for
+    twice.
 
     Args:
         subject_id (UUID):
@@ -150,12 +152,13 @@ async def asyncio_detailed(
     """Start (or resume) this person's Stripe Identity check.
 
      The identity check is the payout gate (owner, 2026-11-13): a seller approved to sell verifies the
-    identity of each person on the file once their first payout is due. Returns the provider's hosted
-    page to send the seller to; `url` is null when the check is already with the provider and nothing is
-    left for the seller to do. The return URL is built by the server, never taken from the request.
-    Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
-    `PAYOUT_NOT_DUE`, `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An
-    open session is resumed, never paid for twice.
+    identity of each person on the file by their first payout, and may do it early, before that payout
+    is due (owner, 2026-12-06). Returns the provider's hosted page to send the seller to; `url` is null
+    when the check is already with the provider and nothing is left for the seller to do. The return URL
+    is built by the server, never taken from the request. Refusals (422, `details[].code`):
+    `NOT_SUBMITTED` (no submitted or automatically approved file), `NOT_IN_GOOD_STANDING`,
+    `ALREADY_VERIFIED`; none of them opens a paid session. An open session is resumed, never paid for
+    twice.
 
     Args:
         subject_id (UUID):
@@ -185,12 +188,13 @@ async def asyncio(
     """Start (or resume) this person's Stripe Identity check.
 
      The identity check is the payout gate (owner, 2026-11-13): a seller approved to sell verifies the
-    identity of each person on the file once their first payout is due. Returns the provider's hosted
-    page to send the seller to; `url` is null when the check is already with the provider and nothing is
-    left for the seller to do. The return URL is built by the server, never taken from the request.
-    Refusals (422, `details[].code`): `NOT_SUBMITTED` (no submitted or automatically approved file),
-    `PAYOUT_NOT_DUE`, `NOT_IN_GOOD_STANDING`, `ALREADY_VERIFIED`; none of them opens a paid session. An
-    open session is resumed, never paid for twice.
+    identity of each person on the file by their first payout, and may do it early, before that payout
+    is due (owner, 2026-12-06). Returns the provider's hosted page to send the seller to; `url` is null
+    when the check is already with the provider and nothing is left for the seller to do. The return URL
+    is built by the server, never taken from the request. Refusals (422, `details[].code`):
+    `NOT_SUBMITTED` (no submitted or automatically approved file), `NOT_IN_GOOD_STANDING`,
+    `ALREADY_VERIFIED`; none of them opens a paid session. An open session is resumed, never paid for
+    twice.
 
     Args:
         subject_id (UUID):

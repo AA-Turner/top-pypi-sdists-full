@@ -40,7 +40,7 @@ class CommandRecord(BaseModel):
     stdout_bytes: StrictInt = Field(description="Bytes of stdout written so far.", alias="stdoutBytes")
     stderr_bytes: StrictInt = Field(description="Bytes of stderr written so far.", alias="stderrBytes")
     output_truncated: StrictBool = Field(description="True when part of the output is not kept: the sandbox cut the output of a waiting command at 8 MiB, or the account wrote more than 10 MiB (compressed) of command output, or of process output, in one hour.", alias="outputTruncated")
-    repeat_count: Optional[StrictInt] = Field(default=None, description="Mode `process` only. How many more times the same short process ran in the same hour with the same command, exit code and output. Those runs have no record of their own. Only when the request has `include=repeatCount`.", alias="repeatCount")
+    repeat_count: Optional[StrictInt] = Field(default=None, description="Modes `process` and `sync`. How many more times the same command ran in the same hour with the same exit code and output (and, for `sync`, the same working directory). Those runs have no record of their own; the answer of a repeated `sync` command returns this record's `commandId`. Only when the request has `include=repeatCount`.", alias="repeatCount")
     started_at: datetime = Field(alias="startedAt")
     finished_at: Optional[datetime] = Field(default=None, alias="finishedAt")
     __properties: ClassVar[List[str]] = ["commandId", "sandboxId", "command", "cwd", "mode", "processId", "status", "exitCode", "signal", "stdoutBytes", "stderrBytes", "outputTruncated", "repeatCount", "startedAt", "finishedAt"]

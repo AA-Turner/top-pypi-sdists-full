@@ -28,6 +28,56 @@ select s(1);
 }
 
 #[test]
+fn create_aggregate_finalfunc_extra_false() {
+    assert_snapshot!(check("
+create aggregate a1(int) (
+  sfunc = int4pl,
+  stype = int,
+  finalfunc = abs,
+  finalfunc_extra = false,
+  initcond = '0'
+);
+create aggregate a2(int) (
+  sfunc = int4pl,
+  stype = int,
+  finalfunc = abs,
+  finalfunc_extra = 'false',
+  initcond = '0'
+);
+create aggregate a3(int) (
+  sfunc = int4pl,
+  stype = int,
+  finalfunc = abs,
+  finalfunc_extra = off,
+  initcond = '0'
+);
+create aggregate a4(int) (
+  sfunc = int4pl,
+  stype = int,
+  msfunc = int4pl,
+  minvfunc = int4mi,
+  mstype = int,
+  mfinalfunc = abs,
+  mfinalfunc_extra = false,
+  initcond = '0',
+  minitcond = '0'
+);
+create aggregate a5(int) (
+  sfunc = int4pl,
+  stype = int,
+  finalfunc = abs,
+  finalfunc_extra = true,
+  initcond = '0'
+);
+"), @"
+    error: function `abs` does not exist
+       ╭▸ 
+    37 │   finalfunc = abs,
+       ╰╴              ━━━
+    ");
+}
+
+#[test]
 fn create_aggregate_finalfunc_extra() {
     assert_snapshot!(check("
 create function sfn(internal, int) returns internal language c as 'x';
@@ -880,5 +930,136 @@ select h2(1) within group (order by 1, 2);
        │        ━━
        │
        ╰ hint: each hypothetical argument must have a matching ordering column
+    ");
+}
+
+#[test]
+fn json_aggregate_placement() {
+    assert_snapshot!(check("
+create table t (a int);
+select json_arrayagg(a), json_objectagg(a: 1) from t;
+select json_arrayagg(a) over () from t;
+select 1 from t having json_arrayagg(a) is not null;
+select * from json_objectagg('a': 1) as t (a int);
+select * from rows from (json_arrayagg(1) as (a int));
+select * from sum(1) as t (a int);
+select 1 from t where json_arrayagg(1) is null;
+select json_arrayagg(sum(1));
+select json_objectagg('a': json_arrayagg(1));
+select json_arrayagg(generate_series(1, 2));
+select json_arrayagg(a) filter (where json_arrayagg(1) is null) from t;
+"), @"
+    error: aggregate functions are not allowed in functions in `from`
+      ╭▸ 
+    6 │ select * from json_objectagg('a': 1) as t (a int);
+      ╰╴              ━━━━━━━━━━━━━━━━━━━━━━
+    error: aggregate functions are not allowed in functions in `from`
+      ╭▸ 
+    7 │ select * from rows from (json_arrayagg(1) as (a int));
+      ╰╴                         ━━━━━━━━━━━━━━━━
+    error: aggregate functions are not allowed in functions in `from`
+      ╭▸ 
+    8 │ select * from sum(1) as t (a int);
+      ╰╴              ━━━━━━
+    error: aggregate functions are not allowed in `where`
+      ╭▸ 
+    9 │ select 1 from t where json_arrayagg(1) is null;
+      ╰╴                      ━━━━━━━━━━━━━━━━
+    error: aggregate calls cannot be nested
+       ╭▸ 
+    10 │ select json_arrayagg(sum(1));
+       ╰╴                     ━━━━━━
+    error: aggregate calls cannot be nested
+       ╭▸ 
+    11 │ select json_objectagg('a': json_arrayagg(1));
+       ╰╴                           ━━━━━━━━━━━━━━━━
+    error: aggregate calls cannot contain set-returning function calls
+       ╭▸ 
+    12 │ select json_arrayagg(generate_series(1, 2));
+       │                      ━━━━━━━━━━━━━━━━━━━━━
+       │
+       ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+    error: aggregate functions are not allowed in `filter`
+       ╭▸ 
+    13 │ select json_arrayagg(a) filter (where json_arrayagg(1) is null) from t;
+       ╰╴                                      ━━━━━━━━━━━━━━━━
+    ");
+}
+
+#[test]
+fn outer_aggregate_placement() {
+    assert_snapshot!(check("
+create table t (
+  a int,
+  b int
+);
+create table u (x int);
+select (select sum(t.a) from u) from t;
+select 1 from t having (select sum(t.a)) > 1;
+select * from t where (select sum(t.a) filter (where x > 1) from u) = 1;
+select (select sum(a) from u) from t full join t as t2 using (a);
+select * from t where (select sum(t.a) from u) is null;
+select * from t where (select json_arrayagg(t.a)) is null;
+select * from t, lateral (select sum(t.a) from u) as s;
+update t set a = (select sum(t.a));
+select sum((select sum(t.a))) from t;
+"), @"
+    error: aggregate functions are not allowed in `where`
+       ╭▸ 
+    11 │ select * from t where (select sum(t.a) from u) is null;
+       ╰╴                              ━━━━━━━━
+    error: aggregate functions are not allowed in `where`
+       ╭▸ 
+    12 │ select * from t where (select json_arrayagg(t.a)) is null;
+       ╰╴                              ━━━━━━━━━━━━━━━━━━
+    error: aggregate functions are not allowed in the `from` clause of their own query level
+       ╭▸ 
+    13 │ select * from t, lateral (select sum(t.a) from u) as s;
+       ╰╴                                 ━━━━━━━━
+    error: aggregate functions are not allowed in `update`
+       ╭▸ 
+    14 │ update t set a = (select sum(t.a));
+       ╰╴                         ━━━━━━━━
+    error: aggregate calls cannot be nested
+       ╭▸ 
+    15 │ select sum((select sum(t.a))) from t;
+       ╰╴                   ━━━━━━━━
+    ");
+}
+
+#[test]
+fn grant_on_function_aggregate() {
+    assert_snapshot!(check("
+create aggregate agg1(int) (
+  sfunc = int4pl,
+  stype = int
+);
+create procedure p(int)
+  language sql
+  as 'select 1';
+grant all privileges on function agg1(int) to public;
+revoke execute on function agg1 from public;
+grant execute on function p(int) to public;
+drop function agg1(int);
+"), @"
+    error: function `p(int4)` does not exist
+       ╭▸ 
+    11 │ grant execute on function p(int) to public;
+       │                           ━
+       ╰╴
+    help: a function with a similar name exists
+       ╭╴
+    11 │ grant execute on function pi(int) to public;
+       ╰╴                           +
+    error: `agg1` is an aggregate function
+       ╭▸ 
+    12 │ drop function agg1(int);
+       │               ━━━━
+       ╰╴
+    help: use `drop aggregate` to drop aggregate functions
+       ╭╴
+    12 - drop function agg1(int);
+    12 + drop aggregate agg1(int);
+       ╰╴
     ");
 }

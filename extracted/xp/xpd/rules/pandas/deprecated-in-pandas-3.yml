@@ -123,6 +123,9 @@ utils:
         - pattern: pd.set_option("mode.copy_on_write", $V)
         - pattern: pd.set_option('mode.copy_on_write', $V)
         - pattern: pd.options.mode.copy_on_write = $V
+metadata:
+  fix: unsafe
+  structuralFix: delete-or-pass-statement
 ---
 id: deprecated-in-pandas-3
 language: python

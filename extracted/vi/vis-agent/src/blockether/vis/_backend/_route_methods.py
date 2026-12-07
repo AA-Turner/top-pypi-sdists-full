@@ -68,9 +68,11 @@ def _request(*args: Any, **kwargs: Any) -> tuple[tuple[Any, ...], dict[str, Any]
     return args, kwargs
 
 
-def _publish_signature(wrapper: Any, source: Any) -> None:
+def _publish_signature(wrapper: Any, source: Any, result: str | None = None) -> None:
     public = signature(source)
-    if not hasattr(source, "__signature__"):
+    if result is not None:
+        public = public.replace(return_annotation=result)
+    elif not hasattr(source, "__signature__"):
         result = public.return_annotation.removeprefix("_Exchange[").removesuffix("]")
         public = public.replace(return_annotation=result)
     wrapper.__signature__ = public
@@ -123,10 +125,11 @@ def _complete(exchange: _Exchange[_T], response: _client.Response) -> _T:
 class Routes:
     """One method for each gateway route that the SDK can call.
 
-    Get it from `Client.routes`. Each method sends one request and returns
+    Get it from `Client.routes`. A method normally sends one request and returns
     the parsed answer. The method name is the HTTP method and the route. `body`
-    and `query` use the wire schema of the gateway, not Python objects. For
-    ordinary workflows, use `Client`, `Session` and `Turn` methods.
+    and `query` use the wire schema of the gateway, not Python objects. The five
+    pure evaluation methods run in the SDK and do not use `query` or a request
+    deadline. For ordinary workflows, use `Client`, `Session` and `Turn` methods.
 
     A route failure raises `GatewayError`. An IO failure or a malformed answer
     raises `TransportError` or a subclass. A mutation is sent one time only.
@@ -1315,6 +1318,24 @@ class Routes:
         response = yield _request(
             "GET",
             "/v1/sessions/:sid/context",
+            path={"sid": session_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
+    def get_session_prompt(
+        self,
+        session_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.SessionPrompt]:
+        """GET /v1/sessions/:sid/prompt — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/sessions/:sid/prompt",
             path={"sid": session_id},
             query=query,
             timeout=timeout,
@@ -2783,110 +2804,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def post_evals_agreement(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsAgreement]:
-        """POST /v1/evals/agreement — json response."""
-        response = yield _request(
-            "POST",
-            "/v1/evals/agreement",
-            path={},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def post_evals_compare(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsCaseComparison]:
-        """POST /v1/evals/compare — json response."""
-        response = yield _request(
-            "POST",
-            "/v1/evals/compare",
-            path={},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def post_evals_diagnose(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsDiagnosis]:
-        """POST /v1/evals/diagnose — json response."""
-        response = yield _request(
-            "POST",
-            "/v1/evals/diagnose",
-            path={},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def post_evals_labels(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsAgreement]:
-        """POST /v1/evals/labels — json response."""
-        response = yield _request(
-            "POST", "/v1/evals/labels", path={}, query=query, timeout=timeout, body=body
-        )
-        return response.json()
-
-    @_sync_route
-    def post_evals_leaderboard(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsLeaderboard]:
-        """POST /v1/evals/leaderboard — json response."""
-        response = yield _request(
-            "POST",
-            "/v1/evals/leaderboard",
-            path={},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def post_evals_report(
-        self,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.EvalsBenchReport]:
-        """POST /v1/evals/report — json response."""
-        response = yield _request(
-            "POST", "/v1/evals/report", path={}, query=query, timeout=timeout, body=body
-        )
-        return response.json()
-
-    @_sync_route
     def get_settings(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.Settings]:
@@ -2957,6 +2874,24 @@ class Routes:
             "/v1/settings/:id/preview",
             path={"id": setting_id},
             query=query,
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def post_attach(
+        self,
+        stream_id: str,
+        *,
+        body: JSONValue,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.AttachResponse]:
+        """POST /v1/attach/:stream_id — change the sessions on a stream."""
+        response = yield _request(
+            "POST",
+            "/v1/attach/:stream_id",
+            path={"stream_id": stream_id},
             timeout=timeout,
             body=body,
         )
@@ -3603,8 +3538,8 @@ def _stream_routes(
             async for item in events:
                 yield item
 
-    _publish_signature(stream, source)
-    _publish_signature(astream, source)
+    _publish_signature(stream, source, "Iterator[JSONValue]")
+    _publish_signature(astream, source, "AsyncIterator[JSONValue]")
     return stream, astream
 
 

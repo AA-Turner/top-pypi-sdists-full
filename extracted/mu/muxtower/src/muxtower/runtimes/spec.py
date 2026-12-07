@@ -11,11 +11,11 @@ from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from muxtower.agents.logins.registry import LOGIN_ADAPTERS
 from muxtower.matching import TIMED_OUT, Unfinished
-from muxtower.runtimes.models import APPROVABLE_STATES, AgentState, Option, Queue
+from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
 
 logger = logging.getLogger("muxtower.runtimes")
@@ -64,6 +64,11 @@ class RuleConfig(BaseModel):
     # Look only at what is above the input box (`RuntimeConfig.prompt`), while it shows: the end of the
     # conversation, for a sign that only counts as the last thing said (an error the agent ended on).
     above_prompt: bool = False
+    takes_text: StrictBool = False
+    login: StrictBool = False
+    deliver_after: StrictBool = False
+    # This dialog replaces the normal input box, so it cannot be a panel above it.
+    replaces_prompt: StrictBool = False
     # What kind of prompt it is, when the app shows it its own way (`peer_message`: a message from another
     # agent session, held for the owner to deliver or deny), and who it is from: group 1 of `sender`.
     kind: str | None = None
@@ -71,6 +76,16 @@ class RuleConfig(BaseModel):
     # What it is about, for a rule that knows better than `[context] detail`: tried in their place, on the
     # same text (the dialog from its top line). A dialog the rules do not know by name says its title.
     detail: list[str] | None = None
+
+    @model_validator(mode="after")
+    def dialog_flags(self) -> "RuleConfig":
+        if (
+            self.takes_text or self.login or self.replaces_prompt or self.deliver_after
+        ) and self.state not in APPROVABLE_STATES:
+            raise ValueError("dialog flags require a dialog state")
+        if self.deliver_after and (self.takes_text or self.login):
+            raise ValueError("text and login dialogs cannot deliver held input")
+        return self
 
     @field_validator("pattern")
     @classmethod
@@ -223,6 +238,7 @@ class RuntimeConfig(BaseModel):
     # A hook that says "working" is believed until the screen has shown no sign of work for this many seconds
     # (0: always). For an agent whose hooks do not report every way a turn ends (Codex has no failure event).
     busy_stale_seconds: float = Field(default=0.0, ge=0)
+    hold_dialog_input: StrictBool = True
     rules: list[RuleConfig] = Field(default_factory=list)
     # Starting it again after its machine restarted (`sessions/interrupted.py`): what resumes a conversation
     # (followed by its id), and which options take a value, to tell them from a first prompt (never resent).
@@ -269,6 +285,9 @@ class Classification:
     detail: str | None = None
     kind: str | None = None  # the rule's `kind`
     sender: str | None = None
+    takes_text: bool = False
+    login: bool = False
+    deliver_after: bool = False
 
     @property
     def options(self) -> list[Option]:
@@ -331,7 +350,9 @@ class Runtime:
         self.rules = [(r, one(f"rule {r.name}", r.pattern, DOTALL)) for r in config.rules]
         self.senders = {r.name: one(f"rule {r.name} sender", r.sender, MULTILINE) for r in config.rules if r.sender}
         self.details = {r.name: each(f"rule {r.name} detail", r.detail) for r in config.rules if r.detail is not None}
+        self.deliver_after = frozenset(r.name for r, _ in self.rules if r.deliver_after)
         self.prompt = maybe("prompt", config.prompt, MULTILINE)
+        self.has_dialogs = self.prompt is not None or any(r.state in APPROVABLE_STATES for r, _ in self.rules)
         self.panel_rule = maybe("panel_rule", config.panel_rule)
         self.prefer = {state: each(f"approve.prefer.{state}", ps) for state, ps in config.approve.prefer.items()}
         self.default = each("approve.default", config.approve.default)
@@ -384,6 +405,8 @@ class Runtime:
         above = lines[:box] if isinstance(box, int) else lines
         slowest: tuple[str, float] | None = None
         for rule, pattern in self.rules:
+            if rule.replaces_prompt and box is not None:
+                continue
             seen = dialog if rule.state in APPROVABLE_STATES else above if rule.above_prompt else lines
             if seen is None:
                 continue
@@ -393,8 +416,19 @@ class Runtime:
             if slowest is None or took > slowest[1]:
                 slowest = (rule.name, took)
             if found:
-                menu = self.parse_menu(screen) if rule.state != AgentState.BUSY else None
+                menu = self.parse_menu(screen) if rule.state != AgentState.BUSY and not rule.takes_text else None
                 if rule.state in APPROVABLE_STATES and dialog is not None:
+                    if rule.takes_text or rule.login:
+                        # A text field can echo credentials. Its contents are never dialog detail.
+                        return Classification(
+                            rule.state,
+                            rule.name,
+                            menu,
+                            slowest,
+                            kind=rule.kind or (DIALOG if rule.takes_text else None),
+                            takes_text=rule.takes_text,
+                            login=rule.login,
+                        )
                     # A panel is read with the rule that frames it, as a dialog that took the whole screen is.
                     top = self._panel_top(lines, box)
                     framed = lines[top:box] if top is not None and isinstance(box, int) else dialog
@@ -402,7 +436,17 @@ class Runtime:
                     sender = None
                     if (said := self.senders.get(rule.name)) and (who := said.search("\n".join(dialog))):
                         sender = who.group(1).strip() or None
-                    return Classification(rule.state, rule.name, menu, slowest, tool, detail, rule.kind, sender)
+                    return Classification(
+                        rule.state,
+                        rule.name,
+                        menu,
+                        slowest,
+                        tool,
+                        detail,
+                        rule.kind,
+                        sender,
+                        deliver_after=rule.deliver_after,
+                    )
                 return Classification(rule.state, rule.name, menu, slowest)
         return Classification(self.config.default_state, None, None, slowest)
 
@@ -582,7 +626,24 @@ def _load_dir(directory: Path | resources.abc.Traversable, source: str) -> dict[
         if not entry.name.endswith(".toml"):
             continue
         try:
-            config = RuntimeConfig.model_validate(tomllib.loads(entry.read_text()))
+            data = tomllib.loads(entry.read_text())
+            rules = data.get("rules")
+            if isinstance(rules, list):
+                kept = []
+                for i, rule in enumerate(rules, 1):
+                    try:
+                        parsed = RuleConfig.model_validate(rule)
+                        ScreenPattern(parsed.name, parsed.pattern, DOTALL)
+                        if parsed.sender:
+                            ScreenPattern(parsed.name, parsed.sender, MULTILINE)
+                        for pattern in parsed.detail or []:
+                            ScreenPattern(parsed.name, pattern)
+                    except ValueError:
+                        logger.error("ignoring invalid rule %d in runtime file %s", i, entry.name)
+                        continue
+                    kept.append(parsed)
+                data["rules"] = kept
+            config = RuntimeConfig.model_validate(data)
             found[config.name] = Runtime(config, f"{source}:{entry.name}")
         except ValueError as exc:
             # A broken user file must not take the daemon down; log and keep the shipped default.

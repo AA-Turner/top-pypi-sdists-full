@@ -3510,6 +3510,53 @@ def test_sfn_integration_events_put_events(sfn, eb, sqs):
     assert "sfn.pipeline" in got
 
 
+@pytest.mark.auth_contract
+def test_sfn_integration_events_put_events_denied_to_role_contract(auth_enabled, sfn, eb, iam):
+    """Under AUTH=true an explicit Deny on the execution role fails events:putEvents; a Deny whose condition
+    excludes the entry's source does not."""
+    name = f"sfn-pe-deny-{_uuid_mod.uuid4().hex[:8]}"
+    eb.create_event_bus(Name=name)
+    trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+             "Principal": {"Service": "states.amazonaws.com"}, "Action": "sts:AssumeRole"}]}
+    role_arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps(trust))["Role"]["Arn"]
+    for policy, effect in (("allow", "Allow"), ("deny", "Deny")):
+        iam.put_role_policy(RoleName=name, PolicyName=policy, PolicyDocument=json.dumps({
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": effect, "Action": "events:PutEvents", "Resource": "*"}]}))
+    definition = json.dumps({"StartAt": "PutEvent", "States": {"PutEvent": {
+        "Type": "Task", "Resource": "arn:aws:states:::events:putEvents",
+        "Parameters": {"Entries": [{"Detail": "{}", "DetailType": "x", "EventBusName": name, "Source": "probe"}]},
+        "End": True}}})
+    sm_arn = sfn.create_state_machine(name=name, roleArn=role_arn, definition=definition)["stateMachineArn"]
+    try:
+        desc = _wait_sfn(sfn, sfn.start_execution(stateMachineArn=sm_arn)["executionArn"])
+        if auth_enabled:
+            assert desc["status"] == "FAILED"
+            assert desc["error"] == "EventBridge.AmazonEventBridgeException"
+            bus_arn = f"arn:aws:events:{sfn.meta.region_name}:000000000000:event-bus/{name}"
+            assert re.fullmatch(
+                rf"User: arn:aws:sts::000000000000:assumed-role/{name}/\w+ is not authorized to perform: "
+                rf"events:PutEvents on resource: {re.escape(bus_arn)} with an explicit deny in an identity-based "
+                r"policy \(Service: AmazonEventBridge; Status Code: 400; Error Code: AccessDeniedException; "
+                r"Request ID: [0-9a-f-]+; Proxy: null\)", desc["cause"]), desc["cause"]
+        else:
+            assert desc["status"] == "SUCCEEDED"
+
+        iam.put_role_policy(RoleName=name, PolicyName="deny", PolicyDocument=json.dumps({
+            "Version": "2012-10-17", "Statement": [{
+                "Effect": "Deny", "Action": "events:PutEvents", "Resource": "*",
+                "Condition": {"StringNotEquals": {"events:source": "probe"}}}]}))
+        desc = _wait_sfn(sfn, sfn.start_execution(stateMachineArn=sm_arn)["executionArn"])
+        assert desc["status"] == "SUCCEEDED"
+        assert json.loads(desc["output"])["FailedEntryCount"] == 0
+    finally:
+        sfn.delete_state_machine(stateMachineArn=sm_arn)
+        for policy in iam.list_role_policies(RoleName=name)["PolicyNames"]:
+            iam.delete_role_policy(RoleName=name, PolicyName=policy)
+        iam.delete_role(RoleName=name)
+        eb.delete_event_bus(Name=name)
+
+
 def test_sfn_unimplemented_optimized_integration_fails_loudly(sfn_sync):
     """An optimized service integration MiniStack does not implement must FAIL
     the execution, not silently echo the input back as SUCCEEDED (#1443
@@ -12718,3 +12765,64 @@ def test_sfn_http_task_compression_json_quirks_jsonata_and_history(sfn, sfn_sync
                 sfn.delete_state_machine(stateMachineArn=sm_arn)
     finally:
         server.shutdown()
+
+
+def test_sfn_aws_sdk_lambda_put_resource_policy_and_get_policy(sfn_sync, lam):
+    """aws-sdk:lambda putResourcePolicy writes the policy getPolicy reads back."""
+    suffix = _uuid_mod.uuid4().hex[:8]
+    fn = f"sfn-sdk-lambda-policy-{suffix}"
+    function_arn = lam.create_function(
+        FunctionName=fn,
+        Runtime="python3.12",
+        Role=_LAMBDA_ROLE,
+        Handler="index.handler",
+        Code={"ZipFile": _make_zip("def handler(e, c): return {'ok': True}")},
+    )["FunctionArn"]
+    definition = json.dumps({
+        "StartAt": "Build",
+        "States": {
+            "Build": {
+                "Type": "Pass",
+                "Parameters": {
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Sid": "DenyInvocationExceptProvisioner",
+                        "Effect": "Deny",
+                        "Principal": "*",
+                        "Action": ["lambda:InvokeFunction"],
+                        "Resource.$": "States.Array($.arn, States.Format('{}:*', $.arn))",
+                        "Condition": {"ArnNotEquals": {"aws:PrincipalArn": "arn:aws:iam::000000000000:role/provisioner"}},
+                    }],
+                },
+                "ResultPath": "$.policy",
+                "Next": "Put",
+            },
+            "Put": {
+                "Type": "Task",
+                "Resource": "arn:aws:states:::aws-sdk:lambda:putResourcePolicy",
+                "Parameters": {"ResourceArn.$": "$.arn", "Policy.$": "States.JsonToString($.policy)"},
+                "ResultPath": None,
+                "Next": "Read",
+            },
+            "Read": {
+                "Type": "Task",
+                "Resource": "arn:aws:states:::aws-sdk:lambda:getPolicy",
+                "Parameters": {"FunctionName.$": "$.arn"},
+                "ResultSelector": {"document.$": "States.StringToJson($.Policy)"},
+                "End": True,
+            },
+        },
+    })
+    sm_arn = sfn_sync.create_state_machine(
+        name=f"sfn-sdk-lambda-policy-{suffix}", definition=definition,
+        roleArn="arn:aws:iam::000000000000:role/sfn-role",
+    )["stateMachineArn"]
+    try:
+        resp = sfn_sync.start_sync_execution(stateMachineArn=sm_arn, input=json.dumps({"arn": function_arn}))
+        assert resp["status"] == "SUCCEEDED", resp
+        statements = json.loads(resp["output"])["document"]["Statement"]
+        assert [s["Sid"] for s in statements] == ["DenyInvocationExceptProvisioner"]
+        assert statements[0]["Resource"] == [function_arn, function_arn + ":*"]
+    finally:
+        sfn_sync.delete_state_machine(stateMachineArn=sm_arn)
+        lam.delete_function(FunctionName=fn)

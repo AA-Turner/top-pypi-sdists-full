@@ -238,9 +238,12 @@ from ministack.core.responses import (
     _request_account_id,
     fix_error_content_type,
     fix_success_content_type,
+    query_json_response,
     set_request_account_id,
     set_request_client_ip,
+    set_request_id,
     set_request_region,
+    wants_query_json,
 )
 from ministack.core.router import detect_service, extract_access_key_id, extract_region
 from ministack.core.sigv4 import decode_header_value
@@ -3197,6 +3200,13 @@ async def _dispatch_service_request(
             body = inflated
             routing_params = _routing_params(method, path, headers, body, query_params)
 
+    if service == "athena" and not headers.get("x-amz-target"):
+        rest = _get_module("athena").rest_json_request(method, path, query_params, body)
+        if rest is not None:
+            headers = {**headers, "x-amz-target": rest[0]}
+            body = rest[1]
+            routing_params = _routing_params(method, path, headers, body, query_params)
+
     region = extract_region(headers)
 
     logger.debug("%s %s -> service=%s region=%s", method, path, service, region)
@@ -3236,6 +3246,7 @@ async def _dispatch_service_request(
             s3_access_point_resources,
             s3_foreign_denial_message,
             s3_service_context,
+            ssm_parameter_arns,
             verified_access_resource_arns,
         )
         from ministack.core.iam_evaluator import AuthError, enforce, pin_request_caller
@@ -3394,6 +3405,17 @@ async def _dispatch_service_request(
                     denied = enforce(
                         access_key, iam_action, service, region,
                         resource_arn=extra_arn, service_context={**service_context, **entry_context},
+                    )
+                    if denied:
+                        resource_arn = extra_arn
+                        break
+            # GetParameters is authorized on each parameter it names.
+            if service == "ssm" and not denied:
+                for extra_arn in ssm_parameter_arns(
+                        iam_action.split(":", 1)[-1], body, region, get_account_id())[1:]:
+                    denied = enforce(
+                        access_key, iam_action, service, region,
+                        resource_arn=extra_arn, service_context=service_context,
                     )
                     if denied:
                         resource_arn = extra_arn
@@ -3628,6 +3650,7 @@ async def app(scope, receive, send):
                            headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https")
 
     request_id = str(uuid.uuid4())
+    set_request_id(request_id)
 
     # If a /_ministack/reset is in flight, wait for it to finish before
     # serving this request. The lock is uncontended in steady state
@@ -3724,6 +3747,10 @@ async def app(scope, receive, send):
     status, resp_headers, resp_body = await _dispatch_service_request(
         method, path, headers, body, query_params, request_id
     )
+    if wants_query_json(headers):
+        params = _routing_params(method, path, headers, body, query_params)
+        status, resp_headers, resp_body = query_json_response(
+            detect_service(method, path, headers, params), params, headers, (status, resp_headers, resp_body))
     if head_path is not None:
         status, resp_headers, resp_body = _get_module("s3").format_head_response(
             head_path, headers, (status, resp_headers, resp_body))

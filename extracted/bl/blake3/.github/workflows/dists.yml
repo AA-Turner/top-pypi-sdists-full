@@ -95,7 +95,8 @@ jobs:
 
     permissions:
       contents: write  # softprops/action-gh-release
-      id-token: write  # pypa/gh-action-pypi-publish
+      id-token: write  # pypa/gh-action-pypi-publish, actions/attest-build-provenance
+      attestations: write  # actions/attest-build-provenance
 
     steps:
     - uses: actions/download-artifact@v8
@@ -106,13 +107,33 @@ jobs:
 
     - run: ls -ltra dist/
 
+    # verify with `gh attestation verify <file> -R oconnor663/blake3-py`
+    - uses: actions/attest-build-provenance@v4.2.2
+      with:
+        subject-path: dist/*
+
     - name: Upload release assets
-      uses: softprops/action-gh-release@v3.0.3
+      uses: softprops/action-gh-release@v3.0.5
       with:
         files: dist/*
 
     # trusted publisher in https://pypi.org/manage/project/blake3/settings/publishing/
     - name: Publish package distributions to PyPI
-      uses: pypa/gh-action-pypi-publish@v1.14.2
+      uses: pypa/gh-action-pypi-publish@v1.14.3
       with:
         skip-existing: true
+
+  comment:
+    needs: [publish]
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read  # apexskier/github-release-commenter
+      issues: write  # apexskier/github-release-commenter
+      pull-requests: write  # apexskier/github-release-commenter
+
+    steps:
+    - uses: apexskier/github-release-commenter@v1.4.1
+      with:
+        comment-template: |
+          Released {release_link}

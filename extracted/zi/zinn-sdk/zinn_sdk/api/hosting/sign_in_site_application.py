@@ -108,9 +108,10 @@ def sync_detailed(
     `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
     as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
     `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
-    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
-    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
-    row.
+    `SITE_NOT_SERVING` (409; `error.refusal` says why: `refusal.site.trialEnded`,
+    `refusal.site.suspendedUnpaid` or `refusal.site.notServing`), `PLATFORM_CANNOT_SSO` (422, the
+    hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in could not be prepared on the
+    server); none of them writes an audit row.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -157,9 +158,10 @@ def sync(
     `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
     as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
     `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
-    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
-    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
-    row.
+    `SITE_NOT_SERVING` (409; `error.refusal` says why: `refusal.site.trialEnded`,
+    `refusal.site.suspendedUnpaid` or `refusal.site.notServing`), `PLATFORM_CANNOT_SSO` (422, the
+    hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in could not be prepared on the
+    server); none of them writes an audit row.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -201,9 +203,10 @@ async def asyncio_detailed(
     `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
     as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
     `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
-    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
-    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
-    row.
+    `SITE_NOT_SERVING` (409; `error.refusal` says why: `refusal.site.trialEnded`,
+    `refusal.site.suspendedUnpaid` or `refusal.site.notServing`), `PLATFORM_CANNOT_SSO` (422, the
+    hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in could not be prepared on the
+    server); none of them writes an audit row.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -248,9 +251,10 @@ async def asyncio(
     `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
     as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
     `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
-    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
-    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
-    row.
+    `SITE_NOT_SERVING` (409; `error.refusal` says why: `refusal.site.trialEnded`,
+    `refusal.site.suspendedUnpaid` or `refusal.site.notServing`), `PLATFORM_CANNOT_SSO` (422, the
+    hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in could not be prepared on the
+    server); none of them writes an audit row.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -30,6 +30,7 @@ from lovia.web.config import (  # noqa: E402
 )
 from lovia.web.mcp import MCPStatus  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
+from lovia.workspace import workspace_of  # noqa: E402
 
 
 def _lean() -> WebConfig:
@@ -229,7 +230,7 @@ def test_extra_body_rejects_runtime_owned_fields_and_non_objects(served) -> None
 async def test_a_save_that_failed_to_write_is_applied_on_retry(
     served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from lovia.web.config import runtime as runtime_module
+    from lovia.web.config import models as models_module
 
     client, runtime, app = served
     _add_model(client, id="chat")
@@ -240,17 +241,17 @@ async def test_a_save_that_failed_to_write_is_applied_on_retry(
     def full_disk(*args: Any, **kwargs: Any) -> None:
         raise OSError("disk full")
 
-    save = runtime_module.save_config
-    monkeypatch.setattr(runtime_module, "save_config", full_disk)
+    save = models_module.save_config
+    monkeypatch.setattr(models_module, "save_config", full_disk)
     with pytest.raises(OSError):
-        await runtime.apply(wanted)
+        await runtime.models.apply(wanted)
     assert runtime.config.roles.aux is None  # not adopted
-    monkeypatch.setattr(runtime_module, "save_config", save)
-    await runtime.apply(wanted)
+    monkeypatch.setattr(models_module, "save_config", save)
+    await runtime.models.apply(wanted)
     assert getattr(app.state.deps.title_model, "model", None) == "gpt-small"
 
 
-def test_aux_role_serves_titles_and_followups_with_its_extras(served) -> None:
+def test_aux_role_serves_titles_with_its_extras(served) -> None:
     client, _runtime, app = served
     _add_model(client, id="chat")
     _add_model(
@@ -262,7 +263,6 @@ def test_aux_role_serves_titles_and_followups_with_its_extras(served) -> None:
     )
     client.put("/api/config/roles", json={"aux": "quiet"})
     deps = app.state.deps
-    assert deps.title_model is deps.followup_model
     assert getattr(deps.title_model, "model", None) == "gpt-small"
     assert deps.title_model._extra_body == {
         "chat_template_kwargs": {"enable_thinking": False}
@@ -275,9 +275,9 @@ def test_aux_role_serves_titles_and_followups_with_its_extras(served) -> None:
 
     retired.aclose = aclose  # type: ignore[method-assign]
     client.put("/api/config/roles", json={"aux": None})
-    assert deps.title_model is None and deps.followup_model is None
+    assert deps.title_model is None
     # The replaced aux provider is retired like the main one (after the
-    # grace period for a title/follow-up call caught mid-swap).
+    # grace period for a title call caught mid-swap).
     assert closed.wait(timeout=5.0)
 
 
@@ -681,8 +681,8 @@ def test_a_model_keeps_its_proxy_setting_and_tests_with_the_form_s(
     # A chat on it gets a provider routed as it says; unset, through the
     # proxy, as Settings → General does by default.
     lovia = client.app.state.deps.agents["lovia"]
-    assert runtime.on_model(lovia, "in").model._trust_env is True
-    assert runtime.on_model(lovia, "out").model._trust_env is False
+    assert runtime.models.on_model(lovia, "in").model._trust_env is True
+    assert runtime.models.on_model(lovia, "out").model._trust_env is False
 
     seen: list[object] = []
 
@@ -818,7 +818,7 @@ def test_token_auth_lifts_the_host_restriction(
         titles=False,
         token="sesame",
     )
-    assert runtime.require_local_host is False
+    assert runtime.models.require_local_host is False
     with TestClient(app, base_url="http://proxy.example") as client:
         headers = {"Authorization": "Bearer sesame"}
         assert (
@@ -857,7 +857,7 @@ def _served_with(
 
 
 async def test_run_settings_apply_to_the_next_run(served) -> None:
-    from lovia.web.followups import FollowupRequest
+    from lovia.web.followups import ASK_LINKS
 
     client, runtime, app = served
     _add_model(client)
@@ -865,11 +865,13 @@ async def test_run_settings_apply_to_the_next_run(served) -> None:
     # The web's turn limit and retries, where the file sets none.
     assert deps.max_turns_for("lovia") == 500
     assert deps.agents["lovia"].retry.max_attempts == 6
+    told = deps.chat_agent(deps.agents["lovia"], None)
+    assert told._fragments[-1](None) == ASK_LINKS
     res = client.put(ASSISTANT, json={"followups": False})
     assert res.status_code == 200, res.text
     assert res.json()["config"]["assistant"]["followups"] is False
-    asked = FollowupRequest(session_id="s", agent="lovia")
-    assert await runtime.followups(asked) == []
+    agent = deps.agents["lovia"]
+    assert deps.chat_agent(agent, None) is agent
 
 
 async def test_the_limits_are_the_files_to_set(served) -> None:
@@ -881,7 +883,9 @@ async def test_the_limits_are_the_files_to_set(served) -> None:
     assistant = runtime.config.assistant.model_copy(
         update={"max_turns": 7, "max_retries": 2}
     )
-    await runtime.apply(runtime.config.model_copy(update={"assistant": assistant}))
+    await runtime.models.apply(
+        runtime.config.model_copy(update={"assistant": assistant})
+    )
     deps = app.state.deps
     assert deps.max_turns_for("lovia") == 7
     assert deps.agents["lovia"].retry.max_attempts == 3
@@ -913,7 +917,6 @@ def test_a_save_keeps_what_create_app_was_given_and_it_left_alone(
         config_runtime=runtime,
         max_turns=200,
         title_model=titler,
-        followup_model=titler,
         titles=False,
     )
     with TestClient(app, base_url="http://localhost") as client:
@@ -925,7 +928,7 @@ def test_a_save_keeps_what_create_app_was_given_and_it_left_alone(
         assert deps.max_turns_for("mine") == 200
         assert client.put(ASSISTANT, json={"search": False}).status_code == 200
         assert deps.max_turns_for("mine") == 200
-        assert deps.title_model is deps.followup_model is titler
+        assert deps.title_model is titler
         # A save that changes one replaces it.
         _add_model(
             client, id="quiet", model="openai:gpt-small", api_key="sk-q-12345678"
@@ -975,7 +978,7 @@ async def test_the_first_save_that_serves_brings_the_aux_model_up(
             ]
         }
     )
-    await runtime.apply(keyed, persist=False)
+    await runtime.models.apply(keyed, persist=False)
     # The aux role is unchanged, but nothing served it until now.
     assert getattr(app.state.deps.title_model, "model", None) == "gpt-small"
 
@@ -1005,13 +1008,13 @@ def test_mode_change_rebuilds_the_agent_and_spares_a_held_copy(served) -> None:
     _add_model(client)
     deps = app.state.deps
     held = deps.agents["lovia"]  # what an in-flight run would be holding
-    assert held.workspace.policy.write == "allow"  # coding by default
+    assert workspace_of(held).policy.write == "allow"  # coding by default
     res = client.put(ASSISTANT, json={"mode": "readonly"})
     assert res.status_code == 200, res.text
     assistant = res.json()["config"]["assistant"]
     assert assistant["mode"] == assistant["effective_mode"] == "readonly"
-    assert deps.agents["lovia"].workspace.policy.write == "deny"
-    assert held.workspace.policy.write == "allow"  # untouched
+    assert workspace_of(deps.agents["lovia"]).policy.write == "deny"
+    assert workspace_of(held).policy.write == "allow"  # untouched
     saved = json.loads(runtime.loaded.path.read_text())
     assert saved["assistant"]["mode"] == "readonly"
     # What a new chat starts in.
@@ -1022,10 +1025,12 @@ def test_auto_allow_change_reaches_the_command_policy(served) -> None:
     client, _runtime, app = served
     _add_model(client)
     deps = app.state.deps
-    assert deps.agents["lovia"].workspace.policy.decide_command("ls").action == "allow"
+    policy = workspace_of(deps.agents["lovia"]).policy
+    assert policy.decide_command("ls").action == "allow"
     res = client.put(ASSISTANT, json={"auto_allow": []})
     assert res.status_code == 200, res.text
-    assert deps.agents["lovia"].workspace.policy.decide_command("ls").action == "ask"
+    policy = workspace_of(deps.agents["lovia"]).policy
+    assert policy.decide_command("ls").action == "ask"
 
 
 def test_assistant_settings_apply(served, tmp_path: Path) -> None:
@@ -1241,7 +1246,7 @@ def test_read_only_config_boots_and_refuses_every_write(
 ) -> None:
     client, runtime = _served_with(monkeypatch, tmp_path, Deployment())
     monkeypatch.setattr(storage, "config_writable", lambda path: False)
-    monkeypatch.setattr("lovia.web.config.runtime.config_writable", lambda path: False)
+    monkeypatch.setattr("lovia.web.config.models.config_writable", lambda path: False)
     with client:
         cfg = client.get("/api/config").json()
         assert cfg["writable"] is False
@@ -1283,4 +1288,4 @@ def test_settings_save_before_any_model_and_apply_when_one_arrives(served) -> No
     assert saved["version"] == 4
     assert saved["assistant"]["mode"] == "readonly"
     _add_model(client)
-    assert app.state.deps.agents["lovia"].workspace.policy.write == "deny"
+    assert workspace_of(app.state.deps.agents["lovia"]).policy.write == "deny"

@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class SeoClientOrderInputSearchEnginesItem(StrEnum):
+    BING = "bing"
     GOOGLE = "google"
     NAVER = "naver"
 

@@ -3,14 +3,14 @@
 
 import json
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from clanganalyzer import shell_split
 
-__all__ = ["classify_source", "Compilation", "CompilationDatabase"]
+__all__ = ["Compilation", "CompilationDatabase", "classify_source"]
 
 
 @dataclass(frozen=True)
@@ -33,13 +33,16 @@ class CompilationEntry:
         directory = entry["directory"]
         file = entry["file"]
 
-        # Handle both "command" (string) and "arguments" (list) formats
-        if "command" in entry:
-            arguments = shell_split(entry["command"])
-        else:
+        # Handle both "arguments" (list) and "command" (string) formats,
+        # prefer "arguments" as the specification says
+        if "arguments" in entry:
             arguments = entry["arguments"]
             if not isinstance(arguments, list):
                 arguments = [arguments]
+        elif os.name == "nt":
+            arguments = _split_windows(entry["command"])
+        else:
+            arguments = shell_split(entry["command"])
 
         return cls(directory=directory, file=file, arguments=arguments)
 
@@ -77,10 +80,8 @@ class Compilation:
 
         # Determine compiler type from executable name
         executable = os.path.basename(arguments[0])
-        if any(pattern in executable for pattern in ["c++", "cxx", "g++", "clang++"]):
-            compiler_type = "c++"
-        else:
-            compiler_type = "c"
+        is_cxx = any(pattern in executable for pattern in ["c++", "cxx", "g++", "clang++"])
+        compiler_type = "c++" if is_cxx else "c"
 
         # Return all arguments except the compiler executable as flags
         # The analyzer will reconstruct the command as needed
@@ -106,7 +107,7 @@ class CompilationDatabase:
         :param filename: Path to compilation database JSON file
         :returns: Iterator of Compilation objects
         """
-        with open(filename) as handle:
+        with open(filename, encoding="utf-8") as handle:
             entries = json.load(handle)
 
         for entry_data in entries:
@@ -116,27 +117,74 @@ class CompilationDatabase:
     @staticmethod
     def file_commonprefix(filename: str) -> Path | None:
         """Create file prefix from a compilation database entries."""
-        with open(filename) as handle:
-            return _commonprefix(item["file"] for item in json.load(handle))
+        with open(filename, encoding="utf-8") as handle:
+            return _commonprefix(os.path.normpath(os.path.join(item["directory"], item["file"])) for item in json.load(handle))
 
 
-def _commonprefix(files: Iterator[str]) -> Path | None:
-    """Fixed version of os.path.commonprefix.
+def _commonprefix(files: Iterable[str]) -> Path | None:
+    """Find the common directory of the given files.
 
     :param files: list of file names.
-    :return: the longest path prefix that is a prefix of all files, or None if no common prefix."""
-    result = None
-    for current in files:
-        if result is not None:
-            result = os.path.commonprefix([result, current])
-        else:
-            result = current
-
-    if result is None or result == "":
+    :return: the longest common directory of all files, or None if no common directory."""
+    directories = [os.path.dirname(file) for file in files]
+    if not directories:
         return None
-    elif not os.path.isdir(result):
-        return Path(os.path.dirname(result))
-    return Path(os.path.abspath(result))
+    try:
+        return Path(os.path.commonpath(directories))
+    except ValueError:
+        # mix of absolute and relative paths, or different drives
+        return None
+
+
+def _split_windows(string: str) -> list[str]:
+    """Split a command string into arguments by the Windows rules.
+
+    Follows CommandLineToArgvW, as clang does on Windows: backslashes are
+    literal unless followed by a quote, 2n backslashes and a quote give n
+    backslashes and the quote toggles quoting, 2n+1 backslashes and a quote
+    give n backslashes and a literal quote. Two quotes inside quotes give a
+    literal quote."""
+    result: list[str] = []
+    current: list[str] = []
+    in_token = False
+    quoted = False
+    index = 0
+    while index < len(string):
+        char = string[index]
+        if char in " \t\r\n" and not quoted:
+            if in_token:
+                result.append("".join(current))
+                current = []
+                in_token = False
+            index += 1
+            continue
+        in_token = True
+        if char == "\\":
+            end = index
+            while end < len(string) and string[end] == "\\":
+                end += 1
+            count = end - index
+            if end < len(string) and string[end] == '"':
+                current.append("\\" * (count // 2))
+                if count % 2:
+                    current.append('"')
+                    end += 1
+            else:
+                current.append("\\" * count)
+            index = end
+        elif char == '"':
+            if quoted and string[index + 1 : index + 2] == '"':
+                current.append('"')
+                index += 1
+            else:
+                quoted = not quoted
+            index += 1
+        else:
+            current.append(char)
+            index += 1
+    if in_token:
+        result.append("".join(current))
+    return result
 
 
 def classify_source(filename: str, c_compiler: bool = True) -> str | None:

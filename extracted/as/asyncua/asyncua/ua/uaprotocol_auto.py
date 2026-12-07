@@ -1,7 +1,7 @@
 from __future__ import annotations
 """
 Autogenerate code from xml spec
-Date:2026-05-16 06:47:19.383822+00:00
+Date:2026-12-04 11:50:26.811655+00:00
 """
 
 from datetime import datetime, timezone
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from asyncua.ua.uatypes import SByte, Byte, Bytes, ByteString, Int16, Int32, Int64, UInt16, UInt32
 from asyncua.ua.uatypes import UInt64, Boolean, Float, Double, Null, String, CharArray, DateTime, Guid
-from asyncua.ua.uatypes import AccessLevel, EventNotifier
+from asyncua.ua.uatypes import AccessLevel, EventNotifier, get_win_epoch
 from asyncua.ua.uatypes import LocalizedText, Variant, QualifiedName, StatusCode, DataValue
 from asyncua.ua.uatypes import RelativePath, RelativePathElement
 from asyncua.ua.uatypes import NodeId, FourByteNodeId, ExpandedNodeId, ExtensionObject, DiagnosticInfo
@@ -2714,6 +2714,23 @@ class PortableQualifiedName:
 
 
 @dataclass(slots=True)
+class PortableNodeId:
+    """
+    https://reference.opcfoundation.org/v105/Core/docs/Part5/12.38
+
+    :ivar NamespaceUri:
+    :vartype NamespaceUri: String
+    :ivar Identifier:
+    :vartype Identifier: NodeId
+    """
+
+    data_type = NodeId(ObjectIds.PortableNodeId)
+
+    NamespaceUri: 'ua.String' = None
+    Identifier: 'ua.NodeId' = field(default_factory=lambda: NodeId())
+
+
+@dataclass(slots=True)
 class UnsignedRationalNumber:
     """
     https://reference.opcfoundation.org/v105/Core/docs/Part5/12.40
@@ -4122,6 +4139,7 @@ class LogRecord:
 
     data_type = NodeId(ObjectIds.LogRecord)
 
+    Encoding: 'ua.UInt32' = field(default=0, repr=False, init=False, compare=False)
     Time: 'ua.DateTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Severity: 'ua.UInt16' = 0
     EventType: 'ua.NodeId | None' = None
@@ -6998,7 +7016,7 @@ class ViewDescription:
     data_type = NodeId(ObjectIds.ViewDescription)
 
     ViewId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
+    Timestamp: 'ua.UtcTime' = field(default_factory=get_win_epoch)
     ViewVersion: 'ua.UInt32' = 0
 
 
@@ -10135,7 +10153,7 @@ class SessionSecurityDiagnosticsDataType:
     ClientUserIdOfSession: 'ua.String' = None
     ClientUserIdHistory: 'list[ua.String]' = field(default_factory=list)
     AuthenticationMechanism: 'ua.String' = None
-    Encoding: Byte = field(default=0, repr=False, init=False, compare=False)
+    Encoding: 'ua.String' = None
     TransportProtocol: 'ua.String' = None
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
     SecurityPolicyUri: 'ua.String' = None
@@ -10788,6 +10806,9 @@ typeid_by_extension_objects[SimpleTypeDescription] = nid
 nid = FourByteNodeId(ObjectIds.PortableQualifiedName_Encoding_DefaultBinary)
 extension_objects_by_typeid[nid] = PortableQualifiedName
 typeid_by_extension_objects[PortableQualifiedName] = nid
+nid = FourByteNodeId(ObjectIds.PortableNodeId_Encoding_DefaultBinary)
+extension_objects_by_typeid[nid] = PortableNodeId
+typeid_by_extension_objects[PortableNodeId] = nid
 nid = FourByteNodeId(ObjectIds.UnsignedRationalNumber_Encoding_DefaultBinary)
 extension_objects_by_typeid[nid] = UnsignedRationalNumber
 typeid_by_extension_objects[UnsignedRationalNumber] = nid

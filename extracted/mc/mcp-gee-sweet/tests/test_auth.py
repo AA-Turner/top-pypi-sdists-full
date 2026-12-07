@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import os
 import socket
 import threading
 import time
@@ -29,6 +30,8 @@ from mcp_gee_sweet.auth import (
     get_lifespan_context,
     spreadsheet_lifespan,
 )
+
+from .fakes import posix_only
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -834,6 +837,7 @@ class TestConsentRequired:
         flow.assert_not_called()
         assert json.loads(token_path.read_text()) == {"token": "old"}
 
+    @posix_only
     def test_refreshed_token_is_rewritten_owner_only(self, monkeypatch, tmp_path):
         token_path = self._setup(monkeypatch, tmp_path)
         token_path.write_text(json.dumps({"token": "old"}))
@@ -902,7 +906,7 @@ class TestServeConsent:
             thread, box = self._serve_in_thread(flow, 30, threading.Event())
             redirect = self._wait_for_redirect_uri(flow)
             with urllib.request.urlopen(f"{redirect}?code=c&state=st", timeout=5) as resp:
-                assert b"completed" in resp.read()
+                assert resp.read() == auth_module._CONSENT_SUCCESS_PAGE.encode()
             thread.join(5)
         assert box == {"result": flow.credentials}
         flow.fetch_token.assert_called_once_with(
@@ -916,6 +920,70 @@ class TestServeConsent:
         port = int(redirect.rstrip("/").rsplit(":", 1)[1])
         with pytest.raises(OSError):
             socket.create_connection(("localhost", port), timeout=1).close()
+
+    def test_the_callback_serves_the_styled_success_page_as_html(self, monkeypatch):
+        # #1564: a realistic code, not the redaction artifact the test used to
+        # send, and the exchange's authorization_response is asserted like its
+        # sibling — serving the page and handing the uri to fetch_token are
+        # both this callback's contract.
+        monkeypatch.setattr(auth_module, "_CONSENT_POLL_SECONDS", 0.05)
+        flow = self._flow()
+        with patch.object(auth_module.webbrowser, "get", side_effect=webbrowser.Error("none")):
+            thread, box = self._serve_in_thread(flow, 30, threading.Event())
+            redirect = self._wait_for_redirect_uri(flow)
+            with urllib.request.urlopen(f"{redirect}?code=fake-code&state=st", timeout=5) as resp:
+                assert resp.headers["Content-Type"].startswith("text/html")
+                assert resp.read() == auth_module._CONSENT_SUCCESS_PAGE.encode()
+            thread.join(5)
+        assert box == {"result": flow.credentials}
+        flow.fetch_token.assert_called_once_with(
+            authorization_response=f"{redirect.replace('http', 'https', 1)}?code=fake-code&state=st"
+        )
+
+    def test_a_malformed_host_still_gets_a_page_not_a_traceback(self):
+        # #1564: urlsplit() of the request uri raises ValueError on a Host
+        # like "[x" — the page choice reads QUERY_STRING instead, so the
+        # callback answers with a page rather than a 500 and a traceback.
+        app = auth_module._CallbackApp()
+        environ = {
+            "wsgi.url_scheme": "http",
+            "HTTP_HOST": "[x",
+            "PATH_INFO": "/",
+            "QUERY_STRING": "code=fake-code&state=st",
+        }
+        body = b"".join(app(environ, lambda status, headers: None))
+        assert body == auth_module._CONSENT_SUCCESS_PAGE.encode()
+
+    def test_a_cancelled_consent_does_not_read_as_authorized(self, monkeypatch):
+        # #1513 review: the callback answers the browser before the token
+        # exchange, so a declined consent (?error=access_denied) must not be
+        # told it is authorized.
+        monkeypatch.setattr(auth_module, "_CONSENT_POLL_SECONDS", 0.05)
+        flow = self._flow()
+        with patch.object(auth_module.webbrowser, "get", side_effect=webbrowser.Error("none")):
+            thread, _box = self._serve_in_thread(flow, 30, threading.Event())
+            redirect = self._wait_for_redirect_uri(flow)
+            with urllib.request.urlopen(
+                f"{redirect}?error=access_denied&state=st", timeout=5
+            ) as resp:
+                assert resp.headers["Content-Type"].startswith("text/html")
+                body = resp.read()
+            thread.join(5)
+        assert body == auth_module._CONSENT_CANCELLED_PAGE.encode()
+        assert b"mcp-gee-sweet is authorized" not in body
+
+    def test_a_callback_without_a_code_gets_the_cancelled_page(self):
+        # Same rule for a stray request that carries no code at all.
+        app = auth_module._CallbackApp()
+        environ = {
+            "wsgi.url_scheme": "http",
+            "HTTP_HOST": "localhost:0",
+            "PATH_INFO": "/",
+            "QUERY_STRING": "state=st",
+        }
+        body = b"".join(app(environ, lambda status, headers: None))
+        assert app.request_uri.endswith("?state=st")
+        assert body == auth_module._CONSENT_CANCELLED_PAGE.encode()
 
     def test_stop_ends_the_wait_and_closes_the_port(self, monkeypatch):
         monkeypatch.setattr(auth_module, "_CONSENT_POLL_SECONDS", 0.05)
@@ -953,7 +1021,9 @@ class TestServeConsent:
             thread, box = self._serve_in_thread(flow, 0.5, threading.Event())
             redirect = self._wait_for_redirect_uri(flow)
             port = int(redirect.rstrip("/").rsplit(":", 1)[1])
-            silent = socket.create_connection(("localhost", port), timeout=5)
+            # 127.0.0.1, where the IPv4 server listens: "localhost" tries ::1 first,
+            # and Windows takes ~2 s to report that refused, past the deadline.
+            silent = socket.create_connection(("127.0.0.1", port), timeout=5)
             try:
                 thread.join(3)
                 assert not thread.is_alive(), "the silent connection held off the timeout"
@@ -961,6 +1031,35 @@ class TestServeConsent:
                 silent.close()
         assert isinstance(box.get("error"), auth_module.WSGITimeoutError)
         assert "Traceback" not in capsys.readouterr().err
+
+
+class TestConsentSuccessPage:
+    def test_names_the_server_and_the_next_step(self):
+        page = auth_module._CONSENT_SUCCESS_PAGE
+        # #1564: the callback answers before the token exchange runs, so the
+        # page reports the authorization, not the exchange's outcome.
+        assert "mcp-gee-sweet" in page
+        assert "Authorization received" in page
+        assert "mcp-gee-sweet is authorized" not in page
+        assert "You may close this window and go back to your MCP client." in page
+
+    def test_self_contained_and_light_and_dark(self):
+        page = auth_module._CONSENT_SUCCESS_PAGE
+        assert "prefers-color-scheme:dark" in page
+        # No external assets: the page carries its own style and fetches nothing.
+        assert "http" not in page
+        assert "src=" not in page
+        assert "href=" not in page
+
+    def test_the_cancelled_page_is_self_contained_and_reads_as_unfinished(self):
+        page = auth_module._CONSENT_CANCELLED_PAGE
+        assert "Consent not completed" in page
+        assert "mcp-gee-sweet is authorized" not in page
+        assert "prefers-color-scheme:dark" in page
+        # No external assets: the page carries its own style and fetches nothing.
+        assert "http" not in page
+        assert "src=" not in page
+        assert "href=" not in page
 
 
 class TestConsentOffEventLoop:
@@ -1464,7 +1563,8 @@ class TestLifespanDegradesOnConsentRequired:
             MagicMock(side_effect=Exception("adc.json was not found")),
         )
         assert ctx.unauthorized_message.startswith("run mcp-gee-sweet auth")
-        assert missing_sa in ctx.unauthorized_message
+        # The message shows the path as its repr, which doubles Windows' "\".
+        assert repr(missing_sa) in ctx.unauthorized_message
         assert "adc.json was not found" in ctx.unauthorized_message
 
     def test_degrading_turns_off_further_consent_attempts(self, monkeypatch):
@@ -1493,6 +1593,47 @@ class TestLifespanDegradesOnConsentRequired:
         assert healthy.auth_method == "oauth"
 
 
+class TestRunConsentFlow:
+    def _writable_paths(self, monkeypatch, tmp_path):
+        token_path = tmp_path / "token.json"
+        creds_path = tmp_path / "credentials.json"
+        creds_path.write_text("{}")
+        monkeypatch.setattr(auth_module, "TOKEN_PATH", str(token_path))
+        monkeypatch.setattr(auth_module, "CREDENTIALS_PATH", str(creds_path))
+        return token_path
+
+    def test_passes_a_plain_sentence_as_the_library_success_message(self, monkeypatch, tmp_path):
+        # #1513 review: google-auth-oauthlib's _RedirectWSGIApp answers every
+        # request as text/plain, so the terminal flow must not pass the HTML
+        # page — the browser would show its raw source.
+        token_path = self._writable_paths(monkeypatch, tmp_path)
+        fresh = MagicMock()
+        fresh.to_json.return_value = json.dumps({"token": "new"})
+        mock_flow = MagicMock()
+        mock_flow.run_local_server.return_value = fresh
+        with patch(
+            "mcp_gee_sweet.auth.InstalledAppFlow.from_client_secrets_file", return_value=mock_flow
+        ):
+            assert auth_module.run_consent_flow(["scope"], open_browser=False) is fresh
+        assert (
+            mock_flow.run_local_server.call_args.kwargs["success_message"]
+            is auth_module._CONSENT_SUCCESS_TEXT
+        )
+        assert "<" not in auth_module._CONSENT_SUCCESS_TEXT
+        assert json.loads(token_path.read_text())["token"] == "new"
+
+    def test_a_caller_success_message_wins(self, monkeypatch, tmp_path):
+        # The QA wrapper (scripts/oauth_setup.py) sets its own success_message.
+        self._writable_paths(monkeypatch, tmp_path)
+        mock_flow = MagicMock()
+        mock_flow.run_local_server.return_value.to_json.return_value = "{}"
+        with patch(
+            "mcp_gee_sweet.auth.InstalledAppFlow.from_client_secrets_file", return_value=mock_flow
+        ):
+            auth_module.run_consent_flow(["scope"], open_browser=False, success_message="QA page")
+        assert mock_flow.run_local_server.call_args.kwargs["success_message"] == "QA page"
+
+
 class TestRunAuthCommand:
     def test_runs_flow_for_required_scopes_and_saves_token(self, monkeypatch, tmp_path, capsys):
         token_path = tmp_path / "token.json"
@@ -1513,7 +1654,8 @@ class TestRunAuthCommand:
         m.assert_called_once_with(str(creds_path), auth_module.BASE_SCOPES)
         assert mock_flow.run_local_server.call_args.kwargs["open_browser"] is False
         assert json.loads(token_path.read_text())["token"] == "new"
-        assert token_path.stat().st_mode & 0o777 == 0o600
+        if os.name != "nt":  # Windows keeps no POSIX mode bits
+            assert token_path.stat().st_mode & 0o777 == 0o600
         assert str(token_path) in capsys.readouterr().out
 
     def test_missing_client_secrets_exits_nonzero(self, monkeypatch, tmp_path, capsys):

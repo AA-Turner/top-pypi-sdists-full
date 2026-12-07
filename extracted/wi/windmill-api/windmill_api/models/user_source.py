@@ -16,11 +16,14 @@ class UserSource:
         source (UserSourceSource): How the user was added to the workspace
         domain (Union[Unset, str]): The domain used for auto-invite (when source is 'domain')
         group (Union[Unset, str]): The instance group name (when source is 'instance_group')
+        self_joined (Union[Unset, bool]): False when another person added the user (source is 'manual'); apps then
+            render isolated for them unless they are an admin of the workspace or the app's author
     """
 
     source: UserSourceSource
     domain: Union[Unset, str] = UNSET
     group: Union[Unset, str] = UNSET
+    self_joined: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -28,6 +31,7 @@ class UserSource:
 
         domain = self.domain
         group = self.group
+        self_joined = self.self_joined
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -40,6 +44,8 @@ class UserSource:
             field_dict["domain"] = domain
         if group is not UNSET:
             field_dict["group"] = group
+        if self_joined is not UNSET:
+            field_dict["self_joined"] = self_joined
 
         return field_dict
 
@@ -52,10 +58,13 @@ class UserSource:
 
         group = d.pop("group", UNSET)
 
+        self_joined = d.pop("self_joined", UNSET)
+
         user_source = cls(
             source=source,
             domain=domain,
             group=group,
+            self_joined=self_joined,
         )
 
         user_source.additional_properties = d

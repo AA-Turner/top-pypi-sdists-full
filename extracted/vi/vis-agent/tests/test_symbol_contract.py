@@ -23,7 +23,7 @@ def declare(obj, name=None, *, ext=None):
         ext.tool(obj, name=name)
     else:
         ext.expose(obj, name=name)
-    return ext, ext.to_declaration()["symbols"][0]
+    return ext, ext._compile()._spec()["symbols"][0]
 
 
 def contract_of(obj, name=None, *, ext=None):
@@ -369,7 +369,7 @@ def test_method_tags_cover_checks_and_work_beyond_the_session(tag):
         ValueError, match="observation, mutation, verification, external"
     ):
         ext.method(Tools.act, tag="write")
-        ext.to_declaration()
+        ext._compile()._spec()
 
 
 def test_contract_matches_the_canonical_schema():
@@ -693,6 +693,7 @@ def test_doc_bounds_deep_schema_but_retains_full_nested_contract():
     for _ in range(40):
         deepest = deepest["fields"][0]["type"]
     assert deepest["fields"][0]["type"]["description"] == "Microseconds at source."
+    assert ext.to_declaration()["tools"][0]["contract"] == contract
     catalog = Catalog(ext)
     assert document in catalog.help("values").text
     deepest_spec = catalog.spec("values").returns

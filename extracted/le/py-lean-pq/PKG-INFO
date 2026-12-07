@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: py-lean-pq
-Version: 0.21.0
+Version: 0.22.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: 3.11
@@ -32,7 +32,7 @@ Python bindings for the leanXMSS and leanSPHINCS post-quantum signatures, their 
 
 <!-- x-release-please-start-version -->
 ```bash
-pip install py-lean-pq==0.21.0
+pip install py-lean-pq==0.22.0
 ```
 <!-- x-release-please-end -->
 

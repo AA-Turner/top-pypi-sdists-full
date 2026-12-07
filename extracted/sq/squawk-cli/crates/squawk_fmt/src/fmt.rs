@@ -506,23 +506,13 @@ fn build_conflict_target<'a>(ctx: &Ctx, target: ast::ConflictTarget) -> Doc<'a> 
 }
 
 fn build_conflict_index_item_list<'a>(ctx: &Ctx, items: &ast::ConflictIndexItemList) -> Doc<'a> {
-    let mut doc = items
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let item_docs = items.conflict_index_items().map(|item| {
-        let syntax = item.syntax().clone();
-        (
-            leading_comments(item.syntax()).append(build_conflict_index_item(ctx, &item)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(item_docs).unwrap_or_else(Doc::nil);
-    doc = doc
-        .append(wrap_body(ctx, body, items.r_paren_token().as_ref()))
-        .append(Doc::text(")"));
-    doc.group()
+    build_paren_list(
+        ctx,
+        items.l_paren_token(),
+        items.conflict_index_items(),
+        items.r_paren_token().as_ref(),
+        |item| build_conflict_index_item(ctx, item),
+    )
 }
 
 fn build_conflict_index_item<'a>(ctx: &Ctx, item: &ast::ConflictIndexItem) -> Doc<'a> {
@@ -530,7 +520,7 @@ fn build_conflict_index_item<'a>(ctx: &Ctx, item: &ast::ConflictIndexItem) -> Do
         build_collate_expr(ctx, &collate)
     } else {
         item.expr()
-            .map(|value| build_expr(ctx, value))
+            .map(|value| build_expr(ctx, &value))
             .unwrap_or_else(Doc::nil)
     };
     append_commented_path_ref(doc, item.op_class_ref())
@@ -617,7 +607,7 @@ fn build_delete<'a>(ctx: &Ctx, delete: &ast::Delete) -> Doc<'a> {
     if let Some(relation) = delete.relation_name() {
         doc = doc
             .append(space_before(relation.syntax()))
-            .append(build_relation_name(&relation));
+            .append(build_relation_name(ctx, &relation));
     }
     if let Some(for_portion_of) = delete.for_portion_of() {
         doc = doc
@@ -685,14 +675,9 @@ fn build_using_clause<'a>(ctx: &Ctx, using_clause: &ast::UsingClause) -> Doc<'a>
         .using_token()
         .map(|token| leading_comments(&token).append(Doc::text("using")))
         .unwrap_or_else(Doc::nil);
-    let items = using_clause.items().map(|item| {
-        let syntax = item.syntax().clone();
-        (
-            leading_comments(item.syntax()).append(build_from_list_item(ctx, item)),
-            syntax,
-        )
-    });
-    if let Some(items) = build_comma_separated_docs(items) {
+    if let Some(items) =
+        build_comma_separated_nodes(using_clause.items(), |item| build_from_list_item(ctx, item))
+    {
         doc = doc.append(Doc::space()).append(items.nest(ctx.indent));
     }
     doc
@@ -757,20 +742,14 @@ fn build_returning_option_list<'a>(ctx: &Ctx, options: &ast::ReturningOptionList
     if let Some(l_paren) = options.l_paren_token() {
         doc = doc.append(space_before(&l_paren)).append(Doc::text("("));
     }
-    let items = options.returning_options().map(|option| {
-        let syntax = option.syntax().clone();
-        (
-            leading_comments(option.syntax()).append(build_returning_option(option)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(options.returning_options(), build_returning_option)
+        .unwrap_or_else(Doc::nil);
     doc.append(wrap_body(ctx, body, options.r_paren_token().as_ref()))
         .append(Doc::text(")"))
         .group()
 }
 
-fn build_returning_option<'a>(option: ast::ReturningOption) -> Doc<'a> {
+fn build_returning_option<'a>(option: &ast::ReturningOption) -> Doc<'a> {
     let (keyword, as_token, name) = match option {
         ast::ReturningOption::ReturningOld(old) => ("old", old.as_token(), old.name()),
         ast::ReturningOption::ReturningNew(new) => ("new", new.as_token(), new.name()),
@@ -817,7 +796,7 @@ fn build_portion_target<'a>(ctx: &Ctx, target: ast::PortionTarget) -> Doc<'a> {
             if let Some(from) = range.from() {
                 doc = doc
                     .append(space_before(from.syntax()))
-                    .append(build_expr(ctx, from));
+                    .append(build_expr(ctx, &from));
             }
             if let Some(to_token) = range.to_token() {
                 doc = doc.append(space_before(&to_token)).append(Doc::text("to"));
@@ -825,7 +804,7 @@ fn build_portion_target<'a>(ctx: &Ctx, target: ast::PortionTarget) -> Doc<'a> {
             if let Some(to) = range.to() {
                 doc = doc
                     .append(space_before(to.syntax()))
-                    .append(build_expr(ctx, to));
+                    .append(build_expr(ctx, &to));
             }
             doc
         }
@@ -838,7 +817,7 @@ fn build_portion_target<'a>(ctx: &Ctx, target: ast::PortionTarget) -> Doc<'a> {
             if let Some(expr) = range.expr() {
                 doc = doc
                     .append(leading_comments(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             if let Some(r_paren) = range.r_paren_token() {
                 doc = doc.append(comments_before(&r_paren));
@@ -873,7 +852,7 @@ fn build_merge<'a>(ctx: &Ctx, merge: &ast::Merge) -> Doc<'a> {
             .then(|| trailing_comments(relation.syntax()));
         doc = doc
             .append(Doc::space())
-            .append(build_table_relation_name(&relation));
+            .append(build_table_relation_name(ctx, &relation));
         if let Some(trailing) = trailing {
             doc = doc.append(trailing);
         }
@@ -907,7 +886,7 @@ fn build_using_on_clause<'a>(ctx: &Ctx, using: &ast::UsingOnClause) -> Doc<'a> {
     if let Some(item) = using.from_list_item() {
         doc = doc
             .append(space_before(item.syntax()))
-            .append(build_from_list_item(ctx, item));
+            .append(build_from_list_item(ctx, &item));
     }
     if let Some(on_clause) = using.on_clause() {
         doc = doc
@@ -920,7 +899,7 @@ fn build_using_on_clause<'a>(ctx: &Ctx, using: &ast::UsingOnClause) -> Doc<'a> {
 fn build_on_clause<'a>(ctx: &Ctx, on_clause: &ast::OnClause) -> Doc<'a> {
     let mut doc = Doc::text("on");
     if let Some(expr) = on_clause.expr() {
-        doc = append_condition_body(ctx, doc, expr);
+        doc = append_condition_body(ctx, doc, &expr);
     }
     doc.group()
 }
@@ -1018,7 +997,7 @@ fn build_merge_when_not_matched_prefix<'a>(
 fn build_merge_condition<'a>(ctx: &Ctx, condition: &ast::MergeCondition) -> Doc<'a> {
     let mut doc = Doc::text("and");
     if let Some(expr) = condition.expr() {
-        doc = append_condition_body(ctx, doc, expr);
+        doc = append_condition_body(ctx, doc, &expr);
     }
     doc.group()
 }
@@ -1094,7 +1073,7 @@ fn build_update<'a>(ctx: &Ctx, update: &ast::Update) -> Doc<'a> {
     if let Some(relation) = update.relation_name() {
         doc = doc
             .append(space_before(relation.syntax()))
-            .append(build_relation_name(&relation));
+            .append(build_relation_name(ctx, &relation));
     }
     if let Some(for_portion_of) = update.for_portion_of() {
         doc = doc
@@ -1141,18 +1120,9 @@ fn build_set_clause<'a>(ctx: &Ctx, set_clause: &ast::SetClause) -> Doc<'a> {
             Ok(ast::SetColumn::SetSingleColumn(column)) => set_column_has_bracketed_expr(&column),
             _ => false,
         };
-        let items = columns.set_columns().map(|column| {
-            let syntax = column.syntax().clone();
-            (
-                leading_comments(column.syntax()).append(build_set_column(
-                    ctx,
-                    column,
-                    inline_bracketed_expr,
-                )),
-                syntax,
-            )
-        });
-        if let Some(items) = build_comma_separated_docs(items) {
+        if let Some(items) = build_comma_separated_nodes(columns.set_columns(), |column| {
+            build_set_column(ctx, column, inline_bracketed_expr)
+        }) {
             doc = append_clause_body(ctx, doc, columns.syntax(), items, inline_bracketed_expr);
         }
     }
@@ -1166,7 +1136,7 @@ fn set_column_has_bracketed_expr(column: &ast::SetSingleColumn) -> bool {
         .is_some_and(|expr| is_inline_bracketed_expr(&expr))
 }
 
-fn build_set_column<'a>(ctx: &Ctx, column: ast::SetColumn, bracketed_expr: bool) -> Doc<'a> {
+fn build_set_column<'a>(ctx: &Ctx, column: &ast::SetColumn, bracketed_expr: bool) -> Doc<'a> {
     match column {
         ast::SetColumn::SetSingleColumn(column) => {
             let mut doc = column
@@ -1216,23 +1186,13 @@ fn build_set_column<'a>(ctx: &Ctx, column: ast::SetColumn, bracketed_expr: bool)
 }
 
 fn build_column_target_list<'a>(ctx: &Ctx, targets: &ast::ColumnTargetList) -> Doc<'a> {
-    let mut doc = targets
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let items = targets.column_targets().map(|target| {
-        let syntax = target.syntax().clone();
-        (
-            leading_comments(target.syntax()).append(build_column_target(ctx, &target)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-    doc = doc
-        .append(wrap_body(ctx, body, targets.r_paren_token().as_ref()))
-        .append(Doc::text(")"));
-    doc.group()
+    build_paren_list(
+        ctx,
+        targets.l_paren_token(),
+        targets.column_targets(),
+        targets.r_paren_token().as_ref(),
+        |target| build_column_target(ctx, target),
+    )
 }
 
 fn build_column_target<'a>(ctx: &Ctx, target: &ast::ColumnTarget) -> Doc<'a> {
@@ -1268,7 +1228,7 @@ fn build_accessor<'a>(ctx: &Ctx, accessor: ast::Accessor) -> Doc<'a> {
         ast::Accessor::IndexAccessor(index) => {
             let body = index
                 .index()
-                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
                 .unwrap_or_else(Doc::nil);
             index
                 .l_brack_token()
@@ -1282,7 +1242,7 @@ fn build_accessor<'a>(ctx: &Ctx, accessor: ast::Accessor) -> Doc<'a> {
         ast::Accessor::SliceAccessor(slice) => {
             let mut body = slice
                 .start()
-                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
                 .unwrap_or_else(Doc::nil);
             if let Some(colon) = slice.colon_token() {
                 body = body.append(comments_before(&colon));
@@ -1291,7 +1251,7 @@ fn build_accessor<'a>(ctx: &Ctx, accessor: ast::Accessor) -> Doc<'a> {
             if let Some(end) = slice.end() {
                 body = body
                     .append(leading_comments(end.syntax()))
-                    .append(build_expr(ctx, end));
+                    .append(build_expr(ctx, &end));
             }
             slice
                 .l_brack_token()
@@ -1315,14 +1275,8 @@ fn build_set_expr_list<'a>(ctx: &Ctx, exprs: &ast::SetExprList) -> Doc<'a> {
     if let Some(l_paren) = exprs.l_paren_token() {
         doc = doc.append(comments_before(&l_paren)).append(Doc::text("("));
     }
-    let items = exprs.set_exprs().map(|expr| {
-        let syntax = expr.syntax().clone();
-        (
-            leading_comments(expr.syntax()).append(build_set_expr(ctx, &expr)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(exprs.set_exprs(), |expr| build_set_expr(ctx, expr))
+        .unwrap_or_else(Doc::nil);
     doc.append(wrap_body(ctx, body, exprs.r_paren_token().as_ref()))
         .append(Doc::text(")"))
         .group()
@@ -1330,7 +1284,7 @@ fn build_set_expr_list<'a>(ctx: &Ctx, exprs: &ast::SetExprList) -> Doc<'a> {
 
 fn build_set_expr<'a>(ctx: &Ctx, expr: &ast::SetExpr) -> Doc<'a> {
     if let Some(expr) = expr.expr() {
-        build_expr(ctx, expr)
+        build_expr(ctx, &expr)
     } else if let Some(default) = expr.default_token() {
         leading_comments(&default).append(Doc::text("default"))
     } else {
@@ -1351,7 +1305,7 @@ fn build_truncate<'a>(ctx: &Ctx, truncate: &ast::Truncate) -> Doc<'a> {
         let tables = join_comma_separated(
             table_list.table_relation_names().map(|relation| {
                 let syntax = relation.syntax().clone();
-                (build_table_relation_name(&relation), syntax)
+                (build_table_relation_name(ctx, &relation), syntax)
             }),
             TrailingComments::All,
         )
@@ -1359,7 +1313,7 @@ fn build_truncate<'a>(ctx: &Ctx, truncate: &ast::Truncate) -> Doc<'a> {
         doc = append_nested_clause(ctx, doc, table_list.syntax(), tables);
     }
 
-    if let Some(identity_action) = truncate.identity_action() {
+    for identity_action in truncate.identity_actions() {
         doc = doc
             .append(line_before(identity_action.syntax()))
             .append(build_keyword_node(identity_action.syntax()));
@@ -1375,7 +1329,7 @@ fn build_truncate<'a>(ctx: &Ctx, truncate: &ast::Truncate) -> Doc<'a> {
         .group()
 }
 
-fn build_table_relation_name<'a>(relation: &ast::TableRelationName) -> Doc<'a> {
+fn build_table_relation_name<'a>(ctx: &Ctx, relation: &ast::TableRelationName) -> Doc<'a> {
     let mut doc = leading_comments(relation.syntax());
     let has_only = relation.only_token().is_some();
 
@@ -1384,6 +1338,13 @@ fn build_table_relation_name<'a>(relation: &ast::TableRelationName) -> Doc<'a> {
             .append(leading_comments(&only_token))
             .append(Doc::text("only"));
     }
+    let mut name_doc = Doc::nil();
+    if let Some(table_name) = relation.table_name_ref() {
+        name_doc = name_doc.append(leading_comments(table_name.syntax()));
+        if let Some(path) = table_name.path_ref() {
+            name_doc = name_doc.append(build_path_ref(&path));
+        }
+    }
     if let Some(l_paren) = relation.l_paren_token() {
         doc = doc
             .append(if has_only {
@@ -1391,19 +1352,17 @@ fn build_table_relation_name<'a>(relation: &ast::TableRelationName) -> Doc<'a> {
             } else {
                 comments_before(&l_paren)
             })
-            .append(Doc::text("("));
-    }
-    if let Some(table_name) = relation.table_name_ref() {
-        if has_only && relation.l_paren_token().is_none() {
+            .append(
+                Doc::text("(")
+                    .append(wrap_body(ctx, name_doc, relation.r_paren_token().as_ref()))
+                    .append(Doc::text(")"))
+                    .group(),
+            );
+    } else {
+        if has_only {
             doc = doc.append(Doc::space());
         }
-        doc = doc.append(leading_comments(table_name.syntax()));
-        if let Some(path) = table_name.path_ref() {
-            doc = doc.append(build_path_ref(&path));
-        }
-    }
-    if let Some(r_paren) = relation.r_paren_token() {
-        doc = doc.append(comments_before(&r_paren)).append(Doc::text(")"));
+        doc = doc.append(name_doc);
     }
     if let Some(star) = relation.star_token() {
         doc = doc.append(space_before(&star)).append(Doc::text("*"));
@@ -1537,20 +1496,20 @@ fn build_trigger_event_list<'a>(ctx: &Ctx, events: &ast::TriggerEventList) -> Do
         return Doc::nil();
     };
     let mut previous_syntax = first.syntax().clone();
-    let mut doc = build_trigger_event(ctx, first);
+    let mut doc = build_trigger_event(ctx, &first);
     for event in events {
         doc = doc
             .append(trailing_comments(&previous_syntax))
             .append(Doc::line_or_space())
             .append(Doc::text("or"))
             .append(line_before(event.syntax()))
-            .append(build_trigger_event(ctx, event.clone()));
+            .append(build_trigger_event(ctx, &event));
         previous_syntax = event.syntax().clone();
     }
     doc.group()
 }
 
-fn build_trigger_event<'a>(ctx: &Ctx, event: ast::TriggerEvent) -> Doc<'a> {
+fn build_trigger_event<'a>(ctx: &Ctx, event: &ast::TriggerEvent) -> Doc<'a> {
     match event {
         ast::TriggerEvent::TriggerEventDelete(event) => build_keyword_node(event.syntax()),
         ast::TriggerEvent::TriggerEventInsert(event) => build_keyword_node(event.syntax()),
@@ -1560,14 +1519,9 @@ fn build_trigger_event<'a>(ctx: &Ctx, event: ast::TriggerEvent) -> Doc<'a> {
             if let Some(of) = event.of_token() {
                 doc = doc.append(space_before(&of)).append(Doc::text("of"));
             }
-            let columns = event.column_name_refs().map(|column| {
-                let syntax = column.syntax().clone();
-                (
-                    leading_comments(&syntax).append(build_name(&syntax)),
-                    syntax,
-                )
-            });
-            if let Some(columns) = build_comma_separated_docs(columns) {
+            if let Some(columns) = build_comma_separated_nodes(event.column_name_refs(), |column| {
+                build_name(column.syntax())
+            }) {
                 doc = doc.append(Doc::line_or_space().append(columns).nest(ctx.indent));
             }
             doc.group()
@@ -1618,7 +1572,7 @@ fn build_trigger_when_condition<'a>(ctx: &Ctx, condition: &ast::WhenCondition) -
     );
     let body = condition
         .expr()
-        .map(|expr| leading_comments(expr.syntax()).append(build_nested_expr(ctx, expr).group()))
+        .map(|expr| leading_comments(expr.syntax()).append(build_nested_expr(ctx, &expr).group()))
         .unwrap_or_else(Doc::nil);
     doc.append(Doc::text("("))
         .append(wrap_body(ctx, body, condition.r_paren_token().as_ref()))
@@ -1644,7 +1598,7 @@ fn build_create_transform<'a>(ctx: &Ctx, stmt: &ast::CreateTransform) -> Doc<'a>
             .append(Doc::text("for"));
     }
     if let Some(ty) = stmt.ty() {
-        doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, value));
+        doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, &value));
     }
     if let Some(language) = stmt.language_token() {
         doc = doc.append(
@@ -1665,14 +1619,10 @@ fn build_create_transform<'a>(ctx: &Ctx, stmt: &ast::CreateTransform) -> Doc<'a>
             .map(|l_paren| space_or_comments_before(&l_paren))
             .unwrap_or_else(Doc::space),
     );
-    let funcs = stmt.transform_funcs().map(|func| {
-        let syntax = func.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_transform_func(ctx, func)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(funcs).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(stmt.transform_funcs(), |func| {
+        build_transform_func(ctx, func)
+    })
+    .unwrap_or_else(Doc::nil);
     doc.append(Doc::text("("))
         .append(wrap_body(ctx, body, stmt.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -1680,7 +1630,7 @@ fn build_create_transform<'a>(ctx: &Ctx, stmt: &ast::CreateTransform) -> Doc<'a>
         .append(build_semicolon(stmt.semicolon_token()))
 }
 
-fn build_transform_func<'a>(ctx: &Ctx, func: ast::TransformFunc) -> Doc<'a> {
+fn build_transform_func<'a>(ctx: &Ctx, func: &ast::TransformFunc) -> Doc<'a> {
     let (prefix, sig) = match func {
         ast::TransformFunc::TransformFromFunc(func) => (
             build_keyword_tokens([
@@ -1788,13 +1738,7 @@ fn build_function_params<'a>(
     ctx: &Ctx,
     params: impl Iterator<Item = ast::Param>,
 ) -> Option<Doc<'a>> {
-    build_comma_separated_docs(params.map(|param| {
-        let syntax = param.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_function_param(ctx, &param)),
-            syntax,
-        )
-    }))
+    build_comma_separated_nodes(params, |param| build_function_param(ctx, param))
 }
 
 fn build_function_param<'a>(ctx: &Ctx, param: &ast::Param) -> Doc<'a> {
@@ -1836,7 +1780,7 @@ fn build_function_param<'a>(ctx: &Ctx, param: &ast::Param) -> Doc<'a> {
         if let Some(expr) = default.expr() {
             doc = doc
                 .append(space_before(expr.syntax()))
-                .append(build_expr(ctx, expr));
+                .append(build_expr(ctx, &expr));
         }
     }
     doc
@@ -1890,7 +1834,7 @@ fn build_function_option<'a>(ctx: &Ctx, option: ast::FuncOption) -> Doc<'a> {
     match option {
         ast::FuncOption::AsFuncOption(option) => build_as_function_option(&option),
         ast::FuncOption::CostFuncOption(option) => {
-            build_literal_function_option("cost", option.literal())
+            build_expr_function_option(ctx, "cost", option.expr())
         }
         ast::FuncOption::LanguageFuncOption(option) => {
             let mut doc = Doc::text("language");
@@ -1905,17 +1849,12 @@ fn build_function_option<'a>(ctx: &Ctx, option: ast::FuncOption) -> Doc<'a> {
             }
             doc
         }
-        ast::FuncOption::ResetFuncOption(option) => {
-            let mut doc = Doc::text("reset");
-            if let Some(all) = option.all_token() {
-                doc = doc.append(space_before(&all)).append(Doc::text("all"));
-            } else {
-                doc = append_commented_path_ref(doc, option.config_parameter_ref());
-            }
-            doc
-        }
+        ast::FuncOption::ResetFuncOption(option) => option
+            .reset_target()
+            .map(|target| build_reset_keyword(&target))
+            .unwrap_or_else(|| Doc::text("reset")),
         ast::FuncOption::RowsFuncOption(option) => {
-            build_literal_function_option("rows", option.literal())
+            build_expr_function_option(ctx, "rows", option.expr())
         }
         ast::FuncOption::SetFuncOption(option) => option
             .set_config_param()
@@ -1937,7 +1876,7 @@ fn build_function_option<'a>(ctx: &Ctx, option: ast::FuncOption) -> Doc<'a> {
                 if let Some(ty) = transform.ty() {
                     doc = doc
                         .append(space_before(ty.syntax()))
-                        .append(build_type(ctx, ty));
+                        .append(build_type(ctx, &ty));
                 }
                 (doc, syntax)
             });
@@ -1977,7 +1916,17 @@ fn build_atomic_body<'a>(ctx: &Ctx, options: &ast::AtomicBody) -> Doc<'a> {
     }
 
     for option in options.routine_body_stmts() {
-        let before_option = hard_line_before(option.syntax());
+        let comments = comment_run_before(option.syntax());
+        let is_empty_stmt = matches!(&option, ast::RoutineBodyStmt::Stmt(ast::Stmt::EmptyStmt(_)));
+        let before_option = if is_empty_stmt && !comments.is_empty() {
+            let (comment_doc, after) = comments.before_closing_delimiter(Doc::nil());
+            comments
+                .separator_before(Doc::hard_line())
+                .append(comment_doc)
+                .append(after)
+        } else {
+            comments.before_node(Doc::hard_line())
+        };
         let option_doc = match option {
             ast::RoutineBodyStmt::ReturnStmt(option) => build_return_stmt(ctx, &option),
             ast::RoutineBodyStmt::Stmt(stmt) => build_stmt(ctx, stmt),
@@ -2016,21 +1965,13 @@ fn build_checkpoint<'a>(ctx: &Ctx, checkpoint: &ast::Checkpoint) -> Doc<'a> {
 }
 
 fn build_checkpoint_option_list<'a>(ctx: &Ctx, list: &ast::CheckpointOptionList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.checkpoint_options().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_checkpoint_option(ctx, &option.clone())),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.checkpoint_options(),
+        list.r_paren_token().as_ref(),
+        |option| build_checkpoint_option(ctx, option),
+    )
 }
 
 fn build_checkpoint_option<'a>(ctx: &Ctx, option: &ast::CheckpointOption) -> Doc<'a> {
@@ -2041,7 +1982,7 @@ fn build_checkpoint_option<'a>(ctx: &Ctx, option: &ast::CheckpointOption) -> Doc
     if let Some(expr) = option.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.group()
 }
@@ -2078,27 +2019,12 @@ fn build_declare<'a>(ctx: &Ctx, declare: &ast::Declare) -> Doc<'a> {
     if let Some(cursor) = declare.cursor() {
         doc = append_nested_clause(ctx, doc, cursor.syntax(), build_name(cursor.syntax()));
     }
-    if let Some(binary) = declare.binary_token() {
-        doc = doc.append(
-            line_before(&binary)
-                .append(Doc::text("binary"))
-                .nest(ctx.indent),
-        );
-    }
-    if let Some(sensitivity) = declare.cursor_sensitivity() {
+    for option in declare.options() {
         doc = append_nested_clause(
             ctx,
             doc,
-            sensitivity.syntax(),
-            build_keyword_node(sensitivity.syntax()),
-        );
-    }
-    if let Some(scroll) = declare.cursor_scroll() {
-        doc = append_nested_clause(
-            ctx,
-            doc,
-            scroll.syntax(),
-            build_keyword_node(scroll.syntax()),
+            option.syntax(),
+            build_keyword_node(option.syntax()),
         );
     }
     if let Some(cursor) = declare.cursor_token() {
@@ -2141,7 +2067,9 @@ fn build_lock<'a>(ctx: &Ctx, lock: &ast::Lock) -> Doc<'a> {
         doc = doc.append(space_before(&table)).append(Doc::text("table"));
     }
     if let Some(relations) = lock.relation_list() {
-        doc = append_nested_node(ctx, doc, relations, |list| build_lock_relation_list(&list));
+        doc = append_nested_node(ctx, doc, relations, |list| {
+            build_lock_relation_list(ctx, &list)
+        });
     }
     if let Some(mode) = lock.lock_mode_clause() {
         doc = append_nested_node(ctx, doc, mode, |clause| build_lock_mode_clause(&clause));
@@ -2157,13 +2085,10 @@ fn build_lock<'a>(ctx: &Ctx, lock: &ast::Lock) -> Doc<'a> {
     doc.group().append(build_semicolon(lock.semicolon_token()))
 }
 
-fn build_lock_relation_list<'a>(list: &ast::RelationList) -> Doc<'a> {
-    build_comma_separated_docs(list.relation_names().map(|relation| {
-        (
-            leading_comments(relation.syntax()).append(build_relation_name(&relation.clone())),
-            relation.syntax().clone(),
-        )
-    }))
+fn build_lock_relation_list<'a>(ctx: &Ctx, list: &ast::RelationList) -> Doc<'a> {
+    build_comma_separated_nodes(list.relation_names(), |relation| {
+        build_relation_name(ctx, relation)
+    })
     .unwrap_or_else(Doc::nil)
 }
 
@@ -2197,30 +2122,23 @@ fn build_reindex<'a>(ctx: &Ctx, reindex: &ast::Reindex) -> Doc<'a> {
 }
 
 fn build_reindex_option_list<'a>(ctx: &Ctx, list: &ast::ReindexOptionList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.reindex_options().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_reindex_option(option.clone())),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.reindex_options(),
+        list.r_paren_token().as_ref(),
+        |option| build_reindex_option(ctx, option),
+    )
 }
 
-fn build_reindex_option<'a>(option: ast::ReindexOption) -> Doc<'a> {
+fn build_reindex_option<'a>(ctx: &Ctx, option: &ast::ReindexOption) -> Doc<'a> {
     match option {
         ast::ReindexOption::ReindexOptionConcurrently(option) => {
             let doc = Doc::text("concurrently");
             build_reindex_boolean_option_value(
+                ctx,
                 doc,
-                option.literal(),
+                option.expr(),
                 option.ident_token(),
                 option.no_token(),
                 option.yes_token(),
@@ -2229,8 +2147,9 @@ fn build_reindex_option<'a>(option: ast::ReindexOption) -> Doc<'a> {
         ast::ReindexOption::ReindexOptionVerbose(option) => {
             let doc = Doc::text("verbose");
             build_reindex_boolean_option_value(
+                ctx,
                 doc,
-                option.literal(),
+                option.expr(),
                 option.ident_token(),
                 option.no_token(),
                 option.yes_token(),
@@ -2242,21 +2161,26 @@ fn build_reindex_option<'a>(option: ast::ReindexOption) -> Doc<'a> {
                 doc = doc
                     .append(space_before(tablespace.syntax()))
                     .append(build_name(tablespace.syntax()));
+            } else if let Some(expr) = option.expr() {
+                doc = doc
+                    .append(space_before(expr.syntax()))
+                    .append(build_expr(ctx, &expr));
             }
             doc.group()
         }
     }
 }
 
-fn build_reindex_boolean_option_value(
-    mut doc: Doc<'_>,
-    literal: Option<ast::Literal>,
+fn build_reindex_boolean_option_value<'a>(
+    ctx: &Ctx,
+    mut doc: Doc<'a>,
+    expr: Option<ast::Expr>,
     ident: Option<SyntaxToken>,
     no: Option<SyntaxToken>,
     yes: Option<SyntaxToken>,
-) -> Doc<'_> {
-    let value = if let Some(literal) = literal {
-        Some(leading_comments(literal.syntax()).append(build_literal(&literal)))
+) -> Doc<'a> {
+    let value = if let Some(expr) = expr {
+        Some(leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
     } else if let Some(ident) = ident {
         let text = if ident.text().starts_with('"') {
             ident.text().to_string()
@@ -2338,23 +2262,29 @@ fn build_reindex_target_parts<'a>(
 fn build_reset<'a>(ctx: &Ctx, reset: &ast::Reset) -> Doc<'a> {
     let mut doc = Doc::text("reset");
     if let Some(target) = reset.reset_target() {
-        let target_doc = leading_comments(target.syntax()).append(match target {
-            ast::ResetTarget::All(target) => build_keyword_node(target.syntax()),
-            ast::ResetTarget::ConfigParameterRef(target) => {
-                if let Some(path) = target.path_ref() {
-                    build_path_ref(&path)
-                } else {
-                    Doc::nil()
-                }
-            }
-            ast::ResetTarget::ResetTimeZone(target) => build_keyword_node(target.syntax()),
-            ast::ResetTarget::ResetTransactionIsolation(target) => {
-                build_keyword_node(target.syntax())
-            }
-        });
-        doc = doc.append(Doc::line_or_space().append(target_doc).nest(ctx.indent));
+        doc = doc.append(
+            Doc::line_or_space()
+                .append(build_reset_target(&target))
+                .nest(ctx.indent),
+        );
     }
     doc.group().append(build_semicolon(reset.semicolon_token()))
+}
+
+fn build_reset_target<'a>(target: &ast::ResetTarget) -> Doc<'a> {
+    leading_comments(target.syntax()).append(match target {
+        ast::ResetTarget::ConfigParameterRef(target) => {
+            if let Some(path) = target.path_ref() {
+                build_path_ref(&path)
+            } else {
+                Doc::nil()
+            }
+        }
+        ast::ResetTarget::All(_)
+        | ast::ResetTarget::ResetTimeZone(_)
+        | ast::ResetTarget::ResetTransactionIsolation(_)
+        | ast::ResetTarget::SessionAuthorization(_) => build_keyword_node(target.syntax()),
+    })
 }
 
 fn build_load<'a>(ctx: &Ctx, load: &ast::Load) -> Doc<'a> {
@@ -2390,21 +2320,13 @@ fn build_wait<'a>(ctx: &Ctx, wait: &ast::Wait) -> Doc<'a> {
 }
 
 fn build_wait_option_list<'a>(ctx: &Ctx, list: &ast::WaitOptionList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.wait_options().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_wait_option(ctx, &option)),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.wait_options(),
+        list.r_paren_token().as_ref(),
+        |option| build_wait_option(ctx, option),
+    )
 }
 
 fn build_wait_option<'a>(ctx: &Ctx, option: &ast::WaitOption) -> Doc<'a> {
@@ -2415,7 +2337,7 @@ fn build_wait_option<'a>(ctx: &Ctx, option: &ast::WaitOption) -> Doc<'a> {
     if let Some(expr) = option.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.group()
 }
@@ -2434,22 +2356,26 @@ fn build_discard<'a>(ctx: &Ctx, discard: &ast::Discard) -> Doc<'a> {
         .append(build_semicolon(discard.semicolon_token()))
 }
 
+fn append_cursor_from_or_in<'a>(ctx: &Ctx, doc: Doc<'a>, token: &SyntaxToken) -> Doc<'a> {
+    let keyword = if token.kind() == SyntaxKind::FROM_KW {
+        "from"
+    } else {
+        "in"
+    };
+    doc.append(
+        line_before(token)
+            .append(Doc::text(keyword))
+            .nest(ctx.indent),
+    )
+}
+
 fn build_fetch<'a>(ctx: &Ctx, fetch: &ast::Fetch) -> Doc<'a> {
     let mut doc = Doc::text("fetch");
     if let Some(action) = fetch.cursor_action() {
         doc = append_nested_node(ctx, doc, action, |value| build_cursor_action(ctx, value));
     }
     if let Some(token) = fetch.from_token().or_else(|| fetch.in_token()) {
-        let keyword = if token.kind() == SyntaxKind::FROM_KW {
-            "from"
-        } else {
-            "in"
-        };
-        doc = doc.append(
-            line_before(&token)
-                .append(Doc::text(keyword))
-                .nest(ctx.indent),
-        );
+        doc = append_cursor_from_or_in(ctx, doc, &token);
     }
     if let Some(cursor) = fetch.cursor_ref() {
         doc = append_nested_clause(ctx, doc, cursor.syntax(), build_name(cursor.syntax()));
@@ -2476,7 +2402,7 @@ fn build_cursor_action<'a>(ctx: &Ctx, action: ast::CursorAction) -> Doc<'a> {
         ast::CursorAction::Last(action) => build_keyword_node(action.syntax()),
         ast::CursorAction::Next(action) => build_keyword_node(action.syntax()),
         ast::CursorAction::Prior(action) => build_keyword_node(action.syntax()),
-        ast::CursorAction::Expr(expr) => build_expr(ctx, expr),
+        ast::CursorAction::Expr(expr) => build_expr(ctx, &expr),
     }
 }
 
@@ -2489,7 +2415,7 @@ fn build_cursor_action_expr<'a>(
     if let Some(expr) = expr {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.group()
 }
@@ -2506,7 +2432,7 @@ fn build_cursor_action_optional_value<'a>(
     } else if let Some(expr) = expr {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.group()
 }
@@ -2582,21 +2508,13 @@ fn build_cluster_legacy<'a>(legacy: &ast::ClusterLegacy) -> Doc<'a> {
 }
 
 fn build_option_item_list<'a>(ctx: &Ctx, list: &ast::OptionItemList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.option_items().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_option_item(ctx, &option.clone())),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.option_items(),
+        list.r_paren_token().as_ref(),
+        |option| build_option_item(ctx, option),
+    )
 }
 
 fn build_option_item<'a>(ctx: &Ctx, option: &ast::OptionItem) -> Doc<'a> {
@@ -2614,7 +2532,7 @@ fn build_option_item<'a>(ctx: &Ctx, option: &ast::OptionItem) -> Doc<'a> {
 
 fn build_option_item_value<'a>(ctx: &Ctx, value: &ast::OptionItemValue) -> Doc<'a> {
     if let Some(expr) = value.expr() {
-        build_expr(ctx, expr)
+        build_expr(ctx, &expr)
     } else if let Some(name) = value.option_item_value_name() {
         build_keyword_node(name.syntax())
     } else {
@@ -2623,14 +2541,9 @@ fn build_option_item_value<'a>(ctx: &Ctx, value: &ast::OptionItemValue) -> Doc<'
 }
 
 fn build_analyze_option_list<'a>(ctx: &Ctx, list: &ast::OptionItemList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.option_items().map(|option| {
-        let syntax = option.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_option_item(ctx, &option)),
-            syntax,
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
+    let body =
+        build_comma_separated_nodes(list.option_items(), |option| build_option_item(ctx, option))
+            .unwrap_or_else(Doc::nil);
     list.l_paren_token()
         .map(|el| comments_before(&el))
         .unwrap_or_else(Doc::nil)
@@ -2702,21 +2615,13 @@ fn build_vacuum<'a>(ctx: &Ctx, vacuum: &ast::Vacuum) -> Doc<'a> {
 }
 
 fn build_vacuum_option_list<'a>(ctx: &Ctx, list: &ast::VacuumOptionList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.vacuum_options().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_vacuum_option(ctx, &option.clone())),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.vacuum_options(),
+        list.r_paren_token().as_ref(),
+        |option| build_vacuum_option(ctx, option),
+    )
 }
 
 fn build_vacuum_option<'a>(ctx: &Ctx, option: &ast::VacuumOption) -> Doc<'a> {
@@ -2734,7 +2639,7 @@ fn build_vacuum_option<'a>(ctx: &Ctx, option: &ast::VacuumOption) -> Doc<'a> {
 
 fn build_vacuum_option_value<'a>(ctx: &Ctx, value: &ast::VacuumOptionValue) -> Doc<'a> {
     if let Some(expr) = value.expr() {
-        build_expr(ctx, expr)
+        build_expr(ctx, &expr)
     } else if let Some(name) = value.vacuum_option_value_name() {
         build_keyword_node(name.syntax())
     } else {
@@ -2743,19 +2648,16 @@ fn build_vacuum_option_value<'a>(ctx: &Ctx, value: &ast::VacuumOptionValue) -> D
 }
 
 fn build_table_and_columns_list<'a>(ctx: &Ctx, list: &ast::TableAndColumnsList) -> Doc<'a> {
-    build_comma_separated_docs(list.table_and_columnss().map(|table| {
-        (
-            leading_comments(table.syntax()).append(build_table_and_columns(ctx, &table.clone())),
-            table.syntax().clone(),
-        )
-    }))
+    build_comma_separated_nodes(list.table_and_columnss(), |table| {
+        build_table_and_columns(ctx, table)
+    })
     .unwrap_or_else(Doc::nil)
 }
 
 fn build_table_and_columns<'a>(ctx: &Ctx, table: &ast::TableAndColumns) -> Doc<'a> {
     let mut doc = table
         .table_relation_name()
-        .map(|relation| build_table_relation_name(&relation))
+        .map(|relation| build_table_relation_name(ctx, &relation))
         .unwrap_or_else(Doc::nil);
     if let Some(columns) = table.column_ref_list() {
         doc = doc
@@ -2769,6 +2671,7 @@ fn build_do<'a>(ctx: &Ctx, do_stmt: &ast::Do) -> Doc<'a> {
     enum PreviousPart {
         None,
         Language,
+        StringLanguage,
         Body,
     }
 
@@ -2776,12 +2679,16 @@ fn build_do<'a>(ctx: &Ctx, do_stmt: &ast::Do) -> Doc<'a> {
     let mut previous = PreviousPart::None;
     for part in do_stmt.language_and_body() {
         let separator = match previous {
-            PreviousPart::None | PreviousPart::Body => Doc::space(),
+            PreviousPart::None | PreviousPart::Body | PreviousPart::StringLanguage => Doc::space(),
             PreviousPart::Language => Doc::line_or_space(),
         };
         let part_doc = match part {
             Either::Left(language) => {
-                previous = PreviousPart::Language;
+                previous = if language.literal().is_some() {
+                    PreviousPart::StringLanguage
+                } else {
+                    PreviousPart::Language
+                };
                 leading_comments(language.syntax()).append(build_do_language(&language))
             }
             Either::Right(body) => {
@@ -2825,6 +2732,19 @@ fn build_copy<'a>(ctx: &Ctx, copy: &ast::Copy) -> Doc<'a> {
 
     if let Some(direction) = copy.copy_direction() {
         doc = doc.append(line_before(direction.syntax()).append(build_copy_direction(direction)));
+    }
+
+    if let Some(delimiters) = copy.copy_delimiters() {
+        let mut delimiters_doc = build_keyword_tokens([
+            (delimiters.using_token(), "using"),
+            (delimiters.delimiters_token(), "delimiters"),
+        ]);
+        if let Some(literal) = delimiters.literal() {
+            delimiters_doc = delimiters_doc
+                .append(space_before(literal.syntax()))
+                .append(build_literal(&literal));
+        }
+        doc = doc.append(line_before(delimiters.syntax()).append(delimiters_doc));
     }
 
     let has_with = copy.with_token().is_some();
@@ -2947,21 +2867,13 @@ fn build_copy_program<'a>(program: &ast::CopyProgram) -> Doc<'a> {
 }
 
 fn build_copy_option_list<'a>(ctx: &Ctx, list: &ast::CopyOptionList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.copy_options().map(|option| {
-        (
-            leading_comments(option.syntax()).append(build_copy_option(ctx, &option.clone())),
-            option.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.copy_options(),
+        list.r_paren_token().as_ref(),
+        |option| build_copy_option(ctx, option),
+    )
 }
 
 fn build_copy_option<'a>(ctx: &Ctx, option: &ast::CopyOption) -> Doc<'a> {
@@ -2978,21 +2890,13 @@ fn build_copy_option<'a>(ctx: &Ctx, option: &ast::CopyOption) -> Doc<'a> {
 }
 
 fn build_copy_option_arg_list<'a>(ctx: &Ctx, list: &ast::CopyOptionArgList) -> Doc<'a> {
-    let body = build_comma_separated_docs(list.copy_option_args().map(|arg| {
-        (
-            leading_comments(arg.syntax()).append(build_copy_option_arg(&arg.clone())),
-            arg.syntax().clone(),
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
-
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.copy_option_args(),
+        list.r_paren_token().as_ref(),
+        build_copy_option_arg,
+    )
 }
 
 fn build_copy_option_arg<'a>(arg: &ast::CopyOptionArg) -> Doc<'a> {
@@ -3011,7 +2915,7 @@ fn build_copy_option_value<'a>(ctx: &Ctx, value: &ast::CopyOptionValue) -> Doc<'
     } else if let Some(name) = value.copy_option_value_name() {
         build_keyword_node(name.syntax())
     } else if let Some(expr) = value.expr() {
-        build_expr(ctx, expr)
+        build_expr(ctx, &expr)
     } else {
         build_keyword_node(value.syntax())
     }
@@ -3061,13 +2965,9 @@ fn build_copy_legacy_option<'a>(option: &ast::CopyLegacyOption) -> Doc<'a> {
     if let Some(star) = option.star_token() {
         doc = doc.append(space_before(&star)).append(Doc::text("*"));
     } else {
-        let names = option.column_name_refs().map(|name| {
-            (
-                leading_comments(name.syntax()).append(build_name(name.syntax())),
-                name.syntax().clone(),
-            )
-        });
-        if let Some(names) = build_comma_separated_docs(names) {
+        if let Some(names) =
+            build_comma_separated_nodes(option.column_name_refs(), |name| build_name(name.syntax()))
+        {
             doc = doc.append(Doc::space()).append(names);
         }
     }
@@ -3284,15 +3184,15 @@ fn build_alter_view<'a>(ctx: &Ctx, stmt: &ast::AlterView) -> Doc<'a> {
             .append(Doc::space())
             .append(build_extension_path_value(&view));
     }
-    if let Some(action) = stmt.action() {
-        doc = append_nested_node(ctx, doc, action, |value| {
-            build_alter_view_action(ctx, value)
-        });
+    if let Some(actions) = build_comma_separated_nodes(stmt.actions(), |action| {
+        build_alter_view_action(ctx, action)
+    }) {
+        doc = doc.append(Doc::line_or_space().append(actions).nest(ctx.indent));
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
-fn build_alter_view_action<'a>(ctx: &Ctx, action: ast::AlterViewAction) -> Doc<'a> {
+fn build_alter_view_action<'a>(ctx: &Ctx, action: &ast::AlterViewAction) -> Doc<'a> {
     match action {
         ast::AlterViewAction::AlterViewColumn(action) => {
             let mut doc = build_keyword_tokens([
@@ -3316,7 +3216,7 @@ fn build_alter_view_action<'a>(ctx: &Ctx, action: ast::AlterViewAction) -> Doc<'
                             if let Some(expr) = action.expr() {
                                 doc = doc
                                     .append(line_before(expr.syntax()))
-                                    .append(build_expr(ctx, expr));
+                                    .append(build_expr(ctx, &expr));
                             }
                             doc.group()
                         }
@@ -3324,7 +3224,7 @@ fn build_alter_view_action<'a>(ctx: &Ctx, action: ast::AlterViewAction) -> Doc<'
             }
             doc.group()
         }
-        ast::AlterViewAction::OwnerTo(action) => build_owner_to(&action),
+        ast::AlterViewAction::OwnerTo(action) => build_owner_to(action),
         ast::AlterViewAction::RenameColumn(action) => {
             let mut doc = build_keyword_tokens([
                 (action.rename_token(), "rename"),
@@ -3345,8 +3245,8 @@ fn build_alter_view_action<'a>(ctx: &Ctx, action: ast::AlterViewAction) -> Doc<'
             }
             doc
         }
-        ast::AlterViewAction::SetOptions(action) => build_set_options(ctx, &action),
-        ast::AlterViewAction::SetSchema(action) => build_set_schema(&action),
+        ast::AlterViewAction::SetOptions(action) => build_set_options(ctx, action),
+        ast::AlterViewAction::SetSchema(action) => build_set_schema(action),
         ast::AlterViewAction::ViewRenameTo(action) => {
             let target = action.view().map(|view| {
                 leading_comments(view.syntax()).append(
@@ -3619,7 +3519,9 @@ fn build_create_database<'a>(ctx: &Ctx, stmt: &ast::CreateDatabase) -> Doc<'a> {
     }
     if let Some(options) = stmt.database_option_list() {
         if options.with_token().is_some() || options.database_options().next().is_some() {
-            doc = append_nested_node(ctx, doc, options, |list| build_database_option_list(&list));
+            doc = append_nested_node(ctx, doc, options, |list| {
+                build_database_option_list(ctx, &list)
+            });
         } else {
             doc = doc.append(comments_before(options.syntax()));
         }
@@ -3657,7 +3559,7 @@ fn build_create_domain<'a>(ctx: &Ctx, stmt: &ast::CreateDomain) -> Doc<'a> {
         doc = doc.append(
             separator
                 .append(leading_comments(ty.syntax()))
-                .append(build_type(ctx, ty))
+                .append(build_type(ctx, &ty))
                 .nest(ctx.indent),
         );
     }
@@ -3667,7 +3569,7 @@ fn build_create_domain<'a>(ctx: &Ctx, stmt: &ast::CreateDomain) -> Doc<'a> {
                 append_nested_node(ctx, doc, collate, |value| build_collate_expr(ctx, &value))
             }
             ast::DomainQualifier::Constraint(constraint) => {
-                append_nested_node(ctx, doc, constraint, |value| build_constraint(ctx, value))
+                append_nested_node(ctx, doc, constraint, |value| build_constraint(ctx, &value))
             }
         };
     }
@@ -3772,14 +3674,8 @@ fn build_event_trigger_when<'a>(ctx: &Ctx, filter: &ast::EventTriggerWhen) -> Do
             .map(|l_paren| space_or_comments_before(&l_paren))
             .unwrap_or_else(Doc::space),
     );
-    let items = filter.literals().map(|literal| {
-        let syntax = literal.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_literal(&literal)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body =
+        build_comma_separated_nodes(filter.literals(), build_literal).unwrap_or_else(Doc::nil);
     doc.append(Doc::text("("))
         .append(wrap_body(ctx, body, filter.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -3804,40 +3700,41 @@ fn build_create_extension<'a>(ctx: &Ctx, stmt: &ast::CreateExtension) -> Doc<'a>
                 .nest(ctx.indent),
         );
     }
-    if let Some(schema) = stmt.extension_schema() {
-        let mut clause = schema
-            .schema_token()
-            .map(|token| leading_comments(&token).append(Doc::text("schema")))
-            .unwrap_or_else(Doc::nil);
-        if let Some(name) = schema.schema_ref() {
-            clause = clause
-                .append(space_before(name.syntax()))
-                .append(build_name(name.syntax()));
-        }
-        doc = append_nested_clause(ctx, doc, schema.syntax(), clause);
-    }
-    if let Some(version) = stmt.extension_version_clause() {
-        let mut clause = version
-            .version_token()
-            .map(|token| leading_comments(&token).append(Doc::text("version")))
-            .unwrap_or_else(Doc::nil);
-        if let Some(literal) = version.literal() {
-            clause = clause
-                .append(space_before(literal.syntax()))
-                .append(build_literal(&literal));
-        } else if let Some(value) = version.extension_version() {
-            clause = clause
-                .append(space_before(value.syntax()))
-                .append(build_name(value.syntax()));
-        }
-        doc = append_nested_clause(ctx, doc, version.syntax(), clause);
-    }
-    if let Some(cascade_token) = stmt.cascade_token() {
-        doc = doc.append(
-            line_before(&cascade_token)
-                .append(Doc::text("cascade"))
-                .nest(ctx.indent),
-        );
+    for option in stmt.options() {
+        let clause = match &option {
+            ast::CreateExtensionOption::ExtensionSchema(schema) => {
+                let mut clause = schema
+                    .schema_token()
+                    .map(|token| leading_comments(&token).append(Doc::text("schema")))
+                    .unwrap_or_else(Doc::nil);
+                if let Some(name) = schema.schema_ref() {
+                    clause = clause
+                        .append(space_before(name.syntax()))
+                        .append(build_name(name.syntax()));
+                }
+                clause
+            }
+            ast::CreateExtensionOption::ExtensionVersionClause(version) => {
+                let mut clause = version
+                    .version_token()
+                    .map(|token| leading_comments(&token).append(Doc::text("version")))
+                    .unwrap_or_else(Doc::nil);
+                if let Some(literal) = version.literal() {
+                    clause = clause
+                        .append(space_before(literal.syntax()))
+                        .append(build_literal(&literal));
+                } else if let Some(value) = version.extension_version() {
+                    clause = clause
+                        .append(space_before(value.syntax()))
+                        .append(build_name(value.syntax()));
+                }
+                clause
+            }
+            ast::CreateExtensionOption::ExtensionCascade(cascade) => {
+                build_keyword_node(cascade.syntax())
+            }
+        };
+        doc = append_nested_clause(ctx, doc, option.syntax(), clause);
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
@@ -4056,9 +3953,8 @@ fn build_comment_object<'a>(ctx: &Ctx, object: ast::CommentObject) -> Doc<'a> {
                 (node.large_token(), "large"),
                 (node.object_token(), "object"),
             ]),
-            node.literal()
-                .as_ref()
-                .map(|literal| leading_comments(literal.syntax()).append(build_literal(literal))),
+            node.expr()
+                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr))),
         ),
         ast::CommentObject::ObjectPolicy(node) => build_comment_object_on(
             ctx,
@@ -4069,14 +3965,9 @@ fn build_comment_object<'a>(ctx: &Ctx, object: ast::CommentObject) -> Doc<'a> {
             node.table_name_ref()
                 .map(|name| build_extension_path_value(&name)),
         ),
-        ast::CommentObject::ObjectPropertyGraph(node) => build_extension_member_value(
+        ast::CommentObject::ObjectPropertyGraph(node) => build_extension_member_object(
             ctx,
-            build_keyword_tokens([
-                (node.property_token(), "property"),
-                (node.graph_token(), "graph"),
-            ]),
-            node.property_graph_ref()
-                .map(|name| build_extension_path_value(&name)),
+            ast::ExtensionMemberObject::ObjectPropertyGraph(node),
         ),
         ast::CommentObject::ObjectRule(node) => build_comment_object_on(
             ctx,
@@ -4121,20 +4012,21 @@ fn build_return_stmt<'a>(ctx: &Ctx, option: &ast::ReturnStmt) -> Doc<'a> {
     if let Some(expr) = option.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.append(build_semicolon(option.semicolon_token()))
 }
 
-fn build_literal_function_option<'a>(
+fn build_expr_function_option<'a>(
+    ctx: &Ctx,
     keyword: &'static str,
-    literal: Option<ast::Literal>,
+    expr: Option<ast::Expr>,
 ) -> Doc<'a> {
     let mut doc = Doc::text(keyword);
-    if let Some(literal) = literal {
+    if let Some(expr) = expr {
         doc = doc
-            .append(space_before(literal.syntax()))
-            .append(build_literal(&literal));
+            .append(space_before(expr.syntax()))
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -4225,7 +4117,7 @@ fn build_explain_option_list<'a>(ctx: &Ctx, list: &ast::ExplainOptionList) -> Do
         if let Some(value) = option.explain_option_value() {
             let value_doc = value
                 .expr()
-                .map(|value| build_expr(ctx, value))
+                .map(|value| build_expr(ctx, &value))
                 .unwrap_or_else(|| build_keyword_node(value.syntax()));
             doc = doc.append(space_before(value.syntax())).append(value_doc);
         }
@@ -4318,12 +4210,9 @@ fn build_create_role<'a>(ctx: &Ctx, stmt: &ast::CreateRole) -> Doc<'a> {
             .append(build_name(role.syntax()));
     }
     if let Some(options) = stmt.role_option_list() {
-        doc = append_nested_clause(
-            ctx,
-            doc,
-            options.syntax(),
-            build_role_option_list(ctx, &options),
-        );
+        doc = append_nested_node(ctx, doc, options, |options| {
+            build_role_option_list(ctx, &options)
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
@@ -4337,12 +4226,9 @@ fn build_create_user<'a>(ctx: &Ctx, stmt: &ast::CreateUser) -> Doc<'a> {
             .append(build_name(role.syntax()));
     }
     if let Some(options) = stmt.role_option_list() {
-        doc = append_nested_clause(
-            ctx,
-            doc,
-            options.syntax(),
-            build_role_option_list(ctx, &options),
-        );
+        doc = append_nested_node(ctx, doc, options, |options| {
+            build_role_option_list(ctx, &options)
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
@@ -4452,7 +4338,7 @@ fn build_composite_field_list<'a>(ctx: &Ctx, list: &ast::CompositeFieldList) -> 
         if let Some(ty) = field.ty() {
             field_doc = field_doc
                 .append(space_before(ty.syntax()))
-                .append(build_type(ctx, ty));
+                .append(build_type(ctx, &ty));
         }
         if let Some(collate) = field.collate() {
             field_doc = field_doc
@@ -4464,10 +4350,11 @@ fn build_composite_field_list<'a>(ctx: &Ctx, list: &ast::CompositeFieldList) -> 
             field.syntax().clone(),
         )
     });
-    let body = build_comma_separated_docs(fields).unwrap_or_else(Doc::nil);
-    doc.append(wrap_hard_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    let body = match build_comma_separated_docs(fields) {
+        Some(body) => wrap_hard_body(ctx, body, list.r_paren_token().as_ref()),
+        None => wrap_empty_body(ctx, list.r_paren_token()),
+    };
+    doc.append(body).append(Doc::text(")")).group()
 }
 
 fn build_variant_list<'a>(ctx: &Ctx, list: &ast::VariantList) -> Doc<'a> {
@@ -4486,10 +4373,11 @@ fn build_variant_list<'a>(ctx: &Ctx, list: &ast::VariantList) -> Doc<'a> {
             variant.syntax().clone(),
         )
     });
-    let body = build_comma_separated_docs(variants).unwrap_or_else(Doc::nil);
-    doc.append(wrap_hard_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    let body = match build_comma_separated_docs(variants) {
+        Some(body) => wrap_hard_body(ctx, body, list.r_paren_token().as_ref()),
+        None => wrap_empty_body(ctx, list.r_paren_token()),
+    };
+    doc.append(body).append(Doc::text(")")).group()
 }
 
 fn build_create_rule<'a>(ctx: &Ctx, stmt: &ast::CreateRule) -> Doc<'a> {
@@ -4573,7 +4461,7 @@ fn build_rule_where_clause<'a>(ctx: &Ctx, where_clause: &ast::WhereClause) -> Do
     if let Some(expr) = where_clause.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -4602,9 +4490,14 @@ fn build_rule_action<'a>(ctx: &Ctx, action: ast::RuleAction) -> Doc<'a> {
         ast::RuleAction::Nothing(_) => Doc::text("nothing"),
         ast::RuleAction::RuleStmt(stmt) => build_rule_stmt(ctx, stmt),
         ast::RuleAction::RuleStmtList(list) => {
-            let items = list
-                .rule_stmts()
-                .map(|stmt| leading_comments(stmt.syntax()).append(build_rule_stmt(ctx, stmt)));
+            let items = list.rule_stmts().map(|stmt| match stmt {
+                ast::RuleStmt::EmptyStmt(stmt) => {
+                    let (comments, separator) =
+                        comment_run_before(stmt.syntax()).before_closing_delimiter(Doc::nil());
+                    comments.append(separator).append(build_empty_stmt(&stmt))
+                }
+                stmt => leading_comments(stmt.syntax()).append(build_rule_stmt(ctx, stmt)),
+            });
             let body = Doc::list(Itertools::intersperse(items, Doc::hard_line()).collect());
             list.l_paren_token()
                 .map(|el| comments_before(&el))
@@ -4623,6 +4516,7 @@ fn build_rule_stmt<'a>(ctx: &Ctx, stmt: ast::RuleStmt) -> Doc<'a> {
         ast::RuleStmt::Notify(stmt) => build_notify(ctx, &stmt),
         ast::RuleStmt::Update(stmt) => build_update(ctx, &stmt),
         ast::RuleStmt::SelectVariant(stmt) => build_select_variant(ctx, stmt),
+        ast::RuleStmt::EmptyStmt(stmt) => build_empty_stmt(&stmt),
     }
 }
 
@@ -4805,53 +4699,42 @@ fn build_create_statistics<'a>(ctx: &Ctx, stmt: &ast::CreateStatistics) -> Doc<'
         });
     }
     if let Some(from) = stmt.from_table() {
-        doc = append_nested_node(ctx, doc, from, |from| build_statistics_from_table(&from));
+        doc = append_nested_node(ctx, doc, from, |from| {
+            build_statistics_from_table(ctx, &from)
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_stat_types<'a>(ctx: &Ctx, types: &ast::StatTypes) -> Doc<'a> {
-    let mut doc = types
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let kinds = types.statistics_kinds().map(|kind| {
-        (
-            leading_comments(kind.syntax()).append(build_name(kind.syntax())),
-            kind.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(kinds).unwrap_or_else(Doc::nil);
-    doc = doc
-        .append(wrap_body(ctx, body, types.r_paren_token().as_ref()))
-        .append(Doc::text(")"));
-    doc.group()
+    build_paren_list(
+        ctx,
+        types.l_paren_token(),
+        types.statistics_kinds(),
+        types.r_paren_token().as_ref(),
+        |kind| build_name(kind.syntax()),
+    )
 }
 
 fn build_statistics_on_clause<'a>(ctx: &Ctx, on: &ast::StatisticsOnClause) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(on.on_token(), "on")]);
-    let exprs = on.exprs().map(|expr| {
-        let syntax = expr.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_expr(ctx, expr)),
-            syntax,
-        )
-    });
-    if let Some(exprs) = build_comma_separated_docs(exprs) {
+    if let Some(exprs) = build_comma_separated_nodes(on.exprs(), |expr| build_expr(ctx, expr)) {
         doc = doc.append(Doc::line_or_space().append(exprs).nest(ctx.indent));
     }
     doc.group()
 }
 
-fn build_statistics_from_table<'a>(from: &ast::FromTable) -> Doc<'a> {
+fn build_statistics_from_table<'a>(ctx: &Ctx, from: &ast::FromTable) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(from.from_token(), "from")]);
     if let Some(table) = from.table_name_ref() {
         doc = doc
             .append(Doc::space())
             .append(build_extension_path_value(&table));
     }
-    doc
+    if let Some(star) = from.star_token() {
+        doc = doc.append(space_before(&star)).append(Doc::text("*"));
+    }
+    doc.append(build_from_alias(ctx, from.from_alias()))
 }
 
 fn build_create_tablespace<'a>(ctx: &Ctx, stmt: &ast::CreateTablespace) -> Doc<'a> {
@@ -4994,12 +4877,9 @@ fn build_create_group<'a>(ctx: &Ctx, stmt: &ast::CreateGroup) -> Doc<'a> {
         doc = append_nested_clause(ctx, doc, role.syntax(), build_name(role.syntax()));
     }
     if let Some(options) = stmt.role_option_list() {
-        doc = append_nested_clause(
-            ctx,
-            doc,
-            options.syntax(),
-            build_role_option_list(ctx, &options),
-        );
+        doc = append_nested_node(ctx, doc, options, |options| {
+            build_role_option_list(ctx, &options)
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
@@ -5057,6 +4937,17 @@ fn build_create_language<'a>(ctx: &Ctx, stmt: &ast::CreateLanguage) -> Doc<'a> {
                 "validator",
                 validator.function_name_ref(),
             ),
+        );
+    }
+    if let Some(no_validator) = stmt.no_validator_clause() {
+        doc = append_nested_clause(
+            ctx,
+            doc,
+            no_validator.syntax(),
+            build_keyword_tokens([
+                (no_validator.no_token(), "no"),
+                (no_validator.validator_token(), "validator"),
+            ]),
         );
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
@@ -5124,7 +5015,7 @@ fn build_create_operator_class<'a>(ctx: &Ctx, stmt: &ast::CreateOperatorClass) -
         if let Some(ty) = stmt.ty() {
             clause = clause
                 .append(space_before(ty.syntax()))
-                .append(build_type(ctx, ty));
+                .append(build_type(ctx, &ty));
         }
         doc = doc.append(Doc::hard_line().append(clause).nest(ctx.indent));
     }
@@ -5204,7 +5095,7 @@ fn build_create_policy<'a>(ctx: &Ctx, stmt: &ast::CreatePolicy) -> Doc<'a> {
         if let Some(ident) = policy_type.ident_token() {
             type_doc = type_doc
                 .append(space_before(&ident))
-                .append(Doc::text(ident.text().to_ascii_lowercase()));
+                .append(build_keyword_token(&ident));
         }
         doc = append_nested_clause(ctx, doc, policy_type.syntax(), type_doc);
     }
@@ -5385,14 +5276,7 @@ fn build_explain_stmt<'a>(ctx: &Ctx, stmt: ast::ExplainStmt) -> Doc<'a> {
 }
 
 fn build_role_ref_list<'a>(list: &ast::RoleRefList) -> Doc<'a> {
-    build_comma_separated_docs(list.role_refs().map(|role| {
-        let syntax = role.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_role_ref(&role)),
-            syntax,
-        )
-    }))
-    .unwrap_or_else(Doc::nil)
+    build_comma_separated_nodes(list.role_refs(), build_role_ref).unwrap_or_else(Doc::nil)
 }
 
 fn build_keyword_tokens<'a, const N: usize>(
@@ -5461,13 +5345,9 @@ fn build_privileges<'a>(ctx: &Ctx, privileges: ast::Privileges) -> Doc<'a> {
             doc
         }
         ast::Privileges::RevokeCommandList(commands) => {
-            build_comma_separated_docs(commands.revoke_commands().map(|command| {
-                let syntax = command.syntax().clone();
-                (
-                    leading_comments(&syntax).append(build_revoke_command(ctx, &command)),
-                    syntax,
-                )
-            }))
+            build_comma_separated_nodes(commands.revoke_commands(), |command| {
+                build_revoke_command(ctx, command)
+            })
             .unwrap_or_else(Doc::nil)
         }
     }
@@ -5491,9 +5371,9 @@ fn build_name_items<'a>(items: impl Iterator<Item = SyntaxNode>) -> Doc<'a> {
     .unwrap_or_else(Doc::nil)
 }
 
-fn append_privilege_items<'a>(ctx: &Ctx, prefix: Doc<'a>, items: Doc<'a>) -> Doc<'a> {
+fn append_nested_group<'a>(ctx: &Ctx, prefix: Doc<'a>, body: Doc<'a>) -> Doc<'a> {
     prefix
-        .append(Doc::line_or_space().append(items).nest(ctx.indent))
+        .append(Doc::line_or_space().append(body).nest(ctx.indent))
         .group()
 }
 
@@ -5543,7 +5423,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
     match objects {
         ast::PrivilegeObjects::PrivilegeAllFunctionsInSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.all_token(), "all"),
@@ -5556,7 +5436,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeAllProceduresInSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.all_token(), "all"),
@@ -5569,7 +5449,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeAllRoutinesInSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.all_token(), "all"),
@@ -5582,7 +5462,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeAllSequencesInSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.all_token(), "all"),
@@ -5595,7 +5475,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeAllTablesInSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.all_token(), "all"),
@@ -5608,7 +5488,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeDatabase(node) => {
             let items = build_name_items(node.database_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.database_token(), "database")]),
                 items,
@@ -5625,7 +5505,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 let syntax = item.syntax().clone();
                 item.path_ref().map(|path| (syntax, path))
             }));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.domain_token(), "domain")]),
                 items,
@@ -5636,7 +5516,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 node.foreign_data_wrapper_refs()
                     .map(|item| item.syntax().clone()),
             );
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.foreign_token(), "foreign"),
@@ -5648,7 +5528,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeForeignServer(node) => {
             let items = build_name_items(node.server_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.foreign_token(), "foreign"),
@@ -5659,7 +5539,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeLanguage(node) => {
             let items = build_name_items(node.language_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.language_token(), "language")]),
                 items,
@@ -5677,7 +5557,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                     })
                 }))
                 .unwrap_or_else(Doc::nil);
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.parameter_token(), "parameter")]),
                 items,
@@ -5688,7 +5568,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 let syntax = item.syntax().clone();
                 item.path_ref().map(|path| (syntax, path))
             }));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.property_token(), "property"),
@@ -5699,7 +5579,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeSchema(node) => {
             let items = build_name_items(node.schema_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.schema_token(), "schema")]),
                 items,
@@ -5710,7 +5590,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 let syntax = item.syntax().clone();
                 item.path_ref().map(|path| (syntax, path))
             }));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.sequence_token(), "sequence")]),
                 items,
@@ -5721,7 +5601,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 let syntax = item.syntax().clone();
                 item.path_ref().map(|path| (syntax, path))
             }));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.table_token(), "table")]),
                 items,
@@ -5729,7 +5609,7 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
         }
         ast::PrivilegeObjects::PrivilegeTablespace(node) => {
             let items = build_name_items(node.tablespace_refs().map(|item| item.syntax().clone()));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.tablespace_token(), "tablespace")]),
                 items,
@@ -5740,22 +5620,16 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 let syntax = item.syntax().clone();
                 item.path_ref().map(|path| (syntax, path))
             }));
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.type_token(), "type")]),
                 items,
             )
         }
         ast::PrivilegeObjects::PrivilegeLargeObject(node) => {
-            let items = build_comma_separated_docs(node.literals().map(|item| {
-                let syntax = item.syntax().clone();
-                (
-                    leading_comments(&syntax).append(build_literal(&item)),
-                    syntax,
-                )
-            }))
-            .unwrap_or_else(Doc::nil);
-            append_privilege_items(
+            let items = build_comma_separated_nodes(node.exprs(), |expr| build_expr(ctx, expr))
+                .unwrap_or_else(Doc::nil);
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([
                     (node.large_token(), "large"),
@@ -5772,17 +5646,13 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 .unwrap_or_else(Doc::nil);
             let items = list
                 .and_then(|list| {
-                    build_comma_separated_docs(list.function_sigs().map(|sig| {
-                        let syntax = sig.syntax().clone();
-                        (
-                            leading_comments(&syntax).append(build_function_sig(ctx, &sig)),
-                            syntax,
-                        )
-                    }))
+                    build_comma_separated_nodes(list.function_sigs(), |sig| {
+                        build_function_sig(ctx, sig)
+                    })
                 })
                 .unwrap_or_else(Doc::nil);
             let items = list_leading.append(items);
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.function_token(), "function")]),
                 items,
@@ -5796,17 +5666,13 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 .unwrap_or_else(Doc::nil);
             let items = list
                 .and_then(|list| {
-                    build_comma_separated_docs(list.procedure_sigs().map(|sig| {
-                        let syntax = sig.syntax().clone();
-                        (
-                            leading_comments(&syntax).append(build_procedure_sig(ctx, &sig)),
-                            syntax,
-                        )
-                    }))
+                    build_comma_separated_nodes(list.procedure_sigs(), |sig| {
+                        build_procedure_sig(ctx, sig)
+                    })
                 })
                 .unwrap_or_else(Doc::nil);
             let items = list_leading.append(items);
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.procedure_token(), "procedure")]),
                 items,
@@ -5820,17 +5686,13 @@ fn build_privilege_objects<'a>(ctx: &Ctx, objects: ast::PrivilegeObjects) -> Doc
                 .unwrap_or_else(Doc::nil);
             let items = list
                 .and_then(|list| {
-                    build_comma_separated_docs(list.routine_sigs().map(|sig| {
-                        let syntax = sig.syntax().clone();
-                        (
-                            leading_comments(&syntax).append(build_routine_sig(ctx, &sig)),
-                            syntax,
-                        )
-                    }))
+                    build_comma_separated_nodes(list.routine_sigs(), |sig| {
+                        build_routine_sig(ctx, sig)
+                    })
                 })
                 .unwrap_or_else(Doc::nil);
             let items = list_leading.append(items);
-            append_privilege_items(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.routine_token(), "routine")]),
                 items,
@@ -6074,16 +5936,7 @@ fn build_move<'a>(ctx: &Ctx, move_stmt: &ast::Move) -> Doc<'a> {
         doc = append_nested_node(ctx, doc, action, |value| build_cursor_action(ctx, value));
     }
     if let Some(token) = move_stmt.from_token().or_else(|| move_stmt.in_token()) {
-        let keyword = if token.kind() == SyntaxKind::FROM_KW {
-            "from"
-        } else {
-            "in"
-        };
-        doc = doc.append(
-            line_before(&token)
-                .append(Doc::text(keyword))
-                .nest(ctx.indent),
-        );
+        doc = append_cursor_from_or_in(ctx, doc, &token);
     }
     if let Some(cursor) = move_stmt.cursor_ref() {
         doc = append_nested_clause(ctx, doc, cursor.syntax(), build_name(cursor.syntax()));
@@ -6205,12 +6058,6 @@ fn build_reset_session_auth<'a>(reset: &ast::ResetSessionAuth) -> Doc<'a> {
     doc.append(build_semicolon(reset.semicolon_token()))
 }
 
-fn append_security_object_value<'a>(ctx: &Ctx, prefix: Doc<'a>, value: Doc<'a>) -> Doc<'a> {
-    prefix
-        .append(Doc::line_or_space().append(value).nest(ctx.indent))
-        .group()
-}
-
 fn build_security_object_value<'a>(node: &impl AstNode, value: Doc<'a>) -> Doc<'a> {
     leading_comments(node.syntax()).append(value)
 }
@@ -6230,6 +6077,47 @@ fn build_aggregate_sig<'a>(ctx: &Ctx, aggregate: &ast::Aggregate) -> Doc<'a> {
 
 fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) -> Doc<'a> {
     match object {
+        ast::SecurityLabelObject::ObjectAccessMethod(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectAccessMethod(node))
+        }
+        ast::SecurityLabelObject::ObjectCollation(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectCollation(node))
+        }
+        ast::SecurityLabelObject::ObjectConversion(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectConversion(node))
+        }
+        ast::SecurityLabelObject::ObjectExtension(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectExtension(node))
+        }
+        ast::SecurityLabelObject::ObjectForeignDataWrapper(node) => build_extension_member_object(
+            ctx,
+            ast::ExtensionMemberObject::ObjectForeignDataWrapper(node),
+        ),
+        ast::SecurityLabelObject::ObjectIndex(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectIndex(node))
+        }
+        ast::SecurityLabelObject::ObjectServer(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectServer(node))
+        }
+        ast::SecurityLabelObject::ObjectStatistics(node) => {
+            build_extension_member_object(ctx, ast::ExtensionMemberObject::ObjectStatistics(node))
+        }
+        ast::SecurityLabelObject::ObjectTextSearchConfig(node) => build_extension_member_object(
+            ctx,
+            ast::ExtensionMemberObject::ObjectTextSearchConfig(node),
+        ),
+        ast::SecurityLabelObject::ObjectTextSearchDict(node) => build_extension_member_object(
+            ctx,
+            ast::ExtensionMemberObject::ObjectTextSearchDict(node),
+        ),
+        ast::SecurityLabelObject::ObjectTextSearchParser(node) => build_extension_member_object(
+            ctx,
+            ast::ExtensionMemberObject::ObjectTextSearchParser(node),
+        ),
+        ast::SecurityLabelObject::ObjectTextSearchTemplate(node) => build_extension_member_object(
+            ctx,
+            ast::ExtensionMemberObject::ObjectTextSearchTemplate(node),
+        ),
         ast::SecurityLabelObject::ObjectAggregate(node) => {
             let value = node
                 .aggregate()
@@ -6238,7 +6126,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                     build_security_object_value(&value, doc)
                 })
                 .unwrap_or_else(Doc::nil);
-            append_security_object_value(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.aggregate_token(), "aggregate")]),
                 value,
@@ -6249,27 +6137,25 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 .name()
                 .map(|name| build_extension_path_value(&name))
                 .unwrap_or_else(Doc::nil);
-            append_security_object_value(
+            append_nested_group(
                 ctx,
                 build_keyword_tokens([(node.column_token(), "column")]),
                 value,
             )
         }
-        ast::SecurityLabelObject::ObjectDatabase(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectDatabase(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.database_token(), "database")]),
             node.database_ref()
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectDomain(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectDomain(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.domain_token(), "domain")]),
-            node.domain_ref()
-                .map(|name| build_extension_path_value(&name))
-                .unwrap_or_else(Doc::nil),
+            build_object_type_value(ctx, node.ty()),
         ),
-        ast::SecurityLabelObject::ObjectEventTrigger(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectEventTrigger(node) => append_nested_group(
             ctx,
             build_keyword_tokens([
                 (node.event_token(), "event"),
@@ -6279,7 +6165,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectForeignTable(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectForeignTable(node) => append_nested_group(
             ctx,
             build_keyword_tokens([
                 (node.foreign_token(), "foreign"),
@@ -6289,7 +6175,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 .map(|name| build_extension_path_value(&name))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectFunction(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectFunction(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.function_token(), "function")]),
             node.function_sig()
@@ -6299,7 +6185,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 })
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectLanguage(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectLanguage(node) => append_nested_group(
             ctx,
             build_keyword_tokens([
                 (node.procedural_token(), "procedural"),
@@ -6309,20 +6195,20 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectLargeObject(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectLargeObject(node) => append_nested_group(
             ctx,
             build_keyword_tokens([
                 (node.large_token(), "large"),
                 (node.object_token(), "object"),
             ]),
-            node.literal()
+            node.expr()
                 .map(|value| {
-                    let doc = build_literal(&value);
+                    let doc = build_expr(ctx, &value);
                     build_security_object_value(&value, doc)
                 })
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectMaterializedView(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectMaterializedView(node) => append_nested_group(
             ctx,
             build_keyword_tokens([
                 (node.materialized_token(), "materialized"),
@@ -6332,7 +6218,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 .map(|name| build_extension_path_value(&name))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectProcedure(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectProcedure(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.procedure_token(), "procedure")]),
             node.procedure_sig()
@@ -6342,14 +6228,14 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 })
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectPublication(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectPublication(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.publication_token(), "publication")]),
             node.publication_ref()
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectRole(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectRole(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.role_token(), "role")]),
             node.role_ref()
@@ -6359,7 +6245,7 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 })
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectRoutine(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectRoutine(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.routine_token(), "routine")]),
             node.routine_sig()
@@ -6369,49 +6255,47 @@ fn build_security_label_object<'a>(ctx: &Ctx, object: ast::SecurityLabelObject) 
                 })
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectSchema(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectSchema(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.schema_token(), "schema")]),
             node.schema_ref()
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectSequence(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectSequence(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.sequence_token(), "sequence")]),
             node.sequence_ref()
                 .map(|name| build_extension_path_value(&name))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectSubscription(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectSubscription(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.subscription_token(), "subscription")]),
             node.subscription_ref()
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectTable(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectTable(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.table_token(), "table")]),
             node.table_name_ref()
                 .map(|name| build_extension_path_value(&name))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectTablespace(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectTablespace(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.tablespace_token(), "tablespace")]),
             node.tablespace_ref()
                 .map(|name| build_security_object_value(&name, build_name(name.syntax())))
                 .unwrap_or_else(Doc::nil),
         ),
-        ast::SecurityLabelObject::ObjectType(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectType(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.type_token(), "type")]),
-            node.type_name_ref()
-                .map(|name| build_extension_path_value(&name))
-                .unwrap_or_else(Doc::nil),
+            build_object_type_value(ctx, node.ty()),
         ),
-        ast::SecurityLabelObject::ObjectView(node) => append_security_object_value(
+        ast::SecurityLabelObject::ObjectView(node) => append_nested_group(
             ctx,
             build_keyword_tokens([(node.view_token(), "view")]),
             node.view_ref()
@@ -6644,6 +6528,9 @@ fn build_transaction_mode_list<'a>(list: &ast::TransactionModeList) -> Doc<'a> {
 
 fn build_set_transaction<'a>(ctx: &Ctx, set: &ast::SetTransaction) -> Doc<'a> {
     let mut doc = Doc::text("set");
+    if let Some(scope) = set.set_scope() {
+        doc = append_nested_clause(ctx, doc, scope.syntax(), build_keyword_node(scope.syntax()));
+    }
     let body = if let Some(characteristics) = set.session_characteristics() {
         let mut body = Doc::text("session");
         for (token, keyword) in [
@@ -6745,6 +6632,7 @@ fn build_set_target<'a>(ctx: &Ctx, target: ast::SetTarget) -> Doc<'a> {
             build_set_literal_target("schema", target.literal())
         }
         ast::SetTarget::SetConfig(target) => build_set_config(ctx, &target),
+        ast::SetTarget::SetNames(target) => build_set_names(&target),
         ast::SetTarget::SetTimeZone(target) => build_set_time_zone(ctx, &target),
         ast::SetTarget::SetXmlOption(target) => build_set_xml_option(&target),
     }
@@ -6771,6 +6659,20 @@ fn build_set_xml_option<'a>(target: &ast::SetXmlOption) -> Doc<'a> {
         doc = doc
             .append(space_before(value.syntax()))
             .append(build_keyword_node(value.syntax()));
+    }
+    doc.group()
+}
+
+fn build_set_names<'a>(target: &ast::SetNames) -> Doc<'a> {
+    let mut doc = Doc::text("names");
+    if let Some(literal) = target.literal() {
+        doc = doc
+            .append(space_before(literal.syntax()))
+            .append(build_literal(&literal));
+    } else if let Some(default) = target.default_token() {
+        doc = doc
+            .append(space_before(&default))
+            .append(Doc::text("default"));
     }
     doc.group()
 }
@@ -6820,6 +6722,67 @@ fn build_set_config<'a>(ctx: &Ctx, set: &ast::SetConfig) -> Doc<'a> {
 
 fn build_set_config_param<'a>(ctx: &Ctx, set: &ast::SetConfigParam) -> Doc<'a> {
     let mut doc = Doc::text("set");
+    if let Some(time_zone) = set.set_time_zone() {
+        return doc
+            .append(space_before(time_zone.syntax()))
+            .append(build_set_time_zone(ctx, &time_zone))
+            .group();
+    }
+    if let Some(names) = set.set_names() {
+        return doc
+            .append(space_before(names.syntax()))
+            .append(build_set_names(&names))
+            .group();
+    }
+    if let Some(value) = set.set_schema_value() {
+        return doc
+            .append(space_before(value.syntax()))
+            .append(build_set_literal_target("schema", value.literal()))
+            .group();
+    }
+    if let Some(xml) = set.set_xml_option() {
+        return doc
+            .append(space_before(xml.syntax()))
+            .append(build_set_xml_option(&xml))
+            .group();
+    }
+    if let Some(catalog) = set.set_catalog() {
+        return doc
+            .append(space_before(catalog.syntax()))
+            .append(build_set_literal_target("catalog", catalog.literal()))
+            .group();
+    }
+    if let Some(value) = set.set_session_auth_value() {
+        let mut target = build_keyword_tokens([
+            (value.session_token(), "session"),
+            (value.authorization_token(), "authorization"),
+        ]);
+        if let Some(value) = value.set_session_auth_target() {
+            target = target
+                .append(space_before(value.syntax()))
+                .append(build_set_session_auth_target(value));
+        }
+        return doc
+            .append(space_before(value.syntax()))
+            .append(target)
+            .group();
+    }
+    if let Some(value) = set.set_role_value() {
+        let mut target = Doc::text("role");
+        if let Some(role) = value.role_ref() {
+            target = target
+                .append(space_before(role.syntax()))
+                .append(build_role_ref(&role));
+        } else if let Some(literal) = value.literal() {
+            target = target
+                .append(space_before(literal.syntax()))
+                .append(build_literal(&literal));
+        }
+        return doc
+            .append(space_before(value.syntax()))
+            .append(target)
+            .group();
+    }
     doc = append_commented_path_ref(doc, set.config_parameter_ref());
     if let Some(assignment) = set.config_assignment() {
         doc = doc
@@ -6896,7 +6859,7 @@ fn build_create_index<'a>(ctx: &Ctx, create_index: &ast::CreateIndex) -> Doc<'a>
     if let Some(table) = create_index.table_relation_name() {
         on_doc = on_doc
             .append(Doc::space())
-            .append(build_table_relation_name(&table));
+            .append(build_table_relation_name(ctx, &table));
     }
     if let Some(using_method) = create_index.using_method() {
         let mut using_doc =
@@ -7269,13 +7232,7 @@ fn append_table_arg_list<'a>(ctx: &Ctx, mut doc: Doc<'a>, arg_list: &ast::TableA
 }
 
 fn build_server_clause<'a>(server: &ast::ServerClause) -> Doc<'a> {
-    let mut doc = Doc::text("server");
-    if let Some(server_ref) = server.server_ref() {
-        doc = doc
-            .append(space_before(server_ref.syntax()))
-            .append(build_name(server_ref.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("server"), server.server_ref())
 }
 
 fn build_create_table<'a>(ctx: &Ctx, create_table: &ast::CreateTable) -> Doc<'a> {
@@ -7312,12 +7269,10 @@ fn build_create_table<'a>(ctx: &Ctx, create_table: &ast::CreateTable) -> Doc<'a>
     }
 
     if let Some(of_type) = create_table.of_type() {
-        let mut of_type_doc = leading_comments(of_type.syntax()).append(Doc::text("of"));
-        if let Some(ty) = of_type.ty() {
-            of_type_doc = of_type_doc
-                .append(space_before(ty.syntax()))
-                .append(build_type(ctx, ty));
-        }
+        let of_type_doc = append_commented_path_ref(
+            leading_comments(of_type.syntax()).append(Doc::text("of")),
+            of_type.type_name_ref(),
+        );
         doc = doc.append(Doc::hard_line().append(of_type_doc).nest(ctx.indent));
     }
 
@@ -7472,7 +7427,7 @@ fn build_create_table_partition_items<'a>(ctx: &Ctx, items: &ast::PartitionItemL
 fn build_partition_item<'a>(ctx: &Ctx, item: &ast::PartitionItem) -> Doc<'a> {
     let mut doc = leading_comments(item.syntax());
     if let Some(expr) = item.expr() {
-        doc = doc.append(build_expr(ctx, expr));
+        doc = doc.append(build_expr(ctx, &expr));
     }
     doc = append_commented_path_ref(doc, item.op_class_ref());
     if let Some(attributes) = item.attribute_list() {
@@ -7731,9 +7686,29 @@ fn build_table_arg<'a>(ctx: &Ctx, arg: &ast::TableArg) -> Doc<'a> {
         ast::TableArg::Column(column) => build_column(ctx, column),
         ast::TableArg::LikeClause(like_clause) => build_like_clause(ctx, like_clause),
         ast::TableArg::TableConstraint(table_constraint) => {
-            build_constraint(ctx, table_constraint.clone().into())
+            build_constraint(ctx, &table_constraint.clone().into())
         }
     }
+}
+
+fn build_storage<'a>(storage: &ast::Storage) -> Doc<'a> {
+    let mut doc = Doc::text("storage");
+    if let Some(mode) = storage.storage_mode() {
+        doc = doc
+            .append(space_before(mode.syntax()))
+            .append(build_keyword_node(mode.syntax()));
+    }
+    doc
+}
+
+fn build_compression_method<'a>(compression: &ast::CompressionMethod) -> Doc<'a> {
+    let mut doc = Doc::text("compression");
+    if let Some(method) = compression.compression_method_name() {
+        doc = doc
+            .append(space_before(method.syntax()))
+            .append(build_keyword_node(method.syntax()));
+    }
+    doc
 }
 
 fn build_column<'a>(ctx: &Ctx, column: &ast::Column) -> Doc<'a> {
@@ -7744,37 +7719,11 @@ fn build_column<'a>(ctx: &Ctx, column: &ast::Column) -> Doc<'a> {
     if let Some(ty) = column.ty() {
         doc = doc
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     }
     for clause in column.clauses() {
-        let syntax = clause.syntax().clone();
-        let clause = match clause {
-            ast::ColumnClause::Storage(storage) => {
-                let mut doc = Doc::text("storage");
-                if let Some(mode) = storage.storage_mode() {
-                    doc = doc
-                        .append(space_before(mode.syntax()))
-                        .append(build_keyword_node(mode.syntax()));
-                }
-                doc
-            }
-            ast::ColumnClause::CompressionMethod(compression) => {
-                let mut doc = Doc::text("compression");
-                if let Some(method) = compression.compression_method_name() {
-                    doc = doc
-                        .append(space_before(method.syntax()))
-                        .append(build_keyword_node(method.syntax()));
-                }
-                doc
-            }
-            ast::ColumnClause::WithOptions(options) => build_keyword_node(options.syntax()),
-            ast::ColumnClause::AlterOptionList(options) => build_alter_option_list(ctx, &options),
-            ast::ColumnClause::Collate(collate) => build_collate_expr(ctx, &collate),
-            ast::ColumnClause::ColumnConstraint(constraint) => {
-                build_constraint(ctx, constraint.into())
-            }
-        };
-        let clause = leading_comments(&syntax).append(clause);
+        let built = build_column_clause(ctx, &clause);
+        let clause = leading_comments(clause.syntax()).append(built);
         doc = doc.append(
             Doc::space()
                 .append(clause.clone())
@@ -7782,6 +7731,19 @@ fn build_column<'a>(ctx: &Ctx, column: &ast::Column) -> Doc<'a> {
         );
     }
     doc
+}
+
+fn build_column_clause<'a>(ctx: &Ctx, clause: &ast::ColumnClause) -> Doc<'a> {
+    match clause {
+        ast::ColumnClause::Storage(storage) => build_storage(storage),
+        ast::ColumnClause::CompressionMethod(compression) => build_compression_method(compression),
+        ast::ColumnClause::WithOptions(options) => build_keyword_node(options.syntax()),
+        ast::ColumnClause::AlterOptionList(options) => build_alter_option_list(ctx, options),
+        ast::ColumnClause::Collate(collate) => build_collate_expr(ctx, collate),
+        ast::ColumnClause::ColumnConstraint(constraint) => {
+            build_constraint(ctx, &constraint.clone().into())
+        }
+    }
 }
 
 fn append_nested_node<'a, T: AstNode>(
@@ -7821,15 +7783,15 @@ fn append_clause_body<'a>(
     }
 }
 
-fn append_condition_body<'a>(ctx: &Ctx, doc: Doc<'a>, expr: ast::Expr) -> Doc<'a> {
-    let syntax = expr.syntax().clone();
-    let is_logical = matches!(&expr, ast::Expr::BinExpr(binary)
+fn append_condition_body<'a>(ctx: &Ctx, doc: Doc<'a>, expr: &ast::Expr) -> Doc<'a> {
+    let syntax = expr.syntax();
+    let is_logical = matches!(expr, ast::Expr::BinExpr(binary)
         if binary.op().as_ref().and_then(logical_op).is_some());
     if is_logical {
-        append_nested_clause(ctx, doc, &syntax, build_nested_expr(ctx, expr).group())
+        append_nested_clause(ctx, doc, syntax, build_nested_expr(ctx, expr).group())
     } else {
-        let hug = ends_with_inline_bracketed_expr(&expr);
-        append_clause_body(ctx, doc, &syntax, build_expr(ctx, expr), hug)
+        let hug = ends_with_inline_bracketed_expr(expr);
+        append_clause_body(ctx, doc, syntax, build_expr(ctx, expr), hug)
     }
 }
 
@@ -7908,7 +7870,7 @@ fn build_default_constraint<'a>(ctx: &Ctx, constraint: &ast::DefaultConstraint) 
     if let Some(expr) = constraint.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     let mut doc = doc.group();
     for option in constraint.constraint_options() {
@@ -8029,7 +7991,7 @@ fn build_generated_constraint<'a>(ctx: &Ctx, constraint: &ast::GeneratedConstrai
                     }
                     let expr = stored
                         .expr()
-                        .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+                        .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
                         .unwrap_or_else(Doc::nil);
                     body = body
                         .append(Doc::text("("))
@@ -8086,7 +8048,7 @@ fn build_sequence_option<'a>(ctx: &Ctx, option: ast::SequenceOption) -> Doc<'a> 
             if let Some(ty) = option.ty() {
                 doc = doc
                     .append(space_before(ty.syntax()))
-                    .append(build_type(ctx, ty));
+                    .append(build_type(ctx, &ty));
             }
             doc
         }
@@ -8179,7 +8141,7 @@ fn append_optional_expr<'a>(ctx: &Ctx, doc: Doc<'a>, expr: Option<ast::Expr>) ->
     match expr {
         Some(expr) => doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr)),
+            .append(build_expr(ctx, &expr)),
         None => doc,
     }
 }
@@ -8201,13 +8163,7 @@ fn build_constraint_name_clause<'a>(clause: Option<ast::ConstraintNameClause>) -
 }
 
 fn build_constraint_name<'a>(clause: &ast::ConstraintNameClause) -> Doc<'a> {
-    let mut doc = Doc::text("constraint");
-    if let Some(name) = clause.constraint_name() {
-        doc = doc
-            .append(space_before(name.syntax()))
-            .append(build_name(name.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("constraint"), clause.constraint_name())
 }
 
 fn build_check_constraint<'a>(ctx: &Ctx, constraint: &ast::CheckConstraint) -> Doc<'a> {
@@ -8226,7 +8182,7 @@ fn build_check_constraint<'a>(ctx: &Ctx, constraint: &ast::CheckConstraint) -> D
     if let Some(expr) = constraint.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_nested_expr(ctx, expr).group());
+            .append(build_nested_expr(ctx, &expr).group());
     }
     doc = doc
         .append(wrap_body(ctx, body, constraint.r_paren_token().as_ref()))
@@ -8330,21 +8286,35 @@ fn build_index_parameters<'a>(ctx: &Ctx, parameters: &ast::IndexParameters) -> D
             None => columns,
         });
     }
+    let mut is_empty = prefix.is_none();
     let mut doc = prefix.unwrap_or_else(Doc::nil);
+    let mut append = |doc: Doc<'a>, syntax: &SyntaxNode, clause: Doc<'a>| {
+        if std::mem::replace(&mut is_empty, false) {
+            doc.append(leading_comments(syntax)).append(clause)
+        } else {
+            append_nested_clause(ctx, doc, syntax, clause)
+        }
+    };
     if let Some(include) = parameters.constraint_include_clause() {
-        doc = append_nested_node(ctx, doc, include, |value| {
-            build_constraint_include_clause(ctx, &value)
-        });
+        doc = append(
+            doc,
+            include.syntax(),
+            build_constraint_include_clause(ctx, &include),
+        );
     }
     if let Some(with_params) = parameters.with_params() {
-        doc = append_nested_node(ctx, doc, with_params, |value| {
-            build_with_params(ctx, &value)
-        });
+        doc = append(
+            doc,
+            with_params.syntax(),
+            build_with_params(ctx, &with_params),
+        );
     }
     if let Some(tablespace) = parameters.constraint_index_tablespace() {
-        doc = append_nested_node(ctx, doc, tablespace, |tablespace| {
-            build_constraint_index_tablespace(&tablespace)
-        });
+        doc = append(
+            doc,
+            tablespace.syntax(),
+            build_constraint_index_tablespace(&tablespace),
+        );
     }
     doc
 }
@@ -8383,13 +8353,8 @@ fn build_column_names<'a>(
         .map(|el| comments_before(&el))
         .unwrap_or_else(Doc::nil)
         .append(Doc::text("("));
-    let items = names.map(|name| {
-        (
-            leading_comments(name.syntax()).append(build_name(name.syntax())),
-            name.syntax().clone(),
-        )
-    });
-    let mut body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let mut body = build_comma_separated_nodes(names, |name| build_name(name.syntax()))
+        .unwrap_or_else(Doc::nil);
     if let Some(suffix) = suffix {
         body = body.append(suffix);
     }
@@ -8491,7 +8456,7 @@ fn build_attribute_value<'a>(ctx: &Ctx, value: &ast::AttributeValue) -> Doc<'a> 
     } else if let Some(custom_op) = value.custom_op() {
         build_custom_operator(&custom_op)
     } else if let Some(operator_call) = value.operator_call() {
-        build_operator_call(&operator_call)
+        build_operator_call(ctx, &operator_call)
     } else {
         build_keyword_node(value.syntax())
     }
@@ -8815,7 +8780,7 @@ fn build_constraint_exclusion_list<'a>(ctx: &Ctx, list: &ast::ConstraintExclusio
         } else if let Some(op) = exclusion.operator_call() {
             item = item
                 .append(space_before(op.syntax()))
-                .append(build_operator_call(&op));
+                .append(build_operator_call(ctx, &op));
         }
         (
             leading_comments(exclusion.syntax()).append(item.nest(ctx.indent).group()),
@@ -8842,7 +8807,7 @@ fn build_where_condition_clause<'a>(
     if let Some(expr) = where_clause.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_nested_expr(ctx, expr).group());
+            .append(build_nested_expr(ctx, &expr).group());
     }
     doc.append(wrap_body(ctx, body, where_clause.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -8910,27 +8875,21 @@ fn build_values<'a>(ctx: &Ctx, values: &ast::Values) -> Doc<'a> {
 
 fn build_values_rows<'a>(ctx: &Ctx, values: &ast::Values) -> Doc<'a> {
     let mut doc = Doc::nil();
-    if let Some(row_list) = values.row_list() {
-        let rows = row_list.rows().map(|row| {
-            (
-                leading_comments(row.syntax()).append(build_row(ctx, &row.clone())),
-                row.syntax().clone(),
-            )
-        });
-        if let Some(rows) = build_comma_separated_docs(rows) {
-            let multiple_rows = row_list.rows().count() > 1;
-            let rows = if multiple_rows {
-                line_before(row_list.syntax())
-            } else {
-                space_before(row_list.syntax())
-            }
-            .append(rows);
-            doc = doc.append(if multiple_rows {
-                rows.nest(ctx.indent).group()
-            } else {
-                rows
-            });
+    if let Some(row_list) = values.row_list()
+        && let Some(rows) = build_comma_separated_nodes(row_list.rows(), |row| build_row(ctx, row))
+    {
+        let multiple_rows = row_list.rows().count() > 1;
+        let rows = if multiple_rows {
+            line_before(row_list.syntax())
+        } else {
+            space_before(row_list.syntax())
         }
+        .append(rows);
+        doc = doc.append(if multiple_rows {
+            rows.nest(ctx.indent).group()
+        } else {
+            rows
+        });
     }
     doc
 }
@@ -8964,7 +8923,7 @@ fn build_table<'a>(ctx: &Ctx, table: &ast::Table) -> Doc<'a> {
     let mut table_doc = Doc::text("table");
     if let Some(relation) = table.relation_name() {
         table_doc = append_nested_node(ctx, table_doc, relation, |relation| {
-            build_relation_name(&relation)
+            build_relation_name(ctx, &relation)
         });
     }
     doc = doc.append(table_doc.group());
@@ -8978,7 +8937,7 @@ fn build_table<'a>(ctx: &Ctx, table: &ast::Table) -> Doc<'a> {
     doc.append(build_semicolon(table.semicolon_token())).group()
 }
 
-fn build_relation_name<'a>(relation: &ast::RelationName) -> Doc<'a> {
+fn build_relation_name<'a>(ctx: &Ctx, relation: &ast::RelationName) -> Doc<'a> {
     let mut doc = Doc::nil();
     let has_only = relation.only_token().is_some();
     if let Some(only) = relation.only_token() {
@@ -8986,26 +8945,31 @@ fn build_relation_name<'a>(relation: &ast::RelationName) -> Doc<'a> {
             .append(leading_comments(&only))
             .append(Doc::text("only"));
     }
-    if let Some(l_paren) = relation.l_paren_token() {
-        doc = doc.append(if has_only {
-            space_or_comments_before(&l_paren)
-        } else {
-            comments_before(&l_paren)
-        });
-        doc = doc.append(Doc::text("("));
-    }
+    let mut name_doc = Doc::nil();
     if let Some(name) = relation.relation_name_ref() {
-        if has_only && relation.l_paren_token().is_none() {
+        name_doc = name_doc.append(leading_comments(name.syntax()));
+        if let Some(path) = name.path_ref() {
+            name_doc = name_doc.append(build_path_ref(&path));
+        }
+    }
+    if let Some(l_paren) = relation.l_paren_token() {
+        doc = doc
+            .append(if has_only {
+                space_or_comments_before(&l_paren)
+            } else {
+                comments_before(&l_paren)
+            })
+            .append(
+                Doc::text("(")
+                    .append(wrap_body(ctx, name_doc, relation.r_paren_token().as_ref()))
+                    .append(Doc::text(")"))
+                    .group(),
+            );
+    } else {
+        if has_only {
             doc = doc.append(Doc::space());
         }
-        doc = doc.append(leading_comments(name.syntax()));
-        if let Some(path) = name.path_ref() {
-            doc = doc.append(build_path_ref(&path));
-        }
-    }
-    if let Some(r_paren) = relation.r_paren_token() {
-        doc = doc.append(comments_before(&r_paren));
-        doc = doc.append(Doc::text(")"));
+        doc = doc.append(name_doc);
     }
     if let Some(star) = relation.star_token() {
         doc = doc.append(space_before(&star)).append(Doc::text("*"));
@@ -9115,17 +9079,13 @@ fn build_with_clause<'a>(ctx: &Ctx, with_clause: &ast::WithClause) -> Doc<'a> {
             .append(space_before(&recursive))
             .append(Doc::text("recursive"));
     }
-    let tables = with_clause.with_tables().map(|table| {
-        (
-            leading_comments(table.syntax()).append(build_with_table(ctx, &table.clone())),
-            table.syntax().clone(),
-        )
-    });
     let separator = match with_clause.with_tables().next() {
         Some(first) if has_own_line_comments_before(first.syntax()) => Doc::hard_line(),
         _ => Doc::space(),
     };
-    if let Some(tables) = build_comma_separated_docs(tables) {
+    if let Some(tables) = build_comma_separated_nodes(with_clause.with_tables(), |table| {
+        build_with_table(ctx, table)
+    }) {
         doc = doc.append(separator).append(tables);
     }
     doc
@@ -9226,13 +9186,7 @@ fn build_search_clause<'a>(search: &ast::SearchClause) -> Doc<'a> {
 }
 
 fn build_search_set_column<'a>(set_column: &ast::SearchSetColumn) -> Doc<'a> {
-    let mut doc = Doc::text("set");
-    if let Some(column) = set_column.column_name_ref() {
-        doc = doc
-            .append(space_before(column.syntax()))
-            .append(build_name(column.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("set"), set_column.column_name_ref())
 }
 
 fn build_cycle_clause<'a>(ctx: &Ctx, cycle: &ast::CycleClause) -> Doc<'a> {
@@ -9275,7 +9229,7 @@ fn build_cycle_column_to<'a>(ctx: &Ctx, column_to: &ast::CycleColumnTo) -> Doc<'
     if let Some(expr) = column_to.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(default) = column_to.default() {
         doc = doc
@@ -9284,48 +9238,29 @@ fn build_cycle_column_to<'a>(ctx: &Ctx, column_to: &ast::CycleColumnTo) -> Doc<'
         if let Some(expr) = default.expr() {
             doc = doc
                 .append(space_before(expr.syntax()))
-                .append(build_expr(ctx, expr));
+                .append(build_expr(ctx, &expr));
         }
     }
     doc
 }
 
 fn build_cycle_path<'a>(path: &ast::CyclePath) -> Doc<'a> {
-    let mut doc = Doc::text("using");
-    if let Some(column) = path.column_name_ref() {
-        doc = doc
-            .append(space_before(column.syntax()))
-            .append(build_name(column.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("using"), path.column_name_ref())
 }
 
 fn build_column_name_refs<'a>(columns: impl Iterator<Item = ast::ColumnNameRef>) -> Doc<'a> {
-    let columns = columns.map(|column| {
-        (
-            leading_comments(column.syntax()).append(build_name(column.syntax())),
-            column.syntax().clone(),
-        )
-    });
-    build_comma_separated_docs(columns).unwrap_or_else(Doc::nil)
+    build_comma_separated_nodes(columns, |column| build_name(column.syntax()))
+        .unwrap_or_else(Doc::nil)
 }
 
 fn build_cte_column_list<'a>(ctx: &Ctx, columns: &ast::ColumnList) -> Doc<'a> {
-    let doc = columns
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let names = columns.column_names().map(|name| {
-        (
-            leading_comments(name.syntax()).append(build_name(name.syntax())),
-            name.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(names).unwrap_or_else(Doc::nil);
-    doc.append(wrap_body(ctx, body, columns.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        columns.l_paren_token(),
+        columns.column_names(),
+        columns.r_paren_token().as_ref(),
+        |name| build_name(name.syntax()),
+    )
 }
 
 fn build_with_query<'a>(ctx: &Ctx, query: ast::WithQuery) -> Doc<'a> {
@@ -9346,21 +9281,17 @@ fn build_distinct_on<'a>(ctx: &Ctx, distinct_on: &ast::DistinctOn) -> Doc<'a> {
 fn build_having_clause<'a>(ctx: &Ctx, having: &ast::HavingClause) -> Doc<'a> {
     let mut doc = Doc::text("having");
     if let Some(expr) = having.expr() {
-        doc = append_condition_body(ctx, doc, expr);
+        doc = append_condition_body(ctx, doc, &expr);
     }
     doc.group()
 }
 
 fn build_window_clause<'a>(ctx: &Ctx, window: &ast::WindowClause) -> Doc<'a> {
     let single_def = window.window_defs().exactly_one().is_ok();
-    let defs = window.window_defs().map(|def| {
-        (
-            leading_comments(def.syntax()).append(build_window_def(ctx, &def.clone())),
-            def.syntax().clone(),
-        )
-    });
     let mut doc = Doc::text("window");
-    if let Some(defs) = build_comma_separated_docs(defs) {
+    if let Some(defs) =
+        build_comma_separated_nodes(window.window_defs(), |def| build_window_def(ctx, def))
+    {
         doc = if single_def {
             doc.append(Doc::space()).append(defs)
         } else {
@@ -9383,10 +9314,8 @@ fn build_window_def<'a>(ctx: &Ctx, def: &ast::WindowDef) -> Doc<'a> {
     }
     let body = def
         .window_spec()
-        .as_ref()
-        .map(|spec| leading_comments(spec.syntax()).append(build_window_spec(ctx, spec)))
-        .unwrap_or_else(Doc::nil);
-    doc.append(wrap_body(ctx, body, def.r_paren_token().as_ref()))
+        .map(|spec| leading_comments(spec.syntax()).append(build_window_spec(ctx, &spec)));
+    doc.append(wrap_body_or_empty(ctx, body, def.r_paren_token()))
         .append(Doc::text(")"))
         .group()
 }
@@ -9459,13 +9388,10 @@ fn build_publication_for_clause<'a>(ctx: &Ctx, clause: ast::PublicationForClause
     match clause {
         ast::PublicationForClause::ForAllPublicationObjects(clause) => {
             let mut doc = Doc::text("for");
-            if let Some(objects) = build_all_publication_objects(clause.all_publication_objects()) {
+            if let Some(objects) =
+                build_all_publication_objects(ctx, clause.all_publication_objects())
+            {
                 doc = doc.append(Doc::line_or_space().append(objects).nest(ctx.indent));
-            }
-            if let Some(except) = clause.except_table_clause() {
-                doc = doc
-                    .append(line_before(except.syntax()))
-                    .append(build_except_table_clause(ctx, &except));
             }
             doc.group()
         }
@@ -9480,6 +9406,7 @@ fn build_publication_for_clause<'a>(ctx: &Ctx, clause: ast::PublicationForClause
 }
 
 fn build_all_publication_objects<'a>(
+    ctx: &Ctx,
     objects: impl Iterator<Item = ast::AllPublicationObject>,
 ) -> Option<Doc<'a>> {
     build_comma_separated_docs(objects.map(|object| {
@@ -9490,7 +9417,12 @@ fn build_all_publication_objects<'a>(
                 if let Some(token) = object.tables_token() {
                     doc = doc.append(space_before(&token)).append(Doc::text("tables"));
                 }
-                doc
+                if let Some(except) = object.except_table_clause() {
+                    doc = doc
+                        .append(line_before(except.syntax()))
+                        .append(build_except_table_clause(ctx, &except));
+                }
+                doc.group()
             }
             ast::AllPublicationObject::AllPublicationSequences(object) => {
                 let mut doc = Doc::text("all");
@@ -9510,16 +9442,10 @@ fn build_publication_objects<'a>(
     ctx: &Ctx,
     objects: impl Iterator<Item = ast::PublicationObject>,
 ) -> Option<Doc<'a>> {
-    build_comma_separated_docs(objects.map(|object| {
-        let syntax = object.syntax().clone();
-        (
-            leading_comments(object.syntax()).append(build_publication_object(ctx, object)),
-            syntax,
-        )
-    }))
+    build_comma_separated_nodes(objects, |object| build_publication_object(ctx, object))
 }
 
-fn build_publication_object<'a>(ctx: &Ctx, object: ast::PublicationObject) -> Doc<'a> {
+fn build_publication_object<'a>(ctx: &Ctx, object: &ast::PublicationObject) -> Doc<'a> {
     match object {
         ast::PublicationObject::PublicationObjectCurrentSchema(_) => Doc::text("current_schema"),
         ast::PublicationObject::PublicationObjectTable(object) => {
@@ -9619,7 +9545,7 @@ fn build_except_table_clause<'a>(ctx: &Ctx, clause: &ast::ExceptTableClause) -> 
                 .append(Doc::space());
         }
         if let Some(table) = name.table_relation_name() {
-            item = item.append(build_table_relation_name(&table));
+            item = item.append(build_table_relation_name(ctx, &table));
         }
         (
             leading_comments(name.syntax()).append(item),
@@ -9646,16 +9572,11 @@ fn build_alter_foreign_table<'a>(ctx: &Ctx, stmt: &ast::AlterForeignTable) -> Do
     if let Some(table) = stmt.table_relation_name() {
         doc = doc
             .append(Doc::space())
-            .append(build_table_relation_name(&table));
+            .append(build_table_relation_name(ctx, &table));
     }
-    let actions = stmt.actions().map(|action| {
-        let syntax = action.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_alter_foreign_table_action(ctx, action)),
-            syntax,
-        )
-    });
-    if let Some(actions) = build_comma_separated_docs(actions) {
+    if let Some(actions) = build_comma_separated_nodes(stmt.actions(), |action| {
+        build_alter_foreign_table_action(ctx, action)
+    }) {
         doc = doc.append(Doc::line_or_space().append(actions).nest(ctx.indent));
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
@@ -9680,9 +9601,9 @@ fn append_commented_path_ref(mut doc: Doc<'_>, node: Option<impl ast::HasPathRef
     doc
 }
 
-fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: ast::AlterTableAction) -> Doc<'a> {
+fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: &ast::AlterTableAction) -> Doc<'a> {
     match action {
-        ast::AlterTableAction::AlterOptionList(node) => build_alter_option_list(ctx, &node),
+        ast::AlterTableAction::AlterOptionList(node) => build_alter_option_list(ctx, node),
         ast::AlterTableAction::AddColumn(node) => {
             let mut doc =
                 build_keyword_tokens([(node.add_token(), "add"), (node.column_token(), "column")]);
@@ -9691,31 +9612,19 @@ fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: ast::AlterTableAction
             if let Some(ty) = node.ty() {
                 doc = doc
                     .append(space_before(ty.syntax()))
-                    .append(build_type(ctx, ty));
+                    .append(build_type(ctx, &ty));
             }
-            if let Some(options) = node.alter_option_list() {
-                doc = append_nested_clause(
-                    ctx,
-                    doc,
-                    options.syntax(),
-                    build_alter_option_list(ctx, &options),
-                );
-            }
-            if let Some(collate) = node.collate() {
-                doc =
-                    append_nested_node(ctx, doc, collate, |value| build_collate_expr(ctx, &value));
-            }
-            for constraint in node.constraints() {
-                doc =
-                    append_nested_node(ctx, doc, constraint, |value| build_constraint(ctx, value));
+            for clause in node.clauses() {
+                let built = build_column_clause(ctx, &clause);
+                doc = append_nested_clause(ctx, doc, clause.syntax(), built);
             }
             doc.group()
         }
         ast::AlterTableAction::AddConstraint(node) => {
             let mut doc = Doc::text("add");
             if let Some(constraint) = node.constraint() {
-                let constraint_doc =
-                    leading_comments(constraint.syntax()).append(build_constraint(ctx, constraint));
+                let constraint_doc = leading_comments(constraint.syntax())
+                    .append(build_constraint(ctx, &constraint));
                 doc = doc.append(Doc::space()).append(constraint_doc);
             }
             doc.group()
@@ -9905,16 +9814,10 @@ fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: ast::AlterTableAction
             build_keyword_tokens([(node.not_token(), "not"), (node.of_token(), "of")])
         }
         ast::AlterTableAction::OfType(node) => {
-            let mut doc = Doc::text("of");
-            if let Some(ty) = node.ty() {
-                doc = doc
-                    .append(space_before(ty.syntax()))
-                    .append(build_type(ctx, ty));
-            }
-            doc
+            append_commented_path_ref(Doc::text("of"), node.type_name_ref())
         }
-        ast::AlterTableAction::OptionItemList(node) => build_option_item_list(ctx, &node),
-        ast::AlterTableAction::OwnerTo(node) => build_owner_to_role(&node),
+        ast::AlterTableAction::OptionItemList(node) => build_option_item_list(ctx, node),
+        ast::AlterTableAction::OwnerTo(node) => build_owner_to(node),
         ast::AlterTableAction::RenameColumn(node) => {
             let mut doc = build_keyword_tokens([
                 (node.rename_token(), "rename"),
@@ -9937,7 +9840,7 @@ fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: ast::AlterTableAction
             }
             append_commented_name(doc, node.constraint_name())
         }
-        ast::AlterTableAction::ReplicaIdentity(node) => build_replica_identity(&node),
+        ast::AlterTableAction::ReplicaIdentity(node) => build_replica_identity(node),
         ast::AlterTableAction::ResetOptions(node) => {
             let mut doc = Doc::text("reset");
             if let Some(list) = node.attribute_list() {
@@ -9965,9 +9868,9 @@ fn build_alter_foreign_table_action<'a>(ctx: &Ctx, action: ast::AlterTableAction
         ast::AlterTableAction::SetLogged(node) => {
             build_keyword_tokens([(node.set_token(), "set"), (node.logged_token(), "logged")])
         }
-        ast::AlterTableAction::SetOptions(node) => build_set_options(ctx, &node),
-        ast::AlterTableAction::SetSchema(node) => build_set_schema(&node),
-        ast::AlterTableAction::SetTablespace(node) => build_set_tablespace(&node),
+        ast::AlterTableAction::SetOptions(node) => build_set_options(ctx, node),
+        ast::AlterTableAction::SetSchema(node) => build_set_schema(node),
+        ast::AlterTableAction::SetTablespace(node) => build_set_tablespace(node),
         ast::AlterTableAction::SetUnlogged(node) => build_keyword_tokens([
             (node.set_token(), "set"),
             (node.unlogged_token(), "unlogged"),
@@ -10083,9 +9986,10 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             let mut doc =
                 build_keyword_tokens([(n.set_token(), "set"), (n.options_token(), "options")]);
             if let Some(list) = n.alter_option_list() {
-                doc = doc
-                    .append(space_before(list.syntax()))
-                    .append(build_alter_option_list(ctx, &list));
+                if n.set_token().is_some() {
+                    doc = doc.append(space_before(list.syntax()));
+                }
+                doc = doc.append(build_alter_option_list(ctx, &list));
             }
             doc
         }
@@ -10093,7 +9997,7 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             let mut doc =
                 build_keyword_tokens([(n.set_token(), "set"), (n.default_token(), "default")]);
             if let Some(expr) = n.expr() {
-                doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, value));
+                doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, &value));
             }
             doc.group()
         }
@@ -10109,7 +10013,7 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             } else if let Some(expr) = n.expr() {
                 doc = doc
                     .append(space_before(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             doc
         }
@@ -10142,7 +10046,12 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             if let Some(with) = n.with_token() {
                 doc = doc.append(space_before(&with)).append(Doc::text("with"));
             }
-            append_optional_literal(doc, n.literal())
+            match n.expr() {
+                Some(expr) => doc
+                    .append(space_before(expr.syntax()))
+                    .append(build_expr(ctx, &expr)),
+                None => doc,
+            }
         }
         ast::AlterColumnOption::SetGenerated(n) => {
             let mut doc =
@@ -10193,7 +10102,7 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             }
             let body = n
                 .expr()
-                .map(|e| leading_comments(e.syntax()).append(build_expr(ctx, e)))
+                .map(|e| leading_comments(e.syntax()).append(build_expr(ctx, &e)))
                 .unwrap_or_else(Doc::nil);
             doc.append(Doc::text("("))
                 .append(wrap_body(ctx, body, n.r_paren_token().as_ref()))
@@ -10209,7 +10118,7 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
             if let Some(ty) = n.ty() {
                 doc = doc
                     .append(space_before(ty.syntax()))
-                    .append(build_type(ctx, ty));
+                    .append(build_type(ctx, &ty));
             }
             if let Some(collate) = n.collate() {
                 doc =
@@ -10223,17 +10132,18 @@ fn build_alter_column_option<'a>(ctx: &Ctx, option: ast::AlterColumnOption) -> D
                     build_keyword_tokens([(using.using_token(), "using")]),
                 );
                 if let Some(expr) = using.expr() {
-                    doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, value));
+                    doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, &value));
                 }
             }
             doc.group()
         }
         ast::AlterColumnOption::SetGeneratedOptions(n) => {
             let mut doc = Doc::nil();
-            for x in n.set_generated_options() {
-                doc = append_nested_node(ctx, doc, x, |value| {
-                    build_alter_column_option(ctx, value.into())
-                });
+            for (i, x) in n.set_generated_options().enumerate() {
+                if i > 0 {
+                    doc = doc.append(line_before(x.syntax()));
+                }
+                doc = doc.append(build_alter_column_option(ctx, x.into()));
             }
             doc.group()
         }
@@ -10256,25 +10166,22 @@ fn build_table_name_ref_list<'a>(ctx: &Ctx, list: &ast::TableNameRefList) -> Doc
 }
 
 fn build_partition_list<'a>(ctx: &Ctx, list: &ast::PartitionList) -> Doc<'a> {
-    let items = list.partitions().map(|partition| {
-        let syntax = partition.syntax().clone();
-        let mut doc = build_keyword_tokens([(partition.partition_token(), "partition")]);
-        doc = append_commented_path_ref(doc, partition.table_name_ref());
-        if let Some(kind) = partition.partition_type() {
-            doc = append_nested_node(ctx, doc, kind, |value| {
-                build_create_table_partition_type(ctx, value)
-            });
-        }
-        (leading_comments(&syntax).append(doc.group()), syntax)
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-    list.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.partitions(),
+        list.r_paren_token().as_ref(),
+        |partition| {
+            let mut doc = build_keyword_tokens([(partition.partition_token(), "partition")]);
+            doc = append_commented_path_ref(doc, partition.table_name_ref());
+            if let Some(kind) = partition.partition_type() {
+                doc = append_nested_node(ctx, doc, kind, |value| {
+                    build_create_table_partition_type(ctx, value)
+                });
+            }
+            doc.group()
+        },
+    )
 }
 
 fn build_trigger_toggle(mut doc: Doc<'_>, target: Option<ast::TriggerTarget>) -> Doc<'_> {
@@ -10344,7 +10251,7 @@ fn build_alter_foreign_data_wrapper<'a>(ctx: &Ctx, stmt: &ast::AlterForeignDataW
                     .map(|name| leading_comments(name.syntax()).append(build_name(name.syntax())));
                 build_rename_to(rename.to_token(), target)
             }
-            ast::AlterForeignDataWrapperAction::OwnerTo(owner) => build_owner_to_role(&owner),
+            ast::AlterForeignDataWrapperAction::OwnerTo(owner) => build_owner_to(&owner),
         };
         doc = append_nested_clause(ctx, doc, &action_syntax, action_doc);
     }
@@ -10368,14 +10275,8 @@ fn build_fdw_option<'a>(ctx: &Ctx, option: ast::FdwOption) -> Doc<'a> {
     match option {
         ast::FdwOption::OptionAlterOptionList(node) => {
             let mut doc = Doc::text("options");
-            let items = node.alter_options().map(|item| {
-                let syntax = item.syntax().clone();
-                (
-                    leading_comments(&syntax).append(build_alter_option(&item)),
-                    syntax,
-                )
-            });
-            let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+            let body = build_comma_separated_nodes(node.alter_options(), build_alter_option)
+                .unwrap_or_else(Doc::nil);
             if let Some(l_paren) = node.l_paren_token() {
                 doc = doc.append(space_before(&l_paren));
             }
@@ -10420,48 +10321,26 @@ fn build_alter_function<'a>(ctx: &Ctx, stmt: &ast::AlterFunction) -> Doc<'a> {
             .append(build_function_sig(ctx, &sig));
     }
     if let Some(action) = stmt.action() {
-        let action_syntax = action.syntax().clone();
-        let action_doc = match action {
-            ast::AlterFunctionAction::DependsOnExtension(node) => build_depends_on_extension(
-                false,
-                node.depends_token(),
-                node.on_token(),
-                node.extension_token(),
-                node.extension_ref(),
-            ),
-            ast::AlterFunctionAction::NoDependsOnExtension(node) => build_depends_on_extension(
-                true,
-                node.depends_token(),
-                node.on_token(),
-                node.extension_token(),
-                node.extension_ref(),
-            ),
+        doc = append_nested_node(ctx, doc, action, |action| match action {
+            ast::AlterFunctionAction::DependsOnExtension(node) => build_depends_on_extension(&node),
+            ast::AlterFunctionAction::NoDependsOnExtension(node) => {
+                build_no_depends_on_extension(&node)
+            }
             ast::AlterFunctionAction::FuncOptionList(list) => {
                 build_alter_function_options(ctx, &list)
             }
-            ast::AlterFunctionAction::FunctionRenameTo(node) => {
-                let target = node.function_name().map(|name| {
-                    leading_comments(name.syntax()).append(
-                        name.path()
-                            .map(|path| build_path(&path))
-                            .unwrap_or_else(Doc::nil),
-                    )
-                });
-                build_rename_to(node.to_token(), target)
-            }
-            ast::AlterFunctionAction::OwnerTo(node) => build_owner_to_role(&node),
+            ast::AlterFunctionAction::FunctionRenameTo(node) => build_rename_to(
+                node.to_token(),
+                node.function_name()
+                    .map(|name| build_commented_path(&name, name.path())),
+            ),
+            ast::AlterFunctionAction::OwnerTo(node) => build_owner_to(&node),
             ast::AlterFunctionAction::SetSchema(node) => build_set_schema(&node),
-        };
-        doc = append_nested_clause(ctx, doc, &action_syntax, action_doc);
+        });
     }
-    if let Some(token) = stmt.restrict_token() {
-        doc = doc.append(
-            line_before(&token)
-                .append(Doc::text("restrict"))
-                .nest(ctx.indent),
-        );
-    }
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_restrict(ctx, doc, stmt.restrict_token())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_alter_procedure<'a>(ctx: &Ctx, stmt: &ast::AlterProcedure) -> Doc<'a> {
@@ -10477,33 +10356,24 @@ fn build_alter_procedure<'a>(ctx: &Ctx, stmt: &ast::AlterProcedure) -> Doc<'a> {
             .append(build_procedure_sig(ctx, &sig));
     }
     if let Some(action) = stmt.action() {
-        let action_doc = match &action {
-            ast::AlterProcedureAction::DependsOnExtension(n) => build_depends_on_extension(
-                false,
-                n.depends_token(),
-                n.on_token(),
-                n.extension_token(),
-                n.extension_ref(),
-            ),
-            ast::AlterProcedureAction::NoDependsOnExtension(n) => build_depends_on_extension(
-                true,
-                n.depends_token(),
-                n.on_token(),
-                n.extension_token(),
-                n.extension_ref(),
-            ),
-            ast::AlterProcedureAction::FuncOptionList(n) => build_alter_function_options(ctx, n),
-            ast::AlterProcedureAction::OwnerTo(n) => build_owner_to_role(n),
-            ast::AlterProcedureAction::ProcedureRenameTo(n) => {
-                let target = n.procedure_name().map(|x| {
-                    leading_comments(x.syntax())
-                        .append(x.path().map(|p| build_path(&p)).unwrap_or_else(Doc::nil))
-                });
-                build_rename_to(n.to_token(), target)
+        doc = append_nested_node(ctx, doc, action, |action| match action {
+            ast::AlterProcedureAction::DependsOnExtension(node) => {
+                build_depends_on_extension(&node)
             }
-            ast::AlterProcedureAction::SetSchema(n) => build_set_schema(n),
-        };
-        doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
+            ast::AlterProcedureAction::NoDependsOnExtension(node) => {
+                build_no_depends_on_extension(&node)
+            }
+            ast::AlterProcedureAction::FuncOptionList(list) => {
+                build_alter_function_options(ctx, &list)
+            }
+            ast::AlterProcedureAction::ProcedureRenameTo(node) => build_rename_to(
+                node.to_token(),
+                node.procedure_name()
+                    .map(|name| build_commented_path(&name, name.path())),
+            ),
+            ast::AlterProcedureAction::OwnerTo(node) => build_owner_to(&node),
+            ast::AlterProcedureAction::SetSchema(node) => build_set_schema(&node),
+        });
     }
     append_restrict(ctx, doc, stmt.restrict_token())
         .group()
@@ -10523,37 +10393,31 @@ fn build_alter_routine<'a>(ctx: &Ctx, stmt: &ast::AlterRoutine) -> Doc<'a> {
             .append(build_routine_sig(ctx, &sig));
     }
     if let Some(action) = stmt.action() {
-        let action_doc = match &action {
-            ast::AlterRoutineAction::DependsOnExtension(n) => build_depends_on_extension(
-                false,
-                n.depends_token(),
-                n.on_token(),
-                n.extension_token(),
-                n.extension_ref(),
-            ),
-            ast::AlterRoutineAction::NoDependsOnExtension(n) => build_depends_on_extension(
-                true,
-                n.depends_token(),
-                n.on_token(),
-                n.extension_token(),
-                n.extension_ref(),
-            ),
-            ast::AlterRoutineAction::FuncOptionList(n) => build_alter_function_options(ctx, n),
-            ast::AlterRoutineAction::OwnerTo(n) => build_owner_to_role(n),
-            ast::AlterRoutineAction::RoutineRenameTo(n) => {
-                let target = n.routine_name().map(|x| {
-                    leading_comments(x.syntax())
-                        .append(x.path().map(|p| build_path(&p)).unwrap_or_else(Doc::nil))
-                });
-                build_rename_to(n.to_token(), target)
+        doc = append_nested_node(ctx, doc, action, |action| match action {
+            ast::AlterRoutineAction::DependsOnExtension(node) => build_depends_on_extension(&node),
+            ast::AlterRoutineAction::NoDependsOnExtension(node) => {
+                build_no_depends_on_extension(&node)
             }
-            ast::AlterRoutineAction::SetSchema(n) => build_set_schema(n),
-        };
-        doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
+            ast::AlterRoutineAction::FuncOptionList(list) => {
+                build_alter_function_options(ctx, &list)
+            }
+            ast::AlterRoutineAction::RoutineRenameTo(node) => build_rename_to(
+                node.to_token(),
+                node.routine_name()
+                    .map(|name| build_commented_path(&name, name.path())),
+            ),
+            ast::AlterRoutineAction::OwnerTo(node) => build_owner_to(&node),
+            ast::AlterRoutineAction::SetSchema(node) => build_set_schema(&node),
+        });
     }
     append_restrict(ctx, doc, stmt.restrict_token())
         .group()
         .append(build_semicolon(stmt.semicolon_token()))
+}
+
+fn build_commented_path<'a>(node: &impl AstNode, path: Option<ast::Path>) -> Doc<'a> {
+    leading_comments(node.syntax())
+        .append(path.map(|path| build_path(&path)).unwrap_or_else(Doc::nil))
 }
 
 fn append_restrict<'a>(ctx: &Ctx, mut doc: Doc<'a>, token: Option<SyntaxToken>) -> Doc<'a> {
@@ -10608,7 +10472,7 @@ fn build_alter_schema<'a>(ctx: &Ctx, stmt: &ast::AlterSchema) -> Doc<'a> {
     }
     if let Some(action) = stmt.action() {
         let action_doc = match &action {
-            ast::AlterSchemaAction::OwnerTo(owner) => build_owner_to_role(owner),
+            ast::AlterSchemaAction::OwnerTo(owner) => build_owner_to(owner),
             ast::AlterSchemaAction::SchemaRenameTo(rename) => {
                 let target = rename.schema().map(|schema| {
                     leading_comments(schema.syntax()).append(build_name(schema.syntax()))
@@ -10630,35 +10494,62 @@ fn build_alter_sequence<'a>(ctx: &Ctx, stmt: &ast::AlterSequence) -> Doc<'a> {
     }
     doc = append_if_exists(doc, stmt.if_exists());
     doc = append_commented_path_ref(doc, stmt.sequence_ref());
-    for action in stmt.actions() {
-        let part = leading_comments(action.syntax());
-        let part = part.append(match action {
-            ast::AlterSequenceAction::OwnerTo(owner) => build_owner_to_role(&owner),
-            ast::AlterSequenceAction::SequenceRenameTo(rename) => {
-                let target = rename.sequence().map(|sequence| {
-                    leading_comments(sequence.syntax()).append(
-                        sequence
-                            .path()
-                            .map(|path| build_path(&path))
-                            .unwrap_or_else(Doc::nil),
-                    )
-                });
-                build_rename_to(rename.to_token(), target)
+    match stmt.action() {
+        Some(ast::AlterSequenceAction::AlterSequenceOptions(options)) => {
+            let mut leading = leading_comments(options.syntax());
+            for option in options.sequence_options() {
+                let part = leading
+                    .append(leading_comments(option.syntax()))
+                    .append(build_sequence_option(ctx, option));
+                leading = Doc::nil();
+                doc = doc.append(Doc::line_or_space().append(part).nest(ctx.indent));
             }
-            ast::AlterSequenceAction::SetLogged(action) => build_keyword_tokens([
-                (action.set_token(), "set"),
-                (action.logged_token(), "logged"),
-            ]),
-            ast::AlterSequenceAction::SetSchema(action) => build_set_schema(&action),
-            ast::AlterSequenceAction::SetUnlogged(action) => build_keyword_tokens([
-                (action.set_token(), "set"),
-                (action.unlogged_token(), "unlogged"),
-            ]),
-            ast::AlterSequenceAction::SequenceOption(option) => build_sequence_option(ctx, option),
-        });
-        doc = doc.append(Doc::line_or_space().append(part).nest(ctx.indent));
+        }
+        Some(ast::AlterSequenceAction::AlterSequenceCmdList(cmds)) => {
+            let leading = leading_comments(cmds.syntax());
+            if let Some(cmds) =
+                build_comma_separated_nodes(cmds.alter_sequence_cmds(), build_alter_sequence_cmd)
+            {
+                doc = doc.append(
+                    Doc::line_or_space()
+                        .append(leading)
+                        .append(cmds)
+                        .nest(ctx.indent),
+                );
+            }
+        }
+        Some(ast::AlterSequenceAction::SequenceRenameTo(rename)) => {
+            let target = rename.sequence().map(|sequence| {
+                leading_comments(sequence.syntax()).append(
+                    sequence
+                        .path()
+                        .map(|path| build_path(&path))
+                        .unwrap_or_else(Doc::nil),
+                )
+            });
+            let part = leading_comments(rename.syntax())
+                .append(build_rename_to(rename.to_token(), target));
+            doc = doc.append(Doc::line_or_space().append(part).nest(ctx.indent));
+        }
+        Some(ast::AlterSequenceAction::SetSchema(set_schema)) => {
+            let part = leading_comments(set_schema.syntax()).append(build_set_schema(&set_schema));
+            doc = doc.append(Doc::line_or_space().append(part).nest(ctx.indent));
+        }
+        None => {}
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
+}
+
+fn build_alter_sequence_cmd<'a>(cmd: &ast::AlterSequenceCmd) -> Doc<'a> {
+    match cmd {
+        ast::AlterSequenceCmd::OwnerTo(owner) => build_owner_to(owner),
+        ast::AlterSequenceCmd::SetLogged(cmd) => {
+            build_keyword_tokens([(cmd.set_token(), "set"), (cmd.logged_token(), "logged")])
+        }
+        ast::AlterSequenceCmd::SetUnlogged(cmd) => {
+            build_keyword_tokens([(cmd.set_token(), "set"), (cmd.unlogged_token(), "unlogged")])
+        }
+    }
 }
 
 fn build_alter_server<'a>(ctx: &Ctx, stmt: &ast::AlterServer) -> Doc<'a> {
@@ -10676,7 +10567,7 @@ fn build_alter_server<'a>(ctx: &Ctx, stmt: &ast::AlterServer) -> Doc<'a> {
             ast::AlterServerAction::AlterOptionList(options) => {
                 build_alter_option_list(ctx, options)
             }
-            ast::AlterServerAction::OwnerTo(owner) => build_owner_to_role(owner),
+            ast::AlterServerAction::OwnerTo(owner) => build_owner_to(owner),
             ast::AlterServerAction::ServerRenameTo(rename) => {
                 let target = rename.server().map(|server| {
                     leading_comments(server.syntax()).append(build_name(server.syntax()))
@@ -10699,10 +10590,11 @@ fn build_alter_statistics<'a>(ctx: &Ctx, stmt: &ast::AlterStatistics) -> Doc<'a>
             .append(space_before(&token))
             .append(Doc::text("statistics"));
     }
+    doc = append_if_exists(doc, stmt.if_exists());
     doc = append_commented_path_ref(doc, stmt.statistics_ref());
     if let Some(action) = stmt.action() {
         let action_doc = match &action {
-            ast::AlterStatisticsAction::OwnerTo(action) => build_owner_to_role(action),
+            ast::AlterStatisticsAction::OwnerTo(action) => build_owner_to(action),
             ast::AlterStatisticsAction::SetSchema(action) => build_set_schema(action),
             ast::AlterStatisticsAction::SetStatistics(action) => {
                 let mut action_doc = build_keyword_tokens([
@@ -10716,7 +10608,7 @@ fn build_alter_statistics<'a>(ctx: &Ctx, stmt: &ast::AlterStatistics) -> Doc<'a>
                 } else if let Some(expr) = action.expr() {
                     action_doc = action_doc
                         .append(space_before(expr.syntax()))
-                        .append(build_expr(ctx, expr));
+                        .append(build_expr(ctx, &expr));
                 }
                 action_doc
             }
@@ -10743,7 +10635,8 @@ fn build_alter_system<'a>(ctx: &Ctx, stmt: &ast::AlterSystem) -> Doc<'a> {
         doc = doc.append(space_before(&token)).append(Doc::text("system"));
     }
     if let Some(action) = stmt.action() {
-        let action_doc = build_alter_database_action(ctx, action.clone().into());
+        let action = ast::AlterDatabaseAction::from(action);
+        let action_doc = build_alter_database_action(ctx, &action);
         doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
@@ -10763,16 +10656,11 @@ fn build_alter_table<'a>(ctx: &Ctx, stmt: &ast::AlterTable) -> Doc<'a> {
         if let Some(table) = stmt.table_relation_name() {
             doc = doc
                 .append(Doc::space())
-                .append(build_table_relation_name(&table));
+                .append(build_table_relation_name(ctx, &table));
         }
-        let actions = stmt.actions().map(|action| {
-            let syntax = action.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_alter_foreign_table_action(ctx, action)),
-                syntax,
-            )
-        });
-        if let Some(actions) = build_comma_separated_docs(actions) {
+        if let Some(actions) = build_comma_separated_nodes(stmt.actions(), |action| {
+            build_alter_foreign_table_action(ctx, action)
+        }) {
             doc = doc.append(Doc::line_or_space().append(actions).nest(ctx.indent));
         }
     }
@@ -10793,7 +10681,7 @@ fn build_alter_tablespace<'a>(ctx: &Ctx, stmt: &ast::AlterTablespace) -> Doc<'a>
     }
     if let Some(action) = stmt.action() {
         let action_doc = match &action {
-            ast::AlterTablespaceAction::OwnerTo(action) => build_owner_to_role(action),
+            ast::AlterTablespaceAction::OwnerTo(action) => build_owner_to(action),
             ast::AlterTablespaceAction::ResetOptions(action) => {
                 let mut action_doc = Doc::text("reset");
                 if let Some(attributes) = action.attribute_list() {
@@ -10838,7 +10726,7 @@ fn build_alter_text_search_configuration<'a>(
             ast::AlterTextSearchConfigurationAction::DropMapping(action) => {
                 build_drop_mapping(ctx, action)
             }
-            ast::AlterTextSearchConfigurationAction::OwnerTo(action) => build_owner_to_role(action),
+            ast::AlterTextSearchConfigurationAction::OwnerTo(action) => build_owner_to(action),
             ast::AlterTextSearchConfigurationAction::SetSchema(action) => build_set_schema(action),
             ast::AlterTextSearchConfigurationAction::TextSearchConfigurationRenameTo(action) => {
                 let target = action.text_search_configuration().map(|name| {
@@ -10876,7 +10764,7 @@ fn build_alter_text_search_dictionary<'a>(
             ast::AlterTextSearchDictionaryAction::AttributeList(action) => {
                 build_attribute_list(ctx, action)
             }
-            ast::AlterTextSearchDictionaryAction::OwnerTo(action) => build_owner_to_role(action),
+            ast::AlterTextSearchDictionaryAction::OwnerTo(action) => build_owner_to(action),
             ast::AlterTextSearchDictionaryAction::SetSchema(action) => build_set_schema(action),
             ast::AlterTextSearchDictionaryAction::TextSearchDictionaryRenameTo(action) => {
                 let target = action.text_search_dictionary().map(|name| {
@@ -10972,20 +10860,12 @@ fn build_alter_trigger<'a>(ctx: &Ctx, stmt: &ast::AlterTrigger) -> Doc<'a> {
     }
     if let Some(action) = stmt.action() {
         let action_doc = match &action {
-            ast::AlterTriggerAction::DependsOnExtension(action) => build_depends_on_extension(
-                false,
-                action.depends_token(),
-                action.on_token(),
-                action.extension_token(),
-                action.extension_ref(),
-            ),
-            ast::AlterTriggerAction::NoDependsOnExtension(action) => build_depends_on_extension(
-                true,
-                action.depends_token(),
-                action.on_token(),
-                action.extension_token(),
-                action.extension_ref(),
-            ),
+            ast::AlterTriggerAction::DependsOnExtension(action) => {
+                build_depends_on_extension(action)
+            }
+            ast::AlterTriggerAction::NoDependsOnExtension(action) => {
+                build_no_depends_on_extension(action)
+            }
             ast::AlterTriggerAction::TriggerRenameTo(action) => {
                 let target = action
                     .trigger()
@@ -11044,17 +10924,12 @@ fn build_alter_type_action<'a>(ctx: &Ctx, action: ast::AlterTypeAction) -> Doc<'
             doc.group()
         }
         ast::AlterTypeAction::AlterTypeAttributeActionList(list) => {
-            let actions = list.actions().map(|action| {
-                let syntax = action.syntax().clone();
-                (
-                    leading_comments(&syntax)
-                        .append(build_alter_type_attribute_action(ctx, action)),
-                    syntax,
-                )
-            });
-            build_comma_separated_docs(actions).unwrap_or_else(Doc::nil)
+            build_comma_separated_nodes(list.actions(), |action| {
+                build_alter_type_attribute_action(ctx, action)
+            })
+            .unwrap_or_else(Doc::nil)
         }
-        ast::AlterTypeAction::OwnerTo(action) => build_owner_to_role(&action),
+        ast::AlterTypeAction::OwnerTo(action) => build_owner_to(&action),
         ast::AlterTypeAction::RenameAttribute(action) => {
             let mut doc = build_keyword_tokens([
                 (action.rename_token(), "rename"),
@@ -11112,7 +10987,7 @@ fn build_alter_type_action<'a>(ctx: &Ctx, action: ast::AlterTypeAction) -> Doc<'
 
 fn build_alter_type_attribute_action<'a>(
     ctx: &Ctx,
-    action: ast::AlterTypeAttributeAction,
+    action: &ast::AlterTypeAttributeAction,
 ) -> Doc<'a> {
     match action {
         ast::AlterTypeAttributeAction::AddAttribute(action) => {
@@ -11186,7 +11061,7 @@ fn append_alter_type_attribute_tail<'a>(
     if let Some(ty) = ty {
         doc = doc
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     }
     if let Some(collate) = collate {
         doc = append_nested_node(ctx, doc, collate, |value| build_collate_expr(ctx, &value));
@@ -11215,21 +11090,15 @@ fn build_alter_user<'a>(ctx: &Ctx, stmt: &ast::AlterUser) -> Doc<'a> {
     } else if let Some(all) = stmt.all_token() {
         doc = doc.append(space_before(&all)).append(Doc::text("all"));
     }
-    if let Some(database) = stmt.in_database() {
-        let mut database_doc = build_keyword_tokens([
-            (database.in_token(), "in"),
-            (database.database_token(), "database"),
-        ]);
-        if let Some(name) = database.database_ref() {
-            database_doc = database_doc
-                .append(space_before(name.syntax()))
-                .append(build_name(name.syntax()));
-        }
-        doc = append_nested_clause(ctx, doc, database.syntax(), database_doc);
+    if let Some(in_database) = stmt.in_database() {
+        doc = append_nested_node(ctx, doc, in_database, |in_database| {
+            build_in_database(&in_database)
+        });
     }
     if let Some(action) = stmt.action() {
-        let action_doc = build_alter_role_action(ctx, action.clone().into());
-        doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
+        doc = append_nested_node(ctx, doc, action, |action| {
+            build_alter_role_action(ctx, action.into())
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
@@ -11245,10 +11114,10 @@ fn build_alter_user_mapping<'a>(ctx: &Ctx, stmt: &ast::AlterUserMapping) -> Doc<
             doc = doc.append(space_before(&token)).append(Doc::text(keyword));
         }
     }
-    if let Some(role) = stmt.role_ref() {
+    if let Some(role) = stmt.user_mapping_role() {
         doc = doc
             .append(space_before(role.syntax()))
-            .append(build_role_ref(&role));
+            .append(build_user_mapping_role(&role));
     }
     if let Some(server) = stmt.server_clause() {
         doc = append_nested_node(ctx, doc, server, |server| build_server_clause(&server));
@@ -11282,13 +11151,7 @@ fn build_alter_text_search_header<'a>(
 fn build_text_search_token_kinds<'a>(
     kinds: impl Iterator<Item = ast::TextSearchTokenKind>,
 ) -> Option<Doc<'a>> {
-    build_comma_separated_docs(kinds.map(|kind| {
-        let syntax = kind.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_name(&syntax)),
-            syntax,
-        )
-    }))
+    build_comma_separated_nodes(kinds, |kind| build_name(kind.syntax()))
 }
 
 fn build_text_search_dictionaries<'a>(
@@ -11395,21 +11258,30 @@ fn build_alter_role<'a>(ctx: &Ctx, stmt: &ast::AlterRole) -> Doc<'a> {
     } else if let Some(all) = stmt.all_token() {
         doc = doc.append(space_before(&all)).append(Doc::text("all"));
     }
-    if let Some(db) = stmt.in_database() {
-        let mut part =
-            build_keyword_tokens([(db.in_token(), "in"), (db.database_token(), "database")]);
-        if let Some(name) = db.database_ref() {
-            part = part
-                .append(space_before(name.syntax()))
-                .append(build_name(name.syntax()));
-        }
-        doc = append_nested_clause(ctx, doc, db.syntax(), part);
+    if let Some(in_database) = stmt.in_database() {
+        doc = append_nested_node(ctx, doc, in_database, |in_database| {
+            build_in_database(&in_database)
+        });
     }
     if let Some(action) = stmt.action() {
-        let action_doc = build_alter_role_action(ctx, action.clone());
-        doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
+        doc = append_nested_node(ctx, doc, action, |action| {
+            build_alter_role_action(ctx, action)
+        });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
+}
+
+fn build_in_database<'a>(in_database: &ast::InDatabase) -> Doc<'a> {
+    let mut doc = build_keyword_tokens([
+        (in_database.in_token(), "in"),
+        (in_database.database_token(), "database"),
+    ]);
+    if let Some(name) = in_database.database_ref() {
+        doc = doc
+            .append(space_before(name.syntax()))
+            .append(build_name(name.syntax()));
+    }
+    doc
 }
 
 fn build_alter_role_action<'a>(ctx: &Ctx, action: ast::AlterRoleAction) -> Doc<'a> {
@@ -11523,7 +11395,7 @@ fn append_expr<'a>(ctx: &Ctx, mut doc: Doc<'a>, expr: Option<ast::Expr>) -> Doc<
     if let Some(x) = expr {
         doc = doc
             .append(space_before(x.syntax()))
-            .append(build_expr(ctx, x));
+            .append(build_expr(ctx, &x));
     }
     doc
 }
@@ -11564,7 +11436,7 @@ fn build_alter_property_graph_action<'a>(
     action: ast::AlterPropertyGraphAction,
 ) -> Doc<'a> {
     match action {
-        ast::AlterPropertyGraphAction::OwnerTo(n) => build_owner_to_role(&n),
+        ast::AlterPropertyGraphAction::OwnerTo(n) => build_owner_to(&n),
         ast::AlterPropertyGraphAction::SetSchema(n) => build_set_schema(&n),
         ast::AlterPropertyGraphAction::PropertyGraphRenameTo(n) => {
             let target = n.property_graph().map(|x| {
@@ -11686,25 +11558,9 @@ fn build_vertex_or_edge<'a>(n: Option<ast::VertexOrEdge>) -> Doc<'a> {
     };
     leading_comments(n.syntax()).append(Doc::text(keyword))
 }
-fn append_element_ref(mut doc: Doc<'_>, x: Option<ast::ElementTableRef>) -> Doc<'_> {
-    if let Some(x) = x {
-        doc = doc
-            .append(space_before(x.syntax()))
-            .append(build_name(x.syntax()));
-    }
-    doc
-}
 fn build_alter_label<'a>(n: &ast::AlterLabel) -> Doc<'a> {
     let doc = build_keyword_tokens([(n.alter_token(), "alter"), (n.label_token(), "label")]);
-    append_label_ref(doc, n.label_ref())
-}
-fn append_label_ref(mut doc: Doc<'_>, x: Option<ast::LabelRef>) -> Doc<'_> {
-    if let Some(x) = x {
-        doc = doc
-            .append(space_before(x.syntax()))
-            .append(build_name(x.syntax()));
-    }
-    doc
+    append_commented_name(doc, n.label_ref())
 }
 fn build_alter_element_labels<'a>(ctx: &Ctx, n: &ast::AlterVertexEdgeLabels) -> Doc<'a> {
     let mut doc = Doc::text("alter")
@@ -11713,7 +11569,7 @@ fn build_alter_element_labels<'a>(ctx: &Ctx, n: &ast::AlterVertexEdgeLabels) -> 
     if let Some(t) = n.table_token() {
         doc = doc.append(space_before(&t)).append(Doc::text("table"));
     }
-    doc = append_element_ref(doc, n.element_table_ref());
+    doc = append_commented_name(doc, n.element_table_ref());
     for x in n.add_labels() {
         let mut part = build_keyword_tokens([(x.add_token(), "add"), (x.label_token(), "label")]);
         if let Some(label) = x.label() {
@@ -11737,7 +11593,7 @@ fn build_add_element_properties<'a>(ctx: &Ctx, n: &ast::AddVertexEdgeLabelProper
     if let Some(t) = n.table_token() {
         doc = doc.append(space_before(&t)).append(Doc::text("table"));
     }
-    doc = append_element_ref(doc, n.element_table_ref());
+    doc = append_commented_name(doc, n.element_table_ref());
     if let Some(x) = n.alter_label() {
         doc = doc
             .append(space_before(x.syntax()))
@@ -11764,13 +11620,13 @@ fn build_drop_element_label<'a>(n: &ast::DropVertexEdgeLabel) -> Doc<'a> {
         doc = doc.append(leading_comments(&token));
     }
     doc = doc.append(Doc::text("table"));
-    doc = append_element_ref(doc, n.element_table_ref());
+    doc = append_commented_name(doc, n.element_table_ref());
     for (token, keyword) in [(n.drop_token(), "drop"), (n.label_token(), "label")] {
         if let Some(token) = token {
             doc = doc.append(space_before(&token)).append(Doc::text(keyword));
         }
     }
-    doc = append_label_ref(doc, n.label_ref());
+    doc = append_commented_name(doc, n.label_ref());
     if let Some(x) = n.drop_behavior() {
         doc = doc
             .append(space_before(x.syntax()))
@@ -11787,7 +11643,7 @@ fn build_drop_element_properties<'a>(ctx: &Ctx, n: &ast::DropVertexEdgeLabelProp
         doc = doc.append(leading_comments(&token));
     }
     doc = doc.append(Doc::text("table"));
-    doc = append_element_ref(doc, n.element_table_ref());
+    doc = append_commented_name(doc, n.element_table_ref());
 
     let mut detail = n
         .alter_label()
@@ -11804,13 +11660,8 @@ fn build_drop_element_properties<'a>(ctx: &Ctx, n: &ast::DropVertexEdgeLabelProp
                 .append(Doc::text(keyword));
         }
     }
-    let items = n.property_name_refs().map(|x| {
-        (
-            leading_comments(x.syntax()).append(build_name(x.syntax())),
-            x.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(n.property_name_refs(), |x| build_name(x.syntax()))
+        .unwrap_or_else(Doc::nil);
     detail = detail
         .append(
             n.l_paren_token()
@@ -11836,13 +11687,8 @@ fn build_drop_element_tables<'a>(
     r: Option<&SyntaxToken>,
     behavior: Option<ast::DropBehavior>,
 ) -> Doc<'a> {
-    let items = refs.map(|x| {
-        (
-            leading_comments(x.syntax()).append(build_name(x.syntax())),
-            x.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body =
+        build_comma_separated_nodes(refs, |x| build_name(x.syntax())).unwrap_or_else(Doc::nil);
     doc = doc
         .append(
             l.map(|el| space_or_comments_before(&el))
@@ -11864,13 +11710,9 @@ fn build_vertex_tables<'a>(ctx: &Ctx, n: &ast::VertexTables) -> Doc<'a> {
     if let Some(t) = n.tables_token() {
         doc = doc.append(space_before(&t)).append(Doc::text("tables"));
     }
-    let items = n.vertex_table_defs().map(|x| {
-        (
-            leading_comments(x.syntax()).append(build_vertex_table_def(ctx, &x.clone())),
-            x.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body =
+        build_comma_separated_nodes(n.vertex_table_defs(), |x| build_vertex_table_def(ctx, x))
+            .unwrap_or_else(Doc::nil);
     doc = doc
         .append(
             n.l_paren_token()
@@ -11912,13 +11754,8 @@ fn build_edge_tables<'a>(ctx: &Ctx, n: &ast::EdgeTables) -> Doc<'a> {
     if let Some(t) = n.tables_token() {
         doc = doc.append(space_before(&t)).append(Doc::text("tables"));
     }
-    let items = n.edge_table_defs().map(|x| {
-        (
-            leading_comments(x.syntax()).append(build_edge_table_def(ctx, &x.clone())),
-            x.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(n.edge_table_defs(), |x| build_edge_table_def(ctx, x))
+        .unwrap_or_else(Doc::nil);
     doc = doc
         .append(
             n.l_paren_token()
@@ -12128,74 +11965,40 @@ fn build_element_properties<'a>(ctx: &Ctx, p: ast::ElementTableProperties) -> Do
     }
 }
 fn build_expr_property_list<'a>(ctx: &Ctx, n: &ast::ExprAsPropertyNameList) -> Doc<'a> {
-    let items = n.expr_as_property_names().map(|x| {
-        let mut d = x
-            .expr()
-            .map(|value| build_expr(ctx, value))
-            .unwrap_or_else(Doc::nil);
-        if let Some(t) = x.as_token() {
-            d = d.append(space_before(&t)).append(Doc::text("as"));
-        }
-        if let Some(p) = x.property_name() {
-            d = d
-                .append(space_before(p.syntax()))
-                .append(build_name(p.syntax()));
-        }
-        (leading_comments(x.syntax()).append(d), x.syntax().clone())
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-    n.l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("))
-        .append(wrap_body(ctx, body, n.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        n.l_paren_token(),
+        n.expr_as_property_names(),
+        n.r_paren_token().as_ref(),
+        |item| {
+            build_expr_as(
+                ctx,
+                item.expr(),
+                item.as_token(),
+                item.property_name(),
+                build_name,
+            )
+        },
+    )
 }
 
-fn build_owner_to_role<'a>(owner: &ast::OwnerTo) -> Doc<'a> {
-    let mut doc = Doc::text("owner");
-    if let Some(to) = owner.to_token() {
-        doc = doc.append(space_before(&to)).append(Doc::text("to"));
-    }
-    if let Some(role) = owner.role_ref() {
-        doc = doc
-            .append(space_before(role.syntax()))
-            .append(build_role_ref(&role));
-    }
-    doc
+fn build_depends_on_extension<'a>(depends: &ast::DependsOnExtension) -> Doc<'a> {
+    let doc = build_keyword_tokens([
+        (depends.depends_token(), "depends"),
+        (depends.on_token(), "on"),
+        (depends.extension_token(), "extension"),
+    ]);
+    append_commented_name(doc, depends.extension_ref())
 }
 
-fn build_depends_on_extension<'a>(
-    no: bool,
-    depends: Option<SyntaxToken>,
-    on: Option<SyntaxToken>,
-    extension: Option<SyntaxToken>,
-    name: Option<ast::ExtensionRef>,
-) -> Doc<'a> {
-    let mut doc = Doc::nil();
-    let mut has_keyword = false;
-    if no {
-        doc = doc.append(Doc::text("no"));
-        has_keyword = true;
-    }
-    for (token, keyword) in [(depends, "depends"), (on, "on"), (extension, "extension")] {
-        if let Some(token) = token {
-            if has_keyword {
-                doc = doc.append(Doc::space());
-            }
-            doc = doc
-                .append(leading_comments(&token))
-                .append(Doc::text(keyword));
-            has_keyword = true;
-        }
-    }
-    if let Some(name) = name {
-        doc = doc
-            .append(space_before(name.syntax()))
-            .append(build_name(name.syntax()));
-    }
-    doc
+fn build_no_depends_on_extension<'a>(depends: &ast::NoDependsOnExtension) -> Doc<'a> {
+    let doc = build_keyword_tokens([
+        (depends.no_token(), "no"),
+        (depends.depends_token(), "depends"),
+        (depends.on_token(), "on"),
+        (depends.extension_token(), "extension"),
+    ]);
+    append_commented_name(doc, depends.extension_ref())
 }
 
 fn build_alter_function_options<'a>(ctx: &Ctx, list: &ast::FuncOptionList) -> Doc<'a> {
@@ -12253,14 +12056,7 @@ fn build_group_users<'a>(
     if let Some(user) = user {
         doc = doc.append(space_before(&user)).append(Doc::text("user"));
     }
-    let roles = build_comma_separated_docs(roles.map(|role| {
-        let syntax = role.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_role_ref(&role)),
-            syntax,
-        )
-    }))
-    .unwrap_or_else(Doc::nil);
+    let roles = build_comma_separated_nodes(roles, build_role_ref).unwrap_or_else(Doc::nil);
     doc.append(Doc::line_or_space().append(roles).nest(ctx.indent))
         .group()
 }
@@ -12310,10 +12106,10 @@ fn build_alter_index<'a>(ctx: &Ctx, stmt: &ast::AlterIndex) -> Doc<'a> {
     } else {
         doc = append_if_exists(doc, stmt.if_exists());
         doc = append_commented_path_ref(doc, stmt.index_ref());
-        if let Some(action) = stmt.action() {
-            doc = append_nested_node(ctx, doc, action, |value| {
-                build_alter_index_action(ctx, value)
-            });
+        if let Some(actions) = build_comma_separated_nodes(stmt.actions(), |action| {
+            build_alter_index_action(ctx, action.clone())
+        }) {
+            doc = doc.append(Doc::line_or_space().append(actions).nest(ctx.indent));
         }
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
@@ -12350,7 +12146,7 @@ fn build_alter_index_action<'a>(ctx: &Ctx, action: ast::AlterIndexAction) -> Doc
                 if let Some(value) = statistics.expr() {
                     statistics_doc = statistics_doc
                         .append(space_before(value.syntax()))
-                        .append(build_expr(ctx, value));
+                        .append(build_expr(ctx, &value));
                 } else if let Some(default) = statistics.default_token() {
                     statistics_doc = statistics_doc
                         .append(space_before(&default))
@@ -12367,20 +12163,10 @@ fn build_alter_index_action<'a>(ctx: &Ctx, action: ast::AlterIndexAction) -> Doc
             ]);
             append_commented_path_ref(doc, action.index_ref())
         }
-        ast::AlterIndexAction::DependsOnExtension(action) => build_depends_on_extension(
-            false,
-            action.depends_token(),
-            action.on_token(),
-            action.extension_token(),
-            action.extension_ref(),
-        ),
-        ast::AlterIndexAction::NoDependsOnExtension(action) => build_depends_on_extension(
-            true,
-            action.depends_token(),
-            action.on_token(),
-            action.extension_token(),
-            action.extension_ref(),
-        ),
+        ast::AlterIndexAction::DependsOnExtension(action) => build_depends_on_extension(&action),
+        ast::AlterIndexAction::NoDependsOnExtension(action) => {
+            build_no_depends_on_extension(&action)
+        }
         ast::AlterIndexAction::IndexRenameTo(action) => {
             let target = action.index().map(|index| {
                 leading_comments(index.syntax()).append(
@@ -12403,6 +12189,7 @@ fn build_alter_index_action<'a>(ctx: &Ctx, action: ast::AlterIndexAction) -> Doc
         }
         ast::AlterIndexAction::SetOptions(action) => build_set_options(ctx, &action),
         ast::AlterIndexAction::SetTablespace(action) => build_set_tablespace(&action),
+        ast::AlterIndexAction::OwnerTo(action) => build_owner_to(&action),
     }
 }
 
@@ -12429,7 +12216,7 @@ fn build_alter_language<'a>(ctx: &Ctx, stmt: &ast::AlterLanguage) -> Doc<'a> {
                 });
                 build_rename_to(action.to_token(), target)
             }
-            ast::AlterLanguageAction::OwnerTo(action) => build_owner_to_role(action),
+            ast::AlterLanguageAction::OwnerTo(action) => build_owner_to(action),
         };
         doc = append_nested_clause(ctx, doc, action.syntax(), action_doc);
     }
@@ -12446,10 +12233,10 @@ fn build_alter_large_object<'a>(ctx: &Ctx, stmt: &ast::AlterLargeObject) -> Doc<
             doc = doc.append(space_before(&token)).append(Doc::text(keyword));
         }
     }
-    if let Some(id) = stmt.literal() {
+    if let Some(id) = stmt.expr() {
         doc = doc
             .append(space_before(id.syntax()))
-            .append(build_literal(&id));
+            .append(build_expr(ctx, &id));
     }
     let mut owner: Option<Doc<'a>> = None;
     for (token, keyword) in [(stmt.owner_token(), "owner"), (stmt.to_token(), "to")] {
@@ -12493,7 +12280,8 @@ fn build_alter_operator<'a>(ctx: &Ctx, stmt: &ast::AlterOperator) -> Doc<'a> {
         } else {
             Doc::line_or_space()
         };
-        let action_doc = build_alter_view_action(ctx, action.clone().into());
+        let action = ast::AlterViewAction::from(action);
+        let action_doc = build_alter_view_action(ctx, &action);
         let action_doc = separator
             .append(leading_comments(action.syntax()))
             .append(action_doc);
@@ -12532,7 +12320,7 @@ fn build_op_sig_operand<'a>(ctx: &Ctx, operand: Option<ast::OpSigOperand>) -> Do
     match operand {
         Some(ast::OpSigOperand::None(none)) => leading_comments(&none).append(Doc::text("none")),
         Some(ast::OpSigOperand::Type(ty)) => {
-            leading_comments(ty.syntax()).append(build_type(ctx, ty))
+            leading_comments(ty.syntax()).append(build_type(ctx, &ty))
         }
         None => Doc::nil(),
     }
@@ -12552,6 +12340,7 @@ fn build_ddl_operator<'a>(op: &ast::Op) -> Doc<'a> {
     let token = [
         (op.neq_token(), "!="),
         (op.percent_token(), "%"),
+        (op.star_token(), "*"),
         (op.plus_token(), "+"),
         (op.minus_token(), "-"),
         (op.slash_token(), "/"),
@@ -12657,23 +12446,19 @@ fn build_add_op_class_options<'a>(ctx: &Ctx, action: &ast::AddOpClassOptions) ->
 }
 
 fn build_operator_class_option_list<'a>(ctx: &Ctx, list: &ast::OperatorClassOptionList) -> Doc<'a> {
-    let options = list.op_class_options().map(|option| {
-        let syntax = option.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_op_class_option(ctx, option)),
-            syntax,
-        )
-    });
-    build_comma_separated_docs(options)
-        .map(|options| {
-            hard_line_before(list.syntax())
-                .append(options)
-                .nest(ctx.indent)
-        })
-        .unwrap_or_else(Doc::nil)
+    build_comma_separated_nodes(list.op_class_options(), |option| {
+        build_op_class_option(ctx, option)
+    })
+    .map(|options| {
+        line_before(list.syntax())
+            .append(options)
+            .nest(ctx.indent)
+            .group()
+    })
+    .unwrap_or_else(Doc::nil)
 }
 
-fn build_op_class_option<'a>(ctx: &Ctx, option: ast::OpClassOption) -> Doc<'a> {
+fn build_op_class_option<'a>(ctx: &Ctx, option: &ast::OpClassOption) -> Doc<'a> {
     match option {
         ast::OpClassOption::OpClassOptionFunction(option) => {
             let mut doc = Doc::text("function");
@@ -12710,7 +12495,7 @@ fn build_op_class_option<'a>(ctx: &Ctx, option: ast::OpClassOption) -> Doc<'a> {
                 if !has_comments_before(&l_paren) {
                     doc = doc.append(Doc::space());
                 }
-                doc = doc.append(build_op_class_type_pair(ctx, &option));
+                doc = doc.append(build_op_class_type_pair(ctx, option));
             }
             if let Some(purpose) = option.op_class_purpose() {
                 doc = doc
@@ -12724,7 +12509,7 @@ fn build_op_class_option<'a>(ctx: &Ctx, option: ast::OpClassOption) -> Doc<'a> {
             if let Some(ty) = option.ty() {
                 doc = doc
                     .append(space_before(ty.syntax()))
-                    .append(build_type(ctx, ty));
+                    .append(build_type(ctx, &ty));
             }
             doc
         }
@@ -12734,7 +12519,7 @@ fn build_op_class_option<'a>(ctx: &Ctx, option: ast::OpClassOption) -> Doc<'a> {
 fn build_op_class_type_pair<'a>(ctx: &Ctx, option: &ast::OpClassOptionOperator) -> Doc<'a> {
     let mut body = option
         .lhs()
-        .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, ty)))
+        .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, &ty)))
         .unwrap_or_else(Doc::nil);
     if let Some(comma) = option.comma_token() {
         body = body
@@ -12745,7 +12530,7 @@ fn build_op_class_type_pair<'a>(ctx: &Ctx, option: &ast::OpClassOptionOperator) 
     if let Some(rhs) = option.rhs() {
         body = body
             .append(leading_comments(rhs.syntax()))
-            .append(build_type(ctx, rhs));
+            .append(build_type(ctx, &rhs));
     }
     option
         .l_paren_token()
@@ -12831,6 +12616,7 @@ fn build_alter_policy<'a>(ctx: &Ctx, stmt: &ast::AlterPolicy) -> Doc<'a> {
     if let Some(token) = stmt.policy_token() {
         doc = doc.append(space_before(&token)).append(Doc::text("policy"));
     }
+    doc = append_if_exists(doc, stmt.if_exists());
     if let Some(policy) = stmt.policy_ref() {
         doc = doc
             .append(space_before(policy.syntax()))
@@ -12908,7 +12694,7 @@ fn build_policy_expr_clause<'a>(
     r_paren: Option<&SyntaxToken>,
 ) -> Doc<'a> {
     let body = expr
-        .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+        .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
         .unwrap_or_else(Doc::nil);
     let before_paren = l_paren
         .map(|l_paren| space_before(&l_paren))
@@ -12936,14 +12722,9 @@ fn build_alter_materialized_view<'a>(ctx: &Ctx, stmt: &ast::AlterMaterializedVie
     } else {
         doc = append_if_exists(doc, stmt.if_exists());
         doc = append_commented_path_ref(doc, stmt.view_ref());
-        let actions = stmt.action().map(|action| {
-            let syntax = action.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_alter_materialized_view_action(ctx, action)),
-                syntax,
-            )
-        });
-        if let Some(actions) = build_comma_separated_docs(actions) {
+        if let Some(actions) = build_comma_separated_nodes(stmt.action(), |action| {
+            build_alter_materialized_view_action(ctx, action)
+        }) {
             doc = doc.append(Doc::line_or_space().append(actions).nest(ctx.indent));
         }
     }
@@ -12952,24 +12733,14 @@ fn build_alter_materialized_view<'a>(ctx: &Ctx, stmt: &ast::AlterMaterializedVie
 
 fn build_alter_materialized_view_action<'a>(
     ctx: &Ctx,
-    action: ast::AlterMaterializedViewAction,
+    action: &ast::AlterMaterializedViewAction,
 ) -> Doc<'a> {
     match action {
-        ast::AlterMaterializedViewAction::DependsOnExtension(action) => build_depends_on_extension(
-            false,
-            action.depends_token(),
-            action.on_token(),
-            action.extension_token(),
-            action.extension_ref(),
-        ),
+        ast::AlterMaterializedViewAction::DependsOnExtension(action) => {
+            build_depends_on_extension(action)
+        }
         ast::AlterMaterializedViewAction::NoDependsOnExtension(action) => {
-            build_depends_on_extension(
-                true,
-                action.depends_token(),
-                action.on_token(),
-                action.extension_token(),
-                action.extension_ref(),
-            )
+            build_no_depends_on_extension(action)
         }
         ast::AlterMaterializedViewAction::RenameColumn(action) => {
             let mut doc = build_keyword_tokens([
@@ -12982,7 +12753,7 @@ fn build_alter_materialized_view_action<'a>(
             }
             append_commented_name(doc, action.column_name())
         }
-        ast::AlterMaterializedViewAction::SetSchema(action) => build_set_schema(&action),
+        ast::AlterMaterializedViewAction::SetSchema(action) => build_set_schema(action),
         ast::AlterMaterializedViewAction::ViewRenameTo(action) => {
             let target = action.view().map(|view| {
                 leading_comments(view.syntax()).append(
@@ -13139,22 +12910,24 @@ fn build_alter_database<'a>(ctx: &Ctx, stmt: &ast::AlterDatabase) -> Doc<'a> {
     }
     if let Some(action) = stmt.action() {
         doc = append_nested_node(ctx, doc, action, |value| {
-            build_alter_database_action(ctx, value)
+            build_alter_database_action(ctx, &value)
         });
     }
     doc.append(build_semicolon(stmt.semicolon_token())).group()
 }
 
-fn build_alter_database_action<'a>(ctx: &Ctx, action: ast::AlterDatabaseAction) -> Doc<'a> {
+fn build_alter_database_action<'a>(ctx: &Ctx, action: &ast::AlterDatabaseAction) -> Doc<'a> {
     match action {
-        ast::AlterDatabaseAction::DatabaseOptionList(action) => build_database_option_list(&action),
+        ast::AlterDatabaseAction::DatabaseOptionList(action) => {
+            build_database_option_list(ctx, action)
+        }
         ast::AlterDatabaseAction::DatabaseRenameTo(action) => {
             let target = action
                 .database()
                 .map(|name| leading_comments(name.syntax()).append(build_name(name.syntax())));
             build_rename_to(action.to_token(), target)
         }
-        ast::AlterDatabaseAction::OwnerTo(action) => build_owner_to(&action),
+        ast::AlterDatabaseAction::OwnerTo(action) => build_owner_to(action),
         ast::AlterDatabaseAction::RefreshCollationVersion(action) => {
             let mut doc = Doc::text("refresh");
             if let Some(token) = action.collation_token() {
@@ -13169,20 +12942,23 @@ fn build_alter_database_action<'a>(ctx: &Ctx, action: ast::AlterDatabaseAction) 
             }
             doc
         }
-        ast::AlterDatabaseAction::ResetConfigParam(action) => build_reset_config_param(&action),
-        ast::AlterDatabaseAction::SetConfigParam(action) => build_set_config_param(ctx, &action),
-        ast::AlterDatabaseAction::SetTablespace(action) => build_set_tablespace(&action),
+        ast::AlterDatabaseAction::ResetConfigParam(action) => build_reset_config_param(action),
+        ast::AlterDatabaseAction::SetConfigParam(action) => build_set_config_param(ctx, action),
+        ast::AlterDatabaseAction::SetTablespace(action) => build_set_tablespace(action),
     }
 }
 
 fn build_reset_config_param<'a>(action: &ast::ResetConfigParam) -> Doc<'a> {
-    let mut doc = Doc::text("reset");
-    if let Some(token) = action.all_token() {
-        doc = doc.append(space_before(&token)).append(Doc::text("all"));
-    } else {
-        doc = append_commented_path_ref(doc, action.config_parameter_ref());
-    }
-    doc
+    action
+        .reset_target()
+        .map(|target| build_reset_keyword(&target))
+        .unwrap_or_else(|| Doc::text("reset"))
+}
+
+fn build_reset_keyword<'a>(target: &ast::ResetTarget) -> Doc<'a> {
+    Doc::text("reset")
+        .append(Doc::space())
+        .append(build_reset_target(target))
 }
 
 fn build_set_tablespace<'a>(action: &ast::SetTablespace) -> Doc<'a> {
@@ -13200,12 +12976,13 @@ fn build_set_tablespace<'a>(action: &ast::SetTablespace) -> Doc<'a> {
     doc
 }
 
-fn build_database_option_list<'a>(list: &ast::DatabaseOptionList) -> Doc<'a> {
+fn build_database_option_list<'a>(ctx: &Ctx, list: &ast::DatabaseOptionList) -> Doc<'a> {
     let mut doc = list
         .with_token()
         .map(|token| leading_comments(&token).append(Doc::text("with")));
     for option in list.database_options() {
-        let option_doc = leading_comments(option.syntax()).append(build_database_option(option));
+        let option_doc =
+            leading_comments(option.syntax()).append(build_database_option(ctx, option));
         doc = Some(match doc {
             Some(doc) => doc.append(Doc::line_or_space().append(option_doc)),
             None => option_doc,
@@ -13214,7 +12991,7 @@ fn build_database_option_list<'a>(list: &ast::DatabaseOptionList) -> Doc<'a> {
     doc.unwrap_or_else(Doc::nil).group()
 }
 
-fn build_database_option<'a>(option: ast::DatabaseOption) -> Doc<'a> {
+fn build_database_option<'a>(ctx: &Ctx, option: ast::DatabaseOption) -> Doc<'a> {
     match option {
         ast::DatabaseOption::DatabaseOptionConnectionLimit(option) => {
             let mut doc = Doc::text("connection");
@@ -13222,9 +12999,10 @@ fn build_database_option<'a>(option: ast::DatabaseOption) -> Doc<'a> {
                 doc = doc.append(space_before(&token)).append(Doc::text("limit"));
             }
             build_database_option_assignment(
+                ctx,
                 doc,
                 option.eq_token(),
-                option.literal(),
+                option.expr(),
                 option.default_token(),
                 option
                     .config_value_name()
@@ -13232,45 +13010,60 @@ fn build_database_option<'a>(option: ast::DatabaseOption) -> Doc<'a> {
             )
         }
         ast::DatabaseOption::DatabaseOptionEncoding(option) => build_database_option_assignment(
+            ctx,
             Doc::text("encoding"),
             option.eq_token(),
-            option.literal(),
+            option.expr(),
             option.default_token(),
             option
                 .config_value_name()
                 .map(|value| build_commented_name(&value)),
         ),
         ast::DatabaseOption::DatabaseOptionGeneric(option) => build_database_option_assignment(
+            ctx,
             build_name(option.syntax()),
             option.eq_token(),
-            option.literal(),
+            option.expr(),
+            option.default_token(),
+            option
+                .config_value_name()
+                .map(|value| build_commented_name(&value)),
+        ),
+        ast::DatabaseOption::DatabaseOptionLocation(option) => build_database_option_assignment(
+            ctx,
+            Doc::text("location"),
+            option.eq_token(),
+            option.expr(),
             option.default_token(),
             option
                 .config_value_name()
                 .map(|value| build_commented_name(&value)),
         ),
         ast::DatabaseOption::DatabaseOptionOwner(option) => build_database_option_assignment(
+            ctx,
             Doc::text("owner"),
             option.eq_token(),
-            option.literal(),
+            option.expr(),
             option.default_token(),
             option
                 .role_ref()
                 .map(|value| leading_comments(value.syntax()).append(build_role_ref(&value))),
         ),
         ast::DatabaseOption::DatabaseOptionTablespace(option) => build_database_option_assignment(
+            ctx,
             Doc::text("tablespace"),
             option.eq_token(),
-            option.literal(),
+            option.expr(),
             option.default_token(),
             option
                 .tablespace_ref()
                 .map(|value| build_commented_name(&value)),
         ),
         ast::DatabaseOption::DatabaseOptionTemplate(option) => build_database_option_assignment(
+            ctx,
             Doc::text("template"),
             option.eq_token(),
-            option.literal(),
+            option.expr(),
             option.default_token(),
             option
                 .database_ref()
@@ -13284,19 +13077,20 @@ fn build_commented_name<'a>(node: &impl AstNode) -> Doc<'a> {
 }
 
 fn build_database_option_assignment<'a>(
+    ctx: &Ctx,
     mut doc: Doc<'a>,
     eq_token: Option<SyntaxToken>,
-    literal: Option<ast::Literal>,
+    expr: Option<ast::Expr>,
     default_token: Option<SyntaxToken>,
     named_value: Option<Doc<'a>>,
 ) -> Doc<'a> {
     if let Some(token) = eq_token {
         doc = doc.append(space_before(&token)).append(Doc::text("="));
     }
-    if let Some(literal) = literal {
+    if let Some(expr) = expr {
         doc = doc
-            .append(space_before(literal.syntax()))
-            .append(build_literal(&literal));
+            .append(space_before(expr.syntax()))
+            .append(build_expr(ctx, &expr));
     } else if let Some(token) = default_token {
         doc = doc
             .append(space_before(&token))
@@ -13317,34 +13111,10 @@ fn build_alter_default_privileges<'a>(ctx: &Ctx, stmt: &ast::AlterDefaultPrivile
             doc = doc.append(space_before(&token)).append(Doc::text(keyword));
         }
     }
-    if let Some(for_roles) = stmt.for_roles() {
-        let mut clause = build_keyword_tokens([
-            (for_roles.for_token(), "for"),
-            (for_roles.role_token(), "role"),
-            (for_roles.user_token(), "user"),
-        ]);
-        if let Some(roles) = for_roles.role_ref_list() {
-            clause = clause
-                .append(line_before(roles.syntax()))
-                .append(build_role_ref_list(&roles));
-        }
-        doc = append_nested_clause(ctx, doc, for_roles.syntax(), clause);
-    }
-    if let Some(in_schemas) = stmt.in_schemas() {
-        let mut clause = build_keyword_tokens([
-            (in_schemas.in_token(), "in"),
-            (in_schemas.schema_token(), "schema"),
-        ]);
-        let schemas = build_comma_separated_docs(in_schemas.schema_refs().map(|schema| {
-            let syntax = schema.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_name(&syntax)),
-                syntax,
-            )
-        }))
-        .unwrap_or_else(Doc::nil);
-        clause = clause.append(Doc::line_or_space().append(schemas).nest(ctx.indent));
-        doc = append_nested_clause(ctx, doc, in_schemas.syntax(), clause);
+    for option in stmt.options() {
+        doc = append_nested_node(ctx, doc, option, |value| {
+            build_default_privileges_option(ctx, value)
+        });
     }
     if let Some(action) = stmt.action() {
         doc = append_nested_node(ctx, doc, action, |value| {
@@ -13352,6 +13122,37 @@ fn build_alter_default_privileges<'a>(ctx: &Ctx, stmt: &ast::AlterDefaultPrivile
         });
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
+}
+
+fn build_default_privileges_option<'a>(ctx: &Ctx, option: ast::DefaultPrivilegesOption) -> Doc<'a> {
+    match option {
+        ast::DefaultPrivilegesOption::ForRoles(for_roles) => {
+            let mut clause = build_keyword_tokens([
+                (for_roles.for_token(), "for"),
+                (for_roles.role_token(), "role"),
+                (for_roles.user_token(), "user"),
+            ]);
+            if let Some(roles) = for_roles.role_ref_list() {
+                clause = clause
+                    .append(line_before(roles.syntax()))
+                    .append(build_role_ref_list(&roles));
+            }
+            clause.group()
+        }
+        ast::DefaultPrivilegesOption::InSchemas(in_schemas) => {
+            let clause = build_keyword_tokens([
+                (in_schemas.in_token(), "in"),
+                (in_schemas.schema_token(), "schema"),
+            ]);
+            let schemas = build_comma_separated_nodes(in_schemas.schema_refs(), |schema| {
+                build_name(schema.syntax())
+            })
+            .unwrap_or_else(Doc::nil);
+            clause
+                .append(Doc::line_or_space().append(schemas).nest(ctx.indent))
+                .group()
+        }
+    }
 }
 
 fn build_privilege_target<'a>(target: ast::PrivilegeTarget) -> Doc<'a> {
@@ -13489,18 +13290,18 @@ fn build_alter_domain<'a>(ctx: &Ctx, stmt: &ast::AlterDomain) -> Doc<'a> {
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
-fn build_constraint<'a>(ctx: &Ctx, constraint: ast::Constraint) -> Doc<'a> {
+fn build_constraint<'a>(ctx: &Ctx, constraint: &ast::Constraint) -> Doc<'a> {
     match constraint {
-        ast::Constraint::CheckConstraint(node) => build_check_constraint(ctx, &node),
-        ast::Constraint::DefaultConstraint(node) => build_default_constraint(ctx, &node),
-        ast::Constraint::ExcludeConstraint(node) => build_exclude_constraint(ctx, &node),
-        ast::Constraint::ForeignKeyConstraint(node) => build_foreign_key_constraint(ctx, &node),
-        ast::Constraint::GeneratedConstraint(node) => build_generated_constraint(ctx, &node),
-        ast::Constraint::NotNullConstraint(node) => build_not_null_constraint(ctx, &node),
-        ast::Constraint::NullConstraint(node) => build_null_constraint(ctx, &node),
-        ast::Constraint::PrimaryKeyConstraint(node) => build_primary_key_constraint(ctx, &node),
-        ast::Constraint::ReferencesConstraint(node) => build_references_constraint(ctx, &node),
-        ast::Constraint::UniqueConstraint(node) => build_unique_constraint(ctx, &node),
+        ast::Constraint::CheckConstraint(node) => build_check_constraint(ctx, node),
+        ast::Constraint::DefaultConstraint(node) => build_default_constraint(ctx, node),
+        ast::Constraint::ExcludeConstraint(node) => build_exclude_constraint(ctx, node),
+        ast::Constraint::ForeignKeyConstraint(node) => build_foreign_key_constraint(ctx, node),
+        ast::Constraint::GeneratedConstraint(node) => build_generated_constraint(ctx, node),
+        ast::Constraint::NotNullConstraint(node) => build_not_null_constraint(ctx, node),
+        ast::Constraint::NullConstraint(node) => build_null_constraint(ctx, node),
+        ast::Constraint::PrimaryKeyConstraint(node) => build_primary_key_constraint(ctx, node),
+        ast::Constraint::ReferencesConstraint(node) => build_references_constraint(ctx, node),
+        ast::Constraint::UniqueConstraint(node) => build_unique_constraint(ctx, node),
     }
 }
 
@@ -13510,7 +13311,7 @@ fn build_alter_domain_action<'a>(ctx: &Ctx, action: ast::AlterDomainAction) -> D
             let mut doc = Doc::text("add");
             if let Some(constraint) = node.constraint() {
                 doc =
-                    append_nested_node(ctx, doc, constraint, |value| build_constraint(ctx, value));
+                    append_nested_node(ctx, doc, constraint, |value| build_constraint(ctx, &value));
             }
             doc.group()
         }
@@ -13570,7 +13371,7 @@ fn build_alter_domain_action<'a>(ctx: &Ctx, action: ast::AlterDomainAction) -> D
                 (node.default_token(), "default"),
             ]);
             if let Some(expr) = node.expr() {
-                doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, value));
+                doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, &value));
             }
             doc.group()
         }
@@ -13708,6 +13509,11 @@ fn build_extension_member_value<'a>(ctx: &Ctx, prefix: Doc<'a>, value: Option<Do
     }
 }
 
+fn build_object_type_value<'a>(ctx: &Ctx, ty: Option<ast::Type>) -> Doc<'a> {
+    ty.map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, &ty)))
+        .unwrap_or_else(Doc::nil)
+}
+
 fn build_extension_path_value<'a>(node: &impl ast::HasPathRef) -> Doc<'a> {
     leading_comments(node.syntax()).append(
         node.path_ref()
@@ -13717,20 +13523,14 @@ fn build_extension_path_value<'a>(node: &impl ast::HasPathRef) -> Doc<'a> {
 }
 
 fn build_using_method<'a>(using: &ast::UsingMethod) -> Doc<'a> {
-    let mut doc = Doc::text("using");
-    if let Some(method) = using.access_method_ref() {
-        doc = doc
-            .append(space_before(method.syntax()))
-            .append(build_name(method.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("using"), using.access_method_ref())
 }
 
 fn build_cast_sig<'a>(ctx: &Ctx, sig: &ast::CastSig) -> Doc<'a> {
     let source = sig.lhs();
     let target = sig.rhs();
     let body = source
-        .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, ty)))
+        .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, &ty)))
         .unwrap_or_else(Doc::nil)
         .append(Doc::line_or_space())
         .append(
@@ -13741,7 +13541,7 @@ fn build_cast_sig<'a>(ctx: &Ctx, sig: &ast::CastSig) -> Doc<'a> {
         .append(Doc::line_or_space())
         .append(
             target
-                .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, ty)))
+                .map(|ty| leading_comments(ty.syntax()).append(build_type(ctx, &ty)))
                 .unwrap_or_else(Doc::nil),
         );
     sig.l_paren_token()
@@ -13768,15 +13568,10 @@ fn build_extension_operator<'a>(ctx: &Ctx, node: &ast::ObjectOperator) -> Doc<'a
         let op_doc = leading_comments(op.syntax()).append(build_operator(&op));
         doc = doc.append(Doc::line_or_space().append(op_doc).nest(ctx.indent));
     }
-    let body =
-        build_comma_separated_docs([node.lhs(), node.rhs()].into_iter().flatten().map(|ty| {
-            let syntax = ty.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_type(ctx, ty)),
-                syntax,
-            )
-        }))
-        .unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes([node.lhs(), node.rhs()].into_iter().flatten(), |ty| {
+        build_type(ctx, ty)
+    })
+    .unwrap_or_else(Doc::nil);
     doc.append(
         Doc::line_or_space()
             .append(
@@ -13838,8 +13633,7 @@ fn build_extension_member_object<'a>(ctx: &Ctx, object: ast::ExtensionMemberObje
         ast::ExtensionMemberObject::ObjectDomain(node) => build_extension_member_value(
             ctx,
             build_keyword_tokens([(node.domain_token(), "domain")]),
-            node.domain_ref()
-                .map(|name| build_extension_path_value(&name)),
+            Some(build_object_type_value(ctx, node.ty())),
         ),
         ast::ExtensionMemberObject::ObjectEventTrigger(node) => build_extension_member_value(
             ctx,
@@ -13943,6 +13737,15 @@ fn build_extension_member_object<'a>(ctx: &Ctx, object: ast::ExtensionMemberObje
             node.procedure_sig()
                 .as_ref()
                 .map(|sig| leading_comments(sig.syntax()).append(build_procedure_sig(ctx, sig))),
+        ),
+        ast::ExtensionMemberObject::ObjectPropertyGraph(node) => build_extension_member_value(
+            ctx,
+            build_keyword_tokens([
+                (node.property_token(), "property"),
+                (node.graph_token(), "graph"),
+            ]),
+            node.property_graph_ref()
+                .map(|name| build_extension_path_value(&name)),
         ),
         ast::ExtensionMemberObject::ObjectPublication(node) => build_extension_member_value(
             ctx,
@@ -14051,7 +13854,7 @@ fn build_extension_member_object<'a>(ctx: &Ctx, object: ast::ExtensionMemberObje
                 (node.for_token(), "for"),
             ]);
             if let Some(ty) = node.ty() {
-                doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, value));
+                doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, &value));
             }
             if let Some(token) = node.language_token() {
                 doc = doc
@@ -14068,8 +13871,7 @@ fn build_extension_member_object<'a>(ctx: &Ctx, object: ast::ExtensionMemberObje
         ast::ExtensionMemberObject::ObjectType(node) => build_extension_member_value(
             ctx,
             build_keyword_tokens([(node.type_token(), "type")]),
-            node.type_name_ref()
-                .map(|name| build_extension_path_value(&name)),
+            Some(build_object_type_value(ctx, node.ty())),
         ),
         ast::ExtensionMemberObject::ObjectView(node) => build_extension_member_value(
             ctx,
@@ -14113,13 +13915,10 @@ fn build_alter_publication_action<'a>(ctx: &Ctx, action: ast::AlterPublicationAc
         }
         ast::AlterPublicationAction::SetAllPublicationObjectList(action) => {
             let mut doc = Doc::text("set");
-            if let Some(objects) = build_all_publication_objects(action.all_publication_objects()) {
+            if let Some(objects) =
+                build_all_publication_objects(ctx, action.all_publication_objects())
+            {
                 doc = doc.append(Doc::line_or_space().append(objects).nest(ctx.indent));
-            }
-            if let Some(except) = action.except_table_clause() {
-                doc = doc
-                    .append(line_before(except.syntax()))
-                    .append(build_except_table_clause(ctx, &except));
             }
             doc.group()
         }
@@ -14235,12 +14034,7 @@ fn build_subscription_source<'a>(source: ast::SubscriptionSource) -> Doc<'a> {
 fn build_publication_refs<'a>(
     publications: impl Iterator<Item = ast::PublicationRef>,
 ) -> Option<Doc<'a>> {
-    build_comma_separated_docs(publications.map(|publication| {
-        (
-            leading_comments(publication.syntax()).append(build_name(publication.syntax())),
-            publication.syntax().clone(),
-        )
-    }))
+    build_comma_separated_nodes(publications, |publication| build_name(publication.syntax()))
 }
 
 fn build_alter_subscription<'a>(ctx: &Ctx, stmt: &ast::AlterSubscription) -> Doc<'a> {
@@ -14313,6 +14107,10 @@ fn build_alter_subscription_action<'a>(ctx: &Ctx, action: ast::AlterSubscription
             }
             doc.group()
         }
+        ast::AlterSubscriptionAction::RefreshSequences(action) => build_keyword_tokens([
+            (action.refresh_token(), "refresh"),
+            (action.sequences_token(), "sequences"),
+        ]),
         ast::AlterSubscriptionAction::EnableSubscription(_) => Doc::text("enable"),
         ast::AlterSubscriptionAction::DisableSubscription(_) => Doc::text("disable"),
         ast::AlterSubscriptionAction::SkipSubscription(action) => {
@@ -14373,11 +14171,12 @@ fn build_drop_access_method<'a>(ctx: &Ctx, stmt: &ast::DropAccessMethod) -> Doc<
         (stmt.method_token(), "method"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(method) = stmt.access_method_ref() {
-        doc = append_nested_clause(ctx, doc, method.syntax(), build_name(method.syntax()));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.access_method_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_aggregate<'a>(ctx: &Ctx, stmt: &ast::DropAggregate) -> Doc<'a> {
@@ -14386,17 +14185,12 @@ fn build_drop_aggregate<'a>(ctx: &Ctx, stmt: &ast::DropAggregate) -> Doc<'a> {
         (stmt.aggregate_token(), "aggregate"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(aggregates) = build_comma_separated_docs(stmt.aggregates().map(|aggregate| {
-        let syntax = aggregate.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_aggregate_sig(ctx, &aggregate)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(aggregates).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.aggregates(), |aggregate| {
+        build_aggregate_sig(ctx, aggregate)
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_cast<'a>(ctx: &Ctx, stmt: &ast::DropCast) -> Doc<'a> {
@@ -14421,14 +14215,10 @@ fn build_drop_collation<'a>(ctx: &Ctx, stmt: &ast::DropCollation) -> Doc<'a> {
         (stmt.collation_token(), "collation"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(collations) = build_comma_separated_docs(stmt.collation_refs().map(|collation| {
-        let syntax = collation.syntax().clone();
-        (build_extension_path_value(&collation), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(collations).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.collation_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_conversion<'a>(ctx: &Ctx, stmt: &ast::DropConversion) -> Doc<'a> {
@@ -14437,15 +14227,10 @@ fn build_drop_conversion<'a>(ctx: &Ctx, stmt: &ast::DropConversion) -> Doc<'a> {
         (stmt.conversion_token(), "conversion"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(conversion) = stmt.conversion_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&conversion))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.conversion_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_database<'a>(ctx: &Ctx, stmt: &ast::DropDatabase) -> Doc<'a> {
@@ -14454,18 +14239,19 @@ fn build_drop_database<'a>(ctx: &Ctx, stmt: &ast::DropDatabase) -> Doc<'a> {
         (stmt.database_token(), "database"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(database) = stmt.database_ref() {
-        doc = append_nested_clause(ctx, doc, database.syntax(), build_name(database.syntax()));
-    }
+    doc = append_nested_name(ctx, doc, stmt.database_ref());
     if let Some(force_clause) = stmt.drop_database_force_clause() {
         doc = doc
             .append(line_before(force_clause.syntax()))
-            .append(build_drop_database_force_clause(&force_clause));
+            .append(build_drop_database_force_clause(ctx, &force_clause));
     }
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
-fn build_drop_database_force_clause<'a>(clause: &ast::DropDatabaseForceClause) -> Doc<'a> {
+fn build_drop_database_force_clause<'a>(
+    ctx: &Ctx,
+    clause: &ast::DropDatabaseForceClause,
+) -> Doc<'a> {
     let has_with = clause.with_token().is_some();
     let mut doc = if has_with {
         Doc::text("with")
@@ -14476,25 +14262,25 @@ fn build_drop_database_force_clause<'a>(clause: &ast::DropDatabaseForceClause) -
         if has_with {
             doc = doc.append(Doc::space());
         }
-        doc = doc
-            .append(leading_comments(&l_paren))
-            .append(Doc::text("("));
+        doc = doc.append(leading_comments(&l_paren));
     }
-    if let Some(forces) = build_comma_separated_docs(clause.forces().map(|force| {
-        let syntax = force.syntax().clone();
-        (
-            leading_comments(&syntax).append(if force.force_token().is_some() {
-                Doc::text("force")
-            } else {
-                Doc::nil()
-            }),
-            syntax,
-        )
-    })) {
+    let forces = build_comma_separated_nodes(clause.forces(), |force| {
+        if force.force_token().is_some() {
+            Doc::text("force")
+        } else {
+            Doc::nil()
+        }
+    })
+    .unwrap_or_else(Doc::nil);
+    if clause.l_paren_token().is_some() {
+        doc = doc.append(
+            Doc::text("(")
+                .append(wrap_body(ctx, forces, clause.r_paren_token().as_ref()))
+                .append(Doc::text(")"))
+                .group(),
+        );
+    } else {
         doc = doc.append(forces);
-    }
-    if let Some(r_paren) = clause.r_paren_token() {
-        doc = doc.append(comments_before(&r_paren)).append(Doc::text(")"));
     }
     doc
 }
@@ -14503,14 +14289,10 @@ fn build_drop_domain<'a>(ctx: &Ctx, stmt: &ast::DropDomain) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.domain_token(), "domain")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(domains) = build_comma_separated_docs(stmt.domain_refs().map(|domain| {
-        let syntax = domain.syntax().clone();
-        (build_extension_path_value(&domain), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(domains).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.types(), |ty| build_type(ctx, ty));
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_event_trigger<'a>(ctx: &Ctx, stmt: &ast::DropEventTrigger) -> Doc<'a> {
@@ -14520,11 +14302,12 @@ fn build_drop_event_trigger<'a>(ctx: &Ctx, stmt: &ast::DropEventTrigger) -> Doc<
         (stmt.trigger_token(), "trigger"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(trigger) = stmt.event_trigger_ref() {
-        doc = append_nested_clause(ctx, doc, trigger.syntax(), build_name(trigger.syntax()));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.event_trigger_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_extension<'a>(ctx: &Ctx, stmt: &ast::DropExtension) -> Doc<'a> {
@@ -14533,17 +14316,12 @@ fn build_drop_extension<'a>(ctx: &Ctx, stmt: &ast::DropExtension) -> Doc<'a> {
         (stmt.extension_token(), "extension"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(extensions) = build_comma_separated_docs(stmt.extension_refs().map(|extension| {
-        let syntax = extension.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_name(&syntax)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(extensions).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.extension_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_foreign_data_wrapper<'a>(ctx: &Ctx, stmt: &ast::DropForeignDataWrapper) -> Doc<'a> {
@@ -14554,19 +14332,12 @@ fn build_drop_foreign_data_wrapper<'a>(ctx: &Ctx, stmt: &ast::DropForeignDataWra
         (stmt.wrapper_token(), "wrapper"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(wrappers) =
-        build_comma_separated_docs(stmt.foreign_data_wrapper_refs().map(|wrapper| {
-            let syntax = wrapper.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_name(&syntax)),
-                syntax,
-            )
-        }))
-    {
-        doc = doc.append(Doc::line_or_space().append(wrappers).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.foreign_data_wrapper_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_foreign_table<'a>(ctx: &Ctx, stmt: &ast::DropForeignTable) -> Doc<'a> {
@@ -14576,14 +14347,10 @@ fn build_drop_foreign_table<'a>(ctx: &Ctx, stmt: &ast::DropForeignTable) -> Doc<
         (stmt.table_token(), "table"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(tables) = build_comma_separated_docs(stmt.table_name_refs().map(|table| {
-        let syntax = table.syntax().clone();
-        (build_extension_path_value(&table), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(tables).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.table_name_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_function<'a>(ctx: &Ctx, stmt: &ast::DropFunction) -> Doc<'a> {
@@ -14593,33 +14360,21 @@ fn build_drop_function<'a>(ctx: &Ctx, stmt: &ast::DropFunction) -> Doc<'a> {
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
     if let Some(list) = stmt.function_sig_list()
-        && let Some(functions) = build_comma_separated_docs(list.function_sigs().map(|function| {
-            let syntax = function.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_function_sig(ctx, &function)),
-                syntax,
-            )
-        }))
+        && let Some(sigs) =
+            build_comma_separated_nodes(list.function_sigs(), |sig| build_function_sig(ctx, sig))
     {
-        doc = append_nested_clause(ctx, doc, list.syntax(), functions);
+        doc = append_nested_clause(ctx, doc, list.syntax(), sigs);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_group<'a>(ctx: &Ctx, stmt: &ast::DropGroup) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.group_token(), "group")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(groups) = build_comma_separated_docs(stmt.role_refs().map(|group| {
-        let syntax = group.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_role_ref(&group)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(groups).nest(ctx.indent));
-    }
+    doc = append_node_list(ctx, doc, stmt.role_refs(), build_role_ref);
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
@@ -14630,14 +14385,10 @@ fn build_drop_index<'a>(ctx: &Ctx, stmt: &ast::DropIndex) -> Doc<'a> {
         (stmt.concurrently_token(), "concurrently"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(indexes) = build_comma_separated_docs(stmt.index_refs().map(|index| {
-        let syntax = index.syntax().clone();
-        (build_extension_path_value(&index), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(indexes).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.index_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_language<'a>(ctx: &Ctx, stmt: &ast::DropLanguage) -> Doc<'a> {
@@ -14647,11 +14398,12 @@ fn build_drop_language<'a>(ctx: &Ctx, stmt: &ast::DropLanguage) -> Doc<'a> {
         (stmt.language_token(), "language"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(language) = stmt.language_ref() {
-        doc = append_nested_clause(ctx, doc, language.syntax(), build_name(language.syntax()));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.language_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_materialized_view<'a>(ctx: &Ctx, stmt: &ast::DropMaterializedView) -> Doc<'a> {
@@ -14661,14 +14413,10 @@ fn build_drop_materialized_view<'a>(ctx: &Ctx, stmt: &ast::DropMaterializedView)
         (stmt.view_token(), "view"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(views) = build_comma_separated_docs(stmt.view_refs().map(|view| {
-        let syntax = view.syntax().clone();
-        (build_extension_path_value(&view), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(views).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.view_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_operator<'a>(ctx: &Ctx, stmt: &ast::DropOperator) -> Doc<'a> {
@@ -14678,18 +14426,14 @@ fn build_drop_operator<'a>(ctx: &Ctx, stmt: &ast::DropOperator) -> Doc<'a> {
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
     if let Some(list) = stmt.op_sig_list()
-        && let Some(operators) = build_comma_separated_docs(list.op_sigs().map(|operator| {
-            let syntax = operator.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_op_sig(ctx, &operator)),
-                syntax,
-            )
-        }))
+        && let Some(sigs) =
+            build_comma_separated_nodes(list.op_sigs(), |sig| build_op_sig(ctx, sig))
     {
-        doc = append_nested_clause(ctx, doc, list.syntax(), operators);
+        doc = append_nested_clause(ctx, doc, list.syntax(), sigs);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_operator_class<'a>(ctx: &Ctx, stmt: &ast::DropOperatorClass) -> Doc<'a> {
@@ -14699,18 +14443,13 @@ fn build_drop_operator_class<'a>(ctx: &Ctx, stmt: &ast::DropOperatorClass) -> Do
         (stmt.class_token(), "class"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(class) = stmt.op_class_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&class))
-                .nest(ctx.indent),
-        );
-    }
+    doc = append_nested_path_ref(ctx, doc, stmt.op_class_ref());
     if let Some(using) = stmt.using_method() {
         doc = append_nested_node(ctx, doc, using, |using| build_using_method(&using));
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_operator_family<'a>(ctx: &Ctx, stmt: &ast::DropOperatorFamily) -> Doc<'a> {
@@ -14720,18 +14459,13 @@ fn build_drop_operator_family<'a>(ctx: &Ctx, stmt: &ast::DropOperatorFamily) -> 
         (stmt.family_token(), "family"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(family) = stmt.op_family_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&family))
-                .nest(ctx.indent),
-        );
-    }
+    doc = append_nested_path_ref(ctx, doc, stmt.op_family_ref());
     if let Some(using) = stmt.using_method() {
         doc = append_nested_node(ctx, doc, using, |using| build_using_method(&using));
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_owned<'a>(ctx: &Ctx, stmt: &ast::DropOwned) -> Doc<'a> {
@@ -14743,17 +14477,16 @@ fn build_drop_owned<'a>(ctx: &Ctx, stmt: &ast::DropOwned) -> Doc<'a> {
     if let Some(roles) = stmt.role_ref_list() {
         doc = append_nested_node(ctx, doc, roles, |list| build_role_ref_list(&list));
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_policy<'a>(ctx: &Ctx, stmt: &ast::DropPolicy) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.policy_token(), "policy")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(policy) = stmt.policy_ref() {
-        doc = append_nested_clause(ctx, doc, policy.syntax(), build_name(policy.syntax()));
-    }
+    doc = append_nested_name(ctx, doc, stmt.policy_ref());
     if let Some(on) = stmt.on_table() {
         let mut on_doc = build_keyword_tokens([(on.on_token(), "on")]);
         if let Some(table) = on.table_name_ref() {
@@ -14763,8 +14496,9 @@ fn build_drop_policy<'a>(ctx: &Ctx, stmt: &ast::DropPolicy) -> Doc<'a> {
         }
         doc = append_nested_clause(ctx, doc, on.syntax(), on_doc);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_procedure<'a>(ctx: &Ctx, stmt: &ast::DropProcedure) -> Doc<'a> {
@@ -14774,19 +14508,14 @@ fn build_drop_procedure<'a>(ctx: &Ctx, stmt: &ast::DropProcedure) -> Doc<'a> {
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
     if let Some(list) = stmt.procedure_sig_list()
-        && let Some(procedures) =
-            build_comma_separated_docs(list.procedure_sigs().map(|procedure| {
-                let syntax = procedure.syntax().clone();
-                (
-                    leading_comments(&syntax).append(build_procedure_sig(ctx, &procedure)),
-                    syntax,
-                )
-            }))
+        && let Some(sigs) =
+            build_comma_separated_nodes(list.procedure_sigs(), |sig| build_procedure_sig(ctx, sig))
     {
-        doc = append_nested_clause(ctx, doc, list.syntax(), procedures);
+        doc = append_nested_clause(ctx, doc, list.syntax(), sigs);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_property_graph<'a>(ctx: &Ctx, stmt: &ast::DropPropertyGraph) -> Doc<'a> {
@@ -14796,29 +14525,16 @@ fn build_drop_property_graph<'a>(ctx: &Ctx, stmt: &ast::DropPropertyGraph) -> Do
         (stmt.graph_token(), "graph"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(graph) = stmt.property_graph_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&graph))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.property_graph_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_role<'a>(ctx: &Ctx, stmt: &ast::DropRole) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.role_token(), "role")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(roles) = build_comma_separated_docs(stmt.role_refs().map(|role| {
-        let syntax = role.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_role_ref(&role)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(roles).nest(ctx.indent));
-    }
+    doc = append_node_list(ctx, doc, stmt.role_refs(), build_role_ref);
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
@@ -14829,26 +14545,20 @@ fn build_drop_routine<'a>(ctx: &Ctx, stmt: &ast::DropRoutine) -> Doc<'a> {
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
     if let Some(list) = stmt.routine_sig_list()
-        && let Some(routines) = build_comma_separated_docs(list.routine_sigs().map(|routine| {
-            let syntax = routine.syntax().clone();
-            (
-                leading_comments(&syntax).append(build_routine_sig(ctx, &routine)),
-                syntax,
-            )
-        }))
+        && let Some(sigs) =
+            build_comma_separated_nodes(list.routine_sigs(), |sig| build_routine_sig(ctx, sig))
     {
-        doc = append_nested_clause(ctx, doc, list.syntax(), routines);
+        doc = append_nested_clause(ctx, doc, list.syntax(), sigs);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_rule<'a>(ctx: &Ctx, stmt: &ast::DropRule) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.rule_token(), "rule")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(rule) = stmt.rule_ref() {
-        doc = append_nested_clause(ctx, doc, rule.syntax(), build_name(rule.syntax()));
-    }
+    doc = append_nested_name(ctx, doc, stmt.rule_ref());
     if let Some(on) = stmt.on_relation() {
         let mut on_doc = build_keyword_tokens([(on.on_token(), "on")]);
         if let Some(relation) = on.relation_name_ref() {
@@ -14858,25 +14568,21 @@ fn build_drop_rule<'a>(ctx: &Ctx, stmt: &ast::DropRule) -> Doc<'a> {
         }
         doc = append_nested_clause(ctx, doc, on.syntax(), on_doc);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_schema<'a>(ctx: &Ctx, stmt: &ast::DropSchema) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.schema_token(), "schema")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(schemas) = build_comma_separated_docs(stmt.schema_refs().map(|schema| {
-        let syntax = schema.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_name(&syntax)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(schemas).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.schema_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_sequence<'a>(ctx: &Ctx, stmt: &ast::DropSequence) -> Doc<'a> {
@@ -14885,31 +14591,22 @@ fn build_drop_sequence<'a>(ctx: &Ctx, stmt: &ast::DropSequence) -> Doc<'a> {
         (stmt.sequence_token(), "sequence"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(sequences) = build_comma_separated_docs(stmt.sequence_refs().map(|sequence| {
-        let syntax = sequence.syntax().clone();
-        (build_extension_path_value(&sequence), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(sequences).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.sequence_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_server<'a>(ctx: &Ctx, stmt: &ast::DropServer) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.server_token(), "server")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(servers) = build_comma_separated_docs(stmt.server_refs().map(|server| {
-        let syntax = server.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_name(&syntax)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(servers).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.server_refs(), |name| {
+        build_name(name.syntax())
+    });
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_statistics<'a>(ctx: &Ctx, stmt: &ast::DropStatistics) -> Doc<'a> {
@@ -14918,41 +14615,29 @@ fn build_drop_statistics<'a>(ctx: &Ctx, stmt: &ast::DropStatistics) -> Doc<'a> {
         (stmt.statistics_token(), "statistics"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(statistics) = build_comma_separated_docs(stmt.statistics_refs().map(|statistics| {
-        let syntax = statistics.syntax().clone();
-        (build_extension_path_value(&statistics), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(statistics).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.statistics_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_table<'a>(ctx: &Ctx, stmt: &ast::DropTable) -> Doc<'a> {
     let mut doc =
         build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.table_token(), "table")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(tables) = build_comma_separated_docs(stmt.table_name_refs().map(|table| {
-        let syntax = table.syntax().clone();
-        (build_extension_path_value(&table), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(tables).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.table_name_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_view<'a>(ctx: &Ctx, stmt: &ast::DropView) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.view_token(), "view")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(views) = build_comma_separated_docs(stmt.view_refs().map(|view| {
-        let syntax = view.syntax().clone();
-        (build_extension_path_value(&view), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(views).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.view_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_tablespace<'a>(ctx: &Ctx, stmt: &ast::DropTablespace) -> Doc<'a> {
@@ -14961,14 +14646,7 @@ fn build_drop_tablespace<'a>(ctx: &Ctx, stmt: &ast::DropTablespace) -> Doc<'a> {
         (stmt.tablespace_token(), "tablespace"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(tablespace) = stmt.tablespace_ref() {
-        doc = append_nested_clause(
-            ctx,
-            doc,
-            tablespace.syntax(),
-            build_name(tablespace.syntax()),
-        );
-    }
+    doc = append_nested_name(ctx, doc, stmt.tablespace_ref());
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
@@ -14980,15 +14658,10 @@ fn build_drop_text_search_config<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchConfig
         (stmt.configuration_token(), "configuration"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(configuration) = stmt.text_search_configuration_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&configuration))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.text_search_configuration_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_text_search_dict<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchDict) -> Doc<'a> {
@@ -14999,15 +14672,10 @@ fn build_drop_text_search_dict<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchDict) ->
         (stmt.dictionary_token(), "dictionary"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(dictionary) = stmt.text_search_dictionary_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&dictionary))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.text_search_dictionary_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_text_search_parser<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchParser) -> Doc<'a> {
@@ -15018,15 +14686,10 @@ fn build_drop_text_search_parser<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchParser
         (stmt.parser_token(), "parser"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(parser) = stmt.text_search_parser_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&parser))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.text_search_parser_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_text_search_template<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchTemplate) -> Doc<'a> {
@@ -15037,15 +14700,10 @@ fn build_drop_text_search_template<'a>(ctx: &Ctx, stmt: &ast::DropTextSearchTemp
         (stmt.template_token(), "template"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(template) = stmt.text_search_template_ref() {
-        doc = doc.append(
-            Doc::line_or_space()
-                .append(build_extension_path_value(&template))
-                .nest(ctx.indent),
-        );
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_path_ref_list(ctx, doc, stmt.text_search_template_refs());
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_transform<'a>(ctx: &Ctx, stmt: &ast::DropTransform) -> Doc<'a> {
@@ -15060,7 +14718,7 @@ fn build_drop_transform<'a>(ctx: &Ctx, stmt: &ast::DropTransform) -> Doc<'a> {
             .append(Doc::text("for"));
     }
     if let Some(ty) = stmt.ty() {
-        doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, value));
+        doc = append_nested_node(ctx, doc, ty, |value| build_type(ctx, &value));
     }
     if let Some(language_token) = stmt.language_token() {
         doc = doc.append(
@@ -15074,8 +14732,9 @@ fn build_drop_transform<'a>(ctx: &Ctx, stmt: &ast::DropTransform) -> Doc<'a> {
             .append(space_before(language.syntax()))
             .append(build_name(language.syntax()));
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_trigger<'a>(ctx: &Ctx, stmt: &ast::DropTrigger) -> Doc<'a> {
@@ -15084,9 +14743,7 @@ fn build_drop_trigger<'a>(ctx: &Ctx, stmt: &ast::DropTrigger) -> Doc<'a> {
         (stmt.trigger_token(), "trigger"),
     ]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(trigger) = stmt.trigger_ref() {
-        doc = append_nested_clause(ctx, doc, trigger.syntax(), build_name(trigger.syntax()));
-    }
+    doc = append_nested_name(ctx, doc, stmt.trigger_ref());
     if let Some(on) = stmt.on_relation() {
         let mut on_doc = build_keyword_tokens([(on.on_token(), "on")]);
         if let Some(relation) = on.relation_name_ref() {
@@ -15096,35 +14753,24 @@ fn build_drop_trigger<'a>(ctx: &Ctx, stmt: &ast::DropTrigger) -> Doc<'a> {
         }
         doc = append_nested_clause(ctx, doc, on.syntax(), on_doc);
     }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_type<'a>(ctx: &Ctx, stmt: &ast::DropType) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.type_token(), "type")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(types) = build_comma_separated_docs(stmt.type_name_refs().map(|ty| {
-        let syntax = ty.syntax().clone();
-        (build_extension_path_value(&ty), syntax)
-    })) {
-        doc = doc.append(Doc::line_or_space().append(types).nest(ctx.indent));
-    }
-    doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
-    doc.group().append(build_semicolon(stmt.semicolon_token()))
+    doc = append_node_list(ctx, doc, stmt.types(), |ty| build_type(ctx, ty));
+    append_drop_behavior(ctx, doc, stmt.drop_behavior())
+        .group()
+        .append(build_semicolon(stmt.semicolon_token()))
 }
 
 fn build_drop_user<'a>(ctx: &Ctx, stmt: &ast::DropUser) -> Doc<'a> {
     let mut doc = build_keyword_tokens([(stmt.drop_token(), "drop"), (stmt.user_token(), "user")]);
     doc = append_if_exists(doc, stmt.if_exists());
-    if let Some(users) = build_comma_separated_docs(stmt.role_refs().map(|user| {
-        let syntax = user.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_role_ref(&user)),
-            syntax,
-        )
-    })) {
-        doc = doc.append(Doc::line_or_space().append(users).nest(ctx.indent));
-    }
+    doc = append_node_list(ctx, doc, stmt.role_refs(), build_role_ref);
     doc.group().append(build_semicolon(stmt.semicolon_token()))
 }
 
@@ -15181,6 +14827,55 @@ fn build_drop_subscription<'a>(ctx: &Ctx, stmt: &ast::DropSubscription) -> Doc<'
     }
     doc = append_drop_behavior(ctx, doc, stmt.drop_behavior());
     doc.append(build_semicolon(stmt.semicolon_token())).group()
+}
+
+fn append_nested_name<'a>(ctx: &Ctx, doc: Doc<'a>, name: Option<impl AstNode>) -> Doc<'a> {
+    if let Some(name) = name {
+        append_nested_clause(ctx, doc, name.syntax(), build_name(name.syntax()))
+    } else {
+        doc
+    }
+}
+
+fn append_nested_path_ref<'a>(
+    ctx: &Ctx,
+    doc: Doc<'a>,
+    node: Option<impl ast::HasPathRef>,
+) -> Doc<'a> {
+    if let Some(node) = node {
+        doc.append(
+            Doc::line_or_space()
+                .append(build_extension_path_value(&node))
+                .nest(ctx.indent),
+        )
+    } else {
+        doc
+    }
+}
+
+fn append_path_ref_list<'a, T: ast::HasPathRef>(
+    ctx: &Ctx,
+    doc: Doc<'a>,
+    nodes: impl Iterator<Item = T>,
+) -> Doc<'a> {
+    append_node_list(ctx, doc, nodes, |node| {
+        node.path_ref()
+            .map(|path| build_path_ref(&path))
+            .unwrap_or_else(Doc::nil)
+    })
+}
+
+fn append_node_list<'a, T: AstNode>(
+    ctx: &Ctx,
+    doc: Doc<'a>,
+    nodes: impl Iterator<Item = T>,
+    build: impl Fn(&T) -> Doc<'a>,
+) -> Doc<'a> {
+    if let Some(list) = build_comma_separated_nodes(nodes, build) {
+        doc.append(Doc::line_or_space().append(list).nest(ctx.indent))
+    } else {
+        doc
+    }
 }
 
 fn append_if_not_exists(mut doc: Doc<'_>, if_not_exists: Option<ast::IfNotExists>) -> Doc<'_> {
@@ -15375,14 +15070,8 @@ fn build_from_clause<'a>(ctx: &Ctx, from: &ast::FromClause) -> Doc<'a> {
         _ => true,
     };
 
-    let items = from.items().map(|item| {
-        let syntax = item.syntax().clone();
-        (
-            leading_comments(item.syntax()).append(build_from_list_item(ctx, item)),
-            syntax,
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(from.items(), |item| build_from_list_item(ctx, item))
+        .unwrap_or_else(Doc::nil);
     let body = if nest_items {
         body.nest(ctx.indent)
     } else {
@@ -15392,10 +15081,10 @@ fn build_from_clause<'a>(ctx: &Ctx, from: &ast::FromClause) -> Doc<'a> {
     Doc::text("from").append(Doc::space()).append(body)
 }
 
-fn build_from_list_item<'a>(ctx: &Ctx, item: ast::FromListItem) -> Doc<'a> {
+fn build_from_list_item<'a>(ctx: &Ctx, item: &ast::FromListItem) -> Doc<'a> {
     match item {
         ast::FromListItem::FromItem(item) => build_from_item(ctx, item),
-        ast::FromListItem::JoinExpr(join_expr) => build_join_expr(ctx, &join_expr),
+        ast::FromListItem::JoinExpr(join_expr) => build_join_expr(ctx, join_expr),
     }
 }
 
@@ -15408,7 +15097,7 @@ fn build_join_expr_chain<'a>(ctx: &Ctx, join_expr: &ast::JoinExpr) -> Doc<'a> {
         let comments = leading_comments(left.syntax());
         comments.append(match left {
             ast::FromListItem::JoinExpr(inner) => build_join_expr_chain(ctx, &inner),
-            ast::FromListItem::FromItem(item) => build_from_item(ctx, item),
+            ast::FromListItem::FromItem(item) => build_from_item(ctx, &item),
         })
     } else {
         Doc::nil()
@@ -15438,14 +15127,14 @@ fn build_join<'a>(ctx: &Ctx, join: &ast::Join) -> Doc<'a> {
     if let Some(item) = join.from_list_item() {
         doc = doc
             .append(space_before(item.syntax()))
-            .append(build_from_list_item(ctx, item));
+            .append(build_from_list_item(ctx, &item));
     }
     if let Some(condition) = join.join_condition() {
         match condition {
             ast::JoinCondition::OnClause(on_clause) => {
                 doc = doc
                     .append(space_before(on_clause.syntax()))
-                    .append(build_join_on_clause(ctx, &on_clause));
+                    .append(build_on_clause(ctx, &on_clause));
             }
             ast::JoinCondition::JoinUsingClause(using) => {
                 let condition_doc =
@@ -15453,14 +15142,6 @@ fn build_join<'a>(ctx: &Ctx, join: &ast::Join) -> Doc<'a> {
                 doc = doc.append(Doc::line_or_space().append(condition_doc).nest(ctx.indent));
             }
         }
-    }
-    doc.group()
-}
-
-fn build_join_on_clause<'a>(ctx: &Ctx, on_clause: &ast::OnClause) -> Doc<'a> {
-    let mut doc = Doc::text("on");
-    if let Some(expr) = on_clause.expr() {
-        doc = append_condition_body(ctx, doc, expr);
     }
     doc.group()
 }
@@ -15480,20 +15161,18 @@ fn build_join_using_clause<'a>(ctx: &Ctx, using: &ast::JoinUsingClause) -> Doc<'
     doc
 }
 
-fn build_from_item<'a>(ctx: &Ctx, item: ast::FromItem) -> Doc<'a> {
+fn build_from_item<'a>(ctx: &Ctx, item: &ast::FromItem) -> Doc<'a> {
     match item {
-        ast::FromItem::RelationFromItem(relation) => build_relation_from_item(ctx, &relation),
-        ast::FromItem::FunctionFromItem(function) => build_function_from_item(ctx, &function),
-        ast::FromItem::ExprFromItem(expr) => build_expr_from_item(ctx, &expr),
-        ast::FromItem::ParenFromItem(paren) => build_paren_from_item(ctx, &paren),
-        ast::FromItem::RowsFromItem(rows) => build_rows_from_item(ctx, &rows),
+        ast::FromItem::RelationFromItem(relation) => build_relation_from_item(ctx, relation),
+        ast::FromItem::FunctionFromItem(function) => build_function_from_item(ctx, function),
+        ast::FromItem::ExprFromItem(expr) => build_expr_from_item(ctx, expr),
+        ast::FromItem::ParenFromItem(paren) => build_paren_from_item(ctx, paren),
+        ast::FromItem::RowsFromItem(rows) => build_rows_from_item(ctx, rows),
         ast::FromItem::GraphTableFromItem(graph_table) => {
-            build_graph_table_from_item(ctx, &graph_table)
+            build_graph_table_from_item(ctx, graph_table)
         }
-        ast::FromItem::JsonTableFromItem(json_table) => {
-            build_json_table_from_item(ctx, &json_table)
-        }
-        ast::FromItem::XmlTableFromItem(xml_table) => build_xml_table_from_item(ctx, &xml_table),
+        ast::FromItem::JsonTableFromItem(json_table) => build_json_table_from_item(ctx, json_table),
+        ast::FromItem::XmlTableFromItem(xml_table) => build_xml_table_from_item(ctx, xml_table),
     }
 }
 
@@ -15536,14 +15215,15 @@ fn build_expr_from_item<'a>(ctx: &Ctx, item: &ast::ExprFromItem) -> Doc<'a> {
             .append(Doc::text("lateral"))
             .append(Doc::space());
     }
-    if let Some(cast) = item.cast_expr() {
+    if let Some(expr) = item.expr() {
         doc = doc
-            .append(leading_comments(cast.syntax()))
-            .append(build_cast_expr(ctx, &cast));
-    } else if let Some(call) = item.call_expr() {
+            .append(leading_comments(expr.syntax()))
+            .append(build_expr(ctx, &expr));
+    }
+    if let Some(ordinality) = item.with_ordinality() {
         doc = doc
-            .append(leading_comments(call.syntax()))
-            .append(build_call_expr(ctx, &call));
+            .append(space_before(ordinality.syntax()))
+            .append(build_with_ordinality(&ordinality));
     }
     doc.append(build_from_alias(ctx, item.alias()))
 }
@@ -15656,7 +15336,7 @@ fn build_limit_clause<'a>(ctx: &Ctx, limit: &ast::LimitClause) -> Doc<'a> {
             .append(space_before(value.syntax()))
             .append(match value {
                 ast::LimitValue::All(_) => Doc::text("all"),
-                ast::LimitValue::Expr(expr) => build_expr(ctx, expr),
+                ast::LimitValue::Expr(expr) => build_expr(ctx, &expr),
             });
     }
     doc
@@ -15672,7 +15352,7 @@ fn build_fetch_clause<'a>(ctx: &Ctx, fetch: &ast::FetchClause) -> Doc<'a> {
     if let Some(expr) = fetch.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(token) = fetch.row_token().or_else(|| fetch.rows_token()) {
         doc = doc
@@ -15692,7 +15372,7 @@ fn build_offset_clause<'a>(ctx: &Ctx, offset: &ast::OffsetClause) -> Doc<'a> {
     if let Some(expr) = offset.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(token) = offset.row_token().or_else(|| offset.rows_token()) {
         doc = doc
@@ -15765,13 +15445,9 @@ fn build_rows_from_item<'a>(ctx: &Ctx, item: &ast::RowsFromItem) -> Doc<'a> {
     }
     doc = doc.append(Doc::text("("));
 
-    let args = item.rows_from_args().map(|arg| {
-        (
-            leading_comments(arg.syntax()).append(build_rows_from_arg(ctx, &arg.clone())),
-            arg.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(args).unwrap_or_else(Doc::nil);
+    let body =
+        build_comma_separated_nodes(item.rows_from_args(), |arg| build_rows_from_arg(ctx, arg))
+            .unwrap_or_else(Doc::nil);
     doc = doc
         .append(wrap_body(ctx, body, item.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -15787,15 +15463,15 @@ fn build_rows_from_item<'a>(ctx: &Ctx, item: &ast::RowsFromItem) -> Doc<'a> {
 
 fn build_rows_from_arg<'a>(ctx: &Ctx, arg: &ast::RowsFromArg) -> Doc<'a> {
     let mut doc = arg
-        .call_expr()
-        .as_ref()
-        .map(|value| build_call_expr(ctx, value))
+        .expr()
+        .map(|expr| build_expr(ctx, &expr))
         .unwrap_or_else(Doc::nil);
     if let Some(as_token) = arg.as_token() {
         doc = doc.append(space_before(&as_token)).append(Doc::text("as"));
     }
     if let Some(columns) = arg.column_def_list() {
-        doc = doc.append(build_from_alias_columns(ctx, columns.into()));
+        let columns = columns.into();
+        doc = doc.append(build_from_alias_columns(ctx, &columns, columns.syntax()));
     }
     doc
 }
@@ -15827,12 +15503,10 @@ fn build_json_table<'a>(ctx: &Ctx, json_table: &ast::JsonTable) -> Doc<'a> {
     if let Some(document) = json_table.document_expr() {
         body = body
             .append(leading_comments(document.syntax()))
-            .append(build_expr(ctx, document));
+            .append(build_expr(ctx, &document));
     }
     if let Some(format) = json_table.json_format_clause() {
-        body = body
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        body = append_json_format_clause(body, &format);
     }
     if let Some(comma) = json_table.comma_token() {
         body = body
@@ -15843,7 +15517,7 @@ fn build_json_table<'a>(ctx: &Ctx, json_table: &ast::JsonTable) -> Doc<'a> {
     if let Some(path) = json_table.path_expr() {
         body = body
             .append(leading_comments(path.syntax()))
-            .append(build_expr(ctx, path));
+            .append(build_expr(ctx, &path));
     }
     if let Some(name) = json_table.json_path_name_clause() {
         body = body
@@ -15876,13 +15550,7 @@ fn build_json_table<'a>(ctx: &Ctx, json_table: &ast::JsonTable) -> Doc<'a> {
 }
 
 fn build_json_path_name_clause<'a>(clause: &ast::JsonPathNameClause) -> Doc<'a> {
-    let mut doc = Doc::text("as");
-    if let Some(name) = clause.json_path_name() {
-        doc = doc
-            .append(space_before(name.syntax()))
-            .append(build_name(name.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("as"), clause.json_path_name())
 }
 
 fn build_json_path_clause<'a>(ctx: &Ctx, clause: &ast::JsonPathClause) -> Doc<'a> {
@@ -15890,7 +15558,7 @@ fn build_json_path_clause<'a>(ctx: &Ctx, clause: &ast::JsonPathClause) -> Doc<'a
     if let Some(expr) = clause.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -15901,19 +15569,16 @@ fn build_json_table_column_list<'a>(ctx: &Ctx, list: &ast::JsonTableColumnList) 
         doc = doc.append(space_or_comments_before(&l_paren));
     }
     doc = doc.append(Doc::text("("));
-    let columns = list.json_table_columns().map(|column| {
-        (
-            leading_comments(column.syntax()).append(build_json_table_column(ctx, column.clone())),
-            column.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(columns).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(list.json_table_columns(), |column| {
+        build_json_table_column(ctx, column)
+    })
+    .unwrap_or_else(Doc::nil);
     doc.append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
         .append(Doc::text(")"))
         .group()
 }
 
-fn build_json_table_column<'a>(ctx: &Ctx, column: ast::JsonTableColumn) -> Doc<'a> {
+fn build_json_table_column<'a>(ctx: &Ctx, column: &ast::JsonTableColumn) -> Doc<'a> {
     match column {
         ast::JsonTableColumn::JsonTableOrdinalityColumn(column) => {
             let mut doc = column
@@ -15995,7 +15660,7 @@ fn build_json_table_column<'a>(ctx: &Ctx, column: ast::JsonTableColumn) -> Doc<'
             if let Some(expr) = column.expr() {
                 doc = doc
                     .append(space_before(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             if let Some(name) = column.json_path_name_clause() {
                 doc = doc
@@ -16023,7 +15688,7 @@ fn build_json_table_typed_column<'a>(
     if let Some(ty) = ty {
         doc = doc
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     }
     doc
 }
@@ -16048,19 +15713,16 @@ fn build_json_table_plan_clause<'a>(ctx: &Ctx, clause: &ast::JsonTablePlanClause
         doc = doc.append(space_or_comments_before(&l_paren));
     }
     doc = doc.append(Doc::text("("));
-    let plans = clause.json_table_plans().map(|plan| {
-        (
-            leading_comments(plan.syntax()).append(build_json_table_plan(ctx, plan.clone())),
-            plan.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(plans).unwrap_or_else(Doc::nil);
+    let body = build_comma_separated_nodes(clause.json_table_plans(), |plan| {
+        build_json_table_plan(ctx, plan)
+    })
+    .unwrap_or_else(Doc::nil);
     doc.append(wrap_body(ctx, body, clause.r_paren_token().as_ref()))
         .append(Doc::text(")"))
         .group()
 }
 
-fn build_json_table_plan<'a>(ctx: &Ctx, plan: ast::JsonTablePlan) -> Doc<'a> {
+fn build_json_table_plan<'a>(ctx: &Ctx, plan: &ast::JsonTablePlan) -> Doc<'a> {
     match plan {
         ast::JsonTablePlan::JsonPathNameRef(name) => build_name(name.syntax()),
         ast::JsonTablePlan::JsonTablePlanChoice(choice) => choice
@@ -16070,7 +15732,7 @@ fn build_json_table_plan<'a>(ctx: &Ctx, plan: ast::JsonTablePlan) -> Doc<'a> {
         ast::JsonTablePlan::JsonTablePlanJoin(join) => {
             let mut doc = join
                 .lhs()
-                .map(|value| build_json_table_plan(ctx, value))
+                .map(|value| build_json_table_plan(ctx, &value))
                 .unwrap_or_else(Doc::nil);
             if let Some(operator) = join.json_table_plan_operator() {
                 doc = doc
@@ -16080,7 +15742,7 @@ fn build_json_table_plan<'a>(ctx: &Ctx, plan: ast::JsonTablePlan) -> Doc<'a> {
             if let Some(rhs) = join.rhs() {
                 doc = doc
                     .append(space_before(rhs.syntax()))
-                    .append(build_json_table_plan(ctx, rhs));
+                    .append(build_json_table_plan(ctx, &rhs));
             }
             doc.group()
         }
@@ -16093,7 +15755,7 @@ fn build_json_table_plan<'a>(ctx: &Ctx, plan: ast::JsonTablePlan) -> Doc<'a> {
             let body = plan
                 .json_table_plan()
                 .map(|plan| {
-                    leading_comments(plan.syntax()).append(build_json_table_plan(ctx, plan))
+                    leading_comments(plan.syntax()).append(build_json_table_plan(ctx, &plan))
                 })
                 .unwrap_or_else(Doc::nil);
             doc.append(wrap_body(ctx, body, plan.r_paren_token().as_ref()))
@@ -16168,22 +15830,13 @@ fn build_xml_table<'a>(ctx: &Ctx, xml_table: &ast::XmlTable) -> Doc<'a> {
 }
 
 fn build_xml_namespace_list<'a>(ctx: &Ctx, list: &ast::XmlNamespaceList) -> Doc<'a> {
-    let doc = list
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let namespaces = list.xml_namespaces().map(|namespace| {
-        (
-            leading_comments(namespace.syntax())
-                .append(build_xml_namespace(ctx, &namespace.clone())),
-            namespace.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(namespaces).unwrap_or_else(Doc::nil);
-    doc.append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.xml_namespaces(),
+        list.r_paren_token().as_ref(),
+        |namespace| build_xml_namespace(ctx, namespace),
+    )
 }
 
 fn build_xml_namespace<'a>(ctx: &Ctx, namespace: &ast::XmlNamespace) -> Doc<'a> {
@@ -16197,7 +15850,7 @@ fn build_xml_namespace<'a>(ctx: &Ctx, namespace: &ast::XmlNamespace) -> Doc<'a> 
     if let Some(expr) = namespace.expr() {
         doc = doc
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(as_token) = namespace.as_token() {
         doc = doc.append(space_before(&as_token)).append(Doc::text("as"));
@@ -16213,7 +15866,7 @@ fn build_xml_namespace<'a>(ctx: &Ctx, namespace: &ast::XmlNamespace) -> Doc<'a> 
 fn build_xml_row_passing_clause<'a>(ctx: &Ctx, clause: &ast::XmlRowPassingClause) -> Doc<'a> {
     let mut doc = clause
         .row()
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(passing) = clause.passing_token() {
         doc = doc
@@ -16231,7 +15884,7 @@ fn build_xml_row_passing_clause<'a>(ctx: &Ctx, clause: &ast::XmlRowPassingClause
         if let Some(expr) = passing_doc.expr() {
             passing_doc_doc = passing_doc_doc
                 .append(leading_comments(expr.syntax()))
-                .append(build_expr(ctx, expr));
+                .append(build_expr(ctx, &expr));
         }
         if let Some(mech) = passing_doc.xml_passing_mech() {
             passing_doc_doc = passing_doc_doc
@@ -16249,13 +15902,9 @@ fn build_xml_row_passing_clause<'a>(ctx: &Ctx, clause: &ast::XmlRowPassingClause
 
 fn build_xml_table_column_list<'a>(ctx: &Ctx, list: &ast::XmlTableColumnList) -> Doc<'a> {
     let mut doc = Doc::text("columns");
-    let columns = list.xml_table_columns().map(|column| {
-        (
-            leading_comments(column.syntax()).append(build_xml_table_column(ctx, &column.clone())),
-            column.syntax().clone(),
-        )
-    });
-    if let Some(columns) = build_comma_separated_docs(columns) {
+    if let Some(columns) = build_comma_separated_nodes(list.xml_table_columns(), |column| {
+        build_xml_table_column(ctx, column)
+    }) {
         doc = doc.append(Doc::hard_line().append(columns).nest(ctx.indent));
     }
     doc
@@ -16269,7 +15918,7 @@ fn build_xml_table_column<'a>(ctx: &Ctx, column: &ast::XmlTableColumn) -> Doc<'a
     if let Some(ty) = column.ty() {
         doc = doc
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     } else {
         if let Some(for_token) = column.for_token() {
             doc = doc
@@ -16304,7 +15953,7 @@ fn build_xml_column_option<'a>(ctx: &Ctx, option: ast::XmlColumnOption) -> Doc<'
             Doc::text("default").append(Doc::space()).append(
                 option
                     .expr()
-                    .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+                    .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
                     .unwrap_or_else(Doc::nil),
             )
         }
@@ -16313,7 +15962,7 @@ fn build_xml_column_option<'a>(ctx: &Ctx, option: ast::XmlColumnOption) -> Doc<'
             if let Some(expr) = option.expr() {
                 doc = doc
                     .append(space_before(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             doc
         }
@@ -16324,7 +15973,7 @@ fn build_xml_column_option<'a>(ctx: &Ctx, option: ast::XmlColumnOption) -> Doc<'
         ast::XmlColumnOption::OptionPath(option) => Doc::text("path").append(Doc::space()).append(
             option
                 .expr()
-                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
+                .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
                 .unwrap_or_else(Doc::nil),
         ),
     }
@@ -16353,11 +16002,19 @@ fn build_relation_from_item<'a>(ctx: &Ctx, relation: &ast::RelationFromItem) -> 
         Doc::nil()
     };
 
+    if let Some(l_paren) = relation.l_paren_token() {
+        doc = doc
+            .append(leading_comments(&l_paren))
+            .append(Doc::text("("));
+    }
     if let Some(name) = relation.relation_name_ref() {
         doc = doc.append(leading_comments(name.syntax()));
         if let Some(path) = name.path_ref() {
             doc = doc.append(build_path_ref(&path));
         }
+    }
+    if let Some(r_paren) = relation.r_paren_token() {
+        doc = doc.append(comments_before(&r_paren)).append(Doc::text(")"));
     }
     if let Some(star) = relation.star_token() {
         doc = doc.append(space_before(&star)).append(Doc::text("*"));
@@ -16389,7 +16046,7 @@ fn build_tablesample_clause<'a>(ctx: &Ctx, tablesample: &ast::TablesampleClause)
         if let Some(expr) = repeatable.expr() {
             doc = doc
                 .append(leading_comments(expr.syntax()))
-                .append(build_expr(ctx, expr));
+                .append(build_expr(ctx, &expr));
         }
         if let Some(r_paren) = repeatable.r_paren_token() {
             doc = doc.append(comments_before(&r_paren));
@@ -16403,22 +16060,36 @@ fn build_from_alias<'a>(ctx: &Ctx, alias: Option<ast::FromAlias>) -> Doc<'a> {
     let Some(alias) = alias else {
         return Doc::nil();
     };
+    let has_as = alias.as_token().is_some();
+    if !has_as
+        && alias.name().is_none()
+        && let Some(columns) = alias.columns()
+    {
+        return build_from_alias_columns(ctx, &columns, alias.syntax());
+    }
     let mut doc = Doc::space().append(leading_comments(alias.syntax()));
-    if alias.as_token().is_some() {
-        doc = doc.append(Doc::text("as")).append(Doc::space());
+    if has_as {
+        doc = doc.append(Doc::text("as"));
     }
     if let Some(name) = alias.name() {
+        if has_as {
+            doc = doc.append(Doc::space());
+        }
         doc = doc
             .append(leading_comments(name.syntax()))
             .append(build_name(name.syntax()));
     }
     if let Some(columns) = alias.columns() {
-        doc = doc.append(build_from_alias_columns(ctx, columns));
+        doc = doc.append(build_from_alias_columns(ctx, &columns, columns.syntax()));
     }
     doc
 }
 
-fn build_from_alias_columns<'a>(ctx: &Ctx, columns: ast::FromAliasColumns) -> Doc<'a> {
+fn build_from_alias_columns<'a>(
+    ctx: &Ctx,
+    columns: &ast::FromAliasColumns,
+    spacing: &SyntaxNode,
+) -> Doc<'a> {
     match columns {
         ast::FromAliasColumns::ColumnList(list) => {
             let items = list.column_names().map(|name| {
@@ -16428,7 +16099,7 @@ fn build_from_alias_columns<'a>(ctx: &Ctx, columns: ast::FromAliasColumns) -> Do
                     syntax,
                 )
             });
-            space_or_comments_before(list.syntax()).append(build_from_alias_column_list(
+            space_or_comments_before(spacing).append(build_from_alias_column_list(
                 ctx,
                 items,
                 list.r_paren_token().as_ref(),
@@ -16444,7 +16115,7 @@ fn build_from_alias_columns<'a>(ctx: &Ctx, columns: ast::FromAliasColumns) -> Do
                 if let Some(ty) = column.ty() {
                     doc = doc
                         .append(space_before(ty.syntax()))
-                        .append(build_type(ctx, ty));
+                        .append(build_type(ctx, &ty));
                 }
                 if let Some(collate) = column.collate() {
                     doc = doc
@@ -16453,7 +16124,7 @@ fn build_from_alias_columns<'a>(ctx: &Ctx, columns: ast::FromAliasColumns) -> Do
                 }
                 (doc, syntax)
             });
-            space_or_comments_before(list.syntax()).append(build_from_alias_column_list(
+            space_or_comments_before(spacing).append(build_from_alias_column_list(
                 ctx,
                 items,
                 list.r_paren_token().as_ref(),
@@ -16496,7 +16167,7 @@ fn build_group_by<'a>(ctx: &Ctx, group_by: ast::GroupBy) -> Doc<'a> {
     match group_by {
         ast::GroupBy::GroupingExpr(grouping_expr) => grouping_expr
             .expr()
-            .map(|value| build_grouping_expr(ctx, value))
+            .map(|value| build_grouping_expr(ctx, &value))
             .unwrap_or_else(Doc::nil),
         ast::GroupBy::GroupingRollup(rollup) => Doc::text("rollup").append(build_grouping_exprs(
             ctx,
@@ -16526,8 +16197,8 @@ fn build_group_by<'a>(ctx: &Ctx, group_by: ast::GroupBy) -> Doc<'a> {
     }
 }
 
-fn build_grouping_expr<'a>(ctx: &Ctx, expr: ast::Expr) -> Doc<'a> {
-    if let ast::Expr::CallExpr(call) = &expr
+fn build_grouping_expr<'a>(ctx: &Ctx, expr: &ast::Expr) -> Doc<'a> {
+    if let ast::Expr::CallExpr(call) = expr
         && let Some(name) = call.expr().and_then(|expr| expr.as_name_ref())
         && is_quoted_name_node(name.syntax())
     {
@@ -16554,7 +16225,7 @@ fn build_grouping_exprs<'a>(
     let exprs = exprs.map(|expr| {
         let syntax = expr.syntax().clone();
         (
-            leading_comments(&syntax).append(build_expr(ctx, expr)),
+            leading_comments(&syntax).append(build_expr(ctx, &expr)),
             syntax,
         )
     });
@@ -16630,6 +16301,17 @@ fn wrap_delimited_body<'a>(
         .append(closing_separator)
 }
 
+fn wrap_body_or_empty<'a>(
+    ctx: &Ctx,
+    body: Option<Doc<'a>>,
+    r_delimiter: Option<SyntaxToken>,
+) -> Doc<'a> {
+    match body {
+        Some(body) => wrap_body(ctx, body, r_delimiter.as_ref()),
+        None => wrap_empty_body(ctx, r_delimiter),
+    }
+}
+
 /// The body of a pair of delimiters with nothing but comments between them.
 fn wrap_empty_body<'a>(ctx: &Ctx, r_delimiter: Option<SyntaxToken>) -> Doc<'a> {
     let Some(r_delimiter) = r_delimiter else {
@@ -16654,24 +16336,24 @@ fn build_semicolon<'a>(semi: Option<SyntaxToken>) -> Doc<'a> {
     comments_before(&semi).append(Doc::text(text))
 }
 
-fn build_expr<'a>(ctx: &Ctx, expr: ast::Expr) -> Doc<'a> {
+fn build_expr<'a>(ctx: &Ctx, expr: &ast::Expr) -> Doc<'a> {
     match expr {
-        ast::Expr::ArrayExpr(array_expr) => build_array_expr(ctx, &array_expr),
-        ast::Expr::BetweenExpr(between_expr) => build_between_expr(ctx, &between_expr),
-        ast::Expr::BinExpr(bin_expr) => build_bin_expr(ctx, &bin_expr),
-        ast::Expr::CallExpr(call_expr) => build_call_expr(ctx, &call_expr),
-        ast::Expr::CaseExpr(case_expr) => build_case_expr(ctx, &case_expr),
-        ast::Expr::CastExpr(cast_expr) => build_cast_expr(ctx, &cast_expr),
-        ast::Expr::Collate(collate) => build_collate_expr(ctx, &collate),
-        ast::Expr::FieldExpr(field_expr) => build_field_expr(ctx, &field_expr),
-        ast::Expr::IndexExpr(index_expr) => build_index_expr(ctx, &index_expr),
-        ast::Expr::Literal(literal) => build_literal(&literal),
-        ast::Expr::NameRef(name_ref) => build_expr_name_ref(&name_ref),
-        ast::Expr::ParenExpr(paren_expr) => build_paren_expr(ctx, &paren_expr),
-        ast::Expr::PostfixExpr(postfix_expr) => build_postfix_expr(ctx, &postfix_expr),
-        ast::Expr::PrefixExpr(prefix_expr) => build_prefix_expr(ctx, &prefix_expr),
-        ast::Expr::SliceExpr(slice_expr) => build_slice_expr(ctx, &slice_expr),
-        ast::Expr::TupleExpr(tuple_expr) => build_tuple_expr(ctx, &tuple_expr),
+        ast::Expr::ArrayExpr(array_expr) => build_array_expr(ctx, array_expr),
+        ast::Expr::BetweenExpr(between_expr) => build_between_expr(ctx, between_expr),
+        ast::Expr::BinExpr(bin_expr) => build_bin_expr(ctx, bin_expr),
+        ast::Expr::CallExpr(call_expr) => build_call_expr(ctx, call_expr),
+        ast::Expr::CaseExpr(case_expr) => build_case_expr(ctx, case_expr),
+        ast::Expr::CastExpr(cast_expr) => build_cast_expr(ctx, cast_expr),
+        ast::Expr::Collate(collate) => build_collate_expr(ctx, collate),
+        ast::Expr::FieldExpr(field_expr) => build_field_expr(ctx, field_expr),
+        ast::Expr::IndexExpr(index_expr) => build_index_expr(ctx, index_expr),
+        ast::Expr::Literal(literal) => build_literal(literal),
+        ast::Expr::NameRef(name_ref) => build_expr_name_ref(name_ref),
+        ast::Expr::ParenExpr(paren_expr) => build_paren_expr(ctx, paren_expr),
+        ast::Expr::PostfixExpr(postfix_expr) => build_postfix_expr(ctx, postfix_expr),
+        ast::Expr::PrefixExpr(prefix_expr) => build_prefix_expr(ctx, prefix_expr),
+        ast::Expr::SliceExpr(slice_expr) => build_slice_expr(ctx, slice_expr),
+        ast::Expr::TupleExpr(tuple_expr) => build_tuple_expr(ctx, tuple_expr),
     }
 }
 
@@ -16718,7 +16400,7 @@ fn build_array_expr<'a>(ctx: &Ctx, array_expr: &ast::ArrayExpr) -> Doc<'a> {
 
         let exprs = array_expr.exprs().map(|expr| {
             let syntax = expr.syntax().clone();
-            let doc = leading_comments(expr.syntax()).append(build_expr(ctx, expr));
+            let doc = leading_comments(expr.syntax()).append(build_expr(ctx, &expr));
             (doc, syntax)
         });
         let body = match build_comma_separated_docs(exprs) {
@@ -16731,7 +16413,7 @@ fn build_array_expr<'a>(ctx: &Ctx, array_expr: &ast::ArrayExpr) -> Doc<'a> {
 
 fn build_field_expr<'a>(ctx: &Ctx, field_expr: &ast::FieldExpr) -> Doc<'a> {
     let mut doc = match field_expr.base() {
-        Some(base) => build_expr(ctx, base),
+        Some(base) => build_expr(ctx, &base),
         None => Doc::nil(),
     };
 
@@ -16753,7 +16435,7 @@ fn build_field_expr<'a>(ctx: &Ctx, field_expr: &ast::FieldExpr) -> Doc<'a> {
 
 fn build_index_expr<'a>(ctx: &Ctx, index_expr: &ast::IndexExpr) -> Doc<'a> {
     let mut doc = match index_expr.base() {
-        Some(base) => build_expr(ctx, base),
+        Some(base) => build_expr(ctx, &base),
         None => Doc::nil(),
     };
 
@@ -16766,7 +16448,7 @@ fn build_index_expr<'a>(ctx: &Ctx, index_expr: &ast::IndexExpr) -> Doc<'a> {
     if let Some(index) = index_expr.index() {
         body = body
             .append(leading_comments(index.syntax()))
-            .append(build_nested_expr(ctx, index).group());
+            .append(build_nested_expr(ctx, &index).group());
     }
     doc.append(wrap_body(ctx, body, index_expr.r_brack_token().as_ref()))
         .append(Doc::text("]"))
@@ -16803,7 +16485,7 @@ fn is_simple_slice_bound(expr: &ast::Expr) -> bool {
 
 fn build_slice_expr<'a>(ctx: &Ctx, slice_expr: &ast::SliceExpr) -> Doc<'a> {
     let mut doc = match slice_expr.base() {
-        Some(base) => build_expr(ctx, base),
+        Some(base) => build_expr(ctx, &base),
         None => Doc::nil(),
     };
 
@@ -16825,7 +16507,7 @@ fn build_slice_expr<'a>(ctx: &Ctx, slice_expr: &ast::SliceExpr) -> Doc<'a> {
     if let Some(start) = start {
         body = body
             .append(leading_comments(start.syntax()))
-            .append(build_expr(ctx, start));
+            .append(build_expr(ctx, &start));
     }
     if let Some(colon) = slice_expr.colon_token() {
         body = body.append(if spaced && has_start {
@@ -16843,7 +16525,7 @@ fn build_slice_expr<'a>(ctx: &Ctx, slice_expr: &ast::SliceExpr) -> Doc<'a> {
             } else {
                 leading_comments(end.syntax())
             })
-            .append(build_expr(ctx, end));
+            .append(build_expr(ctx, &end));
     }
     doc.append(wrap_body(ctx, body, slice_expr.r_brack_token().as_ref()))
         .append(Doc::text("]"))
@@ -16874,7 +16556,7 @@ fn build_tuple_expr<'a>(ctx: &Ctx, tuple_expr: &ast::TupleExpr) -> Doc<'a> {
 fn build_between_expr<'a>(ctx: &Ctx, between_expr: &ast::BetweenExpr) -> Doc<'a> {
     let target = between_expr.target().unwrap();
     let target_is_inline_bracketed = is_inline_bracketed_expr(&target);
-    let mut doc = build_expr(ctx, target.clone())
+    let mut doc = build_expr(ctx, &target)
         .append(comment_run_after(target.syntax()).between_nodes(Doc::line_or_space()));
     if between_expr.not_token().is_some() {
         doc = doc.append(Doc::text("not")).append(Doc::space());
@@ -16900,11 +16582,11 @@ fn build_between_expr<'a>(ctx: &Ctx, between_expr: &ast::BetweenExpr) -> Doc<'a>
     let end = between_expr.end().unwrap();
     let doc = doc
         .append(space_before(start.syntax()))
-        .append(build_expr(ctx, start.clone()))
+        .append(build_expr(ctx, &start))
         .append(comment_run_after(start.syntax()).between_nodes(Doc::line_or_space()))
         .append(Doc::text("and"))
         .append(space_before(end.syntax()))
-        .append(build_expr(ctx, end));
+        .append(build_expr(ctx, &end));
     if target_is_inline_bracketed {
         doc.group()
     } else {
@@ -16923,7 +16605,14 @@ fn build_call_expr_with_spacing<'a>(
 ) -> Doc<'a> {
     let doc = if let (Some(expr), Some(arg_list)) = (call_expr.expr(), call_expr.arg_list()) {
         let paired = is_json_build_object(&expr);
-        let mut doc = build_expr(ctx, expr);
+        let mut doc = match &expr {
+            ast::Expr::NameRef(name)
+                if is_quoted_name_node(name.syntax()) && name.text() == "operator" =>
+            {
+                Doc::text(quote_ident_always("operator"))
+            }
+            _ => build_expr(ctx, &expr),
+        };
         doc = doc
             .append(if space_before_paren {
                 space_or_comments_before(arg_list.syntax())
@@ -16989,6 +16678,8 @@ fn build_call_expr_with_spacing<'a>(
         build_overlay_fn(ctx, &overlay_fn)
     } else if let Some(position_fn) = call_expr.position_fn() {
         build_position_fn(ctx, &position_fn)
+    } else if let Some(normalize_fn) = call_expr.normalize_fn() {
+        build_normalize_fn(ctx, &normalize_fn)
     } else if let Some(some_fn) = call_expr.some_fn() {
         build_parenthesized_expr_or_select_fn(
             ctx,
@@ -17095,13 +16786,10 @@ fn build_graph_table_fn<'a>(ctx: &Ctx, graph_table_fn: &ast::GraphTableFn) -> Do
 }
 
 fn build_path_pattern_list<'a>(ctx: &Ctx, patterns: &ast::PathPatternList) -> Doc<'a> {
-    let items = patterns.path_patterns().map(|pattern| {
-        (
-            leading_comments(pattern.syntax()).append(build_path_pattern(ctx, &pattern.clone())),
-            pattern.syntax().clone(),
-        )
-    });
-    build_comma_separated_docs(items).unwrap_or_else(Doc::nil)
+    build_comma_separated_nodes(patterns.path_patterns(), |pattern| {
+        build_path_pattern(ctx, pattern)
+    })
+    .unwrap_or_else(Doc::nil)
 }
 
 fn build_path_pattern<'a>(ctx: &Ctx, pattern: &ast::PathPattern) -> Doc<'a> {
@@ -17114,12 +16802,15 @@ fn build_path_pattern<'a>(ctx: &Ctx, pattern: &ast::PathPattern) -> Doc<'a> {
                 primary,
                 Some(ast::PathPrimary::EdgeAny(_) | ast::PathPrimary::EdgeRight(_))
             );
-            doc = doc.append(if prev_ends_with_minus && starts_with_minus {
-                // avoid accidentally making a line comment
-                Doc::line_or_space()
-            } else {
-                Doc::line_or_nil()
-            });
+            doc = doc.append(
+                if prev_ends_with_minus && starts_with_minus || has_comments_before(factor.syntax())
+                {
+                    // avoid accidentally making a line comment
+                    Doc::line_or_space()
+                } else {
+                    Doc::line_or_nil()
+                },
+            );
         }
         prev_ends_with_minus = factor.graph_pattern_qualifier().is_none()
             && matches!(
@@ -17265,19 +16956,27 @@ fn build_graph_pattern_inner<'a>(
     where_clause: Option<ast::WhereClause>,
 ) -> Doc<'a> {
     let mut doc = Doc::nil();
+    let mut is_empty = true;
+    let mut separator = |syntax: &SyntaxNode| {
+        if std::mem::replace(&mut is_empty, false) {
+            leading_comments(syntax)
+        } else {
+            line_before(syntax)
+        }
+    };
     if let Some(variable) = variable {
         doc = doc
-            .append(leading_comments(variable.syntax()))
+            .append(separator(variable.syntax()))
             .append(build_name(variable.syntax()));
     }
     if let Some(label) = label {
         doc = doc
-            .append(line_before(label.syntax()))
+            .append(separator(label.syntax()))
             .append(build_is_label(ctx, &label));
     }
     if let Some(where_clause) = where_clause {
         doc = doc
-            .append(line_before(where_clause.syntax()))
+            .append(separator(where_clause.syntax()))
             .append(build_where_clause(ctx, &where_clause));
     }
     doc.nest(ctx.indent).group()
@@ -17291,7 +16990,7 @@ fn build_is_label<'a>(ctx: &Ctx, label: &ast::IsLabel) -> Doc<'a> {
     if let Some(expr) = label.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -17302,7 +17001,7 @@ fn build_where_clause<'a>(ctx: &Ctx, where_clause: &ast::WhereClause) -> Doc<'a>
         .map(|token| leading_comments(&token).append(Doc::text("where")))
         .unwrap_or_else(Doc::nil);
     if let Some(expr) = where_clause.expr() {
-        doc = append_condition_body(ctx, doc, expr);
+        doc = append_condition_body(ctx, doc, &expr);
     }
     doc.group()
 }
@@ -17361,36 +17060,43 @@ fn build_graph_pattern_qualifier<'a>(qualifier: &ast::GraphPatternQualifier) -> 
     doc.append(Doc::text("}"))
 }
 
+fn build_expr_as<'a>(
+    ctx: &Ctx,
+    expr: Option<ast::Expr>,
+    as_token: Option<SyntaxToken>,
+    name: Option<impl AstNode>,
+    build_label: fn(&SyntaxNode) -> Doc<'a>,
+) -> Doc<'a> {
+    let mut doc = expr
+        .map(|value| build_expr(ctx, &value))
+        .unwrap_or_else(Doc::nil);
+    if let Some(as_token) = as_token {
+        doc = doc.append(space_before(&as_token)).append(Doc::text("as"));
+    }
+    if let Some(name) = name {
+        doc = doc
+            .append(space_before(name.syntax()))
+            .append(build_label(name.syntax()));
+    }
+    doc
+}
+
 fn build_expr_as_column_name_list<'a>(ctx: &Ctx, list: &ast::ExprAsColumnNameList) -> Doc<'a> {
-    let doc = list
-        .l_paren_token()
-        .map(|el| comments_before(&el))
-        .unwrap_or_else(Doc::nil)
-        .append(Doc::text("("));
-    let items = list.expr_as_column_names().map(|item| {
-        let mut item_doc = item
-            .expr()
-            .map(|value| build_expr(ctx, value))
-            .unwrap_or_else(Doc::nil);
-        if let Some(as_token) = item.as_token() {
-            item_doc = item_doc
-                .append(space_before(&as_token))
-                .append(Doc::text("as"));
-        }
-        if let Some(name) = item.column_name() {
-            item_doc = item_doc
-                .append(space_before(name.syntax()))
-                .append(build_name(name.syntax()));
-        }
-        (
-            leading_comments(item.syntax()).append(item_doc),
-            item.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-    doc.append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.expr_as_column_names(),
+        list.r_paren_token().as_ref(),
+        |item| {
+            build_expr_as(
+                ctx,
+                item.expr(),
+                item.as_token(),
+                item.column_name(),
+                build_name,
+            )
+        },
+    )
 }
 
 fn build_xml_element_fn<'a>(ctx: &Ctx, xml_element_fn: &ast::XmlElementFn) -> Doc<'a> {
@@ -17424,12 +17130,12 @@ fn build_xml_element_fn<'a>(ctx: &Ctx, xml_element_fn: &ast::XmlElementFn) -> Do
                     .append(comments_before(attrs.syntax()))
             })
             .unwrap_or_else(Doc::nil)
-            .append(build_expr_as_xml_attr_list(ctx, &attrs.clone()));
+            .append(build_expr_as_xml_attr_list(ctx, &attrs));
         items.push((attrs_doc, attrs.syntax().clone()));
     }
     items.extend(xml_element_fn.exprs().map(|expr| {
         (
-            leading_comments(expr.syntax()).append(build_expr(ctx, expr.clone())),
+            leading_comments(expr.syntax()).append(build_expr(ctx, &expr)),
             expr.syntax().clone(),
         )
     }));
@@ -17454,35 +17160,21 @@ fn build_xml_element_fn<'a>(ctx: &Ctx, xml_element_fn: &ast::XmlElementFn) -> Do
 }
 
 fn build_expr_as_xml_attr_list<'a>(ctx: &Ctx, attrs: &ast::ExprAsXmlAttrList) -> Doc<'a> {
-    let mut doc = Doc::nil();
-    if let Some(l_paren) = attrs.l_paren_token() {
-        doc = doc.append(comments_before(&l_paren));
-    }
-    doc = doc.append(Doc::text("("));
-
-    let items = attrs.expr_as_xml_attrs().map(|attr| {
-        let mut item = attr
-            .expr()
-            .map(|value| build_expr(ctx, value))
-            .unwrap_or_else(Doc::nil);
-        if let Some(as_token) = attr.as_token() {
-            item = item.append(space_before(&as_token)).append(Doc::text("as"));
-        }
-        if let Some(name) = attr.attr() {
-            item = item
-                .append(space_before(name.syntax()))
-                .append(build_column_label(name.syntax()));
-        }
-        (
-            leading_comments(attr.syntax()).append(item),
-            attr.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-
-    doc.append(wrap_body(ctx, body, attrs.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        attrs.l_paren_token(),
+        attrs.expr_as_xml_attrs(),
+        attrs.r_paren_token().as_ref(),
+        |item| {
+            build_expr_as(
+                ctx,
+                item.expr(),
+                item.as_token(),
+                item.attr(),
+                build_column_label,
+            )
+        },
+    )
 }
 
 fn build_xml_exists_fn<'a>(ctx: &Ctx, xml_exists_fn: &ast::XmlExistsFn) -> Doc<'a> {
@@ -17498,7 +17190,7 @@ fn build_xml_exists_fn<'a>(ctx: &Ctx, xml_exists_fn: &ast::XmlExistsFn) -> Doc<'
         if let Some(row) = passing.row() {
             body = body
                 .append(leading_comments(passing.syntax()))
-                .append(build_expr(ctx, row));
+                .append(build_expr(ctx, &row));
         }
         if let Some(passing_token) = passing.passing_token() {
             body = body
@@ -17514,7 +17206,7 @@ fn build_xml_exists_fn<'a>(ctx: &Ctx, xml_exists_fn: &ast::XmlExistsFn) -> Doc<'
             if let Some(expr) = passing_doc.expr() {
                 body = body
                     .append(line_before(passing_doc.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             if let Some(mech) = passing_doc.xml_passing_mech() {
                 body = body
@@ -17544,37 +17236,21 @@ fn build_xml_forest_fn<'a>(ctx: &Ctx, xml_forest_fn: &ast::XmlForestFn) -> Doc<'
 }
 
 fn build_expr_as_element_tag_list<'a>(ctx: &Ctx, list: &ast::ExprAsElementTagList) -> Doc<'a> {
-    let mut doc = Doc::nil();
-    if let Some(l_paren) = list.l_paren_token() {
-        doc = doc.append(comments_before(&l_paren));
-    }
-    doc = doc.append(Doc::text("("));
-
-    let items = list.expr_as_element_tags().map(|item| {
-        let mut item_doc = item
-            .expr()
-            .map(|value| build_expr(ctx, value))
-            .unwrap_or_else(Doc::nil);
-        if let Some(as_token) = item.as_token() {
-            item_doc = item_doc
-                .append(space_before(&as_token))
-                .append(Doc::text("as"));
-        }
-        if let Some(tag) = item.tag() {
-            item_doc = item_doc
-                .append(space_before(tag.syntax()))
-                .append(build_column_label(tag.syntax()));
-        }
-        (
-            leading_comments(item.syntax()).append(item_doc),
-            item.syntax().clone(),
-        )
-    });
-    let body = build_comma_separated_docs(items).unwrap_or_else(Doc::nil);
-
-    doc.append(wrap_body(ctx, body, list.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    build_paren_list(
+        ctx,
+        list.l_paren_token(),
+        list.expr_as_element_tags(),
+        list.r_paren_token().as_ref(),
+        |item| {
+            build_expr_as(
+                ctx,
+                item.expr(),
+                item.as_token(),
+                item.tag(),
+                build_column_label,
+            )
+        },
+    )
 }
 
 fn build_xml_parse_fn<'a>(ctx: &Ctx, xml_parse_fn: &ast::XmlParseFn) -> Doc<'a> {
@@ -17594,7 +17270,7 @@ fn build_xml_parse_fn<'a>(ctx: &Ctx, xml_parse_fn: &ast::XmlParseFn) -> Doc<'a> 
     if let Some(expr) = xml_parse_fn.expr() {
         body = body
             .append(line_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(whitespace) = xml_parse_fn.xml_whitespace() {
         body = body
@@ -17633,7 +17309,7 @@ fn build_xml_pi_fn<'a>(ctx: &Ctx, xml_pi_fn: &ast::XmlPiFn) -> Doc<'a> {
         body = body
             .append(Doc::text(","))
             .append(line_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
 
     doc.append(wrap_body(ctx, body, xml_pi_fn.r_paren_token().as_ref()))
@@ -17653,7 +17329,7 @@ fn build_xml_root_fn<'a>(ctx: &Ctx, xml_root_fn: &ast::XmlRootFn) -> Doc<'a> {
     if let Some(expr) = xml_root_fn.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(comma) = xml_root_fn.comma_token() {
         body = body.append(comments_before(&comma));
@@ -17685,7 +17361,7 @@ fn build_xml_root_version<'a>(ctx: &Ctx, version: ast::XmlRootVersion) -> Doc<'a
             if let Some(expr) = version.expr() {
                 doc = doc
                     .append(space_before(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             doc
         }
@@ -17765,7 +17441,7 @@ fn build_xml_serialize_fn<'a>(ctx: &Ctx, xml_serialize_fn: &ast::XmlSerializeFn)
     if let Some(expr) = xml_serialize_fn.expr() {
         body = body
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(as_token) = xml_serialize_fn.as_token() {
         body = body.append(line_before(&as_token)).append(Doc::text("as"));
@@ -17773,7 +17449,7 @@ fn build_xml_serialize_fn<'a>(ctx: &Ctx, xml_serialize_fn: &ast::XmlSerializeFn)
     if let Some(ty) = xml_serialize_fn.ty() {
         body = body
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     }
     if let Some(indent) = xml_serialize_fn.xml_indent() {
         body = body
@@ -17867,8 +17543,7 @@ fn build_json_object_fn<'a>(ctx: &Ctx, json_object_fn: &ast::JsonObjectFn) -> Do
         .map(|value| func_arg_expr_item(ctx, value));
     let key_values = json_object_fn.json_key_values().map(|key_value| {
         (
-            leading_comments(key_value.syntax())
-                .append(build_json_key_value(ctx, &key_value.clone())),
+            leading_comments(key_value.syntax()).append(build_json_key_value(ctx, &key_value)),
             key_value.syntax().clone(),
         )
     });
@@ -17903,11 +17578,12 @@ fn build_json_object_fn<'a>(ctx: &Ctx, json_object_fn: &ast::JsonObjectFn) -> Do
         body = body
             .append(leading_comments(returning.syntax()))
             .append(build_json_returning_clause(ctx, &returning));
+        has_content = true;
     }
-    doc.append(wrap_body(
+    doc.append(wrap_body_or_empty(
         ctx,
-        body,
-        json_object_fn.r_paren_token().as_ref(),
+        has_content.then_some(body),
+        json_object_fn.r_paren_token(),
     ))
     .append(Doc::text(")"))
     .group()
@@ -17954,7 +17630,7 @@ fn build_json_object_agg_fn<'a>(ctx: &Ctx, json_object_agg_fn: &ast::JsonObjectA
 fn build_json_key_value<'a>(ctx: &Ctx, key_value: &ast::JsonKeyValue) -> Doc<'a> {
     let mut doc = key_value
         .expr()
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(colon) = key_value.colon_token() {
         doc = doc.append(comments_before(&colon)).append(Doc::text(":"));
@@ -17983,12 +17659,10 @@ fn build_json_fn<'a>(ctx: &Ctx, json_fn: &ast::JsonFn) -> Doc<'a> {
     if let Some(expr) = json_fn.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(format) = json_fn.json_format_clause() {
-        body = body
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        body = append_json_format_clause(body, &format);
     }
     if let Some(unique) = json_fn.json_keys_unique_clause() {
         body = body
@@ -18019,26 +17693,27 @@ fn build_json_serialize_fn<'a>(ctx: &Ctx, json_serialize_fn: &ast::JsonSerialize
     doc = doc.append(Doc::text("("));
 
     let mut body = Doc::nil();
+    let has_content = json_serialize_fn.expr().is_some()
+        || json_serialize_fn.json_format_clause().is_some()
+        || json_serialize_fn.json_returning_clause().is_some();
 
     if let Some(expr) = json_serialize_fn.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(format) = json_serialize_fn.json_format_clause() {
-        body = body
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        body = append_json_format_clause(body, &format);
     }
     if let Some(returning) = json_serialize_fn.json_returning_clause() {
         body = body
             .append(line_before(returning.syntax()))
             .append(build_json_returning_clause(ctx, &returning));
     }
-    doc.append(wrap_body(
+    doc.append(wrap_body_or_empty(
         ctx,
-        body,
-        json_serialize_fn.r_paren_token().as_ref(),
+        has_content.then_some(body),
+        json_serialize_fn.r_paren_token(),
     ))
     .append(Doc::text(")"))
     .group()
@@ -18143,12 +17818,10 @@ fn build_json_document_path_fn<'a>(
     if let Some(document) = document {
         body = body
             .append(leading_comments(document.syntax()))
-            .append(build_expr(ctx, document));
+            .append(build_expr(ctx, &document));
     }
     if let Some(format) = format {
-        body = body
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        body = append_json_format_clause(body, &format);
     }
     if let Some(comma) = comma {
         body = body
@@ -18159,7 +17832,7 @@ fn build_json_document_path_fn<'a>(
     if let Some(path) = path {
         body = body
             .append(leading_comments(path.syntax()))
-            .append(build_expr(ctx, path));
+            .append(build_expr(ctx, &path));
     }
     (doc, body)
 }
@@ -18176,12 +17849,10 @@ fn build_json_exists_fn<'a>(ctx: &Ctx, json_exists_fn: &ast::JsonExistsFn) -> Do
     if let Some(document) = json_exists_fn.document() {
         body = body
             .append(leading_comments(document.syntax()))
-            .append(build_expr(ctx, document));
+            .append(build_expr(ctx, &document));
     }
     if let Some(format) = json_exists_fn.json_format_clause() {
-        body = body
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        body = append_json_format_clause(body, &format);
     }
     if let Some(comma) = json_exists_fn.comma_token() {
         body = body
@@ -18192,7 +17863,7 @@ fn build_json_exists_fn<'a>(ctx: &Ctx, json_exists_fn: &ast::JsonExistsFn) -> Do
     if let Some(path) = json_exists_fn.path() {
         body = body
             .append(leading_comments(path.syntax()))
-            .append(build_expr(ctx, path));
+            .append(build_expr(ctx, &path));
     }
     if let Some(passing) = json_exists_fn.json_passing_clause() {
         body = body
@@ -18226,7 +17897,7 @@ fn build_json_passing_clause<'a>(ctx: &Ctx, passing: &ast::JsonPassingClause) ->
                 .append(trailing_comments(&previous_syntax))
                 .append(Doc::text(","))
                 .append(line_before(arg.syntax()))
-                .append(build_json_passing_arg(ctx, &arg.clone()));
+                .append(build_json_passing_arg(ctx, &arg));
             previous_syntax = arg.syntax().clone();
         }
     }
@@ -18236,7 +17907,7 @@ fn build_json_passing_clause<'a>(ctx: &Ctx, passing: &ast::JsonPassingClause) ->
 fn build_json_passing_arg<'a>(ctx: &Ctx, arg: &ast::JsonPassingArg) -> Doc<'a> {
     let mut doc = arg
         .expr()
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(as_token) = arg.as_token() {
         doc = doc.append(space_before(&as_token)).append(Doc::text("as"));
@@ -18325,7 +17996,7 @@ fn build_json_behavior<'a>(ctx: &Ctx, behavior: ast::JsonBehavior) -> Doc<'a> {
             if let Some(expr) = behavior.expr() {
                 doc = doc
                     .append(space_before(expr.syntax()))
-                    .append(build_expr(ctx, expr));
+                    .append(build_expr(ctx, &expr));
             }
             doc
         }
@@ -18366,14 +18037,13 @@ fn build_json_array_fn<'a>(ctx: &Ctx, json_array_fn: &ast::JsonArrayFn) -> Doc<'
 
     let exprs = json_array_fn.json_expr_formats().map(|value| {
         (
-            leading_comments(value.syntax()).append(build_json_expr_format(ctx, &value.clone())),
+            leading_comments(value.syntax()).append(build_json_expr_format(ctx, &value)),
             value.syntax().clone(),
         )
     });
     let selects = json_array_fn.json_select_formats().map(|select| {
         (
-            leading_comments(select.syntax())
-                .append(build_json_select_format(ctx, &select.clone())),
+            leading_comments(select.syntax()).append(build_json_select_format(ctx, &select)),
             select.syntax().clone(),
         )
     });
@@ -18403,15 +18073,20 @@ fn build_json_array_fn<'a>(ctx: &Ctx, json_array_fn: &ast::JsonArrayFn) -> Doc<'
         body = body
             .append(separator)
             .append(build_json_returning_clause(ctx, &returning));
+        has_content = true;
     }
-    doc.append(wrap_body(ctx, body, json_array_fn.r_paren_token().as_ref()))
-        .append(Doc::text(")"))
-        .group()
+    doc.append(wrap_body_or_empty(
+        ctx,
+        has_content.then_some(body),
+        json_array_fn.r_paren_token(),
+    ))
+    .append(Doc::text(")"))
+    .group()
 }
 
 fn build_func_arg_expr<'a>(ctx: &Ctx, arg: ast::FuncArgExpr) -> Doc<'a> {
     match arg {
-        ast::FuncArgExpr::Expr(expr) => build_expr(ctx, expr),
+        ast::FuncArgExpr::Expr(expr) => build_expr(ctx, &expr),
         ast::FuncArgExpr::NamedArg(arg) => build_named_call_arg(ctx, &arg),
     }
 }
@@ -18467,6 +18142,35 @@ fn join_comma_separated_with_pairs<'a>(
     Some(Doc::list(docs))
 }
 
+fn build_comma_separated_nodes<'a, T: AstNode>(
+    nodes: impl Iterator<Item = T>,
+    build: impl Fn(&T) -> Doc<'a>,
+) -> Option<Doc<'a>> {
+    build_comma_separated_docs(nodes.map(|node| {
+        (
+            leading_comments(node.syntax()).append(build(&node)),
+            node.syntax().clone(),
+        )
+    }))
+}
+
+fn build_paren_list<'a, T: AstNode>(
+    ctx: &Ctx,
+    l_paren: Option<SyntaxToken>,
+    items: impl Iterator<Item = T>,
+    r_paren: Option<&SyntaxToken>,
+    build: impl Fn(&T) -> Doc<'a>,
+) -> Doc<'a> {
+    let body = build_comma_separated_nodes(items, build).unwrap_or_else(Doc::nil);
+    l_paren
+        .map(|el| comments_before(&el))
+        .unwrap_or_else(Doc::nil)
+        .append(Doc::text("("))
+        .append(wrap_body(ctx, body, r_paren))
+        .append(Doc::text(")"))
+        .group()
+}
+
 fn build_comma_separated_docs<'a>(
     items: impl Iterator<Item = (Doc<'a>, SyntaxNode)>,
 ) -> Option<Doc<'a>> {
@@ -18476,12 +18180,10 @@ fn build_comma_separated_docs<'a>(
 fn build_json_expr_format<'a>(ctx: &Ctx, value: &ast::JsonExprFormat) -> Doc<'a> {
     let mut doc = value
         .expr()
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(format) = value.json_format_clause() {
-        doc = doc
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        doc = append_json_format_clause(doc, &format);
     }
     doc.group()
 }
@@ -18492,9 +18194,7 @@ fn build_json_select_format<'a>(ctx: &Ctx, select: &ast::JsonSelectFormat) -> Do
         .map(|value| build_select_variant(ctx, value))
         .unwrap_or_else(Doc::nil);
     if let Some(format) = select.json_format_clause() {
-        doc = doc
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        doc = append_json_format_clause(doc, &format);
     }
     doc.group()
 }
@@ -18540,14 +18240,17 @@ fn build_json_array_agg_fn<'a>(ctx: &Ctx, json_array_agg_fn: &ast::JsonArrayAggF
 fn build_json_value_expr<'a>(ctx: &Ctx, value: &ast::JsonValueExpr) -> Doc<'a> {
     let mut doc = value
         .expr()
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(format) = value.json_format_clause() {
-        doc = doc
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        doc = append_json_format_clause(doc, &format);
     }
     doc.group()
+}
+
+fn append_json_format_clause<'a>(doc: Doc<'a>, format: &ast::JsonFormatClause) -> Doc<'a> {
+    doc.append(line_before(format.syntax()))
+        .append(build_json_format_clause(format))
 }
 
 fn build_json_format_clause<'a>(format: &ast::JsonFormatClause) -> Doc<'a> {
@@ -18566,13 +18269,7 @@ fn build_json_format_clause<'a>(format: &ast::JsonFormatClause) -> Doc<'a> {
 }
 
 fn build_json_encoding_clause<'a>(clause: &ast::JsonEncodingClause) -> Doc<'a> {
-    let mut doc = Doc::text("encoding");
-    if let Some(encoding) = clause.json_encoding() {
-        doc = doc
-            .append(space_before(encoding.syntax()))
-            .append(build_name(encoding.syntax()));
-    }
-    doc
+    append_commented_name(Doc::text("encoding"), clause.json_encoding())
 }
 
 fn build_json_null_clause<'a>(clause: ast::JsonNullClause) -> Doc<'a> {
@@ -18602,12 +18299,10 @@ fn build_json_returning_clause<'a>(ctx: &Ctx, returning: &ast::JsonReturningClau
     if let Some(ty) = returning.ty() {
         doc = doc
             .append(space_before(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     }
     if let Some(format) = returning.json_format_clause() {
-        doc = doc
-            .append(line_before(format.syntax()))
-            .append(build_json_format_clause(&format));
+        doc = append_json_format_clause(doc, &format);
     }
     doc.nest(ctx.indent).group()
 }
@@ -18619,37 +18314,34 @@ fn build_overlay_fn<'a>(ctx: &Ctx, overlay_fn: &ast::OverlayFn) -> Doc<'a> {
     }
     doc = doc.append(Doc::text("("));
 
-    let mut body = Doc::nil();
-    if let Some(args) = overlay_fn.overlay_args() {
-        body = body
-            .append(leading_comments(args.syntax()))
-            .append(match args {
-                ast::OverlayArgs::OverlayPlacing(args) => {
-                    let mut doc = args
-                        .string()
-                        .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, expr)))
-                        .unwrap_or_else(Doc::nil);
-                    doc = append_line_keyword_expr(
-                        ctx,
-                        doc,
-                        args.placing_token(),
-                        "placing",
-                        args.placing(),
-                    );
-                    doc =
-                        append_line_keyword_expr(ctx, doc, args.from_token(), "from", args.from());
-                    append_line_keyword_expr(ctx, doc, args.for_token(), "for", args.for_()).group()
-                }
-                ast::OverlayArgs::OverlayExprs(args) => build_comma_separated_docs(
-                    args.func_arg_exprs()
-                        .map(|value| func_arg_expr_item(ctx, value)),
-                )
-                .unwrap_or_else(Doc::nil),
-            });
-    }
+    let body = overlay_fn.overlay_args().map(|args| {
+        leading_comments(args.syntax()).append(match args {
+            ast::OverlayArgs::OverlayPlacing(args) => {
+                let mut doc = args
+                    .string()
+                    .map(|expr| leading_comments(expr.syntax()).append(build_expr(ctx, &expr)))
+                    .unwrap_or_else(Doc::nil);
+                doc = append_line_keyword_expr(
+                    ctx,
+                    doc,
+                    args.placing_token(),
+                    "placing",
+                    args.placing(),
+                );
+                doc = append_line_keyword_expr(ctx, doc, args.from_token(), "from", args.from());
+                append_line_keyword_expr(ctx, doc, args.for_token(), "for", args.for_()).group()
+            }
+            ast::OverlayArgs::OverlayExprs(args) => build_comma_separated_docs(
+                args.func_arg_exprs()
+                    .map(|value| func_arg_expr_item(ctx, value)),
+            )
+            .unwrap_or_else(Doc::nil),
+        })
+    });
 
-    doc = doc.append(wrap_body(ctx, body, overlay_fn.r_paren_token().as_ref()));
-    doc.append(Doc::text(")")).group()
+    doc.append(wrap_body_or_empty(ctx, body, overlay_fn.r_paren_token()))
+        .append(Doc::text(")"))
+        .group()
 }
 
 fn build_substring_fn<'a>(ctx: &Ctx, substring_fn: &ast::SubstringFn) -> Doc<'a> {
@@ -18659,65 +18351,48 @@ fn build_substring_fn<'a>(ctx: &Ctx, substring_fn: &ast::SubstringFn) -> Doc<'a>
     }
     doc = doc.append(Doc::text("("));
 
-    let mut body = Doc::nil();
+    let body = substring_fn.substring_args().map(|args| {
+        leading_comments(args.syntax()).append(match args {
+            ast::SubstringArgs::SubstringForFrom(args) => {
+                let mut body = args
+                    .string()
+                    .map(|value| build_expr(ctx, &value))
+                    .unwrap_or_else(Doc::nil);
+                body = append_line_keyword_expr(ctx, body, args.for_token(), "for", args.count());
+                append_line_keyword_expr(ctx, body, args.from_token(), "from", args.start())
+            }
+            ast::SubstringArgs::SubstringFromFor(args) => {
+                let mut body = args
+                    .string()
+                    .map(|value| build_expr(ctx, &value))
+                    .unwrap_or_else(Doc::nil);
+                body = append_line_keyword_expr(ctx, body, args.from_token(), "from", args.start());
+                append_line_keyword_expr(ctx, body, args.for_token(), "for", args.count())
+            }
+            ast::SubstringArgs::SubstringSimilarEscape(args) => {
+                let mut body = args
+                    .string()
+                    .map(|value| build_expr(ctx, &value))
+                    .unwrap_or_else(Doc::nil);
+                body = append_line_keyword_expr(
+                    ctx,
+                    body,
+                    args.similar_token(),
+                    "similar",
+                    args.pattern(),
+                );
+                append_line_keyword_expr(ctx, body, args.escape_token(), "escape", args.escape())
+            }
+            ast::SubstringArgs::SubstringExprs(args) => build_comma_separated_docs(
+                args.func_arg_exprs()
+                    .map(|value| func_arg_expr_item(ctx, value)),
+            )
+            .map(Doc::group)
+            .unwrap_or_else(Doc::nil),
+        })
+    });
 
-    if let Some(args) = substring_fn.substring_args() {
-        body = body
-            .append(leading_comments(args.syntax()))
-            .append(match args {
-                ast::SubstringArgs::SubstringForFrom(args) => {
-                    let mut body = args
-                        .string()
-                        .map(|value| build_expr(ctx, value))
-                        .unwrap_or_else(Doc::nil);
-                    body =
-                        append_line_keyword_expr(ctx, body, args.for_token(), "for", args.count());
-                    append_line_keyword_expr(ctx, body, args.from_token(), "from", args.start())
-                }
-                ast::SubstringArgs::SubstringFromFor(args) => {
-                    let mut body = args
-                        .string()
-                        .map(|value| build_expr(ctx, value))
-                        .unwrap_or_else(Doc::nil);
-                    body = append_line_keyword_expr(
-                        ctx,
-                        body,
-                        args.from_token(),
-                        "from",
-                        args.start(),
-                    );
-                    append_line_keyword_expr(ctx, body, args.for_token(), "for", args.count())
-                }
-                ast::SubstringArgs::SubstringSimilarEscape(args) => {
-                    let mut body = args
-                        .string()
-                        .map(|value| build_expr(ctx, value))
-                        .unwrap_or_else(Doc::nil);
-                    body = append_line_keyword_expr(
-                        ctx,
-                        body,
-                        args.similar_token(),
-                        "similar",
-                        args.pattern(),
-                    );
-                    append_line_keyword_expr(
-                        ctx,
-                        body,
-                        args.escape_token(),
-                        "escape",
-                        args.escape(),
-                    )
-                }
-                ast::SubstringArgs::SubstringExprs(args) => build_comma_separated_docs(
-                    args.func_arg_exprs()
-                        .map(|value| func_arg_expr_item(ctx, value)),
-                )
-                .map(Doc::group)
-                .unwrap_or_else(Doc::nil),
-            });
-    }
-
-    doc.append(wrap_body(ctx, body, substring_fn.r_paren_token().as_ref()))
+    doc.append(wrap_body_or_empty(ctx, body, substring_fn.r_paren_token()))
         .append(Doc::text(")"))
         .group()
 }
@@ -18746,7 +18421,7 @@ fn append_line_keyword_expr<'a>(
     if let Some(expr) = expr {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -18791,7 +18466,7 @@ fn build_trim_fn<'a>(ctx: &Ctx, trim_fn: &ast::TrimFn) -> Doc<'a> {
                     let mut exprs = args.exprs();
                     let mut body = exprs
                         .next()
-                        .map(|value| build_expr(ctx, value))
+                        .map(|value| build_expr(ctx, &value))
                         .unwrap_or_else(Doc::nil);
                     if let Some(from) = args.from_token() {
                         body = body.append(line_before(&from)).append(Doc::text("from"));
@@ -18816,14 +18491,33 @@ fn build_comma_separated_exprs<'a>(
     ctx: &Ctx,
     exprs: impl Iterator<Item = ast::Expr>,
 ) -> Option<Doc<'a>> {
-    build_comma_separated_docs(exprs.map(|expr| {
-        let syntax = expr.syntax().clone();
-        (
-            leading_comments(&syntax).append(build_expr(ctx, expr)),
-            syntax,
-        )
-    }))
-    .map(Doc::group)
+    build_comma_separated_nodes(exprs, |expr| build_expr(ctx, expr)).map(Doc::group)
+}
+
+fn build_normalize_fn<'a>(ctx: &Ctx, normalize_fn: &ast::NormalizeFn) -> Doc<'a> {
+    let mut doc = Doc::text("normalize");
+    if let Some(l_paren) = normalize_fn.l_paren_token() {
+        doc = doc.append(comments_before(&l_paren));
+    }
+    doc = doc.append(Doc::text("("));
+
+    let mut body = Doc::nil();
+    if let Some(expr) = normalize_fn.expr() {
+        body = body
+            .append(leading_comments(expr.syntax()))
+            .append(build_expr(ctx, &expr));
+    }
+    if let Some(comma) = normalize_fn.comma_token() {
+        body = body.append(comments_before(&comma)).append(Doc::text(","));
+    }
+    if let Some(form) = normalize_fn.unicode_normal_form() {
+        body = body
+            .append(line_before(form.syntax()))
+            .append(build_keyword_node(form.syntax()));
+    }
+    doc.append(wrap_body(ctx, body, normalize_fn.r_paren_token().as_ref()))
+        .append(Doc::text(")"))
+        .group()
 }
 
 fn build_position_fn<'a>(ctx: &Ctx, position_fn: &ast::PositionFn) -> Doc<'a> {
@@ -18838,7 +18532,7 @@ fn build_position_fn<'a>(ctx: &Ctx, position_fn: &ast::PositionFn) -> Doc<'a> {
     if let Some(pos) = position_fn.pos() {
         body = body
             .append(leading_comments(pos.syntax()))
-            .append(build_expr(ctx, pos));
+            .append(build_expr(ctx, &pos));
     }
     if let Some(in_token) = position_fn.in_token() {
         body = body.append(line_before(&in_token)).append(Doc::text("in"));
@@ -18846,7 +18540,7 @@ fn build_position_fn<'a>(ctx: &Ctx, position_fn: &ast::PositionFn) -> Doc<'a> {
     if let Some(string) = position_fn.string() {
         body = body
             .append(line_before(string.syntax()))
-            .append(build_expr(ctx, string));
+            .append(build_expr(ctx, &string));
     }
     doc.append(wrap_body(ctx, body, position_fn.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -18871,7 +18565,7 @@ fn build_collation_for_fn<'a>(ctx: &Ctx, collation_for_fn: &ast::CollationForFn)
     if let Some(expr) = collation_for_fn.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc = doc.append(wrap_body(
         ctx,
@@ -18914,7 +18608,7 @@ fn build_extract_fn<'a>(ctx: &Ctx, extract_fn: &ast::ExtractFn) -> Doc<'a> {
     if let Some(expr) = extract_fn.expr() {
         body = body
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.append(wrap_body(ctx, body, extract_fn.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -18939,7 +18633,7 @@ fn build_parenthesized_expr_or_select_fn<'a>(
     if let Some(expr) = expr {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     } else if let Some(select) = select {
         body = body
             .append(leading_comments(select.syntax()))
@@ -19101,7 +18795,7 @@ fn build_sort_by<'a>(ctx: &Ctx, sort_by: &ast::SortBy) -> Doc<'a> {
     if let Some(expr) = sort_by.expr() {
         doc = doc
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
 
     if let Some(order) = sort_by.sort_order() {
@@ -19115,7 +18809,7 @@ fn build_sort_by<'a>(ctx: &Ctx, sort_by: &ast::SortBy) -> Doc<'a> {
                     if let Some(operator_call) = using.operator_call() {
                         doc = doc
                             .append(space_before(operator_call.syntax()))
-                            .append(build_operator_call(&operator_call));
+                            .append(build_operator_call(ctx, &operator_call));
                     } else if let Some(op) = using.op() {
                         doc = doc
                             .append(space_before(op.syntax()))
@@ -19166,7 +18860,7 @@ fn build_named_call_arg<'a>(ctx: &Ctx, arg: &ast::NamedArg) -> Doc<'a> {
     if let Some(expr) = arg.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc
 }
@@ -19177,7 +18871,7 @@ fn build_case_expr<'a>(ctx: &Ctx, case_expr: &ast::CaseExpr) -> Doc<'a> {
     if let Some(expr) = case_expr.expr() {
         doc = doc
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
 
     if let Some(when_clause_list) = case_expr.when_clause_list() {
@@ -19212,7 +18906,7 @@ fn build_case_expr<'a>(ctx: &Ctx, case_expr: &ast::CaseExpr) -> Doc<'a> {
 fn build_when_clause<'a>(ctx: &Ctx, when_clause: &ast::WhenClause) -> Doc<'a> {
     let mut doc = Doc::text("when");
     if let Some(condition) = when_clause.condition() {
-        doc = append_condition_body(ctx, doc, condition);
+        doc = append_condition_body(ctx, doc, &condition);
     }
     if let Some(then) = when_clause.then_token() {
         doc = doc
@@ -19220,7 +18914,7 @@ fn build_when_clause<'a>(ctx: &Ctx, when_clause: &ast::WhenClause) -> Doc<'a> {
             .append(Doc::text("then"));
     }
     if let Some(result) = when_clause.then() {
-        doc = append_nested_node(ctx, doc, result, |value| build_expr(ctx, value));
+        doc = append_nested_node(ctx, doc, result, |value| build_expr(ctx, &value));
     }
     doc.group()
 }
@@ -19228,7 +18922,7 @@ fn build_when_clause<'a>(ctx: &Ctx, when_clause: &ast::WhenClause) -> Doc<'a> {
 fn build_else_clause<'a>(ctx: &Ctx, else_clause: &ast::ElseClause) -> Doc<'a> {
     let mut doc = Doc::text("else");
     if let Some(expr) = else_clause.expr() {
-        doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, value));
+        doc = append_nested_node(ctx, doc, expr, |value| build_expr(ctx, &value));
     }
     doc.group()
 }
@@ -19238,11 +18932,11 @@ fn build_cast_expr<'a>(ctx: &Ctx, cast_expr: &ast::CastExpr) -> Doc<'a> {
     if let Some(colon_colon) = cast_expr.colon_colon() {
         let ty = cast_expr.ty().unwrap();
         doc = doc
-            .append(build_expr(ctx, cast_expr.expr().unwrap()))
+            .append(build_expr(ctx, &cast_expr.expr().unwrap()))
             .append(comments_before(colon_colon.syntax()))
             .append(Doc::text("::"))
             .append(leading_comments(ty.syntax()))
-            .append(build_type(ctx, ty));
+            .append(build_type(ctx, &ty));
     } else if let Some(as_token) = cast_expr.as_token() {
         if cast_expr.cast_token().is_some() {
             doc = doc.append(Doc::text("cast"));
@@ -19256,10 +18950,10 @@ fn build_cast_expr<'a>(ctx: &Ctx, cast_expr: &ast::CastExpr) -> Doc<'a> {
         }
         let as_and_type = Doc::text("as")
             .append(line_before(ty.syntax()))
-            .append(build_type(ctx, ty))
+            .append(build_type(ctx, &ty))
             .group();
         let body = leading_comments(expr.syntax())
-            .append(build_expr(ctx, expr))
+            .append(build_expr(ctx, &expr))
             .append(line_before(&as_token))
             .append(as_and_type)
             .group();
@@ -19270,7 +18964,7 @@ fn build_cast_expr<'a>(ctx: &Ctx, cast_expr: &ast::CastExpr) -> Doc<'a> {
     } else {
         let literal = cast_expr.literal().unwrap();
         doc = doc
-            .append(build_type(ctx, cast_expr.ty().unwrap()))
+            .append(build_type(ctx, &cast_expr.ty().unwrap()))
             .append(space_before(literal.syntax()))
             .append(build_literal(&literal));
         if let Some(qualifier) = cast_expr.interval_qualifier() {
@@ -19286,7 +18980,7 @@ fn build_collate_expr<'a>(ctx: &Ctx, collate: &ast::Collate) -> Doc<'a> {
     let expr = collate.expr();
     let has_expr = expr.is_some();
     let mut doc = expr
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
 
     if let Some(collate_token) = collate.collate_token() {
@@ -19314,7 +19008,7 @@ fn build_paren_expr<'a>(ctx: &Ctx, paren_expr: &ast::ParenExpr) -> Doc<'a> {
     if let Some(expr) = paren_expr.expr() {
         body = body
             .append(leading_comments(expr.syntax()))
-            .append(build_nested_expr(ctx, expr).group());
+            .append(build_nested_expr(ctx, &expr).group());
     } else if let Some(select) = paren_expr.select_variant() {
         body = body
             .append(leading_comments(select.syntax()))
@@ -19322,7 +19016,7 @@ fn build_paren_expr<'a>(ctx: &Ctx, paren_expr: &ast::ParenExpr) -> Doc<'a> {
     } else if let Some(item) = paren_expr.from_list_item() {
         body = body
             .append(leading_comments(item.syntax()))
-            .append(build_from_list_item(ctx, item));
+            .append(build_from_list_item(ctx, &item));
     } else {
         unreachable!("a parenthesized expression should contain a node")
     }
@@ -19333,7 +19027,7 @@ fn build_paren_expr<'a>(ctx: &Ctx, paren_expr: &ast::ParenExpr) -> Doc<'a> {
 }
 
 fn build_postfix_expr<'a>(ctx: &Ctx, postfix_expr: &ast::PostfixExpr) -> Doc<'a> {
-    let expr = build_expr(ctx, postfix_expr.expr().unwrap());
+    let expr = build_expr(ctx, &postfix_expr.expr().unwrap());
     let op = postfix_expr.op().unwrap();
     expr.append(Doc::space())
         .append(leading_comments(&op.syntax_element()))
@@ -19347,6 +19041,14 @@ fn build_postfix_op<'a>(op: ast::PostfixOp) -> Doc<'a> {
         }
         ast::PostfixOp::IsNull(_) => Doc::text("isnull"),
         ast::PostfixOp::NotNull(_) => Doc::text("notnull"),
+        ast::PostfixOp::IsDocument(n) => {
+            build_postfix_keywords([(n.is_token(), "is"), (n.document_token(), "document")])
+        }
+        ast::PostfixOp::IsNotDocument(n) => build_postfix_keywords([
+            (n.is_token(), "is"),
+            (n.not_token(), "not"),
+            (n.document_token(), "document"),
+        ]),
         ast::PostfixOp::IsJson(n) => build_json_postfix(
             [(n.is_token(), "is"), (n.json_token(), "json")],
             n.json_keys_unique_clause(),
@@ -19499,8 +19201,8 @@ fn logical_op(op: &ast::BinOp) -> Option<LogicalOp> {
     }
 }
 
-fn build_nested_expr<'a>(ctx: &Ctx, expr: ast::Expr) -> Doc<'a> {
-    if let ast::Expr::BinExpr(binary) = &expr
+fn build_nested_expr<'a>(ctx: &Ctx, expr: &ast::Expr) -> Doc<'a> {
+    if let ast::Expr::BinExpr(binary) = expr
         && let Some(logical) = binary.op().as_ref().and_then(logical_op)
     {
         return build_logical_expr(ctx, binary, logical);
@@ -19511,34 +19213,34 @@ fn build_nested_expr<'a>(ctx: &Ctx, expr: ast::Expr) -> Doc<'a> {
 fn build_logical_expr<'a>(ctx: &Ctx, bin_expr: &ast::BinExpr, logical: LogicalOp) -> Doc<'a> {
     let lhs = bin_expr.lhs().unwrap();
     let rhs = bin_expr.rhs().unwrap();
-    let lhs_doc = match lhs.clone() {
+    let lhs_doc = match &lhs {
         ast::Expr::BinExpr(inner) if inner.op().as_ref().and_then(logical_op) == Some(logical) => {
-            build_logical_expr(ctx, &inner, logical)
+            build_logical_expr(ctx, inner, logical)
         }
         lhs => build_expr(ctx, lhs),
     };
-    let rhs_doc = match rhs.clone() {
+    let rhs_doc = match &rhs {
         ast::Expr::BinExpr(inner) if inner.op().as_ref().and_then(logical_op) == Some(logical) => {
-            build_logical_expr(ctx, &inner, logical)
+            build_logical_expr(ctx, inner, logical)
         }
         rhs => build_expr(ctx, rhs),
     };
 
     let tail = comment_run_after(lhs.syntax())
         .between_nodes(Doc::line_or_space())
-        .append(build_op(bin_expr.op().unwrap()))
+        .append(build_op(ctx, bin_expr.op().unwrap()))
         .append(space_before(rhs.syntax()))
         .append(rhs_doc);
     lhs_doc.append(tail)
 }
 
-fn build_bin_expr_operand<'a>(ctx: &Ctx, expr: ast::Expr, precedence: Option<u8>) -> Doc<'a> {
+fn build_bin_expr_operand<'a>(ctx: &Ctx, expr: &ast::Expr, precedence: Option<u8>) -> Doc<'a> {
     match expr {
         ast::Expr::BinExpr(inner)
             if precedence.is_some()
                 && inner.op().as_ref().and_then(ast::BinOp::precedence) == precedence =>
         {
-            build_bin_expr_chain(ctx, &inner, true)
+            build_bin_expr_chain(ctx, inner, true)
         }
         expr => build_expr(ctx, expr),
     }
@@ -19567,16 +19269,16 @@ fn build_bin_expr_chain<'a>(ctx: &Ctx, bin_expr: &ast::BinExpr, flattened: bool)
     let before_op = comment_run_after(lhs.syntax()).between_nodes(separator);
     let precedence = bin_expr.op().as_ref().and_then(ast::BinOp::precedence);
     let tail = before_op
-        .append(build_op(bin_expr.op().unwrap()))
+        .append(build_op(ctx, bin_expr.op().unwrap()))
         .append(after_op)
-        .append(build_bin_expr_operand(ctx, rhs, precedence));
+        .append(build_bin_expr_operand(ctx, &rhs, precedence));
     let tail = if lhs_requires_inline_separator {
         tail.group()
     } else {
         tail
     };
 
-    let lhs_doc = build_bin_expr_operand(ctx, lhs, precedence);
+    let lhs_doc = build_bin_expr_operand(ctx, &lhs, precedence);
     let doc = lhs_doc.append(tail);
     if flattened { doc } else { doc.group() }
 }
@@ -19618,20 +19320,17 @@ fn build_over_clause<'a>(ctx: &Ctx, over_clause: &ast::OverClause) -> Doc<'a> {
 }
 
 fn build_over_window_spec<'a>(ctx: &Ctx, over_window_spec: &ast::OverWindowSpec) -> Doc<'a> {
-    let doc = Doc::text("(");
-    let mut body = Doc::nil();
-    if let Some(window_spec) = over_window_spec.window_spec() {
-        body = body
-            .append(leading_comments(window_spec.syntax()))
-            .append(build_window_spec(ctx, &window_spec));
-    }
-    doc.append(wrap_body(
-        ctx,
-        body,
-        over_window_spec.r_paren_token().as_ref(),
-    ))
-    .append(Doc::text(")"))
-    .group()
+    let body = over_window_spec.window_spec().map(|window_spec| {
+        leading_comments(window_spec.syntax()).append(build_window_spec(ctx, &window_spec))
+    });
+    Doc::text("(")
+        .append(wrap_body_or_empty(
+            ctx,
+            body,
+            over_window_spec.r_paren_token(),
+        ))
+        .append(Doc::text(")"))
+        .group()
 }
 
 fn build_window_spec<'a>(ctx: &Ctx, window_spec: &ast::WindowSpec) -> Doc<'a> {
@@ -19763,7 +19462,7 @@ fn build_expr_frame_bound<'a>(
     suffix: &'static str,
 ) -> Doc<'a> {
     let mut doc = expr
-        .map(|value| build_expr(ctx, value))
+        .map(|value| build_expr(ctx, &value))
         .unwrap_or_else(Doc::nil);
     if let Some(suffix_token) = suffix_token {
         doc = doc
@@ -19819,7 +19518,7 @@ fn build_filter_clause<'a>(ctx: &Ctx, filter_clause: &ast::FilterClause) -> Doc<
     if let Some(expr) = filter_clause.expr() {
         body = body
             .append(space_before(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     doc.append(wrap_body(ctx, body, filter_clause.r_paren_token().as_ref()))
         .append(Doc::text(")"))
@@ -19871,7 +19570,10 @@ fn build_keyword_token<'a>(token: &SyntaxToken) -> Doc<'a> {
             debug_assert!(token.text().eq_ignore_ascii_case(text));
             Doc::text(text)
         }
-        None => Doc::text(token.text().to_ascii_lowercase()),
+        None if token.kind() == SyntaxKind::IDENT && !token.text().contains('"') => {
+            Doc::text(token.text().to_ascii_lowercase())
+        }
+        None => Doc::text(token.text().to_string()),
     }
 }
 
@@ -19906,7 +19608,7 @@ fn build_keyword_node<'a>(node: &SyntaxNode) -> Doc<'a> {
     Doc::list(docs)
 }
 
-fn build_op<'a>(op: ast::BinOp) -> Doc<'a> {
+fn build_op<'a>(ctx: &Ctx, op: ast::BinOp) -> Doc<'a> {
     match op {
         ast::BinOp::And(_) => Doc::text("and"),
         ast::BinOp::AtTimeZone(n) => build_keyword_node(n.syntax()),
@@ -19934,7 +19636,7 @@ fn build_op<'a>(op: ast::BinOp) -> Doc<'a> {
         ast::BinOp::NotIn(n) => build_keyword_node(n.syntax()),
         ast::BinOp::NotLike(n) => build_keyword_node(n.syntax()),
         ast::BinOp::NotSimilarTo(n) => build_keyword_node(n.syntax()),
-        ast::BinOp::OperatorCall(op) => build_operator_call(&op),
+        ast::BinOp::OperatorCall(op) => build_operator_call(ctx, &op),
         ast::BinOp::Or(_) => Doc::text("or"),
         ast::BinOp::Overlaps(_) => Doc::text("overlaps"),
         ast::BinOp::Percent(_) => Doc::text("%"),
@@ -19946,34 +19648,67 @@ fn build_op<'a>(op: ast::BinOp) -> Doc<'a> {
     }
 }
 
-fn build_operator_call<'a>(operator_call: &ast::OperatorCall) -> Doc<'a> {
+fn build_operator_call<'a>(ctx: &Ctx, operator_call: &ast::OperatorCall) -> Doc<'a> {
     let mut doc = Doc::text("operator");
 
     if let Some(l_paren) = operator_call.l_paren_token() {
         doc = doc.append(comments_before(&l_paren));
     }
-    doc = doc.append(Doc::text("("));
 
-    if let Some(op) = operator_call.op() {
-        doc = doc
-            .append(leading_comments(op.syntax()))
-            .append(build_operator(&op));
+    let has_comments = operator_call
+        .op()
+        .is_some_and(|op| has_comments_before(op.syntax()))
+        || operator_call
+            .r_paren_token()
+            .is_some_and(|r_paren| has_comments_before(&r_paren));
+    if !has_comments && let Some(op) = operator_call.op() {
+        return doc
+            .append(Doc::text("("))
+            .append(build_operator(&op))
+            .append(Doc::text(")"));
     }
 
-    if let Some(r_paren) = operator_call.r_paren_token() {
-        doc = doc.append(comments_before(&r_paren));
-    }
-    doc.append(Doc::text(")"))
+    let body = operator_call
+        .op()
+        .map(|op| leading_comments(op.syntax()).append(build_operator(&op)));
+    doc.append(
+        Doc::text("(")
+            .append(wrap_body_or_empty(ctx, body, operator_call.r_paren_token()))
+            .append(Doc::text(")"))
+            .group(),
+    )
 }
 
 fn build_prefix_expr<'a>(ctx: &Ctx, prefix_expr: &ast::PrefixExpr) -> Doc<'a> {
     let expr = prefix_expr.expr().unwrap();
     let comments = comment_run_before(expr.syntax());
     let has_comments = !comments.is_empty();
-    let expr_starts_with_minus = matches!(
-        &expr,
-        ast::Expr::PrefixExpr(expr) if matches!(expr.op(), Some(ast::PrefixOp::Minus(_)))
-    );
+    let expr_starts_with_operator = expr
+        .syntax()
+        .first_token()
+        .and_then(|token| token.text().chars().next())
+        .is_some_and(|c| {
+            matches!(
+                c,
+                '+' | '-'
+                    | '*'
+                    | '/'
+                    | '<'
+                    | '>'
+                    | '='
+                    | '~'
+                    | '!'
+                    | '@'
+                    | '#'
+                    | '%'
+                    | '^'
+                    | '&'
+                    | '|'
+                    | '`'
+                    | '?'
+            )
+        });
+    let needs_space = has_comments || expr_starts_with_operator;
     let (op, space_before_expr) = match prefix_expr.op().unwrap() {
         ast::PrefixOp::CustomOp(custom_op) => {
             // Valid operator but people use this for templating so just special
@@ -19982,13 +19717,15 @@ fn build_prefix_expr<'a>(ctx: &Ctx, prefix_expr: &ast::PrefixExpr) -> Doc<'a> {
                 && custom_op.syntax().first_token() == custom_op.syntax().last_token();
             (
                 build_operator_part(custom_op.syntax()),
-                has_comments || !is_at,
+                needs_space || !is_at,
             )
         }
-        ast::PrefixOp::Minus(_) => (Doc::text("-"), has_comments || expr_starts_with_minus),
+        ast::PrefixOp::Minus(_) => (Doc::text("-"), needs_space),
         ast::PrefixOp::Not(_) => (Doc::text("not"), true),
-        ast::PrefixOp::OperatorCall(operator_call) => (build_operator_call(&operator_call), true),
-        ast::PrefixOp::Plus(_) => (Doc::text("+"), has_comments),
+        ast::PrefixOp::OperatorCall(operator_call) => {
+            (build_operator_call(ctx, &operator_call), true)
+        }
+        ast::PrefixOp::Plus(_) => (Doc::text("+"), needs_space),
     };
 
     op.append(comments.before_node(if space_before_expr {
@@ -19996,7 +19733,7 @@ fn build_prefix_expr<'a>(ctx: &Ctx, prefix_expr: &ast::PrefixExpr) -> Doc<'a> {
     } else {
         Doc::nil()
     }))
-    .append(build_expr(ctx, expr))
+    .append(build_expr(ctx, &expr))
 }
 
 fn build_operator<'a>(op: &ast::Op) -> Doc<'a> {
@@ -20076,7 +19813,7 @@ fn build_literal<'a>(lit: &ast::Literal) -> Doc<'a> {
         LitKind::PositionalParam(t) => Doc::text(t.text().to_string()),
         LitKind::True(_) => Doc::text("true"),
         LitKind::BitString(_)
-        | LitKind::ByteString(_)
+        | LitKind::HexString(_)
         | LitKind::DollarQuotedString(_)
         | LitKind::EscString(_)
         | LitKind::NationalString(_)
@@ -20121,7 +19858,7 @@ fn format_string_token(t: &SyntaxToken) -> String {
 fn build_func_type<'a>(ctx: &Ctx, func_type: ast::FuncType) -> Doc<'a> {
     match func_type {
         ast::FuncType::PercentType(percent_type) => build_percent_type(&percent_type),
-        ast::FuncType::Type(ty) => build_type(ctx, ty),
+        ast::FuncType::Type(ty) => build_type(ctx, &ty),
     }
 }
 
@@ -20149,11 +19886,11 @@ fn build_percent_type<'a>(percent_type: &ast::PercentType) -> Doc<'a> {
     doc
 }
 
-fn build_type<'a>(ctx: &Ctx, ty: ast::Type) -> Doc<'a> {
+fn build_type<'a>(ctx: &Ctx, ty: &ast::Type) -> Doc<'a> {
     match ty {
         ast::Type::ArrayType(array_type) => {
             let mut doc = match array_type.ty() {
-                Some(inner) => build_type(ctx, inner),
+                Some(inner) => build_type(ctx, &inner),
                 None => Doc::nil(),
             };
             if let Some(array_token) = array_type.array_token() {
@@ -20187,7 +19924,7 @@ fn build_type<'a>(ctx: &Ctx, ty: ast::Type) -> Doc<'a> {
                 doc = doc
                     .append(Doc::space())
                     .append(leading_comments(inner.syntax()))
-                    .append(build_type(ctx, inner));
+                    .append(build_type(ctx, &inner));
             }
             doc
         }
@@ -20259,7 +19996,7 @@ fn build_array_bound<'a>(ctx: &Ctx, bound: &ast::ArrayBound) -> Doc<'a> {
     if let Some(expr) = bound.expr() {
         doc = doc
             .append(leading_comments(expr.syntax()))
-            .append(build_expr(ctx, expr));
+            .append(build_expr(ctx, &expr));
     }
     if let Some(r_brack) = bound.r_brack_token() {
         doc = doc.append(comments_before(&r_brack));
@@ -20288,7 +20025,7 @@ fn build_type_args<'a>(ctx: &Ctx, arg_list: Option<ast::ArgList>) -> Doc<'a> {
         .map(|arg| {
             let mut doc = leading_comments(arg.syntax());
             if let Some(expr) = arg.expr() {
-                doc = doc.append(build_expr(ctx, expr));
+                doc = doc.append(build_expr(ctx, &expr));
             }
             doc.append(trailing_comments(arg.syntax()))
         })
@@ -20394,7 +20131,7 @@ fn build_target<'a>(ctx: &Ctx, target: &ast::Target) -> Option<Doc<'a>> {
         return Some(leading_comments(target.syntax()).append(Doc::text("*")));
     }
     let expr = target.expr()?;
-    doc = doc.append(build_expr(ctx, expr));
+    doc = doc.append(build_expr(ctx, &expr));
 
     if let Some(as_name) = target.as_name() {
         if as_name.as_token().is_some() {

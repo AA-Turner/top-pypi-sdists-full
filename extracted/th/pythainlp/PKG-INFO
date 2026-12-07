@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pythainlp
-Version: 5.4.0
+Version: 5.4.1
 Summary: Thai Natural Language Processing library
 Project-URL: homepage, https://pythainlp.org/
 Project-URL: source, https://github.com/PyThaiNLP/pythainlp.git
@@ -21,7 +21,6 @@ Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: Thai
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -32,7 +31,7 @@ Classifier: Topic :: Software Development :: Localization
 Classifier: Topic :: Text Processing
 Classifier: Topic :: Text Processing :: General
 Classifier: Topic :: Text Processing :: Linguistic
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: importlib-resources; python_version < '3.11'
 Requires-Dist: tzdata; sys_platform == 'win32'
 Provides-Extra: abbreviation
@@ -62,23 +61,21 @@ Requires-Dist: spacy-thai>=0.7.1; extra == 'dependency-parsing'
 Requires-Dist: transformers>=4.22.1; extra == 'dependency-parsing'
 Requires-Dist: ufal-chu-liu-edmonds>=1.0.2; extra == 'dependency-parsing'
 Provides-Extra: dev
-Requires-Dist: bandit>=1.8.6; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: bandit>=1.9.4; (python_version >= '3.10') and extra == 'dev'
-Requires-Dist: build>=1.4.4; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: build>=1.6.1; (python_version >= '3.10') and extra == 'dev'
-Requires-Dist: bump-my-version>=1.5.1; extra == 'dev'
-Requires-Dist: coverage>=7.10.7; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: coverage>=7.16.2; (python_version >= '3.10') and extra == 'dev'
-Requires-Dist: diff-cover>=10.6.0; extra == 'dev'
+Requires-Dist: bandit>=1.9.4; extra == 'dev'
+Requires-Dist: build>=1.6.1; extra == 'dev'
+Requires-Dist: bump-my-version>=1.8.1; extra == 'dev'
+Requires-Dist: coverage>=7.16.2; (python_version < '3.11') and extra == 'dev'
+Requires-Dist: coverage>=7.17.2; (python_version >= '3.11') and extra == 'dev'
+Requires-Dist: diff-cover>=10.6.0; (python_version < '3.11') and extra == 'dev'
+Requires-Dist: diff-cover>=11.0.1; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: flake8-cognitive-complexity>=0.1.0; extra == 'dev'
-Requires-Dist: flake8>=7.3.0; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: flake8>=7.4.1; (python_version >= '3.10') and extra == 'dev'
-Requires-Dist: mypy==1.19.1; extra == 'dev'
-Requires-Dist: pylint>=3.3.9; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: pylint>=4.1.2; (python_version >= '3.10') and extra == 'dev'
-Requires-Dist: ruff>=0.16.10; extra == 'dev'
-Requires-Dist: tox>=4.30.3; (python_version < '3.10') and extra == 'dev'
-Requires-Dist: tox>=4.64.9; (python_version >= '3.10') and extra == 'dev'
+Requires-Dist: flake8>=7.4.1; (python_version < '3.11') and extra == 'dev'
+Requires-Dist: flake8>=7.5.0; (python_version >= '3.11') and extra == 'dev'
+Requires-Dist: mypy==2.4.1; extra == 'dev'
+Requires-Dist: pylint>=4.1.3; extra == 'dev'
+Requires-Dist: ruff>=0.17.4; extra == 'dev'
+Requires-Dist: tox>=4.65.0; (python_version < '3.11') and extra == 'dev'
+Requires-Dist: tox>=4.67.13; (python_version >= '3.11') and extra == 'dev'
 Provides-Extra: docs
 Requires-Dist: sphinx-copybutton>=0.5.2; extra == 'docs'
 Requires-Dist: sphinx-rtd-theme>=3.1.0; extra == 'docs'
@@ -103,7 +100,7 @@ Requires-Dist: attacut==1.0.6; extra == 'full'
 Requires-Dist: attaparse==1.0.0; extra == 'full'
 Requires-Dist: bpemb<0.4,>=0.3.6; extra == 'full'
 Requires-Dist: budoux==0.9.3; extra == 'full'
-Requires-Dist: epitran==1.35.2; extra == 'full'
+Requires-Dist: epitran==1.35.3; extra == 'full'
 Requires-Dist: esupar<2,>=1.3.9; extra == 'full'
 Requires-Dist: fairseq-fixed<0.13,==0.12.3.1; (python_version >= '3.11') and extra == 'full'
 Requires-Dist: fairseq<0.13,>=0.10.0; (python_version < '3.11') and extra == 'full'
@@ -126,15 +123,15 @@ Requires-Dist: pyyaml<6.0.2,>=5.4.1; extra == 'full'
 Requires-Dist: sacremoses==0.1.1; extra == 'full'
 Requires-Dist: sefr-cut>=1.1; extra == 'full'
 Requires-Dist: sentence-transformers<3,>=2.7.0; extra == 'full'
-Requires-Dist: sentencepiece==0.2.2; extra == 'full'
+Requires-Dist: sentencepiece==0.2.3; extra == 'full'
 Requires-Dist: spacy-thai==0.7.8; extra == 'full'
 Requires-Dist: spacy<4,==3.8.7; extra == 'full'
 Requires-Dist: ssg==0.0.8; extra == 'full'
-Requires-Dist: symspellpy==6.10.0; extra == 'full'
+Requires-Dist: symspellpy==6.10.2; extra == 'full'
 Requires-Dist: thai-nner==0.3; extra == 'full'
 Requires-Dist: tltk!=1.11,<2,>=1.10; extra == 'full'
 Requires-Dist: torch<3,>=1.13.1; extra == 'full'
-Requires-Dist: transformers==5.18.0; extra == 'full'
+Requires-Dist: transformers==5.20.2; extra == 'full'
 Requires-Dist: ufal-chu-liu-edmonds==1.0.3; extra == 'full'
 Requires-Dist: word2word<2,>=1.0.0; extra == 'full'
 Requires-Dist: wtpsplit==1.3.0; extra == 'full'
@@ -267,8 +264,8 @@ pip install pythainlp
 
 | Version | Python version | Changes | Documentation |
 |:-------:|:--------------:|:-------:|:-------------:|
-| [5.4.0](https://github.com/PyThaiNLP/pythainlp/releases) | 3.9+ | [Log](https://github.com/PyThaiNLP/pythainlp/blob/dev/CHANGELOG.md) | [pythainlp.org/docs](https://pythainlp.org/docs) |
-| [`dev`](https://github.com/PyThaiNLP/pythainlp/tree/dev) | 3.9+ | [Log](https://github.com/PyThaiNLP/pythainlp/compare/v5.4.0...HEAD) | [pythainlp.org/dev-docs](https://pythainlp.org/dev-docs/) |
+| [5.4.1](https://github.com/PyThaiNLP/pythainlp/releases) | 3.9+ | [Log](https://github.com/PyThaiNLP/pythainlp/blob/dev/CHANGELOG.md) | [pythainlp.org/docs](https://pythainlp.org/docs) |
+| [`dev`](https://github.com/PyThaiNLP/pythainlp/tree/dev) | 3.9+ | [Log](https://github.com/PyThaiNLP/pythainlp/compare/v5.4.1...HEAD) | [pythainlp.org/dev-docs](https://pythainlp.org/dev-docs/) |
 
 ## Features
 
@@ -342,6 +339,7 @@ Use `pythainlp.is_offline_mode()` to check the current state programmatically.
 
 ```python
 import pythainlp
+
 print(pythainlp.is_offline_mode())  # True if PYTHAINLP_OFFLINE=1
 ```
 
@@ -368,6 +366,7 @@ Use `pythainlp.is_read_only_mode()` to check the current state programmatically.
 
 ```python
 import pythainlp
+
 print(pythainlp.is_read_only_mode())  # True if PYTHAINLP_READ_ONLY=1
 ```
 

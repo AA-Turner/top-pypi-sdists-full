@@ -466,7 +466,11 @@ class View(Entity):
         session: _vis.Session | None = None,
         **options: Unpack[ui.ViewOptions],
     ) -> View:
-        """Open a view with these nodes and an optional event callback."""
+        """Open a view with these nodes and an optional event callback.
+
+        In a package worker, bind `on_event` with `Extension.app_action`.
+        A view with validators needs this callback.
+        """
         ...
 
     @classmethod
@@ -498,7 +502,12 @@ class View(Entity):
         on_reload: Callable[[dict[str, Any]], object] | None = None,
         session: _vis.Session | None = None,
     ) -> View:
-        """Attach to an app, listen for events, or reopen a keyed app after a Vis reload."""
+        """Attach to an app, listen for events, or reopen a keyed app after a Vis reload.
+
+        In a package worker, bind `on_event` with `Extension.app_action`.
+        A view with validators needs this callback. For `on_reload`, use the
+        declared `Extension.app` callback that opens this key.
+        """
         ...
 
     @property
@@ -759,6 +768,8 @@ class View(Entity):
                 self.flush()
             except errors.ViewClosed:
                 pass
+            if start := getattr(self._binding.backend, "watch", None):
+                return start(self)
             key = self._cursor, self._watch_seq
             if not self._is_open:
                 watch.set_result("closed")
@@ -807,6 +818,14 @@ class View(Entity):
             raise
 
     async def _achanged(self) -> str:
+        if start := getattr(self._binding.backend, "watch", None):
+            async with self._async_lock:
+                try:
+                    await _await_twin(self.flush())
+                except errors.ViewClosed:
+                    pass
+                watch = start(self)
+            return await watch
         async with self._async_lock:
             try:
                 await _await_twin(self.flush())

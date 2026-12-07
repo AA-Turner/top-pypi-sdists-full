@@ -1002,6 +1002,57 @@ def main():
         self.assertEqual(exit_code, 0)
         self.assertNotIn("Error", self.stderr.getvalue())
 
+    def test_create_layout_options_with_annotation_flags(self):
+        sys.argv = [
+            "phart",
+            "--annotations",
+            "always",
+            "--hide-annotation",
+            "weight-legend",
+            "--hide-annotation",
+            "other",
+            str(self.test_text_file),
+        ]
+        args, _, explicit_fields, _ = parse_args()
+        options = create_layout_options(args, explicit_fields)
+        self.assertEqual(options.annotations, "always")
+        self.assertEqual(options.hidden_annotations, ("weight_legend", "other"))
+
+    def test_create_layout_options_with_edge_weight_flags(self):
+        sys.argv = [
+            "phart",
+            "--edge-weight",
+            "weight",
+            "--edge-weight-scale",
+            "log",
+            "--edge-weight-thresholds",
+            "10,100",
+            str(self.test_text_file),
+        ]
+        args, _, explicit_fields, _ = parse_args()
+        options = create_layout_options(args, explicit_fields)
+        self.assertEqual(options.edge_weight_attr, "weight")
+        self.assertEqual(options.edge_weight_scale, "log")
+        self.assertEqual(options.edge_weight_thresholds, (10.0, 100.0))
+
+    def test_every_layout_flag_is_documented_for_api_users(self):
+        """docs/api-options.md must list every flag that sets a LayoutOptions field."""
+        from dataclasses import fields
+
+        from phart.cli import CLI_LAYOUT_FIELD_MAP
+        from phart.styles import LayoutOptions
+
+        doc = (Path(__file__).parent.parent / "docs" / "api-options.md").read_text(
+            encoding="utf-8"
+        )
+        option_fields = {field.name for field in fields(LayoutOptions)}
+        for flag, field_names in CLI_LAYOUT_FIELD_MAP.items():
+            with self.subTest(flag=flag):
+                self.assertIn(f"`{flag}", doc)
+                self.assertTrue(set(field_names) <= option_fields)
+                for name in field_names:
+                    self.assertIn(f"`{name}`", doc)
+
     def test_create_layout_options_with_style_rule(self):
         sys.argv = [
             "phart",
@@ -1390,6 +1441,58 @@ def main():
         self.assertEqual(options.node_label_sep, " | ")
         self.assertEqual(options.node_label_max_lines, 2)
         self.assertTrue(options.bbox_multiline_labels)
+
+    def test_node_label_width_flag_populates_layout_options(self):
+        sys.argv = [
+            "phart",
+            "--labels",
+            "--bboxes",
+            "--node-label-width",
+            "24",
+            str(self.test_text_file),
+        ]
+        args, _unknown, explicit_layout_fields, _module_argv = parse_args()
+        options = create_layout_options(args, explicit_layout_fields)
+        self.assertEqual(options.node_label_max_width, 24)
+
+    def test_node_label_width_requires_bboxes(self):
+        sys.argv = [
+            "phart",
+            "--labels",
+            "--node-label-width",
+            "24",
+            str(self.test_text_file),
+        ]
+        args, _unknown, explicit_layout_fields, _module_argv = parse_args()
+        with self.assertRaises(ValueError):
+            create_layout_options(args, explicit_layout_fields)
+
+    def test_node_label_width_rejects_non_positive_values(self):
+        sys.argv = [
+            "phart",
+            "--labels",
+            "--bboxes",
+            "--node-label-width",
+            "0",
+            str(self.test_text_file),
+        ]
+        args, _unknown, explicit_layout_fields, _module_argv = parse_args()
+        with self.assertRaises(ValueError):
+            create_layout_options(args, explicit_layout_fields)
+
+    def test_node_label_width_conflicts_with_singleline_labels(self):
+        sys.argv = [
+            "phart",
+            "--labels",
+            "--bboxes",
+            "--bbox-singleline-labels",
+            "--node-label-width",
+            "24",
+            str(self.test_text_file),
+        ]
+        args, _unknown, explicit_layout_fields, _module_argv = parse_args()
+        with self.assertRaises(ValueError):
+            create_layout_options(args, explicit_layout_fields)
 
     def test_bbox_singleline_labels_flag_disables_multiline_bbox_behavior(self):
         sys.argv = [

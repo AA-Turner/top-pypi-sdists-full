@@ -13,6 +13,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
@@ -60,7 +61,7 @@ dev = [
   "mypy==2.4.1",
   "black==26.10.1",
   "pyright==1.1.414",
-  "ruff==0.17.3",
+  "ruff==0.17.6",
   "pytest",
   "pytest-watch",
   "pytest-flake8",
@@ -102,6 +103,7 @@ include = [
   "serde/json.py",
   "serde/se.py",
   "serde/de.py",
+  "serde/numpy.py",
   "serde/msgpack.py",
   "serde/toml.py",
   "serde/yaml.py",
@@ -117,7 +119,6 @@ include = [
   "tests/data.py",
 ]
 exclude = [
-  "serde/numpy.py",
   "serde/__init__.py",
   "examples/type_numpy_jaxtyping.py"
 ]
@@ -134,7 +135,6 @@ ignore_missing_imports = true
 # PEP 747 TypeForm. Can be dropped once mypy enables it by default.
 enable_incomplete_feature = ["TypeForm"]
 exclude = [
-  "serde/numpy.py",
   "examples/alias.py",
   "examples/generics_pep695.py",
   "examples/custom_class_serializer.py",

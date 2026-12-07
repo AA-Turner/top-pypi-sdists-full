@@ -1,6 +1,7 @@
 use std::fmt::{self, Write as _};
 
 use squawk_rowan::TextSize;
+use squawk_sema::builtin_ty::BuiltinTy;
 use squawk_syntax::ast::{self, AstNode, LitKind};
 
 pub(crate) struct LiteralHover {
@@ -9,7 +10,7 @@ pub(crate) struct LiteralHover {
 }
 
 pub(crate) fn hover_literal(literal: &ast::Literal) -> Option<LiteralHover> {
-    let snippet = literal.type_name()?;
+    let snippet = BuiltinTy::from(literal)?.name();
     let comment = match literal.kind()? {
         LitKind::String(_)
         | LitKind::EscString(_)
@@ -27,12 +28,12 @@ pub(crate) fn hover_literal(literal: &ast::Literal) -> Option<LiteralHover> {
             Some(comment)
         }
         LitKind::BitString(_) => {
-            let binary = literal.string_value()?;
+            let binary = literal.decoded_value()?.into_text();
             let hex = binary_to_hex(&binary)?;
             Some(bit_comment(&hex, &binary))
         }
-        LitKind::ByteString(_) => {
-            let hex = literal.string_value()?;
+        LitKind::HexString(_) => {
+            let hex = literal.decoded_value()?.into_text();
             let binary = hex_to_binary(&hex)?;
             Some(bit_comment(&hex, &binary))
         }
@@ -135,6 +136,9 @@ impl std::fmt::Display for InlineCode<'_> {
 }
 
 fn binary_to_hex(binary: &str) -> Option<String> {
+    if !binary.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
+        return None;
+    }
     let mut hex = String::with_capacity(binary.len().div_ceil(4));
     let first = match binary.len() % 4 {
         0 => 4,

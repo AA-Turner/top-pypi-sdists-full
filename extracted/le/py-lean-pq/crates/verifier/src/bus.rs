@@ -26,7 +26,7 @@ const _: () = assert!(grinding_bits(4 + 1 + 1) == grinding_bits(4 + 1));
 /// The zerocheck reads at least zeta's first two coordinates, the last layer's `y`.
 const _: () = assert!(KECCAK_MIN_STEPS_LOG >= 2);
 
-/// The batched GKR over the [`N_TREES`] trees. The stream: the push and pull trees' one root, then the count root;
+/// The batched GKR over the [`N_TREES`] trees. It reads the push and pull trees' one root, then the count root;
 /// then each layer from the root down: a grind and the combiner, the sumcheck rounds (each its coefficients, its grind
 /// and its challenge), every tree's children, a grind and `y`. Returns the count root, the point zeta and the trees'
 /// leaf values there.
@@ -127,12 +127,13 @@ type Side<'a> = (&'a [BusBlock], &'a BusLayout, Vec<E>, &'a [E], E);
 pub struct BusResult {
     pub claims: Vec<ColumnClaim>,
     pub bytecode_point: Vec<E>, // where the bytecode sumcheck leaves the stacked bytecode: zeta's low coordinates, then its point
+    pub bytecode_value: E,      // the value the proof claims there, checked last
     pub point: Vec<E>,          // the GKR point zeta, which the table sumcheck reuses
     pub forms: Vec<Vec<Form>>,  // forms[table][tree]
     pub totals: Vec<E>,         // what the tables owe each tree, derived
 }
 
-/// The bus, in stream order: the grind and the fingerprint `(weights, beta)`, a weight per tuple slot; the batched GKR;
+/// The bus, in the proof's order: the grind and the fingerprint `(weights, beta)`, a weight per tuple slot; the batched GKR;
 /// the framework blocks' committed columns at zeta; the bytecode's share and its sumcheck.
 pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Result<BusResult, VerifierError> {
     let framework_log_rows = framework_log_rows(layout.log_memory, layout.log_bytecode);
@@ -171,8 +172,8 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
     let bytecode_index = index_mle(bytecode_low);
 
     // The program's share of a bytecode leaf, `sum_x weights[x] P(bytecode_low, x)` over the stacked bytecode's slots,
-    // then a sumcheck over `x`, its low bit first, down to one evaluation of `P`, the claim an aggregate defers. A replay
-    // leaves the one pass over the table out.
+    // then a sumcheck over `x`, its low bit first, down to one evaluation of `P`, the claim an aggregate defers,
+    // checked last.
     let bytecode_share = transcript.next_scalar()?;
     let (slot_point, claim) = sumcheck(transcript, bytecode_share, 3, &[None; BUS_BITS])?;
     let bytecode_value = transcript.next_scalar()?;
@@ -181,10 +182,6 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
         require(
             claim == dot(&eq_kernel(&slot_point), &weights) * bytecode_value,
             VerifierError::BytecodeShare,
-        )?;
-        require(
-            layout.bytecode.evaluate(&bytecode_point)? == bytecode_value,
-            VerifierError::BytecodeValue,
         )?;
     }
 
@@ -251,6 +248,7 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
     Ok(BusResult {
         claims,
         bytecode_point,
+        bytecode_value,
         point,
         forms,
         totals,

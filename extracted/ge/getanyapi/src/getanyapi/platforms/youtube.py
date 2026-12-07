@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -34,7 +35,9 @@ class YoutubeChannelInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["handle", "links", "videos", "views"]]]
+    requireFields: NotRequired[
+        list[Literal["handle", "links", "videos", "views"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `views`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -93,7 +96,7 @@ class YoutubeChannelLivesInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["lengthText"]]]
+    requireFields: NotRequired[list[Literal["lengthText"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `lengthText`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a live stream that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -114,7 +117,7 @@ class YoutubeChannelPlaylistsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["videoId", "videoUrl"]]]
+    requireFields: NotRequired[list[Literal["videoId", "videoUrl"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `videoId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a playlist that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -173,7 +176,7 @@ class YoutubeChannelVideosInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["createdUtc", "lengthText", "views"]]]
+    requireFields: NotRequired[list[Literal["createdUtc", "lengthText", "views"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `views`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted. A source that returns only a rounded or shortened value for a field does not count as returning it."""
     sort: NotRequired[Literal["latest", "popular"]]
     """Sort order."""
@@ -244,7 +247,7 @@ class YoutubeSearchInput(TypedDict, total=False):
     requireCursor: NotRequired[bool]
     """Deprecated; send `requireFields: ["nextCursor"]` instead, which does exactly the same thing. Set true if you intend to page through results, so the request is only served by a source that can return a nextCursor. Omit it and routing is unchanged, with the cheapest source serving. This can raise your price: when the cheapest source cannot page, a source that can serves, and you are quoted and charged its price. It stays accepted so callers that already send it keep working."""
     requireFields: NotRequired[
-        list[Literal["authorAvatarUrl", "authorId", "nextCursor"]]
+        list[Literal["authorAvatarUrl", "authorId", "nextCursor"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a result that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sortBy: NotRequired[Literal["relevance", "popular"]]
@@ -320,7 +323,7 @@ class YoutubeVideoInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["authorAvatarUrl", "comments", "description"]]
+        list[Literal["authorAvatarUrl", "comments", "description"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorAvatarUrl`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. A source that returns only a rounded or shortened value for a field does not count as returning it."""
     source: NotRequired[list[str]]
@@ -342,7 +345,7 @@ class YoutubeVideoCommentsInput(TypedDict, total=False):
     """Comment order (e.g. top, newest)."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["likes", "repliesContinuationToken"]]]
+    requireFields: NotRequired[list[Literal["likes", "repliesContinuationToken"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `likes`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted. A source that returns only a rounded value for a field does not count as returning it."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -397,7 +400,7 @@ class YoutubeVideoTranscriptFullInput(TypedDict, total=False):
     """Preferred caption language code (e.g. "en", "es"). Defaults to English. If the video has no captions in that language, you get the transcript in another language the video has; the `language` field in the result says which. With `captionKind` set to "manual" or "automatic", no other language is returned."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["category", "createdUtc", "likes"]]]
+    requireFields: NotRequired[list[Literal["category", "createdUtc", "likes"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `likes`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a transcript that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -613,7 +616,7 @@ class YoutubeChannelShortsData(BaseModel):
 class YoutubeChannelShortsShort(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    content_type: Literal["short"] = Field(
+    content_type: Literal["short"] | str = Field(
         alias="contentType",
         description="Explicit normalized provenance that this item came from a dedicated Shorts feed.",
     )
@@ -1368,7 +1371,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel", dict(input), options
         )
-        return RunResult[YoutubeChannelData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelData)
 
     def channel_community_posts(
         self,
@@ -1387,7 +1390,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_community_posts", dict(input), options
         )
-        return RunResult[YoutubeChannelCommunityPostsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelCommunityPostsData)
 
     def iter_channel_community_posts(
         self,
@@ -1441,7 +1444,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_contact", dict(input), options
         )
-        return RunResult[YoutubeChannelContactData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelContactData)
 
     def channel_lives(
         self,
@@ -1460,7 +1463,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_lives", dict(input), options
         )
-        return RunResult[YoutubeChannelLivesData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelLivesData)
 
     def iter_channel_lives(
         self,
@@ -1502,7 +1505,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_playlists", dict(input), options
         )
-        return RunResult[YoutubeChannelPlaylistsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelPlaylistsData)
 
     def iter_channel_playlists(
         self,
@@ -1546,7 +1549,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_public_email", dict(input), options
         )
-        return RunResult[YoutubeChannelPublicEmailData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelPublicEmailData)
 
     def channel_shorts(
         self,
@@ -1565,7 +1568,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_shorts", dict(input), options
         )
-        return RunResult[YoutubeChannelShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelShortsData)
 
     def iter_channel_shorts(
         self,
@@ -1609,7 +1612,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_videos", dict(input), options
         )
-        return RunResult[YoutubeChannelVideosData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelVideosData)
 
     def iter_channel_videos(
         self,
@@ -1651,7 +1654,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.comment_replies", dict(input), options
         )
-        return RunResult[YoutubeCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, YoutubeCommentRepliesData)
 
     def community_post(
         self,
@@ -1670,7 +1673,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.community_post", dict(input), options
         )
-        return RunResult[YoutubeCommunityPostData].model_validate(raw)
+        return parse_run_result(raw, YoutubeCommunityPostData)
 
     def playlist(
         self,
@@ -1689,7 +1692,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.playlist", dict(input), options
         )
-        return RunResult[YoutubePlaylistData].model_validate(raw)
+        return parse_run_result(raw, YoutubePlaylistData)
 
     def iter_playlist(
         self,
@@ -1731,7 +1734,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search", dict(input), options
         )
-        return RunResult[YoutubeSearchData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchData)
 
     def iter_search(
         self,
@@ -1773,7 +1776,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_hashtag", dict(input), options
         )
-        return RunResult[YoutubeSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -1815,7 +1818,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_shorts", dict(input), options
         )
-        return RunResult[YoutubeSearchShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchShortsData)
 
     def iter_search_shorts(
         self,
@@ -1857,7 +1860,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.trending_shorts", dict(input), options
         )
-        return RunResult[YoutubeTrendingShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeTrendingShortsData)
 
     def video(
         self,
@@ -1876,7 +1879,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video", dict(input), options
         )
-        return RunResult[YoutubeVideoData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoData)
 
     def video_comments(
         self,
@@ -1895,7 +1898,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_comments", dict(input), options
         )
-        return RunResult[YoutubeVideoCommentsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoCommentsData)
 
     def iter_video_comments(
         self,
@@ -1937,7 +1940,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_sponsors", dict(input), options
         )
-        return RunResult[YoutubeVideoSponsorsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoSponsorsData)
 
     def video_transcript(
         self,
@@ -1956,7 +1959,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_transcript", dict(input), options
         )
-        return RunResult[YoutubeVideoTranscriptData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoTranscriptData)
 
     def video_transcript_full(
         self,
@@ -1975,7 +1978,7 @@ class YoutubeNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_transcript_full", dict(input), options
         )
-        return RunResult[YoutubeVideoTranscriptFullData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoTranscriptFullData)
 
 
 class AsyncYoutubeNamespace:
@@ -2001,7 +2004,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel", dict(input), options
         )
-        return RunResult[YoutubeChannelData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelData)
 
     async def channel_community_posts(
         self,
@@ -2020,7 +2023,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_community_posts", dict(input), options
         )
-        return RunResult[YoutubeChannelCommunityPostsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelCommunityPostsData)
 
     def iter_channel_community_posts(
         self,
@@ -2076,7 +2079,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_contact", dict(input), options
         )
-        return RunResult[YoutubeChannelContactData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelContactData)
 
     async def channel_lives(
         self,
@@ -2095,7 +2098,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_lives", dict(input), options
         )
-        return RunResult[YoutubeChannelLivesData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelLivesData)
 
     def iter_channel_lives(
         self,
@@ -2137,7 +2140,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_playlists", dict(input), options
         )
-        return RunResult[YoutubeChannelPlaylistsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelPlaylistsData)
 
     def iter_channel_playlists(
         self,
@@ -2181,7 +2184,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_public_email", dict(input), options
         )
-        return RunResult[YoutubeChannelPublicEmailData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelPublicEmailData)
 
     async def channel_shorts(
         self,
@@ -2200,7 +2203,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_shorts", dict(input), options
         )
-        return RunResult[YoutubeChannelShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelShortsData)
 
     def iter_channel_shorts(
         self,
@@ -2244,7 +2247,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.channel_videos", dict(input), options
         )
-        return RunResult[YoutubeChannelVideosData].model_validate(raw)
+        return parse_run_result(raw, YoutubeChannelVideosData)
 
     def iter_channel_videos(
         self,
@@ -2286,7 +2289,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.comment_replies", dict(input), options
         )
-        return RunResult[YoutubeCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, YoutubeCommentRepliesData)
 
     async def community_post(
         self,
@@ -2305,7 +2308,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.community_post", dict(input), options
         )
-        return RunResult[YoutubeCommunityPostData].model_validate(raw)
+        return parse_run_result(raw, YoutubeCommunityPostData)
 
     async def playlist(
         self,
@@ -2324,7 +2327,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.playlist", dict(input), options
         )
-        return RunResult[YoutubePlaylistData].model_validate(raw)
+        return parse_run_result(raw, YoutubePlaylistData)
 
     def iter_playlist(
         self,
@@ -2366,7 +2369,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search", dict(input), options
         )
-        return RunResult[YoutubeSearchData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchData)
 
     def iter_search(
         self,
@@ -2408,7 +2411,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_hashtag", dict(input), options
         )
-        return RunResult[YoutubeSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -2450,7 +2453,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_shorts", dict(input), options
         )
-        return RunResult[YoutubeSearchShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeSearchShortsData)
 
     def iter_search_shorts(
         self,
@@ -2492,7 +2495,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.trending_shorts", dict(input), options
         )
-        return RunResult[YoutubeTrendingShortsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeTrendingShortsData)
 
     async def video(
         self,
@@ -2511,7 +2514,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video", dict(input), options
         )
-        return RunResult[YoutubeVideoData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoData)
 
     async def video_comments(
         self,
@@ -2530,7 +2533,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_comments", dict(input), options
         )
-        return RunResult[YoutubeVideoCommentsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoCommentsData)
 
     def iter_video_comments(
         self,
@@ -2572,7 +2575,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_sponsors", dict(input), options
         )
-        return RunResult[YoutubeVideoSponsorsData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoSponsorsData)
 
     async def video_transcript(
         self,
@@ -2591,7 +2594,7 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_transcript", dict(input), options
         )
-        return RunResult[YoutubeVideoTranscriptData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoTranscriptData)
 
     async def video_transcript_full(
         self,
@@ -2610,4 +2613,4 @@ class AsyncYoutubeNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.video_transcript_full", dict(input), options
         )
-        return RunResult[YoutubeVideoTranscriptFullData].model_validate(raw)
+        return parse_run_result(raw, YoutubeVideoTranscriptFullData)

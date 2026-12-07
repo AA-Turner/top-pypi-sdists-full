@@ -31,9 +31,9 @@ fn create_trigger_unresolved() {
     assert_snapshot!(check("
 create trigger tr after insert on missing_table
   for each row execute function missing_fn();
-create function f(int) returns trigger language plpgsql as 'begin return new; end';
+create function f(int) returns trigger language c as 'lib', 'f';
 create table t (a int);
-create trigger tr after insert on t
+create constraint trigger tr after insert on t
   from missing_from
   for each row execute function f();
 "), @"
@@ -198,16 +198,11 @@ create table t (a int);
 create function f() returns trigger language plpgsql as 'begin return new; end';
 create constraint trigger tr after insert on t for each row execute function f();
 create or replace trigger tr after insert on t for each row execute function f();
-create or replace constraint trigger tr2 after insert on t for each row execute function f();
 "), @"
     error: trigger `tr` for relation `t` is a constraint trigger
       ╭▸ 
     5 │ create or replace trigger tr after insert on t for each row execute function f();
       ╰╴                          ━━
-    error: `create or replace constraint trigger` is not supported
-      ╭▸ 
-    6 │ create or replace constraint trigger tr2 after insert on t for each row execute function f();
-      ╰╴       ━━━━━━━━━━
     ");
 }
 
@@ -312,5 +307,131 @@ create trigger tr after update on t
     5 -   referencing old row as o new table as n
     5 +   referencing old table as o new table as n
       ╰╴
+    ");
+}
+
+#[test]
+fn partition_row_triggers() {
+    assert_snapshot!(check("
+create function f() returns trigger
+  language plpgsql
+  as 'begin return null; end';
+create table p (a int) partition by range (a);
+create table p2
+  partition of p
+  for values from (0) to (10);
+create trigger row_trg
+  after insert
+  on p
+  for each row
+  execute function f();
+create trigger stmt_trg
+  after insert
+  on p
+  for each statement
+  execute function f();
+alter table only p2 disable trigger row_trg;
+alter table p2 disable trigger stmt_trg;
+create trigger row_trg
+  after insert
+  on p2
+  for each row
+  execute function f();
+create trigger stmt_trg
+  after insert
+  on p2
+  for each row
+  execute function f();
+alter trigger row_trg on p rename to renamed;
+alter table p2 enable trigger renamed;
+alter table p detach partition p2;
+alter table p2 enable trigger renamed;
+"), @"
+    error: trigger `stmt_trg` does not exist
+       ╭▸ 
+    20 │ alter table p2 disable trigger stmt_trg;
+       ╰╴                               ━━━━━━━━
+    error: trigger `row_trg` for relation `p2` already exists
+       ╭▸ 
+    21 │ create trigger row_trg
+       ╰╴               ━━━━━━━
+    error: trigger `renamed` does not exist
+       ╭▸ 
+    34 │ alter table p2 enable trigger renamed;
+       ╰╴                              ━━━━━━━
+    ");
+}
+
+#[test]
+fn set_constraints_constraint_trigger() {
+    assert_snapshot!(check("
+create table t (a int);
+create function f() returns trigger
+  language plpgsql
+  as $$ begin return null; end $$;
+create constraint trigger ctrig
+  after insert
+  on t
+  deferrable
+  for each row
+  execute function f();
+create trigger plain
+  after insert
+  on t
+  for each row
+  execute function f();
+set constraints ctrig deferred;
+set constraints plain deferred;
+"), @"
+    error: constraint `plain` does not exist
+       ╭▸ 
+    18 │ set constraints plain deferred;
+       ╰╴                ━━━━━
+    ");
+}
+
+#[test]
+fn trigger_function_args() {
+    assert_snapshot!(check("
+create function f1(a int) returns trigger
+  language plpgsql
+  as 'begin return null; end';
+
+create function f2(variadic a int[]) returns event_trigger
+  language plpgsql
+  as 'begin end';
+
+create function f3(inout a int) returns event_trigger
+  language plpgsql
+  as 'begin end';
+
+create function f4(a int) returns trigger
+  language c
+  as 'lib', 'f4';
+
+create function f5() returns trigger
+  language plpgsql
+  as 'begin return null; end';
+"), @"
+    error: trigger functions cannot have declared arguments
+      ╭▸ 
+    2 │ create function f1(a int) returns trigger
+      │                   ━━━━━━━
+      │
+      ╰ hint: use `tg_nargs` and `tg_argv` to access the trigger's arguments
+    error: event trigger functions cannot have declared arguments
+      ╭▸ 
+    6 │ create function f2(variadic a int[]) returns event_trigger
+      ╰╴                  ━━━━━━━━━━━━━━━━━━
+    error: function result type must be `int4` because of `out` parameters
+       ╭▸ 
+    10 │ create function f3(inout a int) returns event_trigger
+       │                                         ━━━━━━━━━━━━━
+       ╰╴
+    help: the `out` parameters already determine the result type
+       ╭╴
+    10 - create function f3(inout a int) returns event_trigger
+    10 + create function f3(inout a int)
+       ╰╴
     ");
 }

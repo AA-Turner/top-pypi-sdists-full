@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::category::{Categories, Category, IndexCategories};
 use crate::embed::Model;
-use crate::outline::{self, Callable, ParameterText};
 use crate::pack_names::{TransformerMethods, public_module, transformer_methods};
+use crate::python_outline::{self as outline, Callable, ParameterText};
 use crate::search::{
     DIMENSIONS, TAG_ARRAY, TAG_FALSE, TAG_NULL, TAG_OBJECT, TAG_STRING, TAG_TRUE, VECTORS_HEADER,
     tokens,
@@ -96,7 +96,7 @@ pub(crate) struct Entry {
     pub(crate) members: Vec<Member>,
     pub(crate) rules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) recipe: Option<crate::recipe::Recipe>,
+    pub(crate) recipe: Option<Recipe>,
     #[serde(
         default,
         skip_deserializing,
@@ -122,9 +122,48 @@ pub(crate) struct Index {
     pub(crate) version: String,
     pub(crate) entries: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) recipes: Option<crate::recipe::Stats>,
+    pub(crate) recipes: Option<RecipeStats>,
     #[serde(flatten)]
     pub(crate) categories: IndexCategories,
+}
+
+/// Worked example or house-style playbook embedded in an index [`Entry`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Recipe {
+    pub(crate) title: String,
+    pub(crate) symbols: Vec<String>,
+    pub(crate) source: String,
+    pub(crate) code: Option<String>,
+    pub(crate) license: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) attribution: String,
+    pub(crate) modified: bool,
+    /// What a user asks for when this playbook is the answer. Empty for an example taken from
+    /// a library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asks: Vec<String>,
+    /// The commands to run for a playbook, in order. Empty for an example taken from a library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) commands: Vec<String>,
+}
+
+impl Recipe {
+    /// Whether this is one of xpd's own recipes, which state the house style for a kind of
+    /// task. `build.rs` reads them from `rules/xpd/playbooks`.
+    pub(crate) fn is_playbook(&self) -> bool {
+        !self.commands.is_empty()
+    }
+}
+
+/// Filtering counts recorded while extracting recipes for an [`Index`].
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct RecipeStats {
+    pub(crate) candidates: usize,
+    pub(crate) clean: usize,
+    pub(crate) fixed: usize,
+    pub(crate) dropped: usize,
+    pub(crate) capped: usize,
+    pub(crate) retained: usize,
 }
 
 /// A function or method whose parameters an entry takes. `receiver` says that Python binds its
@@ -147,7 +186,7 @@ enum Definition {
     },
 }
 
-/// A member as py/index.py writes it, with the definitions whose parameters it takes.
+/// A member as `py/griffe_index.py` writes it, with the definitions whose parameters it takes.
 #[derive(Debug, Deserialize)]
 struct ResolvedMember {
     name: String,
@@ -156,7 +195,7 @@ struct ResolvedMember {
     property: bool,
 }
 
-/// An entry as py/index.py writes it: Griffe's public name and documentation, and the
+/// An entry as `py/griffe_index.py` writes it: Griffe's public name and documentation, and the
 /// definitions whose parameters it takes.
 #[derive(Debug, Deserialize)]
 struct Resolved {
@@ -253,56 +292,20 @@ impl Sources {
     }
 }
 
-/// Whether [`generate`] may invoke `uv run --with griffe==2.4.1` when the project Python lacks Griffe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GriffeFallback {
-    /// Fail with the exact install command if the project Python lacks `griffe==2.4.1`.
-    None,
-    /// Retry transparently with `uv run --no-project --with griffe==2.4.1 python`.
-    UvRun,
-}
-
 /// Gets the public API from Griffe without importing the library, and the parameters of each
 /// symbol from its source.
-pub(crate) fn generate(
-    source: &Path,
-    package: &str,
-    version: &str,
-    fallback: GriffeFallback,
-) -> Result<Index> {
+pub(crate) fn generate(source: &Path, package: &str, version: &str) -> Result<Index> {
     let native_inventory = include_str!("../indexes/coverage/native-callables.json");
-    let mut output = std::process::Command::new(venv::project_python())
+    let output = std::process::Command::new(venv::project_python())
         .arg("-I")
         .arg("-c")
-        .arg(include_str!("../py/index.py"))
+        .arg(include_str!("../py/griffe_index.py"))
         .arg(source)
         .arg(package)
         .arg(version)
         .arg(native_inventory)
         .output()
         .context("could not start Python for Griffe")?;
-    if fallback == GriffeFallback::UvRun
-        && !output.status.success()
-        && String::from_utf8_lossy(&output.stderr).contains("Index building needs griffe==")
-        && let Ok(uv_output) = std::process::Command::new("uv")
-            .args([
-                "run",
-                "--no-project",
-                "--with",
-                "griffe==2.4.1",
-                "python",
-                "-I",
-                "-c",
-                include_str!("../py/index.py"),
-            ])
-            .arg(source)
-            .arg(package)
-            .arg(version)
-            .arg(native_inventory)
-            .output()
-    {
-        output = uv_output;
-    }
     ensure!(
         output.status.success(),
         "{}",
@@ -677,7 +680,7 @@ impl Entry {
     /// Whether this is one of xpd's own recipes, which state the house style for a kind of
     /// task.
     pub(crate) fn is_playbook(&self) -> bool {
-        (self.recipe.as_ref()).is_some_and(crate::recipe::Recipe::is_playbook)
+        (self.recipe.as_ref()).is_some_and(Recipe::is_playbook)
     }
 
     /// The method or property `name` of this class, as an entry of its own.
@@ -1028,10 +1031,6 @@ pub(crate) fn find_with_filters(
             && kind.is_none_or(|wanted| record.kind == wanted)
             && role.is_none_or(|wanted| record.workflow_role == Some(wanted))
     };
-    if active_layers.is_empty() && library.include_bundled {
-        return find_bundled_only(library, query, package, kind, limit, category, &passes);
-    }
-
     let mut ranked = Vec::new();
     if library.include_bundled {
         ranked.extend(
@@ -1069,6 +1068,7 @@ pub(crate) fn find_with_filters(
                 sort_candidates(library, &mut meaning);
                 ranked = fuse_candidates(library, &ranked, &meaning);
                 prioritize_rule_candidates(
+                    library,
                     &mut ranked,
                     &queries[1..],
                     &query_vectors[1..],
@@ -1082,51 +1082,6 @@ pub(crate) fn find_with_filters(
     }
 
     collect_candidates(library, ranked, limit, category, role)
-}
-
-fn find_bundled_only(
-    library: &Library,
-    query: &str,
-    package: Option<&str>,
-    kind: Option<Kind>,
-    limit: Option<usize>,
-    category: Option<(&Categories, Category)>,
-    passes: &impl Fn(&Stored) -> bool,
-) -> Matches {
-    let mut ranked = keyword_ranking(query, passes);
-    if let Some(model) = library.model() {
-        let mut queries = vec![query];
-        if kind.is_none_or(|wanted| wanted == Kind::Rule) && limit != Some(0) {
-            queries.extend(rule_query_parts(query));
-        }
-        match model.queries(&queries) {
-            Ok(vectors) => {
-                ranked = fuse(&ranked, &meaning_ranking(&vectors[0], passes));
-                prioritize_rules(&mut ranked, &queries[1..], &vectors[1..], package);
-            }
-            Err(error) => {
-                eprintln!("xpd: cannot embed the query: {error:#}. Search uses keywords only.");
-            }
-        }
-    }
-    let mut counts = [0; 3];
-    Matches::collect(
-        ranked
-            .into_iter()
-            .filter(|(i, _)| {
-                let record = &RECORDS[*i];
-                if let Some((policy, wanted)) = category
-                    && !bundled_matches_category(library, record, policy, wanted)
-                {
-                    return false;
-                }
-                let (slot, default) = record.kind.group();
-                counts[slot] += 1;
-                counts[slot] <= limit.unwrap_or(default)
-            })
-            .map(|(i, _)| RECORDS[i].entry().expect("build validated index entry")),
-        limit,
-    )
 }
 
 fn collect_candidates(
@@ -1241,6 +1196,7 @@ fn fuse_candidates(
 }
 
 fn prioritize_rule_candidates(
+    library: &Library,
     ranked: &mut [(Candidate, f64)],
     queries: &[&str],
     vectors: &[Vec<f32>],
@@ -1257,11 +1213,45 @@ fn prioritize_rule_candidates(
             })
         })
         .collect();
-    let leads: Vec<_> = rankings
+    let mut leads: Vec<_> = rankings
         .iter()
         .filter_map(|ranking| ranking.first().map(|&(index, _)| Candidate::Bundled(index)))
         .collect();
-    ranked.sort_by_key(|&(candidate, _)| !leads.contains(&candidate));
+    if let ([Candidate::Bundled(first), Candidate::Bundled(second)], [one, two]) =
+        (&leads[..], queries)
+        && one.ends_with('?') != two.ends_with('?')
+        && RECORDS[*first].package == RECORDS[*second].package
+    {
+        let pkg = RECORDS[*first].package;
+        let focus = usize::from(two.ends_with('?'));
+        leads.swap(0, 1 - focus);
+        let keywords: Vec<_> = keyword_ranking(queries[focus], |entry| {
+            entry.kind == Kind::Rule && entry.package == pkg
+        })
+        .into_iter()
+        .map(|(index, score)| (Candidate::Bundled(index), score))
+        .collect();
+        let meaning: Vec<_> = rankings[focus]
+            .iter()
+            .copied()
+            .filter(|&(index, _)| RECORDS[index].package == pkg)
+            .map(|(index, score)| (Candidate::Bundled(index), score))
+            .collect();
+        leads.extend(
+            fuse_candidates(library, &keywords, &meaning)
+                .into_iter()
+                .take(5)
+                .map(|(candidate, _)| candidate),
+        );
+        ranked.sort_by_key(|&(candidate, _)| {
+            leads
+                .iter()
+                .position(|&lead| lead == candidate)
+                .unwrap_or(usize::MAX)
+        });
+    } else {
+        ranked.sort_by_key(|&(candidate, _)| !leads.contains(&candidate));
+    }
 }
 
 fn layer_keyword_ranking(
@@ -1366,59 +1356,6 @@ fn rule_query_parts(query: &str) -> Vec<&str> {
     parts
 }
 
-fn prioritize_rules(
-    ranked: &mut [(usize, f64)],
-    queries: &[&str],
-    vectors: &[Vec<f32>],
-    package: Option<&str>,
-) {
-    if queries.is_empty() {
-        return;
-    }
-    let rankings: Vec<_> = vectors
-        .iter()
-        .map(|vector| {
-            meaning_ranking(vector, |entry| {
-                entry.kind == Kind::Rule && package.is_none_or(|package| entry.package == package)
-            })
-        })
-        .collect();
-    let mut leads: Vec<_> = rankings
-        .iter()
-        .filter_map(|ranking| ranking.first().map(|&(index, _)| index))
-        .collect();
-    if let ([first, second], [one, two]) = (&leads[..], queries)
-        && one.ends_with('?') != two.ends_with('?')
-        && RECORDS[*first].package == RECORDS[*second].package
-    {
-        let package = RECORDS[*first].package;
-        let focus = usize::from(two.ends_with('?'));
-        leads.swap(0, 1 - focus);
-        let keywords = keyword_ranking(queries[focus], |entry| {
-            entry.kind == Kind::Rule && entry.package == package
-        });
-        let meaning: Vec<_> = rankings[focus]
-            .iter()
-            .copied()
-            .filter(|&(index, _)| RECORDS[index].package == package)
-            .collect();
-        leads.extend(
-            fuse(&keywords, &meaning)
-                .into_iter()
-                .take(5)
-                .map(|(index, _)| index),
-        );
-        ranked.sort_by_key(|&(index, _)| {
-            leads
-                .iter()
-                .position(|&lead| lead == index)
-                .unwrap_or(usize::MAX)
-        });
-    } else {
-        ranked.sort_by_key(|&(index, _)| !leads.contains(&index));
-    }
-}
-
 /// Sorts `(record, score)` pairs by score, best first. Between equal scores a playbook comes
 /// before a recipe taken from a library, and then the name decides.
 fn sort_ranking(ranked: &mut [(usize, f64)]) {
@@ -1509,33 +1446,6 @@ fn meaning_ranking(meaning: &[f32], passes: impl Fn(&Stored) -> bool) -> Vec<(us
             (norm > 0.0).then(|| (i, f64::from(dot / norm.sqrt())))
         })
         .collect();
-    sort_ranking(&mut ranked);
-    ranked
-}
-
-/// Reciprocal rank fusion of the two rankings, within each kind. The keyword ranking weighs a
-/// little more, and its first three get a bonus, so an exact match keeps its place. The values
-/// pass every checked question in indexes/questions.json, and 1.0 or 1.3 for the weight do not.
-fn fuse(keywords: &[(usize, f64)], meaning: &[(usize, f64)]) -> Vec<(usize, f64)> {
-    let mut fused = BTreeMap::<usize, f64>::new();
-    for (ranking, weight, bonus) in [
-        (keywords, 1.10, [0.05, 0.02, 0.02]),
-        (meaning, 1.0, [0.0; 3]),
-    ] {
-        let mut counts = [0_u32; 3];
-        for &(i, _) in ranking {
-            let (slot, _) = RECORDS[i].kind.group();
-            counts[slot] += 1;
-            let rank = counts[slot];
-            let top = usize::try_from(rank - 1)
-                .ok()
-                .and_then(|place| bonus.get(place))
-                .copied()
-                .unwrap_or_default();
-            *fused.entry(i).or_default() += weight / (FUSION_K + f64::from(rank)) + top;
-        }
-    }
-    let mut ranked: Vec<_> = fused.into_iter().collect();
     sort_ranking(&mut ranked);
     ranked
 }

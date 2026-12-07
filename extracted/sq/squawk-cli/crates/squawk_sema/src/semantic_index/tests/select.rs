@@ -715,6 +715,71 @@ select 1, 'a' union select 2, 3;
 }
 
 #[test]
+fn set_operation_unknown_literals_resolve_to_text() {
+    assert_snapshot!(check("
+select null union select null union select 1;
+select null intersect select null union select 1;
+select null except select null union select 1;
+select null union select '1' union select 1;
+select null union select null;
+
+create view v as
+  select null as x union select null;
+select x + 1 from v;
+"), @"
+    error: `union` types `text` and `int4` cannot be matched
+      ╭▸ 
+    2 │ select null union select null union select 1;
+      ╰╴                                           ━
+    error: `union` types `text` and `int4` cannot be matched
+      ╭▸ 
+    3 │ select null intersect select null union select 1;
+      ╰╴                                               ━
+    error: `union` types `text` and `int4` cannot be matched
+      ╭▸ 
+    4 │ select null except select null union select 1;
+      ╰╴                                            ━
+    error: `union` types `text` and `int4` cannot be matched
+      ╭▸ 
+    5 │ select null union select '1' union select 1;
+      ╰╴                                          ━
+    error: operator does not exist: `text + int4`
+       ╭▸ 
+    10 │ select x + 1 from v;
+       │          ━
+       ╰╴
+    help: use `||` to concatenate strings
+       ╭╴
+    10 - select x + 1 from v;
+    10 + select x || 1 from v;
+       ╰╴
+    ");
+}
+
+#[test]
+fn all_null_array_is_text_array() {
+    assert_snapshot!(check("
+select array[null] = array[1];
+select array[null] || array[1];
+select array[null] = array[null];
+select array[null] || array['a'];
+"), @"
+    error: operator does not exist: `text[] = int4[]`
+      ╭▸ 
+    2 │ select array[null] = array[1];
+      │                    ━
+      │
+      ╰ hint: consider adding explicit type casts
+    error: operator does not exist: `text[] || int4[]`
+      ╭▸ 
+    3 │ select array[null] || array[1];
+      │                    ━━
+      │
+      ╰ hint: consider adding explicit type casts
+    ");
+}
+
+#[test]
 fn set_operation_values_literals_are_text() {
     assert_snapshot!(check("
 values ('a') union select 1;
@@ -744,4 +809,139 @@ select 1 union select ('2');
     6 │   values ('a') union all select 1 from r
       ╰╴                                ━
     ");
+}
+
+#[test]
+fn locking_clause_after_table_values_and_compound() {
+    assert_snapshot!(check("
+create table t (a int);
+table t for update of t;
+values (1) for update of t;
+select union select for no key update of f;
+"), @"
+    error: missing `from` clause entry for table `t`
+      ╭▸ 
+    4 │ values (1) for update of t;
+      ╰╴                         ━
+    error: missing `from` clause entry for table `f`
+      ╭▸ 
+    5 │ select union select for no key update of f;
+      ╰╴                                         ━
+    ");
+}
+
+#[test]
+fn locking_clause_unsupported_source() {
+    assert_snapshot!(check("
+create table c (y int, k int);
+create table d (z int, k int);
+select * from (c join d on true) as i for update of i;
+select * from (c join d using (k) as u) for no key update of u;
+select * from generate_series(1, 2) g for share of g;
+with w as (select 1) select * from w for key share of w;
+select * from (c join d on true) as i, (select 1) s for update of c, s;
+"), @"
+    error: `for update` cannot be applied to a join
+      ╭▸ 
+    4 │ select * from (c join d on true) as i for update of i;
+      ╰╴                                                    ━
+    error: `for no key update` cannot be applied to a join
+      ╭▸ 
+    5 │ select * from (c join d using (k) as u) for no key update of u;
+      ╰╴                                                             ━
+    error: `for share` cannot be applied to a function
+      ╭▸ 
+    6 │ select * from generate_series(1, 2) g for share of g;
+      ╰╴                                                   ━
+    error: `for key share` cannot be applied to a `with` query
+      ╭▸ 
+    7 │ with w as (select 1) select * from w for key share of w;
+      ╰╴                                                      ━
+    ");
+}
+
+#[test]
+fn values_star_expansion() {
+    assert_snapshot!(check("
+create table t (a int, b int);
+select v.column3 from t, lateral (values (t.*, 5), (1, 2, 3)) v;
+select * from t, lateral (values (t.*), (1)) v;
+"), @"
+    error: `values` lists must all be the same length
+      ╭▸ 
+    4 │ select * from t, lateral (values (t.*), (1)) v;
+      ╰╴                                        ━━━
+    ");
+}
+
+#[test]
+fn system_columns() {
+    assert_snapshot!(check("
+create table t (a int);
+create view v as
+  select 1 a;
+select tableoid, ctid, xmin, xmax, cmin, cmax from t;
+select t.ctid, ctid = '(0,1)'::tid from t;
+update t set a = 1 returning old.ctid, new.xmin, ctid;
+select ctid from v;
+select v.xmin from v;
+select t.nosuch from t;
+"), @"
+    error: column `ctid` does not exist
+      ╭▸ 
+    8 │ select ctid from v;
+      ╰╴       ━━━━
+    error: column `v.xmin` does not exist
+      ╭▸ 
+    9 │ select v.xmin from v;
+      ╰╴         ━━━━
+    error: column `t.nosuch` does not exist
+       ╭▸ 
+    10 │ select t.nosuch from t;
+       ╰╴         ━━━━━━
+    ");
+}
+
+#[test]
+fn table_order_by_collate() {
+    assert_snapshot!(check(r#"
+create table t (a text);
+table t order by a collate "C";
+"#), @"no diagnostics");
+}
+
+#[test]
+fn schema_qualified_column_reference() {
+    assert_snapshot!(check("
+create schema s;
+create table public.t (f1 int);
+create table s.t (y1 int);
+select * from s.t where exists (select 1 from t where s.t.y1 = t.f1);
+
+create table s.u (a int);
+create table public.u (b int);
+select public.u.b from s.u, public.u;
+select s.u.a from public.u, s.u;
+select 1
+from s.u
+join public.u on public.u.b = s.u.a
+where s.u.a = public.u.b;
+"), @"no diagnostics");
+}
+
+#[test]
+fn select_into_before_set_operation() {
+    assert_snapshot!(check("
+select 1 a into t union select 2;
+select a from t;
+
+select 1 a into t2 union all select 2 order by 1 limit 5;
+select a from t2;
+
+select 1 a into t3 except select 2;
+select a from t3;
+
+select 1 a into t4 intersect select 2;
+select a from t4;
+"), @"no diagnostics");
 }

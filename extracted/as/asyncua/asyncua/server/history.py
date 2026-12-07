@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
@@ -139,7 +139,7 @@ class HistoryDict(HistoryStorageInterface):
         data = self._datachanges[node_id]
         period, count = self._datachanges_period[node_id]
         data.append(datavalue)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if period:
             while len(data) and now - data[0].SourceTimestamp > period:  # type: ignore[operator]
                 data.pop(0)
@@ -182,9 +182,7 @@ class HistoryDict(HistoryStorageInterface):
     async def new_historized_event(  # type: ignore[override]
         self, source_id: ua.NodeId, evtypes: list[ua.NodeId], period: timedelta | None, count: int = 0
     ) -> None:
-        if source_id in self._events:
-            raise UaNodeAlreadyHistorizedError(source_id)
-        self._events[source_id] = []
+        self._events.setdefault(source_id, [])
         self._events_periods[source_id] = period, count
 
     async def save_event(self, event: Event) -> None:
@@ -194,7 +192,7 @@ class HistoryDict(HistoryStorageInterface):
         evts = self._events[event.emitting_node]
         evts.append(event)
         period, count = self._events_periods[event.emitting_node]
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if period:
             while len(evts) and now - evts[0].Time > period:  # type: ignore[attr-defined,operator]
                 evts.pop(0)
@@ -243,8 +241,9 @@ class HistoryDict(HistoryStorageInterface):
 
 
 class SubHandler:
-    def __init__(self, storage: HistoryStorageInterface) -> None:
+    def __init__(self, storage: HistoryStorageInterface, event_sources: dict[int, ua.NodeId] | None = None) -> None:
         self.storage = storage
+        self.event_sources = {} if event_sources is None else event_sources
         self.datachange_task: asyncio.Task[None] | None = None
         self.event_task: asyncio.Task[None] | None = None
 
@@ -252,6 +251,9 @@ class SubHandler:
         self.datachange_task = asyncio.create_task(self.storage.save_node_value(node.nodeid, data.monitored_item.Value))
 
     def event_notification(self, event: Event) -> None:
+        source = self.event_sources.get(event.server_handle)
+        if source is not None:
+            event.emitting_node = source
         self.event_task = asyncio.create_task(self.storage.save_event(event))
 
 
@@ -261,6 +263,7 @@ class HistoryManager:
         self.storage: HistoryStorageInterface = HistoryDict()
         self._sub: Subscription | None = None
         self._handlers: dict[Node, Any] = {}
+        self._event_sources: dict[int, ua.NodeId] = {}
 
     async def init(self) -> None:
         await self.storage.init()
@@ -290,16 +293,14 @@ class HistoryManager:
         Subscribe to the nodes' data changes and store the data in the active storage.
         """
         if not self._sub:
-            self._sub = await self._create_subscription(SubHandler(self.storage))
+            self._sub = await self._create_subscription(SubHandler(self.storage, self._event_sources))
         if node in self._handlers:
             raise ua.UaError(f"Node {node} is already historized")
         await self.storage.new_historized_node(node.nodeid, period, count)
         handler = await self._sub.subscribe_data_change(node)
         self._handlers[node] = handler
 
-    async def historize_event(
-        self, source: Node, period: timedelta | None = timedelta(days=7), count: int = 0
-    ) -> None:
+    async def historize_event(self, source: Node, period: timedelta | None = timedelta(days=7), count: int = 0) -> None:
         """
         Subscribe to the source nodes' events and store the data in the active storage.
 
@@ -308,14 +309,9 @@ class HistoryManager:
         custom event properties are included. At
         this time there is no way to historize a specific event type. The user software can filter
         out events which are not desired when reading.
-
-        Note that adding custom events to a source node AFTER historizing has been activated is not
-        supported at this time (in SQL history there will be no columns in the SQL table for the new
-        event properties). For SQL The table
-        must be deleted manually so that a new table with the custom event fields can be created.
         """
         if not self._sub:
-            self._sub = await self._create_subscription(SubHandler(self.storage))
+            self._sub = await self._create_subscription(SubHandler(self.storage, self._event_sources))
         if source in self._handlers:
             raise ua.UaError(f"Events from {source} are already historized")
 
@@ -327,6 +323,7 @@ class HistoryManager:
 
         handler = await self._sub.subscribe_events(source, event_types)
         self._handlers[source] = handler
+        self._event_sources[handler] = source.nodeid
 
     async def dehistorize(self, node: Node) -> None:
         """
@@ -337,6 +334,7 @@ class HistoryManager:
         """
         if node in self._handlers and self._sub is not None:
             await self._sub.unsubscribe(self._handlers[node])
+            self._event_sources.pop(self._handlers[node], None)
             del self._handlers[node]
         else:
             _logger.error("History Manager isn't subscribed to %s", node)
@@ -361,6 +359,9 @@ class HistoryManager:
         """
         result = ua.HistoryReadResult()
         if isinstance(details, ua.ReadRawModifiedDetails):
+            if not self._is_historized(rv.NodeId):
+                result.StatusCode = ua.StatusCode(ua.StatusCodes.BadHistoryOperationUnsupported)
+                return result
             if details.IsReadModified:
                 result.HistoryData = ua.HistoryModifiedData()
                 # we do not support modified history by design so we return what we have
@@ -382,6 +383,19 @@ class HistoryManager:
             # we do not currently support the other types, clients can process data themselves
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNotImplemented)
         return result
+
+    def _is_historized(self, nodeid: ua.NodeId) -> bool:
+        return any(node.nodeid == nodeid for node in self._handlers) or self._is_marked_historizing(nodeid)
+
+    def _is_marked_historizing(self, nodeid: ua.NodeId) -> bool:
+        aspace = self.iserver.aspace
+        historizing = aspace.read_attribute_value(nodeid, ua.AttributeIds.Historizing)
+        if historizing.Value is not None and historizing.Value.Value is True:
+            return True
+        access_level = aspace.read_attribute_value(nodeid, ua.AttributeIds.AccessLevel)
+        if access_level.Value is None or not isinstance(access_level.Value.Value, int):
+            return False
+        return bool(ua.ua_binary.test_bit(access_level.Value.Value, ua.AccessLevel.HistoryRead))
 
     async def _read_datavalue_history(
         self, rv: ua.HistoryReadValueId, details: ua.ReadRawModifiedDetails

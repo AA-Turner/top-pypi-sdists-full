@@ -7,6 +7,7 @@
 #include "irregular/shape_simplification.hpp"
 
 #include "algorithms/item_copies_hash.hpp"
+#include "algorithms/invalid_blocks.hpp"
 
 #include "optimizationtools/utils/utils.hpp"
 #include "optimizationtools/utils/timer.hpp"
@@ -150,6 +151,12 @@ public:
          * resources.
          */
         std::vector<double> resource_consumption;
+
+        /**
+         * Ids of the resources of the bin type consumed by the item types of
+         * the block, sorted (see 'compute_resource_ids').
+         */
+        std::vector<ResourceId> resource_ids;
     };
 
     struct Insertion
@@ -615,6 +622,12 @@ private:
      * type depends on the number of its copies already in the bin.
      */
     std::vector<bool> copy_dependent_resource_consumptions_;
+
+    /** True iff the bin type has a resource which is not penalized. */
+    bool has_hard_resources_ = false;
+
+    /** Blocks which become invalid after an insertion; see 'apply_insertion'. */
+    mutable InvalidBlocks invalid_blocks_;
 
     /** Buffer of 'insertion_resource_consumption'. */
     mutable std::vector<double> insertion_resource_consumption_;

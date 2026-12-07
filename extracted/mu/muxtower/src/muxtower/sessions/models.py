@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from muxtower.runtimes.models import AgentState, Option, PendingQuestion, Queue
 from muxtower.sessions.images import is_video, shown_images, shown_media
@@ -45,6 +45,8 @@ class PendingAction(BaseModel):
         "the message, `sender` who sent it); approve with its Deliver or Deny option, there is no default",
     )
     sender: str | None = Field(default=None, description="peer_message: who sent it, as the dialog says")
+    takes_text: bool | None = Field(default=None, description="the dialog has a focused text field")
+    login: bool | None = Field(default=None, description="the dialog belongs to an authentication flow")
 
 
 class Listing(StrEnum):
@@ -140,6 +142,16 @@ class AlsoWriting(BaseModel):
     files: list[str] = Field(description="written by both, relative to the worktree")
 
 
+class HeldInputDelivery(StrEnum):
+    AUTO = "auto"
+    OWNER = "owner"
+
+
+class HeldInputView(BaseModel):
+    id: str
+    delivery: HeldInputDelivery
+
+
 class Session(BaseModel):
     id: str
     name: str
@@ -180,6 +192,9 @@ class Session(BaseModel):
         "POST …/send-now; `draft` first needs the terminal's input box cleared (it would be sent too); always "
         "`none` for an agent without such keys",
     )
+    held_inputs: list[HeldInputView] = Field(default_factory=list, description="the owner's messages held for a dialog")
+
+    login_input_notice_id: str | None = Field(default=None, description="identifies a login discard notice")
     role: SessionRole | None = None
     remote_id: str | None = Field(
         default=None,
@@ -289,6 +304,16 @@ class Session(BaseModel):
     @property
     def folder(self) -> str:
         return self.folder_cwd or self.cwd
+
+    @field_validator("held_inputs", mode="before")
+    @classmethod
+    def read_legacy_held_ids(cls, value: object) -> object:
+        # Older snapshots may contain plain ids. Never infer that one can go automatically.
+        if isinstance(value, list):
+            return [
+                {"id": item, "delivery": HeldInputDelivery.OWNER} if isinstance(item, str) else item for item in value
+            ]
+        return value
 
     @computed_field  # type: ignore[prop-decorator]
     @property

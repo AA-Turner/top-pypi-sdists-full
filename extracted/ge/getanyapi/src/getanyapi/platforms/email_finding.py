@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -715,7 +716,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.dropleads", dict(input), options
         )
-        return RunResult[EmailFindingDropleadsData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingDropleadsData)
 
     def hunter_count(
         self,
@@ -735,7 +736,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.hunter_count", dict(input), options
         )
-        return RunResult[EmailFindingHunterCountData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingHunterCountData)
 
     def hunter_domain(
         self,
@@ -755,7 +756,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.hunter_domain", dict(input), options
         )
-        return RunResult[EmailFindingHunterDomainData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingHunterDomainData)
 
     def icypeas(
         self,
@@ -774,7 +775,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.icypeas", dict(input), options
         )
-        return RunResult[EmailFindingIcypeasData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingIcypeasData)
 
     def quickenrich(
         self,
@@ -794,7 +795,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.quickenrich", dict(input), options
         )
-        return RunResult[EmailFindingQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingQuickenrichData)
 
     def zerobounce(
         self,
@@ -813,7 +814,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.zerobounce", dict(input), options
         )
-        return RunResult[EmailFindingZerobounceData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingZerobounceData)
 
     def zerobounce_domain(
         self,
@@ -833,7 +834,7 @@ class EmailFindingNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.zerobounce_domain", dict(input), options
         )
-        return RunResult[EmailFindingZerobounceDomainData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingZerobounceDomainData)
 
 
 class AsyncEmailFindingNamespace:
@@ -859,7 +860,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.dropleads", dict(input), options
         )
-        return RunResult[EmailFindingDropleadsData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingDropleadsData)
 
     async def hunter_count(
         self,
@@ -879,7 +880,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.hunter_count", dict(input), options
         )
-        return RunResult[EmailFindingHunterCountData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingHunterCountData)
 
     async def hunter_domain(
         self,
@@ -899,7 +900,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.hunter_domain", dict(input), options
         )
-        return RunResult[EmailFindingHunterDomainData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingHunterDomainData)
 
     async def icypeas(
         self,
@@ -918,7 +919,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.icypeas", dict(input), options
         )
-        return RunResult[EmailFindingIcypeasData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingIcypeasData)
 
     async def quickenrich(
         self,
@@ -938,7 +939,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.quickenrich", dict(input), options
         )
-        return RunResult[EmailFindingQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingQuickenrichData)
 
     async def zerobounce(
         self,
@@ -957,7 +958,7 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.zerobounce", dict(input), options
         )
-        return RunResult[EmailFindingZerobounceData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingZerobounceData)
 
     async def zerobounce_domain(
         self,
@@ -977,4 +978,4 @@ class AsyncEmailFindingNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.zerobounce_domain", dict(input), options
         )
-        return RunResult[EmailFindingZerobounceDomainData].model_validate(raw)
+        return parse_run_result(raw, EmailFindingZerobounceDomainData)

@@ -677,7 +677,7 @@ class _IO(_Engine["Dataset"]):
                 Return real-world values by applying each band's CF packing
                 — `real = raw * scale + offset`, with the pair resolved by
                 `Dataset._effective_packing` (the band's `GetScale()` /
-                `GetOffset()`; a `NetCDF` variable's own `_scale` / `_offset`
+                `GetOffset()`; a `NetCDFBase` variable's own `_scale` / `_offset`
                 first). **Default `True`**: a packed raster answers in the
                 units its data is in, not in stored counts (#1124). Pass
                 `False` for the stored counts, which is what a caller copying,
@@ -739,14 +739,14 @@ class _IO(_Engine["Dataset"]):
                 window (`Window` or the x-first list) or absent. Any other
                 value raises `ValueError`. Default `"cover"`.
             squeeze (bool, keyword-only): Accepted for signature
-                compatibility with :meth:`pyramids.netcdf.NetCDF.read_array`,
+                compatibility with :meth:`pyramids.netcdf.NetCDFBase.read_array`,
                 where it chooses between the classic flattened
                 `(bands, rows, cols)` layout and the dimension-preserving
                 `(*band_sizes, rows, cols)` one (#1226, #1241). A plain
                 raster has no band-dimension metadata, so the classic layout
                 is its only layout and this flag has no effect here — hence
                 the default `True` (classic), deliberately the opposite of the
-                `NetCDF` override's `False` (dimension-preserving). The value
+                `NetCDFBase` override's `False` (dimension-preserving). The value
                 is never consulted on this base path; only the override reads
                 it.
 
@@ -804,7 +804,7 @@ class _IO(_Engine["Dataset"]):
             - Read all the values stored in a given band:
 
               ```python
-              >>> arr = dataset.read_array(band=0) # doctest: +SKIP
+              >>> arr = dataset.io.read_array(band=0) # doctest: +SKIP
               array([[0.50482225, 0.45678043, 0.53294294, 0.28862223, 0.66753579],
                      [0.38471912, 0.14617829, 0.05045189, 0.00761358, 0.25501918],
                      [0.32689036, 0.37358843, 0.32233918, 0.75450564, 0.45197608],
@@ -817,7 +817,7 @@ class _IO(_Engine["Dataset"]):
                 (the first index is the column index):
 
               ```python
-              >>> arr = dataset.read_array(band=0, window=[1, 1, 2, 2])
+              >>> arr = dataset.io.read_array(band=0, window=[1, 1, 2, 2])
               >>> print(arr) # doctest: +SKIP
               array([[0.14617829, 0.05045189],
                      [0.37358843, 0.32233918]])
@@ -836,7 +836,7 @@ class _IO(_Engine["Dataset"]):
               ...     geometry=[Polygon([(0.1, -0.1), (0.1, -0.2), (0.2, -0.2), (0.2, -0.1)])],
               ...     crs=4326,
               ... )
-              >>> arr = dataset.read_array(band=0, window=poly)
+              >>> arr = dataset.io.read_array(band=0, window=poly)
               >>> print(arr) # doctest: +SKIP
               array([[0.14617829, 0.05045189],
                      [0.37358843, 0.32233918]])
@@ -855,7 +855,7 @@ class _IO(_Engine["Dataset"]):
               ...     arr_int,
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=0.05, epsg=4326),
               ... )
-              >>> block = dataset_bbox.read_array(bbox=(0.1, -0.2, 0.2, -0.1))
+              >>> block = dataset_bbox.io.read_array(bbox=(0.1, -0.2, 0.2, -0.1))
               >>> block.shape
               (2, 2)
 
@@ -873,7 +873,7 @@ class _IO(_Engine["Dataset"]):
               ... )
               >>> fc = FeatureCollection.from_bbox((0.0, -0.1, 0.1, 0.0), epsg=4326)
               >>> try:
-              ...     dataset_x.read_array(window=fc, bbox=(0.0, -0.1, 0.1, 0.0))
+              ...     dataset_x.io.read_array(window=fc, bbox=(0.0, -0.1, 0.1, 0.0))
               ... except ValueError as exc:
               ...     print("not both" in str(exc))
               True
@@ -893,7 +893,7 @@ class _IO(_Engine["Dataset"]):
               ...     no_data_value=-9.0,
               ...     geo_ref=GeoReference(top_left_corner=(0, 3), cell_size=1.0, epsg=4326),
               ... )
-              >>> dataset_b.read_array(
+              >>> dataset_b.io.read_array(
               ...     band=0, window=Window(-1, -1, 2, 2), boundless=True
               ... )
               array([[-9., -9.],
@@ -913,13 +913,13 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ...     no_data_value=-9999,
               ... )
-              >>> packed.scale = [0.01]
+              >>> packed.bands.scale = [0.01]
               >>> packed.bands.offset = [1.5]
-              >>> packed.read_array(unpack=False).tolist()
+              >>> packed.io.read_array(unpack=False).tolist()
               [[100, 200], [300, -9999]]
-              >>> packed.read_array(masked=True).tolist()
+              >>> packed.io.read_array(masked=True).tolist()
               [[2.5, 3.5], [4.5, None]]
-              >>> round(float(packed.read_array()[1, 1]), 2)
+              >>> round(float(packed.io.read_array()[1, 1]), 2)
               -98.49
 
               ```
@@ -941,9 +941,9 @@ class _IO(_Engine["Dataset"]):
               ...     no_data_value=-9.0,
               ...     geo_ref=GeoReference(top_left_corner=(0, 4), cell_size=1.0, epsg=4326),
               ... )
-              >>> grid.read_array(out_shape=(2, 2), masked=True, resampling="nearest").mask.tolist()
+              >>> grid.io.read_array(out_shape=(2, 2), masked=True, resampling="nearest").mask.tolist()
               [[True, False], [False, False]]
-              >>> grid.read_array(window=Window(3, 0, 2, 2), boundless=True, masked=True).mask.tolist()
+              >>> grid.io.read_array(window=Window(3, 0, 2, 2), boundless=True, masked=True).mask.tolist()
               [[False, True], [False, True]]
 
               ```
@@ -966,7 +966,7 @@ class _IO(_Engine["Dataset"]):
         )
         # Resolve the bbox CRS only when a bbox is actually given. resolve_read_window
         # ignores `crs` for a bbox-less read, and `self._ds.epsg` is not always a free
-        # attribute read — on a NetCDF it can trigger a state-mutating full-variable
+        # attribute read — on a NetCDFBase it can trigger a state-mutating full-variable
         # CRS scan — so evaluating it eagerly on every read would change behaviour on
         # the bbox=None path (the original only read it inside `if bbox is not None`).
         if bbox is None:
@@ -1000,7 +1000,7 @@ class _IO(_Engine["Dataset"]):
         The pair comes from `Dataset._effective_packing`, the one resolver every
         packing-aware path shares: the band's raw `GetScale()` / `GetOffset()` for a
         plain raster (`None` when unset, unlike the normalising `Bands.scale` /
-        `Bands.offset`), and a `NetCDF` variable's own `_scale` / `_offset` ahead of
+        `Bands.offset`), and a `NetCDFBase` variable's own `_scale` / `_offset` ahead of
         its band. The arithmetic goes through the shared
         :func:`~pyramids.base._utils.apply_unpack` primitive, broadcasting a per-band
         `(bands, 1, 1)` scale/offset for an all-bands (3-D) read, so it works the same
@@ -1031,13 +1031,13 @@ class _IO(_Engine["Dataset"]):
                 ... )
                 >>> ds.io._apply_scale_offset(np.array([[100, 200]], dtype="int16"), 0).dtype
                 dtype('int16')
-                >>> ds.scale = [0.01]
+                >>> ds.bands.scale = [0.01]
                 >>> ds.io._apply_scale_offset(np.array([[100, 200]], dtype="int16"), 0).tolist()
                 [[1.0, 2.0]]
 
                 ```
         """
-        # Through the dataset's own resolver, not straight off the GDAL band. A `NetCDF`
+        # Through the dataset's own resolver, not straight off the GDAL band. A `NetCDFBase`
         # variable can carry its packing in `_scale` / `_offset` over a band that
         # declares none -- `sel()` builds exactly that, from raw `ReadAsArray` counts --
         # and reading the band here made `point`, `read_part`, `preview` and
@@ -1481,7 +1481,7 @@ class _IO(_Engine["Dataset"]):
                 lock=False,
                 # Release the parked handle when the returned dask array (which keeps this manager
                 # alive through its chunk tasks) is dropped, rather than leaving it until LRU
-                # pressure or interpreter exit -- the same #727 handle lifetime the NetCDF lazy
+                # pressure or interpreter exit -- the same #727 handle lifetime the NetCDFBase lazy
                 # path fixes, applied to the raster lazy reader.
                 auto_release=True,
             )
@@ -1952,10 +1952,10 @@ class _IO(_Engine["Dataset"]):
                 >>> Dataset.from_array(
                 ...     np.arange(64, dtype="float32").reshape(8, 8),
                 ...     geo_ref=GeoReference(top_left_corner=(0.0, 8.0), cell_size=1.0),
-                ... ).to_file(path)
+                ... ).io.to_file(path)
                 >>> ds = Dataset.read_file(path)
                 >>> wins = [Window(0, 0, 4, 4), Window(4, 4, 4, 4)]
-                >>> blocks = ds.read_windows(wins)
+                >>> blocks = ds.io.read_windows(wins)
                 >>> [b.shape for b in blocks]
                 [(4, 4), (4, 4)]
 
@@ -2060,8 +2060,8 @@ class _IO(_Engine["Dataset"]):
               ```python
               >>> dataset = Dataset.read_file(path, read_only=False)
               >>> arr = np.array([[1, 2], [3, 4]])
-              >>> dataset.write_array(arr, top_left_corner=[1, 1])
-              >>> dataset.read_array()    # doctest: +SKIP
+              >>> dataset.io.write_array(arr, top_left_corner=[1, 1])
+              >>> dataset.io.read_array()    # doctest: +SKIP
               array([[0.77359738, 0.64789596, 0.37912658, 0.03673771, 0.69571106],
                      [0.60804387, 1.        , 2.        , 0.501909  , 0.99597122],
                      [0.83879291, 3.        , 4.        , 0.33058081, 0.59824467],
@@ -2079,8 +2079,8 @@ class _IO(_Engine["Dataset"]):
               ...     np.zeros((5, 5)),
               ...     geo_ref=GeoReference(top_left_corner=(0, 5), cell_size=1.0, epsg=4326),
               ... )
-              >>> dataset.write_array(np.ones((2, 2)), window=Window(1, 1, 2, 2))
-              >>> dataset.read_array()[1:3, 1:3].tolist()
+              >>> dataset.io.write_array(np.ones((2, 2)), window=Window(1, 1, 2, 2))
+              >>> dataset.io.read_array()[1:3, 1:3].tolist()
               [[1.0, 1.0], [1.0, 1.0]]
 
               ```
@@ -2203,7 +2203,7 @@ class _IO(_Engine["Dataset"]):
               ...     arr,
               ...     geo_ref=GeoReference(top_left_corner=top_left_corner, cell_size=cell_size, epsg=4326),
               ... )
-              >>> df = dataset.get_block_arrangement(x_block_size=5, y_block_size=5)
+              >>> df = dataset.io.get_block_arrangement(x_block_size=5, y_block_size=5)
               >>> print(df)
                  x_offset  y_offset  window_xsize  window_ysize
               0         0         0             5             5
@@ -2324,10 +2324,10 @@ class _IO(_Engine["Dataset"]):
                 ```
         """
         # Read through the `_IO` engine's own `read_array` (this raster's GDAL handle), NOT
-        # the dataset-polymorphic `_read_array`. `to_xyz` is inherited unchanged by `NetCDF`
+        # the dataset-polymorphic `_read_array`. `to_xyz` is inherited unchanged by `NetCDFBase`
         # (which does not override it) and historically read `ds.raster` via `gdal2xyz`, so
-        # the flattener must read that same handle rather than `NetCDF._read_array`'s
-        # variable-aware view, keeping the inherited `NetCDF.to_xyz` byte-identical. For a
+        # the flattener must read that same handle rather than `NetCDFBase._read_array`'s
+        # variable-aware view, keeping the inherited `NetCDFBase.to_xyz` byte-identical. For a
         # plain `Dataset` the two are the same method, so this is a no-op there.
         # `squeeze=True` collapses to the classic `(bands, rows, cols)` / `(rows, cols)`
         # the flatten expects, not the dimension-preserving default (#1241).
@@ -2515,7 +2515,7 @@ class _IO(_Engine["Dataset"]):
 
               ```python
               >>> path = os.path.join(tempfile.mkdtemp(), "my-dataset.tif")
-              >>> dataset.to_file(path)
+              >>> dataset.io.to_file(path)
               >>> os.path.basename(dataset.file_name)
               'my-dataset.tif'
 
@@ -2533,7 +2533,7 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 4), cell_size=1.0, epsg=4326),
               ... )
               >>> out = os.path.join(tempfile.mkdtemp(), "kept.tif")
-              >>> mem.to_file(out, reopen=False)
+              >>> mem.io.to_file(out, reopen=False)
               >>> mem.file_name
               ''
 
@@ -2631,9 +2631,9 @@ class _IO(_Engine["Dataset"]):
                 ...     np.ones((4, 4), dtype="float32"),
                 ...     geo_ref=GeoReference(top_left_corner=(0, 4), cell_size=1.0, epsg=4326),
                 ... )
-                >>> payload = ds.to_bytes()
+                >>> payload = ds.io.to_bytes()
                 >>> restored = Dataset.from_bytes(payload)
-                >>> bool(np.allclose(restored.read_array(), 1.0))
+                >>> bool(np.allclose(restored.io.read_array(), 1.0))
                 True
 
                 ```
@@ -2646,8 +2646,8 @@ class _IO(_Engine["Dataset"]):
                 ...     np.zeros((64, 64), dtype="float32"),
                 ...     geo_ref=GeoReference(top_left_corner=(0, 64), cell_size=1.0, epsg=4326),
                 ... )
-                >>> small = ds.to_bytes(creation_options={"COMPRESS": "DEFLATE"})
-                >>> len(small) < len(ds.to_bytes())
+                >>> small = ds.io.to_bytes(creation_options={"COMPRESS": "DEFLATE"})
+                >>> len(small) < len(ds.io.to_bytes())
                 True
 
                 ```
@@ -2660,7 +2660,7 @@ class _IO(_Engine["Dataset"]):
                 ...     geo_ref=GeoReference(top_left_corner=(0, 2), cell_size=1.0, epsg=4326),
                 ... )
                 >>> try:
-                ...     ds.to_bytes(driver="not-a-driver")
+                ...     ds.io.to_bytes(driver="not-a-driver")
                 ... except ValueError as exc:
                 ...     print("unknown GDAL driver" in str(exc))
                 True
@@ -2679,7 +2679,7 @@ class _IO(_Engine["Dataset"]):
                 f"driver {driver!r} does not support CreateCopy; choose a "
                 "copy-capable single-file raster driver (e.g. GTiff, PNG)."
             )
-        # CreateCopy does tiled reads of the source; a NetCDF multidim view can't be window-read by
+        # CreateCopy does tiled reads of the source; a NetCDFBase multidim view can't be window-read by
         # GDAL >= 3.13, so materialise it first (no-op for an ordinary raster).
         self._ds._materialize_md_view()
         extension = (
@@ -2772,7 +2772,7 @@ class _IO(_Engine["Dataset"]):
               ```python
               >>> from pyramids.dataset import Dataset
               >>> ds = Dataset.read_file("in.tif")  # doctest: +SKIP
-              >>> ds.to_file("out.tif")  # doctest: +SKIP
+              >>> ds.io.to_file("out.tif")  # doctest: +SKIP
 
               ```
         """
@@ -2864,7 +2864,7 @@ class _IO(_Engine["Dataset"]):
                 ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
                 ...     no_data_value=-9999,
                 ... )
-                >>> packed.scale = [0.5]
+                >>> packed.bands.scale = [0.5]
                 >>> tile, domain = packed.io._tile_with_domain(0, [0, 0, 2, 2], unpack=True)
                 >>> tile.tolist()
                 [[-4999.5, 100.0], [150.0, 200.0]]
@@ -2957,7 +2957,7 @@ class _IO(_Engine["Dataset"]):
         indices = (
             [band] if band is not None else list(range(self._ds.raster.RasterCount))
         )
-        # Through the dataset's own resolver, so a `NetCDF` variable that carries its
+        # Through the dataset's own resolver, so a `NetCDFBase` variable that carries its
         # packing in Python rather than on the band is not read as unpacked here.
         resolved = [self._ds._effective_packing(index) for index in indices]
         scales = [pair[0] for pair in resolved]
@@ -3067,7 +3067,7 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=0.05, epsg=4326),
               ... )
               >>> doubled = ds.io.stream_transform(lambda tile: tile * 2, tile_size=2)
-              >>> bool(np.array_equal(doubled.read_array(), ds.read_array() * 2))
+              >>> bool(np.array_equal(doubled.io.read_array(), ds.io.read_array() * 2))
               True
 
               ```
@@ -3082,9 +3082,9 @@ class _IO(_Engine["Dataset"]):
               ...     np.array([[100, 200], [300, 400]], dtype="int16"),
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ... )
-              >>> packed.scale = [0.01]
+              >>> packed.bands.scale = [0.01]
               >>> shifted = packed.io.stream_transform(lambda tile: tile + 0.5)
-              >>> shifted.read_array().tolist(), shifted.dtype, shifted.scale
+              >>> shifted.io.read_array().tolist(), shifted.dtype, shifted.bands.scale
               ([[1.5, 2.5], [3.5, 4.5]], ['float64'], [1.0])
 
               ```
@@ -3100,11 +3100,11 @@ class _IO(_Engine["Dataset"]):
               ...     np.array([[100, 200], [300, 400]], dtype="int16"),
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ... )
-              >>> packed.scale = [0.01]
+              >>> packed.bands.scale = [0.01]
               >>> _ = packed.io.stream_transform(lambda tile: tile + 0.5, out=packed)
-              >>> packed.read_array(unpack=False).tolist()
+              >>> packed.io.read_array(unpack=False).tolist()
               [[150, 250], [350, 450]]
-              >>> packed.read_array().tolist(), packed.scale
+              >>> packed.io.read_array().tolist(), packed.bands.scale
               ([[1.5, 2.5], [3.5, 4.5]], [0.01])
 
               ```
@@ -3119,11 +3119,11 @@ class _IO(_Engine["Dataset"]):
               >>> source = Dataset.from_array(
               ...     np.array([[100, 200], [300, 400]], dtype="int16"), geo_ref=geo_ref
               ... )
-              >>> source.scale = [0.01]
+              >>> source.bands.scale = [0.01]
               >>> target = Dataset.from_array(np.zeros((2, 2), dtype="int16"), geo_ref=geo_ref)
-              >>> target.scale = [0.1]
+              >>> target.bands.scale = [0.1]
               >>> _ = source.io.stream_transform(lambda tile: tile, out=target)
-              >>> target.read_array(unpack=False).tolist(), target.read_array().tolist()
+              >>> target.io.read_array(unpack=False).tolist(), target.io.read_array().tolist()
               ([[10, 20], [30, 40]], [[1.0, 2.0], [3.0, 4.0]])
 
               ```
@@ -3138,9 +3138,9 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ...     no_data_value=-9999,
               ... )
-              >>> packed.scale = [0.01]
+              >>> packed.bands.scale = [0.01]
               >>> doubled = packed.io.stream_transform(lambda tile: tile * 2)
-              >>> doubled.read_array().tolist()
+              >>> doubled.io.read_array().tolist()
               [[-9999.0, 4.0], [6.0, 8.0]]
               >>> float(doubled.no_data_value[0])
               -9999.0
@@ -3359,7 +3359,7 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ...     no_data_value=-9999,
               ... )
-              >>> packed.scale = [0.01]
+              >>> packed.bands.scale = [0.01]
               >>> def gaps(acc, strip, _window):
               ...     return acc + int((strip == -9999).sum())
               >>> packed.io.stream_reduce(gaps, 0, unpack=False)
@@ -3427,7 +3427,7 @@ class _IO(_Engine["Dataset"]):
               Data type: float64
               File:
 
-              >>> print(dataset.read_array())   # doctest: +SKIP
+              >>> print(dataset.io.read_array())   # doctest: +SKIP
               [[0.55332314 0.48364841 0.67794589 0.6901816  0.70516817]
                [0.82518332 0.75657103 0.45693945 0.44331782 0.74677865]
                [0.22231314 0.96283065 0.15201337 0.03522544 0.44616888]]
@@ -3448,7 +3448,7 @@ class _IO(_Engine["Dataset"]):
                 the data.
 
               ```python
-              >>> tiles_generator = dataset.get_tile(size=2)
+              >>> tiles_generator = dataset.io.get_tile(size=2)
               >>> print(tiles_generator)  # doctest: +SKIP
               <generator object Dataset.get_tile at 0x00000145AA39E680>
               >>> print(list(tiles_generator))  # doctest: +SKIP
@@ -3475,8 +3475,8 @@ class _IO(_Engine["Dataset"]):
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ...     no_data_value=-9999,
               ... )
-              >>> packed.scale = [0.5]
-              >>> [tile.tolist() for tile in packed.get_tile(size=2)]
+              >>> packed.bands.scale = [0.5]
+              >>> [tile.tolist() for tile in packed.io.get_tile(size=2)]
               [[[50.0, 100.0], [200.0, 250.0]], [[150.0], [-4999.5]]]
 
               ```
@@ -3530,7 +3530,7 @@ class _IO(_Engine["Dataset"]):
                 "map_blocks_lazy", "map_blocks(chunks=)"
             )(func, lazy_src, dtype=result_dtype, **axis_kwargs)
         else:
-            # The eager tile loop below reads windows from the source; a NetCDF multidim view can't
+            # The eager tile loop below reads windows from the source; a NetCDFBase multidim view can't
             # be window-read by GDAL >= 3.13, so materialise it first (no-op for an ordinary raster).
             self._ds._materialize_md_view()
             # The eager arm reads through `read_array`, like the lazy one above and
@@ -3656,7 +3656,7 @@ class _IO(_Engine["Dataset"]):
                 Data type: int64
                 File:
 
-                >>> df = dataset.to_xyz()
+                >>> df = dataset.io.to_xyz()
                 >>> print(df)
                      lon    lat  Band_1  Band_2
                 0  0.025 -0.025       1       5
@@ -3816,7 +3816,7 @@ class _IO(_Engine["Dataset"]):
                 ...     np.array([[0.0, 100.0], [2000.0, 8848.0]], dtype="float32"),
                 ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=0.01, epsg=4326),
                 ... )
-                >>> out = dem.to_terrain_rgb("dem.png", tiles=False)  # doctest: +SKIP
+                >>> out = dem.io.to_terrain_rgb("dem.png", tiles=False)  # doctest: +SKIP
                 >>> out.name  # doctest: +SKIP
                 'dem.png'
 
@@ -4395,8 +4395,8 @@ class _IO(_Engine["Dataset"]):
               ```
             - Now, create overviews using the default parameters:
               ```python
-              >>> dataset.create_overviews()
-              >>> print(dataset.overview_count)  # doctest: +SKIP
+              >>> dataset.io.create_overviews()
+              >>> print(dataset.io.overview_count)  # doctest: +SKIP
               [4, 4, 4, 4]
 
               ```
@@ -4820,10 +4820,10 @@ class _IO(_Engine["Dataset"]):
               ```
             - Now, create overviews using the default parameters and inspect them:
               ```python
-              >>> dataset.create_overviews()
-              >>> print(dataset.overview_count)  # doctest: +SKIP
+              >>> dataset.io.create_overviews()
+              >>> print(dataset.io.overview_count)  # doctest: +SKIP
               [4, 4, 4, 4]
-              >>> ovr = dataset.get_overview(band=0, overview_index=0)
+              >>> ovr = dataset.io.get_overview(band=0, overview_index=0)
               >>> print(ovr)  # doctest: +SKIP
               <osgeo.gdal.Band; proxy of <Swig Object of type 'GDALRasterBandShadow *' at 0x0000017E2B5AF1B0> >
               >>> ovr.ReadAsArray()  # doctest: +SKIP
@@ -4832,16 +4832,16 @@ class _IO(_Engine["Dataset"]):
                      [5, 3, 1, 7, 5],
                      [1, 4, 2, 6, 9],
                      [4, 3, 6, 5, 8]], dtype=int32)
-              >>> ovr = dataset.get_overview(band=0, overview_index=1)
+              >>> ovr = dataset.io.get_overview(band=0, overview_index=1)
               >>> ovr.ReadAsArray()  # doctest: +SKIP
               array([[6, 7, 3],
                      [2, 5, 6],
                      [6, 9, 9]], dtype=int32)
-              >>> ovr = dataset.get_overview(band=0, overview_index=2)
+              >>> ovr = dataset.io.get_overview(band=0, overview_index=2)
               >>> ovr.ReadAsArray()  # doctest: +SKIP
               array([[6, 8],
                      [8, 5]], dtype=int32)
-              >>> ovr = dataset.get_overview(band=0, overview_index=3)
+              >>> ovr = dataset.io.get_overview(band=0, overview_index=3)
               >>> ovr.ReadAsArray()  # doctest: +SKIP
               array([[6]], dtype=int32)
 
@@ -4878,7 +4878,7 @@ class _IO(_Engine["Dataset"]):
         `OVERVIEW_LEVEL` open option and wrapped in a VRT, so no pixels are read and
         GDAL derives the scaled geotransform itself. Everything else is materialised
         into an in-memory `Dataset`, with the geotransform scaled here: a handle GDAL
-        cannot reopen by name (a `from_array` raster with no path, a `NetCDF`
+        cannot reopen by name (a `from_array` raster with no path, a `NetCDFBase`
         variable view), a name that no longer reopens to this grid, and any level GDAL
         refuses to describe.
 
@@ -4892,9 +4892,9 @@ class _IO(_Engine["Dataset"]):
         `OverviewTargetError` for the same reason — a plain VRT has nowhere to put the
         external sidecar it would need — while the materialised form builds its levels in
         RAM and works. The `read_only` label stops pixel writes; metadata setters still work,
-        since a pathless handle cannot spill a PAM sidecar. A `NetCDF` variable view
+        since a pathless handle cannot spill a PAM sidecar. A `NetCDFBase` variable view
         returns a plain `Dataset` — an overview level is an ordinary raster, not a
-        NetCDF container — and only a real mapping of dataset metadata is carried, so a
+        NetCDFBase container — and only a real mapping of dataset metadata is carried, so a
         container's structured attributes stay behind. While the materialised form is
         being built it holds the level's pixels three times over: the per-band reads,
         the array stacked from them, and the in-memory raster written from that (twice
@@ -4937,11 +4937,11 @@ class _IO(_Engine["Dataset"]):
               ```python
               >>> from pyramids.dataset import Dataset
               >>> dataset = Dataset.read_file("dem.tif", read_only=False)  # doctest: +SKIP
-              >>> dataset.create_overviews()  # doctest: +SKIP
-              >>> overview = dataset.get_overview_dataset(overview_index=1)  # doctest: +SKIP
+              >>> dataset.io.create_overviews()  # doctest: +SKIP
+              >>> overview = dataset.io.get_overview_dataset(overview_index=1)  # doctest: +SKIP
               >>> overview.cell_size  # doctest: +SKIP
               0.4
-              >>> overview.to_file("dem_ov1.tif")  # doctest: +SKIP
+              >>> overview.io.to_file("dem_ov1.tif")  # doctest: +SKIP
               >>> overview.close()  # doctest: +SKIP
 
               ```
@@ -5035,7 +5035,7 @@ class _IO(_Engine["Dataset"]):
         Neither backing path carries the band metadata on its own: GDAL's overview
         dataset does not propagate it and `from_array` never sets it. Without it
         a packed raster — a `scale`/`offset` pair, the norm for Sentinel, Landsat and CF
-        NetCDF — silently stops decoding to physical units the moment the overview is
+        NetCDFBase — silently stops decoding to physical units the moment the overview is
         written out, and every band loses its name and units.
 
         The colour table and colour interpretation ride along too. The VRT path inherits
@@ -5048,7 +5048,7 @@ class _IO(_Engine["Dataset"]):
             selection: The parent's 0-based band indices the overview holds, in order.
         """
         # Each of these walks every band on access, so read them once instead of
-        # indexing them inside the comprehension: at 400 bands -- an ordinary NetCDF
+        # indexing them inside the comprehension: at 400 bands -- an ordinary NetCDFBase
         # time series, and the branch that gets here -- that difference measured in
         # seconds, not milliseconds.
         band_names = self._ds.band_names
@@ -5069,7 +5069,7 @@ class _IO(_Engine["Dataset"]):
                 source_band.GetRasterColorInterpretation()
             )
         meta_data = self._ds.metadata
-        # A NetCDF exposes meta_data as a NetCDFMetadata, not a mapping, and the Dataset
+        # A NetCDFBase exposes meta_data as a NetCDFMetadata, not a mapping, and the Dataset
         # setter iterates .items(). An overview level is a plain raster, so carry only a
         # real mapping and leave a container's structured attributes behind.
         if isinstance(meta_data, dict) and meta_data:
@@ -5242,26 +5242,26 @@ class _IO(_Engine["Dataset"]):
               ```
             - Create overviews using the default parameters and read overview arrays:
               ```python
-              >>> dataset.create_overviews()
-              >>> print(dataset.overview_count)  # doctest: +SKIP
+              >>> dataset.io.create_overviews()
+              >>> print(dataset.io.overview_count)  # doctest: +SKIP
               [4, 4, 4, 4]
-              >>> arr = dataset.read_overview_array(band=0, overview_index=0)
+              >>> arr = dataset.io.read_overview_array(band=0, overview_index=0)
               >>> print(arr)  # doctest: +SKIP
               array([[6, 3, 4, 4, 8],
                      [5, 9, 7, 5, 6],
                      [5, 3, 1, 7, 5],
                      [1, 4, 2, 6, 9],
                      [4, 3, 6, 5, 8]], dtype=int32)
-              >>> arr = dataset.read_overview_array(band=0, overview_index=1)
+              >>> arr = dataset.io.read_overview_array(band=0, overview_index=1)
               >>> print(arr)  # doctest: +SKIP
               array([[6, 7, 3],
                      [2, 5, 6],
                      [6, 9, 9]], dtype=int32)
-              >>> arr = dataset.read_overview_array(band=0, overview_index=2)
+              >>> arr = dataset.io.read_overview_array(band=0, overview_index=2)
               >>> print(arr)  # doctest: +SKIP
               array([[6, 8],
                      [8, 5]], dtype=int32)
-              >>> arr = dataset.read_overview_array(band=0, overview_index=3)
+              >>> arr = dataset.io.read_overview_array(band=0, overview_index=3)
               >>> print(arr)  # doctest: +SKIP
               array([[6]], dtype=int32)
 
@@ -5274,9 +5274,9 @@ class _IO(_Engine["Dataset"]):
               ...     np.full((4, 4), 100, dtype="int16"),
               ...     geo_ref=GeoReference(top_left_corner=(0, 0), cell_size=1.0, epsg=4326),
               ... )
-              >>> packed.scale = [0.01]
-              >>> packed.create_overviews(overview_levels=[2])
-              >>> overview = packed.read_overview_array(band=0, overview_index=0)
+              >>> packed.bands.scale = [0.01]
+              >>> packed.io.create_overviews(overview_levels=[2])
+              >>> overview = packed.io.read_overview_array(band=0, overview_index=0)
               >>> overview.shape, overview.dtype, float(overview[0, 0])
               ((2, 2), dtype('float64'), 1.0)
 

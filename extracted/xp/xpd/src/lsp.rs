@@ -879,13 +879,14 @@ impl<'c> Server<'c> {
     /// Reads the venv of the project in `root` again, and brings what the client shows for the
     /// project up to date.
     fn refresh_project(&mut self, root: &Path, reload: Reload) -> Result<()> {
+        let refreshed = self.workspace.refresh(root)?;
         let now = std::time::Instant::now();
         let cooled_down = self
             .structural_hints_at
             .get(root)
             .is_none_or(|last| now.duration_since(*last) >= Self::STRUCTURAL_HINTS_COOLDOWN);
         let should_scan_hints = !self.structural_hints.contains_key(root)
-            || (matches!(reload, Reload::WithImports) && cooled_down);
+            || ((refreshed || matches!(reload, Reload::WithImports)) && cooled_down);
         if should_scan_hints {
             let hints = self
                 .workspace
@@ -897,7 +898,7 @@ impl<'c> Server<'c> {
             self.structural_hints.insert(root.to_path_buf(), hints);
             self.structural_hints_at.insert(root.to_path_buf(), now);
         }
-        if self.workspace.refresh(root)? || matches!(reload, Reload::WithImports) {
+        if refreshed || matches!(reload, Reload::WithImports) {
             self.lint_again(root);
         }
         self.pending_packages.insert(root.to_path_buf());
@@ -1226,7 +1227,7 @@ fn collect_doc_plans(
     linted: &Linted,
     file: source::File<'_>,
     text: &str,
-) -> Option<Vec<crate::rewrite::plan::PlanItem>> {
+) -> Option<Vec<crate::fix_plan::plan::PlanItem>> {
     linted
         .analysis
         .found
@@ -1234,7 +1235,7 @@ fn collect_doc_plans(
         .any(|f| f.fix.is_none() && f.fix_plan.is_some())
         .then(|| {
             let cache = linted.workspace.scan_cache();
-            crate::rewrite::plan::extract_file_plans(
+            crate::fix_plan::plan::extract_file_plans(
                 &linted.workspace.root,
                 file,
                 text,
@@ -1257,13 +1258,15 @@ fn push_plan_quick_fixes(
     file: source::File<'_>,
     found: &Found,
     marked: &Range<usize>,
-    spec: &crate::rewrite::plan::FixPlanSpec,
-    plans: Option<&[crate::rewrite::plan::PlanItem]>,
+    spec: &crate::fix_spec::FixPlanSpec,
+    plans: Option<&[crate::fix_plan::plan::PlanItem]>,
 ) {
     if matches!(
         spec,
-        crate::rewrite::plan::FixPlanSpec::RenameModule
-            | crate::rewrite::plan::FixPlanSpec::RefactorBrief { .. }
+        crate::fix_spec::FixPlanSpec::RenameModule
+            | crate::fix_spec::FixPlanSpec::DeleteOrphanedModule
+            | crate::fix_spec::FixPlanSpec::DeleteUnreferencedDef
+            | crate::fix_spec::FixPlanSpec::RefactorBrief { .. }
     ) {
         return;
     }
@@ -1280,12 +1283,12 @@ fn push_plan_quick_fixes(
             continue;
         };
         let params = obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        let answer = crate::rewrite::plan::PlanAnswer {
+        let answer = crate::fix_plan::plan::PlanAnswer {
             plan_id: item.plan_id.clone(),
             file_sha256: Some(item.file_sha256.clone()),
             params,
         };
-        let Ok(after) = crate::rewrite::plan_apply::apply_plan_in_memory(
+        let Ok(after) = crate::fix_plan::plan_apply::apply_plan_in_memory(
             spec,
             file,
             &document.text,

@@ -1,0 +1,913 @@
+"""Run one completion provider stream and return a serializable outcome.
+
+`execute_completion()` is shared by direct hosts and Workflow activities. The
+host supplies only the provider and a transient-delta publisher. The request is
+shaped as Core asked just before the provider call (see `shape_completion_request`).
+
+An in-context compaction request that reasons past the operator's limit
+(`CompletionRequestPolicy.compaction_reasoning_limit_tokens`) is stopped and
+reported as a reply cut off at its output limit. Core treats it like any cut-off
+summary and asks again with its standalone retry request, so the limit needs no
+failure kind of its own.
+
+An attempt covers the whole call, from opening the stream to its finished item. A
+stream that breaks after the model started answering, or ends after its first item
+without its finished item, is retried from the start within
+`CompletionRequestPolicy.stream_retries`, and so is a compaction reply with no part.
+An agent reply with no text and no tool call is not retried: it ends the Turn with no
+text (see `CompletionResultAssembler.finish`). Nothing from a failed attempt reaches
+the result. Live output is
+best effort: once a failed attempt has published deltas, a restartable publisher
+decides what the retry shows (see `RestartableCompletionDeltaPublisher`), and any
+other publisher is muted for the rest of the call. A stall is not retried here: the
+host retries it (see `StreamStalledError`).
+"""
+
+import asyncio
+import inspect
+import random
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
+
+import httpx
+
+from ..genai import (
+    GenAISpanParent,
+    ModelOperationCancelled,
+    ModelOperationCompleted,
+    ModelOperationErrored,
+    ModelOperationFailed,
+    ModelOperationFinished,
+    ModelOperationStarted,
+)
+from ..logging import get_logger
+from ..observability import ModelAttemptProgress, ObservabilitySink, guarded_sink
+from .aggregation import CompletionResultAssembler
+from .first_output import activate_stream_guard
+from .models import (
+    CompletionError,
+    CompletionExecutionFailed,
+    CompletionExecutionResult,
+    CompletionExecutionSucceeded,
+    CompletionFailure,
+    CompletionRequest,
+    CompletionRequestDescription,
+    CompletionRequestVariant,
+    CompletionStreamItem,
+    CompletionUsage,
+    ModelCallProgress,
+    ModelCompletionDelta,
+    ModelCompletionFinished,
+    ModelReasoningRedactedDelta,
+    ModelReasoningSummaryDelta,
+    ModelReasoningTextDelta,
+    ModelResponseIdentified,
+    is_model_output,
+)
+from .policy import (
+    DEFAULT_COMPLETION_REQUEST_POLICY,
+    CompletionRequestPolicy,
+    approximate_tokens,
+    compaction_reasoning_limit_tokens,
+    estimate_input_tokens,
+    shape_completion_request,
+)
+from .profile.stream_guard import StreamClock, StreamGuard, StreamStalledError
+from .provider import (
+    CompletionProvider,
+    DescribedCompletionProvider,
+    describe_completion_request,
+)
+from .retry import failure_after_retries
+from .retry_notices import (
+    ModelCallRetryNotices,
+    ModelCallRetryReporter,
+    retry_notice,
+    retry_notices_scope,
+)
+
+logger = get_logger(__name__)
+
+
+class CompletionDeltaPublisher(Protocol):
+    """Publish best-effort stream output before the authoritative outcome commits."""
+
+    async def publish(self, delta: ModelCompletionDelta) -> None: ...
+
+
+@runtime_checkable
+class RestartableCompletionDeltaPublisher(CompletionDeltaPublisher, Protocol):
+    """A publisher that can drop the output of a failed attempt.
+
+    `restart()` runs before a call is retried from the start, once a failed
+    attempt published output. The publisher then tracks the retry's output
+    from its initial state and decides whether to show it. A publisher without
+    `restart()` is muted for the rest of the call instead.
+    """
+
+    def restart(self) -> None: ...
+
+
+def stream_timeout_failure(message: str) -> CompletionFailure:
+    """Return the retryable timeout failure that ends a Turn after a stream stall.
+
+    A host returns it when a stall gets no retry: the stall retry is spent, or the
+    attempt already showed live output that a retry could not continue.
+    """
+
+    return CompletionFailure(kind="timeout", message=message, retryable=True)
+
+
+type CompletionFinishedHook = Callable[[CompletionUsage | None], Awaitable[None] | None]
+"""Called with each provider call's usage when it finishes; an awaitable it returns is awaited."""
+
+
+async def _call_finished_hook(hook: CompletionFinishedHook, usage: CompletionUsage | None) -> None:
+    result = hook(usage)
+    if inspect.isawaitable(result):
+        await result
+
+
+async def execute_completion(
+    request: CompletionRequest,
+    provider: CompletionProvider,
+    live_output: CompletionDeltaPublisher,
+    on_finished: CompletionFinishedHook | None = None,
+    *,
+    first_output_timeout_seconds: float | None = None,
+    idle_timeout_seconds: float | None = None,
+    call_deadline_seconds: float | None = None,
+    showed_live_output: Callable[[], bool] | None = None,
+    on_response_identified: Callable[[ModelResponseIdentified | None], None] | None = None,
+    stream_clock: StreamClock | None = None,
+    policy: CompletionRequestPolicy | None = None,
+    retry_reporter: ModelCallRetryReporter | None = None,
+) -> CompletionExecutionResult:
+    """Aggregate one provider call; unclassified infrastructure errors propagate.
+
+    A call that runs past `call_deadline_seconds` fails as a timeout, retryable with the
+    provider's wait only if it was waiting on a Retry-After. The
+    stream guard bounds the silence of each model call that a `ModelCallProgress` item
+    starts: `first_output_timeout_seconds` before its first output and
+    `idle_timeout_seconds` after it (None for the guard's defaults). A silent stream
+    raises `StreamStalledError`, which the host retries once, unless `showed_live_output`
+    reports output already shown: a retry could not continue it, so the call returns
+    `stream_timeout_failure()` instead.
+
+    The provider's response identity reaches only `on_response_identified`: the outcome
+    is serialized for Workflow code that may predate it. A new model call clears it with None
+    until that call names its own response. `on_finished` receives the usage that each
+    provider call reports when it finishes, an empty reply's included. It may be a plain
+    function or return an awaitable, which the call awaits before going on, so a retry's
+    backoff starts after it.
+
+    An in-context compaction request that reasons past `policy`'s limit stops there and
+    succeeds as a reply cut off at its output limit, with the answer text it has (none) and
+    estimated usage. Core answers with its cut-off retry, the standalone request.
+
+    A stream that breaks, or ends without its finished item, after it started, or a
+    compaction reply with no part, is retried from the start under the policy's
+    ``stream_retries``; the call deadline covers every attempt. When the retries are
+    spent, the retryable failure is returned, saying it was retried, and an exception the
+    provider raises unclassified is raised, for the host to handle. A retry that the
+    deadline stops before it produced output ends the call as the attempt it retried did,
+    not saying it was retried, unless the provider asked to wait.
+
+    `retry_reporter` is told of every retry the call waits for, the provider's own stream-open
+    retries included, and of `None` once a later attempt answers or the call ends. A
+    cancelled call reports nothing more: whoever cancelled it ends what it showed.
+    """
+
+    return await _execute_completion(
+        request,
+        provider,
+        live_output,
+        on_finished,
+        first_output_timeout_seconds=first_output_timeout_seconds,
+        idle_timeout_seconds=idle_timeout_seconds,
+        call_deadline_seconds=call_deadline_seconds,
+        showed_live_output=showed_live_output,
+        on_response_identified=on_response_identified,
+        stream_clock=stream_clock,
+        policy=policy,
+        operations=None,
+        retry_reporter=retry_reporter,
+    )
+
+
+async def _execute_completion(
+    request: CompletionRequest,
+    provider: CompletionProvider,
+    live_output: CompletionDeltaPublisher,
+    on_finished: CompletionFinishedHook | None,
+    *,
+    first_output_timeout_seconds: float | None,
+    idle_timeout_seconds: float | None,
+    call_deadline_seconds: float | None,
+    showed_live_output: Callable[[], bool] | None,
+    on_response_identified: Callable[[ModelResponseIdentified | None], None] | None,
+    stream_clock: StreamClock | None,
+    policy: CompletionRequestPolicy | None,
+    operations: "_ModelOperations | None",
+    retry_reporter: ModelCallRetryReporter | None,
+) -> CompletionExecutionResult:
+    """Run `execute_completion`, recording each provider call in `operations` if given."""
+
+    async with retry_notices_scope(retry_reporter) as notices:
+        resolved_policy = policy or DEFAULT_COMPLETION_REQUEST_POLICY
+        request = shape_completion_request(request, resolved_policy)
+        output = _AttemptOutput(live_output)
+        if operations is not None:
+            on_response_identified = operations.identify
+        retries = 0
+        # The failure of the latest attempt that was retried from the start.
+        cause: Exception | None = None
+        guard: StreamGuard | None = None
+        call_deadline = asyncio.timeout(call_deadline_seconds)
+        try:
+            async with call_deadline:
+                while True:
+                    guard = StreamGuard(
+                        first_output_timeout_seconds, idle_timeout_seconds, clock=stream_clock
+                    )
+                    if operations is not None:
+                        operations.start(guard)
+                    try:
+                        with activate_stream_guard(guard):
+                            outcome = await _execute_attempt(
+                                request,
+                                provider,
+                                output,
+                                on_finished,
+                                showed_live_output=showed_live_output,
+                                on_response_identified=on_response_identified,
+                                policy=resolved_policy,
+                                guard=guard,
+                                notices=notices,
+                            )
+                    except _InterruptedStreamError as interrupted:
+                        if operations is not None:
+                            operations.finish(_broken_attempt_outcome(interrupted))
+                        if retries >= resolved_policy.stream_retries:
+                            if isinstance(interrupted.error, CompletionError):
+                                return CompletionExecutionFailed(
+                                    failure=failure_after_retries(
+                                        interrupted.error.failure, retries + 1
+                                    )
+                                )
+                            raise interrupted.error from None
+                        cause = interrupted.error
+                    else:
+                        if operations is not None:
+                            operations.finish(_model_operation_outcome(outcome))
+                        if isinstance(outcome, CompletionExecutionFailed):
+                            # A retry from the start can fail before its output too.
+                            return CompletionExecutionFailed(
+                                failure=failure_after_retries(outcome.failure, retries + 1)
+                            )
+                        return outcome
+                    retries += 1
+                    delay_seconds = _stream_retry_delay_seconds(retries)
+                    logger.warning(
+                        "Retrying model completion from the start",
+                        action_id=request.action_id,
+                        retry_attempt=retries,
+                        delay_seconds=round(delay_seconds, 2),
+                        error_type=type(cause).__name__,
+                        error=str(cause),
+                    )
+                    # The failed attempt's response is not the retry's.
+                    if on_response_identified is not None:
+                        on_response_identified(None)
+                    output.start_retry()
+                    # The backoff is not the failed attempt's output (see the deadline below), also
+                    # while the retry is announced: a deadline then ends the call as that attempt.
+                    guard.hold()
+                    if notices is not None:
+                        category, detail = retry_notice(cause)
+                        delay_seconds = await notices.announce(
+                            category=category, detail=detail, delay_seconds=delay_seconds
+                        )
+                    await asyncio.sleep(delay_seconds)
+        except TimeoutError:
+            if call_deadline_seconds is not None and call_deadline.expired():
+                if notices is not None:
+                    # The deadline cuts a clear still sending; the scope's clear sends it again.
+                    await notices.cut_started_clear()
+                # Returned, not raised, so a sink records a failed call, not a cancelled one.
+                message = (
+                    f"The model call did not finish within {call_deadline_seconds / 60:g} minutes "
+                    "and was stopped."
+                )
+                retry_after = guard.retry_after_seconds if guard is not None else None
+                if retry_after is None:
+                    if cause is not None and guard is not None and not guard.output_started:
+                        # A retry cut off before it answered must not end the call worse than no
+                        # retry: the call fails as the attempt it retried did, not saying it was
+                        # retried, as the deadline may have stopped the retry before it reached
+                        # the model. The retry's own operation still ends as a timeout.
+                        if operations is not None:
+                            operations.finish(
+                                ModelOperationFailed(
+                                    failure=CompletionFailure(kind="timeout", message=message)
+                                )
+                            )
+                        if isinstance(cause, CompletionError):
+                            return CompletionExecutionFailed(failure=cause.failure)
+                        raise cause from None
+                    return CompletionExecutionFailed(
+                        failure=CompletionFailure(kind="timeout", message=message)
+                    )
+                return CompletionExecutionFailed(
+                    failure=CompletionFailure(
+                        kind="timeout",
+                        message=(
+                            f"{message} The model provider asked to retry in {retry_after:g} s."
+                        ),
+                        retryable=True,
+                        details={"retry_after_seconds": retry_after},
+                    )
+                )
+            raise
+
+
+async def _execute_attempt(
+    request: CompletionRequest,
+    provider: CompletionProvider,
+    live_output: CompletionDeltaPublisher,
+    on_finished: CompletionFinishedHook | None,
+    *,
+    showed_live_output: Callable[[], bool] | None,
+    on_response_identified: Callable[[ModelResponseIdentified | None], None] | None,
+    policy: CompletionRequestPolicy,
+    guard: StreamGuard,
+    notices: ModelCallRetryNotices | None,
+) -> CompletionExecutionResult:
+    """Run one attempt of a call; raise `_InterruptedStreamError` for a broken stream."""
+
+    reasoning_watch = _ReasoningWatch.for_request(request, policy)
+    assembler = CompletionResultAssembler(purpose=request.purpose)
+    result = None
+    usage = None
+    # Whether the model produced anything in this attempt: a later failure is
+    # retried from the start.
+    started = False
+    try:
+        stream = provider.complete(request)
+        try:
+            async for item in guard.watch(stream, starts_output=is_model_output):
+                started = True
+                if notices is not None:
+                    # The provider answered this attempt: no retry is pending any more. The
+                    # clear runs while the stream is read on, so it overlaps the model's think
+                    # time and never delays the time to first token.
+                    notices.start_clear()
+                if isinstance(item, ModelCallProgress):
+                    if item.event == "answer_started" and reasoning_watch is not None:
+                        reasoning_watch.answer_started()
+                    # A provider that makes a second model call gives it its own wait.
+                    if item.event == "call_started":
+                        if on_response_identified is not None:
+                            on_response_identified(None)
+                        guard.expect_first_output()
+                    continue
+                if result is not None:
+                    raise RuntimeError("model stream emitted data after its finished item")
+                if isinstance(item, ModelResponseIdentified):
+                    if on_response_identified is not None and (
+                        item.response_id or item.response_model
+                    ):
+                        on_response_identified(item)
+                    continue
+                if isinstance(item, ModelCompletionFinished):
+                    usage = item.usage
+                    # Before the reply is checked: an empty reply consumed its tokens too.
+                    if on_finished is not None:
+                        await _call_finished_hook(on_finished, usage)
+                    result = assembler.finish(
+                        finish_reason=item.finish_reason,
+                        usage=usage,
+                    )
+                    continue
+                assembler.push(item)
+                if notices is not None:
+                    # Clients get the clear before the output that follows it.
+                    await notices.clear()
+                await live_output.publish(item)
+                if reasoning_watch is not None and reasoning_watch.passed_limit(item):
+                    await _close_quietly(stream)
+                    result = assembler.finish(
+                        finish_reason="length",
+                        usage=CompletionUsage(
+                            input_tokens=estimate_input_tokens(request),
+                            output_tokens=reasoning_watch.estimated_tokens,
+                        ),
+                    )
+                    # The usage is estimated, so neither the outcome nor the hook reports it.
+                    if on_finished is not None:
+                        await _call_finished_hook(on_finished, None)
+                    return CompletionExecutionSucceeded(result=result)
+        except StreamStalledError:
+            if result is None:
+                raise
+            # The answer is complete; only the stream's end is missing.
+            await _close_quietly(stream)
+        if result is None:
+            # A stream cut off upstream: once it started, it is retried as a broken stream.
+            raise CompletionError(
+                CompletionFailure(
+                    kind="incomplete",
+                    message="model stream ended without a finished item",
+                    retryable=True,
+                )
+            )
+    except StreamStalledError as stalled:
+        if showed_live_output is not None and showed_live_output():
+            return CompletionExecutionFailed(failure=stream_timeout_failure(str(stalled)))
+        raise
+    except CompletionError as error:
+        # A stall or a host's own stream timeout is not a broken stream: the host decides.
+        if (
+            started
+            and result is None
+            and error.failure.retryable
+            and error.failure.kind != "timeout"
+        ):
+            # An empty reply has its finished item, so its usage is known.
+            raise _InterruptedStreamError(error, usage=usage) from error
+        return CompletionExecutionFailed(failure=error.failure)
+    except httpx.TransportError as error:
+        if started and result is None:
+            raise _InterruptedStreamError(error) from error
+        raise
+
+    return CompletionExecutionSucceeded(result=result, usage=usage)
+
+
+async def execute_observed_completion(
+    request: CompletionRequestVariant,
+    provider: CompletionProvider,
+    live_output: CompletionDeltaPublisher,
+    *,
+    sink: ObservabilitySink | None,
+    provider_name: str,
+    model: str,
+    next_attempt: Callable[[], int],
+    on_finished: CompletionFinishedHook | None = None,
+    first_output_timeout_seconds: float | None = None,
+    idle_timeout_seconds: float | None = None,
+    call_deadline_seconds: float | None = None,
+    showed_live_output: Callable[[], bool] | None = None,
+    genai_parent: GenAISpanParent | None = None,
+    stream_clock: StreamClock | None = None,
+    policy: CompletionRequestPolicy | None = None,
+    retry_reporter: ModelCallRetryReporter | None = None,
+) -> CompletionExecutionResult:
+    """Run `execute_completion` while emitting a model operation to `sink` per provider call.
+
+    Each provider call is its own model operation, so a stream retried from the start
+    records the broken attempt and the retry separately. `next_attempt` numbers them: it
+    is called once per provider call.
+    """
+
+    # Observe the request the provider receives: a standalone compaction drops its tools.
+    request = shape_completion_request(request, policy or DEFAULT_COMPLETION_REQUEST_POLICY)
+    sink = guarded_sink(sink)
+    if sink is None:
+        return await execute_completion(
+            request,
+            provider,
+            live_output,
+            on_finished=on_finished,
+            first_output_timeout_seconds=first_output_timeout_seconds,
+            idle_timeout_seconds=idle_timeout_seconds,
+            call_deadline_seconds=call_deadline_seconds,
+            showed_live_output=showed_live_output,
+            stream_clock=stream_clock,
+            policy=policy,
+            retry_reporter=retry_reporter,
+        )
+
+    description = _described_request(provider, request)
+
+    def operation_started(attempt: int) -> ModelOperationStarted:
+        return ModelOperationStarted(
+            action_id=request.action_id,
+            turn_id=request.turn_id,
+            provider=provider_name,
+            model=model,
+            purpose=request.purpose,
+            attempt=attempt,
+            request=request,
+            parent=genai_parent,
+            sampling=description.sampling,
+            output_type=description.output_type,
+        )
+
+    operations = _ModelOperations(sink, operation_started, next_attempt)
+    try:
+        outcome = await _execute_completion(
+            request,
+            provider,
+            live_output,
+            on_finished,
+            first_output_timeout_seconds=first_output_timeout_seconds,
+            idle_timeout_seconds=idle_timeout_seconds,
+            call_deadline_seconds=call_deadline_seconds,
+            showed_live_output=showed_live_output,
+            on_response_identified=None,
+            stream_clock=stream_clock,
+            policy=policy,
+            operations=operations,
+            retry_reporter=retry_reporter,
+        )
+    except asyncio.CancelledError:
+        operations.finish(ModelOperationCancelled())
+        raise
+    except Exception as error:
+        operations.finish(ModelOperationErrored(error_type=type(error).__name__))
+        raise
+    # A call deadline stops an attempt whose operation is still open.
+    operations.finish(_model_operation_outcome(outcome))
+    return outcome
+
+
+type _ModelOperationOutcome = (
+    ModelOperationCompleted | ModelOperationFailed | ModelOperationCancelled | ModelOperationErrored
+)
+
+
+@dataclass
+class _OpenOperation:
+    started: ModelOperationStarted
+    # The guard of this provider call: it times the first output of the try that produced it.
+    guard: StreamGuard
+    identity: ModelResponseIdentified | None = None
+
+
+class _ModelOperations:
+    """Record each provider call of one completion as its own model operation."""
+
+    def __init__(
+        self,
+        sink: ObservabilitySink,
+        operation_started: Callable[[int], ModelOperationStarted],
+        next_attempt: Callable[[], int],
+    ) -> None:
+        self._sink = sink
+        self._operation_started = operation_started
+        self._next_attempt = next_attempt
+        self._open: _OpenOperation | None = None
+
+    def identify(self, item: ModelResponseIdentified | None) -> None:
+        if self._open is not None:
+            self._open.identity = item
+
+    def start(self, guard: StreamGuard) -> None:
+        started = self._operation_started(self._next_attempt())
+        self._open = _OpenOperation(started=started, guard=guard)
+        self._sink.emit(started)
+
+    def finish(self, outcome: _ModelOperationOutcome) -> None:
+        """Finish the open operation, if any."""
+
+        operation = self._open
+        if operation is None:
+            return
+        self._open = None
+        self._sink.emit(
+            _model_operation_finished(
+                operation.started,
+                outcome=outcome,
+                identity=operation.identity,
+                time_to_first_token_seconds=operation.guard.time_to_first_output,
+            )
+        )
+
+
+def _model_operation_outcome(outcome: CompletionExecutionResult) -> _ModelOperationOutcome:
+    if isinstance(outcome, CompletionExecutionSucceeded):
+        return ModelOperationCompleted(response=outcome.result, usage=outcome.usage)
+    return ModelOperationFailed(failure=outcome.failure)
+
+
+def _broken_attempt_outcome(interrupted: "_InterruptedStreamError") -> _ModelOperationOutcome:
+    if isinstance(interrupted.error, CompletionError):
+        return ModelOperationFailed(failure=interrupted.error.failure, usage=interrupted.usage)
+    return ModelOperationErrored(error_type=type(interrupted.error).__name__)
+
+
+class _ReasoningWatch:
+    """Track an in-context compaction reply's reasoning against the policy's limit.
+
+    Only a reply that is still reasoning is stopped: once answer text or a tool call
+    arrives, what the model writes is kept whatever its reasoning cost. Reasoning in the
+    provider event that starts the answer is not counted: an `"answer_started"` progress
+    item comes before it. It stops on the reasoning item that takes the count past the
+    limit, and that item is kept, as in the local harness. Redacted reasoning is still
+    reasoning, so it keeps the watch on, but it is not counted: its opaque size has no
+    token meaning.
+    """
+
+    def __init__(self, limit_tokens: int) -> None:
+        self._limit_tokens = limit_tokens
+        self._reasoning_bytes = 0
+        self._answering = False
+
+    @classmethod
+    def for_request(
+        cls, request: CompletionRequest, policy: CompletionRequestPolicy
+    ) -> "_ReasoningWatch | None":
+        limit_tokens = compaction_reasoning_limit_tokens(request, policy)
+        return None if limit_tokens is None else cls(limit_tokens)
+
+    @property
+    def estimated_tokens(self) -> int:
+        return approximate_tokens(self._reasoning_bytes)
+
+    def answer_started(self) -> None:
+        """Stop counting: the provider event that follows starts the answer."""
+        self._answering = True
+
+    def passed_limit(self, item: ModelCompletionDelta) -> bool:
+        """Count ``item`` and return whether the reply should stop after it."""
+
+        if self._answering:
+            return False
+        if isinstance(item, ModelReasoningTextDelta):
+            item_bytes = len(item.text.encode())
+        elif isinstance(item, ModelReasoningSummaryDelta):
+            item_bytes = len(item.summary.encode())
+        elif isinstance(item, ModelReasoningRedactedDelta):
+            # Still reasoning, but its opaque size has no token meaning.
+            return False
+        else:
+            self._answering = True
+            return False
+        self._reasoning_bytes += item_bytes
+        return self.estimated_tokens > self._limit_tokens
+
+
+class _InterruptedStreamError(Exception):
+    """A retryable failure after the model started answering, an empty reply included."""
+
+    def __init__(self, error: Exception, *, usage: CompletionUsage | None = None) -> None:
+        super().__init__(str(error))
+        self.error = error
+        self.usage = usage
+
+
+class _AttemptOutput:
+    """Forward live deltas and drop those of a failed attempt before a retry."""
+
+    def __init__(self, live_output: CompletionDeltaPublisher) -> None:
+        self._live_output = live_output
+        self._published = False
+        self._muted = False
+
+    def start_retry(self) -> None:
+        if not self._published:
+            return
+        self._published = False
+        if isinstance(self._live_output, RestartableCompletionDeltaPublisher):
+            self._live_output.restart()
+            return
+        self._muted = True
+
+    async def publish(self, delta: ModelCompletionDelta) -> None:
+        if self._muted:
+            return
+        self._published = True
+        await self._live_output.publish(delta)
+
+
+_INITIAL_RETRY_DELAY_SECONDS = 0.5
+_RETRY_BACKOFF = 1.5
+_MAX_RETRY_DELAY_SECONDS = 30.0
+_MAX_RETRY_JITTER_SECONDS = 1.0
+
+
+def _stream_retry_delay_seconds(retry_attempt: int) -> float:
+    backoff = _INITIAL_RETRY_DELAY_SECONDS * _RETRY_BACKOFF ** min(retry_attempt - 1, 16)
+    jitter = random.uniform(0, _MAX_RETRY_JITTER_SECONDS)  # noqa: S311 - retry spacing, not security
+    return min(backoff + jitter, _MAX_RETRY_DELAY_SECONDS)
+
+
+_STREAM_CLOSE_TIMEOUT_SECONDS = 5.0
+
+
+async def _close_quietly(stream: AsyncIterator[CompletionStreamItem]) -> None:
+    aclose = getattr(stream, "aclose", None)
+    if aclose is None:
+        return
+    # A close error or a close that hangs must not replace the reply already decided.
+    close_deadline = asyncio.timeout(_STREAM_CLOSE_TIMEOUT_SECONDS)
+    try:
+        async with close_deadline:
+            await aclose()
+    except Exception:
+        if close_deadline.expired():
+            logger.warning(
+                "Model stream did not close in time and was left open",
+                timeout_seconds=_STREAM_CLOSE_TIMEOUT_SECONDS,
+                error_type=TimeoutError.__name__,
+            )
+
+
+type _CloseErrorPolicy = Literal["raise", "log"]
+"""What a provider stream's close failure does after the stream ended without an error."""
+
+# The close failures (after an errored or a completed stream, and the error type) already
+# logged as a warning by `close_errors="log"`, for the whole process, as for sinks: a provider
+# whose close always fails would warn on every call.
+_warned_close_failures: set[tuple[bool, str]] = set()
+
+
+async def close_provider_stream(
+    stream: object,
+    *,
+    keep_active_error: bool,
+    timeout_seconds: float | None = None,
+    close_errors: _CloseErrorPolicy = "raise",
+) -> None:
+    """Close a provider's model stream, waiting at most `timeout_seconds`.
+
+    Every Host's provider wrapper closes the stream it read with this, so a close that hangs
+    never holds a Turn: the stream is left open after the timeout (`_STREAM_CLOSE_TIMEOUT_SECONDS`
+    when None), and the timeout is logged, never raised. Raising it would fail a completed
+    call, which the Workflow host retries as a new model call. Any other close failure is
+    logged when the stream ended with an error (a stall, a failed completion or a
+    cancellation), so it does not replace that error. After a stream that ended without an
+    error, `close_errors="raise"` raises it, and `close_errors="log"` logs it so the call keeps
+    its result. Close failures are logged by type only (a warning once per type with
+    `close_errors="log"`, then at debug level), never with their message.
+
+    With `close_errors="log"`, a cancellation of the caller's task propagates even when the
+    close turned it into another error, whatever ended the stream, and a `CancelledError` the
+    close raises by itself, while nothing cancels the task, is a close failure like any other.
+    With `close_errors="raise"`, a close's `CancelledError` always propagates, and an error the
+    close turned a cancellation into is raised as is.
+    """
+    close = getattr(stream, "aclose", None)
+    if close is None:
+        return
+    timeout = _STREAM_CLOSE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    close_deadline = asyncio.timeout(timeout)
+    try:
+        async with close_deadline:
+            await close()
+    except asyncio.CancelledError as error:
+        # The timeout turns its own cancellation into TimeoutError, so this is a cancellation
+        # of the task, which propagates, or one the close raised by itself.
+        if close_errors == "raise" or task_is_cancelling():
+            raise
+        _log_close_failure(error, keep_active_error=keep_active_error, deduplicate=True)
+    except Exception as error:
+        if close_deadline.expired():
+            logger.warning(
+                "Harness model stream did not close in time and was left open",
+                timeout_seconds=timeout,
+                error_type=TimeoutError.__name__,
+            )
+            return
+        if close_errors == "log" and task_is_cancelling():
+            # The close turned the task's cancellation into this error: keep the cancellation,
+            # also over the error that ended the stream.
+            raise asyncio.CancelledError from error
+        if not keep_active_error and close_errors == "raise":
+            raise
+        _log_close_failure(
+            error, keep_active_error=keep_active_error, deduplicate=close_errors == "log"
+        )
+
+
+def task_is_cancelling() -> bool:
+    """Whether the current task was cancelled, even when the cancel was caught."""
+
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
+def _log_close_failure(error: BaseException, *, keep_active_error: bool, deduplicate: bool) -> None:
+    error_type = type(error).__name__
+    log = logger.warning
+    if deduplicate:
+        failure = (keep_active_error, error_type)
+        log = logger.debug if failure in _warned_close_failures else logger.warning
+        _warned_close_failures.add(failure)
+    # The error's message and traceback are left out on purpose: a provider error can quote
+    # content.
+    if keep_active_error:
+        log(
+            "Harness model stream failed to close after the attempt ended with an error",
+            error_type=error_type,
+        )
+        return
+    log(
+        "Harness model stream failed to close after a completed call; the call keeps its result",
+        error_type=error_type,
+    )
+
+
+class ProgressWatchedProvider(DescribedCompletionProvider):
+    """Record each provider call of one model attempt, and every item it streams, in `progress`.
+
+    Every Host wraps the attempt's provider in this, so all Hosts read output the same way. A
+    caller that stops reading closes the stream; the provider's closes with it within
+    `close_timeout_seconds`, and its close error never replaces the error that ended the
+    stream. `close_errors` says what a close error does after a stream that ended without one
+    (see `close_provider_stream`).
+    """
+
+    def __init__(
+        self,
+        provider: CompletionProvider,
+        progress: ModelAttemptProgress,
+        *,
+        close_timeout_seconds: float | None = None,
+        close_errors: _CloseErrorPolicy = "raise",
+    ) -> None:
+        self._provider = provider
+        self._progress = progress
+        self._close_timeout_seconds = close_timeout_seconds
+        self._close_errors: _CloseErrorPolicy = close_errors
+
+    def complete(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
+        return self._watch(request)
+
+    def describe_request(self, request: CompletionRequest) -> CompletionRequestDescription:
+        return describe_completion_request(self._provider, request)
+
+    async def _watch(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
+        self._progress.record_call()
+        stream = aiter(self._provider.complete(request))
+        ended_with_error = False
+        try:
+            async for item in stream:
+                self._progress.record_item(item)
+                yield item
+        except BaseException:
+            ended_with_error = True
+            raise
+        finally:
+            await close_provider_stream(
+                stream,
+                keep_active_error=ended_with_error,
+                timeout_seconds=self._close_timeout_seconds,
+                close_errors=self._close_errors,
+            )
+
+
+def _described_request(
+    provider: CompletionProvider, request: CompletionRequestVariant
+) -> CompletionRequestDescription:
+    """Read the request a built-in provider describes; an extension's request is its own.
+
+    The description only feeds telemetry, so one that fails to read, or that is not a
+    `CompletionRequestDescription`, is left off the span rather than stopping the completion.
+    """
+    try:
+        description = describe_completion_request(provider, request)
+    except Exception as error:
+        logger.debug("Completion request description failed", error_type=type(error).__name__)
+        return CompletionRequestDescription()
+    if not isinstance(description, CompletionRequestDescription):
+        logger.debug(
+            "Completion request description ignored", result_type=type(description).__name__
+        )
+        return CompletionRequestDescription()
+    return description
+
+
+def _model_operation_finished(
+    started: ModelOperationStarted,
+    *,
+    outcome: _ModelOperationOutcome,
+    identity: ModelResponseIdentified | None,
+    time_to_first_token_seconds: float | None,
+) -> ModelOperationFinished:
+    return ModelOperationFinished(
+        action_id=started.action_id,
+        turn_id=started.turn_id,
+        provider=started.provider,
+        model=started.model,
+        purpose=started.purpose,
+        attempt=started.attempt,
+        outcome=outcome,
+        response_id=None if identity is None else identity.response_id,
+        response_model=None if identity is None else identity.response_model,
+        time_to_first_token_seconds=time_to_first_token_seconds,
+    )
+
+
+__all__ = [
+    "CompletionDeltaPublisher",
+    "RestartableCompletionDeltaPublisher",
+    "StreamStalledError",
+    "close_provider_stream",
+    "execute_completion",
+    "execute_observed_completion",
+    "stream_timeout_failure",
+    "task_is_cancelling",
+]

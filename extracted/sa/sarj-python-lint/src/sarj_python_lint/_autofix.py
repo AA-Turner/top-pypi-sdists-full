@@ -539,13 +539,11 @@ def _statement_pairs(context: PythonFileContext) -> Iterator[tuple[ast.stmt, ast
 def _walrus_fix(source: _Source, diagnostic: Diagnostic) -> list[TextEdit]:
     for assignment, condition in _statement_pairs(source.context):
         match assignment, condition:
-            case _, ast.If(test=ast.Compare(ops=[ast.Is()])):
-                continue
             case ast.Assign(targets=[ast.Name() as target]), ast.If():
                 pass
             case _:
                 continue
-        if not _at(assignment, diagnostic) or source.comments_between(assignment.lineno, condition.lineno):
+        if not _at(assignment, diagnostic) or source.comments_between(assignment.lineno, condition.test.lineno - 1):
             continue
         references = [node for node in ast.walk(condition.test) if isinstance(node, ast.Name) and node.id == target.id]
         if len(references) != 1 or (statement_span := source.full_statement(assignment)) is None:
@@ -1484,6 +1482,10 @@ _BUILDERS: Final[dict[str, Callable[[_Source, Diagnostic], list[TextEdit]]]] = {
     "SARJ567": _native_fix,
     "SARJ592": _native_fix,
     "SARJ607": _native_fix,
+    "SARJ752": _native_fix,
+    "SARJ618": _native_fix,
+    "SARJ530": _native_fix,
+    "SARJ645": _native_fix,
     "SARJ477": _parameter_fix,
     "SARJ488": _exception_fix,
     "SARJ504": _jwt_fix,

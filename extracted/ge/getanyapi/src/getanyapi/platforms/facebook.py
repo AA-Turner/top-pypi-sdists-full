@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -93,7 +94,7 @@ class FacebookAdsSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Keyword to search the Meta Ad Library for (e.g. "protein powder")."""
-    requireFields: NotRequired[list[Literal["totalResults"]]]
+    requireFields: NotRequired[list[Literal["totalResults"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `totalResults`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an ad that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     searchType: NotRequired[Literal["keyword_unordered", "keyword_exact_phrase"]]
     """Match mode for the query: loose keyword match (keyword_unordered, the default) or exact phrase (keyword_exact_phrase)."""
@@ -244,7 +245,7 @@ class FacebookGroupPostsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["sharedPostText"]]]
+    requireFields: NotRequired[list[Literal["sharedPostText"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `sharedPostText`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sort: NotRequired[
         Literal[
@@ -348,7 +349,9 @@ class FacebookPageContactInput(TypedDict, total=False):
     """Facebook Page URL or page ID to look up (e.g. https://www.facebook.com/nasa). A link to a post, video, photo or reels tab on a page is read as that page. A link to Facebook's own business, about, marketplace, fb-answers, videos, photos or reels section, a pages link without the page's id, or profile.php without its id= names no page and is refused as invalid input, with no charge."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["adStatus", "createdUtc", "followers"]]]
+    requireFields: NotRequired[
+        list[Literal["adStatus", "createdUtc", "followers"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `createdUtc` or `adStatus`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a page that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -382,7 +385,9 @@ class FacebookPhotosInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["imageHeight", "imageWidth", "nextPageId"]]]
+    requireFields: NotRequired[
+        list[Literal["imageHeight", "imageWidth", "nextPageId"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `imageWidth`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a photo that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -409,6 +414,7 @@ class FacebookPostInput(TypedDict, total=False):
                 "videoUrl",
                 "views",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `videoUrl` or `views`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -431,7 +437,7 @@ class FacebookPostCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["feedbackId", "hasNextPage"]]]
+    requireFields: NotRequired[list[Literal["feedbackId", "hasNextPage"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `feedbackId` or `hasNextPage`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a comment that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -501,7 +507,7 @@ class FacebookProfilePostsInput(TypedDict, total=False):
     """Facebook page id."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["sharedPostText", "shares"]]]
+    requireFields: NotRequired[list[Literal["sharedPostText", "shares"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `shares`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -530,6 +536,7 @@ class FacebookProfileReelsInput(TypedDict, total=False):
                 "shares",
                 "videoUrl",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `feedbackId` or `authorVerified`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -590,7 +597,9 @@ class FacebookSearchPostsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Keyword or phrase to search Facebook posts for (e.g. 'product launch')."""
-    requireFields: NotRequired[list[Literal["albumPreview", "imagesCount", "type"]]]
+    requireFields: NotRequired[
+        list[Literal["albumPreview", "imagesCount", "type"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `imagesCount` or `albumPreview`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -2880,7 +2889,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_details", dict(input), options
         )
-        return RunResult[FacebookAdDetailsData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdDetailsData)
 
     def ad_details_full(
         self,
@@ -2899,7 +2908,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_details_full", dict(input), options
         )
-        return RunResult[FacebookAdDetailsFullData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdDetailsFullData)
 
     def ad_transcript(
         self,
@@ -2918,7 +2927,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_transcript", dict(input), options
         )
-        return RunResult[FacebookAdTranscriptData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdTranscriptData)
 
     def ads_search(
         self,
@@ -2937,7 +2946,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ads_search", dict(input), options
         )
-        return RunResult[FacebookAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdsSearchData)
 
     def iter_ads_search(
         self,
@@ -2979,7 +2988,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.comment_replies", dict(input), options
         )
-        return RunResult[FacebookCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, FacebookCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -3022,7 +3031,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.company_ads", dict(input), options
         )
-        return RunResult[FacebookCompanyAdsData].model_validate(raw)
+        return parse_run_result(raw, FacebookCompanyAdsData)
 
     def iter_company_ads(
         self,
@@ -3064,7 +3073,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.event_details", dict(input), options
         )
-        return RunResult[FacebookEventDetailsData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventDetailsData)
 
     def events(
         self,
@@ -3083,7 +3092,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.events", dict(input), options
         )
-        return RunResult[FacebookEventsData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventsData)
 
     def iter_events(
         self,
@@ -3125,7 +3134,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.events_search", dict(input), options
         )
-        return RunResult[FacebookEventsSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventsSearchData)
 
     def iter_events_search(
         self,
@@ -3167,7 +3176,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.followers", dict(input), options
         )
-        return RunResult[FacebookFollowersData].model_validate(raw)
+        return parse_run_result(raw, FacebookFollowersData)
 
     def group_posts(
         self,
@@ -3186,7 +3195,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.group_posts", dict(input), options
         )
-        return RunResult[FacebookGroupPostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookGroupPostsData)
 
     def iter_group_posts(
         self,
@@ -3229,7 +3238,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace", dict(input), options
         )
-        return RunResult[FacebookMarketplaceData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceData)
 
     def iter_marketplace(
         self,
@@ -3271,7 +3280,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_item", dict(input), options
         )
-        return RunResult[FacebookMarketplaceItemData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceItemData)
 
     def marketplace_location_search(
         self,
@@ -3290,7 +3299,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_location_search", dict(input), options
         )
-        return RunResult[FacebookMarketplaceLocationSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceLocationSearchData)
 
     def page_contact(
         self,
@@ -3309,7 +3318,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.page_contact", dict(input), options
         )
-        return RunResult[FacebookPageContactData].model_validate(raw)
+        return parse_run_result(raw, FacebookPageContactData)
 
     def page_lookup(
         self,
@@ -3331,7 +3340,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.page_lookup", dict(input), options
         )
-        return RunResult[FacebookPageLookupData].model_validate(raw)
+        return parse_run_result(raw, FacebookPageLookupData)
 
     def photos(
         self,
@@ -3350,7 +3359,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.photos", dict(input), options
         )
-        return RunResult[FacebookPhotosData].model_validate(raw)
+        return parse_run_result(raw, FacebookPhotosData)
 
     def iter_photos(
         self,
@@ -3392,7 +3401,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post", dict(input), options
         )
-        return RunResult[FacebookPostData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostData)
 
     def post_comments(
         self,
@@ -3411,7 +3420,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post_comments", dict(input), options
         )
-        return RunResult[FacebookPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -3453,7 +3462,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post_transcript", dict(input), options
         )
-        return RunResult[FacebookPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostTranscriptData)
 
     def profile(
         self,
@@ -3472,7 +3481,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile", dict(input), options
         )
-        return RunResult[FacebookProfileData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileData)
 
     def profile_events(
         self,
@@ -3491,7 +3500,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_events", dict(input), options
         )
-        return RunResult[FacebookProfileEventsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileEventsData)
 
     def iter_profile_events(
         self,
@@ -3533,7 +3542,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_posts", dict(input), options
         )
-        return RunResult[FacebookProfilePostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfilePostsData)
 
     def iter_profile_posts(
         self,
@@ -3575,7 +3584,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_reels", dict(input), options
         )
-        return RunResult[FacebookProfileReelsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileReelsData)
 
     def iter_profile_reels(
         self,
@@ -3618,7 +3627,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_companies", dict(input), options
         )
-        return RunResult[FacebookSearchCompaniesData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchCompaniesData)
 
     def search_pages(
         self,
@@ -3637,7 +3646,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_pages", dict(input), options
         )
-        return RunResult[FacebookSearchPagesData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchPagesData)
 
     def search_posts(
         self,
@@ -3656,7 +3665,7 @@ class FacebookNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_posts", dict(input), options
         )
-        return RunResult[FacebookSearchPostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchPostsData)
 
 
 class AsyncFacebookNamespace:
@@ -3682,7 +3691,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_details", dict(input), options
         )
-        return RunResult[FacebookAdDetailsData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdDetailsData)
 
     async def ad_details_full(
         self,
@@ -3701,7 +3710,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_details_full", dict(input), options
         )
-        return RunResult[FacebookAdDetailsFullData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdDetailsFullData)
 
     async def ad_transcript(
         self,
@@ -3720,7 +3729,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_transcript", dict(input), options
         )
-        return RunResult[FacebookAdTranscriptData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdTranscriptData)
 
     async def ads_search(
         self,
@@ -3739,7 +3748,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ads_search", dict(input), options
         )
-        return RunResult[FacebookAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookAdsSearchData)
 
     def iter_ads_search(
         self,
@@ -3781,7 +3790,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.comment_replies", dict(input), options
         )
-        return RunResult[FacebookCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, FacebookCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -3824,7 +3833,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.company_ads", dict(input), options
         )
-        return RunResult[FacebookCompanyAdsData].model_validate(raw)
+        return parse_run_result(raw, FacebookCompanyAdsData)
 
     def iter_company_ads(
         self,
@@ -3866,7 +3875,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.event_details", dict(input), options
         )
-        return RunResult[FacebookEventDetailsData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventDetailsData)
 
     async def events(
         self,
@@ -3885,7 +3894,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.events", dict(input), options
         )
-        return RunResult[FacebookEventsData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventsData)
 
     def iter_events(
         self,
@@ -3927,7 +3936,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.events_search", dict(input), options
         )
-        return RunResult[FacebookEventsSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookEventsSearchData)
 
     def iter_events_search(
         self,
@@ -3969,7 +3978,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.followers", dict(input), options
         )
-        return RunResult[FacebookFollowersData].model_validate(raw)
+        return parse_run_result(raw, FacebookFollowersData)
 
     async def group_posts(
         self,
@@ -3988,7 +3997,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.group_posts", dict(input), options
         )
-        return RunResult[FacebookGroupPostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookGroupPostsData)
 
     def iter_group_posts(
         self,
@@ -4031,7 +4040,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace", dict(input), options
         )
-        return RunResult[FacebookMarketplaceData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceData)
 
     def iter_marketplace(
         self,
@@ -4073,7 +4082,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_item", dict(input), options
         )
-        return RunResult[FacebookMarketplaceItemData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceItemData)
 
     async def marketplace_location_search(
         self,
@@ -4092,7 +4101,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_location_search", dict(input), options
         )
-        return RunResult[FacebookMarketplaceLocationSearchData].model_validate(raw)
+        return parse_run_result(raw, FacebookMarketplaceLocationSearchData)
 
     async def page_contact(
         self,
@@ -4111,7 +4120,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.page_contact", dict(input), options
         )
-        return RunResult[FacebookPageContactData].model_validate(raw)
+        return parse_run_result(raw, FacebookPageContactData)
 
     async def page_lookup(
         self,
@@ -4133,7 +4142,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.page_lookup", dict(input), options
         )
-        return RunResult[FacebookPageLookupData].model_validate(raw)
+        return parse_run_result(raw, FacebookPageLookupData)
 
     async def photos(
         self,
@@ -4152,7 +4161,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.photos", dict(input), options
         )
-        return RunResult[FacebookPhotosData].model_validate(raw)
+        return parse_run_result(raw, FacebookPhotosData)
 
     def iter_photos(
         self,
@@ -4194,7 +4203,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post", dict(input), options
         )
-        return RunResult[FacebookPostData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostData)
 
     async def post_comments(
         self,
@@ -4213,7 +4222,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post_comments", dict(input), options
         )
-        return RunResult[FacebookPostCommentsData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostCommentsData)
 
     def iter_post_comments(
         self,
@@ -4255,7 +4264,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.post_transcript", dict(input), options
         )
-        return RunResult[FacebookPostTranscriptData].model_validate(raw)
+        return parse_run_result(raw, FacebookPostTranscriptData)
 
     async def profile(
         self,
@@ -4274,7 +4283,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile", dict(input), options
         )
-        return RunResult[FacebookProfileData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileData)
 
     async def profile_events(
         self,
@@ -4293,7 +4302,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_events", dict(input), options
         )
-        return RunResult[FacebookProfileEventsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileEventsData)
 
     def iter_profile_events(
         self,
@@ -4335,7 +4344,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_posts", dict(input), options
         )
-        return RunResult[FacebookProfilePostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfilePostsData)
 
     def iter_profile_posts(
         self,
@@ -4377,7 +4386,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_reels", dict(input), options
         )
-        return RunResult[FacebookProfileReelsData].model_validate(raw)
+        return parse_run_result(raw, FacebookProfileReelsData)
 
     def iter_profile_reels(
         self,
@@ -4420,7 +4429,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_companies", dict(input), options
         )
-        return RunResult[FacebookSearchCompaniesData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchCompaniesData)
 
     async def search_pages(
         self,
@@ -4439,7 +4448,7 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_pages", dict(input), options
         )
-        return RunResult[FacebookSearchPagesData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchPagesData)
 
     async def search_posts(
         self,
@@ -4458,4 +4467,4 @@ class AsyncFacebookNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.search_posts", dict(input), options
         )
-        return RunResult[FacebookSearchPostsData].model_validate(raw)
+        return parse_run_result(raw, FacebookSearchPostsData)

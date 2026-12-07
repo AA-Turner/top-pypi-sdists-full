@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-haliax
-Version: 0.2.432.dev47662595949
+Version: 0.2.436.dev47864636549
 Summary: Named Tensors for Legible Deep Learning in JAX
 Project-URL: Homepage, https://github.com/stanford-crfm/haliax
 Project-URL: Bug Tracker, https://github.com/stanford-crfm/haliax/issues/

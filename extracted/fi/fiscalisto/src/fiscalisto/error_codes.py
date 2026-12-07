@@ -450,7 +450,7 @@ class ErrorCode:
     """La factura recurrente está en pausa: reanúdela con active: true para timbrarla."""
 
     REGIME_NOT_APPLICABLE: Final = "regime_not_applicable"
-    """Ese emisor no presenta la declaración anual de persona moral del régimen general: es persona física, RESICO, no lucrativa o tiene otro régimen de ISR en Impuestos."""
+    """Ese emisor no presenta la declaración anual que calcula esa ruta: la de persona moral del régimen general, la de persona moral del RESICO, la de persona moral con fines no lucrativos (603) o la de persona física. El mensaje dice cuál le toca."""
 
     REMINDER_NOT_PENDING: Final = "reminder_not_pending"
     """Ese recordatorio ya no está pendiente para mandarse por WhatsApp: ya se mandó, le pagaron o cambió la ficha del cliente. Vuelva a leer GET /v1/collection_reminders."""
@@ -532,6 +532,9 @@ class ErrorCode:
 
     SUPPLIER_INVOICE_INVALID: Final = "supplier_invoice_invalid"
     """La factura del proveedor no admite eso en su estado (por ejemplo, programar una que no está aprobada, una fecha de pago pasada o marcar pagada una ya pagada), o el SAT la reporta cancelada. El mensaje dice por qué."""
+
+    SUPPLIER_REQUIREMENT_CHANGED: Final = "supplier_requirement_changed"
+    """Mandó el revision de lo que revisó, pero el proveedor subió otro archivo (o cambió su respuesta) después. No se aprobó ni rechazó: lea otra vez GET /v1/portal_suppliers/{id}/requirements (o GET /v1/portal_suppliers/{id} para aprobar su alta), revise el nuevo y mande su revision."""
 
     TAG_EXISTS: Final = "tag_exists"
     """Ya hay una etiqueta con ese nombre (sin importar mayúsculas ni acentos): el mensaje trae su id (tag_…)."""
@@ -760,6 +763,7 @@ ErrorCodeValue = Literal[
     "store_platform_unavailable",
     "substitution_unsupported",
     "supplier_invoice_invalid",
+    "supplier_requirement_changed",
     "tag_exists",
     "tag_limit",
     "team_change_requires_app",

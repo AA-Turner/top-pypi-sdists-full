@@ -16,6 +16,9 @@ from .fixtures import (
 )
 from .utils import create_test_worker
 
+# Not an execution_timeout: on the time-skipping server it elapses in real time while a workflow task runs.
+_FAIL_ON_ANY_ERROR: list[type[BaseException]] = [Exception]
+
 
 class SimpleInput(BaseModel):
     message: str
@@ -506,14 +509,18 @@ class TestOptionalUnionInputWorkflow:
     @pytest.mark.asyncio
     async def test_none_input(self, temporal_env: Any) -> None:
         """Passing None (null payload) should resolve to params=None in the handler."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowWithOptionalUnionInput], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowWithOptionalUnionInput],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowWithOptionalUnionInput)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 None,
                 id="test-optional-union-none",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "none"
@@ -595,14 +602,18 @@ class TestNoParamWorkflow:
     @pytest.mark.asyncio
     async def test_no_params_none(self, temporal_env: Any) -> None:
         """Workflow with no params, started with None."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowNoParams], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowNoParams],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowNoParams)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 None,
                 id="test-no-params-none",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "no_params"
@@ -717,14 +728,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_int_zero_as_raw_arg(self, temporal_env: Any) -> None:
         """Falsy int 0 passed as raw arg must not break the workflow."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleIntDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleIntDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleIntDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 0,
                 id="test-raw-int-zero",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "value:0"
@@ -732,14 +747,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_int_nonzero_as_raw_arg(self, temporal_env: Any) -> None:
         """Truthy int passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleIntDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleIntDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleIntDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 42,
                 id="test-raw-int-nonzero",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "value:42"
@@ -747,14 +766,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_empty_string_as_raw_arg(self, temporal_env: Any) -> None:
         """Falsy empty string passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleStrDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleStrDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleStrDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 "",
                 id="test-raw-empty-str",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "text:"
@@ -762,14 +785,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_nonempty_string_as_raw_arg(self, temporal_env: Any) -> None:
         """Truthy string passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleStrDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleStrDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleStrDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 "hello",
                 id="test-raw-nonempty-str",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "text:hello"
@@ -777,14 +804,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_false_as_raw_arg(self, temporal_env: Any) -> None:
         """Falsy False passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleBoolDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleBoolDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleBoolDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 False,
                 id="test-raw-false",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "flag:False"
@@ -792,14 +823,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_true_as_raw_arg(self, temporal_env: Any) -> None:
         """Truthy True passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleBoolDefault], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleBoolDefault],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleBoolDefault)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 True,
                 id="test-raw-true",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "flag:True"
@@ -807,14 +842,18 @@ class TestRawPositionalArg:
     @pytest.mark.asyncio
     async def test_string_as_raw_arg_for_required_param(self, temporal_env: Any) -> None:
         """Required string param passed as raw arg."""
-        async with create_test_worker(temporal_env, workflows=[WorkflowSingleRequiredStr], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[WorkflowSingleRequiredStr],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(WorkflowSingleRequiredStr)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 "Alice",
                 id="test-raw-required-str",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "name:Alice"
@@ -900,6 +939,7 @@ class TestContinueAsNewBaseModelInstance:
             temporal_env,
             workflows=[WorkflowContinueAsNewRecursive],
             activities=[fetch_page],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
         ):
             workflow_def = get_workflow_definition(WorkflowContinueAsNewRecursive)
             handle = await temporal_env.client.start_workflow(
@@ -907,7 +947,6 @@ class TestContinueAsNewBaseModelInstance:
                 PageState(offset=100, total=100).model_dump(),
                 id="test-continue-as-new-basemodel",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["total"] == 200
@@ -999,14 +1038,18 @@ class TestContinueAsNewParameterVariety:
 
     @pytest.mark.asyncio
     async def test_int_with_initial_value(self, temporal_env: Any) -> None:
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewIntCounter], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewIntCounter],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewIntCounter)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 IntCounterState(count=1).model_dump(),
                 id="test-can-int",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == 3
@@ -1014,56 +1057,72 @@ class TestContinueAsNewParameterVariety:
     @pytest.mark.asyncio
     async def test_int_with_default(self, temporal_env: Any) -> None:
         """Start with default count=0."""
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewIntCounter], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewIntCounter],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewIntCounter)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 IntCounterState().model_dump(),
                 id="test-can-int-default",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == 3
 
     @pytest.mark.asyncio
     async def test_str_required(self, temporal_env: Any) -> None:
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewStrAccumulator], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewStrAccumulator],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewStrAccumulator)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 StrAccumulatorState(text="ab").model_dump(),
                 id="test-can-str",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "abxxx"
 
     @pytest.mark.asyncio
     async def test_bool_with_default(self, temporal_env: Any) -> None:
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewBoolFlipper], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewBoolFlipper],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewBoolFlipper)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 BoolFlipperState(flag=False).model_dump(),
                 id="test-can-bool",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] is True
 
     @pytest.mark.asyncio
     async def test_multi_param(self, temporal_env: Any) -> None:
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewMultiParam], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewMultiParam],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewMultiParam)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 MultiParamState(x=0, y=0, label="go").model_dump(),
                 id="test-can-multi",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "go++:2:20"
@@ -1075,6 +1134,7 @@ class TestContinueAsNewParameterVariety:
             temporal_env,
             workflows=[WorkflowContinueAsNewRecursive],
             activities=[fetch_page],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
         ):
             workflow_def = get_workflow_definition(WorkflowContinueAsNewRecursive)
             handle = await temporal_env.client.start_workflow(
@@ -1082,21 +1142,24 @@ class TestContinueAsNewParameterVariety:
                 PageState(offset=100, total=100).model_dump(),
                 id="test-can-basemodel",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["total"] == 200
 
     @pytest.mark.asyncio
     async def test_union(self, temporal_env: Any) -> None:
-        async with create_test_worker(temporal_env, workflows=[ContinueAsNewUnionInput], activities=[]):
+        async with create_test_worker(
+            temporal_env,
+            workflows=[ContinueAsNewUnionInput],
+            activities=[],
+            workflow_failure_exception_types=_FAIL_ON_ANY_ERROR,
+        ):
             workflow_def = get_workflow_definition(ContinueAsNewUnionInput)
             handle = await temporal_env.client.start_workflow(
                 workflow_def.name,
                 PromptInput(prompt="hello").model_dump(),
                 id="test-can-union",
                 task_queue="test-task-queue",
-                execution_timeout=timedelta(seconds=5),
             )
             result = await handle.result()
             assert result["result"] == "count:5"

@@ -31,6 +31,10 @@ class JobSummary(BaseModel):
     :type created_by: str
     :param name: name
     :type name: str
+    :param title: The job's display title: its name, unless a rename set another.
+    :type title: str
+    :param is_hosted: Whether Harbor Hub launched the job and ran its trials on hosted infrastructure, rather than a client uploading its results. Set when the job is created and never changed.
+    :type is_hosted: bool
     :param state: state
     :type state: RunState
     :param rollouts: rollouts
@@ -65,6 +69,12 @@ class JobSummary(BaseModel):
     organization_id: str = Field(description="Owning organization UUID.")
     created_by: str = Field(description="User who created this job.")
     name: str
+    title: str = Field(
+        description="The job's display title: its name, unless a rename set another."
+    )
+    is_hosted: bool = Field(
+        description="Whether Harbor Hub launched the job and ran its trials on hosted infrastructure, rather than a client uploading its results. Set when the job is created and never changed."
+    )
     state: RunState
     rollouts: TrialCounts
     trials: Optional[TrialCounts] = Field(default=None)

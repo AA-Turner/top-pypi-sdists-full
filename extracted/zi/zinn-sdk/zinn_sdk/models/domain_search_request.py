@@ -20,10 +20,15 @@ class DomainSearchRequest:
             expands to the catalogue's most popular extensions — the top ten on the public endpoint and the top twenty-five
             on this one — and NOT to every offered extension, which is 2,000+ and exceeds the per-request candidate cap.
             Example: ['com', 'net', 'io'].
+        include_alternatives (bool | Unset): P2b-020: for a full FQDN (`acme.com`) also check the same name on up to ten
+            other common endings (`acme.net`, `acme.org`, … in the catalogue's ranking), listed after the typed name. No
+            effect on a bare name, on a subdomain, or when `tlds` is given. Off by default so a caller re-checking one name
+            before paying waits on one answer. Default: False.
     """
 
     query: str
     tlds: list[str] | Unset = UNSET
+    include_alternatives: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +37,8 @@ class DomainSearchRequest:
         tlds: list[str] | Unset = UNSET
         if not isinstance(self.tlds, Unset):
             tlds = self.tlds
+
+        include_alternatives = self.include_alternatives
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -42,6 +49,8 @@ class DomainSearchRequest:
         )
         if tlds is not UNSET:
             field_dict["tlds"] = tlds
+        if include_alternatives is not UNSET:
+            field_dict["include_alternatives"] = include_alternatives
 
         return field_dict
 
@@ -52,9 +61,12 @@ class DomainSearchRequest:
 
         tlds = cast(list[str], d.pop("tlds", UNSET))
 
+        include_alternatives = d.pop("include_alternatives", UNSET)
+
         domain_search_request = cls(
             query=query,
             tlds=tlds,
+            include_alternatives=include_alternatives,
         )
 
         domain_search_request.additional_properties = d

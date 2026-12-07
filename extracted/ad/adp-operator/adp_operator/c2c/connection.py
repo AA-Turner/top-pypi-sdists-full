@@ -10,7 +10,11 @@ import logging
 import threading
 
 from adp_operator.c2c.commands import C2CCommands
-from adp_operator.c2c.file_stream import file_sha256, send_file_contents
+from adp_operator.c2c.file_stream import (
+    FILE_STREAM_IDLE_TIMEOUT,
+    file_sha256,
+    send_file_contents,
+)
 from adp_operator.c2c.protocol import client_handshake, send_json
 from adp_operator.c2c.socket_channel import read_json_response_line
 from adp_operator.c2c.probe import make_probe
@@ -18,10 +22,11 @@ from adp_operator.c2c.transport import C2CTransport
 
 
 class C2CConnectionTransport:
-    def __init__(self, connection, stream, instance_id: str) -> None:
+    def __init__(self, connection, stream, instance_id: str, endpoint_transport) -> None:
         self.connection = connection
         self.stream = stream
         self.instance_id = instance_id
+        self.endpoint_transport = endpoint_transport
 
     def can_reach(self, operator_name: str, session_id: str) -> bool:
         if not isinstance(operator_name, str) or not operator_name:
@@ -160,6 +165,12 @@ class C2CConnectionTransport:
         finally:
             connection.close()
 
+    def open_file_pull(self, message: dict, reconnecting: bool):
+        return self.endpoint_transport.open_stream(
+            {**message, "force_probe": reconnecting},
+            timeout=FILE_STREAM_IDLE_TIMEOUT,
+        )
+
     def receive(self) -> dict:
         line = self.stream.readline()
         if not line:
@@ -205,7 +216,7 @@ class C2CConnection(C2CCommands):
             udp_port=self.udp_port,
         )
         self._connection_transport = C2CConnectionTransport(
-            connection, stream, self.instance_id
+            connection, stream, self.instance_id, self.endpoint_transport
         )
         super().__init__(self._connection_transport)
 

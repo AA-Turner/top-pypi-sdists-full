@@ -2877,6 +2877,8 @@ def _print_remote_check(result: dict, *, as_json: bool) -> None:
         print(f"  provider credential {credentials['name']}: {state}{suffix}")
         if credentials.get("detail"):
             print(f"    {credentials['detail']}")
+    if result.get("manifest_problem"):
+        print(f"  manifest rejected: {result['manifest_problem']}")
     manifest = result.get("manifest")
     if manifest:
         budget = manifest.get("vram_budget_gb")
@@ -2929,8 +2931,15 @@ def _print_remote_check(result: dict, *, as_json: bool) -> None:
         # reads as a defect -- and this block ran before `gpu_policy` was even
         # read, so it could not tell the difference.
         model_gpu_policy = result.get("gpu_policy")
+        driven_by = (result.get("manifest") or {}).get("driven_by")
         if model_gpu_policy == "none":
             print("    GPU: not used (policy = none)")
+        elif driven_by:
+            # The card is held somewhere this probe cannot look. Printing
+            # "CUDA tensor check: failed" at a provider that declared exactly
+            # that is the af3_jax false refusal in report form -- and what an
+            # operator needs here is the name of the thing that does hold it.
+            print(f"    GPU: held by {driven_by}, not by this interpreter")
         else:
             if mgpu.get("error") and mgpu.get("jax_backend") != "gpu":
                 print(f"    GPU error: {mgpu['error']}")
@@ -2963,11 +2972,21 @@ def _print_remote_check(result: dict, *, as_json: bool) -> None:
 
 def cmd_remote_list(args: argparse.Namespace) -> None:
     """List reviewed provider entry points, and what each declares about itself."""
-    from tooluniverse.remote_runtime import REMOTE_DEPLOYMENTS, provider_manifest
+    from tooluniverse.remote_runtime import (
+        REMOTE_BY_SLUG,
+        installed_deployments,
+        plugin_problems,
+        provider_manifest_or_problem,
+    )
 
     rows = []
     seen = set()
-    for deployment in REMOTE_DEPLOYMENTS:
+    # `installed_deployments()`, not `REMOTE_DEPLOYMENTS`: this command answers
+    # "what can this machine run", and on a GPU host that includes providers
+    # contributed by other installed packages. Listing only the shipped
+    # catalogue would make a contributed provider invisible here while
+    # `tu remote start` happily ran it.
+    for deployment in installed_deployments():
         seen.add(deployment.slug)
         row = {
             "implementation": deployment.slug,
@@ -2975,8 +2994,17 @@ def cmd_remote_list(args: argparse.Namespace) -> None:
             "operations": list(deployment.operations),
             "gpu_policy": deployment.gpu_policy,
             "relay_workers": deployment.relay_workers,
+            # Which package shipped it. Two providers that behave identically
+            # but come from different places are not the same operational
+            # object -- one is covered by this repository's CI and one is not.
+            "source": "plugin" if REMOTE_BY_SLUG.is_plugin(deployment.slug) else "tooluniverse",
         }
-        manifest = provider_manifest(deployment)
+        manifest, manifest_problem = provider_manifest_or_problem(deployment)
+        if manifest_problem:
+            # A rejected manifest used to render exactly like no manifest, so
+            # a one-key typo silently took the provider's declared VRAM budget
+            # out of the listing the admission gate reserves from.
+            row["manifest_problem"] = manifest_problem
         if manifest is not None:
             row["manifest"] = {
                 "mode": manifest.mode,
@@ -3008,8 +3036,14 @@ def cmd_remote_list(args: argparse.Namespace) -> None:
             }
         )
 
+    # A contributed provider that was refused is dropped from the table. Saying
+    # so here is the whole difference between a provider that was never
+    # installed and one that is installed and unusable -- without the message
+    # an operator debugs the wrong machine.
+    refused = [{"source": p.source, "reason": p.reason} for p in plugin_problems()]
+
     if args.json:
-        print(json.dumps({"implementations": rows}, indent=2))
+        print(json.dumps({"implementations": rows, "refused": refused}, indent=2))
         return
     for row in rows:
         m = row.get("manifest")
@@ -3018,7 +3052,13 @@ def cmd_remote_list(args: argparse.Namespace) -> None:
         if m:
             budget = "" if m["vram_budget_gb"] is None else f" {m['vram_budget_gb']}GiB"
             tail += f"  {m['env_kind']}/{m['mode']}{budget}  {m['status']}"
+        if row.get("source") == "plugin":
+            tail += "  [plugin]"
         print(f"{row['implementation']:<22} {endpoint:<32} {tail}")
+        if row.get("manifest_problem"):
+            print(f"  manifest rejected: {row['manifest_problem']}")
+    for problem in refused:
+        print(f"  refused: {problem['source']}: {problem['reason']}")
 
 
 def cmd_remote_room(args):
@@ -4649,7 +4689,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("implementation", help="provider slug, e.g. boltz")
     p.add_argument(
         "--only",
-        choices=("preflight", "environment", "kit", "weights", "smoke"),
+        # Kept in step order and literal on purpose: importing
+        # remote_resident.setup to derive it would put a provider-only module
+        # on every `tu` startup. tests/unit/test_remote_weights.py asserts
+        # this matches the steps that exist, so a new step cannot end up
+        # unreachable from here the way `prepare` first did.
+        choices=(
+            "preflight",
+            "environment",
+            "kit",
+            "weights",
+            "prepare",
+            "smoke",
+        ),
         help="run one step instead of all of them",
     )
     p.add_argument("--json", action="store_true", help="output machine-readable JSON")

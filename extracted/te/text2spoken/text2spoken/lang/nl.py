@@ -139,7 +139,7 @@ twaalfde tot en met de twintigste eeuw worden vrijwel altijd uitgesproken als ee
 `time_vetoes`, after the number makes it a cardinal.
 
 A numeric date stays as written, because the plain reading has no evidence of its field order. With an SSML say-as
-`date`, the markup gives that evidence, and the date reads through `ovos_date_parser.spoken_date`: `09-11-2026` reads
+`date`, the markup gives that evidence, and the date reads through `chronologia.spoken.spoken_date`: `09-11-2026` reads
 "negen november tweeduizend zesentwintig".
 
 A clock time reads as a digital clock shows it: the hour, "uur", then the minutes. Taaladvies.net, "Kloktijden: acht
@@ -475,7 +475,7 @@ class KeptGroups:
 @dataclass(frozen=True)
 class KeptDate:
     """A numeric date such as `12-03-2024`, kept as written: no source of the file gives its words, so the span
-    keeps its digits from the cardinal recognizer, as the core language does (design section 6.1)."""
+    keeps its digits from the cardinal recognizer, as the core language does (design.md#design-6-1)."""
     name: str = "kept_date"
     form: Form = Form.CARDINAL
 

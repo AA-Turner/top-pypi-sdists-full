@@ -12,6 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from litellm import ModelResponse
+from litellm.types.utils import (
+    ChatCompletionCustomToolCallPayload,
+    ChatCompletionMessageCustomToolCall,
+)
 
 from scenario import JudgeAgent, UserSimulatorAgent, agent, judge, user
 from scenario._events import ScenarioEvent, ScenarioEventBus, ScenarioRunFinishedEvent
@@ -85,7 +89,7 @@ async def _call_judge(
     criteria: List[str] = CRITERIA,
 ) -> "tuple[Any, List[Dict[str, Any]]]":
     previous = ScenarioConfig.default_config
-    ScenarioConfig.default_config = ScenarioConfig(default_model="openai/gpt-5-mini")
+    ScenarioConfig.default_config = ScenarioConfig(default_model="openai/gpt-6-luna")
     judge_agent = JudgeAgent(criteria=criteria)
     calls: List[Dict[str, Any]] = []
     queue = list(responses)
@@ -222,6 +226,30 @@ async def test_a_criterion_left_out_of_the_verdict_is_asked_once_more():
 
 
 @pytest.mark.asyncio
+async def test_the_asked_again_verdict_skips_custom_tool_calls():
+    """A custom tool call next to finish_test in the asked-again reply is skipped."""
+    answer = _finish_with(["failed", "passed"])
+    answer.choices[0].message.tool_calls.insert(
+        0,
+        ChatCompletionMessageCustomToolCall(
+            id="custom-1",
+            type="custom",
+            custom=ChatCompletionCustomToolCallPayload(
+                name="finish_test", input="not a function call"
+            ),
+        ),
+    )
+    result, calls = await _call_judge(
+        [_finish_with(["passed", None]), answer],
+        _agent_input(judgment_request=JudgmentRequest()),
+    )
+
+    assert len(calls) == 2
+    assert [c.status for c in result.criteria] == ["passed", "passed"]
+    assert result.success is True
+
+
+@pytest.mark.asyncio
 async def test_a_verdict_that_sends_the_criteria_object_as_a_json_string_is_read():
     """@scenario A verdict that sends the criteria object as a JSON string is read"""
     answer = json.loads(
@@ -307,7 +335,7 @@ async def test_run_finished_event_carries_the_per_criterion_result():
         agents=[
             _PasswordAgent(),
             _ScriptedUser(model="none"),
-            JudgeAgent(model="openai/gpt-5-mini", criteria=CRITERIA),
+            JudgeAgent(model="openai/gpt-6-luna", criteria=CRITERIA),
         ],
         script=[user(), agent(), judge()],
         event_bus=ScenarioEventBus(event_reporter=_SilentReporter()),
@@ -416,7 +444,7 @@ def test_temperature_refusal_retries_without_temperature():
 
     with patch("scenario.judge_agent.litellm.completion", side_effect=fake_completion):
         ProviderCompat().completion(
-            model="openai/gpt-5.5",
+            model="openai/gpt-6-luna",
             messages=[{"role": "user", "content": "Judge this."}],
             temperature=0.0,
         )
@@ -434,7 +462,7 @@ def test_any_other_provider_error_is_raised_unchanged():
     with patch("scenario.judge_agent.litellm.completion", side_effect=fake_completion):
         with pytest.raises(Exception) as raised:
             ProviderCompat().completion(
-                model="openai/gpt-5.5",
+                model="openai/gpt-6-luna",
                 messages=[{"role": "user", "content": "Judge this."}],
                 temperature=0.0,
                 tools=[{"type": "function", "function": {"name": "finish_test"}}],

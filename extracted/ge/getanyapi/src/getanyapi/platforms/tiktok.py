@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -55,7 +56,7 @@ class TiktokAdLibrarySearchInput(TypedDict, total=False):
     """Keyword to search ad titles and content (e.g. spotify). Provide query or advertiserName, never both."""
     region: NotRequired[str]
     """Two-letter region code for TikTok's Commercial Content Library, such as DE, FR, GB or IT. Each region holds a different set of ads. Omit it to take the library's own default region, DE. Coverage is the EU and EEA; a non-EU code such as US is not served."""
-    requireFields: NotRequired[list[Literal["format", "status"]]]
+    requireFields: NotRequired[list[Literal["format", "status"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `status`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an ad that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -118,7 +119,7 @@ class TiktokCommentRepliesInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorUserId"]]]
+    requireFields: NotRequired[list[Literal["authorUserId"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorUserId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reply that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -139,7 +140,7 @@ class TiktokFollowersInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["secUid"]]]
+    requireFields: NotRequired[list[Literal["secUid"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `secUid`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a follower that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -161,7 +162,7 @@ class TiktokFollowingInput(TypedDict, total=False):
     requireCursor: NotRequired[bool]
     """Deprecated; send `requireFields: ["nextCursor"]` instead, which does exactly the same thing. Set true if you intend to page through results, so the request is only served by a source that can return a nextCursor. Omit it and routing is unchanged, with the cheapest source serving. This can raise your price: when the cheapest source cannot page, a source that can serves, and you are quoted and charged its price. It stays accepted so callers that already send it keep working."""
     requireFields: NotRequired[
-        list[Literal["instagramUrl", "nextCursor", "secUid", "youtubeUrl"]]
+        list[Literal["instagramUrl", "nextCursor", "secUid", "youtubeUrl"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `secUid` or `instagramUrl`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
@@ -188,6 +189,7 @@ class TiktokHashtagVideosInput(TypedDict, total=False):
             Literal[
                 "commentCount", "likeCount", "nextCursor", "playCount", "shareCount"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `playCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. A source that returns only a rounded or shortened value for a field does not count as returning it. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
@@ -219,7 +221,9 @@ class TiktokPhotosInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorFollowers", "watermarkedImage"]]]
+    requireFields: NotRequired[
+        list[Literal["authorFollowers", "watermarkedImage"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -259,7 +263,7 @@ class TiktokProfileInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["createdUtc"]]]
+    requireFields: NotRequired[list[Literal["createdUtc"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `createdUtc`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an account that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -277,7 +281,7 @@ class TiktokProfileContactInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["domain", "domainHealth", "private", "sourceUrl"]]
+        list[Literal["domain", "domainHealth", "private", "sourceUrl"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `domain` or `sourceUrl`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -351,7 +355,7 @@ class TiktokProfileVideosInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["authorFollowers", "authorVerified", "locationName"]]
+        list[Literal["authorFollowers", "authorVerified", "locationName"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `locationName`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
@@ -371,7 +375,7 @@ class TiktokSearchHashtagInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Hashtag or keyword to search for (without the leading #)."""
-    requireFields: NotRequired[list[Literal["locationName"]]]
+    requireFields: NotRequired[list[Literal["locationName"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `locationName`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -395,7 +399,10 @@ class TiktokSearchKeywordInput(TypedDict, total=False):
     requireCursor: NotRequired[bool]
     """Deprecated: name `nextCursor` in `requireFields` instead, which is the field this flag is translated into. It stays accepted so callers that already send it keep working. Sending it routes you to a source that returns a pagination cursor, which can raise your price when the cheapest source cannot page."""
     requireFields: NotRequired[
-        list[Literal["authorFollowers", "authorVerified", "locationName", "nextCursor"]]
+        list[
+            Literal["authorFollowers", "authorVerified", "locationName", "nextCursor"]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sortBy: NotRequired[Literal["relevance", "most-liked", "date-posted"]]
@@ -465,7 +472,9 @@ class TiktokSearchTopInput(TypedDict, total=False):
     region: NotRequired[str]
     """2-letter country code for the proxy location (e.g. US, GB, FR)."""
     requireFields: NotRequired[
-        list[Literal["authorFollowers", "contentType", "nextCursor", "soundClipId"]]
+        list[
+            Literal["authorFollowers", "contentType", "nextCursor", "soundClipId"] | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `soundClipId` or `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sortBy: NotRequired[Literal["relevance", "most-liked", "date-posted"]]
@@ -492,6 +501,7 @@ class TiktokSearchUsersInput(TypedDict, total=False):
             Literal[
                 "bio", "instagramUrl", "nextCursor", "region", "secUid", "youtubeUrl"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `secUid` or `bio`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a record that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -650,7 +660,7 @@ class TiktokTrendingHashtagsInput(TypedDict, total=False):
         ]
     ]
     """Two-letter country code of the market whose hashtag ranking to read (default US). Each market is ranked independently, so US and DE return different boards. Default: US."""
-    requireFields: NotRequired[list[Literal["industryIds", "topCreators"]]]
+    requireFields: NotRequired[list[Literal["industryIds", "topCreators"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `industryIds`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a hashtag that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -668,7 +678,10 @@ class TiktokUserStoriesInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["authorVerified", "expiresUtc", "photos", "reposts", "totalCount"]]
+        list[
+            Literal["authorVerified", "expiresUtc", "photos", "reposts", "totalCount"]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `expiresUtc`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a story that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -699,9 +712,27 @@ class TiktokVideoInput(TypedDict, total=False):
                 "videoUrl",
                 "views",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `views`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. A source that returns only a rounded or shortened value for a field does not count as returning it."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: NotRequired[str]
+    """Full TikTok video URL."""
+
+
+class TiktokVideoAnalyticsInput(TypedDict, total=False):
+    """Input for TikTok Video Analytics."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    id: NotRequired[str]
+    """TikTok video ID, the long number at the end of a video URL. Use it when you have the video ID but no URL."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: NotRequired[str]
@@ -719,7 +750,7 @@ class TiktokVideoCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorUserId", "language"]]]
+    requireFields: NotRequired[list[Literal["authorUserId", "language"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorUserId` or `language`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a comment that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -741,6 +772,7 @@ class TiktokVideoDownloadInput(TypedDict, total=False):
             Literal[
                 "authorFollowers", "authorVerified", "height", "watermarkedUrl", "width"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `height` or `width`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -759,7 +791,7 @@ class TiktokVideoTranscriptInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["language"]]]
+    requireFields: NotRequired[list[Literal["language"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `language`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -2967,6 +2999,96 @@ class TiktokVideoData(BaseModel):
     )
 
 
+class TiktokVideoAnalyticsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    comments: int | None = Field(
+        default=None, description="Lifetime number of comments."
+    )
+    comments_timeline: list[TiktokVideoAnalyticsCommentsTimeline] = Field(
+        alias="commentsTimeline",
+        description="Comments gained in each interval of the post's first 14 days, oldest first: one point per hour while the post is young, one per day after that (see `interval`). A point's value is the change in that interval, so it can be negative when people take back more than they add. Points are evenly spaced at the interval; a point's value is null when TikTok reported no figure for that interval. Empty when TikTok publishes no timeline, as for posts older than 14 days.",
+    )
+    id: str = Field(
+        description="TikTok video ID. Populated whenever the provider has data for the entity."
+    )
+    interval: Literal["hour", "day", "null"] | str | None = Field(
+        description="Spacing of the timeline points: `hour` while the post is young, `day` after that. Null when TikTok publishes no timeline."
+    )
+    likes: int | None = Field(default=None, description="Lifetime number of likes.")
+    likes_timeline: list[TiktokVideoAnalyticsLikesTimeline] = Field(
+        alias="likesTimeline",
+        description="Likes gained in each interval of the post's first 14 days, oldest first: one point per hour while the post is young, one per day after that (see `interval`). A point's value is the change in that interval, so it can be negative when people take back more than they add. Points are evenly spaced at the interval; a point's value is null when TikTok reported no figure for that interval. Empty when TikTok publishes no timeline, as for posts older than 14 days.",
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Lifetime number of times the video was saved to favorites.",
+    )
+    saves_timeline: list[TiktokVideoAnalyticsSavesTimeline] = Field(
+        alias="savesTimeline",
+        description="Saves gained in each interval of the post's first 14 days, oldest first: one point per hour while the post is young, one per day after that (see `interval`). A point's value is the change in that interval, so it can be negative when people take back more than they add. Points are evenly spaced at the interval; a point's value is null when TikTok reported no figure for that interval. Empty when TikTok publishes no timeline, as for posts older than 14 days.",
+    )
+    summary: str | None = Field(
+        default=None,
+        description="TikTok's one-line overview of how the post performed, for example that it drew more comments per view than most posts. Absent when TikTok gives none.",
+    )
+    views: int = Field(
+        description="Lifetime number of plays. Populated whenever the provider has data for the entity."
+    )
+    views_timeline: list[TiktokVideoAnalyticsViewsTimeline] = Field(
+        alias="viewsTimeline",
+        description="Views gained in each interval of the post's first 14 days, oldest first: one point per hour while the post is young, one per day after that (see `interval`). A point's value is the change in that interval, so it can be negative when people take back more than they add. Points are evenly spaced at the interval; a point's value is null when TikTok reported no figure for that interval. Empty when TikTok publishes no timeline, as for posts older than 14 days.",
+    )
+
+
+class TiktokVideoAnalyticsCommentsTimeline(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    at_utc: float = Field(
+        alias="atUtc",
+        description="Start of the interval. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    value: int | None = Field(
+        description="Comments gained in that interval; negative when more were taken back than added. Null when TikTok reported no figure for that interval."
+    )
+
+
+class TiktokVideoAnalyticsLikesTimeline(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    at_utc: float = Field(
+        alias="atUtc",
+        description="Start of the interval. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    value: int | None = Field(
+        description="Likes gained in that interval; negative when more were taken back than added. Null when TikTok reported no figure for that interval."
+    )
+
+
+class TiktokVideoAnalyticsSavesTimeline(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    at_utc: float = Field(
+        alias="atUtc",
+        description="Start of the interval. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    value: int | None = Field(
+        description="Saves gained in that interval; negative when more were taken back than added. Null when TikTok reported no figure for that interval."
+    )
+
+
+class TiktokVideoAnalyticsViewsTimeline(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    at_utc: float = Field(
+        alias="atUtc",
+        description="Start of the interval. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    value: int | None = Field(
+        description="Views gained in that interval; negative when more were taken back than added. Null when TikTok reported no figure for that interval."
+    )
+
+
 class TiktokVideoCommentsData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3168,7 +3290,7 @@ class TiktokVideoTranscriptFullData(BaseModel):
         default=None,
         description="Timed transcript segments in playback order, one per sentence, so a segment locates a specific line in the video rather than a whole speaker turn. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    source: Literal["audio_asr", "no_audio", "transcript_unavailable"] = Field(
+    source: Literal["audio_asr", "no_audio", "transcript_unavailable"] | str = Field(
         description='How the text was produced. "audio_asr" means the words come from speech recognition over the video\'s audio, never from a caption track TikTok published - for TikTok\'s own captions, use tiktok.video_transcript. "transcript_unavailable" means recognition did not complete for this video, so the transcript is empty for that reason rather than because the video has no speech in it; the rest of the record is still what we resolved, and no audio time is charged. "no_audio" means there was nothing to listen to: the video has no audio track, or the post has no video. The transcript is empty because that is the answer, the rest of the record is still what we resolved, and only the request price is charged, with no audio time. Populated whenever the provider has data for the entity.'
     )
     thumbnail_url: str | None = Field(
@@ -3251,7 +3373,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_ad", dict(input), options
         )
-        return RunResult[TiktokAdLibraryAdData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdLibraryAdData)
 
     def ad_library_search(
         self,
@@ -3270,7 +3392,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_search", dict(input), options
         )
-        return RunResult[TiktokAdLibrarySearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdLibrarySearchData)
 
     def iter_ad_library_search(
         self,
@@ -3311,7 +3433,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_transparency_search", dict(input), options
         )
-        return RunResult[TiktokAdTransparencySearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdTransparencySearchData)
 
     def iter_ad_transparency_search(
         self,
@@ -3353,7 +3475,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.audience_demographics", dict(input), options
         )
-        return RunResult[TiktokAudienceDemographicsData].model_validate(raw)
+        return parse_run_result(raw, TiktokAudienceDemographicsData)
 
     def comment_replies(
         self,
@@ -3372,7 +3494,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.comment_replies", dict(input), options
         )
-        return RunResult[TiktokCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, TiktokCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -3414,7 +3536,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.followers", dict(input), options
         )
-        return RunResult[TiktokFollowersData].model_validate(raw)
+        return parse_run_result(raw, TiktokFollowersData)
 
     def iter_followers(
         self,
@@ -3456,7 +3578,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.following", dict(input), options
         )
-        return RunResult[TiktokFollowingData].model_validate(raw)
+        return parse_run_result(raw, TiktokFollowingData)
 
     def iter_following(
         self,
@@ -3498,7 +3620,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.hashtag_videos", dict(input), options
         )
-        return RunResult[TiktokHashtagVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokHashtagVideosData)
 
     def iter_hashtag_videos(
         self,
@@ -3537,7 +3659,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.live", dict(input), options
         )
-        return RunResult[TiktokLiveData].model_validate(raw)
+        return parse_run_result(raw, TiktokLiveData)
 
     def photos(
         self,
@@ -3558,7 +3680,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.photos", dict(input), options
         )
-        return RunResult[TiktokPhotosData].model_validate(raw)
+        return parse_run_result(raw, TiktokPhotosData)
 
     def playlist_videos(
         self,
@@ -3577,7 +3699,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.playlist_videos", dict(input), options
         )
-        return RunResult[TiktokPlaylistVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokPlaylistVideosData)
 
     def iter_playlist_videos(
         self,
@@ -3619,7 +3741,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile", dict(input), options
         )
-        return RunResult[TiktokProfileData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileData)
 
     def profile_contact(
         self,
@@ -3640,7 +3762,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_contact", dict(input), options
         )
-        return RunResult[TiktokProfileContactData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileContactData)
 
     def profile_playlists(
         self,
@@ -3659,7 +3781,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_playlists", dict(input), options
         )
-        return RunResult[TiktokProfilePlaylistsData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfilePlaylistsData)
 
     def iter_profile_playlists(
         self,
@@ -3700,7 +3822,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_region", dict(input), options
         )
-        return RunResult[TiktokProfileRegionData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileRegionData)
 
     def profile_reposts(
         self,
@@ -3719,7 +3841,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_reposts", dict(input), options
         )
-        return RunResult[TiktokProfileRepostsData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileRepostsData)
 
     def iter_profile_reposts(
         self,
@@ -3761,7 +3883,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_videos", dict(input), options
         )
-        return RunResult[TiktokProfileVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileVideosData)
 
     def iter_profile_videos(
         self,
@@ -3803,7 +3925,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_hashtag", dict(input), options
         )
-        return RunResult[TiktokSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -3845,7 +3967,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_keyword", dict(input), options
         )
-        return RunResult[TiktokSearchKeywordData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchKeywordData)
 
     def iter_search_keyword(
         self,
@@ -3888,7 +4010,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_photos", dict(input), options
         )
-        return RunResult[TiktokSearchPhotosData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchPhotosData)
 
     def iter_search_photos(
         self,
@@ -3930,7 +4052,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_suggestions", dict(input), options
         )
-        return RunResult[TiktokSearchSuggestionsData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchSuggestionsData)
 
     def search_top(
         self,
@@ -3949,7 +4071,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_top", dict(input), options
         )
-        return RunResult[TiktokSearchTopData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchTopData)
 
     def iter_search_top(
         self,
@@ -3991,7 +4113,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_users", dict(input), options
         )
-        return RunResult[TiktokSearchUsersData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchUsersData)
 
     def iter_search_users(
         self,
@@ -4030,7 +4152,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.song", dict(input), options
         )
-        return RunResult[TiktokSongData].model_validate(raw)
+        return parse_run_result(raw, TiktokSongData)
 
     def song_videos(
         self,
@@ -4049,7 +4171,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.song_videos", dict(input), options
         )
-        return RunResult[TiktokSongVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokSongVideosData)
 
     def iter_song_videos(
         self,
@@ -4091,7 +4213,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.top_ads_search", dict(input), options
         )
-        return RunResult[TiktokTopAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokTopAdsSearchData)
 
     def trending_feed(
         self,
@@ -4111,7 +4233,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.trending_feed", dict(input), options
         )
-        return RunResult[TiktokTrendingFeedData].model_validate(raw)
+        return parse_run_result(raw, TiktokTrendingFeedData)
 
     def trending_hashtags(
         self,
@@ -4134,7 +4256,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.trending_hashtags", dict(input), options
         )
-        return RunResult[TiktokTrendingHashtagsData].model_validate(raw)
+        return parse_run_result(raw, TiktokTrendingHashtagsData)
 
     def user_stories(
         self,
@@ -4154,7 +4276,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.user_stories", dict(input), options
         )
-        return RunResult[TiktokUserStoriesData].model_validate(raw)
+        return parse_run_result(raw, TiktokUserStoriesData)
 
     def video(
         self,
@@ -4173,7 +4295,30 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video", dict(input), options
         )
-        return RunResult[TiktokVideoData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoData)
+
+    def video_analytics(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokVideoAnalyticsInput],
+    ) -> RunResult[TiktokVideoAnalyticsData]:
+        """TikTok Video Analytics
+
+        TikTok video analytics by URL: how one post performed over time. Returns
+        views, likes, comments and saves per hour while the post is young and per
+        day after that, covering its first 14 days from posting, plus the lifetime
+        totals and TikTok's one-line overview of the post's performance. Posts older
+        than 14 days return the totals with empty timelines. For the totals alone,
+        tiktok.video is the cheaper lookup.
+
+        Example:
+            res = client.tiktok.video_analytics(url="https://www.tiktok.com/@nike/video/7714381579564387598")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok.video_analytics", dict(input), options
+        )
+        return parse_run_result(raw, TiktokVideoAnalyticsData)
 
     def video_comments(
         self,
@@ -4192,7 +4337,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_comments", dict(input), options
         )
-        return RunResult[TiktokVideoCommentsData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoCommentsData)
 
     def iter_video_comments(
         self,
@@ -4239,7 +4384,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_download", dict(input), options
         )
-        return RunResult[TiktokVideoDownloadData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoDownloadData)
 
     def video_transcript(
         self,
@@ -4263,7 +4408,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_transcript", dict(input), options
         )
-        return RunResult[TiktokVideoTranscriptData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoTranscriptData)
 
     def video_transcript_full(
         self,
@@ -4292,7 +4437,7 @@ class TiktokNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_transcript_full", dict(input), options
         )
-        return RunResult[TiktokVideoTranscriptFullData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoTranscriptFullData)
 
 
 class AsyncTiktokNamespace:
@@ -4318,7 +4463,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_ad", dict(input), options
         )
-        return RunResult[TiktokAdLibraryAdData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdLibraryAdData)
 
     async def ad_library_search(
         self,
@@ -4337,7 +4482,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_search", dict(input), options
         )
-        return RunResult[TiktokAdLibrarySearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdLibrarySearchData)
 
     def iter_ad_library_search(
         self,
@@ -4378,7 +4523,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_transparency_search", dict(input), options
         )
-        return RunResult[TiktokAdTransparencySearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokAdTransparencySearchData)
 
     def iter_ad_transparency_search(
         self,
@@ -4420,7 +4565,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.audience_demographics", dict(input), options
         )
-        return RunResult[TiktokAudienceDemographicsData].model_validate(raw)
+        return parse_run_result(raw, TiktokAudienceDemographicsData)
 
     async def comment_replies(
         self,
@@ -4439,7 +4584,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.comment_replies", dict(input), options
         )
-        return RunResult[TiktokCommentRepliesData].model_validate(raw)
+        return parse_run_result(raw, TiktokCommentRepliesData)
 
     def iter_comment_replies(
         self,
@@ -4481,7 +4626,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.followers", dict(input), options
         )
-        return RunResult[TiktokFollowersData].model_validate(raw)
+        return parse_run_result(raw, TiktokFollowersData)
 
     def iter_followers(
         self,
@@ -4523,7 +4668,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.following", dict(input), options
         )
-        return RunResult[TiktokFollowingData].model_validate(raw)
+        return parse_run_result(raw, TiktokFollowingData)
 
     def iter_following(
         self,
@@ -4565,7 +4710,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.hashtag_videos", dict(input), options
         )
-        return RunResult[TiktokHashtagVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokHashtagVideosData)
 
     def iter_hashtag_videos(
         self,
@@ -4604,7 +4749,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.live", dict(input), options
         )
-        return RunResult[TiktokLiveData].model_validate(raw)
+        return parse_run_result(raw, TiktokLiveData)
 
     async def photos(
         self,
@@ -4625,7 +4770,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.photos", dict(input), options
         )
-        return RunResult[TiktokPhotosData].model_validate(raw)
+        return parse_run_result(raw, TiktokPhotosData)
 
     async def playlist_videos(
         self,
@@ -4644,7 +4789,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.playlist_videos", dict(input), options
         )
-        return RunResult[TiktokPlaylistVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokPlaylistVideosData)
 
     def iter_playlist_videos(
         self,
@@ -4686,7 +4831,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile", dict(input), options
         )
-        return RunResult[TiktokProfileData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileData)
 
     async def profile_contact(
         self,
@@ -4707,7 +4852,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_contact", dict(input), options
         )
-        return RunResult[TiktokProfileContactData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileContactData)
 
     async def profile_playlists(
         self,
@@ -4726,7 +4871,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_playlists", dict(input), options
         )
-        return RunResult[TiktokProfilePlaylistsData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfilePlaylistsData)
 
     def iter_profile_playlists(
         self,
@@ -4767,7 +4912,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_region", dict(input), options
         )
-        return RunResult[TiktokProfileRegionData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileRegionData)
 
     async def profile_reposts(
         self,
@@ -4786,7 +4931,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_reposts", dict(input), options
         )
-        return RunResult[TiktokProfileRepostsData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileRepostsData)
 
     def iter_profile_reposts(
         self,
@@ -4828,7 +4973,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_videos", dict(input), options
         )
-        return RunResult[TiktokProfileVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokProfileVideosData)
 
     def iter_profile_videos(
         self,
@@ -4870,7 +5015,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_hashtag", dict(input), options
         )
-        return RunResult[TiktokSearchHashtagData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchHashtagData)
 
     def iter_search_hashtag(
         self,
@@ -4912,7 +5057,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_keyword", dict(input), options
         )
-        return RunResult[TiktokSearchKeywordData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchKeywordData)
 
     def iter_search_keyword(
         self,
@@ -4955,7 +5100,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_photos", dict(input), options
         )
-        return RunResult[TiktokSearchPhotosData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchPhotosData)
 
     def iter_search_photos(
         self,
@@ -4997,7 +5142,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_suggestions", dict(input), options
         )
-        return RunResult[TiktokSearchSuggestionsData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchSuggestionsData)
 
     async def search_top(
         self,
@@ -5016,7 +5161,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_top", dict(input), options
         )
-        return RunResult[TiktokSearchTopData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchTopData)
 
     def iter_search_top(
         self,
@@ -5058,7 +5203,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.search_users", dict(input), options
         )
-        return RunResult[TiktokSearchUsersData].model_validate(raw)
+        return parse_run_result(raw, TiktokSearchUsersData)
 
     def iter_search_users(
         self,
@@ -5097,7 +5242,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.song", dict(input), options
         )
-        return RunResult[TiktokSongData].model_validate(raw)
+        return parse_run_result(raw, TiktokSongData)
 
     async def song_videos(
         self,
@@ -5116,7 +5261,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.song_videos", dict(input), options
         )
-        return RunResult[TiktokSongVideosData].model_validate(raw)
+        return parse_run_result(raw, TiktokSongVideosData)
 
     def iter_song_videos(
         self,
@@ -5158,7 +5303,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.top_ads_search", dict(input), options
         )
-        return RunResult[TiktokTopAdsSearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokTopAdsSearchData)
 
     async def trending_feed(
         self,
@@ -5178,7 +5323,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.trending_feed", dict(input), options
         )
-        return RunResult[TiktokTrendingFeedData].model_validate(raw)
+        return parse_run_result(raw, TiktokTrendingFeedData)
 
     async def trending_hashtags(
         self,
@@ -5201,7 +5346,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.trending_hashtags", dict(input), options
         )
-        return RunResult[TiktokTrendingHashtagsData].model_validate(raw)
+        return parse_run_result(raw, TiktokTrendingHashtagsData)
 
     async def user_stories(
         self,
@@ -5221,7 +5366,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.user_stories", dict(input), options
         )
-        return RunResult[TiktokUserStoriesData].model_validate(raw)
+        return parse_run_result(raw, TiktokUserStoriesData)
 
     async def video(
         self,
@@ -5240,7 +5385,30 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video", dict(input), options
         )
-        return RunResult[TiktokVideoData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoData)
+
+    async def video_analytics(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokVideoAnalyticsInput],
+    ) -> RunResult[TiktokVideoAnalyticsData]:
+        """TikTok Video Analytics
+
+        TikTok video analytics by URL: how one post performed over time. Returns
+        views, likes, comments and saves per hour while the post is young and per
+        day after that, covering its first 14 days from posting, plus the lifetime
+        totals and TikTok's one-line overview of the post's performance. Posts older
+        than 14 days return the totals with empty timelines. For the totals alone,
+        tiktok.video is the cheaper lookup.
+
+        Example:
+            res = client.tiktok.video_analytics(url="https://www.tiktok.com/@nike/video/7714381579564387598")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok.video_analytics", dict(input), options
+        )
+        return parse_run_result(raw, TiktokVideoAnalyticsData)
 
     async def video_comments(
         self,
@@ -5259,7 +5427,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_comments", dict(input), options
         )
-        return RunResult[TiktokVideoCommentsData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoCommentsData)
 
     def iter_video_comments(
         self,
@@ -5306,7 +5474,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_download", dict(input), options
         )
-        return RunResult[TiktokVideoDownloadData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoDownloadData)
 
     async def video_transcript(
         self,
@@ -5330,7 +5498,7 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_transcript", dict(input), options
         )
-        return RunResult[TiktokVideoTranscriptData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoTranscriptData)
 
     async def video_transcript_full(
         self,
@@ -5359,4 +5527,4 @@ class AsyncTiktokNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.video_transcript_full", dict(input), options
         )
-        return RunResult[TiktokVideoTranscriptFullData].model_validate(raw)
+        return parse_run_result(raw, TiktokVideoTranscriptFullData)

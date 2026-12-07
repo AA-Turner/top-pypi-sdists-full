@@ -16,6 +16,7 @@ from scaleway_core.utils import (
 )
 from .types import (
     CreateVolumeRequestVolumeType,
+    ListDedicatedPoolsRequestOrderBy,
     ListPlacementGroupsRequestOrderBy,
     ListPrivateNetworkInterfacesRequestOrderBy,
     ListSecurityGroupsRequestOrderBy,
@@ -47,14 +48,18 @@ from .types import (
     CreateTemplateRequest,
     CreateTemplateRequestPrivateNetworkTemplate,
     CreateTemplateRequestVolumeTemplate,
+    DedicatedPool,
     DeleteSecurityGroupRulesRequest,
     DetachServerFileSystemRequest,
     DetachServerIPRequest,
     DetachServerPrivateNetworkInterfaceRequest,
     DetachServerVolumeRequest,
+    ListDedicatedPoolServerTypesResponse,
+    ListDedicatedPoolsResponse,
     ListPlacementGroupsResponse,
     ListPrivateNetworkInterfacesResponse,
     ListSecurityGroupsResponse,
+    ListServerCompatibleTypesResponse,
     ListServerTypesResponse,
     ListServersResponse,
     ListSnapshotsResponse,
@@ -79,6 +84,7 @@ from .types import (
     Snapshot,
     StopAndDeleteServerRequest,
     Template,
+    UpdateDedicatedPoolRequest,
     UpdatePlacementGroupRequest,
     UpdatePrivateNetworkInterfaceRequest,
     UpdateSecurityGroupRequest,
@@ -109,9 +115,13 @@ from .marshalling import (
     unmarshal_Snapshot,
     unmarshal_Volume,
     unmarshal_AddSecurityGroupRulesResponse,
+    unmarshal_DedicatedPool,
+    unmarshal_ListDedicatedPoolServerTypesResponse,
+    unmarshal_ListDedicatedPoolsResponse,
     unmarshal_ListPlacementGroupsResponse,
     unmarshal_ListPrivateNetworkInterfacesResponse,
     unmarshal_ListSecurityGroupsResponse,
+    unmarshal_ListServerCompatibleTypesResponse,
     unmarshal_ListServerTypesResponse,
     unmarshal_ListServersResponse,
     unmarshal_ListSnapshotsResponse,
@@ -148,6 +158,7 @@ from .marshalling import (
     marshal_SetTemplateUserDataRequest,
     marshal_SetUserDataRequest,
     marshal_StopAndDeleteServerRequest,
+    marshal_UpdateDedicatedPoolRequest,
     marshal_UpdatePlacementGroupRequest,
     marshal_UpdatePrivateNetworkInterfaceRequest,
     marshal_UpdateSecurityGroupRequest,
@@ -223,6 +234,7 @@ class InstanceV2Alpha1API(API):
         tags: Optional[list[str]] = None,
         security_group_ids: Optional[list[str]] = None,
         placement_group_ids: Optional[list[str]] = None,
+        dedicated_pool_ids: Optional[list[str]] = None,
         private_network_ids: Optional[list[str]] = None,
         mac_addresses: Optional[list[str]] = None,
     ) -> ListServersResponse:
@@ -239,6 +251,7 @@ class InstanceV2Alpha1API(API):
         :param tags: Tags to filter servers.
         :param security_group_ids: Security group IDs to filter servers.
         :param placement_group_ids: Placement group IDs to filter servers.
+        :param dedicated_pool_ids: Filter servers associated with these Dedicated Pools.
         :param private_network_ids: Private Network IDs to filter servers.
         :param mac_addresses: MAC addresses to filter servers.
         :return: :class:`ListServersResponse <ListServersResponse>`
@@ -255,6 +268,7 @@ class InstanceV2Alpha1API(API):
             "GET",
             f"/instance/v2alpha1/zones/{param_zone}/servers",
             params={
+                "dedicated_pool_ids": dedicated_pool_ids,
                 "mac_addresses": mac_addresses,
                 "name": name,
                 "order_by": order_by,
@@ -282,6 +296,7 @@ class InstanceV2Alpha1API(API):
         project_id: Optional[str] = None,
         tags: Optional[list[str]] = None,
         placement_group_id: Optional[str] = None,
+        dedicated_pool_id: Optional[str] = None,
         volumes: Optional[list[CreateServerRequestServerVolume]] = None,
         windows_rdp_ssh_key_id: Optional[str] = None,
         public_network_interface: Optional[
@@ -297,6 +312,7 @@ class InstanceV2Alpha1API(API):
         :param project_id: Project ID for the server.
         :param tags: Tags to associate with the server.
         :param placement_group_id: ID of the placement group the server belongs to.
+        :param dedicated_pool_id: ID of the Dedicated Pool this server belongs to.
         :param volumes: Volumes to attach to the server.
         :param windows_rdp_ssh_key_id: IAM ID of the SSH key used to encrypt the Windows `Administrator` password for RDP use.
         :param public_network_interface: Public network interface configuration.
@@ -324,6 +340,7 @@ class InstanceV2Alpha1API(API):
                     project_id=project_id,
                     tags=tags,
                     placement_group_id=placement_group_id,
+                    dedicated_pool_id=dedicated_pool_id,
                     volumes=volumes,
                     windows_rdp_ssh_key_id=windows_rdp_ssh_key_id,
                     public_network_interface=public_network_interface,
@@ -413,6 +430,7 @@ class InstanceV2Alpha1API(API):
         tags: Optional[list[str]] = None,
         server_type: Optional[str] = None,
         placement_group_id: Optional[str] = None,
+        dedicated_pool_id: Optional[str] = None,
         rescue_mode: Optional[bool] = None,
         boot_volume_id: Optional[str] = None,
         windows_rdp_ssh_key_id: Optional[str] = None,
@@ -430,6 +448,7 @@ class InstanceV2Alpha1API(API):
         :param tags: New tags for the server.
         :param server_type: New server type.
         :param placement_group_id: New placement group ID.
+        :param dedicated_pool_id: New Dedicated Pool ID.
         :param rescue_mode: New rescue mode setting.
         :param boot_volume_id: New boot volume ID.
         :param windows_rdp_ssh_key_id: New IAM ID of the SSH key used to encrypt the Windows `Administrator` password for RDP use.
@@ -459,6 +478,7 @@ class InstanceV2Alpha1API(API):
                     tags=tags,
                     server_type=server_type,
                     placement_group_id=placement_group_id,
+                    dedicated_pool_id=dedicated_pool_id,
                     rescue_mode=rescue_mode,
                     boot_volume_id=boot_volume_id,
                     windows_rdp_ssh_key_id=windows_rdp_ssh_key_id,
@@ -493,9 +513,9 @@ class InstanceV2Alpha1API(API):
         One-Of ('ips'): at most one of 'delete_all_ips', 'delete_ip_ids' could be set.
         :param delete_ip_ids: List of IP IDs to delete.
         One-Of ('ips'): at most one of 'delete_all_ips', 'delete_ip_ids' could be set.
-        :param delete_all_volumes: Whether to delete all volumes attached to the server.
+        :param delete_all_volumes: Whether to delete all volumes attached to the server. Deletion of SBS volumes is not supported yet.
         One-Of ('volumes'): at most one of 'delete_all_volumes', 'delete_volume_ids' could be set.
-        :param delete_volume_ids: List of volume IDs to delete.
+        :param delete_volume_ids: List of volume IDs to delete. Deletion of SBS volumes is not supported yet.
         One-Of ('volumes'): at most one of 'delete_all_volumes', 'delete_volume_ids' could be set.
         :param keep_all_private_nics: Whether to keep all private network interfaces.
         One-Of ('private_nics'): at most one of 'keep_all_private_nics', 'delete_private_nic_ids' could be set.
@@ -543,6 +563,46 @@ class InstanceV2Alpha1API(API):
         )
 
         self._throw_on_error(res)
+
+    def list_server_compatible_types(
+        self,
+        *,
+        server_id: str,
+        zone: Optional[ScwZone] = None,
+        page_token: Optional[str] = None,
+        page_size: Optional[int] = None,
+    ) -> ListServerCompatibleTypesResponse:
+        """
+        List compatible Instance types.
+        List the Instance types that a given instance could be converted to.
+        :param server_id: ID of the server.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :param page_token: Token for pagination.
+        :param page_size: Number of server types to return per page.
+        :return: :class:`ListServerCompatibleTypesResponse <ListServerCompatibleTypesResponse>`
+
+        Usage:
+        ::
+
+            result = api.list_server_compatible_types(
+                server_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_server_id = validate_path_param("server_id", server_id)
+
+        res = self._request(
+            "GET",
+            f"/instance/v2alpha1/zones/{param_zone}/servers/{param_server_id}/compatible-types",
+            params={
+                "page_size": page_size or self.client.default_page_size,
+                "page_token": page_token,
+            },
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_ListServerCompatibleTypesResponse(res.json())
 
     def list_server_types(
         self,
@@ -606,6 +666,40 @@ class InstanceV2Alpha1API(API):
         res = self._request(
             "POST",
             f"/instance/v2alpha1/zones/{param_zone}/servers/{param_server_id}/start",
+            body={},
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_Server(res.json())
+
+    def start_spot_server(
+        self,
+        *,
+        server_id: str,
+        zone: Optional[ScwZone] = None,
+    ) -> Server:
+        """
+        Start an Instance as Spot.
+        Spot instances are billed at a discount compared to regular instances. However, they can be interrupted
+        at any time.
+        :param server_id: ID of the server to start as spot instance.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :return: :class:`Server <Server>`
+
+        Usage:
+        ::
+
+            result = api.start_spot_server(
+                server_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_server_id = validate_path_param("server_id", server_id)
+
+        res = self._request(
+            "POST",
+            f"/instance/v2alpha1/zones/{param_zone}/servers/{param_server_id}/start-spot",
             body={},
         )
 
@@ -964,7 +1058,7 @@ class InstanceV2Alpha1API(API):
         :param server_id: ID of the server to attach the IP to.
         :param ip_id: ID of the IP to attach.
         :param default: Whether the IP should be the default IP.
-        :param move_allowed: Whether moving the IP is allowed.
+        :param move_allowed: When enabled, allows attaching the IP even if it is already attached to another server.
         :param zone: Zone to target. If none is passed will use default zone from the config.
         :return: :class:`Server <Server>`
 
@@ -1178,6 +1272,7 @@ class InstanceV2Alpha1API(API):
         order_by: Optional[ListPrivateNetworkInterfacesRequestOrderBy] = None,
         project_id: Optional[str] = None,
         server_ids: Optional[list[str]] = None,
+        security_group_ids: Optional[list[str]] = None,
         private_network_ids: Optional[list[str]] = None,
         tags: Optional[list[str]] = None,
     ) -> ListPrivateNetworkInterfacesResponse:
@@ -1190,6 +1285,7 @@ class InstanceV2Alpha1API(API):
         :param order_by: Field to order results by.
         :param project_id: Filter by Project ID.
         :param server_ids: Filter by server IDs.
+        :param security_group_ids: Filter by security group IDs.
         :param private_network_ids: Filter by Private Network IDs.
         :param tags: Filter by tags.
         :return: :class:`ListPrivateNetworkInterfacesResponse <ListPrivateNetworkInterfacesResponse>`
@@ -1211,6 +1307,7 @@ class InstanceV2Alpha1API(API):
                 "page_token": page_token,
                 "private_network_ids": private_network_ids,
                 "project_id": project_id or self.client.default_project_id,
+                "security_group_ids": security_group_ids,
                 "server_ids": server_ids,
                 "tags": tags,
             },
@@ -1226,6 +1323,7 @@ class InstanceV2Alpha1API(API):
         zone: Optional[ScwZone] = None,
         project_id: Optional[str] = None,
         server_id: Optional[str] = None,
+        security_group_id: Optional[str] = None,
         ip_ids: Optional[list[str]] = None,
         tags: Optional[list[str]] = None,
     ) -> PrivateNetworkInterface:
@@ -1236,6 +1334,7 @@ class InstanceV2Alpha1API(API):
         :param zone: Zone to target. If none is passed will use default zone from the config.
         :param project_id: Project ID for the private network interface.
         :param server_id: ID of the Instance to attach the interface to.
+        :param security_group_id: ID of the security group to associate with the interface.
         :param ip_ids: List of IP IDs to attach to the interface.
         :param tags: Tags to assign to the private network interface.
         :return: :class:`PrivateNetworkInterface <PrivateNetworkInterface>`
@@ -1259,6 +1358,7 @@ class InstanceV2Alpha1API(API):
                     zone=zone,
                     project_id=project_id,
                     server_id=server_id,
+                    security_group_id=security_group_id,
                     ip_ids=ip_ids,
                     tags=tags,
                 ),
@@ -1347,6 +1447,7 @@ class InstanceV2Alpha1API(API):
         *,
         private_network_interface_id: str,
         zone: Optional[ScwZone] = None,
+        security_group_id: Optional[str] = None,
         tags: Optional[list[str]] = None,
     ) -> PrivateNetworkInterface:
         """
@@ -1354,6 +1455,7 @@ class InstanceV2Alpha1API(API):
         Update the properties of a specified private network interface.
         :param private_network_interface_id: ID of the private network interface to update.
         :param zone: Zone to target. If none is passed will use default zone from the config.
+        :param security_group_id: New security group ID to associate with the interface.
         :param tags: New tags to assign to the private network interface.
         :return: :class:`PrivateNetworkInterface <PrivateNetworkInterface>`
 
@@ -1377,6 +1479,7 @@ class InstanceV2Alpha1API(API):
                 UpdatePrivateNetworkInterfaceRequest(
                     private_network_interface_id=private_network_interface_id,
                     zone=zone,
+                    security_group_id=security_group_id,
                     tags=tags,
                 ),
                 self.client,
@@ -1417,6 +1520,39 @@ class InstanceV2Alpha1API(API):
         )
 
         self._throw_on_error(res)
+
+    def detach_and_delete_private_network_interface(
+        self,
+        *,
+        private_network_interface_id: str,
+        zone: Optional[ScwZone] = None,
+    ) -> PrivateNetworkInterface:
+        """
+        :param private_network_interface_id: ID of the private network interface to detach and delete.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :return: :class:`PrivateNetworkInterface <PrivateNetworkInterface>`
+
+        Usage:
+        ::
+
+            result = api.detach_and_delete_private_network_interface(
+                private_network_interface_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_private_network_interface_id = validate_path_param(
+            "private_network_interface_id", private_network_interface_id
+        )
+
+        res = self._request(
+            "POST",
+            f"/instance/v2alpha1/zones/{param_zone}/private-network-interfaces/{param_private_network_interface_id}/detach-and-delete",
+            body={},
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_PrivateNetworkInterface(res.json())
 
     def list_placement_groups(
         self,
@@ -2867,6 +3003,171 @@ class InstanceV2Alpha1API(API):
 
         self._throw_on_error(res)
         return unmarshal_Server(res.json())
+
+    def list_dedicated_pools(
+        self,
+        *,
+        zone: Optional[ScwZone] = None,
+        page_token: Optional[str] = None,
+        page_size: Optional[int] = None,
+        order_by: Optional[ListDedicatedPoolsRequestOrderBy] = None,
+        organization_id: Optional[str] = None,
+    ) -> ListDedicatedPoolsResponse:
+        """
+        List Dedicated Pools.
+        List Dedicated Pools for an organization.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :param page_token: Token for pagination.
+        :param page_size: Number of Dedicated Pools to return per page.
+        :param order_by: Order in which to return Dedicated Pools.
+        :param organization_id: Organization ID to filter Dedicated Pools by.
+        :return: :class:`ListDedicatedPoolsResponse <ListDedicatedPoolsResponse>`
+
+        Usage:
+        ::
+
+            result = api.list_dedicated_pools()
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+
+        res = self._request(
+            "GET",
+            f"/instance/v2alpha1/zones/{param_zone}/dedicated-pools",
+            params={
+                "order_by": order_by,
+                "organization_id": organization_id
+                or self.client.default_organization_id,
+                "page_size": page_size or self.client.default_page_size,
+                "page_token": page_token,
+            },
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_ListDedicatedPoolsResponse(res.json())
+
+    def get_dedicated_pool(
+        self,
+        *,
+        dedicated_pool_id: str,
+        zone: Optional[ScwZone] = None,
+    ) -> DedicatedPool:
+        """
+        Get a Dedicated Pool.
+        Get detailed information about a Dedicated Pool.
+        :param dedicated_pool_id: ID of the Dedicated Pool to retrieve.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :return: :class:`DedicatedPool <DedicatedPool>`
+
+        Usage:
+        ::
+
+            result = api.get_dedicated_pool(
+                dedicated_pool_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_dedicated_pool_id = validate_path_param(
+            "dedicated_pool_id", dedicated_pool_id
+        )
+
+        res = self._request(
+            "GET",
+            f"/instance/v2alpha1/zones/{param_zone}/dedicated-pools/{param_dedicated_pool_id}",
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_DedicatedPool(res.json())
+
+    def update_dedicated_pool(
+        self,
+        *,
+        dedicated_pool_id: str,
+        zone: Optional[ScwZone] = None,
+        name: Optional[str] = None,
+        tags: Optional[list[str]] = None,
+    ) -> DedicatedPool:
+        """
+        Update a Dedicated Pool.
+        Update the name and tags of a Dedicated Pool.
+        :param dedicated_pool_id: ID of the Dedicated Pool to update.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :param name: New name for the Dedicated Pool.
+        :param tags: New tags for the Dedicated Pool.
+        :return: :class:`DedicatedPool <DedicatedPool>`
+
+        Usage:
+        ::
+
+            result = api.update_dedicated_pool(
+                dedicated_pool_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_dedicated_pool_id = validate_path_param(
+            "dedicated_pool_id", dedicated_pool_id
+        )
+
+        res = self._request(
+            "PATCH",
+            f"/instance/v2alpha1/zones/{param_zone}/dedicated-pools/{param_dedicated_pool_id}",
+            body=marshal_UpdateDedicatedPoolRequest(
+                UpdateDedicatedPoolRequest(
+                    dedicated_pool_id=dedicated_pool_id,
+                    zone=zone,
+                    name=name,
+                    tags=tags,
+                ),
+                self.client,
+            ),
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_DedicatedPool(res.json())
+
+    def list_dedicated_pool_server_types(
+        self,
+        *,
+        dedicated_pool_id: str,
+        zone: Optional[ScwZone] = None,
+        page_token: Optional[str] = None,
+        page_size: Optional[int] = None,
+    ) -> ListDedicatedPoolServerTypesResponse:
+        """
+        List Instance types for a Dedicated Pool.
+        List Instance types available in a Dedicated Pool and their technical details.
+        :param dedicated_pool_id: ID of the Dedicated Pool to list Instance types for.
+        :param zone: Zone to target. If none is passed will use default zone from the config.
+        :param page_token: Token for pagination.
+        :param page_size: Number of Instance types to return per page.
+        :return: :class:`ListDedicatedPoolServerTypesResponse <ListDedicatedPoolServerTypesResponse>`
+
+        Usage:
+        ::
+
+            result = api.list_dedicated_pool_server_types(
+                dedicated_pool_id="example",
+            )
+        """
+
+        param_zone = validate_path_param("zone", zone or self.client.default_zone)
+        param_dedicated_pool_id = validate_path_param(
+            "dedicated_pool_id", dedicated_pool_id
+        )
+
+        res = self._request(
+            "GET",
+            f"/instance/v2alpha1/zones/{param_zone}/dedicated-pools/{param_dedicated_pool_id}/server-types",
+            params={
+                "page_size": page_size or self.client.default_page_size,
+                "page_token": page_token,
+            },
+        )
+
+        self._throw_on_error(res)
+        return unmarshal_ListDedicatedPoolServerTypesResponse(res.json())
 
 
 class InstanceV2Alpha1VolumeAPI(API):

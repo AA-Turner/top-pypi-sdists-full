@@ -32,6 +32,9 @@ class AiCreditState:
         on_byo (bool): True only when a live customer key exists for EVERY provider we route to, so credits cannot be
             spent at all. The banner stays silent then. Not "this org has a key": one key still leaves the other providers
             billing credits.
+        buys_via_wallet (bool): ONE wallet (owner ruling 2026-12-06): true for a direct account, which buys a pack as a
+            wallet top-up (`POST /v1/wallet/top-ups` with `ai_pack`); false for a reseller (its pool is this ledger) and a
+            reseller's client, which buy through `POST /v1/extras/{code}/purchase`.
         last_pack_micros (int):
         typical_calls_remaining (int): How many assistant questions the current balance is worth, from the measured cost
             of one real question. An illustration — a long article costs several times more.
@@ -44,6 +47,7 @@ class AiCreditState:
     is_empty: bool
     included_remaining_micros: int
     on_byo: bool
+    buys_via_wallet: bool
     last_pack_micros: int
     typical_calls_remaining: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -63,6 +67,8 @@ class AiCreditState:
 
         on_byo = self.on_byo
 
+        buys_via_wallet = self.buys_via_wallet
+
         last_pack_micros = self.last_pack_micros
 
         typical_calls_remaining = self.typical_calls_remaining
@@ -78,6 +84,7 @@ class AiCreditState:
                 "is_empty": is_empty,
                 "included_remaining_micros": included_remaining_micros,
                 "on_byo": on_byo,
+                "buys_via_wallet": buys_via_wallet,
                 "last_pack_micros": last_pack_micros,
                 "typical_calls_remaining": typical_calls_remaining,
             }
@@ -102,6 +109,8 @@ class AiCreditState:
 
         on_byo = d.pop("on_byo")
 
+        buys_via_wallet = d.pop("buys_via_wallet")
+
         last_pack_micros = d.pop("last_pack_micros")
 
         typical_calls_remaining = d.pop("typical_calls_remaining")
@@ -114,6 +123,7 @@ class AiCreditState:
             is_empty=is_empty,
             included_remaining_micros=included_remaining_micros,
             on_byo=on_byo,
+            buys_via_wallet=buys_via_wallet,
             last_pack_micros=last_pack_micros,
             typical_calls_remaining=typical_calls_remaining,
         )

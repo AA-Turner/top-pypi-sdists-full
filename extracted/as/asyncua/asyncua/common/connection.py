@@ -4,7 +4,7 @@ import copy
 import hashlib
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
@@ -57,8 +57,8 @@ class TransportLimits:
 
     def create_acknowledge_and_set_limits(self, msg: ua.Hello) -> ua.Acknowledge:
         ack = ua.Acknowledge()
-        ack.ReceiveBufferSize = min(msg.ReceiveBufferSize, self.max_send_buffer)
-        ack.SendBufferSize = min(msg.SendBufferSize, self.max_recv_buffer)
+        ack.ReceiveBufferSize = min(msg.SendBufferSize, self.max_recv_buffer)
+        ack.SendBufferSize = min(msg.ReceiveBufferSize, self.max_send_buffer)
         ack.MaxChunkCount = self._select_limit(msg.MaxChunkCount, self.max_chunk_count)
         ack.MaxMessageSize = self._select_limit(msg.MaxMessageSize, self.max_message_size)
         have_changes = (
@@ -70,8 +70,8 @@ class TransportLimits:
         if have_changes:
             _logger.info("updating server limits to: %s", self)
             self.max_chunk_count = ack.MaxChunkCount
-            self.max_recv_buffer = ack.SendBufferSize
-            self.max_send_buffer = ack.ReceiveBufferSize
+            self.max_recv_buffer = ack.ReceiveBufferSize
+            self.max_send_buffer = ack.SendBufferSize
             self.max_message_size = ack.MaxMessageSize
         return ack
 
@@ -79,21 +79,21 @@ class TransportLimits:
         msg.ReceiveBufferSize = self.max_recv_buffer
         msg.SendBufferSize = self.max_send_buffer
         msg.MaxChunkCount = self.max_chunk_count
-        msg.MaxMessageSize = self.max_chunk_count
+        msg.MaxMessageSize = self.max_message_size
         return msg
 
     def update_client_limits(self, msg: ua.Acknowledge) -> None:
         have_changes = (
             self.max_chunk_count != msg.MaxChunkCount
-            or self.max_recv_buffer != msg.ReceiveBufferSize
-            or self.max_send_buffer != msg.SendBufferSize
+            or self.max_recv_buffer != msg.SendBufferSize
+            or self.max_send_buffer != msg.ReceiveBufferSize
             or self.max_message_size != msg.MaxMessageSize
         )
         if have_changes:
             _logger.info("updating client limits to: %s", self)
             self.max_chunk_count = msg.MaxChunkCount
-            self.max_recv_buffer = msg.ReceiveBufferSize
-            self.max_send_buffer = msg.SendBufferSize
+            self.max_recv_buffer = msg.SendBufferSize
+            self.max_send_buffer = msg.ReceiveBufferSize
             self.max_message_size = msg.MaxMessageSize
 
 
@@ -300,7 +300,7 @@ class SecureConnection:
             self.security_token.TokenId = 13  # random value
             self.security_token.ChannelId = server.get_new_channel_id()
             self.security_token.RevisedLifetime = params.RequestedLifetime
-            self.security_token.CreatedAt = datetime.now(timezone.utc)
+            self.security_token.CreatedAt = datetime.now(UTC)
 
             response.SecurityToken = self.security_token
 
@@ -312,7 +312,7 @@ class SecureConnection:
             self.next_security_token = copy.deepcopy(self.security_token)
             self.next_security_token.TokenId += 1
             self.next_security_token.RevisedLifetime = params.RequestedLifetime
-            self.next_security_token.CreatedAt = datetime.now(timezone.utc)
+            self.next_security_token.CreatedAt = datetime.now(UTC)
 
             response.SecurityToken = self.next_security_token
 
@@ -407,9 +407,9 @@ class SecureConnection:
             timeout = self.prev_security_token.CreatedAt + timedelta(
                 milliseconds=self.prev_security_token.RevisedLifetime * 1.25
             )
-            if timeout < datetime.now(timezone.utc):
+            if timeout < datetime.now(UTC):
                 raise ua.UaError(
-                    f"Security token id {security_hdr.TokenId} has timed out ({timeout} < {datetime.now(timezone.utc)})"
+                    f"Security token id {security_hdr.TokenId} has timed out ({timeout} < {datetime.now(UTC)})"
                 )
             return
 

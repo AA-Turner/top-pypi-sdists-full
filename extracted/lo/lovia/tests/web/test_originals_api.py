@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import os
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -28,11 +29,17 @@ from lovia.web.config import (  # noqa: E402
     WebConfig,
     storage,
 )
-from lovia.web.config import runtime as runtime_module  # noqa: E402
+from lovia.web.config import models as models_module  # noqa: E402
 from lovia.web.default import default_app  # noqa: E402
 from lovia.web.originals import Originals, Version, restore_policy  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
-from lovia.workspace import PathRule, PermissionDeniedError, Workspace  # noqa: E402
+from lovia.workspace import (  # noqa: E402
+    PathRule,
+    PermissionDeniedError,
+    Workspace,
+    with_workspace,
+    workspace_of,
+)
 
 from .test_auth import TOKEN, _statuses_unread  # noqa: E402
 from .test_subagent_fork import _Model  # noqa: E402
@@ -89,7 +96,7 @@ class _Served:
 def served(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     clients: list[TestClient] = []
     monkeypatch.setattr(
-        runtime_module,
+        models_module,
         "provider_from_string",
         lambda m, **_: _Model("main-model", [], []),
     )
@@ -159,6 +166,7 @@ async def test_every_route_is_behind_the_guard_before_its_body(
     app = default_app(home=tmp_path / "home", workspace=tmp_path / "ws", token=TOKEN)
     statuses = await _statuses_unread(app)
     assert statuses["POST /api/originals/restore"] == 401
+    assert statuses["POST /api/originals/counts"] == 401
     with TestClient(app) as client:
         for route in ("", "/content", "/diff"):
             res = client.get(f"/api/originals{route}", params={"session_id": "x"})
@@ -324,6 +332,71 @@ def test_an_identical_copy_has_no_diff_binary_or_large(served: Any) -> None:
         }
 
 
+def _counts(s: Any, *spans: tuple[str, Version, Version | None]) -> Any:
+    res = s.client.post(
+        "/api/originals/counts",
+        json={
+            "session_id": s.chat,
+            "spans": [
+                {"key": s.key(p), "start": a.id, "end": b.id if b else None}
+                for p, a, b in spans
+            ],
+        },
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_counts_run_from_a_reply_to_the_next_version_or_the_file_now(
+    served: Any,
+) -> None:
+    # Each reply's card counts its own change: up to what the next reply
+    # found, the last one up to the file now.
+    s = served()
+    first = s.keep("a.txt", b"one\ntwo\n", turn="r:0")
+    second = s.keep("a.txt", b"one\ntwo\nthree\n", turn="r:1")
+    (s.ws / "a.txt").write_text("one\nthree\nfour\n")
+    body = _counts(s, ("a.txt", first, second), ("a.txt", second, None))
+    assert body == {
+        "counts": [{"added": 1, "removed": 0}, {"added": 1, "removed": 1}],
+        "uncounted": False,
+    }
+    # Asked again, the file changed since: the span to now follows it.
+    (s.ws / "a.txt").write_text("one\ntwo\nthree\n")
+    body = _counts(s, ("a.txt", first, second), ("a.txt", second, None))
+    assert body["counts"] == [{"added": 1, "removed": 0}, {"added": 0, "removed": 0}]
+
+
+def test_counts_of_a_file_made_or_deleted_by_the_reply(served: Any) -> None:
+    s = served()
+    (s.ws / "new.txt").write_text("x\ny\n")
+    made = s.keep("new.txt", None, turn="r:0", existed=False)
+    gone = s.keep("a.txt", b"a\nb\n", turn="r:0")
+    (s.ws / "a.txt").unlink()
+    body = _counts(s, ("new.txt", made, None), ("a.txt", gone, None))
+    assert body["counts"] == [{"added": 2, "removed": 0}, {"added": 0, "removed": 2}]
+
+
+def test_a_span_with_a_side_unknown_has_no_count(
+    served: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = served()
+    lost = s.keep("a.txt", None, turn="r:0", reason="too_large")  # not kept
+    binary = s.keep("a.txt", b"\xff\xfe", turn="r:1")
+    ok = s.keep("a.txt", b"old", turn="r:2")
+    stranger = Version(turn="r:3")  # no version of this chat
+    body = _counts(
+        s, ("a.txt", lost, None), ("a.txt", binary, None), ("a.txt", ok, stranger)
+    )
+    assert body == {"counts": [None, None, None], "uncounted": False}
+    # Past the read budget: no count, and the reply says some went uncounted.
+    monkeypatch.setattr(originals_module, "COUNT_BUDGET", 2)
+    # A side with nothing to count spends none of it.
+    assert _counts(s, ("a.txt", lost, None)) == {"counts": [None], "uncounted": False}
+    (s.ws / "a.txt").write_text("new\n")
+    assert _counts(s, ("a.txt", ok, None)) == {"counts": [None], "uncounted": True}
+
+
 def test_a_tampered_copy_is_refused(served: Any) -> None:
     s = served()
     v = s.keep("a.txt", b"before")
@@ -399,8 +472,8 @@ def test_a_file_saved_during_the_restore_is_kept_too(
     add = s.store.add
     saves = iter(["saved meanwhile!"])
 
-    async def add_then_save(*args: Any) -> Any:
-        added = await add(*args)
+    async def add_then_save(*args: Any, **kw: Any) -> Any:
+        added = await add(*args, **kw)
         for text in saves:
             (s.ws / "a.txt").write_text(text)
         return added
@@ -417,6 +490,43 @@ def test_a_file_saved_during_the_restore_is_kept_too(
     assert kept == [b"old", b"saved meanwhile!"]
     assert entry.versions[-1].id == res.json()["undo"]
     assert (s.ws / "a.txt").read_text() == "before"
+
+
+@pytest.mark.parametrize("spared", [True, False])
+def test_a_batch_keeps_its_earlier_undos_past_the_quota(
+    served: Any, monkeypatch: pytest.MonkeyPatch, spared: bool
+) -> None:
+    # Random bytes don't compress: three copies fit, a fourth must evict one.
+    monkeypatch.setattr(originals_module, "MAX_CHAT_BYTES", 3500)
+    s = served()
+    olds = {p: os.urandom(1000) for p in ("a.txt", "b.txt")}
+    nows = {p: os.urandom(1000) for p in ("a.txt", "b.txt")}
+    base = {p: s.keep(p, olds[p]) for p in olds}
+    for p, data in nows.items():
+        (s.ws / p).write_bytes(data)
+
+    def restore(path: str, version: str, spare: list[str]) -> str:
+        res = s.client.post(
+            "/api/originals/restore",
+            json={
+                "session_id": s.chat,
+                "key": s.key(path),
+                "version": version,
+                "spare": spare,
+            },
+        )
+        assert res.status_code == 200, res.text
+        return res.json()["undo"]
+
+    undo_a = restore("a.txt", base["a.txt"].id, [])
+    restore("b.txt", base["b.txt"].id, [undo_a] if spared else [])
+    entry = s.client.portal.call(s.store.entry, s.chat, s.key("a.txt"))
+    kept = next(v for v in entry.versions if v.id == undo_a)
+    # Unspared, the quota takes a.txt's undo first (newest, not a first version).
+    assert kept.kept is spared
+    if spared:  # Redo of the whole batch still has what a.txt held
+        restore("a.txt", undo_a, [])
+        assert (s.ws / "a.txt").read_bytes() == nows["a.txt"]
 
 
 @pytest.mark.parametrize("state", ["running", "stopping"])
@@ -488,10 +598,10 @@ def test_a_path_the_agent_may_not_read_is_not_restored(served: Any) -> None:
     s = served()
     v = s.keep("a.txt", b"before")
     (agent,) = s.deps.agents.values()
-    ws = agent.workspace
+    ws = workspace_of(agent)
     hidden = PathRule("a.txt", "deny", ops=frozenset({"read"}))
     policy = replace(ws.policy, path_rules=(hidden, *ws.policy.path_rules))
-    s.deps.agents["lovia"] = agent.clone(workspace=replace(ws, policy=policy))
+    s.deps.agents["lovia"] = with_workspace(agent, replace(ws, policy=policy))
     res = s.restore("a.txt", v.id)
     assert res.status_code == 403 and _code(res) == "path_denied"
     assert (s.ws / "a.txt").read_text() == "old"

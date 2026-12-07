@@ -55,6 +55,8 @@ class RoborockInCleaning(RoborockEnum):
     global_clean_not_complete = 1
     zone_clean_not_complete = 2
     segment_clean_not_complete = 3
+    quick_build_map_not_complete = 4
+    segment_zone_clean_not_complete = 11  # Rooms and zones cleaned in one task
 
 
 class RoborockCleanType(RoborockEnum):
@@ -474,6 +476,10 @@ class RoborockStateCode(RoborockEnum):
     patrol = 32
     attaching_the_mop = 33  # on g20s ultra
     detaching_the_mop = 34  # on g20s ultra
+    dancing_mode = 37  # on g20s ultra and g30 space
+    sorting_items = 38  # on g30 space
+    remote_control_to_pick_up = 39  # on g30 space
+    retracting_the_arm = 41  # on g30 space, retracting the robotic arm
     charging_complete = 100
     device_offline = 101
     locked = 103

@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -55,6 +56,7 @@ class MapsContactsInput(TypedDict, total=False):
                 "state",
                 "street",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `city` or `postalCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a business that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -99,6 +101,7 @@ class MapsPlaceInput(TypedDict, total=False):
                 "state",
                 "street",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `plusCode` or `postalCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a place that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -136,6 +139,7 @@ class MapsReviewsInput(TypedDict, total=False):
                 "placeId",
                 "publishedAgo",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isLocalGuide` or `placeId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -186,6 +190,7 @@ class MapsSearchInput(TypedDict, total=False):
                 "state",
                 "street",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `cid` or `street`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a place that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -225,6 +230,7 @@ class MapsSearchNearbyInput(TypedDict, total=False):
                 "state",
                 "street",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `street` or `countryCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. A named field can still be absent on a place that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -693,7 +699,7 @@ class MapsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.contacts", dict(input), options
         )
-        return RunResult[MapsContactsData].model_validate(raw)
+        return parse_run_result(raw, MapsContactsData)
 
     def place(
         self, *, options: RequestOptions | None = None, **input: Unpack[MapsPlaceInput]
@@ -710,7 +716,7 @@ class MapsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.place", dict(input), options
         )
-        return RunResult[MapsPlaceData].model_validate(raw)
+        return parse_run_result(raw, MapsPlaceData)
 
     def reviews(
         self,
@@ -729,7 +735,7 @@ class MapsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.reviews", dict(input), options
         )
-        return RunResult[MapsReviewsData].model_validate(raw)
+        return parse_run_result(raw, MapsReviewsData)
 
     def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[MapsSearchInput]
@@ -745,7 +751,7 @@ class MapsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.search", dict(input), options
         )
-        return RunResult[MapsSearchData].model_validate(raw)
+        return parse_run_result(raw, MapsSearchData)
 
     def search_nearby(
         self,
@@ -768,7 +774,7 @@ class MapsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.search_nearby", dict(input), options
         )
-        return RunResult[MapsSearchNearbyData].model_validate(raw)
+        return parse_run_result(raw, MapsSearchNearbyData)
 
     def iter_search_nearby(
         self,
@@ -818,7 +824,7 @@ class AsyncMapsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.contacts", dict(input), options
         )
-        return RunResult[MapsContactsData].model_validate(raw)
+        return parse_run_result(raw, MapsContactsData)
 
     async def place(
         self, *, options: RequestOptions | None = None, **input: Unpack[MapsPlaceInput]
@@ -835,7 +841,7 @@ class AsyncMapsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.place", dict(input), options
         )
-        return RunResult[MapsPlaceData].model_validate(raw)
+        return parse_run_result(raw, MapsPlaceData)
 
     async def reviews(
         self,
@@ -854,7 +860,7 @@ class AsyncMapsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.reviews", dict(input), options
         )
-        return RunResult[MapsReviewsData].model_validate(raw)
+        return parse_run_result(raw, MapsReviewsData)
 
     async def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[MapsSearchInput]
@@ -870,7 +876,7 @@ class AsyncMapsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.search", dict(input), options
         )
-        return RunResult[MapsSearchData].model_validate(raw)
+        return parse_run_result(raw, MapsSearchData)
 
     async def search_nearby(
         self,
@@ -893,7 +899,7 @@ class AsyncMapsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "maps.search_nearby", dict(input), options
         )
-        return RunResult[MapsSearchNearbyData].model_validate(raw)
+        return parse_run_result(raw, MapsSearchNearbyData)
 
     def iter_search_nearby(
         self,

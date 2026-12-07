@@ -1,7 +1,10 @@
 //! Walks paths, fixes and lints each file with the rule packs that apply to it.
 
+pub(crate) use crate::text_edit::{EditBatch, Fix, Replacement};
+use crate::text_edit::{apply_fixes, fits_after};
+
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -13,16 +16,15 @@ use ast_grep_core::matcher::MatcherExt;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_core::{Language, Matcher, NodeMatch};
 use ast_grep_language::SupportLang;
-use serde::{Deserialize, Serialize};
 
 use crate::bloat::FileSizeSummary;
 use crate::catalog::Catalog;
 use crate::fix_safety::Applicability;
-use crate::ledger::python_ast::{is_optuna_integration_symbol, is_optuna_search_cv, resolved_call};
 use crate::names::FileIndex;
 use crate::pack::Pack;
 use crate::pack_names::OWN_PACK;
 use crate::package_check::Calls;
+use crate::python_ast::{is_optuna_integration_symbol, is_optuna_search_cv, resolved_call};
 use crate::report::{Issue, Position, RelatedLocation};
 use crate::rule::Rule;
 use crate::rule_id::RuleId;
@@ -273,6 +275,7 @@ struct ScanKey {
     language: SupportLang,
     edits: Edits,
     suppressions: bool,
+    safe_numeric: bool,
     paths: Vec<bool>,
 }
 
@@ -403,7 +406,8 @@ impl<'c> ScanCache<'c> {
                     .active_rules(pack)
                     .filter(runs_here)
                     .filter(|rule| {
-                        !reference_rule(rule) || settings.references.enabled(rule.id.name(), file)
+                        (!reference_rule(rule) || settings.references.enabled(rule.id.name(), file))
+                            && (!rule.safe_numeric || settings.safe_numeric)
                     })
                     .filter(|rule| match key.edits {
                         Edits::Report => true,
@@ -591,13 +595,12 @@ fn matched_rules<'p, 'r>(
 #[derive(Debug)]
 pub(crate) struct Found {
     issue: Issue,
-    pub(crate) labels: Vec<Label>,
     /// The bytes of the source that the rule matched.
     pub(crate) range: Range<usize>,
     /// What the rule's fix writes for this match. `None` when the issue has no fix.
     pub(crate) fix: Option<Fix>,
     /// Typed-hole fix plan declared by the rule, populated only in `ReportMode::Full`.
-    pub(crate) fix_plan: Option<crate::rewrite::plan::FixPlanSpec>,
+    pub(crate) fix_plan: Option<crate::fix_spec::FixPlanSpec>,
 }
 
 impl Found {
@@ -612,7 +615,6 @@ impl Found {
     pub(crate) fn from_cached(issue: Issue, range: Range<usize>, fix: Option<Fix>) -> Self {
         Self {
             issue,
-            labels: Vec::new(),
             range,
             fix,
             fix_plan: None,
@@ -620,22 +622,33 @@ impl Found {
     }
 
     pub(crate) fn issue(&self) -> Issue {
+        let fix = self.fix.as_ref().map(|fix| fix.level).or(self.issue.fix);
         Issue {
-            fix: self.fix.as_ref().map(|fix| fix.level).or(self.issue.fix),
+            fix,
+            fix_plan: if fix.is_some() {
+                None
+            } else {
+                self.issue.fix_plan
+            },
             ..self.issue.clone()
         }
     }
 
     pub(crate) fn into_issue(self) -> Issue {
+        let fix = self.fix.map(|fix| fix.level).or(self.issue.fix);
         Issue {
-            fix: self.fix.map(|fix| fix.level).or(self.issue.fix),
+            fix,
+            fix_plan: if fix.is_some() {
+                None
+            } else {
+                self.issue.fix_plan
+            },
             ..self.issue
         }
     }
 
     pub(crate) fn invalid_rule(file: PathBuf, text: &str, message: String) -> Self {
         Self {
-            labels: Vec::new(),
             issue: Issue {
                 id: RuleId::qualified(OWN_PACK, "invalid-rule"),
                 category: crate::category::RuleCategory::Bundled,
@@ -647,67 +660,13 @@ impl Found {
                 fix_plan: None,
                 help: None,
                 related: Vec::new(),
+                symbol: None,
             },
             range: 0..text.lines().next().map_or(0, str::len),
             fix: None,
             fix_plan: None,
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct Label {
-    pub(crate) range: Range<usize>,
-    pub(crate) style: ast_grep_config::LabelStyle,
-    pub(crate) message: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Fix {
-    pub(crate) level: Applicability,
-    pub(crate) replacements: Vec<Replacement>,
-    pub(crate) import_offset: usize,
-    imports: BTreeMap<String, String>,
-    validated_layer: Option<(usize, usize)>,
-}
-
-impl Fix {
-    /// Builds a direct replacement fix with no added imports.
-    pub(crate) fn simple(level: Applicability, replacements: Vec<Replacement>) -> Self {
-        Self {
-            level,
-            replacements,
-            import_offset: 0,
-            imports: BTreeMap::new(),
-            validated_layer: None,
-        }
-    }
-
-    /// Every nonoverlapping edit that applies this fix to `src`, in source order.
-    pub(crate) fn edits(&self, src: &str) -> Vec<Replacement> {
-        let mut out = Vec::with_capacity(2);
-        if !self.imports.is_empty() {
-            let lines: Vec<&str> = self.imports.values().map(String::as_str).collect();
-            out.push(import_replacement(src, self.import_offset, &lines));
-        }
-        out.extend_from_slice(&self.replacements);
-        out.sort_by_key(|edit| (edit.range.start, edit.range.end));
-        out
-    }
-
-    /// `src` with this fix and any imports it needs applied.
-    pub(crate) fn apply(&self, src: &str) -> String {
-        let edits = self.edits(src);
-        let refs: Vec<&Replacement> = edits.iter().collect();
-        splice(src, &refs)
-    }
-}
-
-/// New text for a range of bytes of the source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Replacement {
-    pub(crate) range: Range<usize>,
-    pub(crate) text: String,
 }
 
 #[derive(Debug)]
@@ -963,7 +922,11 @@ impl Linted {
                 Some((found, fix))
             })
             .collect();
-        edits.sort_by_key(|(_, fix)| fix.replacements[0].range.start);
+        edits.sort_by_key(|(_, fix)| {
+            fix.replacements
+                .first()
+                .map_or(usize::MAX, |r| r.range.start)
+        });
         edits
     }
 }
@@ -985,7 +948,9 @@ impl Edits {
 
 fn optuna_integration_rule_applies(rule_name: &str, call: &Node<'_>) -> bool {
     match rule_name {
-        "optuna-search-cv-missing-groups" => crate::modeling::optuna_search_cv_missing_groups(call),
+        "optuna-search-cv-missing-groups" => {
+            crate::model_checks::optuna_search_cv_missing_groups(call)
+        }
         "optuna-search-cv-deprecated-distributions" => call
             .ancestors()
             .any(|node| resolved_call(&node).is_some_and(|name| is_optuna_search_cv(&name))),
@@ -1002,7 +967,7 @@ fn resolve_rule_message(
     file_sizes: &OnceCell<FileSizeSummary>,
     look_alikes: &OnceCell<HashMap<usize, String>>,
 ) -> Option<String> {
-    let detector = crate::math_opt::opt_rule_detector(rule.id.package(), rule.id.name());
+    let detector = crate::math_opt_static::opt_rule_detector(rule.id.package(), rule.id.name());
     if detector.is_some_and(|detect| detect(m).is_none()) {
         return None;
     }
@@ -1013,7 +978,7 @@ fn resolve_rule_message(
     }
     if rule.id.name() == "early-stop-on-test" && matches!(rule.id.package(), "xgboost" | "lightgbm")
     {
-        let (x, y) = crate::modeling::early_stop_test_pair(m, rule.id.package())?;
+        let (x, y) = crate::model_checks::early_stop_test_pair(m, rule.id.package())?;
         return Some(format!(
             "{} Held-out pair: {x}, {y}.",
             rule.config.get_message(m)
@@ -1035,9 +1000,8 @@ fn resolve_rule_message(
                 return crate::bloat::function_size_message(m, summary, file, ratchet);
             }
             "look-alike-definition" => {
-                let messages = look_alikes.get_or_init(|| {
-                    crate::untangle::lookalikes::same_file_look_alike_messages(&root.root())
-                });
+                let messages = look_alikes
+                    .get_or_init(|| crate::lookalikes::same_file_look_alike_messages(&root.root()));
                 return messages.get(&(m.start_pos().line() + 1)).cloned();
             }
             _ => {}
@@ -1067,11 +1031,6 @@ fn citation_findings(
                     position: Some(Position { line, column }),
                     ..issue.clone()
                 },
-                labels: vec![Label {
-                    range: range.clone(),
-                    style: ast_grep_config::LabelStyle::Primary,
-                    message: None,
-                }],
                 range,
                 fix: doc_fix.take(),
                 fix_plan: None,
@@ -1093,6 +1052,88 @@ fn module_ratchet_fix(
             .map(|_| Applicability::Safe)
     } else {
         None
+    }
+}
+
+fn workspace_fix_level(rule: &Rule) -> Option<Applicability> {
+    if rule.workspace_fix {
+        rule.fix
+    } else if crate::fix_spec::is_python_workspace_fix_rule(rule.id.package(), rule.id.name()) {
+        Some(Applicability::Unsafe)
+    } else {
+        None
+    }
+}
+
+fn ensure_fallback_plans(language: SupportLang, found: &mut [Found]) {
+    for finding in found {
+        if finding.id().package() == OWN_PACK
+            || finding.fix.is_some()
+            || finding.raw_issue().fix.is_some()
+            || finding.fix_plan.is_some()
+        {
+            continue;
+        }
+        let spec = if finding.id().package() == "optimize" {
+            crate::fix_spec::optimize_refactor_brief(finding.id().name())
+        } else if language == SupportLang::Python {
+            crate::fix_spec::rule_refactor_brief(finding.id(), &finding.raw_issue().message)
+        } else {
+            continue;
+        };
+        finding.issue.fix_plan = Some(spec.kind());
+        finding.fix_plan = Some(spec);
+    }
+}
+
+struct MatchCtx<'a> {
+    file: File<'a>,
+    catalog: &'a Catalog,
+    settings: &'a Settings,
+    file_sizes: &'a OnceCell<FileSizeSummary>,
+    mode: ReportMode,
+}
+
+fn build_matched_issue(
+    ctx: &MatchCtx<'_>,
+    pack: &Pack,
+    rule: &Rule,
+    m: &NodeMatch<'_, StrDoc<SupportLang>>,
+    message: String,
+) -> Issue {
+    let start = m.start_pos();
+    let full = ctx.mode == ReportMode::Full;
+    Issue {
+        id: rule.id.clone(),
+        category: pack.rule_category(),
+        file: ctx.file.path.to_path_buf(),
+        position: Some(Position {
+            line: start.line() + 1,
+            column: start.column(m) + 1,
+        }),
+        severity: rule.severity_under(ctx.catalog.style),
+        message,
+        fix: full
+            .then(|| {
+                module_ratchet_fix(rule, ctx.file, ctx.settings, ctx.file_sizes)
+                    .or_else(|| workspace_fix_level(rule))
+            })
+            .flatten(),
+        fix_plan: full
+            .then(|| {
+                rule.fix_plan
+                    .as_ref()
+                    .map(crate::fix_spec::FixPlanSpec::kind)
+            })
+            .flatten(),
+        help: full
+            .then(|| {
+                pack.page(rule.id.name())
+                    .or_else(|| rule.config.url.clone())
+            })
+            .flatten(),
+        related: Vec::new(),
+        symbol: None,
     }
 }
 
@@ -1122,6 +1163,7 @@ fn analyze_parsed(
             language,
             edits,
             suppressions,
+            safe_numeric: settings.safe_numeric,
         },
         file,
         settings,
@@ -1147,13 +1189,10 @@ fn analyze_parsed(
             .flatten();
 
         let unbound = if level.is_some() {
-            unbound_names(
-                pack,
-                parsed
-                    .imports
-                    .get_or_init(|| imports(parsed.index(), language))
-                    .as_deref(),
-            )
+            let imps = parsed
+                .imports
+                .get_or_init(|| imports(parsed.index(), language));
+            unbound_names(pack, imps.as_deref())
         } else {
             Vec::new()
         };
@@ -1163,45 +1202,23 @@ fn analyze_parsed(
             else {
                 continue;
             };
-            let start = m.start_pos();
             let fix = level.and_then(|level| context.build(rule, &m, pack, &unbound, level));
-            let issue = Issue {
-                id: rule.id.clone(),
-                category: pack.rule_category(),
-                file: file.path.to_path_buf(),
-                position: Some(Position {
-                    line: start.line() + 1,
-                    column: start.column(&m) + 1,
-                }),
-                severity: rule.severity_under(catalog.style),
-                message,
-                fix: (mode == ReportMode::Full)
-                    .then(|| module_ratchet_fix(rule, file, settings, &file_sizes))
-                    .flatten(),
-                fix_plan: (mode == ReportMode::Full)
-                    .then(|| {
-                        rule.fix_plan
-                            .as_ref()
-                            .map(crate::rewrite::plan::FixPlanSpec::kind_name)
-                    })
-                    .flatten(),
-                help: match mode {
-                    ReportMode::Full => pack
-                        .page(rule.id.name())
-                        .or_else(|| rule.config.url.clone()),
-                    ReportMode::FindingsOnly => None,
-                },
-                related: Vec::new(),
+            let ctx = MatchCtx {
+                file,
+                catalog,
+                settings,
+                file_sizes: &file_sizes,
+                mode,
             };
+            let issue = build_matched_issue(&ctx, pack, rule, &m, message);
             push_matched_found(&mut found, rule, &m, src, issue, fix, mode);
         }
     }
-    if mode == ReportMode::Full
-        && (matches!(edits, Edits::Report) || matches!(edits, Edits::Apply(Applicability::Unsafe)))
-    {
+    if mode == ReportMode::Full {
         append_rust_analyzer_findings(file, parsed, catalog, edits, &mut found);
         if matches!(edits, Edits::Report) {
             parsed.validate(found.iter_mut().map(|finding| &mut finding.fix));
+            ensure_fallback_plans(language, &mut found);
         }
     }
     Linted {
@@ -1273,15 +1290,22 @@ struct RustAnalyzerSink<'a> {
     found: &'a mut Vec<Found>,
 }
 
+struct AnalyzerLocation<'a> {
+    lines: &'a [usize],
+    primary_span: Option<std::ops::Range<usize>>,
+}
+
 impl RustAnalyzerSink<'_> {
     fn push_with_fix(
         &mut self,
         pack: &Pack,
         rule: &Rule,
-        lines: &[usize],
+        location: AnalyzerLocation<'_>,
         message: String,
         fix: Option<Fix>,
+        fix_plan: Option<crate::fix_spec::FixPlanSpec>,
     ) {
+        let lines = location.lines;
         let primary_line = lines.first().copied().unwrap_or(1);
         if let Some(sup) = self.suppressions.as_ref()
             && let Some(dir_line) = sup.matching_directive_line(primary_line, &rule.id)
@@ -1289,17 +1313,22 @@ impl RustAnalyzerSink<'_> {
             self.consumed_lines.insert(dir_line);
             return;
         }
+        let mut seen_related = HashSet::from([primary_line]);
         let related: Vec<RelatedLocation> = lines
             .iter()
             .skip(1)
-            .map(|&line| RelatedLocation {
+            .copied()
+            .filter(|line| seen_related.insert(*line))
+            .map(|line| RelatedLocation {
                 file: self.file.path.to_path_buf(),
                 position: Some(Position { line, column: 1 }),
                 message: "Also computed here".to_owned(),
             })
             .collect();
-        let range = line_byte_range(self.src, primary_line);
-        let fix_level = fix.as_ref().map(|f| f.level);
+        let range = location
+            .primary_span
+            .unwrap_or_else(|| line_byte_range(self.src, primary_line));
+        let fix_plan_name = fix_plan.as_ref().map(crate::fix_spec::FixPlanSpec::kind);
         self.found.push(Found {
             issue: Issue {
                 id: rule.id.clone(),
@@ -1311,17 +1340,17 @@ impl RustAnalyzerSink<'_> {
                 }),
                 severity: rule.severity_under(self.catalog.style),
                 message,
-                fix: fix_level,
-                fix_plan: None,
+                fix: None,
+                fix_plan: fix_plan_name,
                 help: pack
                     .page(rule.id.name())
                     .or_else(|| rule.config.url.clone()),
                 related,
+                symbol: None,
             },
-            labels: Vec::new(),
             range,
             fix,
-            fix_plan: None,
+            fix_plan,
         });
     }
 }
@@ -1334,8 +1363,8 @@ fn append_rust_analyzer_findings(
     found: &mut Vec<Found>,
 ) {
     let src = parsed.src;
-    if crate::untangle::zones::is_generated_content(file.path, src)
-        || crate::untangle::zones::is_minified_js(file.path, src)
+    if crate::zones::is_generated_content(file.path, src)
+        || crate::zones::is_minified_js(file.path, src)
     {
         return;
     }
@@ -1379,7 +1408,17 @@ fn append_rust_analyzer_findings(
             crate::discover::check_non_python_file(file.path, language, parsed.root)
         {
             if let Some(&rule) = rules.get(rule_name) {
-                sink.push_with_fix(pack, rule, &[line], message, None);
+                sink.push_with_fix(
+                    pack,
+                    rule,
+                    AnalyzerLocation {
+                        lines: &[line],
+                        primary_span: None,
+                    },
+                    message,
+                    None,
+                    None,
+                );
             }
         }
     }
@@ -1416,11 +1455,9 @@ fn push_optimize_and_harden(
     if optimize_pass == OptimizePass::Run
         && let Some((pack, rules)) = active_pack_rules(catalog, "optimize")
     {
-        for (rule_name, lines, message) in
-            crate::optimize::check_file(file.path, language, parsed.root)
-        {
-            let primary_line = lines.first().copied().unwrap_or(1);
-            if rule_name == "materialized-for-one"
+        for finding in crate::optimize::check_file(file.path, language, parsed.root) {
+            let primary_line = finding.lines.first().copied().unwrap_or(1);
+            if finding.rule == "materialized-for-one"
                 && line_has_any_rule(
                     existing_by_line,
                     primary_line,
@@ -1433,17 +1470,30 @@ fn push_optimize_and_harden(
             {
                 continue;
             }
-            if let Some(&rule) = rules.get(rule_name) {
+            if let Some(&rule) = rules.get(finding.rule) {
                 let fix = crate::rewrite::native_fixes::optimize_fix(
-                    rule_name,
+                    finding.rule,
                     language,
                     parsed.root,
                     src,
-                    &lines,
-                    &message,
+                    &finding.lines,
+                    &finding.spans,
                 )
                 .filter(|f| edits.includes(f.level));
-                sink.push_with_fix(pack, rule, &lines, message, fix);
+                let fix_plan = fix
+                    .is_none()
+                    .then(|| crate::fix_spec::optimize_refactor_brief(finding.rule));
+                sink.push_with_fix(
+                    pack,
+                    rule,
+                    AnalyzerLocation {
+                        lines: &finding.lines,
+                        primary_span: finding.spans.first().cloned(),
+                    },
+                    finding.message,
+                    fix,
+                    fix_plan,
+                );
             }
         }
     }
@@ -1474,7 +1524,17 @@ fn push_optimize_and_harden(
                     line,
                 )
                 .filter(|f| edits.includes(f.level));
-                sink.push_with_fix(pack, rule, &[line], message, fix);
+                sink.push_with_fix(
+                    pack,
+                    rule,
+                    AnalyzerLocation {
+                        lines: &[line],
+                        primary_span: None,
+                    },
+                    message,
+                    fix,
+                    None,
+                );
             }
         }
     }
@@ -1512,22 +1572,8 @@ fn push_matched_found(
         found.extend(citation_findings(m, src, &issue, fix));
         return;
     }
-    let labels = match mode {
-        ReportMode::Full => rule
-            .config
-            .get_labels(m)
-            .into_iter()
-            .map(|label| Label {
-                range: label.range(),
-                style: label.style,
-                message: label.message.map(str::to_owned),
-            })
-            .collect(),
-        ReportMode::FindingsOnly => Vec::new(),
-    };
     found.push(Found {
         issue,
-        labels,
         range: m.range(),
         fix,
         fix_plan: (mode == ReportMode::Full)
@@ -1668,29 +1714,6 @@ fn docstring(statement: &Node<'_>) -> bool {
     matches!(&*value.kind(), "string" | "concatenated_string")
 }
 
-fn import_replacement(src: &str, offset: usize, lines: &[&str]) -> Replacement {
-    let mut text = String::new();
-    let newline = if src
-        .split_once('\n')
-        .is_some_and(|(first, _)| first.ends_with('\r'))
-    {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    if !src[..offset].trim_start_matches('\u{feff}').is_empty() && !src[..offset].ends_with('\n') {
-        text.push_str(newline);
-    }
-    for line in lines {
-        text.push_str(line);
-        text.push_str(newline);
-    }
-    Replacement {
-        range: offset..offset,
-        text,
-    }
-}
-
 /// The names of the pack that the file does not bind to their module.
 fn unbound_names<'p>(pack: &'p Pack, imports: Option<&[Import]>) -> Vec<Unbound<'p>> {
     let Some(imports) = imports else {
@@ -1775,38 +1798,8 @@ impl<'s> Parsed<'s> {
     }
 
     fn imported_modules(&self) -> &[String] {
-        self.imported.get_or_init(|| {
-            if self.language != SupportLang::Python || !self.src.contains("import") {
-                return Vec::new();
-            }
-            let mut modules = Vec::new();
-            for node in self.root.root().dfs() {
-                match &*node.kind() {
-                    "import_statement" => {
-                        for child in node.field_children("name") {
-                            match &*child.kind() {
-                                "dotted_name" => modules.push(child.text().into_owned()),
-                                "aliased_import" => {
-                                    if let Some(name) = child.field("name") {
-                                        modules.push(name.text().into_owned());
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    "import_from_statement" => {
-                        if let Some(module) = node.field("module_name")
-                            && module.kind() == "dotted_name"
-                        {
-                            modules.push(module.text().into_owned());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            modules
-        })
+        self.imported
+            .get_or_init(|| crate::python_ast::imported_python_modules(self.root))
     }
 
     fn applicable_packs(&self, catalog: &Catalog) -> &[usize] {
@@ -1921,108 +1914,6 @@ fn fix_in(slot: Option<&Fix>) -> &Fix {
     slot.expect("validation groups contain edits")
 }
 
-fn nonoverlapping(prev: &Fix, next: &Fix) -> bool {
-    let hits_import = |edit: &Replacement, fix: &Fix| {
-        !fix.imports.is_empty()
-            && edit.range.start < fix.import_offset
-            && fix.import_offset < edit.range.end
-    };
-    prev.replacements.iter().all(|a| {
-        !hits_import(a, next)
-            && next.replacements.iter().all(|b| {
-                !(a.range.start < b.range.end && b.range.start < a.range.end
-                    || a.range.is_empty() && a.range == b.range)
-            })
-    }) && next.replacements.iter().all(|b| !hits_import(b, prev))
-        && prev
-            .imports
-            .iter()
-            .all(|(name, line)| next.imports.get(name).is_none_or(|other| other == line))
-}
-
-fn fits_after<'a>(mut previous: impl Iterator<Item = &'a Fix>, next: &Fix) -> bool {
-    previous.all(|fix| nonoverlapping(fix, next))
-}
-
-#[derive(Default)]
-pub(crate) struct EditBatch<'s>(Vec<&'s Fix>);
-
-impl<'s> EditBatch<'s> {
-    pub(crate) fn fits(&self, fix: &Fix) -> bool {
-        fits_after(self.0.iter().copied(), fix)
-    }
-
-    pub(crate) fn push(&mut self, fix: &'s Fix) {
-        self.0.push(fix);
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub(crate) fn is_prevalidated(&self) -> bool {
-        if self.0.len() <= 1 {
-            return true;
-        }
-        let Some((layer_id, layer_len)) = self.0[0].validated_layer else {
-            return false;
-        };
-        layer_len == self.0.len()
-            && self
-                .0
-                .iter()
-                .all(|fix| fix.validated_layer == Some((layer_id, layer_len)))
-    }
-
-    pub(crate) fn apply(&self, source: &str) -> String {
-        apply_fixes(source, &self.0)
-    }
-}
-
-/// `src` with `fixes` and their deduplicated module-level imports applied.
-fn apply_fixes(src: &str, fixes: &[&Fix]) -> String {
-    let mut by_offset: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
-    for fix in fixes {
-        if !fix.imports.is_empty() {
-            let entry = by_offset.entry(fix.import_offset).or_default();
-            entry.extend(fix.imports.values().map(String::as_str));
-        }
-    }
-    let import_edits: Vec<Replacement> = by_offset
-        .into_iter()
-        .map(|(offset, lines)| {
-            let ordered: Vec<&str> = lines.into_iter().collect();
-            import_replacement(src, offset, &ordered)
-        })
-        .collect();
-    let mut all: Vec<&Replacement> = Vec::with_capacity(fixes.len() + import_edits.len());
-    for edit in &import_edits {
-        all.push(edit);
-    }
-    for fix in fixes {
-        all.extend(&fix.replacements);
-    }
-    all.sort_by_key(|edit| (edit.range.start, edit.range.end));
-    splice(src, &all)
-}
-
-/// `src` with `fixes` applied, which do not overlap and are in the order of their positions.
-fn splice(src: &str, fixes: &[&Replacement]) -> String {
-    let mut out = String::with_capacity(src.len());
-    let mut copied = 0;
-    for fix in fixes {
-        out.push_str(&src[copied..fix.range.start]);
-        out.push_str(&fix.text);
-        copied = fix.range.end;
-    }
-    out.push_str(&src[copied..]);
-    out
-}
-
 struct FixContext<'p, 's> {
     parsed: &'p Parsed<'s>,
     import_offset: OnceCell<Option<usize>>,
@@ -2053,7 +1944,11 @@ impl FixContext<'_, '_> {
             if self.parsed.src[range.clone()] == text {
                 return None;
             }
-            vec![Replacement { range, text }]
+            if let Some(dedup) = dedup_import_item_fix(matched, &text, self.parsed.src) {
+                dedup
+            } else {
+                vec![Replacement { range, text }]
+            }
         };
         replacements.sort_by_key(|r| (r.range.start, r.range.end));
         let before = replacements.first()?.range.start;
@@ -2068,13 +1963,17 @@ impl FixContext<'_, '_> {
                 .iter()
                 .any(|r| name.written_in(r.text.as_bytes()))
         };
-        if unbound.iter().any(|name| {
-            !rule
-                .fix_imports
-                .iter()
-                .any(|requested| name.name == requested)
-                && written(name)
-        }) {
+        let in_import_module = is_import_module_node(matched);
+        if !in_import_module
+            && unbound.iter().any(|name| {
+                !rule
+                    .fix_imports
+                    .iter()
+                    .any(|requested| name.name == requested)
+                    && written(name)
+                    && !name.written_in(matched.text().as_bytes())
+            })
+        {
             return None;
         }
         let mut imports = BTreeMap::new();
@@ -2114,6 +2013,113 @@ impl FixContext<'_, '_> {
     }
 }
 
+fn dedup_import_item_fix(
+    matched: &Node<'_>,
+    replacement: &str,
+    src: &str,
+) -> Option<Vec<Replacement>> {
+    if !replacement
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let dotted = if matched.kind() == "dotted_name" {
+        matched.clone()
+    } else if matched.kind() == "identifier" {
+        matched.parent().filter(|p| p.kind() == "dotted_name")?
+    } else {
+        return None;
+    };
+    let stmt = dotted
+        .parent()
+        .filter(|p| p.kind() == "import_from_statement")?;
+    if stmt
+        .field("module_name")
+        .is_some_and(|m| m.range() == dotted.range())
+    {
+        return None;
+    }
+    let module_name = stmt.field("module_name")?.text().into_owned();
+    let mut already_imported = stmt
+        .field_children("name")
+        .any(|n| n.range() != dotted.range() && n.text() == replacement);
+    if !already_imported && let Some(parent) = stmt.parent() {
+        already_imported = parent.named_children().any(|sibling| {
+            sibling.kind() == "import_from_statement"
+                && sibling.range() != stmt.range()
+                && sibling
+                    .field("module_name")
+                    .is_some_and(|m| m.text() == module_name)
+                && sibling
+                    .field_children("name")
+                    .any(|n| n.text() == replacement)
+        });
+    }
+    if !already_imported {
+        return None;
+    }
+    let kept: Vec<String> = stmt
+        .field_children("name")
+        .filter(|n| n.range() != dotted.range())
+        .map(|n| n.text().into_owned())
+        .collect();
+    let range = stmt.range();
+    let line_start = src[..range.start].rfind('\n').map_or(0, |pos| pos + 1);
+    if kept.is_empty() {
+        let mut end = range.end;
+        if let Some(rest) = src.get(end..) {
+            if let Some(nl) = rest.find('\n') {
+                let tail = &rest[..nl];
+                if tail.trim().is_empty() || tail.trim_start().starts_with('#') {
+                    end += nl + 1;
+                }
+            } else if rest.trim().is_empty() || rest.trim_start().starts_with('#') {
+                end = src.len();
+            }
+        }
+        return Some(vec![Replacement {
+            range: line_start..end,
+            text: String::new(),
+        }]);
+    }
+    Some(vec![Replacement {
+        range,
+        text: format!("from {module_name} import {}", kept.join(", ")),
+    }])
+}
+
+fn is_import_module_node(node: &Node<'_>) -> bool {
+    if matches!(
+        node.kind().as_ref(),
+        "import_statement" | "import_from_statement"
+    ) {
+        return true;
+    }
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if parent.kind() == "import_from_statement"
+        && parent
+            .field("module_name")
+            .is_some_and(|m| m.range() == node.range())
+    {
+        return true;
+    }
+    if parent.kind() == "import_statement"
+        || (parent.kind() == "aliased_import"
+            && parent.parent().is_some_and(|gp| {
+                matches!(
+                    gp.kind().as_ref(),
+                    "import_statement" | "import_from_statement"
+                )
+            }))
+    {
+        return true;
+    }
+    false
+}
+
 fn is_non_variable_occurrence(node: &Node<'_>) -> bool {
     if let Some(parent) = node.parent() {
         let kind = parent.kind();
@@ -2148,6 +2154,7 @@ fn requires_import(index: &FileIndex<'_>, name: &Unbound<'_>, before: usize) -> 
         Binding::Member => format!("{}.{}", name.module, name.name),
     };
     let mut imported = false;
+    let mut seen_same_import = false;
     let mut seen = false;
     for node in index.occurrences(name.name) {
         if is_non_variable_occurrence(node) {
@@ -2163,17 +2170,20 @@ fn requires_import(index: &FileIndex<'_>, name: &Unbound<'_>, before: usize) -> 
                 "import_statement" | "import_from_statement"
             )
         });
-        if !import.is_some_and(|stmt| {
-            stmt.range().end <= before && stmt.parent().is_some_and(|p| p.kind() == "module")
-        }) || crate::names::import_binding(node).as_deref() != Some(&expected)
-        {
+        if import.is_none() || crate::names::import_binding(node).as_deref() != Some(&expected) {
             return None;
         }
-        imported = true;
+        if import.is_some_and(|stmt| {
+            stmt.range().end <= before && stmt.parent().is_some_and(|p| p.kind() == "module")
+        }) {
+            imported = true;
+        } else {
+            seen_same_import = true;
+        }
     }
     if imported {
         Some(false)
-    } else if !seen && !index.wildcard {
+    } else if (!seen || seen_same_import) && !index.wildcard {
         Some(true)
     } else {
         None

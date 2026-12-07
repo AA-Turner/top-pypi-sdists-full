@@ -4,7 +4,7 @@ import codecs
 
 from . import behavior
 
-from .base import ContentLine, registerBehavior, backslashEscape, basestring, str_
+from .base import ContentLine, registerBehavior, backslashEscape, basestring, str_, isTextValue
 from .icalendar import stringToTextValues
 
 
@@ -105,6 +105,18 @@ class Address(object):
 
 # ------------------------ Registered Behavior subclasses ----------------------
 
+
+def isBase64Encoding(encoding):
+    """
+    Return True if an ENCODING parameter value means base64.
+
+    vCard 3.0 uses ENCODING=b; vCard 2.1 uses ENCODING=BASE64.  Other
+    values, such as 2.1's 8BIT and 7BIT, aren't a transfer encoding of the
+    value text.
+    """
+    return isinstance(encoding, basestring) and encoding.upper() in ("B", "BASE64")
+
+
 class VCardTextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
@@ -130,13 +142,13 @@ class VCardTextBehavior(behavior.Behavior):
                 line.singletonparams.remove('BASE64')
                 line.encoding_param = cls.base64string
             encoding = getattr(line, 'encoding_param', None)
-            if encoding:
+            if isBase64Encoding(encoding):
                 if isinstance(line.value, bytes):
                     line.value = codecs.decode(line.value, "base64")
                 else:
                     line.value = codecs.decode(line.value.encode("utf-8"), "base64")
-            else:
-                line.value = stringToTextValues(line.value)[0]
+            elif isTextValue(line):
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -146,12 +158,12 @@ class VCardTextBehavior(behavior.Behavior):
         """
         if not line.encoded:
             encoding = getattr(line, 'encoding_param', None)
-            if encoding and encoding.upper() == cls.base64string:
-                if isinstance(line.value, bytes):
-                    line.value = codecs.encode(line.value, "base64").decode("utf-8").replace('\n', '')
-                else:
-                    line.value = codecs.encode(line.value.encode(encoding), "base64").decode("utf-8")
-            else:
+            if isBase64Encoding(encoding):
+                value = line.value
+                if not isinstance(value, bytes):
+                    value = value.encode(getattr(line, 'charset_param', None) or 'utf-8')
+                line.value = codecs.encode(value, "base64").decode("ascii").replace('\n', '')
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 
@@ -181,7 +193,8 @@ class VCard3_0(VCardBehavior):
         'ORG':        (0, None, None),
         'PHOTO':      (0, None, None),
         'CATEGORIES': (0, None, None),
-        'GEO':        (0, None, None)
+        'GEO':        (0, None, None),
+        'NICKNAME':   (0, None, None)
     }
 
     @classmethod
@@ -201,6 +214,30 @@ class FN(VCardTextBehavior):
     name = "FN"
     description = 'Formatted name'
 registerBehavior(FN)
+
+
+class Nickname(VCardTextBehavior):
+    """
+    NICKNAME is a comma-separated list of nicknames (RFC 2426 3.1.3), so
+    the commas between them aren't escaped when it's written.  The value
+    stays a single string (as read, with the commas): a comma inside one
+    nickname can't be told apart from one between nicknames.
+    """
+    name = "NICKNAME"
+    description = 'Nicknames'
+
+    @classmethod
+    def encode(cls, line):
+        """
+        Backslash escape line.value, except for the commas between nicknames.
+        """
+        if not line.encoded and isTextValue(line) and isinstance(line.value, basestring) and \
+                not isBase64Encoding(getattr(line, 'encoding_param', None)):
+            line.value = ",".join(backslashEscape(part) for part in line.value.split(","))
+            line.encoded = True
+        else:
+            super(Nickname, cls).encode(line)
+registerBehavior(Nickname)
 
 
 class Label(VCardTextBehavior):
@@ -256,6 +293,18 @@ def splitFields(string):
             stringToTextValues(string, listSeparator=';', charList=';')]
 
 
+def splitComponents(string):
+    """
+    Return the ";"-separated components of a structured value as strings,
+    each unescaped as text: a comma is part of the text, not a separator.
+    For ORG, whose components aren't lists in any vCard version.
+    """
+    return [
+        stringToTextValues(i, listSeparator=None)[0]
+        for i in stringToTextValues(string, listSeparator=";", charList=";")
+    ]
+
+
 def toList(stringOrList):
     if isinstance(stringOrList, basestring):
         return [stringOrList]
@@ -267,11 +316,13 @@ def serializeFields(obj, order=None):
     Turn an object's fields into a ';' and ',' seperated string.
 
     If order is None, obj should be a list, backslash escape each field and
-    return a ';' separated string.
+    return a ';' separated string; a field that is itself a list (ORG
+    components aren't lists, but code may have built one) is joined with
+    ",".
     """
     fields = []
     if order is None:
-        fields = [backslashEscape(val) for val in obj]
+        fields = [backslashEscape(",".join(val) if isinstance(val, (list, tuple)) else val) for val in obj]
     else:
         for field in order:
             escapedValueList = [backslashEscape(val) for val in
@@ -355,7 +406,10 @@ class OrgBehavior(VCardBehavior):
         if obj.isNative:
             return obj
         obj.isNative = True
-        obj.value = splitFields(obj.value)
+        # ORG components are single text values in every version (2.1
+        # orgparts, RFC 2426 org-value, RFC 6350 ORG-value): an unescaped
+        # comma is part of the text, not a list separator.
+        obj.value = splitComponents(obj.value)
         return obj
 
     @staticmethod

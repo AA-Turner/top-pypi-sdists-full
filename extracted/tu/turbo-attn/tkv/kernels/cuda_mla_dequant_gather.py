@@ -11,6 +11,7 @@ from tkv.codec import TkvCodec
 from tkv.core import packed_dim
 from tkv.kernels._jit_common import (
     BINDING_CFLAGS,
+    NVCC_DIAGNOSTIC_FLAGS,
     TORCH_CUDA_CXX_FLAG,
     build_lock,
     commit_build,
@@ -124,6 +125,7 @@ def _cflags(geometry: dict, standard: str) -> list[str]:
     return [
         "-O3",
         "--use_fast_math",
+        *NVCC_DIAGNOSTIC_FLAGS,
         *gencode_flags(),
         standard,
         *(f"-D{name}={value}" for name, value in gather_defines(**geometry).items()),

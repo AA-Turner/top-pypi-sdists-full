@@ -1,39 +1,16 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: vobject
-Version: 0.9.10
+Version: 0.9.11
 Summary: A full-featured Python package for parsing and creating iCalendar and vCard files
-Home-page: UNKNOWN
 Author: Jeffrey Harris
 Author-email: jeffrey@osafoundation.org
 Maintainer: David Arnold
 Maintainer-email: davida@pobox.com
 License: Apache
-Project-URL: Download, https://github.com/py-vobject/vobject/releases
 Project-URL: Home, http://py-vobject.github.io/
 Project-URL: GitHub, https://github.com/py-vobject/vobject
+Project-URL: Download, https://github.com/py-vobject/vobject/releases
 Project-URL: Issues, https://github.com/py-vobject/vobject/issues
-Description: 
-        Description
-        -----------
-        
-        Parses iCalendar and vCard files into Python data structures, decoding the
-        relevant encodings. Also serializes vobject data structures to iCalendar, vCard,
-        or (experimentally) hCalendar unicode strings.
-        
-        Requirements
-        ------------
-        
-        Requires Python 2.7 or later, with dateutil, pytz, and six.
-        
-        Recent changes
-        --------------
-        See the release notes at
-        
-        - https://github.com/py-vobject/vobject/releases
-        
-        For older releases, see
-        
-        - http://py-vobject.github.io/#release-history
 Keywords: vobject,icalendar,vcard,ics,vcs,hcalendar
 Platform: any
 Classifier: Development Status :: 5 - Production/Stable
@@ -47,3 +24,46 @@ Classifier: Programming Language :: Python :: 2.7
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Text Processing
 Description-Content-Type: text/x-rst
+License-File: LICENSE
+Requires-Dist: python-dateutil>=2.5.0; python_version < "3.10"
+Requires-Dist: python-dateutil>=2.7.0; python_version >= "3.10"
+Requires-Dist: pytz
+Requires-Dist: six
+Requires-Dist: tzdata; python_version >= "3.9"
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: keywords
+Dynamic: license
+Dynamic: license-file
+Dynamic: maintainer
+Dynamic: maintainer-email
+Dynamic: platform
+Dynamic: project-url
+Dynamic: requires-dist
+Dynamic: summary
+
+
+Description
+-----------
+
+Parses iCalendar and vCard files into Python data structures, decoding the
+relevant encodings. Also serializes vobject data structures to iCalendar, vCard,
+or (experimentally) hCalendar unicode strings.
+
+Requirements
+------------
+
+Requires Python 2.7 or later, with dateutil, pytz, and six.
+
+Recent changes
+--------------
+See the release notes at
+
+- https://github.com/py-vobject/vobject/releases
+
+For older releases, see
+
+- http://py-vobject.github.io/#release-history

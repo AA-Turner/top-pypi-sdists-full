@@ -1,0 +1,96 @@
+"""The Continuation State: what one Workflow Run hands to the next at Continue-As-New (ADR 0044).
+
+One writer and one reader. ``save`` writes the latest version. ``load`` reads any version this
+build knows: it runs the migration steps from the payload's version up to the latest, puts back
+the tool copies the latest version leaves out, and validates the result. Nothing else knows the
+layout of the payload.
+
+Version 0 is the payload with no ``version`` key: the plain state, which every build has written
+and every build still reads. Version 1 is the state with each listed MCP tool's copies carried
+once (``carried_catalog``). A version this build does not know is refused, because an older
+build would read it wrongly.
+
+Each new version adds one step to ``MIGRATIONS``, from the body of the version before it to the
+body of the next. The steps are plain JSON functions, so each only has to know what changed.
+"""
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from pydantic import ConfigDict
+
+from ...capabilities import carried_catalog
+from ...model import RuntimeModel, validate_saved_state
+from ...sandbox import SandboxContinuation
+from ...session.state import RuntimeSessionState
+
+LATEST_VERSION = 1
+VERSION_KEY = "version"
+STATE_KEY = "state"
+
+type Body = dict[str, Any]
+
+
+class ContinuationState(RuntimeModel):
+    # Continue-as-new can hand this state to another build. Keep the fields another build
+    # added and write them back, as Harness Core ADR 0019 (persisted shapes are compatible
+    # both ways) asks.
+    model_config = ConfigDict(extra="allow")
+
+    runtime: RuntimeSessionState
+    sandbox: SandboxContinuation
+
+
+class UnsupportedContinuationStateVersionError(ValueError):
+    """A Continuation State is in a version this build does not read."""
+
+
+def save(state: ContinuationState) -> dict[str, Any]:
+    """The payload a Continue-As-New carries for ``state``: the latest version, with each listed
+    copy carried once (``carried_catalog``). The only writer."""
+
+    body = state.model_dump(mode="json", by_alias=True)
+    body["runtime"] = carried_catalog.without_tool_copies(body["runtime"])
+    return {VERSION_KEY: LATEST_VERSION, STATE_KEY: body}
+
+
+def load(payload: Mapping[str, Any]) -> ContinuationState:
+    """The Continuation State a payload holds. The only reader: it migrates the body to the latest
+    version, puts back the copies the latest version leaves out, then validates once. Validation
+    is the last step, so a migrated or restored body is checked as the model it becomes."""
+
+    version, body = _version_and_body(payload)
+    for migrate in MIGRATIONS[version:]:
+        body = migrate(body)
+    # Every version from 1 on leaves the listed copies out, so a migrated body is restored too.
+    if version >= 1 and "runtime" in body:
+        body["runtime"] = carried_catalog.with_tool_copies(body["runtime"])
+    return validate_saved_state(ContinuationState, body)
+
+
+def _version_and_body(payload: Mapping[str, Any]) -> tuple[int, Body]:
+    if VERSION_KEY not in payload:
+        return 0, dict(payload)
+    version = payload[VERSION_KEY]
+    is_int = isinstance(version, int) and not isinstance(version, bool)
+    if not is_int or not 1 <= version <= LATEST_VERSION:
+        raise UnsupportedContinuationStateVersionError(
+            f"the Continuation State is version {version!r}; this build reads versions "
+            f"0 to {LATEST_VERSION}"
+        )
+    body = payload.get(STATE_KEY)
+    if not isinstance(body, dict):
+        raise UnsupportedContinuationStateVersionError(
+            f"the Continuation State of version {version} has no state"
+        )
+    return version, dict(body)
+
+
+def v0_to_v1(body: Body) -> Body:
+    """Version 0 carries every copy in full: version 1 has nothing to add to it."""
+
+    return body
+
+
+MIGRATIONS: tuple[Callable[[Body], Body], ...] = (v0_to_v1,)
+assert len(MIGRATIONS) == LATEST_VERSION

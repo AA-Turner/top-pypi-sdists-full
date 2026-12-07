@@ -1,0 +1,157 @@
+"""Serializable model-input state used to apply revisioned Core updates."""
+
+from enum import StrEnum
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import Field, JsonValue
+
+from ...core import protocol as core_protocol
+from ..model import RuntimeModel
+from .connector_references import MountedConnector
+from .profile import (
+    CatalogueEntry,
+    InputModality,
+    ReasoningControl,
+    ReasoningLevel,
+    ReasoningSupport,
+)
+
+
+def _unset(value: object) -> bool:
+    return value is None
+
+
+class ModelInputCache(RuntimeModel):
+    """Last complete model input and the Core revisions used to update it."""
+
+    # Commit copies share these messages (see `RuntimeSessionState.copy_for_commit`):
+    # replace the list or a message whole, never change a message in place.
+    messages: list[core_protocol.Message] = Field(default_factory=list)
+    message_revision: int | None = None
+    message_update_key: str | None = None
+    tools: list[core_protocol.ToolDefinition] = Field(default_factory=list)
+    tool_revision: int | None = None
+    tool_update_key: str | None = None
+
+
+class CompletionHistoryMode(StrEnum):
+    """Where one model call keeps its completion history."""
+
+    # The activity input carries the full message list, and no store is used.
+    OFF = "off"
+    # The model gets the full list, the store is written and compared, but not used.
+    SHADOW = "shadow"
+    # The model gets the list that the activity rebuilds from the store.
+    ON = "on"
+
+
+class CompletionHistoryRef(RuntimeModel):
+    """One head of a remotely stored completion history, opaque to the Harness."""
+
+    backend: Annotated[str, Field(min_length=1)]
+    data: dict[str, JsonValue]
+
+
+class CompletionHistoryHead(RuntimeModel):
+    """The model messages a Session stored outside its state, up to one Core message revision."""
+
+    ref: CompletionHistoryRef
+    revision: Annotated[int, Field(ge=0)]
+
+
+class CompletionHistoryRequest(RuntimeModel):
+    """The completion history plan of one model call.
+
+    The activity reads the messages up to `base`, renders the request from those and `messages`,
+    and, when `append` is set, appends `messages` after `base`.
+    """
+
+    # None starts a new sequence: `messages` is then the full list.
+    base: CompletionHistoryHead | None
+    # The Core messages after `base`.
+    messages: list[core_protocol.Message]
+    # The Core message revision after this call: the revision of the head it leaves.
+    revision: Annotated[int, Field(ge=0)]
+    # The connectors the call's capability revision mounts, by connector ID.
+    connectors: dict[UUID, MountedConnector]
+    sequence_key: str
+    # False for messages that do not continue the history (e.g. compaction).
+    append: bool
+
+
+class CompletionCatalogueSnapshot(RuntimeModel):
+    """What the provider's catalogue said about the Session's model.
+
+    Saved in the Session state so a restored Session reuses it instead of asking
+    again; only a different model or endpoint asks again. All fields `None` means
+    the catalogue had no usable entry.
+    """
+
+    endpoint: str
+    model: str
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    input_modalities: list[InputModality] | None = None
+    reasoning_levels: list[ReasoningLevel] | None = None
+    reasoning_can_turn_off: bool = False
+    reasoning_control: ReasoningControl = ReasoningControl.EFFORT
+    # Written only when the catalogue said, so a snapshot without it reads as before.
+    structured_output: bool | None = Field(default=None, exclude_if=_unset)
+    name: str | None = Field(default=None, exclude_if=_unset)
+
+    @classmethod
+    def of(
+        cls, endpoint: str, model: str, entry: CatalogueEntry | None
+    ) -> "CompletionCatalogueSnapshot":
+        """Snapshot one lookup's entry."""
+        if entry is None:
+            return cls(endpoint=endpoint, model=model)
+        reasoning = entry.reasoning
+        return cls(
+            endpoint=endpoint,
+            model=model,
+            context_window=entry.context_window,
+            max_output_tokens=entry.max_output_tokens,
+            input_modalities=(
+                list(entry.input_modalities) if entry.input_modalities is not None else None
+            ),
+            reasoning_levels=list(reasoning.levels) if reasoning is not None else None,
+            reasoning_can_turn_off=reasoning.can_turn_off if reasoning is not None else False,
+            reasoning_control=(
+                reasoning.control if reasoning is not None else ReasoningControl.EFFORT
+            ),
+            structured_output=entry.structured_output,
+            name=entry.name,
+        )
+
+    def entry(self) -> CatalogueEntry:
+        """The catalogue entry this snapshot holds."""
+        return CatalogueEntry(
+            context_window=self.context_window,
+            max_output_tokens=self.max_output_tokens,
+            input_modalities=(
+                tuple(self.input_modalities) if self.input_modalities is not None else None
+            ),
+            reasoning=(
+                ReasoningSupport(
+                    tuple(self.reasoning_levels),
+                    can_turn_off=self.reasoning_can_turn_off,
+                    control=self.reasoning_control,
+                )
+                if self.reasoning_levels is not None
+                else None
+            ),
+            structured_output=self.structured_output,
+            name=self.name,
+        )
+
+
+__all__ = [
+    "CompletionCatalogueSnapshot",
+    "CompletionHistoryHead",
+    "CompletionHistoryMode",
+    "CompletionHistoryRef",
+    "CompletionHistoryRequest",
+    "ModelInputCache",
+]

@@ -1,9 +1,10 @@
 # src/flyshell/abstract/base_plugin.py
 
 from flyshell import data
+from flyshell.descriptors import stdout
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 
 class BasePlugin:
@@ -14,8 +15,8 @@ class BasePlugin:
     identifier: str = ""
     usage: str = ""
     extended_help: str = ""
-    api_keys: Optional[list] = None
-    third_pty_libs: Optional[list] = None
+    api_keys: list[str] | None = None
+    third_pty_libs: list[str] | None = None
 
     def __init__(self, context: dict) -> None:
         self.api_keys = list(self.api_keys) if self.api_keys else []
@@ -60,7 +61,7 @@ class BasePlugin:
             lines.append("\nThis plugin requires one or more API keys.")
         if self.third_pty_libs:
             lines.append("\nThis plugin requires third party dependencies.")
-        print("\n".join(lines))
+        stdout("\n".join(lines))
 
     def show_docs(self) -> bool:
         plugin_path = self.context.get("file_path")
@@ -68,14 +69,14 @@ class BasePlugin:
             p = Path(plugin_path)
             doc_file = (p.parent / "README.md") if p.is_file() else (p / "README.md")
             if doc_file.exists():
-                print(f"\nDocumentation: {self.name}")
-                print(doc_file.read_text(encoding="utf-8"))
-                print("-" * 40)
+                stdout(f"\nDocumentation: {self.name}")
+                stdout(doc_file.read_text(encoding="utf-8"))
+                stdout("-" * 40)
                 return True
         if self.__doc__:
-            print(f"\nDocumentation: {self.name}")
-            print(self.__doc__.strip())
-            print("-" * 40)
+            stdout(f"\nDocumentation: {self.name}")
+            stdout(self.__doc__.strip())
+            stdout("-" * 40)
             return True
         return False
 

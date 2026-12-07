@@ -1,13 +1,13 @@
+//! Redundant default-argument detector comparing call keywords against indexed library defaults.
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::index::{self, Library, Method};
-use crate::ledger::{
-    FindingPlace,
-    python_ast::{called_method_name, imports_of, root_name},
-};
+use crate::python_ast::{called_method_name, imports_of, root_name};
+use crate::repo_tree::FindingPlace;
 use crate::syntax::{Node, Root};
 
 use super::{Finding, UntangleKind};
@@ -242,7 +242,7 @@ pub(super) fn default_arguments_from_facts(
     let mut findings = Vec::new();
     let mut defaults = None;
     let fact_refs: Vec<&DefaultArgFacts> = files.iter().map(|(_, _, facts)| *facts).collect();
-    for &(shown, tracked, facts) in files {
+    for &(shown, _tracked, facts) in files {
         for keyword in &facts.keywords {
             let defaults = match &mut defaults {
                 Some(defaults) => defaults,
@@ -251,15 +251,11 @@ pub(super) fn default_arguments_from_facts(
             let Some(evidence) = defaults.passed(keyword, &facts.packages)? else {
                 continue;
             };
-            let callee = match &keyword.callee {
-                Callee::Symbol(name) | Callee::Method(name) => name,
-            };
             findings.push(Finding {
                 kind: UntangleKind::DefaultArgument,
-                key: format!("{}\n{callee}\n{}", tracked.unwrap_or(shown), keyword.name),
                 places: vec![FindingPlace::line(shown, keyword.line)],
                 evidence,
-                weight: 1,
+                symbol: Some(keyword.name.clone()),
             });
         }
     }

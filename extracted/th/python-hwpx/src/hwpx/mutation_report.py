@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from dataclasses import dataclass, field
 from io import BytesIO
-from .opc.security import guard_zip_file, open_archive, read_member
+from .opc.security import ArchiveReader
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 from zipfile import ZipInfo
 
@@ -67,13 +67,8 @@ _PRESERVED_ZIP_FIELDS = (
 def read_archive_members(data: bytes) -> dict[str, bytes]:
     """Return the uncompressed content of every non-directory member of *data*."""
 
-    with open_archive(data) as archive:
-        guard_zip_file(archive)
-        return {
-            info.filename: read_member(archive, info)
-            for info in archive.infolist()
-            if not info.is_dir()
-        }
+    with ArchiveReader(data) as archive:
+        return archive.read_all()
 
 
 def read_archive_infos(data: bytes) -> dict[str, ZipInfo]:
@@ -262,9 +257,10 @@ class MutationReport:
     path: str | None = None
     quality: "VisualCompleteReport | None" = None
     editor_open_safety: "EditorOpenSafetyReport | None" = field(default=None, compare=False)
-    #: What the save did to the document on its own besides the caller's edits, one line each with a
-    #: leading code (``section-properties-not-first: ...`` when it moved a section's settings to the
-    #: first paragraph). Empty for most saves; ``to_dict()`` has ``notices`` only when there are some.
+    #: What the save did or found on its own besides the caller's edits, one line each with a leading
+    #: code (``section-properties-not-first: ...`` for a section whose settings sit in a later paragraph,
+    #: which Hancom reads as a new section; the save leaves it as it is). Empty for most saves;
+    #: ``to_dict()`` has ``notices`` only when there are some.
     notices: tuple[str, ...] = ()
     schema_version: str = field(default=MUTATION_REPORT_SCHEMA, init=False)
 

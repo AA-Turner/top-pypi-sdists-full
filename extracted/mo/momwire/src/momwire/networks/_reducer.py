@@ -46,11 +46,14 @@ from .._constants import C_LIGHT
 from ._reduce import (
     Z_REF_DEFAULT,
     MNASystem,
+    SingularNetworkError,
     _Group2Element,
     _series_group2,
     _stamp_abcd,
     frequency_mhz,
+    is_singular_network_error,
     magnetizing_impedance,
+    s_to_abcd,
     tl_abcd,
 )
 from ._spec import (
@@ -373,6 +376,32 @@ class NetworkReducer:
             return None
         return active[0][0]
 
+    @staticmethod
+    def _touchstone_abcd_leg(br, f_hz, a, b, y_exc, elements, couplings):
+        """Stamp a `TouchstoneTwoPort` whose ``y_at`` raised, through its
+        chain matrix (momwire#585); return the power-probe leg.
+
+        Taken only when ``y_at`` raised a `SingularNetworkError` (by name: see
+        `is_singular_network_error`) AND the data can say what it measured —
+        ``s_at(f_hz)`` and a real reference ``z0``, which a Touchstone reader
+        has. Anything else re-raises ``y_exc`` untouched, so a data source
+        without S, an out-of-range frequency or a malformed file fails exactly
+        as it did before. An ``S21 = 0`` network has no chain matrix either;
+        that refusal chains the original one.
+        """
+        s_at = getattr(br.data, "s_at", None)
+        z0 = getattr(br.data, "z0", None)
+        if not (is_singular_network_error(y_exc) and callable(s_at) and z0 is not None):
+            raise y_exc
+        try:
+            abcd = s_to_abcd(s_at(f_hz), float(z0))
+        except SingularNetworkError as exc:
+            raise SingularNetworkError(
+                f"Touchstone {br.a!r}→{br.b!r} at {f_hz / 1e6:.6g} MHz has neither "
+                f"an admittance matrix ({y_exc}) nor a chain matrix ({exc})"
+            ) from y_exc
+        return _stamp_abcd(elements, couplings, [(a, 1.0 + 0j)], [(b, 1.0 + 0j)], abcd)
+
     def apply_branches(self, Y_real, wavelength, *, z_ref=0j):
         """Stamp the antenna Y and every network branch into one MNA system.
 
@@ -566,15 +595,33 @@ class NetworkReducer:
                 # (issue #593): [S](f)→[Y](f) interpolated from the file, stamped
                 # like TL's 2×2 — a characterized balun / coax / filter black box.
                 a, b = self.port_to_idx[br.a], self.port_to_idx[br.b]
-                yb = br.data.y_at(f_hz)
-                _stamp_block(G, [a, b], yb)
-                probes.append(
-                    probe(
-                        lab(f"Touchstone {_short(br.a)}→{_short(br.b)}"),
-                        "group1",
-                        ([a, b], yb),
+                try:
+                    yb = br.data.y_at(f_hz)
+                except ValueError as exc:
+                    # Y has a pole here (a half-wave coax .s2p: I + S = 0).
+                    # The chain matrix is finite wherever S21 ≠ 0, so stamp
+                    # that instead (momwire#585), exactly as TL does since
+                    # #746. ONLY on this path: wherever Y exists it stays the
+                    # stamp, so no deck that solved before moves a bit.
+                    leg = self._touchstone_abcd_leg(
+                        br, f_hz, a, b, exc, elements, couplings
                     )
-                )
+                    probes.append(
+                        probe(
+                            lab(f"Touchstone {_short(br.a)}→{_short(br.b)}"),
+                            "group2abcd",
+                            (leg,),
+                        )
+                    )
+                else:
+                    _stamp_block(G, [a, b], yb)
+                    probes.append(
+                        probe(
+                            lab(f"Touchstone {_short(br.a)}→{_short(br.b)}"),
+                            "group1",
+                            ([a, b], yb),
+                        )
+                    )
             elif isinstance(br, TwoPort):
                 a, b = self.port_to_idx[br.a], self.port_to_idx[br.b]
                 probes.append(
@@ -670,12 +717,24 @@ class NetworkReducer:
                         f"section inductances; got {br.l_lower} / {br.l_upper} H"
                     )
                 a_i, b_i = self.port_to_idx[br.a], self.port_to_idx[br.b]
-                # Series r per section from the shared finite-Q convention.
-                r1 = omega * br.l_lower / br.ql if br.ql else 0.0
-                r2 = omega * br.l_upper / br.ql if br.ql else 0.0
-                z1 = r1 + 1j * omega * br.l_lower
-                z2 = r2 + 1j * omega * br.l_upper
-                zm = 1j * omega * br.k * math.sqrt(br.l_lower * br.l_upper)
+                if br.core is None:
+                    # Series r per section from the shared finite-Q convention.
+                    r1 = omega * br.l_lower / br.ql if br.ql else 0.0
+                    r2 = omega * br.l_upper / br.ql if br.ql else 0.0
+                    z1 = r1 + 1j * omega * br.l_lower
+                    z2 = r2 + 1j * omega * br.l_upper
+                    zm = 1j * omega * br.k * math.sqrt(br.l_lower * br.l_upper)
+                    rm = None
+                else:
+                    # The shared core (momwire#1736): the whole L/M matrix
+                    # times μ(f)/μ_ref, so μ″ puts a real part on the MUTUAL
+                    # term too. That loss is Re(Z) as a quadratic form, so
+                    # each section's probe carries half the cross term.
+                    s = br.permeability_scale(f_hz / 1e6)
+                    z1 = (1j * omega * br.l_lower) * s
+                    z2 = (1j * omega * br.l_upper) * s
+                    zm = (1j * omega * br.k * math.sqrt(br.l_lower * br.l_upper)) * s
+                    r1, r2, rm = z1.real, z2.real, zm.real
                 # Both branch currents are referenced UP the winding: j1 runs
                 # datum → tap (its "a side" is the datum, absent from the node
                 # space), j2 runs tap → top. Each therefore enters its section
@@ -688,8 +747,11 @@ class NetworkReducer:
                 i1, i2 = len(elements), len(elements) + 1
                 lo = lab(f"Autotransformer {_short(br.a)}→{_short(br.b)} (lower)")
                 hi = lab(f"Autotransformer {_short(br.a)}→{_short(br.b)} (upper)")
-                probes.append(probe(lo, "group2r", (i1, r1), "lower"))
-                probes.append(probe(hi, "group2r", (i2, r2), "upper"))
+                lo_pay, hi_pay = (i1, r1), (i2, r2)
+                if rm is not None:
+                    lo_pay, hi_pay = (i1, r1, i2, rm), (i2, r2, i1, rm)
+                probes.append(probe(lo, "group2r", lo_pay, "lower"))
+                probes.append(probe(hi, "group2r", hi_pay, "upper"))
                 elements.append(_Group2Element(None, a_i, c_v=1.0 + 0j, c_j=z1, e=0j))
                 elements.append(_Group2Element(a_i, b_i, c_v=1.0 + 0j, c_j=z2, e=0j))
                 # v_a = z1·j1 + zm·j2 and v_b − v_a = zm·j1 + z2·j2: the

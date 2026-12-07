@@ -1,4 +1,10 @@
-"""Utilities for mapping ambiguous or similar unicode glyph."""
+"""
+Utilities for mapping ambiguous or similar unicode glyph.
+
+Some code points map to an empty string intentionally — these are invisible or
+formatting characters (zero-width joiners, decorative underscores, etc.) that
+have no meaningful ASCII equivalent and should be dropped during normalization.
+"""
 
 from typing import Final
 
@@ -1585,7 +1591,7 @@ AMBIGUOUS: Final[dict[int, str]] = {
     130039: "7",
     130040: "8",
     130041: "9",
-    0x212B: "Å",
+    0x212B: "A",
     0x2126: "Ω",
     0x00B5: "μ",
     8212: "-",
@@ -1594,6 +1600,12 @@ AMBIGUOUS: Final[dict[int, str]] = {
     8222: '"',
     8223: '"',
     8230: ".",
+    0x00AD: "",  # soft hyphen
+    0x200B: "",  # zero width space
+    0x200C: "",  # zero width non-joiner
+    0x200D: "",  # zero width joiner
+    0x2060: "",  # word joiner
+    0xFEFF: "",  # zero width no-break space
     0xC0: "A",
     0xC1: "A",
     0xC2: "A",

@@ -26,6 +26,8 @@ class SiteDatabaseQueryResult:
         dry_run (bool | Unset): True when a write was rolled back as a preview.
         error (str | Unset): MySQL's own refusal, when `ok` is false.
         affected (int | Unset): Rows a write changed (or would change).
+        cache_flushed (bool | Unset): True when a committed write also flushed WordPress's object cache, so the next
+            read sees the new value (P3-069). Absent on reads and previews.
         total_rows (int | Unset):
         columns (list[str] | Unset):
         rows (list[SiteDatabaseQueryResultRowsItem] | Unset):
@@ -37,6 +39,7 @@ class SiteDatabaseQueryResult:
     dry_run: bool | Unset = UNSET
     error: str | Unset = UNSET
     affected: int | Unset = UNSET
+    cache_flushed: bool | Unset = UNSET
     total_rows: int | Unset = UNSET
     columns: list[str] | Unset = UNSET
     rows: list[SiteDatabaseQueryResultRowsItem] | Unset = UNSET
@@ -54,6 +57,8 @@ class SiteDatabaseQueryResult:
         error = self.error
 
         affected = self.affected
+
+        cache_flushed = self.cache_flushed
 
         total_rows = self.total_rows
 
@@ -83,6 +88,8 @@ class SiteDatabaseQueryResult:
             field_dict["error"] = error
         if affected is not UNSET:
             field_dict["affected"] = affected
+        if cache_flushed is not UNSET:
+            field_dict["cache_flushed"] = cache_flushed
         if total_rows is not UNSET:
             field_dict["total_rows"] = total_rows
         if columns is not UNSET:
@@ -109,6 +116,8 @@ class SiteDatabaseQueryResult:
 
         affected = d.pop("affected", UNSET)
 
+        cache_flushed = d.pop("cache_flushed", UNSET)
+
         total_rows = d.pop("total_rows", UNSET)
 
         columns = cast(list[str], d.pop("columns", UNSET))
@@ -129,6 +138,7 @@ class SiteDatabaseQueryResult:
             dry_run=dry_run,
             error=error,
             affected=affected,
+            cache_flushed=cache_flushed,
             total_rows=total_rows,
             columns=columns,
             rows=rows,

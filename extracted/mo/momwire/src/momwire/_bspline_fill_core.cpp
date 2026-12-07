@@ -5,6 +5,7 @@
 #include "_bspline_crossing_core.h"
 
 #include "_bspline_core.h"
+#include "_mw_nd_recycle.h"  // nd::WrittenWhole (momwire#2256)
 #include "_exact_kernel_coaxial_core.h"
 #include "_razor_exact_core.h"
 #include "_somm_grid_core.h"
@@ -152,16 +153,72 @@ EK ek_cut(const EK &ek, const std::vector<size_t> *rows, const std::vector<size_
 
 using Block = CArray;  // (nd, nd, Ni, Nj) C order
 
+// Where the pieces of a split off-edge block land (momwire#2256). A block
+// whose rows carry more than one radius, whose columns carry more than one
+// source-tube radius, or whose ladder needs the phase split is evaluated as
+// sub-blocks, one kernel call each. Each sub-block used to be returned as its
+// own tensor and copied into a zero-filled parent, level by level: on the
+// stepped-taper Yagi of #2256 (1,440 segments, a radius run per section,
+// four source radii) that was two serial zero-fills and two serial copies of
+// the whole (nd, nd, N, N) tensor, 90 of the fill's 420 ms on four threads
+// (an instrumented build), with the workers idle: the libgomp spin of #2256
+// and #2231. It was nearly all of what the radius steps added to bs2's fill:
+// the kernel calls took 230 ms with the steps and 230 ms without them.
+//
+// Now the outermost split allocates the block once, unfilled, and every
+// leaf scatters its kernel output straight to its final place, in parallel.
+// `rows` / `cols` map this call's row i / column j to the outermost block's;
+// a nested split composes them (`sub`), so a leaf element lands where the
+// two copies used to put it: out[R[ri[a]]][C[cj[b]]].
+//
+// The unfilled block is safe because every split covers its block exactly
+// once: the radius runs partition the rows; the source-radius runs the
+// columns; the phase split's ok / no lists partition rows and columns, and
+// it visits all four products, skipping only an empty one, which holds no
+// element. The values are the kernel's, called with the same arguments as
+// before, and a copy moves bits, never rounds them, in any order: the block
+// is bit for bit what it was.
+struct Dst {
+    Block *out = nullptr;
+    size_t Ni = 0, Nj = 0;           // the outermost block's (Ni, Nj)
+    std::vector<size_t> rows, cols;  // this call's row / column -> out's
+    Dst sub(const std::vector<size_t> &ri, const std::vector<size_t> &cj) const {
+        Dst o;
+        o.out = out;
+        o.Ni = Ni;
+        o.Nj = Nj;
+        o.rows.reserve(ri.size());
+        for (size_t i : ri) o.rows.push_back(rows[i]);
+        o.cols.reserve(cj.size());
+        for (size_t j : cj) o.cols.push_back(cols[j]);
+        return o;
+    }
+};
+
 template <class K>
 Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows, K k, int d, int64_t n_qp,
-              const EK &ek, const Ladder &ladder_in);
+              const EK &ek, const Ladder &ladder_in, const Dst *dst = nullptr);
+
+// One kernel call: the block of a single observer radius `a` and a single
+// source-tube radius (or none), on the ladder `lad` already trimmed for it.
+template <class K>
+Block offedge_leaf(const Segs &si, const Segs &sj, double a, K k, int d, int64_t n_qp, const EK &ek,
+                   const Ladder &lad);
 
 // `abs(k)`: a real k's magnitude, or CPython's complex abs (hypot) of the
 // lower medium's
 inline double kmag(double k) { return std::fabs(k); }
 inline double kmag(cdouble k) { return std::hypot(k.real(), k.imag()); }
 
-// Scatter `sub` (nd, nd, |ri|, |cj|) into `out` (nd, nd, Ni, Nj).
+// Below this many elements (512 KiB) a scatter runs on the calling thread:
+// a team's start costs more than the copy.
+constexpr size_t PLACE_PARALLEL_MIN = size_t(1) << 15;
+
+// Scatter `sub` (nd, nd, |ri|, |cj|) into `out` (nd, nd, Ni, Nj). Rows
+// (p, q, a) are split across the threads: they write disjoint rows of `out`
+// (the ri are distinct), and a copy is exact in any order. A scatter is also
+// the first touch of an unfilled block's pages (`Dst`), so the page faults
+// are spread over the threads too.
 void place(Block &out, size_t Ni, size_t Nj, const Block &sub, const std::vector<size_t> &ri,
            const std::vector<size_t> &cj, int nd) {
     // the column list as runs of consecutive indices, each copied whole
@@ -172,13 +229,33 @@ void place(Block &out, size_t Ni, size_t Nj, const Block &sub, const std::vector
         runs.push_back({b, e - b});
         b = e;
     }
-    for (int p = 0; p < nd; p++)
-        for (int q = 0; q < nd; q++)
-            for (size_t a = 0; a < ri.size(); a++) {
-                cdouble *dst = &out[((static_cast<size_t>(p) * nd + q) * Ni + ri[a]) * Nj];
-                const cdouble *src = &sub[((static_cast<size_t>(p) * nd + q) * ri.size() + a) * cj.size()];
-                for (const auto &rn : runs) std::copy(src + rn.first, src + rn.first + rn.second, dst + cj[rn.first]);
-            }
+    const size_t m = ri.size(), n = cj.size();
+    const std::ptrdiff_t n_rows = static_cast<std::ptrdiff_t>(static_cast<size_t>(nd * nd) * m);
+    cdouble *const o = out.data();
+    const cdouble *const s = sub.data();
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(static) if (static_cast<size_t>(n_rows) * n >= PLACE_PARALLEL_MIN)
+#endif
+    for (std::ptrdiff_t x = 0; x < n_rows; x++) {
+        const size_t pq = static_cast<size_t>(x) / m, a = static_cast<size_t>(x) % m;
+        cdouble *dst = o + (pq * Ni + ri[a]) * Nj;
+        const cdouble *src = s + (pq * m + a) * n;
+        for (const auto &rn : runs) std::copy(src + rn.first, src + rn.first + rn.second, dst + cj[rn.first]);
+    }
+}
+
+// The destination of a split: the caller's, or (outermost) a new block,
+// unfilled because the split covers it (`Dst`), with identity maps.
+Dst split_dst(const Dst *dst, Block &out, int nd, size_t Ni, size_t Nj) {
+    if (dst != nullptr) return *dst;
+    out = Block(static_cast<size_t>(nd * nd) * Ni * Nj, false);
+    Dst o;
+    o.out = &out;
+    o.Ni = Ni;
+    o.Nj = Nj;
+    for (size_t i = 0; i < Ni; i++) o.rows.push_back(i);
+    for (size_t j = 0; j < Nj; j++) o.cols.push_back(j);
+    return o;
 }
 
 // the kernel's output as it is (no copy)
@@ -189,9 +266,13 @@ Block from_nd(const nd::array_t<std::complex<double>> &a) {
 // `_seg_seg_full_moments_offedge`: a real k, or a complex one (the lower
 // medium's, momwire#778: the plain kernel's COMPLEX_K instantiation, no
 // extended kernel).
+//
+// With `dst`, the block is scattered into dst->out (`Dst`) and an empty
+// Block is returned; without it, the block is returned: the kernel's own
+// output when no split is needed (no copy), else a block of its own.
 template <class K>
 Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows, K k, int d, int64_t n_qp,
-              const EK &ek, const Ladder &ladder) {
+              const EK &ek, const Ladder &ladder, const Dst *dst) {
     constexpr bool CPLX = std::is_same<K, cdouble>::value;
     if (CPLX && ek.on) throw FrontNotPorted("the extended kernel at a complex k");
     const int nd = d + 1;
@@ -210,16 +291,16 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
         const bool all_ok = no_i.empty() && no_j.empty();
         const bool any_ok = !ok_i.empty() && !ok_j.empty();
         if (!(all_ok || !any_ok)) {
-            Block out(static_cast<size_t>(nd * nd) * Ni * Nj);
+            Block out;
+            const Dst to = split_dst(dst, out, nd, Ni, Nj);
             for (const auto *ri : {&ok_i, &no_i}) {
                 if (ri->empty()) continue;
                 for (const auto *cj : {&ok_j, &no_j}) {
                     if (cj->empty()) continue;
                     std::vector<double> a_sub;
                     for (size_t i : *ri) a_sub.push_back(a_rows[i]);
-                    place(out, Ni, Nj,
-                          offedge(si.take(*ri), sj.take(*cj), a_sub, k, d, n_qp, ek_cut(ek, ri, cj), ladder),
-                          *ri, *cj, nd);
+                    const Dst sub = to.sub(*ri, *cj);
+                    offedge(si.take(*ri), sj.take(*cj), a_sub, k, d, n_qp, ek_cut(ek, ri, cj), ladder, &sub);
                 }
             }
             return out;
@@ -244,7 +325,8 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
     if (d > BSPLINE_ACCEL_MAX_D) throw FrontNotPorted("degree beyond the C++ kernels");
     // radius runs
     if (!uniform) {
-        Block out(static_cast<size_t>(nd * nd) * Ni * Nj);
+        Block out;
+        const Dst to = split_dst(dst, out, nd, Ni, Nj);
         size_t s = 0;
         while (s < Ni) {
             size_t e = s + 1;
@@ -254,8 +336,8 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
             std::vector<size_t> cols;
             for (size_t j = 0; j < Nj; j++) cols.push_back(j);
             std::vector<double> a_sub(e - s, a_rows[s]);
-            place(out, Ni, Nj, offedge(si.take(rows), sj, a_sub, k, d, n_qp, ek_cut(ek, &rows, nullptr), lad),
-                  rows, cols, nd);
+            const Dst sub = to.sub(rows, cols);
+            offedge(si.take(rows), sj, a_sub, k, d, n_qp, ek_cut(ek, &rows, nullptr), lad, &sub);
             s = e;
         }
         return out;
@@ -265,7 +347,8 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
     if (ek.on && ek.b_kind == EK::per_col) {
         std::map<double, std::vector<size_t>> runs;  // np.unique: ascending
         for (size_t j = 0; j < Nj; j++) runs[ek.b_j[j]].push_back(j);
-        Block out(static_cast<size_t>(nd * nd) * Ni * Nj);
+        Block out;
+        const Dst to = split_dst(dst, out, nd, Ni, Nj);
         std::vector<size_t> rows;
         for (size_t i = 0; i < Ni; i++) rows.push_back(i);
         for (const auto &kv : runs) {
@@ -273,11 +356,22 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
             sub.b_kind = EK::scalar;
             sub.b = kv.first;
             sub.b_j.clear();
-            place(out, Ni, Nj, offedge(si, sj.take(kv.second), a_rows, k, d, n_qp, sub, lad), rows,
-                  kv.second, nd);
+            const Dst sd = to.sub(rows, kv.second);
+            offedge(si, sj.take(kv.second), a_rows, k, d, n_qp, sub, lad, &sd);
         }
         return out;
     }
+    Block J = offedge_leaf(si, sj, a, k, d, n_qp, ek, lad);
+    if (dst == nullptr) return J;
+    place(*dst->out, dst->Ni, dst->Nj, J, dst->rows, dst->cols, nd);
+    return Block();
+}
+
+template <class K>
+Block offedge_leaf(const Segs &si, const Segs &sj, double a, K k, int d, int64_t n_qp, const EK &ek,
+                   const Ladder &lad) {
+    constexpr bool CPLX = std::is_same<K, cdouble>::value;
+    const size_t Ni = si.n(), Nj = sj.n();
     const CF li = borrow(si.l, {static_cast<nd::ssize_t>(Ni), 3}),
              ri = borrow(si.r, {static_cast<nd::ssize_t>(Ni), 3}),
              lj = borrow(sj.l, {static_cast<nd::ssize_t>(Nj), 3}),
@@ -582,36 +676,98 @@ std::vector<SameEdgeArc> same_edge_arcs(const Geometry &g, const std::vector<dou
 // the union of its representatives' sources; an image group's (momwire#2063
 // step 2a) against the mirrored sources, as the image fill forms them; a
 // same-edge class's by the same-edge routine (`same_edge_class_values`).
-std::vector<cdouble> reuse_values(const reuse::Plan &plan, const Geometry &g, const std::vector<double> &seg_a,
-                                  const FillParams &fp, const EK &ek) {
+std::shared_ptr<const ClassValues> reuse_values(const reuse::Plan &plan, const Geometry &g,
+                                                const std::vector<double> &seg_a, const FillParams &fp,
+                                                const EK &ek) {
     const pair_reuse::FamilyPlan &f = plan.fam.at(0);
     const size_t dd = static_cast<size_t>((fp.degree + 1) * (fp.degree + 1));
-    std::vector<cdouble> values(static_cast<size_t>(f.classes) * dd, cdouble(0.0, 0.0));
+    // Not zeroed (momwire#2256): every element is written below, by exactly
+    // one group or one same-edge window, before anyone reads it. The groups
+    // hold every non-apart class (`build_groups`, which bs2's census always
+    // runs: `REP_ROWS` > 0), the windows every apart one
+    // (`same_edge_windows`); `test_reuse_values_groups_2256.py` and
+    // `test_same_edge_windows_2256.py` pin the two halves. Python's route
+    // takes `np.empty` on the same argument. The zero-fill was up to ~80 MB
+    // a frequency written on the calling thread ahead of the parallel
+    // writers (a fresh mapping, so its page faults came with it).
+    auto out = std::make_shared<ClassValues>(static_cast<size_t>(f.classes) * dd);
+    ClassValues &values = *out;
     Segs s;
     s.l = g.seg_l;
     s.r = g.seg_r;
     const bool image = reuse::has_image(plan);
     const Segs img = image ? mirrored(g, fp.image_gz) : Segs();
-    for (const pair_reuse::Group &G : f.groups) {
-        const std::vector<size_t> obs(G.obs.begin(), G.obs.end()), src(G.src.begin(), G.src.end());
-        std::vector<double> a_obs;
-        for (size_t i : obs) a_obs.push_back(seg_a[i]);
-        const Segs &from = G.block ? img : s;
-        const Block blk = offedge(s.take(obs), from.take(src), a_obs, fp.k, fp.degree, fp.n_qp_pair,
-                                  ek_cut(ek, &obs, &src), fp.ladder);
-        const size_t M = obs.size() * src.size();
-        for (size_t t = 0; t < G.cls.size(); t++) {
-            const size_t c = static_cast<size_t>(G.cls[t]), at = static_cast<size_t>(G.at[t]);
-            for (size_t pq = 0; pq < dd; pq++) values[c * dd + pq] = blk[pq * M + at];
+    // The off-edge groups side by side (momwire#2256). One group at a time,
+    // each a few rows against its sources, was 350-620 ms of the tapered
+    // Yagi's 4.3 s fill (reuse on) outside any parallel region: each group's
+    // kernel call is too small to keep a team busy.
+    //
+    // Why the values are the serial loop's to the bit:
+    //  * Each class is written by exactly one group. `build_groups`
+    //    (`_pair_reuse_core.cpp`) lists every non-apart class once, under
+    //    its representative's observer row, and puts each row in exactly one
+    //    group; apart classes are in no group (`same_edge_class_values`
+    //    writes them, below, after this loop, as before). So the groups'
+    //    writes `values[c * dd + pq]` are disjoint, and no write is
+    //    overwritten: the order the groups finish in cannot reach a value.
+    //  * A group's value is a function of that group's inputs only: its own
+    //    rows, sources, radii, EK cut and ladder (`offedge` trims the ladder
+    //    per block from the block's own lengths). Nothing is shared between
+    //    groups but const inputs, and the kernels keep per-thread scratch.
+    //  * Within a group nothing is reordered. `offedge`'s kernels compute
+    //    each pair's moments on one thread, in its own quadrature order, at
+    //    any team size (their loops split pairs, never one pair's sums); the
+    //    scatter `place` copies. Nested in this region they run on their
+    //    thread alone (an inactive nested team), as the remainder runs do
+    //    (`remainder_pair_correction`'s loop).
+    //  * Allocation is thread-safe: `installed_host()` is thread_local, so a
+    //    worker allocates from the default host, the calling thread from its
+    //    own (the exe's `RecyclingHost` locks; the Python binding's fill
+    //    calls run with no host installed and the GIL released).
+    // A failure is the lowest-numbered failing group's, the serial loop's
+    // first; later groups still run, which writes nothing anyone reads.
+    const std::ptrdiff_t n_groups = static_cast<std::ptrdiff_t>(f.groups.size());
+    std::exception_ptr err = nullptr;
+    std::ptrdiff_t err_at = n_groups;
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(dynamic, 1) if (n_groups > 1)
+#endif
+    for (std::ptrdiff_t u = 0; u < n_groups; u++) {
+        try {
+            const pair_reuse::Group &G = f.groups[static_cast<size_t>(u)];
+            const std::vector<size_t> obs(G.obs.begin(), G.obs.end()), src(G.src.begin(), G.src.end());
+            std::vector<double> a_obs;
+            for (size_t i : obs) a_obs.push_back(seg_a[i]);
+            const Segs &from = G.block ? img : s;
+            const Block blk = offedge(s.take(obs), from.take(src), a_obs, fp.k, fp.degree, fp.n_qp_pair,
+                                      ek_cut(ek, &obs, &src), fp.ladder);
+            const size_t M = obs.size() * src.size();
+            for (size_t t = 0; t < G.cls.size(); t++) {
+                const size_t c = static_cast<size_t>(G.cls[t]), at = static_cast<size_t>(G.at[t]);
+                for (size_t pq = 0; pq < dd; pq++) values[c * dd + pq] = blk[pq * M + at];
+            }
+        } catch (...) {
+#if defined(_OPENMP)
+            #pragma omp critical(mw_reuse_values_err)
+#endif
+            {
+                if (u < err_at) {
+                    err_at = u;
+                    err = std::current_exception();
+                }
+            }
         }
     }
+    if (err) std::rethrow_exception(err);
     same_edge_class_values(plan, same_edge_arcs(g, seg_a), g.n_segs_total, fp.degree, fp.k, fp.n_qp_same_edge,
                            fp.extended_kernel, values.data());
+    // Held for the image fill of this k by reference, never copied: the
+    // direct fill and the image fill only read it.
     if (image && fp.held) {
         fp.held->plan = &plan;
-        fp.held->values = values;
+        fp.held->values = out;
     }
-    return values;
+    return out;
 }
 
 }  // namespace
@@ -623,53 +779,20 @@ constexpr int64_t SAME_EDGE_VALUE_ROWS = 64;
 // columns outgrow its pairs (16 rows: 16 x 22 pairs for 112 singles).
 constexpr int64_t SAME_EDGE_SINGLE_ROWS = 16;
 
-int64_t same_edge_class_values(const reuse::Plan &plan, const std::vector<SameEdgeArc> &edges, int64_t N,
-                               int degree, double k, int64_t n_qp_same_edge, bool ek, cdouble *values) {
+std::vector<SameEdgeWindow> same_edge_windows(const reuse::Plan &plan, const std::vector<SameEdgeArc> &edges,
+                                              int64_t N) {
     const pair_reuse::FamilyPlan &f = plan.fam.at(0);
-    if (f.apart_cls.empty()) return 0;
-    const int d = degree, nd = d + 1;
-    const size_t dd = static_cast<size_t>(nd * nd);
+    std::vector<SameEdgeWindow> out;
     const size_t m_all = f.apart_cls.size();
-    int64_t formed = 0;
     size_t t = 0, e = 0;
     while (t < m_all) {
         while (edges[e].s1 <= f.apart_rep[t] / N) e++;
         const SameEdgeArc &ed = edges[e];
         size_t u_edge = t;  // this edge's representatives: [t, u_edge)
         while (u_edge < m_all && f.apart_rep[u_edge] / N < ed.s1) u_edge++;
-        const std::vector<double> arc(ed.arc, ed.arc + ed.n_arc);
-        const size_t n = arc.size() - 1;
-        if (!is_toeplitz(arc)) throw FrontNotPorted("a non-uniform edge");
-        const double a_w = ed.a_w;
-        const double h = arc[1] - arc[0];
-        const nd::array_t<double> table = ek ? seg_seg_static_moments_bspline_uniform_ek_table(h, a_w, n, d, a_w)
-                                             : seg_seg_static_moments_bspline_uniform_table(h, a_w, n, d);
-        const double *sp = table.data();
-        const size_t T = 2 * n - 1;
-        std::vector<double> s_q, wu;
-        size_t q = 0;
-        reg_nodes(arc, n_qp_same_edge, nd, s_q, wu, q);
+        if (!is_toeplitz(std::vector<double>(ed.arc, ed.arc + ed.n_arc))) throw FrontNotPorted("a non-uniform edge");
         const auto row_of = [&](size_t x) { return f.apart_rep[x] / N - ed.s0; };
         const auto col_of = [&](size_t x) { return f.apart_rep[x] % N - ed.s0; };
-        // One window: rows [lo, hi) against columns [c0, c1), for the
-        // representatives `at`.
-        const auto window = [&](int64_t lo, int64_t hi, int64_t c0, int64_t c1, const std::vector<size_t> &at) {
-            const size_t m = static_cast<size_t>(hi - lo), nc = static_cast<size_t>(c1 - c0);
-            const std::vector<cdouble> rg =
-                reg_window_dense(s_q, wu, q, n, nd, a_w, k, ek, static_cast<size_t>(lo), static_cast<size_t>(hi),
-                                 static_cast<size_t>(c0), static_cast<size_t>(c1));
-            formed += static_cast<int64_t>(m * nc);
-            for (size_t x : at) {
-                const size_t i = static_cast<size_t>(row_of(x)), j = static_cast<size_t>(col_of(x));
-                const size_t c = static_cast<size_t>(f.apart_cls[x]);
-                for (size_t pq = 0; pq < dd; pq++) {
-                    // `_seg_seg_static_moments_window`: the table's entry j - i
-                    const double sv = sp[pq * T + (j + n - 1 - i)];
-                    const cdouble r = rg[(pq * m + (i - static_cast<size_t>(lo))) * nc + (j - static_cast<size_t>(c0))];
-                    values[c * dd + pq] = cdouble(sv + r.real(), 0.0 + r.imag());
-                }
-            }
-        };
         // The shared classes: windows of up to SAME_EDGE_VALUE_ROWS rows
         // against the columns their representatives span; the near singles:
         // windows of up to SAME_EDGE_SINGLE_ROWS rows against their band (a
@@ -677,37 +800,159 @@ int64_t same_edge_class_values(const reuse::Plan &plan, const std::vector<SameEd
         std::vector<size_t> shared, singles;
         for (size_t x = t; x < u_edge; x++)
             (reuse::near_same_edge(plan, f.apart_cls[x]) ? singles : shared).push_back(x);
-        for (size_t a = 0; a < shared.size();) {
-            const int64_t lo = row_of(shared[a]);
-            int64_t hi = lo + 1, c0 = col_of(shared[a]), c1 = c0 + 1;
-            size_t b = a;
-            std::vector<size_t> at;
-            while (b < shared.size() && row_of(shared[b]) < lo + SAME_EDGE_VALUE_ROWS) {
-                hi = row_of(shared[b]) + 1;
-                c0 = std::min(c0, col_of(shared[b]));
-                c1 = std::max(c1, col_of(shared[b]) + 1);
-                at.push_back(shared[b++]);
+        const auto split = [&](const std::vector<size_t> &xs, int64_t rows) {
+            for (size_t a = 0; a < xs.size();) {
+                SameEdgeWindow w;
+                w.edge = e;
+                w.lo = row_of(xs[a]);
+                w.hi = w.lo + 1;
+                w.c0 = col_of(xs[a]);
+                w.c1 = w.c0 + 1;
+                size_t b = a;
+                while (b < xs.size() && row_of(xs[b]) < w.lo + rows) {
+                    w.hi = row_of(xs[b]) + 1;
+                    w.c0 = std::min(w.c0, col_of(xs[b]));
+                    w.c1 = std::max(w.c1, col_of(xs[b]) + 1);
+                    w.at.push_back(xs[b++]);
+                }
+                out.push_back(std::move(w));
+                a = b;
             }
-            window(lo, hi, c0, c1, at);
-            a = b;
-        }
-        for (size_t a = 0; a < singles.size();) {
-            const int64_t lo = row_of(singles[a]);
-            int64_t hi = lo + 1, c0 = col_of(singles[a]), c1 = c0 + 1;
-            size_t b = a;
-            std::vector<size_t> at;
-            while (b < singles.size() && row_of(singles[b]) < lo + SAME_EDGE_SINGLE_ROWS) {
-                hi = row_of(singles[b]) + 1;
-                c0 = std::min(c0, col_of(singles[b]));
-                c1 = std::max(c1, col_of(singles[b]) + 1);
-                at.push_back(singles[b++]);
-            }
-            window(lo, hi, c0, c1, at);
-            a = b;
-        }
+        };
+        split(shared, SAME_EDGE_VALUE_ROWS);
+        split(singles, SAME_EDGE_SINGLE_ROWS);
         t = u_edge;
     }
-    return formed;
+    return out;
+}
+
+int64_t same_edge_class_values(const reuse::Plan &plan, const std::vector<SameEdgeArc> &edges, int64_t N,
+                               int degree, double k, int64_t n_qp_same_edge, bool ek, cdouble *values) {
+    const pair_reuse::FamilyPlan &f = plan.fam.at(0);
+    if (f.apart_cls.empty()) return 0;
+    const int d = degree, nd = d + 1;
+    const size_t dd = static_cast<size_t>(nd * nd);
+    const std::vector<SameEdgeWindow> wins = same_edge_windows(plan, edges, N);
+    // The edges the windows read, in order (`used`), and each window's.
+    std::vector<size_t> used, slot(wins.size());
+    for (size_t w = 0; w < wins.size(); w++) {
+        if (used.empty() || used.back() != wins[w].edge) used.push_back(wins[w].edge);
+        slot[w] = used.size() - 1;
+    }
+    // One edge's static table (its Toeplitz entries j - i) and the nodes of
+    // its regularised part, which every window of the edge reads.
+    struct Prep {
+        nd::array_t<double> table;
+        std::vector<double> s_q, wu;
+        size_t q = 0, n = 0;
+    };
+    std::vector<Prep> prep(used.size());
+    std::vector<int64_t> formed(wins.size(), 0);
+    std::vector<std::exception_ptr> prep_err(used.size()), win_err(wins.size());
+    // The edges' tables, then the windows, side by side (momwire#2256). One
+    // window at a time, each a few rows of one edge, was most of what
+    // `reuse_values` left serial after its groups ran in parallel (138 ms of
+    // the tapered Yagi's 1.1 s, sse2 at 4 threads): each window's kernel call
+    // is too small to keep a team busy.
+    //
+    // Why the values are the serial loop's to the bit:
+    //  * Each apart class is written by exactly one window. `finish`
+    //    (`_pair_reuse_core.cpp`) lists every apart class once in
+    //    `apart_cls`, and `same_edge_windows` puts each of its positions in
+    //    exactly one window's `at` (the windows split each edge's run of
+    //    representatives, shared then singles, without overlap). So the
+    //    windows' writes `values[c * dd + pq]` are disjoint, no write is
+    //    overwritten, and the order the windows finish in cannot reach a
+    //    value. `test_same_edge_windows_2256.py` pins the partition.
+    //  * A window's value is a function of its own rows and columns and its
+    //    edge's table and nodes, as in the serial loop: the same calls with
+    //    the same arguments, the same expression into `values`. The tables
+    //    and nodes are formed once per edge, as before, before any window
+    //    reads them (the barrier after the first loop); nothing else is
+    //    shared but const inputs.
+    //  * Nothing is reordered inside a call. The static table's loop splits
+    //    offsets, `reg_distance_table`'s rows, the swept kernel's (i, j)
+    //    pairs, each element on one thread in its own order at any team
+    //    size; nested here they run on their thread alone (an inactive
+    //    nested team), as `reuse_values`' groups do.
+    //  * Allocation is thread-safe as in `reuse_values`: a worker allocates
+    //    from the default host, the calling thread from its own (the exe's
+    //    `RecyclingHost` locks; the Python binding's numpy host is the
+    //    calling thread's, which holds the GIL outside the kernels' own
+    //    release). Every Prep is freed here, on the calling thread.
+    //  * `formed` is a per-window count, summed in window order after.
+    // A failure is the one the serial loop met first: an edge's table before
+    // that edge's windows, edges in order; a window of an edge whose table
+    // failed does not run. The non-uniform refusal is `same_edge_windows`',
+    // before anything is formed.
+    const std::ptrdiff_t n_used = static_cast<std::ptrdiff_t>(used.size());
+    const std::ptrdiff_t n_wins = static_cast<std::ptrdiff_t>(wins.size());
+#if defined(_OPENMP)
+    #pragma omp parallel if (n_wins > 1)
+#endif
+    {
+#if defined(_OPENMP)
+        #pragma omp for schedule(dynamic, 1)
+#endif
+        for (std::ptrdiff_t u = 0; u < n_used; u++) {
+            try {
+                const SameEdgeArc &ed = edges[used[static_cast<size_t>(u)]];
+                Prep &P = prep[static_cast<size_t>(u)];
+                const std::vector<double> arc(ed.arc, ed.arc + ed.n_arc);
+                P.n = arc.size() - 1;
+                const double a_w = ed.a_w;
+                const double h = arc[1] - arc[0];
+                P.table = ek ? seg_seg_static_moments_bspline_uniform_ek_table(h, a_w, P.n, d, a_w)
+                             : seg_seg_static_moments_bspline_uniform_table(h, a_w, P.n, d);
+                reg_nodes(arc, n_qp_same_edge, nd, P.s_q, P.wu, P.q);
+            } catch (...) {
+                prep_err[static_cast<size_t>(u)] = std::current_exception();
+            }
+        }
+#if defined(_OPENMP)
+        #pragma omp for schedule(dynamic, 1)
+#endif
+        for (std::ptrdiff_t x = 0; x < n_wins; x++) {
+            const size_t w = static_cast<size_t>(x);
+            if (prep_err[slot[w]]) continue;
+            try {
+                const SameEdgeWindow &W = wins[w];
+                const SameEdgeArc &ed = edges[W.edge];
+                const Prep &P = prep[slot[w]];
+                const size_t n = P.n;
+                const double *sp = P.table.data();
+                const size_t T = 2 * n - 1;
+                const size_t m = static_cast<size_t>(W.hi - W.lo), nc = static_cast<size_t>(W.c1 - W.c0);
+                const std::vector<cdouble> rg = reg_window_dense(
+                    P.s_q, P.wu, P.q, n, nd, ed.a_w, k, ek, static_cast<size_t>(W.lo), static_cast<size_t>(W.hi),
+                    static_cast<size_t>(W.c0), static_cast<size_t>(W.c1));
+                formed[w] = static_cast<int64_t>(m * nc);
+                for (size_t a : W.at) {
+                    const size_t i = static_cast<size_t>(f.apart_rep[a] / N - ed.s0);
+                    const size_t j = static_cast<size_t>(f.apart_rep[a] % N - ed.s0);
+                    const size_t c = static_cast<size_t>(f.apart_cls[a]);
+                    for (size_t pq = 0; pq < dd; pq++) {
+                        // `_seg_seg_static_moments_window`: the table's entry j - i
+                        const double sv = sp[pq * T + (j + n - 1 - i)];
+                        const cdouble r = rg[(pq * m + (i - static_cast<size_t>(W.lo))) * nc + (j - static_cast<size_t>(W.c0))];
+                        values[c * dd + pq] = cdouble(sv + r.real(), 0.0 + r.imag());
+                    }
+                }
+            } catch (...) {
+                win_err[w] = std::current_exception();
+            }
+        }
+    }
+    for (size_t w = 0, u = used.size(); w < wins.size(); w++) {
+        if (slot[w] != u) {
+            u = slot[w];
+            if (prep_err[u]) std::rethrow_exception(prep_err[u]);
+        }
+        if (win_err[w]) std::rethrow_exception(win_err[w]);
+    }
+    int64_t total = 0;
+    for (int64_t v : formed) total += v;
+    return total;
 }
 
 std::shared_ptr<const reuse::Plan> reuse_plan(const Geometry &g, const std::vector<double> &radius_per_wire,
@@ -756,7 +1001,11 @@ std::shared_ptr<const reuse::Plan> reuse_plan(const Geometry &g, const std::vect
         rg.group_j = ek.group_j.data();
         if (ek.b_kind == EK::per_col) rg.b_src = ek.b_j.data();
     }
-    for (const auto &t : fp.ladder) rg.thresholds.push_back(t.first);
+    rg.orders.push_back(fp.n_qp_pair);
+    for (const auto &t : fp.ladder) {
+        rg.thresholds.push_back(t.first);
+        rg.orders.push_back(t.second);
+    }
     rg.degree = fp.degree;
     if (fp.image) {
         // `_reuse_image_args`: the mirrored end points and each segment's
@@ -776,9 +1025,17 @@ std::shared_ptr<const reuse::Plan> reuse_plan(const Geometry &g, const std::vect
         if (p->declined.empty()) return p;
     }
     std::shared_ptr<const reuse::Plan> p = reuse::plan_for(rg);
-    if (p->declined.empty()) return p;
-    reason = p->declined;
-    return nullptr;
+    if (!p->declined.empty()) {
+        reason = p->declined;
+        return nullptr;
+    }
+    // THE COST RULE (momwire#2249), free space only: `_reuse_cost_refusal`
+    if (!fp.image) {
+        const bool tensor = dense_tensor_fits(fp.degree, N, fp.swept_mem_mb);
+        reason = reuse::repay_reason(*p, tensor, static_cast<size_t>(e) <= OFFEDGE_SPLIT_MAX_EDGES);
+        if (!reason.empty()) return nullptr;
+    }
+    return p;
 }
 
 std::vector<std::pair<double, int64_t>> default_ladder(int64_t n_qp_pair) {
@@ -809,9 +1066,9 @@ CArray build_J_blocks(const Geometry &g, const std::vector<double> &radius_per_w
         // class evaluated once, by the off-edge fill or (a same-edge class,
         // step 3) the same-edge routine: no overwrite follows. The tensor
         // route's Z takes `compute_Z_tensor_reuse` instead, never this tensor
-        const std::vector<cdouble> values = reuse_values(*fp.plan, g, seg_a, fp, whole_ek(fp, seg_a));
+        const std::shared_ptr<const ClassValues> values = reuse_values(*fp.plan, g, seg_a, fp, whole_ek(fp, seg_a));
         J = Block(static_cast<size_t>(nd * nd) * N * N, false);
-        reuse::gather(*fp.plan, 0, static_cast<int64_t>(N), values.data(), nd, J.data());
+        reuse::gather(*fp.plan, 0, static_cast<int64_t>(N), values->data(), nd, J.data());
         return J;
     } else if (slices.size() == 1 && slices[0].first == 0 && slices[0].second == N) {
         J = Block(static_cast<size_t>(nd * nd) * N * N);
@@ -1191,7 +1448,7 @@ std::vector<cdouble> compute_Z_chunked(const Geometry &g, const Basis &b,
     // singles are the sweep's own moments and the fixup's correction, as
     // without reuse (`_near_own`, `_near_same_edge_fixup`)
     const reuse::Plan *plan = fp.plan.get();
-    std::vector<cdouble> values;
+    std::shared_ptr<const ClassValues> values;
     std::vector<int64_t> band_lo(static_cast<size_t>(N), 0), band_hi(static_cast<size_t>(N), 0);
     std::vector<std::pair<int64_t, int64_t>> pieces;
     if (plan != nullptr) {
@@ -1220,7 +1477,7 @@ std::vector<cdouble> compute_Z_chunked(const Geometry &g, const Basis &b,
             // its near same-edge singles the sweep's own moments (`_near_own`)
             reuse::Window win;
             win.plan = plan;
-            win.values = values.data();
+            win.values = values->data();
             win.d1 = nd;
             Block own;
             std::vector<int64_t> lo(band_lo.begin() + w0, band_lo.begin() + w1),
@@ -1267,8 +1524,29 @@ std::vector<cdouble> compute_Z_chunked(const Geometry &g, const Basis &b,
         }
         const std::vector<size_t> rows = range(w0, w1);
         std::vector<double> a_sub(a_row.begin() + w0, a_row.begin() + w1);
-        const Block J_chunk = offedge(all.take(rows), all, a_sub, fp.k, d, fp.n_qp_pair,
-                                      ek_cut(ek, &rows, nullptr), fp.ladder);
+        // momwire#2256 item 4: the chunk's host arrays are written whole
+        // before they are read, so the standalone executable's recycling host
+        // (`_mw_nd_recycle.h`) hands them a reused block unzeroed. Path by
+        // path, in `offedge`:
+        //   * no split: the block is the kernel's output, and
+        //     `seg_seg_full_moments_bspline_kernel_impl` (every entry this
+        //     calls: plain, tiered, EK, EK tiered) assigns all (d+1)^2 moments
+        //     of every pair (i, j) exactly once: `pair_walk`, or a lane group
+        //     (`lane_group` / `lane_group_mixed`) whose LN lanes are pairs the
+        //     first pass's column groups (ceil(N_j / LN) of them, every column)
+        //     and the waiting lists hand out once each;
+        //   * a split (phase, radius runs, source-radius runs): `split_dst`'s
+        //     block, unfilled already on every host, which the leaves cover
+        //     exactly once (`Dst`, momwire#2260), each leaf a kernel output
+        //     as above, scattered whole by `place`.
+        // Nothing else in the call takes a host array. The plan path below
+        // stays outside the scope: its arrays are zeroed on reuse.
+        Block J_chunk;
+        {
+            const nd::WrittenWhole whole;
+            J_chunk = offedge(all.take(rows), all, a_sub, fp.k, d, fp.n_qp_pair, ek_cut(ek, &rows, nullptr),
+                              fp.ladder);
+        }
         accumulate(J_chunk, w0, w1, 0, N, touching(w0, w1), all_n);
     }
     if (plan != nullptr) {
@@ -1486,7 +1764,7 @@ std::vector<cdouble> compute_Z_tensor_reuse(const Geometry &g, const Basis &b,
     std::vector<double> seg_a;  // `_seg_radius`
     for (size_t w = 0; w < g.per_wire.size(); w++)
         for (int64_t s = 0; s < g.per_wire[w].n_total; s++) seg_a.push_back(radius_per_wire[w]);
-    const std::vector<cdouble> values = reuse_values(*fp.plan, g, seg_a, fp, whole_ek(fp, seg_a));
+    const std::shared_ptr<const ClassValues> values = reuse_values(*fp.plan, g, seg_a, fp, whole_ek(fp, seg_a));
     std::vector<cdouble> Z(static_cast<size_t>(n_basis * n_basis), cdouble(0.0, 0.0));
     nd::array_t<std::complex<double>> Za = borrow_mut(Z, {static_cast<nd::ssize_t>(n_basis),
                                                           static_cast<nd::ssize_t>(n_basis)});
@@ -1500,7 +1778,7 @@ std::vector<cdouble> compute_Z_tensor_reuse(const Geometry &g, const Basis &b,
     // value, a near same-edge single included (no own band)
     reuse::Window win;
     win.plan = fp.plan.get();
-    win.values = values.data();
+    win.values = values->data();
     win.d1 = nd;
     reuse::check_window(win);
     assemble_Z_bspline_windowed_tiles(
@@ -3087,7 +3365,7 @@ void accumulate_image(std::vector<cdouble> &Z, const Geometry &g, const Basis &b
                 out[static_cast<size_t>(i * (c1 - c0) + (j - c0))] = W[static_cast<size_t>(i * N + j)];
         return out;
     };
-    std::vector<cdouble> values;
+    std::shared_ptr<const ClassValues> values;
     reuse::ImageWindow iw;
     if (plan != nullptr) {
         // the direct fill's values of this plan and k, or this fill's own
@@ -3097,7 +3375,7 @@ void accumulate_image(std::vector<cdouble> &Z, const Geometry &g, const Basis &b
             values = reuse_values(*plan, g, a_row, fp, ek);
         if (fp.held) *fp.held = FillParams::HeldValues();
         iw.plan = plan;
-        iw.values = values.data();
+        iw.values = values->data();
         iw.d1 = nd;
         reuse::check_image_window(iw);
     }
@@ -3129,7 +3407,7 @@ void accumulate_image(std::vector<cdouble> &Z, const Geometry &g, const Basis &b
         weights(i0, i1, wA, wP);
         assemble(J, wA, wP, touching(i0, i1), all_n, i0, i1, 0, N);
     }
-    std::vector<cdouble>().swap(values);
+    values.reset();
     // the near-image fixup (`_near_image_edge_blocks`), wire order
     std::vector<double> t01, w01;
     gl01(fp.n_qp_same_edge, t01, w01);

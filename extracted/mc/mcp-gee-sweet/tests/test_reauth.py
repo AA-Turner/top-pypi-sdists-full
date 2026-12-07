@@ -5,6 +5,7 @@ _timed runs through reauth.py."""
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 import urllib.request
@@ -402,13 +403,14 @@ class TestUserConsent:
         attempt = await auth_module.start_user_consent()
         session = SimpleNamespace(send_elicit_complete=AsyncMock())
         attempt.notify_on_completion(session)
-        assert b"completed" in await self._callback()
+        assert await self._callback() == auth_module._CONSENT_SUCCESS_PAGE.encode()
         await asyncio.wait_for(asyncio.shield(attempt.future), 5)
         await self._until(lambda: session.send_elicit_complete.await_count == 1)
         session.send_elicit_complete.assert_awaited_once_with(attempt.elicitation_id)
         token = self.tmp_path / "token.json"
         assert json.loads(token.read_text()) == {"refresh_token": "rt-new"}
-        assert token.stat().st_mode & 0o777 == 0o600
+        if os.name != "nt":  # Windows keeps no POSIX mode bits
+            assert token.stat().st_mode & 0o777 == 0o600
         assert auth_module._oauth_generation == 1
         context = _oauth_context()
         assert auth_module.adopt_published_credentials(context)
@@ -492,7 +494,7 @@ class TestUserConsent:
         second.notify_on_completion(second_session)
         done, other = (first, second) if completed == "replaced" else (second, first)
         redirect = first_redirect if completed == "replaced" else second_redirect
-        assert b"completed" in await self._callback(redirect)
+        assert await self._callback(redirect) == auth_module._CONSENT_SUCCESS_PAGE.encode()
         await asyncio.wait_for(asyncio.shield(done.future), 5)
         await self._until(
             lambda: (

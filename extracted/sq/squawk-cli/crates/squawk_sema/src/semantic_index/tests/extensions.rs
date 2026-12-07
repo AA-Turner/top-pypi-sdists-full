@@ -291,3 +291,45 @@ select akeys(null::hstore);
       ╰╴                 ━━━━━━
     ");
 }
+
+#[test]
+fn default_plpgsql_extension() {
+    assert_snapshot!(check("
+create table t (a int);
+comment on extension plpgsql is 'PL/pgSQL procedural language';
+alter extension plpgsql update;
+alter extension plpgsql add table t;
+
+create function g() returns int
+  language plpgsql
+  as $$begin return 1; end$$;
+drop extension plpgsql cascade;
+create function g() returns int language sql return 1;
+"), @"no diagnostics");
+}
+
+#[test]
+fn if_not_exists_skips_existing_object() {
+    assert_snapshot!(check("
+create extension if not exists plpgsql schema nope;
+create extension if not exists plpgsql with schema nope cascade;
+create extension plpgsql schema nope2;
+
+create table t (a int);
+alter table t add column if not exists a nope3;
+alter table t add column if not exists b nope4;
+"), @"
+    error: extension `plpgsql` already exists
+      ╭▸ 
+    4 │ create extension plpgsql schema nope2;
+      ╰╴                 ━━━━━━━
+    error: schema `nope2` does not exist
+      ╭▸ 
+    4 │ create extension plpgsql schema nope2;
+      ╰╴                                ━━━━━
+    error: type `nope4` does not exist
+      ╭▸ 
+    8 │ alter table t add column if not exists b nope4;
+      ╰╴                                         ━━━━━
+    ");
+}

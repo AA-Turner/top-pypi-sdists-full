@@ -2,15 +2,22 @@
 
 from __future__ import print_function
 
+import contextlib
+import copy
 import datetime
+import io
+import pickle
 
 import dateutil
 import re
 import six
 import sys
+import time
 import unittest
 import json
+import logging
 
+from dateutil import rrule as rrule_module
 from dateutil.tz import tzutc
 from dateutil.rrule import rrule, rruleset, WEEKLY, MONTHLY
 
@@ -250,6 +257,35 @@ class TestCalendarSerializing(unittest.TestCase):
         self.assertEqual(lines[2][1], 5)
         self.assertEqual(lines[3][1], 6)
 
+
+    def test_parsing_quopri_marker_split_by_folding(self):
+        """
+        A QUOTED-PRINTABLE marker split across vObject-folded lines is still
+        recognised, so the following soft line break is joined.
+        """
+        raw = u"PROP;ENCODING=QUOTED-PRIN\r\n TABLE:start =\r\nend\r\nPROP2:x\r\n"
+        lines = list(base.getLogicalLines(six.StringIO(raw), allowQP=True))
+        self.assertEqual([line for line, _ in lines], [u"PROP;ENCODING=QUOTED-PRINTABLE:start end", u"PROP2:x"])
+
+    def test_parsing_quopri_many_folded_lines_is_linear(self):
+        """
+        Joining N quoted-printable soft line breaks takes time linear in N
+        (it used to take about 5 s for 100,000; now well under 0.1 s).
+        """
+        count = 100000
+        raw = u"NOTE;ENCODING=QUOTED-PRINTABLE:a=\r\n" + u"b=\r\n" * count + u"c\r\n"
+        start = time.time()
+        lines = list(base.getLogicalLines(six.StringIO(raw), allowQP=True))
+        elapsed = time.time() - start
+        self.assertEqual(lines, [(u"NOTE;ENCODING=QUOTED-PRINTABLE:a" + u"b" * count + u"c", 1)])
+        self.assertTrue(elapsed < 2.0)
+
+    def test_parsing_quopri_whitespace_only_first_line(self):
+        """
+        Input whose first line is only whitespace yields no logical lines
+        instead of raising IndexError.
+        """
+        self.assertFalse(list(base.getLogicalLines(six.StringIO(u" "), allowQP=True)))
     def test_contentline_parameter_getattr(self):
         cl = textLineToContentLine("NAME;P1=P1V1,P1V2;P2=P2V1;P3;P4:VALUE\r\n")
         self.assertEqual(cl.p1_param, "P1V1")
@@ -404,8 +440,8 @@ class TestBehaviors(unittest.TestCase):
              'CATEGORIES', 'CLASS', 'COMMENT', 'COMPLETED', 'CONTACT',
              'CREATED', 'DAYLIGHT', 'DESCRIPTION', 'DTEND', 'DTSTAMP',
              'DTSTART', 'DUE', 'DURATION', 'EXDATE', 'EXRULE', 'FN', 'FREEBUSY',
-             'GEO', 'LABEL', 'LAST-MODIFIED', 'LOCATION', 'METHOD', 'N', 'ORG',
-             'PHOTO', 'PRODID', 'RDATE', 'RECURRENCE-ID', 'RELATED-TO',
+             'GEO', 'LABEL', 'LAST-MODIFIED', 'LOCATION', 'METHOD', 'N',
+             'NICKNAME', 'ORG', 'PHOTO', 'PRODID', 'RDATE', 'RECURRENCE-ID', 'RELATED-TO',
              'REQUEST-STATUS', 'RESOURCES', 'RRULE', 'STANDARD', 'STATUS',
              'SUMMARY', 'TRANSP', 'TRIGGER', 'UID', 'VALARM', 'VAVAILABILITY',
              'VCALENDAR', 'VCARD', 'VEVENT', 'VFREEBUSY', 'VJOURNAL',
@@ -559,6 +595,141 @@ class TestVobject(unittest.TestCase):
         )
         self.assertRaises(ParseError, parseLine, ":")
 
+    def test_serialize_to_binary_stream(self):
+        """
+        Serializing to a binary stream writes UTF-8 bytes, including folded
+        and quoted-printable lines (#84); text streams are unchanged.
+        """
+        cards = [
+            u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Surname\\, Firstname\r\nN:Surname;Firstname;;;\r\n"
+            u"ADR;TYPE=work:;;Street str. 13\\, 12345 City\\, Deutschland;;;;\r\n"
+            u"NOTE:" + u"a long note with caf\xe9 " * 6 + u"\r\nEND:VCARD\r\n",
+            u"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\n"
+            u"NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9 " + u"x" * 80 + u"\r\nEND:VCARD\r\n",
+        ]
+        for text in cards:
+            card = base.readOne(text)
+            expected = card.serialize()
+            if six.PY3:
+                buf = io.BytesIO()
+                self.assertIs(card.serialize(buf=buf), buf)
+                self.assertEqual(buf.getvalue(), expected.encode("utf-8"))
+                textbuf = io.StringIO()
+                card.serialize(buf=textbuf)
+                self.assertEqual(textbuf.getvalue(), expected)
+
+    def test_malformed_parameters_fail_fast(self):
+        """
+        A malformed parameter list used to take exponential time to reject:
+        an 88-byte line took over five seconds (#149).  Run in a subprocess,
+        killed after 30 seconds, so a regression fails rather than hangs.
+        """
+        import subprocess
+        import sys
+        lines = [
+            "X" + ";A=b,c" * 40 + ";:v",  # a trailing empty parameter
+            "X" + ";A=b,c" * 40 + "=;:v",
+            "X;A" + "=" * 2000 + ";:v",
+            "X;A" + "=," * 2000 + ";:v",
+        ]
+        code = (
+            "import vobject\n"
+            "from vobject.base import parseLine, readOne, ParseError\n"
+            "for line in %r:\n"
+            "    try:\n"
+            "        parseLine(line)\n"
+            "    except ParseError:\n"
+            "        pass\n"
+            "    try:\n"
+            "        readOne('BEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:x\\r\\nN:x;;;;\\r\\n' + line + '\\r\\nEND:VCARD\\r\\n')\n"
+            "    except ParseError:\n"
+            "        pass\n" % (lines,)
+        )
+        process = subprocess.Popen([sys.executable, "-c", code])
+        deadline = time.time() + 30
+        while process.poll() is None and time.time() < deadline:
+            time.sleep(0.05)
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+            self.fail("rejecting malformed parameters took more than 30 seconds")
+        self.assertEqual(process.returncode, 0)
+
+    def test_parameter_lines_parse_as_before(self):
+        """The faster parameter pattern accepts exactly the lines the old one did (#149)."""
+        cases = [
+            ("TEL;TYPE=WORK,VOICE:1", ("TEL", [["TYPE", "WORK", "VOICE"]], "1", None)),
+            ("X;A=b=c:v", ("X", [["A", "b=c"]], "v", None)),
+            ('X;A="q:x",y:v', ("X", [["A", "q:x", "y"]], "v", None)),
+            ('X;TYPE,c="q:;,":v', ("X", [["TYPE"]], "v", None)),
+            ("item1.ADR;TYPE=home;PREF:;;a;b;c;d;e", ("ADR", [["TYPE", "home"], ["PREF"]], ";;a;b;c;d;e", "item1")),
+        ]
+        for line, parsed in cases:
+            self.assertEqual(parseLine(line), parsed)
+
+    def test_empty_parameter_value_kept(self):
+        """
+        A parameter with an explicit empty value (CN=) stays a parameter and
+        is written back with its '=', instead of becoming a bare (vCard 2.1
+        style) parameter, which isn't valid elsewhere (backport of #225).
+        """
+        self.assertEqual(base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION"), [["CN", ""], ["PARTSTAT", "NEEDS-ACTION"]])
+        self.assertEqual(base.parseParams(";WORK;CN="), [["WORK"], ["CN", ""]])
+
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:x\r\n"
+            u"DTSTAMP:20240101T000000Z\r\nDTSTART;TZID=:20240101T000000\r\n"
+            u"ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n"
+            u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        attendee = cal.vevent.attendee
+        self.assertEqual(attendee.singletonparams, [])
+        self.assertEqual(attendee.params["CN"], [u""])
+        text = cal.serialize()
+        self.assertIn(u"\r\nATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n", text)
+        # An empty TZID= used to be read as a time zone named "TZID".
+        self.assertIn(u"\r\nDTSTART;TZID=:20240101T000000\r\n", text)
+
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nTEL;WORK;X-A=:1\r\nEND:VCARD\r\n")
+        self.assertEqual(card.tel.singletonparams, ["WORK"])
+        self.assertIn(u"\r\nTEL;WORK;X-A=:1\r\n", card.serialize())
+
+    def test_line_break_in_parameter_value_raises(self):
+        """
+        A line break in a parameter value can't be written: it would break
+        the line, and let the value add properties of its own.
+        """
+        for value in (u"two\nlines", u"x\r\nATTACH:http://example.com/", u"a\rb"):
+            card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+            card.fn.params['X-P'] = [value]
+            self.assertRaises(VObjectError, card.serialize)
+
+            cal = base.newFromBehavior('vcalendar', '2.0')
+            event = cal.add('vevent')
+            event.add('uid').value = u"x"
+            event.add('dtstamp').value = datetime.datetime(2024, 1, 1, tzinfo=tzutc())
+            event.add('dtstart').value = datetime.datetime(2024, 1, 1, tzinfo=tzutc())
+            event.add('attendee').value = u"mailto:a@example.com"
+            event.attendee.params['CN'] = [value]
+            self.assertRaises(VObjectError, cal.serialize)
+
+    def test_fold_one_line_counts_bytes(self):
+        """
+        A line under 75 characters but over 75 octets must still be folded
+        """
+        line = u"SUMMARY:" + u"\xe9" * 40  # 48 characters, 88 octets
+        buf = six.StringIO()
+        base.foldOneLine(buf, line)
+        folded = buf.getvalue()
+        if isinstance(folded, bytes):
+            folded = folded.decode("utf-8")
+
+        physical = folded.split(u"\r\n")[:-1]
+        self.assertEqual(len(physical), 2)
+        for part in physical:
+            self.assertTrue(len(part.encode("utf-8")) <= 75)
+        self.assertEqual(folded.replace(u"\r\n ", u""), line + u"\r\n")
+
 
 class TestGeneralFileParsing(unittest.TestCase):
     """
@@ -629,11 +800,13 @@ class TestGeneralFileParsing(unittest.TestCase):
         cal = get_test_file("badline.ics")
         self.assertRaises(ParseError, base.readOne, cal)
 
-        newcal = base.readOne(cal, ignoreUnreadable=True)
+        with _captured_vobject_log(logging.ERROR) as log:
+            newcal = base.readOne(cal, ignoreUnreadable=True)
         self.assertEqual(
             str(newcal.vevent.x_bad_underscore),
             '<X-BAD-UNDERSCORE{}[]TRUE>'
         )
+        self.assertTrue(any("X-BAD/SLASH" in r.getMessage() for r in log.records))
 
     def test_parseParams(self):
         """
@@ -779,6 +952,172 @@ class TestVcards(unittest.TestCase):
         text = card.serialize()
         assert text is not None
 
+    @staticmethod
+    def _vcard(version, *lines):
+        return (u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\n"
+                + u"".join(line + u"\r\n" for line in lines) + u"END:VCARD\r\n")
+
+    @staticmethod
+    def _lines(card, name):
+        text = card.serialize()
+        if isinstance(text, bytes):  # Python 2
+            text = text.decode('utf-8')
+        return [line for line in text.split(u"\r\n") if line.startswith(name)]
+
+    def test_vcard_21_non_base64_encoding_is_text(self):
+        """
+        vCard 2.1's ENCODING=8BIT and 7BIT values are text, not base64.
+        """
+        for encoding in (u"8BIT", u"7BIT"):
+            card = base.readOne(self._vcard(u"2.1", u"NOTE;ENCODING=" + encoding + u":Caf\u00e9"))
+            self.assertEqual(card.note.value, u"Caf\u00e9")
+            self.assertEqual(self._lines(card, "NOTE"), [u"NOTE;ENCODING=" + encoding + u":Caf\u00e9"])
+
+    def test_vcard_21_base64_photo_round_trip(self):
+        """
+        A vCard 2.1 PHOTO;ENCODING=BASE64 decodes to bytes and serializes back.
+        """
+        card = base.readOne(self._vcard(u"2.1", u"PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="))
+        self.assertEqual(card.photo.value, b"\xff\xd8\xff\xe0\x00\x10JFIF")
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="])
+
+    def test_vcard_3_base64_photo_unchanged(self):
+        """
+        vCard 3.0 ENCODING=b, and Apple's singleton BASE64, serialize as before.
+        """
+        card = base.readOne(self._vcard(u"3.0", u"PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="))
+        self.assertEqual(card.photo.value, b"hello")
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="])
+        card = base.readOne(self._vcard(u"3.0", u"PHOTO;BASE64:aGVsbG8="))
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;ENCODING=B:aGVsbG8="])
+
+    def test_vcard_base64_str_value_uses_utf_8(self):
+        """
+        A text value with ENCODING=b and no CHARSET is base64-encoded as UTF-8.
+        """
+        card = base.readOne(self._vcard(u"3.0"))
+        note = card.add('note')
+        note.value = u"Caf\u00e9"
+        note.encoding_param = u"b"
+        self.assertEqual(self._lines(card, "NOTE"), ["NOTE;ENCODING=b:Q2Fmw6k="])
+
+    def test_vcard_base64_str_value_uses_charset_ebcdic(self):
+        """
+        A text value with ENCODING=b is base64-encoded in its CHARSET, here
+        EBCDIC (IBM037), and the decoded bytes are in that charset.
+        """
+        card = base.readOne(self._vcard(u"2.1"))
+        note = card.add('note')
+        note.value = u"Caf\u00e9"
+        note.encoding_param = u"BASE64"
+        note.charset_param = u"IBM037"
+        self.assertEqual(self._lines(card, "NOTE"), ["NOTE;CHARSET=IBM037;ENCODING=BASE64:w4GGUQ=="])
+
+        parsed = base.readOne(card.serialize())
+        self.assertEqual(parsed.note.value, u"Caf\u00e9".encode("cp037"))
+        self.assertEqual(parsed.note.value.decode(parsed.note.charset_param), u"Caf\u00e9")
+
+    def test_vcard_aosp_photo_round_trip(self):
+        """
+        An Android 2.1 card with a photo serializes, and the photo survives.
+
+        From PR #48, with the photo cut down to its first 150 bytes.  Note
+        the ENCODING=BASE64;JPEG parameter order, folded base64, and the
+        blank line ending the base64 data.
+        """
+        raw = (
+            "BEGIN:VCARD\r\n"
+            "VERSION:2.1\r\n"
+            "N:;my former school;;;\r\n"
+            "FN:should be ok to share\r\n"
+            "TEL;HOME:+49123456789\r\n"
+            "PHOTO;ENCODING=BASE64;JPEG:/9j/4AAQSkZJRgABAQAAAQABAAD/4gIoSUNDX1BST0ZJTEUAAQEAAAIYAAAAAAIQAABtbnRyU\r\n"
+            " kdCIFhZWiAAAAAAAAAAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tY\r\n"
+            " AAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+            "\r\n"
+            "END:VCARD\r\n"
+        )
+        card = base.readOne(raw)
+        photo = card.photo.value
+        self.assertTrue(photo.startswith(b"\xff\xd8\xff\xe0"))
+        self.assertEqual(len(photo), 150)
+        self.assertEqual(base.readOne(card.serialize()).photo.value, photo)
+
+    def test_unescaped_commas_in_single_value(self):
+        """
+        An unescaped comma in a single-valued text property is part of the
+        value: 2.1 doesn't escape commas, and some 3.0 producers don't either.
+        """
+        cases = [
+            (u"NOTE:Hi Laurent,\\nsee you, then", u"Hi Laurent,\nsee you, then"),
+            (u"TITLE:Smith, Jones & Co", u"Smith, Jones & Co"),
+            (u"NOTE:escaped\\, and not, both", u"escaped, and not, both"),
+            (u"NOTE:a\\;b\\\\c", u"a;b\\c"),
+            (u"X-FOO:one,two", u"one,two"),
+        ]
+        for version in ("2.1", "3.0"):
+            for line, value in cases:
+                card = base.readOne(
+                    u"BEGIN:VCARD\r\nVERSION:{0}\r\nFN:x\r\nN:x;;;;\r\n{1}\r\nEND:VCARD\r\n".format(version, line)
+                )
+                name = line.split(u":")[0].lower()
+                self.assertEqual(card.contents[name][0].value, value)
+
+    def test_nickname_commas_not_escaped(self):
+        """
+        NICKNAME is a comma-separated list (RFC 2426 3.1.3): the commas
+        between nicknames used to be escaped, making them one nickname.
+        """
+        for version in (u"3.0", u"2.1"):
+            card = base.readOne(
+                u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\nNICKNAME:Johnny,JQP\r\nEND:VCARD\r\n"
+            )
+            self.assertEqual(card.nickname.value, u"Johnny,JQP")
+            self.assertIn(u"\r\nNICKNAME:Johnny,JQP\r\n", card.serialize())
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+        card.add('nickname').value = u"Jo;e,Bob"
+        self.assertIn(u"\r\nNICKNAME:Jo\\;e,Bob\r\n", card.serialize())
+
+    def test_org_components_are_text(self):
+        """
+        ORG components are single text values in every vCard version: a
+        comma is part of the text, so ORG with an unescaped comma reads as a
+        string and serializes (it used to give a nested list that raised
+        NativeError; Kozea/Radicale#1558, #55).
+        """
+        cases = [
+            (u"3.0", u"Acme\\, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"3.0", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"2.1", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"2.1", u"A\\;B;C", [u"A;B", u"C"]),
+            (u"3.0", u"Solo", [u"Solo"]),
+        ]
+        for version, org, value in cases:
+            card = base.readOne(
+                u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\nORG:" + org + u"\r\nEND:VCARD\r\n"
+            )
+            self.assertEqual(card.org.value, value)
+            self.assertEqual(base.readOne(card.serialize()).org.value, value)
+
+    def test_org_list_component_from_code_joined(self):
+        """A component built as a list (as the old parser gave) is joined with commas."""
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nORG:x\r\nEND:VCARD\r\n")
+        card.org.value = [[u"Acme", u" Inc"], u"Sales"]
+        self.assertIn(u"ORG:Acme\\, Inc;Sales", card.serialize())
+
+    def test_radicale_1238_3_cards_serialize(self):
+        """All the vCard 2.1 corpus cards serialize, including the three ORGs with commas."""
+        for card in base.readComponents(get_test_file("radicale-1238-3.ics"), allowQP=True):
+            card.serialize()
+
+    def test_list_and_structured_values_still_split(self):
+        card = base.readOne(
+            u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\n"
+            u"CATEGORIES:a,b\\,c\r\nADR:;;1 Main St,Apt 2;Town;;;\r\nORG:Org;Unit\r\nEND:VCARD\r\n"
+        )
+        self.assertEqual(card.categories.value, [u"a", u"b,c"])
+        self.assertEqual(card.adr.value.street, [u"1 Main St", u"Apt 2"])
+        self.assertEqual(card.org.value, [u"Org", u"Unit"])
 
 class TestIcalendar(unittest.TestCase):
     """
@@ -872,6 +1211,46 @@ class TestIcalendar(unittest.TestCase):
             'PT20M'
         )
 
+    def test_generated_uids_are_random_uuids(self):
+        """
+        Generated UIDs are random UUIDs, distinct per component and kept on
+        later serializations; a UID set by the caller is kept.  They used to
+        include the local hostname (backport of #232).
+        """
+        import socket
+        import uuid
+        cal = base.newFromBehavior('vcalendar', '2.0')
+        cal.add('vevent')
+        cal.add('vevent')
+        text = cal.serialize()
+        uids = [event.uid.value for event in cal.vevent_list]
+        self.assertEqual([uuid.UUID(uid).version for uid in uids], [4, 4])
+        self.assertNotEqual(uids[0], uids[1])
+        self.assertNotIn(socket.gethostname(), text)
+        self.assertEqual(cal.serialize(), text)
+
+        cal = base.newFromBehavior('vcalendar', '2.0')
+        cal.add('vevent').add('uid').value = u"existing-calendar-uid"
+        self.assertEqual(base.readOne(cal.serialize()).vevent.uid.value, u"existing-calendar-uid")
+
+    def test_leap_second(self):
+        """
+        RFC 5545 3.3.12: second 60 (a positive leap second) is read as 59.
+        A DTSTART with one used to fail to parse as a DATE-TIME and be read
+        as an all-day DATE instead (backport of #240).
+        """
+        expected = datetime.datetime(2016, 12, 31, 23, 59, 59, tzinfo=tzutc())
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:leap\r\n"
+            u"DTSTAMP:20260101T000000Z\r\nDTSTART:20161231T235960Z\r\n"
+            u"RDATE;VALUE=PERIOD:20161231T235960Z/PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        self.assertEqual(cal.vevent.dtstart.value, expected)
+        self.assertEqual(cal.vevent.rdate.value[0][0], expected)
+        self.assertIn(u"DTSTART:20161231T235959Z", cal.serialize())
+        for strict in (False, True):
+            self.assertEqual(icalendar.stringToDateTime("19970630T235960Z", strict=strict).second, 59)
+
     def test_delta_to_offset(self):
         """Test deltaToOffset() function."""
 
@@ -886,6 +1265,14 @@ class TestIcalendar(unittest.TestCase):
         # Adelaide (see https://github.com/py-vobject/vobject/pull/12)
         delta = datetime.timedelta(hours=9, minutes=30)
         self.assertEqual(icalendar.deltaToOffset(delta), "+0930")
+
+    def test_delta_to_offset_seconds(self):
+        """UTC offsets with seconds keep them, and impossible ones raise (#223)."""
+        cases = [(1234, "+002034"), (-2670, "-004430"), (-1, "-000001"), (3600, "+0100"), (0, "+0000")]
+        for seconds, expected in cases:
+            self.assertEqual(icalendar.deltaToOffset(datetime.timedelta(seconds=seconds)), expected)
+        for bad in (datetime.timedelta(days=1), datetime.timedelta(microseconds=-1)):
+            self.assertRaises(ValueError, icalendar.deltaToOffset, bad)
 
     def test_vtimezone_creation(self):
         """
@@ -1190,9 +1577,154 @@ class TestIcalendar(unittest.TestCase):
             + "END:VCALENDAR\r\n"
         cal = base.readOne(raw)
         rrs = cal.vevent.getrruleset()
-        dates = list(rrs.xafter(dateutil.parser.parse("19700101")))
-        self.assertEqual(len(dates), 1)
-        self.assertEqual(dates[0], dateutil.parser.parse("20000104"))
+        # DTSTART is in UTC, so the RDATE takes its time of day and time zone.
+        utc = tzutc()
+        dates = list(rrs.xafter(datetime.datetime(1970, 1, 1, tzinfo=utc)))
+        self.assertEqual(dates, [datetime.datetime(2000, 1, 4, tzinfo=utc)])
+
+    NEW_YORK_VTIMEZONE = (
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:America/New_York\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:19671029T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "TZNAME:EST\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:19870405T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "TZNAME:EDT\r\n"
+        "END:DAYLIGHT\r\n"
+        "END:VTIMEZONE\r\n"
+    )
+
+    def _new_york_weekly_event(self, date_property, vtimezone=True):
+        """A weekly 09:00 America/New_York event that starts before and runs past the DST change."""
+        return (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n" + (self.NEW_YORK_VTIMEZONE if vtimezone else "") + "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART;TZID=America/New_York:20260107T090000\r\n"
+            "DTSTAMP:20260101T000000Z\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=30\r\n" + date_property + "\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+
+    def test_recurrence_exdate_date_value_with_datetime_dtstart(self):
+        """
+        An EXDATE given as a DATE excludes the occurrence on that day when
+        DTSTART is a DATE-TIME (#68).
+        """
+        raw = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART:20160427T160000Z\r\n"
+            "DTSTAMP:20160529T080325Z\r\n"
+            "EXDATE;VALUE=DATE:20160504\r\n"
+            "EXDATE;VALUE=DATE:20160608\r\n"
+            "RRULE:FREQ=WEEKLY;UNTIL=20160615T160000Z;BYDAY=WE\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        utc = tzutc()
+        expected = [datetime.datetime(2016, m, d, 16, tzinfo=utc)
+                    for m, d in ((4, 27), (5, 11), (5, 18), (5, 25), (6, 1), (6, 15))]
+        cal = base.readOne(raw)
+        self.assertEqual(list(cal.vevent.getrruleset()), expected)
+        # Floating DTSTART: the excluded days are dropped as well.
+        cal = base.readOne(raw.replace("DTSTART:20160427T160000Z", "DTSTART:20160427T160000"))
+        self.assertEqual(list(cal.vevent.getrruleset()), [dt.replace(tzinfo=None) for dt in expected])
+
+    def test_recurrence_exdate_date_value_across_dst(self):
+        """
+        A DATE-valued EXDATE removes the occurrence on that day in a named
+        time zone, also after the UTC offset has changed for DST (#68).
+        """
+        for vtimezone in (True, False):
+            cal = base.readOne(self._new_york_weekly_event("EXDATE;VALUE=DATE:20260708", vtimezone))
+            days = [dt.date() for dt in cal.vevent.getrruleset()]
+            self.assertEqual(len(days), 29)
+            self.assertNotIn(datetime.date(2026, 7, 8), days)
+            self.assertIn(datetime.date(2026, 7, 1), days)
+            self.assertIn(datetime.date(2026, 7, 15), days)
+            self.assertTrue(all(dt.hour == 9 for dt in cal.vevent.getrruleset()))
+
+    def test_recurrence_rdate_date_value_with_datetime_dtstart(self):
+        """
+        A DATE-valued RDATE adds an occurrence on that day at DTSTART's time
+        of day when DTSTART is a DATE-TIME with a time zone.
+        """
+        for vtimezone in (True, False):
+            cal = base.readOne(self._new_york_weekly_event("RDATE;VALUE=DATE:20260710", vtimezone))
+            occurrences = list(cal.vevent.getrruleset())
+            self.assertEqual(len(occurrences), 31)
+            added = [dt for dt in occurrences if dt.date() == datetime.date(2026, 7, 10)]
+            self.assertEqual(len(added), 1)
+            self.assertEqual((added[0].hour, added[0].minute), (9, 0))
+            self.assertEqual(added[0].utcoffset(), datetime.timedelta(hours=-4))
+            self.assertEqual(occurrences, sorted(occurrences))
+
+    def test_recurrence_rdate_date_value_with_floating_datetime_dtstart(self):
+        """A DATE-valued RDATE takes DTSTART's time of day when DTSTART is floating too."""
+        raw = self._new_york_weekly_event("RDATE;VALUE=DATE:20260710", vtimezone=False).replace(
+            "DTSTART;TZID=America/New_York:", "DTSTART:")
+        occurrences = list(base.readOne(raw).vevent.getrruleset())
+        self.assertIn(datetime.datetime(2026, 7, 10, 9, 0), occurrences)
+
+    def test_recurrence_rdate_date_value_with_date_dtstart(self):
+        """With an all-day DTSTART a DATE-valued RDATE stays a midnight occurrence."""
+        raw = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART;VALUE=DATE:20260105\r\n"
+            "DTSTAMP:20260101T000000Z\r\n"
+            "RRULE:FREQ=DAILY;COUNT=2\r\n"
+            "RDATE;VALUE=DATE:20260110\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        occurrences = list(base.readOne(raw).vevent.getrruleset())
+        self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
+
+    def test_recurrence_datetime_exdate_with_other_time_zone(self):
+        """
+        A DATE-TIME EXDATE is matched to DTSTART's time zone handling, as
+        UNTIL is: a floating EXDATE takes DTSTART's time zone, and a zoned
+        one is read as floating for a DATE or floating DTSTART (#224).
+        These used to raise TypeError when iterated.
+        """
+        vtimezone = (
+            u"BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20071104T020000\r\n"
+            u"RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\n"
+            u"BEGIN:DAYLIGHT\r\nDTSTART:20070311T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+            u"TZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n"
+        )
+        cases = [
+            (u"DTSTART;VALUE=DATE:20260107", u"EXDATE:20260114T000000Z"),  # Google all-day events
+            (u"DTSTART;TZID=America/New_York:20260107T090000", u"EXDATE:20260114T090000"),
+            (u"DTSTART:20260107T090000", u"EXDATE:20260114T090000Z"),
+        ]
+        for dtstart, exdate in cases:
+            raw = (
+                u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n" + vtimezone
+                + u"BEGIN:VEVENT\r\nUID:test\r\nDTSTAMP:20260101T000000Z\r\n" + dtstart
+                + u"\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\n" + exdate + u"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+            days = [dt.date() for dt in base.readOne(raw).vevent.getrruleset()]
+            self.assertEqual(len(days), 3, dtstart)
+            self.assertNotIn(datetime.date(2026, 1, 14), days)
 
     def test_recurrence_rdate_bad_explicit_date_value(self):
         raw = "BEGIN:VCALENDAR\r\n" \
@@ -1226,6 +1758,18 @@ class TestIcalendar(unittest.TestCase):
         dates = list(rrs.xafter(dateutil.parser.parse("19700101T000000Z")))
         self.assertEqual(len(dates), 1)
         self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
+
+    def test_recurrence_rdate_several_periods(self):
+        """Every period in a multi-value RDATE is an occurrence, not just the first (#220)."""
+        raw = (
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:test\r\n"
+            u"DTSTAMP:20260101T000000Z\r\nDTSTART:20260101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=1\r\n"
+            u"RDATE;VALUE=PERIOD:20260102T090000Z/PT45M,20260103T090000Z/20260103T110000Z\r\n"
+            u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        dates = list(base.readOne(raw).vevent.getrruleset())
+        self.assertEqual([d.day for d in dates], [1, 2, 3])
+        self.assertEqual(dates[2], dateutil.parser.parse("20260103T090000Z"))
 
     def test_recurrence_rdate_period_datetime_duration_value(self):
         raw = "BEGIN:VCALENDAR\r\n" \
@@ -1326,6 +1870,89 @@ class TestIcalendar(unittest.TestCase):
         self.assertEqual(
             cal.vevent.dtend.value.astimezone(tzutc()),
             datetime.datetime(2026, 12, 7, 13, 0, tzinfo=tzutc()))
+
+    def test_unescaped_comma_in_text_property(self):
+        """
+        Outlook doesn't escape commas in text values; a comma in a
+        single-valued property such as DESCRIPTION is part of the value (#128).
+        """
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Microsoft Corporation//Outlook MIMEDIR//EN\r\n"
+            u"BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240101T100000Z\r\n"
+            u"SUMMARY:Lunch, then meeting\r\n"
+            u"DESCRIPTION:Hi Laurent,\\nYou have been requested to meet\r\n"
+            u"CATEGORIES:a,b\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        self.assertEqual(cal.vevent.summary.value, u"Lunch, then meeting")
+        self.assertEqual(cal.vevent.description.value, u"Hi Laurent,\nYou have been requested to meet")
+        self.assertEqual(cal.vevent.categories.value, [u"a", u"b"])
+
+
+class TestValueTypes(unittest.TestCase):
+    """
+    Values whose VALUE parameter isn't TEXT are read and written as they are (#169).
+    """
+
+    @staticmethod
+    def _calendar(*lines):
+        return (
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"
+            u"BEGIN:VEVENT\r\nUID:x\r\nDTSTAMP:20261128T160000Z\r\nDTSTART:20261128T173000Z\r\nSUMMARY:t\r\n"
+            + u"".join(line + u"\r\n" for line in lines)
+            + u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+
+    @staticmethod
+    def _unfolded(text):
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
+        return text.replace(u"\r\n ", u"").split(u"\r\n")
+
+    def test_apple_structured_location_round_trips(self):
+        line = (
+            u"X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=70.58;"
+            u"X-TITLE=\"The Pelican Club, 55 St Mary's Place\":geo:52.952588,-1.145"
+        )
+        cal = base.readOne(self._calendar(line))
+        self.assertEqual(cal.vevent.x_apple_structured_location.value, u"geo:52.952588,-1.145")
+        self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_icalendar_non_text_value_verbatim(self):
+        cases = [
+            (u"X-LINK;VALUE=URI:https://example.com/?a=1,2;b=3", u"https://example.com/?a=1,2;b=3"),
+            (u"X-LINK;VALUE=uri:http://x/a\\b", u"http://x/a\\b"),
+            (u"X-WHEN;VALUE=DATE-TIME:20261128T173000Z", u"20261128T173000Z"),
+        ]
+        for line, value in cases:
+            cal = base.readOne(self._calendar(line))
+            name = line.split(u";")[0].lower()
+            self.assertEqual(cal.vevent.contents[name][0].value, value)
+            self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_icalendar_text_still_escaped(self):
+        for value_param in (u"", u";VALUE=TEXT", u";VALUE=text"):
+            line = u"X-NOTE" + value_param + u":a\\, b\\; c"
+            cal = base.readOne(self._calendar(line))
+            self.assertEqual(cal.vevent.x_note.value, u"a, b; c")
+            self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_vcard_non_text_value_verbatim(self):
+        cases = [
+            (u"PHOTO;VALUE=uri:http://example.com/p.jpg?a=1,2", u"http://example.com/p.jpg?a=1,2"),
+            (u"X-SOCIAL;VALUE=uri:https://x.example/a,b;c", u"https://x.example/a,b;c"),
+        ]
+        for version in (u"2.1", u"3.0"):
+            for line, value in cases:
+                card = base.readOne(
+                    u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\n" + line + u"\r\nEND:VCARD\r\n"
+                )
+                self.assertEqual(card.contents[line.split(u";")[0].lower()][0].value, value)
+                self.assertIn(line, self._unfolded(card.serialize()))
+
+    def test_vcard_text_still_escaped(self):
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nNOTE:a\\, b\r\nEND:VCARD\r\n")
+        self.assertEqual(card.note.value, u"a, b")
+        self.assertIn(u"NOTE:a\\, b", self._unfolded(card.serialize()))
 
 
 class TestChangeTZ(unittest.TestCase):
@@ -1495,6 +2122,632 @@ class TestCompatibility(unittest.TestCase):
                 if line.startswith("GEO"):
                     self.assertEqual(line, "GEO:37.386013;-122.082932")
         return
+
+def _tzid_only_event(tzid, start):
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:test\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:test\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;TZID={0}:{1}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    ).format(tzid, start)
+
+
+def _multidate_event(line):
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:test\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:test\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART:20000101T090000Z\r\n"
+        "{0}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    ).format(line)
+
+
+def _gettzinfo(component):
+    # TimezoneComponent.gettzinfo on a parsed VTIMEZONE (a plain Component);
+    # Python 2 needs the function behind the unbound method.
+    gettzinfo = icalendar.TimezoneComponent.gettzinfo
+    return getattr(gettzinfo, '__func__', gettzinfo)(component)
+
+
+def _stored_vtimezone_tzinfo(serialized):
+    """
+    Return the tzinfo of the serialized VTIMEZONE only.
+
+    Reading the whole calendar back could resolve the TZID through the
+    process-wide TZID registry instead of the stored VTIMEZONE.
+    """
+    start = serialized.index("BEGIN:VTIMEZONE")
+    end = serialized.index("END:VTIMEZONE") + len("END:VTIMEZONE")
+    return _gettzinfo(base.readOne(serialized[start:end]))
+
+
+# Israel 2024-2027: DST starts on the last Friday of March at 02:00 local
+# time. 2027-03-26 02:00 at +02:00 is 2027-03-26 00:00 UTC, the UNTIL below.
+until_east_of_utc = (
+    "BEGIN:VTIMEZONE\r\n"
+    "TZID:Test/UntilEast\r\n"
+    "BEGIN:STANDARD\r\n"
+    "DTSTART:20231027T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\n"
+    "TZOFFSETFROM:+0300\r\n"
+    "TZOFFSETTO:+0200\r\n"
+    "END:STANDARD\r\n"
+    "BEGIN:DAYLIGHT\r\n"
+    "DTSTART:20240329T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1FR;BYMONTH=3;UNTIL=20270326T000000Z\r\n"
+    "TZOFFSETFROM:+0200\r\n"
+    "TZOFFSETTO:+0300\r\n"
+    "END:DAYLIGHT\r\n"
+    "END:VTIMEZONE\r\n"
+)
+
+# US 1987-2006: DST ends on the last Sunday of October at 02:00 local time.
+# 2006-10-29 02:00 at -05:00 is 2006-10-29 07:00 UTC, the UNTIL below.
+until_west_of_utc = (
+    "BEGIN:VTIMEZONE\r\n"
+    "TZID:Test/UntilWest\r\n"
+    "BEGIN:STANDARD\r\n"
+    "DTSTART:19871025T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10;UNTIL=20061029T070000Z\r\n"
+    "TZOFFSETFROM:-0500\r\n"
+    "TZOFFSETTO:-0600\r\n"
+    "END:STANDARD\r\n"
+    "BEGIN:DAYLIGHT\r\n"
+    "DTSTART:19870405T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4;UNTIL=20060402T080000Z\r\n"
+    "TZOFFSETFROM:-0600\r\n"
+    "TZOFFSETTO:-0500\r\n"
+    "END:DAYLIGHT\r\n"
+    "END:VTIMEZONE\r\n"
+)
+
+
+def _dateutil_accepts_rrule_parameters():
+    try:
+        rrule_module.rrulestr("RRULE;X-TEST=yes:FREQ=YEARLY;COUNT=1", dtstart=datetime.datetime(2000, 1, 1))
+    except ValueError:
+        return False
+    return True
+
+
+class _ListHandler(logging.Handler):
+    def __init__(self):
+        logging.Handler.__init__(self)
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+@contextlib.contextmanager
+def _captured_vobject_log(level=logging.WARNING):
+    """
+    Capture vobject.base's log records, in place of its own stream handler,
+    so expected messages are checked rather than printed.
+    """
+    handler = _ListHandler()
+    handlers, old_level = base.logger.handlers[:], base.logger.level
+    base.logger.handlers = [handler]
+    base.logger.setLevel(level)
+    try:
+        yield handler
+    finally:
+        base.logger.handlers = handlers
+        base.logger.setLevel(old_level)
+
+
+class TestVtimezoneYears(unittest.TestCase):
+    """
+    Generated VTIMEZONE year ranges, and UTC UNTIL in observance RRULEs.
+
+    Backported from tests/test_vtimezone.py on master (#157).
+    """
+
+    def test_generated_vtimezone_covers_event_year(self):
+        cases = [
+            # before 2000: 1995 US rules, DST from April 2 to October 29
+            ("America/Chicago", "19950715T120000", -5),
+            # 2000-2006 rules also give -6 here; the extended range must not break it
+            ("America/Chicago", "19951030T120000", -6),
+            # southern hemisphere: daylight time already in effect on January 1
+            ("Australia/Sydney", "19900301T120000", 11),
+            ("Australia/Sydney", "19900601T120000", 10),
+            # inside the default range, unchanged
+            ("America/Chicago", "20260715T120000", -5),
+            ("America/Chicago", "20261201T120000", -6),
+            # Israel, last Friday of March: the 2027 onset ends a bounded rule
+            ("Asia/Jerusalem", "20270326T120000", 3),
+            # after 2030: rules are generated through the event's year
+            ("Asia/Jerusalem", "20310401T120000", 3),
+            # unchanged after 2030 where the last rule still holds
+            ("America/Chicago", "20350715T120000", -5),
+            # after 2037: the last rule stays open-ended, DST is not dropped
+            ("America/Chicago", "20500715T120000", -5),
+            ("America/Chicago", "20501201T120000", -6),
+        ]
+        for tzid, start, offset_hours in cases:
+            serialized = base.readOne(_tzid_only_event(tzid, start)).serialize()
+            tzinfo = _stored_vtimezone_tzinfo(serialized)
+            naive = datetime.datetime.strptime(start, "%Y%m%dT%H%M%S")
+            self.assertEqual(naive.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             (tzid, start))
+
+    def test_generated_vtimezone_default_range_output_unchanged(self):
+        """
+        Events inside 2001-2030 get the same VTIMEZONE as before.
+        """
+        serialized = base.readOne(_tzid_only_event("America/Chicago", "20260715T120000")).serialize()
+        default = icalendar.TimezoneComponent(tzinfo=icalendar.getTzid("America/Chicago")).serialize()
+        self.assertIn(default, serialized)
+
+    def test_vtimezone_years(self):
+        years = icalendar.vtimezoneYears
+        self.assertEqual(years([]), (2000, 2030))
+        self.assertEqual(years([2001, 2030]), (2000, 2030))
+        self.assertEqual(years([2000]), (1999, 2030))
+        self.assertEqual(years([1995, 2026]), (1994, 2030))
+        self.assertEqual(years([2035]), (2000, 2035))
+        self.assertEqual(years([2050]), (2000, 2037))
+        self.assertEqual(years([1]), (1900, 2030))
+
+    def test_datetime_years(self):
+        years = icalendar.datetimeYears
+        utc = icalendar.utc
+        self.assertEqual(years(datetime.datetime(1995, 7, 15, 12)), [1995])
+        self.assertFalse(years(datetime.date(1995, 7, 15)))
+        self.assertFalse(years("19950715T120000"))
+        self.assertEqual(years([datetime.datetime(1995, 1, 1), datetime.datetime(2050, 1, 1)]), [1995, 2050])
+        self.assertEqual(years([(datetime.datetime(1990, 1, 1, tzinfo=utc), datetime.timedelta(hours=1))]), [1990])
+        self.assertEqual(years([(datetime.datetime(2030, 12, 31, 23, tzinfo=utc),
+                                 datetime.datetime(2031, 1, 2, 1, tzinfo=utc))]), [2030, 2031])
+
+    def test_generated_vtimezone_covers_multidate_year(self):
+        """
+        A VTIMEZONE generated for an EXDATE or RDATE covers its datetimes' years.
+
+        On master this test sets timezone-aware values in code; on 0.9.x a
+        VTIMEZONE isn't generated for those (fixed on master by #165), so
+        this uses parsed TZID parameters instead.
+        """
+        cases = [
+            ("EXDATE;TZID=America/Chicago:19950715T120000", datetime.datetime(1995, 7, 15, 12), -5),
+            ("RDATE;VALUE=PERIOD;TZID=America/Chicago:19950715T120000/PT1H", datetime.datetime(1995, 7, 15, 12), -5),
+            ("RDATE;VALUE=PERIOD;TZID=Asia/Jerusalem:20301231T120000/20310401T120000",
+             datetime.datetime(2031, 4, 1, 12), 3),
+        ]
+        for line, check_local, offset_hours in cases:
+            serialized = base.readOne(_multidate_event(line)).serialize()
+            tzinfo = _stored_vtimezone_tzinfo(serialized)
+            self.assertEqual(check_local.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             line)
+
+    def test_vtimezone_utc_until_keeps_final_onset(self):
+        """
+        A UTC UNTIL equal to a rule's final onset keeps that onset (RFC 5545).
+        """
+        cases = [
+            # the final onset, exactly at UNTIL, is kept
+            (until_east_of_utc, datetime.datetime(2027, 3, 26, 12), 3),
+            (until_east_of_utc, datetime.datetime(2026, 3, 27, 12), 3),
+            (until_east_of_utc, datetime.datetime(2027, 3, 25, 12), 2),
+            (until_west_of_utc, datetime.datetime(2006, 10, 28, 12), -5),
+            (until_west_of_utc, datetime.datetime(2006, 10, 30, 12), -6),
+        ]
+        for vtimezone, local, offset_hours in cases:
+            tzinfo = _gettzinfo(base.readOne(vtimezone))
+            self.assertEqual(local.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             local)
+
+    def test_local_until(self):
+        cases = [
+            ("FREQ=YEARLY;UNTIL=20270326T000000Z", "+0200", "FREQ=YEARLY;UNTIL=20270326T020000"),
+            ("UNTIL=20270325T203000Z;FREQ=YEARLY", "+0530", "UNTIL=20270326T020000;FREQ=YEARLY"),
+            ("FREQ=YEARLY;until=20270326T000000z", "+013045", "FREQ=YEARLY;until=20270326T013045"),
+            # unchanged: west of UTC or zero offset, no UTC UNTIL, a DATE UNTIL,
+            # a local UNTIL, a bad offset, an overflow
+            ("FREQ=YEARLY;UNTIL=20061029T070000Z", "-0500", "FREQ=YEARLY;UNTIL=20061029T070000Z"),
+            ("FREQ=YEARLY;UNTIL=20061029T070000Z", "+0000", "FREQ=YEARLY;UNTIL=20061029T070000Z"),
+            ("FREQ=YEARLY;BYMONTH=3", "+0200", "FREQ=YEARLY;BYMONTH=3"),
+            ("FREQ=YEARLY;UNTIL=20270326", "+0200", "FREQ=YEARLY;UNTIL=20270326"),
+            ("FREQ=YEARLY;UNTIL=20270326T000000", "+0200", "FREQ=YEARLY;UNTIL=20270326T000000"),
+            ("FREQ=YEARLY;UNTIL=20270326T000000Z", "bad", "FREQ=YEARLY;UNTIL=20270326T000000Z"),
+            ("FREQ=YEARLY;UNTIL=99991231T235959Z", "+0100", "FREQ=YEARLY;UNTIL=99991231T235959Z"),
+        ]
+        for rule, offsetfrom, expected in cases:
+            self.assertEqual(icalendar.localUntil(rule, offsetfrom), expected, (rule, offsetfrom))
+
+    @unittest.skipIf(not _dateutil_accepts_rrule_parameters(),
+                     "this dateutil rejects any RRULE parameter, with or without the rewrite")
+    def test_vtimezone_rrule_parameter_is_kept(self):
+        """
+        An observance RRULE with a parameter still parses when UNTIL is rewritten.
+        """
+        vtimezone = until_east_of_utc.replace("RRULE:FREQ=YEARLY;BYDAY=-1FR",
+                                              "RRULE;X-TEST=yes:FREQ=YEARLY;BYDAY=-1FR")
+        component = base.readOne(vtimezone)
+        tzinfo = _gettzinfo(component)
+        self.assertEqual(datetime.datetime(2027, 3, 26, 12, tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=3))
+        self.assertEqual(component.daylight.rrule.params, {"X-TEST": ["yes"]})
+
+    def test_vtimezone_west_of_utc_local_until_unchanged(self):
+        """
+        West of UTC, an UNTIL written as local time with Z reads as before.
+        """
+        vtimezone = until_west_of_utc.replace("UNTIL=20061029T070000Z", "UNTIL=20061029T020000Z")
+        tzinfo = _gettzinfo(base.readOne(vtimezone))
+        self.assertEqual(datetime.datetime(2006, 10, 30, 12, tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=-6))
+
+    def test_generated_vtimezone_early_dates_serialize(self):
+        """
+        Early dates still serialize, with a VTIMEZONE for the TZID.
+        """
+        cases = [
+            # before the 1900 floor
+            ("America/Chicago", "00010601T120000"),
+            ("Europe/Berlin", "00020601T120000"),
+            # early history that breaks settzinfo's assumptions with pytz
+            ("America/Bahia", "19100715T120000"),
+            ("Asia/Kuala_Lumpur", "19330715T120000"),
+        ]
+        for tzid, start in cases:
+            serialized = base.readOne(_tzid_only_event(tzid, start)).serialize()
+            self.assertIn("TZID:" + tzid, serialized)
+
+    def test_generated_vtimezone_falls_back_to_default_range(self):
+        """
+        If settzinfo fails for the extended range, the default range is used and a warning is logged.
+        """
+        original = icalendar.TimezoneComponent.settzinfo
+
+        def settzinfo(self, tzinfo, start=2000, end=2030):
+            if (start, end) != (2000, 2030):
+                raise OverflowError("date value out of range")
+            return original(self, tzinfo, start, end)
+
+        icalendar.TimezoneComponent.settzinfo = settzinfo
+        try:
+            with _captured_vobject_log() as handler:
+                serialized = base.readOne(_tzid_only_event("America/Chicago", "19950715T120000")).serialize()
+        finally:
+            icalendar.TimezoneComponent.settzinfo = original
+        default = icalendar.TimezoneComponent(tzinfo=icalendar.getTzid("America/Chicago")).serialize()
+        self.assertIn(default, serialized)
+        self.assertTrue(any("America/Chicago" in r.getMessage() and "1994-2030" in r.getMessage()
+                            for r in handler.records))
+
+
+class TestTzidScoping(unittest.TestCase):
+    """
+    Tests for ZoneInfo TZID fallback and per-VCALENDAR VTIMEZONE scoping (#155).
+    """
+
+    us_eastern = (
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:US/Eastern\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:20001029T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10;UNTIL=20061029T060000Z\r\n"
+        "TZNAME:EST\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:20071104T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\n"
+        "TZNAME:EST\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:20000402T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4;UNTIL=20060402T070000Z\r\n"
+        "TZNAME:EDT\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "END:DAYLIGHT\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:20070311T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\n"
+        "TZNAME:EDT\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "END:DAYLIGHT\r\n"
+        "END:VTIMEZONE\r\n"
+    )
+
+    def test_tzid_fallback_recurrence_across_dst(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:tzid-only-weekly\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:Weekly DST\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+        utc_hours = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in cal.vevent.getrruleset()]
+        self.assertEqual(utc_hours, ["20270301T1500", "20270308T1500", "20270315T1400", "20270322T1400"])
+
+        fall_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:tzid-only-fall\r\n"
+            "DTSTART;TZID=America/Chicago:20271025T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:Fall Back\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        fall_cal = base.readOne(fall_ics)
+        fall_utc = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in fall_cal.vevent.getrruleset()]
+        self.assertEqual(fall_utc, ["20271025T1400", "20271101T1400", "20271108T1500", "20271115T1500"])
+
+    def test_tzid_fallback_does_not_poison_vtimezone(self):
+        bare_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:bare-chicago\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "SUMMARY:Bare TZID\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        base.readOne(bare_ics)
+        self.assertIsNone(icalendar.getTzid("America/Chicago", smart=False))
+
+        vtz_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:America/Chicago\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20071104T020000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\n"
+            "TZOFFSETFROM:-0500\r\n"
+            "TZOFFSETTO:-0600\r\n"
+            "TZNAME:CST\r\n"
+            "END:STANDARD\r\n"
+            "BEGIN:DAYLIGHT\r\n"
+            "DTSTART:20070311T020000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+            "TZOFFSETFROM:-0600\r\n"
+            "TZOFFSETTO:-0500\r\n"
+            "TZNAME:CDT\r\n"
+            "END:DAYLIGHT\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:vtz-chicago\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:With VTIMEZONE\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(vtz_ics)
+        if icalendar.zoneinfo is not None:
+            self.assertNotIsInstance(cal.vevent.dtstart.value.tzinfo, icalendar.zoneinfo.ZoneInfo)
+        utc_hours = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in cal.vevent.getrruleset()]
+        self.assertEqual(utc_hours, ["20270301T1500", "20270308T1500", "20270315T1400", "20270322T1400"])
+
+    def test_vtimezone_scoped_per_calendar(self):
+        cal1_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:CustomTestZone\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20000101T000000\r\n"
+            "TZOFFSETFROM:+0200\r\n"
+            "TZOFFSETTO:+0200\r\n"
+            "TZNAME:CTZ1\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:custom-1\r\n"
+            "DTSTART;TZID=CustomTestZone:20270601T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal2_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:CustomTestZone\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20000101T000000\r\n"
+            "TZOFFSETFROM:-0400\r\n"
+            "TZOFFSETTO:-0400\r\n"
+            "TZNAME:CTZ2\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:custom-2\r\n"
+            "DTSTART;TZID=CustomTestZone:20270601T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal1 = base.readOne(cal1_ics)
+        cal2 = base.readOne(cal2_ics)
+        self.assertEqual(cal1.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=2))
+        self.assertEqual(cal2.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=-4))
+        self.assertIsNone(icalendar.getTzid("CustomTestZone", smart=False))
+        self.assertIn("TZOFFSETTO:+0200", cal1.serialize())
+        self.assertIn("TZOFFSETTO:-0400", cal2.serialize())
+
+    def test_tzid_fallback_invalid_names(self):
+        """
+        Invalid TZIDs resolve to None, each logged as unknown (captured here,
+        so the expected errors don't clutter the test output); a path is
+        never read as a time zone file.
+        """
+        bad_tzids = ("America", "Nope/Zone", "../etc/passwd", "/etc/passwd", "A" * 300)
+        handler = _ListHandler()
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            self.assertIsNone(icalendar.getTzid(None))
+            self.assertIsNone(icalendar.getTzid(""))
+            for bad_tzid in bad_tzids:
+                self.assertIsNone(icalendar.getTzid(bad_tzid))
+        finally:
+            root.removeHandler(handler)
+        messages = [r.getMessage() for r in handler.records]
+        for bad_tzid in bad_tzids:
+            self.assertTrue(any(repr(bad_tzid) in m for m in messages), bad_tzid)
+
+    def test_tzid_fallback_historical_and_irregular_zones(self):
+        chicago_1995 = base.readOne(
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:chicago-1995\r\n"
+            "DTSTART;TZID=America/Chicago:19950715T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(
+            chicago_1995.vevent.dtstart.value.astimezone(utc),
+            datetime.datetime(1995, 7, 15, 17, 0, tzinfo=utc),
+        )
+
+        jerusalem_2027 = base.readOne(
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:jerusalem-2027\r\n"
+            "DTSTART;TZID=Asia/Jerusalem:20270326T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(
+            jerusalem_2027.vevent.dtstart.value.astimezone(utc),
+            datetime.datetime(2027, 3, 26, 9, 0, tzinfo=utc),
+        )
+
+    def test_zoneinfo_vtimezone_serialization(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        cal = base.Component("VCALENDAR")
+        cal.setBehavior(icalendar.VCalendar2_0)
+        ev = cal.add("vevent")
+        ev.add("dtstart").value = datetime.datetime(
+            2008, 10, 12, 9, tzinfo=icalendar.zoneinfo.ZoneInfo("US/Eastern")
+        )
+        serialized = cal.serialize()
+        self.assertIn(self.us_eastern.replace("\r\n", "\n"), serialized.replace("\r\n", "\n"))
+
+        chicago = icalendar.TimezoneComponent(
+            tzinfo=icalendar.zoneinfo.ZoneInfo("America/Chicago")
+        ).serialize()
+        self.assertIn("TZID:America/Chicago", chicago)
+        self.assertIn("DTSTART:20070311T020000", chicago)
+        self.assertIn("DTSTART:20071104T020000", chicago)
+        self.assertIn("TZOFFSETFROM:-0600", chicago)
+        self.assertIn("TZOFFSETTO:-0500", chicago)
+        self.assertIn("TZOFFSETFROM:-0500", chicago)
+        self.assertIn("TZOFFSETTO:-0600", chicago)
+
+    def test_duplicate_and_pickle_preserve_vtimezone_scoping(self):
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:America/Chicago\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:19700101T000000\r\n"
+            "TZOFFSETFROM:+0100\r\n"
+            "TZOFFSETTO:+0100\r\n"
+            "TZNAME:TEST\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:dup-1\r\n"
+            "DTSTART;TZID=America/Chicago:20260101T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+
+        dup = cal.duplicate(cal)
+        dup.vevent.dtstart.value = "20260101T120000"
+        dup.vevent.dtstart.isNative = False
+        dup.vevent.dtstart.params = {"TZID": ["America/Chicago"]}
+        dup.transformChildrenToNative()
+        self.assertEqual(dup.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=1))
+
+        tz_only = base.readOne(ics)
+        del tz_only.contents["vevent"]
+        self.assertEqual(copy.deepcopy(tz_only).vtimezone.tzid.value, "America/Chicago")
+        self.assertEqual(pickle.loads(pickle.dumps(tz_only)).vtimezone.tzid.value, "America/Chicago")
+
+    def test_tzid_fallback_case_insensitive(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        tz = icalendar.getTzid("america/chicago")
+        self.assertIsInstance(tz, icalendar.zoneinfo.ZoneInfo)
+        self.assertEqual(tz.key, "America/Chicago")
+
+    def test_tzinfo_eq_zoneinfo_and_pytz(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        try:
+            import pytz
+        except ImportError:
+            self.skipTest("pytz not installed")
+
+        for name in ("America/Chicago", "Australia/Sydney", "Asia/Jerusalem"):
+            zi = icalendar.zoneinfo.ZoneInfo(name)
+            pz = pytz.timezone(name)
+            self.assertTrue(icalendar.tzinfo_eq(zi, pz, 2026, 2027))
+            self.assertTrue(icalendar.tzinfo_eq(pz, zi, 2026, 2027))
+
+    def test_zoneinfo_nuuk_historical_until_roundtrip(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:nuuk-2026\r\n"
+            "DTSTART;TZID=America/Nuuk:20261030T120000\r\n"
+            "RRULE:FREQ=DAILY;COUNT=5\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+        before = [dt.utcoffset() for dt in cal.vevent.getrruleset()]
+        reparsed = base.readOne(cal.serialize())
+        after = [dt.utcoffset() for dt in reparsed.vevent.getrruleset()]
+        self.assertEqual(before, after)
+        self.assertEqual(after[-1], datetime.timedelta(hours=-2))
+
 
 if __name__ == '__main__':
     unittest.main()

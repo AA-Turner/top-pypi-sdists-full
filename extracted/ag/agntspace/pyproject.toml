@@ -1,6 +1,6 @@
 [project]
 name = "agntspace"
-version = "1.293.0"
+version = "1.298.0"
 description = "Personal AI agent that runs your life alongside you"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }

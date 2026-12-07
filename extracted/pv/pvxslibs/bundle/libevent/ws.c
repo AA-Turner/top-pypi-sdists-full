@@ -15,6 +15,7 @@
 #include "bufferevent-internal.h"
 
 #include <assert.h>
+#include <inttypes.h>
 #include <string.h>
 #include <stdbool.h>
 
@@ -37,6 +38,16 @@
 #endif
 
 #define WS_UUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+/*
+ * We limit the size of received WS frames to 10 MiB,
+ * as a DoS prevention measure.
+ */
+static const size_t WS_MAX_RECV_FRAME_SZ = 10485760;
+/*
+ * We also limit the total size of a fragmented message to 10 MiB so that
+ * clients cannot bypass the per-frame cap by streaming unbounded fragments.
+ */
+static const size_t WS_MAX_RECV_MSG_SZ = 10485760;
 
 struct evws_connection {
 	TAILQ_ENTRY(evws_connection) next;
@@ -70,6 +81,10 @@ enum WebSocketFrameType {
 	PING_FRAME = 0x9,
 	PONG_FRAME = 0xA
 };
+
+
+static void evws_send(struct evws_connection *evws,
+	enum WebSocketFrameType frame_type, const char *packet_str, size_t str_len);
 
 /*
  * Clean up a WebSockets connection object
@@ -187,20 +202,36 @@ evws_force_disconnect_(struct evws_connection *evws)
 	evws_close(evws, WS_CR_NONE);
 }
 
+static int
+ws_message_limit_exceeded_(struct evws_connection *evws, size_t msg_len)
+{
+	size_t buffered = 0;
+
+	if (evws->incomplete_frames != NULL) {
+		buffered = evbuffer_get_length(evws->incomplete_frames);
+	}
+
+	if (msg_len > WS_MAX_RECV_MSG_SZ - buffered) {
+		evws_close(evws, WS_CR_DATA_TOO_BIG);
+		return 1;
+	}
+
+	return 0;
+}
+
 /* parse base frame according to
  * https://www.rfc-editor.org/rfc/rfc6455#section-5.2
  */
 static enum WebSocketFrameType
-get_ws_frame(unsigned char *in_buffer, int buf_len, unsigned char **payload_ptr,
-	int *out_len)
+get_ws_frame(unsigned char *in_buffer, size_t buf_len,
+	unsigned char **payload_ptr, size_t *out_len)
 {
 	unsigned char opcode;
 	unsigned char fin;
 	unsigned char masked;
-	int payload_len;
-	int pos;
+	size_t payload_len;
+	size_t pos;
 	int length_field;
-	unsigned int mask;
 
 	if (buf_len < 2) {
 		return INCOMPLETE_DATA;
@@ -217,17 +248,37 @@ get_ws_frame(unsigned char *in_buffer, int buf_len, unsigned char **payload_ptr,
 	if (length_field <= 125) {
 		payload_len = length_field;
 	} else if (length_field == 126) { /* msglen is 16bit */
+		uint16_t tmp16;
 		if (buf_len < 4)
 			return INCOMPLETE_DATA;
-		payload_len = ntohs(*(uint16_t *)(in_buffer + 2));
+		memcpy(&tmp16, in_buffer + pos, 2);
+		payload_len = ntohs(tmp16);
 		pos += 2;
 	} else if (length_field == 127) { /* msglen is 64bit */
+		int i;
+		uint64_t tmp64 = 0;
 		if (buf_len < 10)
 			return INCOMPLETE_DATA;
-		payload_len = ntohs(*(uint64_t *)(in_buffer + 2));
-		pos += 8;
+		/* swap bytes from big endian to host byte order */
+		for (i = 56; i >= 0; i -= 8) {
+			tmp64 |= (uint64_t)in_buffer[pos++] << i;
+		}
+		if (tmp64 > WS_MAX_RECV_FRAME_SZ) {
+			/* Implementation limitation, we support up to 10 MiB
+			 * length, as a DoS prevention measure.
+			 */
+			event_warn("%s: frame length %" PRIu64 " exceeds %" PRIu64 "\n",
+				__func__, tmp64, (uint64_t)WS_MAX_RECV_FRAME_SZ);
+			/* Calling code needs these values; do the best we can here.
+			 * Caller will close the connection anyway.
+			 */
+			*payload_ptr = in_buffer + pos;
+			*out_len = 0;
+			return ERROR_FRAME;
+		}
+		payload_len = (size_t)tmp64;
 	}
-	if (buf_len < payload_len + pos + (masked ? 4 : 0)) {
+	if (buf_len < payload_len + pos + (masked ? 4u : 0u)) {
 		return INCOMPLETE_DATA;
 	}
 
@@ -235,16 +286,16 @@ get_ws_frame(unsigned char *in_buffer, int buf_len, unsigned char **payload_ptr,
 	 * but we support it for nonconformant clients
 	 */
 	if (masked) {
-		unsigned char *c;
-		int i;
+		unsigned char *c, *mask;
+		size_t i;
 
-		mask = *((unsigned int *)(in_buffer + pos));
+		mask = in_buffer + pos; /* first 4 bytes are mask bytes */
 		pos += 4;
 
 		/* unmask data */
 		c = in_buffer + pos;
 		for (i = 0; i < payload_len; i++) {
-			c[i] = c[i] ^ ((unsigned char *)(&mask))[i % 4];
+			c[i] = c[i] ^ mask[i % 4u];
 		}
 	}
 
@@ -268,7 +319,7 @@ ws_evhttp_read_cb(struct bufferevent *bufev, void *arg)
 	struct evws_connection *evws = arg;
 	unsigned char *payload;
 	enum WebSocketFrameType type;
-	int msg_len, in_len, header_sz;
+	size_t msg_len, in_len, header_sz;
 	struct evbuffer *input = bufferevent_get_input(evws->bufev);
 
 	bufferevent_incref_and_lock_(evws->bufev);
@@ -291,6 +342,9 @@ ws_evhttp_read_cb(struct bufferevent *bufev, void *arg)
 		case TEXT_FRAME:
 		case BINARY_FRAME:
 			if (evws->incomplete_frames != NULL) {
+				if (ws_message_limit_exceeded_(evws, msg_len)) {
+					break;
+				}
 				/* we already have incomplete frames in internal buffer
 				 * and need to concatenate them with final one */
 				evbuffer_add(evws->incomplete_frames, data, msg_len);
@@ -310,6 +364,13 @@ ws_evhttp_read_cb(struct bufferevent *bufev, void *arg)
 			 * postpone callback until all data arrives */
 			if (evws->incomplete_frames == NULL) {
 				evws->incomplete_frames = evbuffer_new();
+			}
+			if (evws->incomplete_frames == NULL) {
+				evws_force_disconnect_(evws);
+				break;
+			}
+			if (ws_message_limit_exceeded_(evws, msg_len)) {
+				break;
 			}
 			evbuffer_remove_buffer(input, evws->incomplete_frames, msg_len);
 			continue;
@@ -350,6 +411,8 @@ evws_new_session(
 	const char *upgrade, *connection, *ws_key, *ws_protocol;
 	struct evkeyvalq *out_hdrs;
 	struct evhttp_connection *evcon;
+	struct evhttp *ws_http_server;
+	int req_owned = 1;
 
 	in_hdrs = evhttp_request_get_input_headers(req);
 	upgrade = evhttp_find_header(in_hdrs, "Upgrade");
@@ -357,7 +420,7 @@ evws_new_session(
 		goto error;
 
 	connection = evhttp_find_header(in_hdrs, "Connection");
-	if (connection == NULL || evutil_ascii_strcasecmp(connection, "Upgrade"))
+	if (connection == NULL || evutil_ascii_strcasestr(connection, "Upgrade") == NULL)
 		goto error;
 
 	ws_key = evhttp_find_header(in_hdrs, "Sec-WebSocket-Key");
@@ -384,9 +447,14 @@ evws_new_session(
 	evws->cb_arg = arg;
 
 	evcon = evhttp_request_get_connection(req);
-	evws->http_server = evcon->http_server;
+	ws_http_server = evcon->http_server;
 
+	/* evhttp_start_ws_ frees both req and evcon on success */
 	evws->bufev = evhttp_start_ws_(req);
+	if (evws->bufev == NULL) {
+		goto error;
+	}
+	req_owned = 0;
 
 	if (options & BEV_OPT_THREADSAFE) {
 		if (bufferevent_enable_locking_(evws->bufev, NULL) < 0)
@@ -396,6 +464,7 @@ evws_new_session(
 	bufferevent_setcb(
 		evws->bufev, ws_evhttp_read_cb, NULL, ws_evhttp_error_cb, evws);
 
+	evws->http_server = ws_http_server;
 	TAILQ_INSERT_TAIL(&evws->http_server->ws_sessions, evws, next);
 	evws->http_server->connection_cnt++;
 
@@ -405,15 +474,16 @@ error:
 	if (evws)
 		evws_connection_free(evws);
 
-	evhttp_send_reply(req, HTTP_BADREQUEST, NULL, NULL);
+	if (req_owned)
+		evhttp_send_reply(req, HTTP_BADREQUEST, NULL, NULL);
 	return NULL;
 }
 
 static void
 make_ws_frame(struct evbuffer *output, enum WebSocketFrameType frame_type,
-	unsigned char *msg, int len)
+	unsigned char *msg, size_t len)
 {
-	int pos = 0;
+	size_t pos = 0;
 	unsigned char header[16] = {0};
 
 	header[pos++] = (unsigned char)frame_type | 0x80; /* fin */
@@ -424,23 +494,41 @@ make_ws_frame(struct evbuffer *output, enum WebSocketFrameType frame_type,
 		header[pos++] = (len >> 8) & 0xFF; /* rightmost first */
 		header[pos++] = len & 0xFF;
 	} else {				 /* >2^16-1 */
-		header[pos++] = 127; /* 64 bit length */
-
-		pos += 8;
+		int i;
+		const uint64_t tmp64 = len;
+		header[pos++] = 127;            /* 64 bit length */
+		/* swap bytes from host byte order to big endian */
+		for (i = 56; i >= 0; i -= 8) {
+			header[pos++] = tmp64 >> i & 0xFFu;
+		}
 	}
 	evbuffer_add(output, header, pos);
 	evbuffer_add(output, msg, len);
 }
 
-void
-evws_send(struct evws_connection *evws, const char *packet_str, size_t str_len)
+static void
+evws_send(struct evws_connection *evws, enum WebSocketFrameType frame_type,
+	const char *packet_str, size_t str_len)
 {
 	struct evbuffer *output;
 
 	bufferevent_lock(evws->bufev);
 	output = bufferevent_get_output(evws->bufev);
-	make_ws_frame(output, TEXT_FRAME, (unsigned char *)packet_str, str_len);
+	make_ws_frame(output, frame_type, (unsigned char *)packet_str, str_len);
 	bufferevent_unlock(evws->bufev);
+}
+
+void
+evws_send_text(struct evws_connection *evws, const char *packet_str)
+{
+	evws_send(evws, TEXT_FRAME, packet_str, strlen(packet_str));
+}
+
+void
+evws_send_binary(
+	struct evws_connection *evws, const char *packet_data, size_t packet_len)
+{
+	evws_send(evws, BINARY_FRAME, packet_data, packet_len);
 }
 
 void

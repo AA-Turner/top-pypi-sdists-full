@@ -10,6 +10,7 @@ from chalk.sql._internal.integrations.clickhouse import ClickhouseSourceImpl
 from chalk.sql._internal.integrations.cloudsql import CloudSQLSourceImpl
 from chalk.sql._internal.integrations.databricks import DatabricksSourceImpl
 from chalk.sql._internal.integrations.dynamodb import DynamoDBSourceImpl
+from chalk.sql._internal.integrations.iceberg import IcebergSource
 from chalk.sql._internal.integrations.mssql import MSSQLSourceImpl
 from chalk.sql._internal.integrations.mysql import MySQLSourceImpl
 from chalk.sql._internal.integrations.postgres import PostgreSQLSourceImpl
@@ -2135,6 +2136,7 @@ __all__ = (
     "DatabricksSource",
     "DynamoDBSource",
     "FinalizedChalkQuery",
+    "IcebergSource",
     "IncrementalSettings",
     "MSSQLSource",
     "MSSQLSourceImpl",

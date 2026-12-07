@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import datetime
 import functools
+import glob
 import logging
 import multiprocessing
 import os
@@ -28,6 +29,8 @@ from clanganalyzer.clang import ClangCompilationError, get_arguments, get_versio
 from clanganalyzer.compilation import Compilation, CompilationDatabase, classify_source
 from clanganalyzer.config import get_disabled_architectures, get_ignored_flags, get_supported_languages
 from clanganalyzer.report import document
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["analyze_build"]
 
@@ -50,22 +53,21 @@ def command_entry_point(function: Callable[[], int]) -> Callable[[], int]:
         """Execute function with proper housekeeping."""
         try:
             # Initialize logging
-            logging.basicConfig(format="%(name)s: %(message)s", level=logging.WARNING, stream=sys.stdout)
-            # Set logger name to executable name
-            logging.getLogger().name = os.path.basename(sys.argv[0])
+            prog = os.path.basename(sys.argv[0]).replace("%", "%%")
+            logging.basicConfig(format=f"{prog}: %(message)s", level=logging.WARNING, stream=sys.stdout)
 
             return function()
 
         except KeyboardInterrupt:
-            logging.warning("Keyboard interrupt")
+            logger.warning("Keyboard interrupt")
             return 130  # Standard signal received exit code
 
         except (OSError, subprocess.CalledProcessError):
-            logging.exception("Internal error.")
-            if logging.getLogger().isEnabledFor(logging.DEBUG):
-                logging.error("Please report this bug and attach the output to the bug report")
+            logger.exception("Internal error.")
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.error("Please report this bug and attach the output to the bug report")
             else:
-                logging.error("Please run this command again and turn on verbose mode (add '-vvvv' as argument).")
+                logger.error("Please run this command again and turn on verbose mode (add '-vvvv' as argument).")
             return 64  # Internal error exit code
 
         finally:
@@ -79,13 +81,26 @@ def analyze_build() -> int:
     """Entry point for clanganalyzer command."""
 
     args = parse_args()
+    # fail early when the analyzer can't run, otherwise every entry would
+    # fail silently and the run would look clean
+    try:
+        get_version(args.clang)
+    except (OSError, subprocess.CalledProcessError):
+        logger.error('cannot run the analyzer "%s". Check the --use-analyzer option or the PATH.', args.clang)
+        return 2  # same as argparse uses for invalid arguments
     # will re-assign the report directory as new output
-    with report_directory(args.output, args.keep_empty) as args.output:
+    html = args.output_format in {"html", "plist-html"}
+    with report_directory(args.output, args.keep_empty, html) as args.output:
         # run the analyzer against a compilation db
         compilations = CompilationDatabase.load(args.cdb)
         run_analyzer_parallel(compilations, args)
         # cover report generation and bug counting
         number_of_bugs = document(args)
+        # clang writes a plist for every file, even without bugs. remove them
+        # when nothing was found, so the empty report directory goes too.
+        if not number_of_bugs and not args.keep_empty:
+            for plist in glob.glob(os.path.join(args.output, "*.plist")):
+                os.remove(plist)
         # set exit status as it was requested. (do not return the raw bug
         # count: exit codes wrap modulo 256, so 256 bugs would report clean)
         return 1 if args.status_bugs and number_of_bugs else 0
@@ -111,10 +126,6 @@ def analyze_parameters(args: argparse.Namespace) -> dict[str, Any]:
 
         result = []
 
-        if args.store_model:
-            result.append(f"-analyzer-store={args.store_model}")
-        if args.constraints_model:
-            result.append(f"-analyzer-constraints={args.constraints_model}")
         if args.internal_stats:
             result.append("-analyzer-stats")
         if args.analyze_headers:
@@ -167,7 +178,7 @@ def _pool_initializer(verbose: int) -> None:
 def run_analyzer_parallel(compilations: Iterable[Compilation], args: argparse.Namespace) -> None:
     """Runs the analyzer against the given compilations."""
 
-    logging.debug("run analyzer against compilation database")
+    logger.debug("run analyzer against compilation database")
     consts = analyze_parameters(args)
     parameters = (dict(compilation.as_dict(), **consts) for compilation in compilations)
     # when verbose output requested execute sequentially
@@ -183,11 +194,12 @@ def run_analyzer_parallel(compilations: Iterable[Compilation], args: argparse.Na
 
 
 @contextlib.contextmanager
-def report_directory(hint: str, keep: bool) -> Generator[str, None, None]:
+def report_directory(hint: str, keep: bool, html: bool) -> Generator[str, None, None]:
     """Responsible for the report directory.
 
     hint -- could specify the parent directory of the output directory.
-    keep -- a boolean value to keep or delete the empty report directory."""
+    keep -- a boolean value to keep or delete the empty report directory.
+    html -- a boolean value whether the report can be viewed with scan-view."""
 
     stamp_format = "clanganalyzer-%Y-%m-%d-%H-%M-%S-%f-"
     stamp = datetime.datetime.now().strftime(stamp_format)
@@ -196,20 +208,20 @@ def report_directory(hint: str, keep: bool) -> Generator[str, None, None]:
         os.makedirs(parent_dir)
     name = tempfile.mkdtemp(prefix=stamp, dir=parent_dir)
 
-    logging.info("Report directory created: %s", name)
+    logger.info("Report directory created: %s", name)
 
     try:
         yield name
     finally:
         if os.listdir(name):
-            msg = f"Run 'scan-view {name}' to examine bug reports."
+            msg = f"Run 'scan-view {name}' to examine bug reports." if html else f"Report files are in '{name}'."
             keep = True
         else:
             if keep:
                 msg = f"Report directory '{name}' contains no report, but kept."
             else:
                 msg = f"Removing directory '{name}' because it contains no report."
-        logging.warning(msg)
+        logger.warning(msg)
 
         if not keep:
             os.rmdir(name)
@@ -263,7 +275,7 @@ def run(opts: dict[str, Any]) -> dict[str, Any]:
     caller and the called method.)"""
 
     command = [opts["compiler"], "-c"] + opts["flags"] + [opts["source"]]
-    logging.debug("Run analyzer against '%s'", command)
+    logger.debug("Run analyzer against '%s'", command)
     return exclude(opts)
 
 
@@ -272,7 +284,7 @@ def logging_analyzer_output(opts: dict[str, Any] | None) -> None:
 
     if opts and "error_output" in opts:
         for line in opts["error_output"]:
-            logging.info(line)
+            logger.info(line)
 
 
 @require(["clang", "directory", "flags", "source", "output_dir", "language", "error_output", "exit_code"])
@@ -293,8 +305,8 @@ def report_failure(opts: dict[str, Any]) -> None:
         """Creates failures directory if not exits."""
 
         failures_dir = os.path.join(opts["output_dir"], "failures")
-        if not os.path.isdir(failures_dir):
-            os.makedirs(failures_dir)
+        # parallel workers may create it at the same time
+        os.makedirs(failures_dir, exist_ok=True)
         return failures_dir
 
     # Classify error type: when Clang terminated by a signal it's a 'Crash'.
@@ -309,22 +321,28 @@ def report_failure(opts: dict[str, Any]) -> None:
     try:
         cwd = opts["directory"]
         cmd = get_arguments([opts["clang"], "-fsyntax-only", "-E"] + opts["flags"] + [opts["source"], "-o", name], cwd)
-        run_command(cmd, cwd=cwd)
+        try:
+            run_command(cmd, cwd=cwd)
+        except subprocess.CalledProcessError:
+            # e.g. a missing header: the preprocessed file stays empty, but
+            # the failure still has to be reported. (clang may delete the
+            # output on error, keep the file so the report link is valid.)
+            logger.info("failed to preprocess %s", opts["source"], exc_info=True)
+            open(name, "a").close()
         # write general information about the crash. (write "\n" instead of
         # os.linesep: the text mode handle translates it on windows, while
         # os.linesep would end up as "\r\r\n".)
-        with open(name + ".info.txt", "w") as handle:
+        with open(name + ".info.txt", "w", encoding="utf-8", errors="replace") as handle:
             handle.write(opts["source"] + "\n")
             handle.write(error.title().replace("_", " ") + "\n")
             handle.write(" ".join(cmd) + "\n")
             handle.write(" ".join(platform.uname()) + "\n")
             handle.write(get_version(opts["clang"]))
         # write the captured output too
-        with open(name + ".stderr.txt", "w") as handle:
-            for line in opts["error_output"]:
-                handle.write(line + "\n")
+        with open(name + ".stderr.txt", "w", encoding="utf-8", errors="replace") as handle:
+            handle.writelines(line + "\n" for line in opts["error_output"])
     except (OSError, subprocess.CalledProcessError, ClangCompilationError):
-        logging.warning("failed to report failure", exc_info=True)
+        logger.warning("failed to report failure", exc_info=True)
 
 
 @require(["clang", "directory", "flags", "direct_args", "source", "output_dir", "output_format"])
@@ -354,10 +372,10 @@ def run_analyzer(opts: dict[str, Any], continuation: Callable[[dict[str, Any]], 
     except ClangCompilationError as ex:
         # Clang rejected the flags of this entry (e.g. a GCC-only flag in
         # the compilation database). Report it and let the run continue.
-        logging.warning("analysis failed: %s", ex)
+        logger.warning("analysis failed: %s", ex)
         return {"error_output": [str(ex)], "exit_code": 1}
     except subprocess.CalledProcessError as ex:
-        logging.warning("analysis failed", exc_info=True)
+        logger.warning("analysis failed", exc_info=True)
         result = {"error_output": ex.output, "exit_code": ex.returncode}
         if opts.get("output_failures", False):
             opts.update(result)
@@ -395,13 +413,13 @@ def language_check(
         language = classify_source(opts["source"], compiler == "c")
 
     if language is None:
-        logging.debug("skip analysis, language not known")
+        logger.debug("skip analysis, language not known")
         return {}
-    elif language not in accepted:
-        logging.debug("skip analysis, language not supported")
+    if language not in accepted:
+        logger.debug("skip analysis, language not supported")
         return {}
 
-    logging.debug("analysis, language: %s", language)
+    logger.debug("analysis, language: %s", language)
     opts.update({"language": language, "flags": ["-x", language] + opts["flags"]})
     return continuation(opts)
 
@@ -424,13 +442,13 @@ def arch_check(
             # the same, those should not change the pre-processing step.
             # But that's the only pass we have before run the analyzer.
             current = filtered_list.pop()
-            logging.debug("analysis, on arch: %s", current)
+            logger.debug("analysis, on arch: %s", current)
 
             opts.update({"flags": ["-arch", current] + opts["flags"]})
             return continuation(opts)
-        logging.debug("skip analysis, found not supported arch")
+        logger.debug("skip analysis, found not supported arch")
         return {}
-    logging.debug("analysis, on default arch")
+    logger.debug("analysis, on default arch")
     return continuation(opts)
 
 
@@ -443,13 +461,13 @@ def target_check(
     target = opts.pop("analyzer_target")
     if target is not None:
         opts.update({"flags": ["-target", target] + opts["flags"]})
-        logging.debug("analysis, target triple is %s", target)
+        logger.debug("analysis, target triple is %s", target)
     else:
-        logging.debug("analysis, default target triple")
+        logger.debug("analysis, default target triple")
     return continuation(opts)
 
 
-@require(["flags"])
+@require(["flags", "source", "directory"])
 def classify_parameters(
     opts: dict[str, Any], continuation: Callable[[dict[str, Any]], dict[str, Any]] = target_check
 ) -> dict[str, Any]:
@@ -468,6 +486,10 @@ def classify_parameters(
     # truncated flag list would escape the pool worker and be mistaken for
     # normal end of iteration by imap_unordered in the parent process,
     # silently dropping the remaining results.
+    # the analyzer adds the source file itself, drop it from the flags.
+    # an earlier match can be the argument of a flag, like -include.
+    source = os.path.normcase(opts["source"])
+    source_index = None
     args = iter(opts["flags"])
     for arg in args:
         # take arch flags into a separate basket
@@ -478,6 +500,9 @@ def classify_parameters(
         # take language
         elif arg == "-x":
             result["language"] = next(args, None)
+        # dependency file flags with joined argument (e.g. -MFfile.d)
+        elif re.match(r"^-M[FTQJ].+", arg):
+            pass
         # ignore some flags
         elif arg in get_ignored_flags():
             count = get_ignored_flags()[arg]
@@ -489,7 +514,11 @@ def classify_parameters(
             pass
         # and consider everything else as compilation flag.
         else:
+            if not arg.startswith("-") and os.path.normcase(os.path.normpath(os.path.join(opts["directory"], arg))) == source:
+                source_index = len(result["flags"])
             result["flags"].append(arg)
+    if source_index is not None:
+        del result["flags"][source_index]
 
     opts.update(result)
     return continuation(opts)
@@ -507,10 +536,14 @@ def exclude(
 
         # When a directory contains a file, then the relative path to the
         # file from that directory does not start with a parent dir prefix.
-        relative = os.path.relpath(entry, directory).split(os.sep)
+        try:
+            relative = os.path.relpath(entry, directory).split(os.sep)
+        except ValueError:
+            # on windows: the file and the directory are on different drives
+            return False
         return len(relative) > 0 and relative[0] != os.pardir
 
     if any(contains(entry, opts["source"]) for entry in opts["excludes"]):
-        logging.debug("skip analysis, file requested to exclude")
+        logger.debug("skip analysis, file requested to exclude")
         return {}
     return continuation(opts)

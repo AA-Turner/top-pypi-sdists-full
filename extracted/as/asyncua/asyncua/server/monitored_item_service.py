@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import copy
 import logging
+import uuid
+from collections.abc import Callable
+from datetime import datetime
 from logging import Logger
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +18,29 @@ from .address_space import AddressSpace
 
 if TYPE_CHECKING:
     from .internal_subscription import InternalSubscription
+
+
+_IMMUTABLE_TYPES = frozenset({bool, int, float, str, bytes, datetime, uuid.UUID})
+
+
+def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
+    """
+    Return a copy of a DataValue that later changes to the original cannot reach.
+    """
+    variant = dv.Value
+    if type(variant) is not ua.Variant or type(variant.Value) not in _IMMUTABLE_TYPES or variant.Dimensions is not None:
+        return copy.deepcopy(dv)
+    status = dv.StatusCode
+    snapshot = ua.DataValue(
+        ua.Variant(variant.Value, variant.VariantType, None, variant.is_array),
+        None if status is None else ua.StatusCode(status.value),
+        dv.SourceTimestamp,
+        dv.ServerTimestamp,
+        dv.SourcePicoseconds,
+        dv.ServerPicoseconds,
+    )
+    snapshot.Encoding = dv.Encoding
+    return snapshot
 
 
 class MonitoredItemData:
@@ -36,15 +62,19 @@ class MonitoredItemValues:
         self.old_dvalue: ua.DataValue | None = None
 
     def set_current_datavalue(self, cur_val: ua.DataValue) -> None:
+        self.current_dvalue = _snapshot_datavalue(cur_val)
+
+    def mark_current_as_reported(self) -> None:
         self.old_dvalue = self.current_dvalue
-        # We need to clone the value, to prevent referencing the inner value
-        self.current_dvalue = copy.deepcopy(cur_val)
 
     def get_current_datavalue(self) -> ua.DataValue | None:
         return self.current_dvalue
 
     def get_old_datavalue(self) -> ua.DataValue | None:
         return self.old_dvalue
+
+
+ReadDenial = Callable[[ua.ReadValueId], int | None]
 
 
 class MonitoredItemService:
@@ -68,20 +98,18 @@ class MonitoredItemService:
         self.delete_monitored_items([mdata.monitored_item_id for mdata in self._monitored_items.values()])
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters
+        self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
     ) -> list[ua.MonitoredItemCreateResult]:
         results: list[ua.MonitoredItemCreateResult] = []
         for item in params.ItemsToCreate:
             if item.ItemToMonitor.AttributeId == ua.AttributeIds.EventNotifier:
                 result = self._create_events_monitored_item(item)
             else:
-                result = await self._create_data_change_monitored_item(item)
+                result = await self._create_data_change_monitored_item(item, read_denial)
             results.append(result)
         return results
 
-    def modify_monitored_items(
-        self, params: ua.ModifyMonitoredItemsParameters
-    ) -> list[ua.MonitoredItemModifyResult]:
+    def modify_monitored_items(self, params: ua.ModifyMonitoredItemsParameters) -> list[ua.MonitoredItemModifyResult]:
         results: list[ua.MonitoredItemModifyResult] = []
         for item in params.ItemsToModify:
             results.append(self._modify_monitored_item(item))
@@ -93,17 +121,16 @@ class MonitoredItemService:
         await self.datachange_callback(handle, dv)
 
     def _modify_monitored_item(self, params: ua.MonitoredItemModifyRequest) -> ua.MonitoredItemModifyResult:
-        for mdata in self._monitored_items.values():
-            result = ua.MonitoredItemModifyResult()
-            if mdata.monitored_item_id == params.MonitoredItemId:
-                result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
-                result.RevisedQueueSize = params.RequestedParameters.QueueSize
-                if params.RequestedParameters.Filter is not None:
-                    mdata.filter = params.RequestedParameters.Filter
-                mdata.queue_size = params.RequestedParameters.QueueSize
-                return result
         result = ua.MonitoredItemModifyResult()
-        result.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
+        mdata = self._monitored_items.get(params.MonitoredItemId)
+        if mdata is None:
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
+            return result
+        result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
+        result.RevisedQueueSize = params.RequestedParameters.QueueSize
+        if params.RequestedParameters.Filter is not None:
+            mdata.filter = params.RequestedParameters.Filter
+        mdata.queue_size = params.RequestedParameters.QueueSize
         return result
 
     def _commit_monitored_item(self, result: ua.MonitoredItemCreateResult, mdata: MonitoredItemData) -> None:
@@ -160,7 +187,7 @@ class MonitoredItemService:
         return result
 
     async def _create_data_change_monitored_item(
-        self, params: ua.MonitoredItemCreateRequest
+        self, params: ua.MonitoredItemCreateRequest, read_denial: ReadDenial | None
     ) -> ua.MonitoredItemCreateResult:
         self.logger.info(
             "request to subscribe to datachange for node %s and attribute %s",
@@ -169,6 +196,10 @@ class MonitoredItemService:
         )
 
         result, mdata = self._make_monitored_item_common(params)
+        denial = read_denial(params.ItemToMonitor) if read_denial is not None else None
+        if denial is not None:
+            result.StatusCode = ua.StatusCode(denial)
+            return result
         result.StatusCode, handle = self.aspace.add_datachange_callback(
             params.ItemToMonitor.NodeId, params.ItemToMonitor.AttributeId, self.datachange_callback
         )
@@ -178,7 +209,7 @@ class MonitoredItemService:
         self._commit_monitored_item(result, mdata)
         if result.StatusCode.is_good():
             self._monitored_datachange[handle] = result.MonitoredItemId
-            if mdata.mode != ua.MonitoringMode.Disabled:
+            if mdata.mode == ua.MonitoringMode.Reporting:
                 await self.trigger_datachange(handle, params.ItemToMonitor.NodeId, params.ItemToMonitor.AttributeId)
         return result
 
@@ -196,8 +227,8 @@ class MonitoredItemService:
         previous_mode = mdata.mode
         mdata.mode = mode
         if (
-            previous_mode == ua.MonitoringMode.Disabled
-            and mode != ua.MonitoringMode.Disabled
+            previous_mode != ua.MonitoringMode.Reporting
+            and mode == ua.MonitoringMode.Reporting
             and mdata.callback_handle is not None
             and mdata.read_value_id is not None
         ):
@@ -214,21 +245,26 @@ class MonitoredItemService:
         return results
 
     def _delete_monitored_items(self, mid: int) -> ua.StatusCode:
-        if mid not in self._monitored_items:
+        mdata = self._monitored_items.get(mid)
+        if mdata is None:
             return ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
-        for node_key, mid_list in self._monitored_events.items():
-            if mid in mid_list:
-                mid_list.remove(mid)
-                if not mid_list:
-                    self._monitored_events.pop(node_key)
-                break
-        for handle, owner_mid in self._monitored_datachange.items():
-            if owner_mid == mid:
-                self.aspace.delete_datachange_callback(handle)
-                self._monitored_datachange.pop(handle)
-                break
+        self._forget_monitored_event(mid, mdata)
+        handle = mdata.callback_handle
+        if handle is not None and self._monitored_datachange.get(handle) == mid:
+            self.aspace.delete_datachange_callback(handle)
+            self._monitored_datachange.pop(handle)
         self._monitored_items.pop(mid)
         return ua.StatusCode()
+
+    def _forget_monitored_event(self, mid: int, mdata: MonitoredItemData) -> None:
+        if mdata.read_value_id is None:
+            return
+        node_key = mdata.read_value_id.NodeId
+        mid_list = self._monitored_events.get(node_key)
+        if mid_list is not None and mid in mid_list:
+            mid_list.remove(mid)
+            if not mid_list:
+                self._monitored_events.pop(node_key)
 
     @staticmethod
     def _is_data_changed(values: MonitoredItemValues, trg: ua.DataChangeTrigger) -> bool:
@@ -258,19 +294,19 @@ class MonitoredItemService:
 
         return False
 
-    async def datachange_callback(
-        self, handle: int, value: ua.DataValue, error: ua.StatusCode | None = None
-    ) -> None:
+    async def datachange_callback(self, handle: int, value: ua.DataValue, error: ua.StatusCode | None = None) -> None:
         if error:
             self.logger.info(
                 "subscription %s: datachange callback called with handle '%s' and error '%s'", self, handle, error
             )
-            await self.trigger_statuschange(error)
-        else:
-            event = ua.MonitoredItemNotification()
             mid = self._monitored_datachange[handle]
             mdata = self._monitored_items[mid]
-            if mdata.mode == ua.MonitoringMode.Disabled:
+            event = ua.MonitoredItemNotification(ClientHandle=mdata.client_handle, Value=ua.DataValue(StatusCode=error))
+            await self.isub.enqueue_datachange_event(mid, event, mdata.queue_size)
+        else:
+            mid = self._monitored_datachange[handle]
+            mdata = self._monitored_items[mid]
+            if mdata.mode != ua.MonitoringMode.Reporting:
                 return
             mdata.mvalue.set_current_datavalue(value)
             if mdata.filter:
@@ -281,9 +317,11 @@ class MonitoredItemService:
                 deadband_flag_pass = self._is_data_changed(mdata.mvalue, ua.DataChangeTrigger.StatusValue)
 
             if deadband_flag_pass:
+                event = ua.MonitoredItemNotification()
                 event.ClientHandle = mdata.client_handle
                 event.Value = value
                 await self.isub.enqueue_datachange_event(mid, event, mdata.queue_size)
+                mdata.mvalue.mark_current_as_reported()
 
     def _is_deadband_exceeded(self, values: MonitoredItemValues, flt: ua.DataChangeFilter) -> bool:
         cur = values.get_current_datavalue()

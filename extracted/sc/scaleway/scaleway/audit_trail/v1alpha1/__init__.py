@@ -1,5 +1,6 @@
 # This file was automatically generated. DO NOT EDIT.
 # If you have any remark or suggestion do not hesitate to open an issue.
+from .types import Action
 from .types import AlertRuleStatus
 from .content import ALERT_RULE_TRANSIENT_STATUSES
 from .types import AuthenticationEventFailureReason
@@ -7,6 +8,9 @@ from .types import AuthenticationEventMFAType
 from .types import AuthenticationEventMethod
 from .types import AuthenticationEventOrigin
 from .types import AuthenticationEventResult
+from .types import CustomAlertRuleFieldFieldType
+from .types import CustomAlertRuleFieldIntOperator
+from .types import CustomAlertRuleFieldStringOperator
 from .types import CustomAlertRuleSeverity
 from .types import CustomAlertRuleStatus
 from .content import CUSTOM_ALERT_RULE_TRANSIENT_STATUSES
@@ -17,6 +21,8 @@ from .types import ListEventsRequestOrderBy
 from .types import ListExportJobsRequestOrderBy
 from .types import ListSystemEventsRequestOrderBy
 from .types import ResourceType
+from .types import RunStatus
+from .content import RUN_TRANSIENT_STATUSES
 from .types import ServerlessContainersTriggerInfoSourceType
 from .types import ServerlessFunctionsTriggerInfoInputType
 from .types import SystemEventKind
@@ -25,6 +31,8 @@ from .types import AccountContractSignatureInfo
 from .types import AccountOrganizationInfo
 from .types import AccountProjectInfo
 from .types import AccountUserInfo
+from .types import AnnotationsBindingInfo
+from .types import AnnotationsValueInfo
 from .types import AppleSiliconRunnerInfo
 from .types import AppleSiliconServerInfo
 from .types import AuditTrailAlertRuleInfo
@@ -45,6 +53,7 @@ from .types import EdgeServicesWAFStageInfo
 from .types import InstancePrivateNetworkInterfaceInfo
 from .types import InstanceServerInfo
 from .types import IpamIpInfo
+from .types import KafkClusterInfo
 from .types import KeyManagerKeyInfo
 from .types import KubernetesACLInfo
 from .types import KubernetesClusterInfo
@@ -77,6 +86,9 @@ from .types import VpcIngressRuleInfo
 from .types import VpcPrivateNetworkInfo
 from .types import VpcRouteInfo
 from .types import VpcSubnetInfo
+from .types import WoflWorkflowDefinitionInfo
+from .types import WoflWorkflowRunInfo
+from .types import WoflWorkflowVersionInfo
 from .types import Resource
 from .types import EventPrincipal
 from .types import AuthenticationEvent
@@ -85,11 +97,15 @@ from .types import SystemEvent
 from .types import ExportJobS3
 from .types import ExportJobStatus
 from .types import ProductService
+from .types import CustomAlertRuleFieldIntOperators
+from .types import CustomAlertRuleFieldStringOperators
 from .types import AlertRule
 from .types import CustomAlertRule
 from .types import ListCombinedEventsResponseCombinedEvent
 from .types import ExportJob
 from .types import Product
+from .types import CustomAlertRuleField
+from .types import TrailCockpit
 from .types import CreateCustomAlertRuleRequest
 from .types import CreateExportJobRequest
 from .types import DeleteCustomAlertRuleRequest
@@ -103,7 +119,9 @@ from .types import EnableAlertRulesResponse
 from .types import EnableCustomAlertRulesRequest
 from .types import EnableCustomAlertRulesResponse
 from .types import EventsOverview
+from .types import GetCustomAlertRuleRequest
 from .types import GetLastEventsOverviewRequest
+from .types import GetTrailRequest
 from .types import ListAlertRulesRequest
 from .types import ListAlertRulesResponse
 from .types import ListAuthenticationEventsRequest
@@ -120,14 +138,21 @@ from .types import ListProductsRequest
 from .types import ListProductsResponse
 from .types import ListSystemEventsRequest
 from .types import ListSystemEventsResponse
+from .types import RetrieveAvailableFieldsForCustomAlertRulesRequest
+from .types import RetrieveAvailableFieldsForCustomAlertRulesResponse
 from .types import SetEnabledAlertRulesRequest
 from .types import SetEnabledAlertRulesResponse
 from .types import SetEnabledCustomAlertRulesRequest
 from .types import SetEnabledCustomAlertRulesResponse
+from .types import TestCustomAlertRuleRequest
+from .types import TestCustomAlertRuleResponse
+from .types import Trail
 from .types import UpdateCustomAlertRuleRequest
+from .types import UpdateTrailRequest
 from .api import AuditTrailV1Alpha1API
 
 __all__ = [
+    "Action",
     "AlertRuleStatus",
     "ALERT_RULE_TRANSIENT_STATUSES",
     "AuthenticationEventFailureReason",
@@ -135,6 +160,9 @@ __all__ = [
     "AuthenticationEventMethod",
     "AuthenticationEventOrigin",
     "AuthenticationEventResult",
+    "CustomAlertRuleFieldFieldType",
+    "CustomAlertRuleFieldIntOperator",
+    "CustomAlertRuleFieldStringOperator",
     "CustomAlertRuleSeverity",
     "CustomAlertRuleStatus",
     "CUSTOM_ALERT_RULE_TRANSIENT_STATUSES",
@@ -145,6 +173,8 @@ __all__ = [
     "ListExportJobsRequestOrderBy",
     "ListSystemEventsRequestOrderBy",
     "ResourceType",
+    "RunStatus",
+    "RUN_TRANSIENT_STATUSES",
     "ServerlessContainersTriggerInfoSourceType",
     "ServerlessFunctionsTriggerInfoInputType",
     "SystemEventKind",
@@ -153,6 +183,8 @@ __all__ = [
     "AccountOrganizationInfo",
     "AccountProjectInfo",
     "AccountUserInfo",
+    "AnnotationsBindingInfo",
+    "AnnotationsValueInfo",
     "AppleSiliconRunnerInfo",
     "AppleSiliconServerInfo",
     "AuditTrailAlertRuleInfo",
@@ -173,6 +205,7 @@ __all__ = [
     "InstancePrivateNetworkInterfaceInfo",
     "InstanceServerInfo",
     "IpamIpInfo",
+    "KafkClusterInfo",
     "KeyManagerKeyInfo",
     "KubernetesACLInfo",
     "KubernetesClusterInfo",
@@ -205,6 +238,9 @@ __all__ = [
     "VpcPrivateNetworkInfo",
     "VpcRouteInfo",
     "VpcSubnetInfo",
+    "WoflWorkflowDefinitionInfo",
+    "WoflWorkflowRunInfo",
+    "WoflWorkflowVersionInfo",
     "Resource",
     "EventPrincipal",
     "AuthenticationEvent",
@@ -213,11 +249,15 @@ __all__ = [
     "ExportJobS3",
     "ExportJobStatus",
     "ProductService",
+    "CustomAlertRuleFieldIntOperators",
+    "CustomAlertRuleFieldStringOperators",
     "AlertRule",
     "CustomAlertRule",
     "ListCombinedEventsResponseCombinedEvent",
     "ExportJob",
     "Product",
+    "CustomAlertRuleField",
+    "TrailCockpit",
     "CreateCustomAlertRuleRequest",
     "CreateExportJobRequest",
     "DeleteCustomAlertRuleRequest",
@@ -231,7 +271,9 @@ __all__ = [
     "EnableCustomAlertRulesRequest",
     "EnableCustomAlertRulesResponse",
     "EventsOverview",
+    "GetCustomAlertRuleRequest",
     "GetLastEventsOverviewRequest",
+    "GetTrailRequest",
     "ListAlertRulesRequest",
     "ListAlertRulesResponse",
     "ListAuthenticationEventsRequest",
@@ -248,10 +290,16 @@ __all__ = [
     "ListProductsResponse",
     "ListSystemEventsRequest",
     "ListSystemEventsResponse",
+    "RetrieveAvailableFieldsForCustomAlertRulesRequest",
+    "RetrieveAvailableFieldsForCustomAlertRulesResponse",
     "SetEnabledAlertRulesRequest",
     "SetEnabledAlertRulesResponse",
     "SetEnabledCustomAlertRulesRequest",
     "SetEnabledCustomAlertRulesResponse",
+    "TestCustomAlertRuleRequest",
+    "TestCustomAlertRuleResponse",
+    "Trail",
     "UpdateCustomAlertRuleRequest",
+    "UpdateTrailRequest",
     "AuditTrailV1Alpha1API",
 ]

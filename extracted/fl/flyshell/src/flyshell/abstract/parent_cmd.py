@@ -1,8 +1,7 @@
 # src/flyshell/abstract/parent_cmd.py
 
 from flyshell.abstract.base_cmd import BaseCmd
-
-from typing import Dict, List, Tuple
+from flyshell.descriptors import stdout
 
 
 class ParentCmd(BaseCmd):
@@ -10,7 +9,7 @@ class ParentCmd(BaseCmd):
 
     def __init__(self) -> None:
         super().__init__()
-        self._sub_registry: Dict[str, BaseCmd] = {}
+        self._sub_registry: dict[str, BaseCmd] = {}
         self._build_registry()
 
     def _build_registry(self) -> None:
@@ -19,13 +18,13 @@ class ParentCmd(BaseCmd):
             for alias in getattr(cmd_obj, "aliases", []):
                 self._sub_registry[alias] = cmd_obj
 
-    def get_subcommands(self) -> List[BaseCmd]:
+    def get_subcommands(self) -> list[BaseCmd]:
         return []
 
     def help(self) -> None:
-        print(f"\nCommand Family: {self.name}")
-        print(f"Description: {self.description}")
-        print(f"\nSubcommands of '{self.name}':")
+        stdout(f"\nCommand Family: {self.name}")
+        stdout(f"Description: {self.description}")
+        stdout(f"\nSubcommands of '{self.name}':")
         seen = set()
         for sub in self._sub_registry.values():
             if sub in seen:
@@ -37,12 +36,12 @@ class ParentCmd(BaseCmd):
                 else sub.name
             )
             opt = f" [args: {sub.options}]" if sub.options else ""
-            print(f"{label} - {sub.description}{opt}")
-        print(
+            stdout(f"{label} - {sub.description}{opt}")
+        stdout(
             f"\nFor subcommand assistance use '{self.name} <subcmd> -h' or '--help'\n"
         )
 
-    def execute(self, args: List[str]) -> Tuple[int, str]:
+    def execute(self, args: list[str]) -> int | tuple[int, str]:
         if not args or args[0] in ("-h", "--help"):
             self.help()
             return (0, "")

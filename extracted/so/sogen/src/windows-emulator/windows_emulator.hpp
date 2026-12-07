@@ -506,7 +506,7 @@ namespace sogen
         ui_event resolve_injected_event(const ui_event& event) const;
         void apply_cursor_capture();
         void apply_cursor_shape();
-        void set_foreground_window(hwnd window);
+        void set_foreground_window(hwnd window, bool update_focus = true);
 
         // The highest address the process's own code can reach: 32-bit code only reaches the low 2GB unless the
         // executable is large-address aware.
@@ -644,9 +644,12 @@ namespace sogen
         }
 
         void wake_idle_vcpu();
+        void wake_idle_vcpus(size_t count);
         // Completes the wait-any waits the signal satisfies right away, as KeSetEvent does, so that a reset following
         // before the waiters run cannot take the wake back. Returns whether the event was signaled before.
         bool signal_event(event& e);
+        void hand_over_mutant(mutant& m);
+        size_t ready_unlisted_waiters(const ref_counted_object& object);
         // Wakes an idle vCPU, or the next one to go idle, to look for threads that can run. For host threads that make a
         // parked guest thread runnable, such as one ending a GPU wait.
         void credit_idle_wakeup();

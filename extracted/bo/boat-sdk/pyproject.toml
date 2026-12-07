@@ -1,7 +1,7 @@
 [project]
 license = "MIT"
 name = "boat_sdk"
-version = "1.15.0"
+version = "1.15.1"
 description = "Boat Public API v1"
 authors = [
   {name = "OpenAPI Generator Community",email = "team@openapitools.org"},
@@ -11,6 +11,8 @@ keywords = ["OpenAPI", "OpenAPI-Generator", "Boat Public API v1"]
 requires-python = ">=3.9"
 
 dependencies = [
+  "pyrage (>=1.2.0)",
+  "cryptography (>=42.0.0)",
   "urllib3 (>=2.1.0,<3.0.0)",
   "python-dateutil (>=2.8.2)",
   "pydantic (>=2.11)",

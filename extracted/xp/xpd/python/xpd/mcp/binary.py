@@ -17,7 +17,6 @@ from pydantic import TypeAdapter
 
 from xpd.mcp.models import ApplyPlanReport, DiscoveryEntry, PlanBundle, Rule, SkillSource
 
-FINDINGS = frozenset({0, 1})
 SUCCESS = frozenset({0})
 
 
@@ -29,13 +28,17 @@ class Command[T](NamedTuple):
     results: frozenset[int]
 
 
-API = Command(("api", "--format", "json"), TypeAdapter(list[DiscoveryEntry]).validate_json, SUCCESS)
-RULES = Command(("rules", "--format", "json"), TypeAdapter(list[Rule]).validate_json, SUCCESS)
-BUILTIN_RULES = Command(("rules", "--builtin", "--format", "json"), RULES.decode, SUCCESS)
+API = Command(
+    ("find", "--exact", "--format", "json"),
+    TypeAdapter(list[DiscoveryEntry]).validate_json,
+    SUCCESS,
+)
+RULES = Command(("catalog", "--format", "json"), TypeAdapter(list[Rule]).validate_json, SUCCESS)
+BUILTIN_RULES = Command(("catalog", "--builtin", "--format", "json"), RULES.decode, SUCCESS)
 SKILLS = Command(("skill", "--json"), TypeAdapter(list[SkillSource]).validate_json, SUCCESS)
-FIX_PLAN = Command(("fix", "--plan", "--format", "json"), PlanBundle.model_validate_json, SUCCESS)
+FIX_PLAN = Command(("check", "--plan", "--format", "json"), PlanBundle.model_validate_json, SUCCESS)
 FIX_APPLY_PLAN = Command(
-    ("fix", "--apply-plan", "-", "--format", "json"),
+    ("check", "--apply-plan", "-", "--format", "json"),
     ApplyPlanReport.model_validate_json,
     SUCCESS,
 )

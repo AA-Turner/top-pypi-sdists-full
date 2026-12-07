@@ -7,11 +7,11 @@ import base64
 import json
 import struct
 import zlib
-from pathlib import Path
 
 import pytest
 from blockether.vis import _contracts, testing, ui
 from blockether.vis._contracts import validate
+from sdk_paths import CONTRACT
 
 
 def png(width, height):
@@ -107,7 +107,7 @@ def test_image_refuses_a_large_picture_and_bytes_of_another_type(tmp_path):
         ui.image("gif", GIF, alt=" ")
 
 
-FIXTURES = Path(__file__).parents[2] / "vis-contract/resources/vis-contract/fixtures"
+FIXTURES = CONTRACT / "fixtures"
 PICTURES = json.loads((FIXTURES / "app-pictures.json").read_text())
 # The words of each refused rule, as `read_picture` (and the engine) gives them.
 REASONS = {

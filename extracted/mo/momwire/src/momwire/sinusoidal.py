@@ -45,7 +45,6 @@ from dataclasses import dataclass
 
 
 import numpy as np
-import scipy.sparse
 
 from . import (
     _below_interface,
@@ -58,6 +57,7 @@ from . import (
     _ground_refl,
     _ground_spec,
     _medium_spec,
+    _mirror_symmetry,
     _near_interface,
     _nec2_end_cap,
     _nec2_far_approx,
@@ -142,6 +142,15 @@ _HAVE_FIELD_TENSOR_EK_REFL = (
     _acc is not None
     and hasattr(_acc, "sinusoidal_field_tensor_ek_refl")
     and _EK_IRA_PER_PAIR
+)
+# momwire#1905 item 2: the four real-k tensors above take `a_rows`, one
+# observer radius per row, so mixed per-wire radii are one call instead of
+# one per constant-radius run (`_radius_runs`) and a concatenate of the
+# parts. Row m is the scalar call's arithmetic at a = a_rows[m], to the bit:
+# the kernels read the radius only as its square, per row, and the runs'
+# scalar is the same double (`float(a_seg[s])`).
+_HAVE_A_ROWS = _acc is not None and bool(
+    getattr(_acc, "sin_field_tensor_a_rows_1905", False)
 )
 
 _EULER_GAMMA = 0.5772156649015329
@@ -461,11 +470,21 @@ _HAVE_PHI_REDUCE_ACCEL = _acc is not None and bool(
 # (tests/test_sin_fill_rows_2069.py).
 _FILL_ROWS_ACCEL = True
 _HAVE_FILL_ROWS = _acc is not None and bool(getattr(_acc, "sin_fill_rows_2069", False))
+# momwire#2082 step 1: the same rows with `nec2_far_approx` on (the kernel's
+# `far_r`), the bits of the two-pass far route (`_far_field_tensor`'s
+# `sinusoidal_field_tensor_far`, then `reduce_phi_band`). The reduced kernel
+# only; under the extended kernel the far pairs are overlaid on the shipped
+# tensors (`_far_overlay`), which keeps the two-pass band.
+_HAVE_FILL_ROWS_FAR = _acc is not None and bool(
+    getattr(_acc, "sin_fill_rows_far_2082", False)
+)
 
 
 def _phi_reduce_takes(Phi, Ms, out):
     """Whether `_acc.reduce_phi_band` can take this band: complex128 rows
     that are contiguous, CSC Ms with complex128 data whose shape matches."""
+    import scipy.sparse
+
     if not (_PHI_REDUCE_ACCEL and _HAVE_PHI_REDUCE_ACCEL):
         return False
     if out.ndim != 2 or out.dtype != np.complex128:
@@ -574,6 +593,8 @@ def _reduce_phi_band(Phi, Ms, out):
     whose k-blocking follows the operand shape, so it is reduced whole
     band, exactly as written above.
     """
+    import scipy.sparse
+
     if not scipy.sparse.issparse(Ms[0]):
         out[...] = Phi[0] @ Ms[0]
         out += Phi[1] @ Ms[1]
@@ -925,6 +946,8 @@ class SinusoidalBasisSampler:
         return f, fd
 
     def samples(self, seg_runs, u_phys):
+        import scipy.sparse
+
         n_nodes = u_phys.shape[0]
         shape = (self.n_basis, n_nodes)
         seg_rows: dict[int, np.ndarray] = {}
@@ -1153,6 +1176,162 @@ def advise_radius_step(
         )
 
 
+class ExtendedKernelBend(UserWarning):
+    """The extended kernel meets a bend whose segments are shorter than two
+    wire radii, on the point-matched `SinusoidalSolver` (momwire#1636). Raised
+    once per solver, at construction, beside `RadiusStepJunction`. Advisory
+    only: nothing is remeshed, refused or changed.
+
+    This lane's extended kernel at a free-space bend is NEC-2's. Below
+    delta/a of about 2 at the bend its answer leaves the converged one
+    (`SinusoidalGalerkinSolver`'s and `BSplineSolver`'s) as the mesh is
+    refined, and NEC-2's own extended kernel leaves it the same way. Measured
+    against PyNEC on #1636's L-wire (a 19 mm, 5 m vertical and a 5.2 m leg
+    from the same point, fed beside the bend, 14 MHz), this lane's extended
+    kernel is within 0.04 to 0.09 ohm of NEC-2's from 8 to 16 times the base
+    mesh, and 1.5 ohm (x12, delta/a 0.73) from BSplineSolver's; an acute V and
+    a 135 degree bend read alike. So the lane is NEC-2-faithful here, by the
+    decision #1632 made for the radius step, and says so.
+
+    A bend is two wires of a two-member junction, or one wire's own vertex,
+    that turn by at least `BEND_MIN_TURN_DEG`: a gentler turn is a curve, not
+    a corner (a tessellated arc has a vertex at every segment). The segments
+    tested are the ones beside it, against the wire's radius, under the same
+    floor as `ShortSegments`. Silent without `extended_kernel`, and on
+    `SinusoidalGalerkinSolver`, which never reaches the check.
+
+    A bend under the reduced kernel is not this advisory's: the reduced
+    kernel tracks NEC-2 there to 0.02-0.13 ohm. The check reads the geometry
+    and the mesh alone, not the ground: #1636 measured free space, and leaves
+    a buried bend deferred (NEC-2 has no buried wire to adjudicate it), so
+    on a buried deck the advisory is a hint, not a measurement."""
+
+
+# A turn gentler than this is a curve, not a corner. Measured 12-06 on #1636's
+# L-wire at turns of 0 (a straight wire), 5, 10, 20 and 30 degrees: from bs2,
+# the lane's extended kernel drifts 0.35 to 0.98 ohm at delta/a 2.2 to 0.55
+# on a straight wire and 2.8 to 3.1 ohm at x16 (delta/a 0.55) on every turn
+# from 5 degrees up (docs/sinusoidal_basis_design.md has the table). 5 is the
+# smallest turn measured, so it is the cutoff; below it is unmeasured.
+BEND_MIN_TURN_DEG = 5.0
+_BEND_NAMED = 4
+
+
+def _away_direction(polyline, end):
+    """Unit vector along a wire's first (or last) edge, pointing away from
+    the node at that end."""
+    pl = np.asarray(polyline, dtype=float)
+    v = pl[1] - pl[0] if end == "start" else pl[-2] - pl[-1]
+    return v / float(np.linalg.norm(v))
+
+
+def _end_segment(polyline, npe, end):
+    """Length of the segment at a wire's first (or last) end."""
+    pl = np.asarray(polyline, dtype=float)
+    k = 0 if end == "start" else -1
+    edge = pl[k + 1] - pl[k] if end == "start" else pl[-1] - pl[-2]
+    return float(np.linalg.norm(edge)) / float(npe[0] if end == "start" else npe[-1])
+
+
+def extended_kernel_bends(polylines, n_per_edge_per_wire, radius_per_wire, junctions):
+    """``[(sorted wires, smallest delta/a at the bend)]`` for every bend (see
+    `ExtendedKernelBend`) whose segments beside it are under the
+    `ShortSegments` floor, in wire order."""
+    floor = _wire_spec.SHORT_SEGMENT_FLOOR * (1.0 - _wire_spec._SHORT_SEGMENT_SLACK)
+    # a hair of slack so a turn of exactly the cutoff is a bend
+    cos_limit = np.cos(np.radians(BEND_MIN_TURN_DEG)) + 1e-12
+    found = []
+    for w, (pl, npe) in enumerate(zip(polylines, n_per_edge_per_wire)):
+        pl = np.asarray(pl, dtype=float)
+        a = float(radius_per_wire[w])
+        if a <= 0.0:
+            continue
+        for v in range(1, pl.shape[0] - 1):
+            t0, t1 = pl[v] - pl[v - 1], pl[v + 1] - pl[v]
+            cos_turn = float(np.dot(t0, t1)) / float(
+                np.linalg.norm(t0) * np.linalg.norm(t1)
+            )
+            if cos_turn > cos_limit:
+                continue
+            ratio = (
+                min(
+                    float(np.linalg.norm(t0)) / float(npe[v - 1]),
+                    float(np.linalg.norm(t1)) / float(npe[v]),
+                )
+                / a
+            )
+            if ratio < floor:
+                found.append(([w], ratio))
+    for members in junctions:
+        if len(members) != 2:
+            continue
+        (w0, e0), (w1, e1) = ((int(w), end) for w, end in members)
+        if w0 == w1:
+            continue
+        u0 = _away_direction(polylines[w0], e0)
+        u1 = _away_direction(polylines[w1], e1)
+        # straight through is u0 = -u1; the turn is the angle off that
+        if float(np.dot(u0, -u1)) > cos_limit:
+            continue
+        ratio = min(
+            _end_segment(polylines[w0], n_per_edge_per_wire[w0], e0)
+            / float(radius_per_wire[w0]),
+            _end_segment(polylines[w1], n_per_edge_per_wire[w1], e1)
+            / float(radius_per_wire[w1]),
+        )
+        if ratio < floor:
+            found.append((sorted((w0, w1)), ratio))
+    found.sort(key=lambda f: f[0])
+    return found
+
+
+def extended_kernel_bend_message(family, found, wire_labels=None):
+    """The advisory sentence for `extended_kernel_bends`' result. Names the
+    deck's own tags with `wire_labels`, as `radius_step_message` does."""
+    named = []
+    for wires, ratio in found[:_BEND_NAMED]:
+        noun, names = _wire_spec.wires_phrase(wire_labels, wires)
+        who = " and ".join(str(n) for n in names)
+        named.append(f"{noun} {who} (delta/a {ratio:.2g})")
+    more = len(found) - _BEND_NAMED
+    if more > 0:
+        named.append(f"and {more} more")
+    return (
+        f"{family}: the extended kernel meets a bend with segments under two "
+        f"wire radii: {'; '.join(named)}. Below delta/a of about 2 at a bend "
+        "this basis follows NEC-2's own extended kernel, and its answer leaves "
+        "the converged one as the mesh is refined (about an ohm from "
+        "bspline's on a 19 mm L-wire at delta/a 0.7); NEC-2 moves the same way, "
+        "to within 0.1 ohm. Basis sg or bspline gives the converged answer "
+        "(momwire#1636)."
+    )
+
+
+def advise_extended_kernel_bend(
+    family,
+    polylines,
+    n_per_edge_per_wire,
+    radius_per_wire,
+    junctions,
+    extended_kernel,
+    wire_labels=None,
+):
+    """Warn `ExtendedKernelBend` once when the extended kernel is on and a
+    bend's mesh is under delta/a of two. Called from the point-matched
+    constructor once the junctions are final."""
+    if not extended_kernel:
+        return
+    found = extended_kernel_bends(
+        polylines, n_per_edge_per_wire, radius_per_wire, junctions
+    )
+    if found:
+        warnings.warn(
+            extended_kernel_bend_message(family, found, wire_labels),
+            ExtendedKernelBend,
+            stacklevel=3,
+        )
+
+
 class SinusoidalSolver(
     _fill_report.FillReport, _ElementCurrents, _SweptPortSolutions, _Cancelable
 ):
@@ -1377,6 +1556,8 @@ class SinusoidalSolver(
             },
             junctions=junctions,
             junction_refs=tuple(junction_ports or ()),
+            wire_labels=wire_labels,
+            tag_refusals=False,
             refuse_reason=(
                 "node_ports or node_gaps are declared"
                 if getattr(self, "_node_drive_declared", False)
@@ -1795,6 +1976,19 @@ class SinusoidalSolver(
             if self._wire_dedup is not None
             else list(wire_labels)
         )
+        if not hasattr(self, "_node_drive_declared"):
+            # momwire#1636: the extended kernel at a bend under delta/a = 2,
+            # beside the radius-step advisory above: the point-matched lane
+            # only, because it is this lane that follows NEC-2 there.
+            advise_extended_kernel_bend(
+                type(self).__name__,
+                self.wires_polylines,
+                self.n_per_edge_per_wire,
+                self._radius_per_wire,
+                self.junctions,
+                self.extended_kernel,
+                wire_labels=self._wire_labels,
+            )
         # momwire#1912: the opt-in sector (block-circulant) route, as on
         # `BSplineSolver` (momwire#1029). LAST, because the check reads the
         # normalized junctions, feeds and loading above, and it refuses AT
@@ -1848,7 +2042,15 @@ class SinusoidalSolver(
                 "matrix. Drop rotational_symmetry=True to solve this deck "
                 "densely."
             )
-        return RS.sector_map(self)
+        smap = RS.sector_map(self)
+        if smap.split is not None:
+            # momwire#2238 step 2 is bs2 first: no point-matched split yet.
+            raise RS.RotationalSymmetryRefused(
+                "rotational symmetry: sub-structure split: the split is not "
+                f"served on {type(self).__name__} yet (bs2 only). Drop "
+                "rotational_symmetry=True to solve this deck densely."
+            )
+        return smap
 
     def _rotational_segments(self, geom):
         """`(sectors, axial, rows, row_of, D)`: the route's segment groups,
@@ -1881,6 +2083,8 @@ class SinusoidalSolver(
         of sector 0's rows and the axial rows against every source, one
         (m + p) harmonic-0 solve, the coefficients in the dense ordering."""
         RS = _rotational_symmetry
+        if self._rotational_map.group is not None:
+            return _mirror_symmetry.sin_compute_impedance(self)
         geom = self._build_geometry()
         sectors, axial, rows, row_of, D = self._rotational_segments(geom)
         v, voltages = self._feed_drive_vector(geom)
@@ -1909,6 +2113,16 @@ class SinusoidalSolver(
         need (`harmonic_blocks` / `solve_ports`, with no constraint rows —
         this basis carries its junction conditions in its coefficients)."""
         RS = _rotational_symmetry
+        if self._rotational_map.group is not None:
+            Y, alphas, geom, seg_view, k_solve = (
+                _mirror_symmetry.sin_compute_port_solution(self)
+            )
+            return PortSolution(
+                y=Y,
+                coeffs=alphas,
+                port_currents=Y,
+                basis=_SegmentBasis(geom=geom, seg_view=seg_view, k=k_solve),
+            )
         geom = self._build_geometry()
         sectors, axial, rows, row_of, D = self._rotational_segments(geom)
         n_segs = int(geom["n_segs"])
@@ -3562,7 +3776,7 @@ class SinusoidalSolver(
             ind1, ind2 = self._ek_gating(geom)
             src_a = np.ascontiguousarray(self._seg_radius(geom), dtype=np.float64)
 
-            def _call_ek(rows, a):
+            def _call_ek(rows, a, **a_rows):
                 return _acc.sinusoidal_field_tensor_ek(
                     np.ascontiguousarray(seg_c[rows], dtype=np.float64),
                     np.ascontiguousarray(seg_t[rows], dtype=np.float64),
@@ -3578,14 +3792,17 @@ class SinusoidalSolver(
                     np.ascontiguousarray(ind1, dtype=np.int8),
                     np.ascontiguousarray(ind2, dtype=np.int8),
                     self._cancel_flag,
+                    **a_rows,
                 )
 
-            # The observer radius is still one scalar per call (EFLD's `ai`),
-            # so mixed radii still split into constant-radius observer-row
-            # runs. Spelled out rather than shared with the EK-OFF block
-            # below so that block's diff stays empty.
+            # The observer radius is EFLD's `ai`, the observer segment's:
+            # one scalar for a uniform deck; mixed radii take it per row
+            # (`a_rows`), or, from an older accelerator, one call per
+            # constant-radius run of observer rows.
             if self._uniform_radius is not None:
                 return _call_ek(win, self._uniform_radius)
+            if _HAVE_A_ROWS:
+                return _call_ek(win, 0.0, **self._a_rows_kw(geom, win))
             parts = [
                 _call_ek(slice(s, e), a)
                 for s, e, a in self._radius_runs(geom, obs_rows)
@@ -3606,7 +3823,7 @@ class SinusoidalSolver(
         ):
             gx, gw = self._leggauss_cached(self.n_qp_const)
 
-            def _call(rows, a):
+            def _call(rows, a, **a_rows):
                 return _acc.sinusoidal_field_tensor(
                     np.ascontiguousarray(seg_c[rows], dtype=np.float64),
                     np.ascontiguousarray(seg_t[rows], dtype=np.float64),
@@ -3619,15 +3836,19 @@ class SinusoidalSolver(
                     np.ascontiguousarray(gx, dtype=np.float64),
                     np.ascontiguousarray(gw, dtype=np.float64),
                     self._cancel_flag,
+                    **a_rows,
                 )
 
             if self._uniform_radius is not None:
                 return _call(win, self._uniform_radius)
-            # Mixed per-wire radii: the radius is the OBSERVER segment's
-            # (necpp EFLD convention) and the C++ kernel takes one scalar,
-            # so dispatch one call per contiguous constant-radius run of
-            # observer rows and stitch — segments are wire-contiguous, so
-            # runs are few (same pattern as the bspline kernels, #147).
+            # Mixed radii, one call: row m at its own radius (`a_rows`).
+            if _HAVE_A_ROWS:
+                return _call(win, 0.0, **self._a_rows_kw(geom, win))
+            # An older accelerator takes one scalar radius (the OBSERVER
+            # segment's, necpp's EFLD convention), so dispatch one call per
+            # contiguous constant-radius run of observer rows and stitch —
+            # segments are wire-contiguous, so runs are few (same pattern as
+            # the bspline kernels, #147).
             parts = [
                 _call(slice(s, e), a) for s, e, a in self._radius_runs(geom, obs_rows)
             ]
@@ -5584,7 +5805,7 @@ class SinusoidalSolver(
             ind1, ind2 = self._ek_gating(geom)
             src_a = np.ascontiguousarray(self._seg_radius(geom), dtype=np.float64)
 
-            def _call_ek_refl(rel_rows, a):
+            def _call_ek_refl(rel_rows, a, **a_rows):
                 # `rel_rows` indexes the shared band-relative space (0 ..
                 # band size) that `obs_c`/`obs_t` and the `_image_refl_band`
                 # tables above are already built in — one slice serves both.
@@ -5609,14 +5830,15 @@ class SinusoidalSolver(
                     np.ascontiguousarray(tn_p[rel_rows], dtype=np.float64),
                     complex(eps_t),
                     self._cancel_flag,
+                    **a_rows,
                 )
 
-            # Observer radius is still one scalar per call (EFLD's `ai`), so
-            # mixed radii still split into constant-radius observer-row runs.
-            # Spelled out rather than shared with the EK-OFF block below so
-            # that block's diff stays empty (same reason as `_field_tensor`).
+            # The observer radius as `_field_tensor` passes it: a scalar, per
+            # row (`a_rows`), or per constant-radius run from an older build.
             if self._uniform_radius is not None:
                 return _call_ek_refl(slice(None), self._uniform_radius)
+            if _HAVE_A_ROWS:
+                return _call_ek_refl(slice(None), 0.0, **self._a_rows_kw(geom, win))
             parts = [
                 _call_ek_refl(slice(s - i0, e - i0), a)
                 for s, e, a in self._radius_runs(geom, obs_rows)
@@ -5644,7 +5866,7 @@ class SinusoidalSolver(
             seg_h = geom["seg_h"]
             gx, gw = self._leggauss_cached(self.n_qp_const)
 
-            def _call(rel_rows, a):
+            def _call(rel_rows, a, **a_rows):
                 # `rel_rows` indexes the shared band-relative space (0 ..
                 # band size) that `obs_c`/`obs_t` and the `_image_refl_band`
                 # tables above are already built in — one slice serves both.
@@ -5666,12 +5888,16 @@ class SinusoidalSolver(
                     np.ascontiguousarray(tn_p[rel_rows], dtype=np.float64),
                     complex(eps_t),
                     self._cancel_flag,
+                    **a_rows,
                 )
 
             if self._uniform_radius is not None:
                 return _call(slice(None), self._uniform_radius)
-            # Mixed per-wire radii: one call per constant-radius run of
+            # Mixed per-wire radii: row m at its own radius (`a_rows`), or
+            # from an older build one call per constant-radius run of
             # observer rows (see `_field_tensor` / `_radius_runs`).
+            if _HAVE_A_ROWS:
+                return _call(slice(None), 0.0, **self._a_rows_kw(geom, win))
             parts = [
                 _call(slice(s - i0, e - i0), a)
                 for s, e, a in self._radius_runs(geom, obs_rows)
@@ -7086,6 +7312,8 @@ class SinusoidalSolver(
         5x, 8x and 11x Z. Peak is now Z plus one band, bounded by
         `swept_mem_mb`.
         """
+        import scipy.sparse
+
         # The operating point is (k, eta), both arguments (momwire#995).
         eta = self._fill_eta(k, eta)
         if self._nec2_far_approx and (
@@ -7360,9 +7588,11 @@ class SinusoidalSolver(
         rows `i0:i1` of Z into `out`, or None, the two-pass band.
 
         Served exactly where the band would run the real-k C++ kernel at the
-        literal shapes (`_field_tensor`'s first two branches, either kernel)
-        and reduce through `_acc.reduce_phi_band` (sparse CSC `Ms`), in free
-        space or over a PEC image. A finite ground keeps the two-pass band:
+        literal shapes (`_field_tensor`'s first two branches, either kernel,
+        or with `nec2_far_approx` on its reduced-kernel twin,
+        `_far_field_tensor`'s `sinusoidal_field_tensor_far`) and reduce
+        through `_acc.reduce_phi_band` (sparse CSC `Ms`), in free space or
+        over a PEC image. A finite ground keeps the two-pass band:
         its image term comes from the Fresnel tables or the Sommerfeld
         remainder, built per band in numpy.
 
@@ -7375,6 +7605,8 @@ class SinusoidalSolver(
         row per thread is all the fusion changes: where Φ lives, not the
         order anything is summed in.
         """
+        import scipy.sparse
+
         if not (
             _FILL_ROWS_ACCEL
             and _HAVE_FILL_ROWS
@@ -7384,11 +7616,16 @@ class SinusoidalSolver(
             return None
         if self._nec4_live(geom) or cos_shape != "cos" or _complex_k(k):
             return None
-        # `nec2_far_approx` lumps the far pairs inside `_field_tensor`, which
-        # the fused pass does not call: the two-pass band carries it.
-        if self._nec2_far_approx and not self._far_suspended:
-            return None
         ek = bool(self.extended_kernel)
+        # `nec2_far_approx` (momwire#2082 step 1): the kernel lumps the far
+        # pairs itself, as `_far_field_tensor`'s reduced-kernel twin does, to
+        # the bit. The extended kernel has no lumped twin (its far pairs are
+        # overlaid on the shipped tensors), so it keeps the two-pass band.
+        far_r = None
+        if self._nec2_far_approx and not self._far_suspended:
+            if ek or not _HAVE_FILL_ROWS_FAR:
+                return None
+            far_r = self._far_range_m(k)
         if not (_HAVE_FIELD_TENSOR_EK if ek else _HAVE_FIELD_TENSOR):
             return None
         for M in Ms:
@@ -7434,6 +7671,7 @@ class SinusoidalSolver(
         for M in Ms:
             csc += [M.indptr, M.indices, M.data]
         k = float(k)
+        far_kw = {} if far_r is None else {"far_r": far_r}
 
         def fill(i0, i1, out):
             _acc.sinusoidal_fill_rows(
@@ -7456,6 +7694,7 @@ class SinusoidalSolver(
                 *csc,
                 0,
                 self._cancel_flag,
+                **far_kw,
             )
 
         return fill
@@ -7495,7 +7734,11 @@ class SinusoidalSolver(
         serve anyway says why. A deck whose census passes the class cap (4/3x
         compression) or whose plan passes its allowance declines too
         (`_sin_pair_reuse.plan_allowance`, momwire#2123), under "verify" as
-        well: that bound is the process's memory, not a saving.
+        well: that bound is the process's memory, not a saving. In free
+        space, last, THE COST RULE (`_sin_pair_reuse_core.h`, momwire#2047,
+        #2061) declines a plan that would cost the fill more than it saves:
+        from its sample before the census, or from the census's counts;
+        "verify" is never declined by cost.
         """
         if not self._pair_reuse_on:
             return None
@@ -7639,6 +7882,10 @@ class SinusoidalSolver(
             # representative's.
             return kernel(origin, axis, src_c, src_t, seg_h[ns], ob_a[g_obs], ns)
 
+        # THE COST RULE (momwire#2047, `_sin_pair_reuse_core.h`) judges a
+        # free-space plan; over a ground the plan serves terms it does not
+        # count, and `verify` is asked for its plan whatever it costs.
+        judged = fg is None and not self._pair_reuse_verify
         # The census transient: ~20 float64/int64 per pair in a band.
         census_rows = _schedule.mb_rows(self.swept_mem_mb, 20 * 8 * N)
         blocks = {}
@@ -7689,6 +7936,7 @@ class SinusoidalSolver(
                 None if obs_rows is None else obs_rows.tobytes(),
                 _pr.CANONICAL,
                 _pr.ALLOWANCE_BYTES,
+                judged,
             )
             held = self._sin_reuse_plans.get(block)
             if held is not None and held[0] == key:
@@ -7715,7 +7963,9 @@ class SinusoidalSolver(
                     args = (ob_c, ob_t, src_c, src_t, seg_h, ob_a, src_type, ob_type)
                     revs = dict(src_rev=src_rev)
                 t0 = time.perf_counter()
-                plan, built = _pr.shared(block, *args, census_rows, keep=keep, **revs)
+                plan, built = _pr.shared(
+                    block, *args, census_rows, keep=keep, cost_rule=judged, **revs
+                )
                 if built:
                     _fill_report.ledger_of(self).census_s += time.perf_counter() - t0
                 self._sin_reuse_plans[block] = (key, plan)
@@ -8041,6 +8291,8 @@ class SinusoidalSolver(
         them only — every element still has its one writer, so a compact row
         is the square fill's row. None is the square fill, unchanged.
         """
+        import scipy.sparse
+
         below = self._below_segments(geom)
         medium = self._fill_medium(geom)
         _below_interface.refuse_out_of_scope(
@@ -8432,6 +8684,17 @@ class SinusoidalSolver(
                 if self._uniform_radius is not None
                 else self._seg_radius(geom)[win][:, None]
             ),
+        }
+
+    def _a_rows_kw(self, geom, win):
+        """`{"a_rows": ...}`, the observer radius of each row in `win` for the
+        tensors' per-row radius (momwire#1905 item 2): the values
+        `_radius_runs` hands out one run at a time, so a row's radius is the
+        same double either way. The scalar `a` beside it is then unread."""
+        return {
+            "a_rows": np.ascontiguousarray(
+                self._seg_radius(geom)[win], dtype=np.float64
+            )
         }
 
     def _radius_runs(self, geom, obs_rows=None):

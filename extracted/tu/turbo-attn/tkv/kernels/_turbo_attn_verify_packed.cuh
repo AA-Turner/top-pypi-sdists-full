@@ -38,6 +38,11 @@
 #ifndef TQ_SKV_STAGES
 #define TQ_SKV_STAGES 3
 #endif
+// The host routing's estimate of kSmem (verify_packed_smem_bytes), which admits a
+// block to this body before it is built; every build checks it below (-1: none).
+#ifndef TQ_SKV_SMEM_HOST
+#define TQ_SKV_SMEM_HOST -1
+#endif
 // O floats a warp holds at most: sets the n-tiles a warp runs.
 #ifndef TQ_SKV_OREGS
 #define TQ_SKV_OREGS 64
@@ -112,6 +117,8 @@ struct TqSkvShapeFor {
     static_assert(!kOn || (kWarps <= 32 && kG <= 8), "threads and named barriers");
     static_assert(!kOn || (kGW * 32) % 16 == 0, "a group copies whole rows");
     static_assert(!kOn || (kKB % 16 == 0 && kRowB % 16 == 0), "rows of 16-byte chunks");
+    static_assert(!kOn || TQ_SKV_SMEM_HOST < 0 || TQ_SKV_SMEM_HOST == kSmem,
+                  "verify_packed_smem_bytes disagrees with this layout's kSmem");
 };
 
 // The host launch and device walk use the same selected compile-time shape.

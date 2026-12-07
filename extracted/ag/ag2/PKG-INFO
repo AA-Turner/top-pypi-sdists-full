@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ag2
-Version: 1.4.0
+Version: 1.4.1
 Summary: A programming framework for agentic AI
 Keywords: ai,agent,autogen,ag2,ag2.ai,ag2ai,agentic
 Author: Chi Wang & Qingyun Wu
@@ -39,9 +39,9 @@ Requires-Dist: ag2[mcp] ; extra == 'acp'
 Requires-Dist: starlette>=0.40,<2 ; extra == 'acp'
 Requires-Dist: uvicorn>=0.51.0,<1 ; extra == 'acp'
 Requires-Dist: ag-ui-protocol>=1.0,<2 ; extra == 'ag-ui'
-Requires-Dist: anthropic>=2.0.0,<3 ; extra == 'anthropic'
+Requires-Dist: anthropic>=2.17.0,<3 ; extra == 'anthropic'
 Requires-Dist: aiobotocore>=3.9.1,<4 ; extra == 'bedrock'
-Requires-Dist: dashscope>=1.25.13 ; extra == 'dashscope'
+Requires-Dist: dashscope>=2.1.2,<3 ; extra == 'dashscope'
 Requires-Dist: ddgs>=9.0.0,<10 ; extra == 'ddgs'
 Requires-Dist: elevenlabs>=2.73.0,<3 ; extra == 'elevenlabs'
 Requires-Dist: google-genai>=3.2,<4 ; extra == 'gemini'

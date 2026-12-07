@@ -609,9 +609,9 @@ pub enum SyntaxKind {
     WARNING_KW,
     WHILE_KW,
     BIT_STRING,
-    BYTE_STRING,
     DOLLAR_QUOTED_STRING,
     ESC_STRING,
+    HEX_STRING,
     INT_NUMBER,
     NATIONAL_STRING,
     NULL,
@@ -699,6 +699,8 @@ pub enum SyntaxKind {
     ALTER_RULE,
     ALTER_SCHEMA,
     ALTER_SEQUENCE,
+    ALTER_SEQUENCE_CMD_LIST,
+    ALTER_SEQUENCE_OPTIONS,
     ALTER_SERVER,
     ALTER_SET_STATISTICS,
     ALTER_STATISTICS,
@@ -830,6 +832,7 @@ pub enum SyntaxKind {
     CONVERSION_REF,
     CONVERSION_RENAME_TO,
     COPY,
+    COPY_DELIMITERS,
     COPY_FROM,
     COPY_LEGACY_OPTION,
     COPY_OPTION,
@@ -892,6 +895,7 @@ pub enum SyntaxKind {
     CTE_NAME,
     CURRENT_ROW,
     CURSOR,
+    CURSOR_BINARY,
     CURSOR_REF,
     CUSTOM_OP,
     CYCLE_CLAUSE,
@@ -905,6 +909,7 @@ pub enum SyntaxKind {
     DATABASE_OPTION_ENCODING,
     DATABASE_OPTION_GENERIC,
     DATABASE_OPTION_LIST,
+    DATABASE_OPTION_LOCATION,
     DATABASE_OPTION_OWNER,
     DATABASE_OPTION_TABLESPACE,
     DATABASE_OPTION_TEMPLATE,
@@ -1073,6 +1078,7 @@ pub enum SyntaxKind {
     EXPR_FROM_ITEM,
     EXPR_PRECEDING,
     EXTENSION,
+    EXTENSION_CASCADE,
     EXTENSION_REF,
     EXTENSION_SCHEMA,
     EXTENSION_VERSION,
@@ -1192,6 +1198,7 @@ pub enum SyntaxKind {
     IN_DATABASE,
     IN_SCHEMAS,
     IS_DISTINCT_FROM,
+    IS_DOCUMENT,
     IS_JSON,
     IS_JSON_ARRAY,
     IS_JSON_OBJECT,
@@ -1201,6 +1208,7 @@ pub enum SyntaxKind {
     IS_NORMALIZED,
     IS_NOT,
     IS_NOT_DISTINCT_FROM,
+    IS_NOT_DOCUMENT,
     IS_NOT_JSON,
     IS_NOT_JSON_ARRAY,
     IS_NOT_JSON_OBJECT,
@@ -1317,6 +1325,7 @@ pub enum SyntaxKind {
     NEW_TABLE,
     NEXT,
     NON_STANDARD_PARAM,
+    NORMALIZE_FN,
     NOTHING,
     NOTIFY,
     NOT_DEFERRABLE,
@@ -1341,6 +1350,7 @@ pub enum SyntaxKind {
     NO_OTHERS,
     NO_PROPERTIES,
     NO_SCROLL,
+    NO_VALIDATOR_CLAUSE,
     NULLS_DISTINCT,
     NULLS_FIRST,
     NULLS_LAST,
@@ -1689,6 +1699,7 @@ pub enum SyntaxKind {
     REFRESH,
     REFRESH_COLLATION_VERSION,
     REFRESH_PUBLICATION,
+    REFRESH_SEQUENCES,
     REFRESH_VERSION,
     REINDEX,
     REINDEX_OPTION_CONCURRENTLY,
@@ -1841,6 +1852,7 @@ pub enum SyntaxKind {
     SET_GENERATED_OPTIONS,
     SET_LOGGED,
     SET_MULTIPLE_COLUMNS,
+    SET_NAMES,
     SET_NOT_NULL,
     SET_NULL_COLUMNS,
     SET_OPTIONS,
@@ -1850,11 +1862,13 @@ pub enum SyntaxKind {
     SET_PUBLICATION_OBJECTS,
     SET_ROLE,
     SET_ROLE_NONE,
+    SET_ROLE_VALUE,
     SET_SCHEMA,
     SET_SCHEMA_VALUE,
     SET_SEQUENCE_OPTION,
     SET_SESSION_AUTH,
     SET_SESSION_AUTH_DEFAULT,
+    SET_SESSION_AUTH_VALUE,
     SET_SINGLE_COLUMN,
     SET_STATISTICS,
     SET_STORAGE,
@@ -2689,9 +2703,9 @@ impl SyntaxKind {
             | SyntaxKind::MINUS
             | SyntaxKind::BACKTICK
             | SyntaxKind::BIT_STRING
-            | SyntaxKind::BYTE_STRING
             | SyntaxKind::DOLLAR_QUOTED_STRING
             | SyntaxKind::ESC_STRING
+            | SyntaxKind::HEX_STRING
             | SyntaxKind::INT_NUMBER
             | SyntaxKind::NATIONAL_STRING
             | SyntaxKind::NULL
@@ -2779,6 +2793,8 @@ impl SyntaxKind {
             | SyntaxKind::ALTER_RULE
             | SyntaxKind::ALTER_SCHEMA
             | SyntaxKind::ALTER_SEQUENCE
+            | SyntaxKind::ALTER_SEQUENCE_CMD_LIST
+            | SyntaxKind::ALTER_SEQUENCE_OPTIONS
             | SyntaxKind::ALTER_SERVER
             | SyntaxKind::ALTER_SET_STATISTICS
             | SyntaxKind::ALTER_STATISTICS
@@ -2910,6 +2926,7 @@ impl SyntaxKind {
             | SyntaxKind::CONVERSION_REF
             | SyntaxKind::CONVERSION_RENAME_TO
             | SyntaxKind::COPY
+            | SyntaxKind::COPY_DELIMITERS
             | SyntaxKind::COPY_FROM
             | SyntaxKind::COPY_LEGACY_OPTION
             | SyntaxKind::COPY_OPTION
@@ -2972,6 +2989,7 @@ impl SyntaxKind {
             | SyntaxKind::CTE_NAME
             | SyntaxKind::CURRENT_ROW
             | SyntaxKind::CURSOR
+            | SyntaxKind::CURSOR_BINARY
             | SyntaxKind::CURSOR_REF
             | SyntaxKind::CUSTOM_OP
             | SyntaxKind::CYCLE_CLAUSE
@@ -2985,6 +3003,7 @@ impl SyntaxKind {
             | SyntaxKind::DATABASE_OPTION_ENCODING
             | SyntaxKind::DATABASE_OPTION_GENERIC
             | SyntaxKind::DATABASE_OPTION_LIST
+            | SyntaxKind::DATABASE_OPTION_LOCATION
             | SyntaxKind::DATABASE_OPTION_OWNER
             | SyntaxKind::DATABASE_OPTION_TABLESPACE
             | SyntaxKind::DATABASE_OPTION_TEMPLATE
@@ -3153,6 +3172,7 @@ impl SyntaxKind {
             | SyntaxKind::EXPR_FROM_ITEM
             | SyntaxKind::EXPR_PRECEDING
             | SyntaxKind::EXTENSION
+            | SyntaxKind::EXTENSION_CASCADE
             | SyntaxKind::EXTENSION_REF
             | SyntaxKind::EXTENSION_SCHEMA
             | SyntaxKind::EXTENSION_VERSION
@@ -3272,6 +3292,7 @@ impl SyntaxKind {
             | SyntaxKind::IN_DATABASE
             | SyntaxKind::IN_SCHEMAS
             | SyntaxKind::IS_DISTINCT_FROM
+            | SyntaxKind::IS_DOCUMENT
             | SyntaxKind::IS_JSON
             | SyntaxKind::IS_JSON_ARRAY
             | SyntaxKind::IS_JSON_OBJECT
@@ -3281,6 +3302,7 @@ impl SyntaxKind {
             | SyntaxKind::IS_NORMALIZED
             | SyntaxKind::IS_NOT
             | SyntaxKind::IS_NOT_DISTINCT_FROM
+            | SyntaxKind::IS_NOT_DOCUMENT
             | SyntaxKind::IS_NOT_JSON
             | SyntaxKind::IS_NOT_JSON_ARRAY
             | SyntaxKind::IS_NOT_JSON_OBJECT
@@ -3397,6 +3419,7 @@ impl SyntaxKind {
             | SyntaxKind::NEW_TABLE
             | SyntaxKind::NEXT
             | SyntaxKind::NON_STANDARD_PARAM
+            | SyntaxKind::NORMALIZE_FN
             | SyntaxKind::NOTHING
             | SyntaxKind::NOTIFY
             | SyntaxKind::NOT_DEFERRABLE
@@ -3421,6 +3444,7 @@ impl SyntaxKind {
             | SyntaxKind::NO_OTHERS
             | SyntaxKind::NO_PROPERTIES
             | SyntaxKind::NO_SCROLL
+            | SyntaxKind::NO_VALIDATOR_CLAUSE
             | SyntaxKind::NULLS_DISTINCT
             | SyntaxKind::NULLS_FIRST
             | SyntaxKind::NULLS_LAST
@@ -3769,6 +3793,7 @@ impl SyntaxKind {
             | SyntaxKind::REFRESH
             | SyntaxKind::REFRESH_COLLATION_VERSION
             | SyntaxKind::REFRESH_PUBLICATION
+            | SyntaxKind::REFRESH_SEQUENCES
             | SyntaxKind::REFRESH_VERSION
             | SyntaxKind::REINDEX
             | SyntaxKind::REINDEX_OPTION_CONCURRENTLY
@@ -3921,6 +3946,7 @@ impl SyntaxKind {
             | SyntaxKind::SET_GENERATED_OPTIONS
             | SyntaxKind::SET_LOGGED
             | SyntaxKind::SET_MULTIPLE_COLUMNS
+            | SyntaxKind::SET_NAMES
             | SyntaxKind::SET_NOT_NULL
             | SyntaxKind::SET_NULL_COLUMNS
             | SyntaxKind::SET_OPTIONS
@@ -3930,11 +3956,13 @@ impl SyntaxKind {
             | SyntaxKind::SET_PUBLICATION_OBJECTS
             | SyntaxKind::SET_ROLE
             | SyntaxKind::SET_ROLE_NONE
+            | SyntaxKind::SET_ROLE_VALUE
             | SyntaxKind::SET_SCHEMA
             | SyntaxKind::SET_SCHEMA_VALUE
             | SyntaxKind::SET_SEQUENCE_OPTION
             | SyntaxKind::SET_SESSION_AUTH
             | SyntaxKind::SET_SESSION_AUTH_DEFAULT
+            | SyntaxKind::SET_SESSION_AUTH_VALUE
             | SyntaxKind::SET_SINGLE_COLUMN
             | SyntaxKind::SET_STATISTICS
             | SyntaxKind::SET_STORAGE
@@ -5986,9 +6014,9 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::WARNING_KW => "`warning`",
             SyntaxKind::WHILE_KW => "`while`",
             SyntaxKind::BIT_STRING => "bit string literal",
-            SyntaxKind::BYTE_STRING => "hexadecimal string literal",
             SyntaxKind::DOLLAR_QUOTED_STRING => "dollar-quoted string literal",
             SyntaxKind::ESC_STRING => "escape string literal",
+            SyntaxKind::HEX_STRING => "hexadecimal string literal",
             SyntaxKind::INT_NUMBER => "integer literal",
             SyntaxKind::NATIONAL_STRING => "national character string literal",
             SyntaxKind::NULL => "`null`",
@@ -6076,6 +6104,8 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::ALTER_RULE => "alter rule",
             SyntaxKind::ALTER_SCHEMA => "alter schema",
             SyntaxKind::ALTER_SEQUENCE => "alter sequence",
+            SyntaxKind::ALTER_SEQUENCE_CMD_LIST => "alter sequence cmd list",
+            SyntaxKind::ALTER_SEQUENCE_OPTIONS => "alter sequence options",
             SyntaxKind::ALTER_SERVER => "alter server",
             SyntaxKind::ALTER_SET_STATISTICS => "alter set statistics",
             SyntaxKind::ALTER_STATISTICS => "alter statistics",
@@ -6207,6 +6237,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::CONVERSION_REF => "conversion ref",
             SyntaxKind::CONVERSION_RENAME_TO => "conversion rename to",
             SyntaxKind::COPY => "copy",
+            SyntaxKind::COPY_DELIMITERS => "copy delimiters",
             SyntaxKind::COPY_FROM => "copy from",
             SyntaxKind::COPY_LEGACY_OPTION => "copy legacy option",
             SyntaxKind::COPY_OPTION => "copy option",
@@ -6269,6 +6300,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::CTE_NAME => "cte name",
             SyntaxKind::CURRENT_ROW => "current row",
             SyntaxKind::CURSOR => "cursor",
+            SyntaxKind::CURSOR_BINARY => "cursor binary",
             SyntaxKind::CURSOR_REF => "cursor ref",
             SyntaxKind::CUSTOM_OP => "custom op",
             SyntaxKind::CYCLE_CLAUSE => "cycle clause",
@@ -6282,6 +6314,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::DATABASE_OPTION_ENCODING => "database option encoding",
             SyntaxKind::DATABASE_OPTION_GENERIC => "database option generic",
             SyntaxKind::DATABASE_OPTION_LIST => "database option list",
+            SyntaxKind::DATABASE_OPTION_LOCATION => "database option location",
             SyntaxKind::DATABASE_OPTION_OWNER => "database option owner",
             SyntaxKind::DATABASE_OPTION_TABLESPACE => "database option tablespace",
             SyntaxKind::DATABASE_OPTION_TEMPLATE => "database option template",
@@ -6450,6 +6483,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::EXPR_FROM_ITEM => "expr from item",
             SyntaxKind::EXPR_PRECEDING => "expr preceding",
             SyntaxKind::EXTENSION => "extension",
+            SyntaxKind::EXTENSION_CASCADE => "extension cascade",
             SyntaxKind::EXTENSION_REF => "extension ref",
             SyntaxKind::EXTENSION_SCHEMA => "extension schema",
             SyntaxKind::EXTENSION_VERSION => "extension version",
@@ -6573,6 +6607,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::IN_DATABASE => "in database",
             SyntaxKind::IN_SCHEMAS => "in schemas",
             SyntaxKind::IS_DISTINCT_FROM => "is distinct from",
+            SyntaxKind::IS_DOCUMENT => "is document",
             SyntaxKind::IS_JSON => "is json",
             SyntaxKind::IS_JSON_ARRAY => "is json array",
             SyntaxKind::IS_JSON_OBJECT => "is json object",
@@ -6582,6 +6617,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::IS_NORMALIZED => "is normalized",
             SyntaxKind::IS_NOT => "is not",
             SyntaxKind::IS_NOT_DISTINCT_FROM => "is not distinct from",
+            SyntaxKind::IS_NOT_DOCUMENT => "is not document",
             SyntaxKind::IS_NOT_JSON => "is not json",
             SyntaxKind::IS_NOT_JSON_ARRAY => "is not json array",
             SyntaxKind::IS_NOT_JSON_OBJECT => "is not json object",
@@ -6698,6 +6734,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::NEW_TABLE => "new table",
             SyntaxKind::NEXT => "next",
             SyntaxKind::NON_STANDARD_PARAM => "non standard param",
+            SyntaxKind::NORMALIZE_FN => "normalize fn",
             SyntaxKind::NOTHING => "nothing",
             SyntaxKind::NOTIFY => "notify",
             SyntaxKind::NOT_DEFERRABLE => "not deferrable",
@@ -6722,6 +6759,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::NO_OTHERS => "no others",
             SyntaxKind::NO_PROPERTIES => "no properties",
             SyntaxKind::NO_SCROLL => "no scroll",
+            SyntaxKind::NO_VALIDATOR_CLAUSE => "no validator clause",
             SyntaxKind::NULLS_DISTINCT => "nulls distinct",
             SyntaxKind::NULLS_FIRST => "nulls first",
             SyntaxKind::NULLS_LAST => "nulls last",
@@ -7076,6 +7114,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::REFRESH => "refresh",
             SyntaxKind::REFRESH_COLLATION_VERSION => "refresh collation version",
             SyntaxKind::REFRESH_PUBLICATION => "refresh publication",
+            SyntaxKind::REFRESH_SEQUENCES => "refresh sequences",
             SyntaxKind::REFRESH_VERSION => "refresh version",
             SyntaxKind::REINDEX => "reindex",
             SyntaxKind::REINDEX_OPTION_CONCURRENTLY => "reindex option concurrently",
@@ -7230,6 +7269,7 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::SET_GENERATED_OPTIONS => "set generated options",
             SyntaxKind::SET_LOGGED => "set logged",
             SyntaxKind::SET_MULTIPLE_COLUMNS => "set multiple columns",
+            SyntaxKind::SET_NAMES => "set names",
             SyntaxKind::SET_NOT_NULL => "set not null",
             SyntaxKind::SET_NULL_COLUMNS => "set null columns",
             SyntaxKind::SET_OPTIONS => "set options",
@@ -7239,11 +7279,13 @@ impl std::fmt::Display for SyntaxKind {
             SyntaxKind::SET_PUBLICATION_OBJECTS => "set publication objects",
             SyntaxKind::SET_ROLE => "set role",
             SyntaxKind::SET_ROLE_NONE => "set role none",
+            SyntaxKind::SET_ROLE_VALUE => "set role value",
             SyntaxKind::SET_SCHEMA => "set schema",
             SyntaxKind::SET_SCHEMA_VALUE => "set schema value",
             SyntaxKind::SET_SEQUENCE_OPTION => "set sequence option",
             SyntaxKind::SET_SESSION_AUTH => "set session auth",
             SyntaxKind::SET_SESSION_AUTH_DEFAULT => "set session auth default",
+            SyntaxKind::SET_SESSION_AUTH_VALUE => "set session auth value",
             SyntaxKind::SET_SINGLE_COLUMN => "set single column",
             SyntaxKind::SET_STATISTICS => "set statistics",
             SyntaxKind::SET_STORAGE => "set storage",

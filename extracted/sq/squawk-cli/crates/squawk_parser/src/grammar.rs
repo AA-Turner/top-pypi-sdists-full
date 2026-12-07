@@ -47,7 +47,7 @@ fn literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         || p.eat(STRING)
         || p.eat(ESC_STRING)
         || p.eat(BIT_STRING)
-        || p.eat(BYTE_STRING)
+        || p.eat(HEX_STRING)
     {
         while !p.at(EOF) && p.eat(STRING) {}
     } else {
@@ -61,9 +61,9 @@ fn literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 fn array_expr(p: &mut Parser<'_>, m: Option<Marker>) -> CompletedMarker {
     assert!(p.at(L_PAREN) || p.at(L_BRACK));
     let m = m.unwrap_or_else(|| p.start());
-    if p.at(L_PAREN) && p.nth_at_ts(1, SELECT_FIRST) {
+    if p.at(L_PAREN) && (p.nth_at_ts(1, SELECT_FIRST) || p.nth_at(1, L_PAREN)) {
         p.expect(L_PAREN);
-        select(p, None, &SelectRestrictions::default());
+        query(p);
         p.expect(R_PAREN);
     } else {
         // `[` or `(`
@@ -157,6 +157,29 @@ fn opt_paren_select(
 const SELECT_FIRST: TokenSet = TokenSet::new(&[SELECT_KW, TABLE_KW, WITH_KW, VALUES_KW, FROM_KW]);
 const PAREN_SELECT_FIRST: TokenSet = TokenSet::new(&[L_PAREN]).union(SELECT_FIRST);
 
+fn at_paren_select_followed_by(p: &Parser<'_>, follow: TokenSet) -> bool {
+    if !p.at(L_PAREN) || !p.nth_at_ts(1, PAREN_SELECT_FIRST) {
+        return false;
+    }
+    let mut depth = 0;
+    let mut i = 0;
+    loop {
+        match p.nth(i) {
+            L_PAREN => depth += 1,
+            R_PAREN => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            EOF | SEMICOLON => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    p.nth_at_ts(i + 1, follow)
+}
+
 fn is_select_marker(cm: &CompletedMarker) -> bool {
     matches!(
         cm.kind(),
@@ -187,10 +210,18 @@ fn tuple_expr(p: &mut Parser<'_>, items: ListItems) -> (CompletedMarker, ExprKin
         saw_expr = true;
         // we want to check for select stuff before we get the expr stuff maybe? Although select is an expr so maybe fine? but it's not prefix or postfix so maybe right here is good?
         //
-        if p.at_ts(SELECT_FIRST) {
+        if p.at_ts(SELECT_FIRST) && (!p.at(VALUES_KW) || p.nth_at(1, L_PAREN)) {
             let select = select(p, None, &SelectRestrictions::default());
             saw_select |= select.as_ref().is_some_and(is_select_marker);
             if select.is_none() || p.at(EOF) || p.at(R_PAREN) {
+                break;
+            }
+            p.error("unexpected expression after `select`");
+        }
+        if at_paren_select_followed_by(p, SELECT_TRAILING_CLAUSES_FIRST) {
+            opt_paren_select(p, None, &SelectRestrictions::default());
+            saw_select = true;
+            if p.at(EOF) || p.at(R_PAREN) {
                 break;
             }
             p.error("unexpected expression after `select`");
@@ -383,6 +414,29 @@ fn position_fn(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, CALL_EXPR)
 }
 
+const UNICODE_NORMAL_FORM_FIRST: TokenSet = TokenSet::new(&[NFC_KW, NFD_KW, NFKC_KW, NFKD_KW]);
+
+fn normalize_fn(p: &mut Parser<'_>) -> CompletedMarker {
+    assert!(p.at(NORMALIZE_KW));
+    let m = p.start();
+    p.expect(NORMALIZE_KW);
+    p.expect(L_PAREN);
+    expr(p);
+    if p.eat(COMMA) {
+        if p.at_ts(UNICODE_NORMAL_FORM_FIRST) {
+            let m = p.start();
+            p.bump_any();
+            m.complete(p, UNICODE_NORMAL_FORM);
+        } else {
+            p.err_recover("expected unicode normal form", TokenSet::new(&[R_PAREN]));
+        }
+    }
+    p.expect(R_PAREN);
+    let m = m.complete(p, NORMALIZE_FN).precede(p);
+    opt_agg_clauses(p);
+    m.complete(p, CALL_EXPR)
+}
+
 fn opt_trim_side(p: &mut Parser<'_>) {
     let kind = match p.current() {
         BOTH_KW => TRIM_BOTH,
@@ -503,7 +557,9 @@ fn substring_fn(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.expect(SUBSTRING_KW);
     p.expect(L_PAREN);
-    substring_args(p);
+    if !p.at(R_PAREN) {
+        substring_args(p);
+    }
     p.expect(R_PAREN);
     let m = m.complete(p, SUBSTRING_FN).precede(p);
     opt_agg_clauses(p);
@@ -885,7 +941,8 @@ fn opt_json_table_column(p: &mut Parser<'_>) -> bool {
     }
     let m = p.start();
     // NESTED [ PATH ] path_expression [ AS json_path_name ] COLUMNS ( json_table_column [, ...] )
-    let kind = if p.eat(NESTED_KW) {
+    let kind = if p.at(NESTED_KW) && (p.nth_at(1, PATH_KW) || p.nth_at_ts(1, STRING_FIRST)) {
+        p.bump(NESTED_KW);
         p.eat(PATH_KW);
         // path_expression
         if expr(p).is_none() {
@@ -948,7 +1005,7 @@ fn opt_json_array_fn_arg_list(p: &mut Parser<'_>) {
     // 1, 2, 3, 4
     while !p.at(EOF) && !p.at(R_PAREN) && !p.at(RETURNING_KW) {
         let m = p.start();
-        if p.at_ts(SELECT_FIRST) {
+        if p.at_ts(SELECT_FIRST) && (!p.at(VALUES_KW) || p.nth_at(1, L_PAREN)) {
             if select(p, None, &SelectRestrictions::default()).is_none() {
                 m.abandon(p);
                 break;
@@ -1004,6 +1061,11 @@ fn some_any_all_fn(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(L_PAREN);
     if p.at_ts(SELECT_FIRST) {
         select(p, None, &SelectRestrictions::default());
+    } else if at_paren_select_followed_by(
+        p,
+        SELECT_TRAILING_CLAUSES_FIRST.union(COMPOUND_SELECT_FIRST),
+    ) {
+        opt_paren_select(p, None, &SelectRestrictions::default());
     } else {
         if expr(p).is_none() {
             p.error("expected expression or select");
@@ -1026,6 +1088,13 @@ fn at_type_literal(p: &Parser<'_>) -> bool {
 
     let mut i =
         match p.current() {
+            _ if p.nth_at(1, DOT) => {
+                let mut i = 1;
+                while p.nth_at(i, DOT) && p.nth_at_ts(i + 1, COL_LABEL_FIRST) {
+                    i += 2;
+                }
+                i
+            }
             NATIONAL_KW if matches!(p.nth(1), CHAR_KW | CHARACTER_KW) => {
                 if p.nth_at(2, VARYING_KW) { 3 } else { 2 }
             }
@@ -1086,7 +1155,7 @@ fn at_type_literal(p: &Parser<'_>) -> bool {
 fn type_literal_string(p: &mut Parser<'_>) {
     let error = match p.current() {
         BIT_STRING => Some("bit string literals cannot be used in type literals"),
-        BYTE_STRING => Some("hexadecimal string literals cannot be used in type literals"),
+        HEX_STRING => Some("hexadecimal string literals cannot be used in type literals"),
         NATIONAL_STRING => {
             Some("national character string literals cannot be used in type literals")
         }
@@ -1095,7 +1164,7 @@ fn type_literal_string(p: &mut Parser<'_>) {
     if let Some(error) = error {
         let m = p.start();
         p.error(error);
-        string_literal(p);
+        let _ = opt_string_literal(p);
         m.complete(p, ERROR);
     } else {
         string_literal(p);
@@ -1163,6 +1232,7 @@ fn atom_expr(p: &mut Parser<'_>) -> Option<(CompletedMarker, ExprKind)> {
         (JSON_KW, L_PAREN) => json_fn(p),
         (SUBSTRING_KW, L_PAREN) => substring_fn(p),
         (POSITION_KW, L_PAREN) => position_fn(p),
+        (NORMALIZE_KW, L_PAREN) => normalize_fn(p),
         (OVERLAY_KW, L_PAREN) => overlay_fn(p),
         (TRIM_KW, L_PAREN) => trim_fn(p),
         (XMLROOT_KW, L_PAREN) => xmlroot_fn(p),
@@ -1314,7 +1384,7 @@ fn opt_xml_document_or_content(p: &mut Parser<'_>) -> bool {
 }
 
 fn opt_xml_passing_mech(p: &mut Parser<'_>) -> bool {
-    if !p.at(BY_KW) {
+    if !p.at(BY_KW) || !matches!(p.nth(1), REF_KW | VALUE_KW) {
         return false;
     }
     let m = p.start();
@@ -1377,7 +1447,8 @@ fn xmlelement_fn(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(NAME_KW);
     element_tag(p);
     if p.eat(COMMA) {
-        if p.eat(XMLATTRIBUTES_KW) {
+        if p.at(XMLATTRIBUTES_KW) && p.nth_at(1, L_PAREN) {
+            p.bump(XMLATTRIBUTES_KW);
             expr_as_xml_attr_list(p);
             if p.eat(COMMA) && !opt_expr_list(p) {
                 p.error("expected expression list");
@@ -1404,21 +1475,19 @@ fn xml_attr(p: &mut Parser<'_>) {
     m.complete(p, XML_ATTR);
 }
 
-fn expr_as_xml_attr_list(p: &mut Parser<'_>) {
-    let m = p.start();
+fn expr_as_items(p: &mut Parser<'_>, item: ListItem, name: fn(&mut Parser<'_>), kind: SyntaxKind) {
     delimited(
         p,
         L_PAREN,
         R_PAREN,
         COMMA,
-        ListItems::Required(ListItem::Attribute),
+        ListItems::Required(item),
         EXPR_FIRST,
-        opt_expr_as_xml_attr,
+        |p| opt_expr_as(p, name, kind),
     );
-    m.complete(p, EXPR_AS_XML_ATTR_LIST);
 }
 
-fn opt_expr_as_xml_attr(p: &mut Parser<'_>) -> bool {
+fn opt_expr_as(p: &mut Parser<'_>, name: fn(&mut Parser<'_>), kind: SyntaxKind) -> bool {
     let m = p.start();
     if opt_expr(p).is_none() {
         p.error("expected expression");
@@ -1426,66 +1495,28 @@ fn opt_expr_as_xml_attr(p: &mut Parser<'_>) -> bool {
         return false;
     }
     if p.eat(AS_KW) {
-        xml_attr(p);
+        name(p);
     }
-    m.complete(p, EXPR_AS_XML_ATTR);
+    m.complete(p, kind);
     true
+}
+
+fn expr_as_xml_attr_list(p: &mut Parser<'_>) {
+    let m = p.start();
+    expr_as_items(p, ListItem::Attribute, xml_attr, EXPR_AS_XML_ATTR);
+    m.complete(p, EXPR_AS_XML_ATTR_LIST);
 }
 
 fn expr_as_property_name_list(p: &mut Parser<'_>) {
     let m = p.start();
-    delimited(
-        p,
-        L_PAREN,
-        R_PAREN,
-        COMMA,
-        ListItems::Required(ListItem::Prop),
-        EXPR_FIRST,
-        opt_expr_as_property_name,
-    );
+    expr_as_items(p, ListItem::Prop, property_name, EXPR_AS_PROPERTY_NAME);
     m.complete(p, EXPR_AS_PROPERTY_NAME_LIST);
-}
-
-fn opt_expr_as_property_name(p: &mut Parser<'_>) -> bool {
-    let m = p.start();
-    if opt_expr(p).is_none() {
-        p.error("expected expression");
-        m.abandon(p);
-        return false;
-    }
-    if p.eat(AS_KW) {
-        property_name(p);
-    }
-    m.complete(p, EXPR_AS_PROPERTY_NAME);
-    true
 }
 
 fn expr_as_column_name_list(p: &mut Parser<'_>) {
     let m = p.start();
-    delimited(
-        p,
-        L_PAREN,
-        R_PAREN,
-        COMMA,
-        ListItems::Required(ListItem::Col),
-        EXPR_FIRST,
-        opt_expr_as_column_name,
-    );
+    expr_as_items(p, ListItem::Col, column_name, EXPR_AS_COLUMN_NAME);
     m.complete(p, EXPR_AS_COLUMN_NAME_LIST);
-}
-
-fn opt_expr_as_column_name(p: &mut Parser<'_>) -> bool {
-    let m = p.start();
-    if opt_expr(p).is_none() {
-        p.error("expected expression");
-        m.abandon(p);
-        return false;
-    }
-    if p.eat(AS_KW) {
-        column_name(p);
-    }
-    m.complete(p, EXPR_AS_COLUMN_NAME);
-    true
 }
 
 // XMLFOREST '(' xml_attribute_list ')'
@@ -1501,30 +1532,8 @@ fn xmlforest_fn(p: &mut Parser<'_>) -> CompletedMarker {
 
 fn expr_as_element_tag_list(p: &mut Parser<'_>) {
     let m = p.start();
-    delimited(
-        p,
-        L_PAREN,
-        R_PAREN,
-        COMMA,
-        ListItems::Required(ListItem::Element),
-        EXPR_FIRST,
-        opt_expr_as_element_tag,
-    );
+    expr_as_items(p, ListItem::Element, element_tag, EXPR_AS_ELEMENT_TAG);
     m.complete(p, EXPR_AS_ELEMENT_TAG_LIST);
-}
-
-fn opt_expr_as_element_tag(p: &mut Parser<'_>) -> bool {
-    let m = p.start();
-    if opt_expr(p).is_none() {
-        p.error("expected expression");
-        m.abandon(p);
-        return false;
-    }
-    if p.eat(AS_KW) {
-        element_tag(p);
-    }
-    m.complete(p, EXPR_AS_ELEMENT_TAG);
-    true
 }
 
 // XMLSERIALIZE '(' document_or_content a_expr AS SimpleTypename xml_indent_option ')'
@@ -1595,8 +1604,9 @@ fn xmlroot_fn(p: &mut Parser<'_>) -> CompletedMarker {
 fn xml_root_version(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(VERSION_KW);
-    let kind = if p.eat(NO_KW) {
-        p.expect(VALUE_KW);
+    let kind = if p.at(NO_KW) && p.nth_at(1, VALUE_KW) {
+        p.bump(NO_KW);
+        p.bump(VALUE_KW);
         XML_VERSION_NO_VALUE
     } else {
         if expr(p).is_none() {
@@ -1635,7 +1645,7 @@ fn json_fn(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(JSON_KW);
     p.expect(L_PAREN);
     // json_value_expr
-    opt_expr(p);
+    expr(p);
     opt_json_format_clause(p);
     opt_json_keys_unique_clause(p);
     p.expect(R_PAREN);
@@ -1650,7 +1660,7 @@ fn json_scalar_fn(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.expect(JSON_SCALAR_KW);
     p.expect(L_PAREN);
-    opt_expr(p);
+    expr(p);
     p.expect(R_PAREN);
     let m = m.complete(p, JSON_SCALAR_FN).precede(p);
     opt_agg_clauses(p);
@@ -1952,17 +1962,17 @@ fn lhs(p: &mut Parser<'_>, r: Restrictions) -> Option<(CompletedMarker, ExprKind
         _ if p.at_ts(OPERATOR_FIRST) && p.at(CUSTOM_OP) => {
             m = p.start();
             p.bump(CUSTOM_OP);
-            (PREFIX_EXPR, 7)
+            (PREFIX_EXPR, 8)
         }
         NOT_KW if !r.not_disabled => {
             m = p.start();
             p.bump_any();
             (PREFIX_EXPR, 3)
         }
-        OPERATOR_KW if p.at(OPERATOR_CALL) => {
+        OPERATOR_KW if at_operator_call(p) => {
             m = p.start();
             p.expect(OPERATOR_CALL);
-            (PREFIX_EXPR, 7)
+            (PREFIX_EXPR, 8)
         }
         _ => {
             let (lhs, expr_kind) = atom_expr(p)?;
@@ -1998,14 +2008,6 @@ fn postfix_expr(p: &mut Parser<'_>, mut lhs: CompletedMarker) -> CompletedMarker
     let mut is_func_name = lhs.kind() == NAME_REF;
     loop {
         lhs = match p.current() {
-            NOT_KW if p.nth_at(1, BETWEEN_KW) => {
-                is_func_name = false;
-                between_expr(p)
-            }
-            BETWEEN_KW => {
-                is_func_name = false;
-                between_expr(p)
-            }
             L_PAREN => {
                 lhs = call_expr_args(p, lhs, is_func_name);
                 is_func_name = false;
@@ -2020,96 +2022,6 @@ fn postfix_expr(p: &mut Parser<'_>, mut lhs: CompletedMarker) -> CompletedMarker
                     || p.nth_at_ts(1, TYPE_KEYWORDS)
                     || p.nth_at_ts(1, ALL_KEYWORDS);
                 field_expr(p, lhs)
-            }
-            AT_KW if p.at(AT_LOCAL) => {
-                let m = lhs.precede(p);
-                p.bump(AT_LOCAL);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            ISNULL_KW => {
-                let m = lhs.precede(p);
-                p.bump(ISNULL_KW);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_NORMALIZED) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_NORMALIZED);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NORMALIZED) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NORMALIZED);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_JSON_OBJECT) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_JSON_OBJECT);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_JSON_ARRAY) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_JSON_ARRAY);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_JSON_VALUE) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_JSON_VALUE);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_JSON_SCALAR) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_JSON_SCALAR);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_NOT_JSON) => {
-                let m = lhs.precede(p);
-                p.bump(IS_NOT_JSON);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_JSON_OBJECT) => {
-                let m = lhs.precede(p);
-                p.bump(IS_JSON_OBJECT);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_JSON_ARRAY) => {
-                let m = lhs.precede(p);
-                p.bump(IS_JSON_ARRAY);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_JSON_VALUE) => {
-                let m = lhs.precede(p);
-                p.bump(IS_JSON_VALUE);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_JSON_SCALAR) => {
-                let m = lhs.precede(p);
-                p.bump(IS_JSON_SCALAR);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            IS_KW if p.at(IS_JSON) => {
-                let m = lhs.precede(p);
-                p.bump(IS_JSON);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
-            }
-            NOTNULL_KW => {
-                let m = lhs.precede(p);
-                p.bump(NOTNULL_KW);
-                lhs = m.complete(p, POSTFIX_EXPR);
-                break;
             }
             _ => break,
         };
@@ -2292,7 +2204,10 @@ pub(crate) fn separated(
         if !parser(p) {
             break;
         }
-        if p.at(delim) && (p.nth_at(1, EOF) || p.nth_at(1, SEMICOLON) || p.nth_at_ts(1, follow_set))
+        if p.at(delim)
+            && (p.nth_at(1, EOF)
+                || p.nth_at(1, SEMICOLON)
+                || (p.nth_at_ts(1, follow_set) && !p.nth_at_ts(1, first_set)))
         {
             p.err_and_bump(&item.stray_delim_message(delim));
             break;
@@ -2471,7 +2386,7 @@ SimpleTypename is:
 */
 #[must_use]
 fn opt_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if p.at(SETOF_KW) {
+    if p.at(SETOF_KW) && !p.nth_at(1, DOT) {
         let m = p.start();
         p.bump(SETOF_KW);
         if opt_non_setof_type(p).is_none() {
@@ -2540,6 +2455,9 @@ fn opt_simple_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 
 #[must_use]
 fn opt_keyword_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    if p.nth_at(1, DOT) {
+        return None;
+    }
     let ty = match p.current() {
         BIT_KW => bit_type(p),
         NATIONAL_KW if matches!(p.nth(1), CHAR_KW | CHARACTER_KW) => char_type(p),
@@ -2673,14 +2591,14 @@ fn opt_array_type(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
 
 fn opt_with_timezone(p: &mut Parser<'_>) -> bool {
     let m = p.start();
-    if p.at(WITH_KW) || p.at(WITHOUT_KW) {
+    if (p.at(WITH_KW) || p.at(WITHOUT_KW)) && p.nth_at(1, TIME_KW) {
         let kind = if p.eat(WITH_KW) {
             WITH_TIMEZONE
         } else {
             p.bump(WITHOUT_KW);
             WITHOUT_TIMEZONE
         };
-        p.expect(TIME_KW);
+        p.bump(TIME_KW);
         p.expect(ZONE_KW);
         m.complete(p, kind);
         true
@@ -2704,16 +2622,6 @@ pub(crate) fn func_type(p: &mut Parser<'_>) {
     if opt_func_type(p).is_none() {
         p.error("expected type name");
     }
-}
-
-fn simple_type_name(p: &mut Parser<'_>) {
-    if !at_path_type(p) {
-        p.error("expected simple type name");
-        return;
-    }
-    let m = p.start();
-    path_name_ref(p);
-    m.complete(p, PATH_TYPE);
 }
 
 // param_name ( ':=' | '=>' ) a_expr
@@ -2940,7 +2848,7 @@ fn name_ref_(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             } else {
                 false
             };
-            let has_timezone = opt_with_timezone(p);
+            let has_timezone = p.nth_at(1, TIME_KW) && opt_with_timezone(p);
             has_precision || has_timezone
         }
         BIT_KW => {
@@ -2992,15 +2900,18 @@ fn opt_between_symmetry(p: &mut Parser<'_>) {
     m.complete(p, kind);
 }
 
-fn between_expr(p: &mut Parser<'_>) -> CompletedMarker {
+fn between_expr(p: &mut Parser<'_>, m: Marker, r: Restrictions) -> CompletedMarker {
     assert!(p.at(NOT_KW) || p.at(BETWEEN_KW));
-    let m = p.start();
     p.eat(NOT_KW);
     p.expect(BETWEEN_KW);
     opt_between_symmetry(p);
-    b_expr(p);
+    if b_expr(p).is_none() {
+        p.error("expected lower bound");
+    }
     p.expect(AND_KW);
-    b_expr(p);
+    if expr_bp(p, BETWEEN_BP + 1, r).is_none() {
+        p.error("expected upper bound");
+    }
     m.complete(p, BETWEEN_EXPR)
 }
 
@@ -3130,6 +3041,14 @@ fn at_field_selection(p: &Parser<'_>) -> bool {
 
 fn field_name(p: &mut Parser<'_>) {
     assert!(p.at(IDENT) || p.at_ts(TYPE_KEYWORDS) || p.at_ts(ALL_KEYWORDS));
+    if p.at(NOT_KW)
+        && matches!(
+            p.nth(1),
+            BETWEEN_KW | IN_KW | LIKE_KW | ILIKE_KW | SIMILAR_KW
+        )
+    {
+        p.error("expected a field name");
+    }
     let m = p.start();
     pg_name(p);
     m.complete(p, NAME_REF);
@@ -3164,17 +3083,19 @@ fn opt_expr(p: &mut Parser<'_>) -> Option<(CompletedMarker, ExprKind)> {
     expr(p)
 }
 
-// Based on the Postgres grammar b_expr, it's expr without `AND`, `NOT`, `IS`,
-// and `IN`
+// Based on the Postgres grammar b_expr, it's expr without `AND`, `NOT`,
+// `BETWEEN`, `IN`, and `IS` (except `IS DISTINCT FROM`)
 fn b_expr(p: &mut Parser<'_>) -> Option<(CompletedMarker, ExprKind)> {
     expr_bp(
         p,
         1,
         Restrictions {
+            escape_disabled: true,
             in_disabled: true,
             is_disabled: true,
             not_disabled: true,
             and_disabled: true,
+            between_disabled: true,
             ..Restrictions::default()
         },
     )
@@ -3218,9 +3139,9 @@ fn current_op(p: &Parser<'_>, r: Restrictions) -> (u8, SyntaxKind, Associativity
         // `=>` is only valid in a func arg
         EQ if p.at(FAT_ARROW) => NOT_AN_OP,
         // =
-        EQ if p.next_not_joined_op() => (5, EQ, Right), // symbol
+        EQ if p.next_not_joined_op() => (5, EQ, Left), // symbol
         // in
-        IN_KW if !r.in_disabled => (6, IN_KW, Right),
+        IN_KW if !r.in_disabled => (6, IN_KW, Left),
         // <>
         L_ANGLE if p.at(NEQB) => (5, NEQB, Left), // symbol
         // <=
@@ -3232,7 +3153,7 @@ fn current_op(p: &Parser<'_>, r: Restrictions) -> (u8, SyntaxKind, Associativity
         // overlaps
         OVERLAPS_KW => (7, OVERLAPS_KW, Left),
         // escape
-        ESCAPE_KW if !r.escape_disabled => (7, ESCAPE_KW, Left),
+        ESCAPE_KW if !r.escape_disabled => (7, ESCAPE_KW, Right),
         // like
         LIKE_KW => (6, LIKE_KW, Left),
         // ilike
@@ -3246,41 +3167,55 @@ fn current_op(p: &Parser<'_>, r: Restrictions) -> (u8, SyntaxKind, Associativity
         // not in
         NOT_KW if !r.not_disabled && p.at(NOT_IN) => (6, NOT_IN, Left),
         // is normalized
-        IS_KW if !r.is_disabled && p.at(IS_NORMALIZED) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NORMALIZED) => (4, IS_NORMALIZED, Left),
         // is not normalized
-        IS_KW if !r.is_disabled && p.at(IS_NOT_NORMALIZED) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_NORMALIZED) => (4, IS_NOT_NORMALIZED, Left),
         // is distinct from
-        IS_KW if !r.is_disabled && p.at(IS_DISTINCT_FROM) => (4, IS_DISTINCT_FROM, Left),
+        IS_KW if p.at(IS_DISTINCT_FROM) => (4, IS_DISTINCT_FROM, Left),
         // is not distinct from
-        IS_KW if !r.is_disabled && p.at(IS_NOT_DISTINCT_FROM) => (4, IS_NOT_DISTINCT_FROM, Left),
+        IS_KW if p.at(IS_NOT_DISTINCT_FROM) => (4, IS_NOT_DISTINCT_FROM, Left),
+        // is document
+        IS_KW if p.at(IS_DOCUMENT) => (4, IS_DOCUMENT, Left),
+        // is not document
+        IS_KW if p.at(IS_NOT_DOCUMENT) => (4, IS_NOT_DOCUMENT, Left),
         // is not json object
-        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_OBJECT) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_OBJECT) => (4, IS_NOT_JSON_OBJECT, Left),
         // is not json array
-        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_ARRAY) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_ARRAY) => (4, IS_NOT_JSON_ARRAY, Left),
         // is not json value
-        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_VALUE) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_VALUE) => (4, IS_NOT_JSON_VALUE, Left),
         // is not json scalar
-        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_SCALAR) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON_SCALAR) => (4, IS_NOT_JSON_SCALAR, Left),
         // is not json
-        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_NOT_JSON) => (4, IS_NOT_JSON, Left),
         // is json object
-        IS_KW if !r.is_disabled && p.at(IS_JSON_OBJECT) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_JSON_OBJECT) => (4, IS_JSON_OBJECT, Left),
         // is json array
-        IS_KW if !r.is_disabled && p.at(IS_JSON_ARRAY) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_JSON_ARRAY) => (4, IS_JSON_ARRAY, Left),
         // is json value
-        IS_KW if !r.is_disabled && p.at(IS_JSON_VALUE) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_JSON_VALUE) => (4, IS_JSON_VALUE, Left),
         // is json scalar
-        IS_KW if !r.is_disabled && p.at(IS_JSON_SCALAR) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_JSON_SCALAR) => (4, IS_JSON_SCALAR, Left),
         // is json
-        IS_KW if !r.is_disabled && p.at(IS_JSON) => NOT_AN_OP,
+        IS_KW if !r.is_disabled && p.at(IS_JSON) => (4, IS_JSON, Left),
+        // isnull
+        ISNULL_KW if !r.is_disabled => (4, ISNULL_KW, Left),
+        // notnull
+        NOTNULL_KW if !r.is_disabled => (4, NOTNULL_KW, Left),
+        // not between
+        NOT_KW if !r.between_disabled && p.nth_at(1, BETWEEN_KW) => (BETWEEN_BP, BETWEEN_KW, Left),
+        // between
+        BETWEEN_KW if !r.between_disabled => (BETWEEN_BP, BETWEEN_KW, Left),
         // at time zone
         AT_KW if p.at(AT_TIME_ZONE) => (11, AT_TIME_ZONE, Left),
+        // at local
+        AT_KW if p.at(AT_LOCAL) => (11, AT_LOCAL, Left),
         // similar to
         SIMILAR_KW if p.at(SIMILAR_TO) => (6, SIMILAR_TO, Left),
         // is not
-        IS_KW if p.at(IS_NOT) => (4, IS_NOT, Left),
+        IS_KW if !r.is_disabled && p.at(IS_NOT) => (4, IS_NOT, Left),
         // operator(pg_catalog.+)
-        OPERATOR_KW if p.at(OPERATOR_CALL) => (7, OPERATOR_CALL, Left),
+        OPERATOR_KW if at_operator_call(p) => (7, OPERATOR_CALL, Left),
         // is
         IS_KW if !r.is_disabled => (4, IS_KW, Left),
         // ^
@@ -3306,8 +3241,39 @@ fn current_op(p: &Parser<'_>, r: Restrictions) -> (u8, SyntaxKind, Associativity
     }
 }
 
+const BETWEEN_BP: u8 = 6;
+
+const SUB_TYPE_FIRST: TokenSet = TokenSet::new(&[ANY_KW, SOME_KW, ALL_KW]);
+
+const BETWEEN_SYMMETRY_FIRST: TokenSet = TokenSet::new(&[SYMMETRIC_KW, ASYMMETRIC_KW]);
+
+fn is_postfix_op(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        ISNULL_KW
+            | NOTNULL_KW
+            | AT_LOCAL
+            | IS_NORMALIZED
+            | IS_NOT_NORMALIZED
+            | IS_DOCUMENT
+            | IS_NOT_DOCUMENT
+            | IS_JSON
+            | IS_JSON_OBJECT
+            | IS_JSON_ARRAY
+            | IS_JSON_VALUE
+            | IS_JSON_SCALAR
+            | IS_NOT_JSON
+            | IS_NOT_JSON_OBJECT
+            | IS_NOT_JSON_ARRAY
+            | IS_NOT_JSON_VALUE
+            | IS_NOT_JSON_SCALAR
+    )
+}
+
 // tokens that are in bin expr and also in bare_labels
-const OVERLAPPING_TOKENS: TokenSet = TokenSet::new(&[OR_KW, AND_KW, IS_KW, COLLATE_KW]);
+const OVERLAPPING_TOKENS: TokenSet = TokenSet::new(&[
+    OR_KW, AND_KW, IS_KW, COLLATE_KW, BETWEEN_KW, ESCAPE_KW, IN_KW, LIKE_KW, ILIKE_KW,
+]);
 
 #[derive(Default, Clone, Copy)]
 enum BareLabelBehavior {
@@ -3324,6 +3290,7 @@ struct Restrictions {
     is_disabled: bool,
     not_disabled: bool,
     and_disabled: bool,
+    between_disabled: bool,
     bare_label: BareLabelBehavior,
 }
 
@@ -3355,7 +3322,9 @@ fn expr_bp(p: &mut Parser<'_>, bp: u8, r: Restrictions) -> Option<(CompletedMark
     loop {
         if p.at_ts(OVERLAPPING_TOKENS)
             && !p.nth_at_ts(1, EXPR_FIRST)
-            && !(p.nth_at(1, AS_KW) || (p.at(IS_KW) && p.nth_at(1, DISTINCT_KW)))
+            && !(p.nth_at(1, AS_KW)
+                || (p.at(IS_KW) && p.nth_at(1, DISTINCT_KW))
+                || (p.at(BETWEEN_KW) && p.nth_at_ts(1, BETWEEN_SYMMETRY_FIRST)))
         {
             match r.bare_label {
                 BareLabelBehavior::Allowed => break,
@@ -3367,8 +3336,39 @@ fn expr_bp(p: &mut Parser<'_>, bp: u8, r: Restrictions) -> Option<(CompletedMark
             break;
         }
         let m = lhs.precede(p);
+        if op == BETWEEN_KW {
+            lhs = between_expr(p, m, r);
+            expr_kind = ExprKind::Other;
+            continue;
+        }
         p.bump(op);
+        if is_postfix_op(op) {
+            lhs = m.complete(p, POSTFIX_EXPR);
+            expr_kind = ExprKind::Other;
+            continue;
+        }
+        if matches!(op, IS_KW | IS_NOT | IN_KW | NOT_IN) {
+            if matches!(op, IS_KW | IS_NOT)
+                && !matches!(p.current(), NULL_KW | TRUE_KW | FALSE_KW | UNKNOWN_KW)
+            {
+                p.error("expected `null`, `true`, `false`, or `unknown`");
+            }
+            let rhs = if matches!(op, IN_KW | NOT_IN) && !p.at(L_PAREN) {
+                self::lhs(p, r)
+            } else {
+                atom_expr(p)
+            };
+            if rhs.is_none() {
+                p.error("expected an expression");
+            }
+            lhs = m.complete(p, BIN_EXPR);
+            expr_kind = ExprKind::Other;
+            continue;
+        }
         if matches!(op, COLON_COLON) {
+            if p.at(FORMAT_KW) && p.nth_at(1, JSON_KW) {
+                p.error("expected type name");
+            }
             type_name(p);
             let cast_expr = m.complete(p, CAST_EXPR);
             lhs = postfix_expr(p, cast_expr);
@@ -3386,7 +3386,11 @@ fn expr_bp(p: &mut Parser<'_>, bp: u8, r: Restrictions) -> Option<(CompletedMark
             Associativity::Left => op_bp + 1,
             Associativity::Right => op_bp,
         };
-        let _rhs = expr_bp(p, op_bp, r);
+        if p.at_ts(SUB_TYPE_FIRST) && p.nth_at(1, L_PAREN) {
+            atom_expr(p);
+        } else {
+            expr_bp(p, op_bp, r);
+        }
         lhs = m.complete(p, BIN_EXPR);
         expr_kind = ExprKind::Other;
     }
@@ -3553,23 +3557,56 @@ const WITH_FOLLOW: TokenSet = TokenSet::new(&[
     DELETE_KW, SELECT_KW, TABLE_KW, INSERT_KW, UPDATE_KW, MERGE_KW, VALUES_KW,
 ]);
 
+fn nth_at_with_follow(p: &Parser<'_>, n: usize) -> bool {
+    p.nth_at_ts(n, WITH_FOLLOW)
+        && !p.nth_at(n + 1, AS_KW)
+        && !(p.nth_at_ts(n, UNRESERVED_WITH_FOLLOW)
+            && p.nth_at(n + 1, L_PAREN)
+            && nth_paren_followed_by(p, n + 1, AS_KW))
+}
+
+const UNRESERVED_WITH_FOLLOW: TokenSet =
+    TokenSet::new(&[DELETE_KW, INSERT_KW, UPDATE_KW, MERGE_KW, VALUES_KW]);
+
+fn nth_paren_followed_by(p: &Parser<'_>, n: usize, follow: SyntaxKind) -> bool {
+    let mut depth = 0;
+    let mut i = n;
+    loop {
+        match p.nth(i) {
+            L_PAREN => depth += 1,
+            R_PAREN => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            EOF | SEMICOLON => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    p.nth_at(i + 1, follow)
+}
+
 // [ WITH [ RECURSIVE ] with_query [, ...] ]
 fn with_query_clause(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.expect(WITH_KW);
-    p.eat(RECURSIVE_KW);
-    if p.at_ts(WITH_FOLLOW) {
+    if p.at(RECURSIVE_KW) && !p.nth_at(1, AS_KW) && !p.nth_at(1, L_PAREN) {
+        p.bump(RECURSIVE_KW);
+    }
+    if nth_at_with_follow(p, 0) {
         p.error("expected common table expression");
         return m.complete(p, WITH_CLAUSE);
     }
     while !p.at(EOF) {
         with_query(p);
-        if p.at(COMMA) && p.nth_at_ts(1, WITH_FOLLOW) {
+        if p.at(COMMA) && nth_at_with_follow(p, 1) {
             p.err_and_bump("unexpected comma");
             break;
         }
         if !p.eat(COMMA) {
-            if p.at_ts(WITH_FOLLOW) || (p.at(L_PAREN) && p.nth_at_ts(1, PAREN_SELECT_FIRST)) {
+            if nth_at_with_follow(p, 0) || (p.at(L_PAREN) && p.nth_at_ts(1, PAREN_SELECT_FIRST)) {
                 break;
             } else if p.at_ts(NAME_REF_FIRST) {
                 p.error("missing comma");
@@ -3789,11 +3826,20 @@ fn opt_select_trailing_clauses(p: &mut Parser<'_>) -> bool {
             has_locking_clause = true;
         }
     }
-    opt_limit_clause(p);
-    opt_offset_clause(p);
-    opt_limit_clause(p);
-    opt_fetch_clause(p);
-    opt_offset_clause(p);
+    while !p.at(EOF) {
+        match p.current() {
+            LIMIT_KW => {
+                opt_limit_clause(p);
+            }
+            FETCH_KW => {
+                opt_fetch_clause(p);
+            }
+            OFFSET_KW => {
+                opt_offset_clause(p);
+            }
+            _ => break,
+        }
+    }
     if !has_locking_clause {
         while p.at(FOR_KW) {
             opt_locking_clause(p);
@@ -3812,7 +3858,9 @@ fn opt_into_clause(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if p.at(INTO_KW) {
         let m = p.start();
         p.bump(INTO_KW);
-        opt_persistence(p);
+        if p.nth_at_ts(1, PATH_FIRST) || p.nth_at(1, TABLE_KW) {
+            opt_persistence(p);
+        }
         p.eat(TABLE_KW);
         table_name(p);
         Some(m.complete(p, INTO_CLAUSE))
@@ -3842,6 +3890,11 @@ fn lock_strength(p: &mut Parser<'_>) {
         UPDATE_KW => {
             p.bump(UPDATE_KW);
             m.complete(p, FOR_UPDATE);
+        }
+        READ_KW => {
+            p.bump(READ_KW);
+            p.expect(ONLY_KW);
+            m.complete(p, READ_ONLY);
         }
         _ => {
             p.error("expected lock strength");
@@ -3901,6 +3954,9 @@ fn fetch_quantity(p: &mut Parser<'_>) {
     }
 }
 
+const ROW_OR_ROWS: TokenSet = TokenSet::new(&[ROW_KW, ROWS_KW]);
+const FETCH_QUANTITY_FIRST: TokenSet = TokenSet::new(&[ONLY_KW, WITH_KW]);
+
 // FETCH { FIRST | NEXT } [ count ] { ROW | ROWS } { ONLY | WITH TIES }
 fn opt_fetch_clause(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if !p.at(FETCH_KW) {
@@ -3913,7 +3969,7 @@ fn opt_fetch_clause(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         p.error("expected first or next");
     }
     // [ count ]
-    if !p.at(ROWS_KW) && !p.at(ROW_KW) {
+    if !(p.at_ts(ROW_OR_ROWS) && p.nth_at_ts(1, FETCH_QUANTITY_FIRST)) {
         expr(p);
     }
     // { ROW | ROWS }
@@ -4111,6 +4167,34 @@ const FUNC_EXPR_COMMON_SUBEXPR_FIRST: TokenSet = TokenSet::new(&[
     XMLTABLE_KW,
 ]);
 
+// functions from FUNC_EXPR_COMMON_SUBEXPR_FIRST whose arguments need their own
+// parser instead of a regular argument list
+const SPECIAL_SYNTAX_FUNC_FIRST: TokenSet = TokenSet::new(&[
+    EXTRACT_KW,
+    JSON_KW,
+    JSON_ARRAY_KW,
+    JSON_ARRAYAGG_KW,
+    JSON_EXISTS_KW,
+    JSON_OBJECT_KW,
+    JSON_OBJECTAGG_KW,
+    JSON_QUERY_KW,
+    JSON_SCALAR_KW,
+    JSON_SERIALIZE_KW,
+    JSON_VALUE_KW,
+    NORMALIZE_KW,
+    OVERLAY_KW,
+    POSITION_KW,
+    SUBSTRING_KW,
+    TRIM_KW,
+    XMLELEMENT_KW,
+    XMLEXISTS_KW,
+    XMLFOREST_KW,
+    XMLPARSE_KW,
+    XMLPI_KW,
+    XMLROOT_KW,
+    XMLSERIALIZE_KW,
+]);
+
 const FROM_ITEM_KEYWORDS_FIRST: TokenSet = TokenSet::new(&[])
     .union(UNRESERVED_KEYWORDS)
     .union(COL_NAME_KEYWORD_FIRST)
@@ -4125,6 +4209,10 @@ const FROM_ITEM_FIRST: TokenSet = TokenSet::new(&[
     GRAPH_TABLE_KW, // GRAPH_TABLE(...)
 ])
 .union(FROM_ITEM_KEYWORDS_FIRST);
+
+fn at_from_item_first(p: &Parser<'_>) -> bool {
+    p.at_ts(FROM_ITEM_FIRST) || (p.at_ts(TYPE_FUNC_NAME_KEYWORDS) && p.nth_at(1, L_PAREN))
+}
 
 fn from_item_is_function(p: &Parser<'_>) -> bool {
     let mut n = 1;
@@ -4145,12 +4233,12 @@ fn from_item_relation_name_ref(p: &mut Parser<'_>) {
 
 // [ WITH ORDINALITY ]
 fn opt_with_ordinality(p: &mut Parser<'_>) {
-    if !p.at(WITH_KW) {
+    if !p.at(WITH_KW) || !p.nth_at(1, ORDINALITY_KW) {
         return;
     }
     let m = p.start();
     p.bump(WITH_KW);
-    p.expect(ORDINALITY_KW);
+    p.bump(ORDINALITY_KW);
     m.complete(p, WITH_ORDINALITY);
 }
 
@@ -4161,7 +4249,7 @@ fn from_item_name(p: &mut Parser<'_>) -> SyntaxKind {
         // [ AS ] alias ( column_definition [, ...] )
         // AS ( column_definition [, ...] )
         // TODO: we should use this to inform parsing down below
-        match name_ref_(p).map(|lhs| postfix_expr(p, lhs)) {
+        match name_ref_(p).map(|lhs| windowless_call_expr(p, lhs)) {
             Some(val) if val.kind() == CALL_EXPR => {
                 opt_with_ordinality(p);
                 opt_from_alias(p);
@@ -4190,6 +4278,22 @@ fn from_item_name(p: &mut Parser<'_>) -> SyntaxKind {
     }
 }
 
+fn windowless_call_expr(p: &mut Parser<'_>, mut lhs: CompletedMarker) -> CompletedMarker {
+    while !p.at(EOF) && p.at(DOT) {
+        lhs = field_expr(p, lhs);
+    }
+    if !p.at(L_PAREN) {
+        return lhs;
+    }
+    let m = lhs.precede(p);
+    arg_list(p);
+    m.complete(p, CALL_EXPR)
+}
+
+fn at_paren_query_start(p: &Parser<'_>) -> bool {
+    p.nth_at_ts(1, PAREN_SELECT_FIRST) && (!p.nth_at(1, VALUES_KW) || p.nth_at(2, L_PAREN))
+}
+
 struct DataSource {
     kind: SyntaxKind,
     expr_kind: ExprKind,
@@ -4202,6 +4306,14 @@ fn data_source(p: &mut Parser<'_>, in_parens: bool) -> DataSource {
     let mut expr_kind = ExprKind::Other;
     let mut paren_select = None;
     let kind = match p.current() {
+        L_PAREN if only && !lateral && !at_paren_query_start(p) => {
+            p.bump(L_PAREN);
+            from_item_relation_name_ref(p);
+            p.expect(R_PAREN);
+            opt_from_alias(p);
+            opt_tablesample_clause(p);
+            RELATION_FROM_ITEM
+        }
         L_PAREN => {
             let cm = paren_data_source(p, in_parens);
             expr_kind = cm.as_ref().map_or(ExprKind::Other, |(_, kind)| *kind);
@@ -4243,19 +4355,36 @@ fn data_source(p: &mut Parser<'_>, in_parens: bool) -> DataSource {
             ROWS_FROM_ITEM
         }
         IDENT => from_item_name(p),
-        CAST_KW | TREAT_KW => {
-            if expr(p).is_none() {
+        CAST_KW | TREAT_KW if p.nth_at(1, L_PAREN) => {
+            if atom_expr(p).is_none() {
                 p.error("expected expression");
             }
+            opt_with_ordinality(p);
             opt_from_alias(p);
             EXPR_FROM_ITEM
         }
         COLLATION_KW if p.nth_at(1, FOR_KW) => {
             collation_for_fn(p);
+            opt_with_ordinality(p);
             opt_from_alias(p);
             EXPR_FROM_ITEM
         }
+        _ if at_sql_value_function(p) => {
+            name_ref_(p);
+            opt_with_ordinality(p);
+            opt_from_alias(p);
+            EXPR_FROM_ITEM
+        }
+        _ if p.at_ts(SPECIAL_SYNTAX_FUNC_FIRST) && p.nth_at(1, L_PAREN) => {
+            if atom_expr(p).is_none() {
+                p.error("expected a function call");
+            }
+            opt_with_ordinality(p);
+            opt_from_alias(p);
+            FUNCTION_FROM_ITEM
+        }
         _ if p.at_ts(FROM_ITEM_KEYWORDS_FIRST) => from_item_name(p),
+        _ if p.at_ts(TYPE_FUNC_NAME_KEYWORDS) && p.nth_at(1, L_PAREN) => from_item_name(p),
         _ => {
             p.error("expected table reference");
             RELATION_FROM_ITEM
@@ -4273,7 +4402,8 @@ fn xml_table_fn(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(XMLTABLE_KW);
     p.expect(L_PAREN);
-    if p.eat(XMLNAMESPACES_KW) {
+    if p.at(XMLNAMESPACES_KW) && p.nth_at(1, L_PAREN) {
+        p.bump(XMLNAMESPACES_KW);
         xml_namespace_list(p);
         p.expect(COMMA);
     }
@@ -4300,12 +4430,39 @@ fn xml_row_passing_clause(p: &mut Parser<'_>) {
     m.complete(p, XML_ROW_PASSING_CLAUSE);
 }
 
+const CAST_FIRST: TokenSet = TokenSet::new(&[CAST_KW, TREAT_KW]);
+
+const SQL_VALUE_FUNCTION: TokenSet = TokenSet::new(&[
+    CURRENT_CATALOG_KW,
+    CURRENT_DATE_KW,
+    CURRENT_ROLE_KW,
+    CURRENT_SCHEMA_KW,
+    CURRENT_TIME_KW,
+    CURRENT_TIMESTAMP_KW,
+    CURRENT_USER_KW,
+    LOCALTIME_KW,
+    LOCALTIMESTAMP_KW,
+    SESSION_USER_KW,
+    SYSTEM_USER_KW,
+    USER_KW,
+]);
+
+fn at_sql_value_function(p: &Parser<'_>) -> bool {
+    p.at_ts(SQL_VALUE_FUNCTION) && !p.nth_at(1, L_PAREN) && !p.nth_at(1, DOT)
+}
+
 fn opt_row_from_expr(p: &mut Parser<'_>) -> bool {
     if !p.at_ts(EXPR_FIRST) {
         return false;
     }
     let m = p.start();
-    call_expr(p);
+    if p.at_ts(CAST_FIRST) {
+        atom_expr(p);
+    } else if at_sql_value_function(p) {
+        name_ref_(p);
+    } else {
+        call_expr(p);
+    }
     if p.eat(AS_KW) && !opt_column_list_with(p, ColumnDefKind::ColumnDef) {
         p.error("expected column definition list");
     }
@@ -4325,7 +4482,7 @@ fn xmltable_column_list(p: &mut Parser<'_>) {
 
 fn xmltable_column_el(p: &mut Parser<'_>) {
     let m = p.start();
-    column_name(p);
+    non_reserved_column_name(p);
     if p.eat(FOR_KW) {
         p.expect(ORDINALITY_KW);
     } else {
@@ -4363,6 +4520,7 @@ fn opt_xmltable_column_option_el(p: &mut Parser<'_>) -> Option<CompletedMarker> 
             OPTION_PATH
         }
         IDENT => {
+            p.error("unrecognized column option");
             p.bump(IDENT);
             if expr(p).is_none() {
                 p.error("expected expression");
@@ -4430,9 +4588,10 @@ fn xml_namespace_prefix(p: &mut Parser<'_>) {
 
 fn paren_data_source(p: &mut Parser<'_>, in_parens: bool) -> Option<(CompletedMarker, ExprKind)> {
     assert!(p.at(L_PAREN));
-    if p.at(L_PAREN) && p.nth_at_ts(1, SELECT_FIRST) {
+    if at_paren_query_start(p) && !p.nth_at(1, L_PAREN) {
         let r = SelectRestrictions {
             trailing_clauses: in_parens,
+            compound_allowed: in_parens,
             ..SelectRestrictions::default()
         };
         return opt_paren_select(p, None, &r).map(|cm| (cm, ExprKind::Select));
@@ -4468,7 +4627,9 @@ fn paren_data_source(p: &mut Parser<'_>, in_parens: bool) -> Option<(CompletedMa
 fn merge_using_clause(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(USING_KW);
-    opt_from_item(p);
+    if opt_from_item(p).is_none() {
+        p.error("expected a data source");
+    }
     if p.at(ON_KW) {
         on_clause(p);
     } else {
@@ -4520,7 +4681,7 @@ fn opt_paren_from_item(p: &mut Parser<'_>) -> Option<(CompletedMarker, ExprKind)
 }
 
 fn from_item(p: &mut Parser<'_>, in_parens: bool) -> Option<(CompletedMarker, ExprKind)> {
-    if !p.at_ts(FROM_ITEM_FIRST) {
+    if !at_from_item_first(p) {
         return None;
     }
     let m = p.start();
@@ -4539,7 +4700,7 @@ fn from_item(p: &mut Parser<'_>, in_parens: bool) -> Option<(CompletedMarker, Ex
     let mut cm = m.complete(p, kind);
     while p.at_ts(JOIN_FIRST) {
         let m = cm.precede(p);
-        join(p);
+        join(p, false);
         cm = m.complete(p, JOIN_EXPR);
         expr_kind = ExprKind::Other;
     }
@@ -4558,22 +4719,40 @@ fn from_item(p: &mut Parser<'_>, in_parens: bool) -> Option<(CompletedMarker, Ex
 //   LEFT [ OUTER ] JOIN
 //   RIGHT [ OUTER ] JOIN
 //   FULL [ OUTER ] JOIN
-fn join(p: &mut Parser<'_>) {
+fn join(p: &mut Parser<'_>, nested: bool) {
     assert!(p.at_ts(JOIN_FIRST));
     let m = p.start();
     let is_natural = p.eat(NATURAL_KW);
     let result = join_type(p);
     let join_kind = result.map(|x| x.kind()).unwrap_or(JOIN_INNER);
-    if opt_from_item(p).is_none() {
-        p.error("expected a table, subquery, or function call");
-    }
     let can_have_on_clause = !is_natural && join_kind != JOIN_CROSS;
+    match opt_join_rhs(p) {
+        Some(mut rhs) => {
+            if can_have_on_clause {
+                while p.at_ts(JOIN_FIRST) {
+                    let m = rhs.precede(p);
+                    join(p, true);
+                    rhs = m.complete(p, JOIN_EXPR);
+                }
+            }
+        }
+        None => p.error("expected a table, subquery, or function call"),
+    }
     if p.at(ON_KW) && can_have_on_clause {
         on_clause(p);
-    } else if p.at(USING_KW) {
+    } else if p.at(USING_KW) && (can_have_on_clause || !nested) {
         join_using_clause(p);
     }
     m.complete(p, JOIN);
+}
+
+fn opt_join_rhs(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    if !at_from_item_first(p) {
+        return None;
+    }
+    let m = p.start();
+    let DataSource { kind, .. } = data_source(p, false);
+    Some(m.complete(p, kind))
 }
 
 // Improve error recovery for wrong joins
@@ -4581,7 +4760,7 @@ fn opt_misplaced_joins(p: &mut Parser<'_>) {
     while p.at_ts(JOIN_FIRST) {
         let m = p.start();
         p.error("joins must appear before `where`");
-        join(p);
+        join(p, false);
         m.complete(p, ERROR);
     }
 }
@@ -4615,20 +4794,6 @@ fn join_using_clause(p: &mut Parser<'_>) {
 
 #[must_use]
 fn opt_numeric_literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if p.at_ts(NUMERIC_FIRST) {
-        let m = p.start();
-        p.bump_any();
-        Some(m.complete(p, LITERAL))
-    } else if p.at(MINUS) || p.at(PLUS) {
-        // TODO: add validation to check this is a prefix expression with a numeric literal inside
-        expr(p).map(|(cm, _)| cm)
-    } else {
-        None
-    }
-}
-
-#[must_use]
-fn opt_signed_numeric_literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if (p.at(MINUS) || p.at(PLUS)) && p.nth_at_ts(1, NUMERIC_FIRST) {
         let m = p.start();
         p.bump_any();
@@ -4642,7 +4807,7 @@ fn opt_signed_numeric_literal(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 }
 
 fn numeric_literal(p: &mut Parser<'_>) {
-    if opt_signed_numeric_literal(p).is_none() {
+    if opt_numeric_literal(p).is_none() {
         let m = p.start();
         p.error("expected numeric literal");
         expr(p);
@@ -4696,9 +4861,10 @@ const SEQUENCE_OPTION_FIRST: TokenSet = TokenSet::new(&[
 ]);
 
 fn opt_restart_value(p: &mut Parser<'_>) {
-    if opt_signed_numeric_literal(p).is_none()
+    if opt_numeric_literal(p).is_none()
         && p.at_ts(EXPR_FIRST)
         && !p.at_ts(SEQUENCE_OPTION_FIRST)
+        && !p.at(SET_KW)
     {
         numeric_literal(p);
     }
@@ -4776,7 +4942,7 @@ fn opt_sequence_option(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         OWNED_KW => {
             p.bump(OWNED_KW);
             p.expect(BY_KW);
-            if p.at(NONE_KW) {
+            if p.at(NONE_KW) && !p.nth_at(1, DOT) {
                 let target = p.start();
                 p.bump(NONE_KW);
                 target.complete(p, OWNED_BY_NONE);
@@ -4993,7 +5159,9 @@ fn column(p: &mut Parser<'_>, kind: ColumnDefKind) -> ColumnDefKind {
 }
 
 fn at_period_column(p: &Parser<'_>) -> bool {
-    p.at(PERIOD_KW) && p.nth_at_ts(1, NAME_REF_FIRST)
+    p.at(PERIOD_KW)
+        && p.nth_at_ts(1, NAME_REF_FIRST)
+        && !(p.nth_at(1, WITHOUT_KW) && p.nth_at(2, OVERLAPS_KW))
 }
 
 pub(crate) fn accessors(p: &mut Parser<'_>) {
@@ -5582,6 +5750,18 @@ fn op_or_opcall(p: &mut Parser<'_>) {
     m.complete(p, OP);
 }
 
+fn at_operator_call(p: &Parser<'_>) -> bool {
+    if !p.at(OPERATOR_CALL) {
+        return false;
+    }
+    match p.nth(2) {
+        R_PAREN => false,
+        COLON => true,
+        IDENT if p.nth_at(3, UESCAPE_KW) => true,
+        next => !EXPR_FIRST.contains(next) || OPERATOR_FIRST.contains(next) || p.nth_at(3, DOT),
+    }
+}
+
 fn at_op_path_segment(p: &Parser<'_>) -> bool {
     p.at_ts(NAME_FIRST) || (!p.at(DOT) && p.nth_at(1, DOT))
 }
@@ -5593,7 +5773,13 @@ fn opt_op_path(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     op_path_segment(p);
     let mut qual = m.complete(p, PATH_REF);
-    while p.at(DOT) {
+    while !p.at(EOF) {
+        if !p.at(DOT) {
+            if p.at_ts(OPERATOR_FIRST) {
+                p.error("expected `.` before operator");
+            }
+            break;
+        }
         let path = qual.precede(p);
         p.bump(DOT);
         let named = at_op_path_segment(p);
@@ -5718,6 +5904,12 @@ const TABLE_CONSTRAINT_FIRST: TokenSet = TokenSet::new(&[
     NOT_KW,
 ]);
 
+// `exclude` is an unreserved keyword, so it can also be a column name
+fn at_table_constraint(p: &Parser<'_>) -> bool {
+    p.at_ts(TABLE_CONSTRAINT_FIRST)
+        && !(p.at(EXCLUDE_KW) && !p.nth_at(1, L_PAREN) && !p.nth_at(1, USING_KW))
+}
+
 // and table_constraint is:
 // [ CONSTRAINT constraint_name ]
 // { CHECK ( expression ) [ NO INHERIT ] |
@@ -5824,7 +6016,7 @@ fn opt_nulls_not_distinct(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         } else {
             NULLS_DISTINCT
         };
-        p.eat(DISTINCT_KW);
+        p.expect(DISTINCT_KW);
         Some(m.complete(p, kind))
     } else {
         m.abandon(p);
@@ -5962,7 +6154,7 @@ const COL_DEF_FIRST: TokenSet = TokenSet::new(&[LIKE_KW])
 //   { column_name data_type [ STORAGE { PLAIN | EXTERNAL | EXTENDED | MAIN | DEFAULT } ] [ COMPRESSION compression_method ] [ COLLATE collation ] [ column_constraint [ ... ] ]
 //     | table_constraint
 //     | LIKE source_table [ like_option ... ] }
-fn opt_col_def(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn opt_col_def(p: &mut Parser<'_>, column_types: ColumnTypes) -> Option<CompletedMarker> {
     if !p.at_ts(COL_DEF_FIRST) {
         return None;
     }
@@ -5971,13 +6163,14 @@ fn opt_col_def(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if p.at(LIKE_KW) {
         return Some(like_clause(p));
     }
-    if p.at_ts(TABLE_CONSTRAINT_FIRST) {
+    if at_table_constraint(p) {
         return Some(table_constraint(p));
     }
     let m = p.start();
     column_name(p);
     setof_not_allowed(p);
-    if opt_type_name(p) {
+    let constraint_attr = column_types == ColumnTypes::Inherited && p.at(ENFORCED_KW);
+    if !constraint_attr && opt_type_name(p) {
         opt_storage(p);
         opt_compression_method(p);
     }
@@ -6043,7 +6236,9 @@ fn like_clause(p: &mut Parser<'_>) -> CompletedMarker {
 // [ AS ] alias ( column_definition [, ...] )
 // AS ( column_definition [, ...] )
 fn opt_from_alias(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if !(p.at(AS_KW) || p.at_ts(NAME_FIRST) || p.at(L_PAREN)) {
+    if !(p.at(AS_KW) || p.at_ts(NAME_FIRST) || p.at(L_PAREN))
+        || (p.at(FORMAT_KW) && p.nth_at(1, JSON_KW))
+    {
         return None;
     }
     let m = p.start();
@@ -6065,7 +6260,14 @@ fn opt_tablesample_clause(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     }
     let m = p.start();
     p.bump(TABLESAMPLE_KW);
-    call_expr(p);
+    if p.at(OPERATOR_KW) && p.nth_at(1, L_PAREN) {
+        let name = p.start();
+        p.bump(OPERATOR_KW);
+        let name = name.complete(p, NAME_REF);
+        call_expr_args(p, name, true);
+    } else {
+        call_expr(p);
+    }
     opt_repeatable_clause(p);
     Some(m.complete(p, TABLESAMPLE_CLAUSE))
 }
@@ -6159,12 +6361,12 @@ fn opt_group_by_item(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     }
     let m = p.start();
     let kind = match p.current() {
-        ROLLUP_KW => {
+        ROLLUP_KW if p.nth_at(1, L_PAREN) => {
             p.bump_any();
             paren_expr_list(p);
             GROUPING_ROLLUP
         }
-        CUBE_KW => {
+        CUBE_KW if p.nth_at(1, L_PAREN) => {
             p.bump_any();
             paren_expr_list(p);
             GROUPING_CUBE
@@ -6303,17 +6505,24 @@ const WINDOW_DEF_START: TokenSet =
 // { RANGE | ROWS | GROUPS } frame_start [ frame_exclusion ]
 // { RANGE | ROWS | GROUPS } BETWEEN frame_start AND frame_end [ frame_exclusion ]
 fn window_spec(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if !p.at_ts(WINDOW_DEF_START) {
+    let at_window_name = at_existing_window_name(p);
+    if !p.at_ts(WINDOW_DEF_START) && !at_window_name {
         return None;
     }
     let m = p.start();
-    if p.at(IDENT) {
+    if at_window_name {
         window_ref(p);
     }
     opt_window_partition_by(p);
     opt_order_by_clause(p);
     opt_frame_clause(p);
     Some(m.complete(p, WINDOW_SPEC))
+}
+
+fn at_existing_window_name(p: &Parser<'_>) -> bool {
+    p.at_ts(COLUMN_FIRST)
+        && !matches!(p.current(), RANGE_KW | ROWS_KW | GROUPS_KW)
+        && !(p.at(PARTITION_KW) && p.nth_at(1, BY_KW))
 }
 
 fn opt_window_partition_by(p: &mut Parser<'_>) {
@@ -6508,7 +6717,7 @@ const TARGET_LIST_START: TokenSet = TokenSet::new(&[STAR])
     .union(EXPR_FIRST)
     .union(TYPE_KEYWORDS);
 
-const LITERAL_FIRST: TokenSet = TokenSet::new(&[TRUE_KW, FALSE_KW, NULL_KW, DEFAULT_KW])
+pub(crate) const LITERAL_FIRST: TokenSet = TokenSet::new(&[TRUE_KW, FALSE_KW, NULL_KW, DEFAULT_KW])
     .union(NUMERIC_FIRST)
     .union(STRING_FIRST);
 
@@ -6516,7 +6725,7 @@ const NUMERIC_FIRST: TokenSet = TokenSet::new(&[INT_NUMBER, NUMERIC_NUMBER]);
 
 const STRING_FIRST: TokenSet = TokenSet::new(&[
     STRING,
-    BYTE_STRING,
+    HEX_STRING,
     UNICODE_ESC_STRING,
     BIT_STRING,
     DOLLAR_QUOTED_STRING,
@@ -6558,7 +6767,7 @@ const LHS_FIRST: TokenSet = TokenSet::new(&[
 
 const IDENTS: TokenSet = TokenSet::new(&[IDENT]).union(FUNC_KEYWORDS);
 
-const FUNC_KEYWORDS: TokenSet = TokenSet::new(&[
+pub(crate) const FUNC_KEYWORDS: TokenSet = TokenSet::new(&[
     CURRENT_DATE_KW,
     CURRENT_TIME_KW,
     CURRENT_TIMESTAMP_KW,
@@ -6590,6 +6799,7 @@ const TARGET_FOLLOW: TokenSet = TokenSet::new(&[
     WINDOW_KW,
     FETCH_KW,
     FOR_KW,
+    ON_KW,
     R_PAREN,
     R_BRACK,
     RETURNING_KW,
@@ -6724,6 +6934,9 @@ fn drop_table(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(DROP_KW);
     p.bump(TABLE_KW);
     opt_if_exists(p);
+    if !p.at_ts(PATH_FIRST) {
+        p.error("expected table name");
+    }
     separated(
         p,
         COMMA,
@@ -6762,7 +6975,16 @@ fn partition_item(p: &mut Parser<'_>, part_kind: PartitionItemKind) -> Completed
     assert!(p.at_ts(EXPR_FIRST));
     let m = p.start();
     // TODO: this can be more strict
-    if expr(p).is_none() {
+    let r = Restrictions {
+        bare_label: BareLabelBehavior::Allowed,
+        between_disabled: true,
+        escape_disabled: true,
+        ..Restrictions::default()
+    };
+    if p.at(NULLS_KW) && matches!(p.nth(1), FIRST_KW | LAST_KW) {
+        p.error("expected an expression");
+    }
+    if expr_bp(p, 1, r).is_none() {
         p.error("expected an expression");
     }
     // [ opclass ]
@@ -6817,7 +7039,13 @@ fn opt_nulls_order(p: &mut Parser<'_>) {
     }
 }
 
-fn table_arg_list(p: &mut Parser<'_>) -> CompletedMarker {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnTypes {
+    Declared,
+    Inherited,
+}
+
+fn table_arg_list(p: &mut Parser<'_>, column_types: ColumnTypes) -> CompletedMarker {
     assert!(p.at(L_PAREN));
     let m = p.start();
     delimited(
@@ -6827,7 +7055,7 @@ fn table_arg_list(p: &mut Parser<'_>) -> CompletedMarker {
         COMMA,
         ListItems::Optional(ListItem::Col),
         COL_DEF_FIRST,
-        |p| opt_col_def(p).is_some(),
+        |p| opt_col_def(p, column_types).is_some(),
     );
     m.complete(p, TABLE_ARG_LIST)
 }
@@ -6936,7 +7164,7 @@ fn opt_inherits_tables(p: &mut Parser<'_>) {
 // [ WITH ( storage_parameter [= value] [, ... ] ) | WITHOUT OIDS ]
 // [ ON COMMIT { PRESERVE ROWS | DELETE ROWS | DROP } ]
 // [ TABLESPACE tablespace_name ]
-fn create_table(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_table(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.expect(CREATE_KW);
@@ -6945,18 +7173,21 @@ fn create_table(p: &mut Parser<'_>) -> CompletedMarker {
     opt_if_not_exists(p);
     table_name(p);
     let mut is_partition = false;
+    let mut column_types = ColumnTypes::Declared;
     // OF type_name
     if p.at(OF_KW) {
         of_type(p);
         // TODO: add validation to check that table args don't have data types
+        column_types = ColumnTypes::Inherited;
         // PARTITION OF parent_table
     } else if p.at(PARTITION_KW) {
         partition_of(p);
         // TODO: add validation to check that table args don't have data types
         is_partition = true;
+        column_types = ColumnTypes::Inherited;
     }
     if p.at(L_PAREN) {
-        table_arg_list(p);
+        table_arg_list(p, column_types);
     }
     if is_partition {
         partition_option(p);
@@ -6984,10 +7215,14 @@ fn create_table(p: &mut Parser<'_>) -> CompletedMarker {
 
         opt_with_data(p);
 
-        p.eat(SEMICOLON);
+        if semi_allowed {
+            p.eat(SEMICOLON);
+        }
         return m.complete(p, CREATE_TABLE_AS);
     }
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TABLE)
 }
 
@@ -7019,7 +7254,7 @@ fn of_type(p: &mut Parser<'_>) {
     assert!(p.at(OF_KW));
     let m = p.start();
     p.bump(OF_KW);
-    simple_type_name(p);
+    type_name_ref(p);
     m.complete(p, OF_TYPE);
 }
 
@@ -7068,6 +7303,9 @@ fn rename_to(
     let m = p.start();
     p.bump(RENAME_KW);
     p.expect(TO_KW);
+    if p.nth_at(1, DOT) {
+        p.error("the new name can't be schema-qualified");
+    }
     name(p);
     m.complete(p, kind)
 }
@@ -7128,6 +7366,12 @@ fn column_name(p: &mut Parser<'_>) {
     m.complete(p, COLUMN_NAME);
 }
 
+fn non_reserved_column_name(p: &mut Parser<'_>) {
+    let m = p.start();
+    non_reserved_name(p);
+    m.complete(p, COLUMN_NAME);
+}
+
 fn column_name_ref(p: &mut Parser<'_>) {
     let m = p.start();
     pg_name(p);
@@ -7174,7 +7418,7 @@ fn opt_config_value_name(p: &mut Parser<'_>) -> bool {
 
 fn constraint_name(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, CONSTRAINT_NAME);
 }
 
@@ -7186,7 +7430,7 @@ fn constraint_name_ref(p: &mut Parser<'_>) {
 
 fn cte_name(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, CTE_NAME);
 }
 
@@ -7243,7 +7487,7 @@ fn param_name(p: &mut Parser<'_>) {
 
 fn policy(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, POLICY);
 }
 
@@ -7397,7 +7641,7 @@ fn view_ref(p: &mut Parser<'_>) {
 
 fn rule(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, RULE);
 }
 
@@ -7409,13 +7653,13 @@ fn rule_ref(p: &mut Parser<'_>) {
 
 fn trigger(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, TRIGGER);
 }
 
 fn trigger_ref(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, TRIGGER_REF);
 }
 
@@ -7469,7 +7713,7 @@ fn type_name_ref(p: &mut Parser<'_>) {
 
 fn channel(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, CHANNEL);
 }
 
@@ -7481,19 +7725,19 @@ fn channel_ref(p: &mut Parser<'_>) {
 
 fn cursor(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, CURSOR);
 }
 
 fn cursor_ref(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, CURSOR_REF);
 }
 
 fn prepared_statement(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, PREPARED_STATEMENT);
 }
 
@@ -7505,7 +7749,7 @@ fn prepared_statement_ref(p: &mut Parser<'_>) {
 
 fn savepoint(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, SAVEPOINT);
 }
 
@@ -7517,7 +7761,7 @@ fn savepoint_ref(p: &mut Parser<'_>) {
 
 fn window(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, WINDOW);
 }
 
@@ -7553,7 +7797,7 @@ fn event_trigger_ref(p: &mut Parser<'_>) {
 
 fn extension(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, EXTENSION);
 }
 
@@ -7643,7 +7887,7 @@ fn publication_ref(p: &mut Parser<'_>) {
 
 fn schema(p: &mut Parser<'_>) {
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     m.complete(p, SCHEMA);
 }
 
@@ -7814,7 +8058,7 @@ fn opt_database_ref(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         return None;
     }
     let m = p.start();
-    pg_name(p);
+    non_reserved_name(p);
     Some(m.complete(p, DATABASE_REF))
 }
 
@@ -8069,6 +8313,9 @@ pub(crate) fn opt_string_literal(p: &mut Parser<'_>) -> Option<CompletedMarker> 
 }
 
 fn string_literal(p: &mut Parser<'_>) {
+    if matches!(p.current(), BIT_STRING | HEX_STRING | NATIONAL_STRING) {
+        p.error("expected a string literal without a prefix");
+    }
     if opt_string_literal(p).is_none() {
         p.error("expected string literal");
     }
@@ -8141,6 +8388,10 @@ fn savepoint_create(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, SAVEPOINT_CREATE)
 }
 
+const DIRECTION_FOLLOW: TokenSet = NAME_FIRST
+    .union(NUMERIC_FIRST)
+    .union(TokenSet::new(&[FROM_KW, IN_KW, ALL_KW, MINUS, PLUS]));
+
 // RELEASE [ SAVEPOINT ] savepoint_name
 //
 // https://www.postgresql.org/docs/17/sql-release-savepoint.html
@@ -8148,7 +8399,9 @@ fn release(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(RELEASE_KW));
     let m = p.start();
     p.bump(RELEASE_KW);
-    p.eat(SAVEPOINT_KW);
+    if p.nth_at_ts(1, NAME_FIRST) {
+        p.eat(SAVEPOINT_KW);
+    }
     savepoint_ref(p);
     p.eat(SEMICOLON);
     m.complete(p, RELEASE_SAVEPOINT)
@@ -8175,7 +8428,9 @@ fn rollback(p: &mut Parser<'_>) -> CompletedMarker {
     }
     let _ = p.eat(WORK_KW) || p.eat(TRANSACTION_KW);
     let kind = if is_rollback && p.eat(TO_KW) {
-        p.eat(SAVEPOINT_KW);
+        if p.nth_at_ts(1, NAME_FIRST) {
+            p.eat(SAVEPOINT_KW);
+        }
         savepoint_ref(p);
         ROLLBACK_TO_SAVEPOINT
     } else {
@@ -8212,8 +8467,12 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         (ALTER_KW, INDEX_KW) => Some(alter_index(p)),
         (ALTER_KW, LARGE_KW) if p.nth_at(2, OBJECT_KW) => Some(alter_large_object(p)),
         (ALTER_KW, MATERIALIZED_KW) if p.nth_at(2, VIEW_KW) => Some(alter_materialized_view(p)),
-        (ALTER_KW, OPERATOR_KW) if p.nth_at(2, CLASS_KW) => Some(alter_operator_class(p)),
-        (ALTER_KW, OPERATOR_KW) if p.nth_at(2, FAMILY_KW) => Some(alter_operator_family(p)),
+        (ALTER_KW, OPERATOR_KW) if p.nth_at(2, CLASS_KW) && !p.nth_at(3, DOT) => {
+            Some(alter_operator_class(p))
+        }
+        (ALTER_KW, OPERATOR_KW) if p.nth_at(2, FAMILY_KW) && !p.nth_at(3, DOT) => {
+            Some(alter_operator_family(p))
+        }
         (ALTER_KW, OPERATOR_KW) => Some(alter_operator(p)),
         (ALTER_KW, POLICY_KW) => Some(alter_policy(p)),
         (ALTER_KW, PROPERTY_KW) => Some(alter_property_graph(p)),
@@ -8243,7 +8502,7 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         },
         (ALTER_KW, TRIGGER_KW) => Some(alter_trigger(p)),
         (ALTER_KW, TYPE_KW) => Some(alter_type(p)),
-        (ALTER_KW, USER_KW) if p.nth_at(2, MAPPING_KW) => Some(alter_user_mapping(p)),
+        (ALTER_KW, USER_KW) if at_user_mapping(p) => Some(alter_user_mapping(p)),
         (ALTER_KW, USER_KW) => Some(alter_user(p)),
         (ALTER_KW, VIEW_KW) => Some(alter_view(p)),
         (ANALYZE_KW | ANALYSE_KW, _) => Some(analyze(p)),
@@ -8256,27 +8515,27 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         (COMMIT_KW, _) => Some(commit(p)),
         (COPY_KW, _) => Some(copy(p)),
         (CREATE_KW, ACCESS_KW) => Some(create_access_method(p)),
-        (CREATE_KW, AGGREGATE_KW) => Some(create_aggregate(p)),
+        (CREATE_KW, AGGREGATE_KW) => Some(create_aggregate(p, true)),
         (CREATE_KW, CAST_KW) => Some(create_cast(p)),
-        (CREATE_KW, COLLATION_KW) => Some(create_collation(p)),
+        (CREATE_KW, COLLATION_KW) => Some(create_collation(p, true)),
         (CREATE_KW, CONVERSION_KW | DEFAULT_KW) => Some(create_conversion(p)),
         (CREATE_KW, DATABASE_KW) => Some(create_database(p)),
-        (CREATE_KW, DOMAIN_KW) => Some(create_domain(p)),
+        (CREATE_KW, DOMAIN_KW) => Some(create_domain(p, true)),
         (CREATE_KW, EVENT_KW) => Some(create_event_trigger(p)),
         (CREATE_KW, EXTENSION_KW) => Some(create_extension(p)),
         (CREATE_KW, FOREIGN_KW) => match p.nth(2) {
             DATA_KW => Some(create_foreign_data_wrapper(p)),
             _ => Some(create_foreign_table(p)),
         },
-        (CREATE_KW, FUNCTION_KW) => Some(create_function(p)),
+        (CREATE_KW, FUNCTION_KW) => Some(create_function(p, true)),
         (CREATE_KW, GROUP_KW) => Some(create_group(p)),
-        (CREATE_KW, INDEX_KW | UNIQUE_KW) => Some(create_index(p)),
-        (CREATE_KW, LANGUAGE_KW) => Some(create_language(p)),
+        (CREATE_KW, INDEX_KW | UNIQUE_KW) => Some(create_index(p, true)),
+        (CREATE_KW, LANGUAGE_KW | PROCEDURAL_KW | TRUSTED_KW) => Some(create_language(p)),
         (CREATE_KW, MATERIALIZED_KW) => Some(create_materialized_view(p)),
         (CREATE_KW, OPERATOR_KW) => match p.nth(2) {
-            CLASS_KW => Some(create_operator_class(p)),
-            FAMILY_KW => Some(create_operator_family(p)),
-            _ => Some(create_operator(p)),
+            CLASS_KW if !p.nth_at(3, DOT) => Some(create_operator_class(p, true)),
+            FAMILY_KW if !p.nth_at(3, DOT) => Some(create_operator_family(p, true)),
+            _ => Some(create_operator(p, true)),
         },
         (CREATE_KW, OR_KW) => {
             // CREATE OR REPLACE [ TEMP | TEMPORARY ] [ RECURSIVE ] VIEW
@@ -8286,64 +8545,74 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
             // CREATE OR REPLACE AGGREGATE
             // ^0     ^1 ^2      ^3
             match p.nth(3) {
-                AGGREGATE_KW => Some(create_aggregate(p)),
-                CONSTRAINT_KW | TRIGGER_KW => Some(create_trigger(p)),
+                AGGREGATE_KW => Some(create_aggregate(p, true)),
+                CONSTRAINT_KW | TRIGGER_KW => Some(create_trigger(p, true)),
                 PROCEDURAL_KW | TRUSTED_KW | LANGUAGE_KW => Some(create_language(p)),
-                PROCEDURE_KW => Some(create_procedure(p)),
-                RECURSIVE_KW | TEMP_KW | TEMPORARY_KW | VIEW_KW => Some(create_view(p)),
+                PROCEDURE_KW => Some(create_procedure(p, true)),
+                GLOBAL_KW | LOCAL_KW | RECURSIVE_KW | TEMP_KW | TEMPORARY_KW | VIEW_KW => {
+                    Some(create_view(p, true))
+                }
                 RULE_KW => Some(create_rule(p)),
                 TRANSFORM_KW => Some(create_transform(p)),
-                _ => Some(create_function(p)),
+                _ => Some(create_function(p, true)),
             }
         }
         (CREATE_KW, PROPERTY_KW) => Some(create_property_graph(p)),
         (CREATE_KW, POLICY_KW) => Some(create_policy(p)),
-        (CREATE_KW, PROCEDURE_KW) => Some(create_procedure(p)),
+        (CREATE_KW, PROCEDURE_KW) => Some(create_procedure(p, true)),
         (CREATE_KW, PUBLICATION_KW) => Some(create_publication(p)),
-        (CREATE_KW, RECURSIVE_KW | VIEW_KW) => Some(create_view(p)),
+        (CREATE_KW, RECURSIVE_KW | VIEW_KW) => Some(create_view(p, true)),
         (CREATE_KW, ROLE_KW) => Some(create_role(p)),
         (CREATE_KW, RULE_KW) => Some(create_rule(p)),
         (CREATE_KW, SCHEMA_KW) => Some(create_schema(p)),
-        (CREATE_KW, SEQUENCE_KW) => Some(create_sequence(p)),
+        (CREATE_KW, SEQUENCE_KW) => Some(create_sequence(p, true)),
         (CREATE_KW, SERVER_KW) => Some(create_server(p)),
         (CREATE_KW, STATISTICS_KW) => Some(create_statistics(p)),
         (CREATE_KW, SUBSCRIPTION_KW) => Some(create_subscription(p)),
         (CREATE_KW, UNLOGGED_KW) if p.nth_at(2, PROPERTY_KW) => Some(create_property_graph(p)),
-        (CREATE_KW, LOCAL_KW | GLOBAL_KW) if p.nth_at(3, PROPERTY_KW) => {
-            Some(create_property_graph(p))
+        (CREATE_KW, LOCAL_KW | GLOBAL_KW) => {
+            // CREATE LOCAL TEMP [ RECURSIVE ] VIEW
+            // CREATE LOCAL TEMP SEQUENCE
+            // CREATE LOCAL TEMP PROPERTY GRAPH
+            // CREATE LOCAL TEMP TABLE
+            // ^0     ^1    ^2   ^3
+            match p.nth(3) {
+                RECURSIVE_KW | VIEW_KW => Some(create_view(p, true)),
+                SEQUENCE_KW => Some(create_sequence(p, true)),
+                PROPERTY_KW => Some(create_property_graph(p)),
+                _ => Some(create_table(p, true)),
+            }
         }
-        (CREATE_KW, TABLE_KW) => Some(create_table(p)),
-        (CREATE_KW, GLOBAL_KW | LOCAL_KW | UNLOGGED_KW) if !p.nth_at(2, SEQUENCE_KW) => {
-            Some(create_table(p))
-        }
+        (CREATE_KW, TABLE_KW) => Some(create_table(p, true)),
+        (CREATE_KW, UNLOGGED_KW) if !p.nth_at(2, SEQUENCE_KW) => Some(create_table(p, true)),
         (CREATE_KW, TABLESPACE_KW) => Some(create_tablespace(p)),
         (CREATE_KW, TEMP_KW | TEMPORARY_KW) => {
             // CREATE TEMP [ RECURSIVE ] VIEW
             // CREATE TEMP TABLE
             // ^0     ^1   ^2
             match p.nth(2) {
-                RECURSIVE_KW | VIEW_KW => Some(create_view(p)),
-                SEQUENCE_KW => Some(create_sequence(p)),
+                RECURSIVE_KW | VIEW_KW => Some(create_view(p, true)),
+                SEQUENCE_KW => Some(create_sequence(p, true)),
                 PROPERTY_KW => Some(create_property_graph(p)),
-                _ => Some(create_table(p)),
+                _ => Some(create_table(p, true)),
             }
         }
         (CREATE_KW, TEXT_KW) if p.nth_at(2, SEARCH_KW) => match p.nth(3) {
-            CONFIGURATION_KW => Some(create_text_search_config(p)),
-            DICTIONARY_KW => Some(create_text_search_dict(p)),
-            PARSER_KW => Some(create_text_search_parser(p)),
-            TEMPLATE_KW => Some(create_text_search_template(p)),
+            CONFIGURATION_KW => Some(create_text_search_config(p, true)),
+            DICTIONARY_KW => Some(create_text_search_dict(p, true)),
+            PARSER_KW => Some(create_text_search_parser(p, true)),
+            TEMPLATE_KW => Some(create_text_search_template(p, true)),
             _ => {
                 p.err_and_bump("expected `configuration`, `dictionary`, `parser`, or `template`");
                 None
             }
         },
         (CREATE_KW, TRANSFORM_KW) => Some(create_transform(p)),
-        (CREATE_KW, TYPE_KW) => Some(create_type(p)),
-        (CREATE_KW, UNLOGGED_KW) if p.nth_at(2, SEQUENCE_KW) => Some(create_sequence(p)),
-        (CREATE_KW, USER_KW) if p.nth_at(2, MAPPING_KW) => Some(create_user_mapping(p)),
+        (CREATE_KW, TYPE_KW) => Some(create_type(p, true)),
+        (CREATE_KW, UNLOGGED_KW) if p.nth_at(2, SEQUENCE_KW) => Some(create_sequence(p, true)),
+        (CREATE_KW, USER_KW) if at_user_mapping(p) => Some(create_user_mapping(p)),
         (CREATE_KW, USER_KW) => Some(create_user(p)),
-        (CREATE_KW, CONSTRAINT_KW | TRIGGER_KW) => Some(create_trigger(p)),
+        (CREATE_KW, CONSTRAINT_KW | TRIGGER_KW) => Some(create_trigger(p, true)),
         (DEALLOCATE_KW, _) => Some(deallocate(p)),
         (DECLARE_KW, _) => Some(declare(p)),
         (DELETE_KW, _) => Some(delete(p, None, r.semi_allowed)),
@@ -8372,8 +8641,8 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         (DROP_KW, LANGUAGE_KW | PROCEDURAL_KW) => Some(drop_language(p)),
         (DROP_KW, MATERIALIZED_KW) => Some(drop_materialized_view(p)),
         (DROP_KW, OPERATOR_KW) => match p.nth(2) {
-            CLASS_KW => Some(drop_operator_class(p)),
-            FAMILY_KW => Some(drop_operator_family(p)),
+            CLASS_KW if !p.nth_at(3, DOT) => Some(drop_operator_class(p)),
+            FAMILY_KW if !p.nth_at(3, DOT) => Some(drop_operator_family(p)),
             _ => Some(drop_operator(p)),
         },
         (DROP_KW, OWNED_KW) => Some(drop_owned(p)),
@@ -8405,7 +8674,7 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         (DROP_KW, TRIGGER_KW) => Some(drop_trigger(p)),
         (DROP_KW, TYPE_KW) => Some(drop_type(p)),
         (DROP_KW, USER_KW) => {
-            if p.nth_at(2, MAPPING_KW) {
+            if at_user_mapping(p) {
                 Some(drop_user_mapping(p))
             } else {
                 Some(drop_user(p))
@@ -8413,10 +8682,10 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         }
         (DROP_KW, VIEW_KW) => Some(drop_view(p)),
         (END_KW, _) if r.begin_end_allowed => Some(commit(p)),
-        (EXECUTE_KW, _) => Some(execute(p)),
+        (EXECUTE_KW, _) => Some(execute(p, r.semi_allowed)),
         (EXPLAIN_KW, _) => Some(explain(p)),
         (FETCH_KW, _) => Some(fetch(p)),
-        (GRANT_KW, _) => Some(grant(p)),
+        (GRANT_KW, _) => Some(grant(p, true)),
         (IMPORT_KW, FOREIGN_KW) => Some(import_foreign_schema(p)),
         (INSERT_KW, _) => Some(insert(p, None, r.semi_allowed)),
         (L_PAREN, _) if p.nth_at_ts(1, PAREN_SELECT_FIRST) => {
@@ -8436,15 +8705,17 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
         (MERGE_KW, _) => Some(merge(p, None, r.semi_allowed)),
         (MOVE_KW, _) => Some(move_(p)),
         (NOTIFY_KW, _) => Some(notify(p)),
-        (PREPARE_KW, TRANSACTION_KW) => Some(prepare_transaction(p)),
+        (PREPARE_KW, TRANSACTION_KW) if !matches!(p.nth(2), AS_KW | L_PAREN) => {
+            Some(prepare_transaction(p))
+        }
         (PREPARE_KW, _) => Some(prepare(p)),
         (REPACK_KW, _) => Some(repack(p)),
         (REASSIGN_KW, _) => Some(reassign(p)),
         (REFRESH_KW, _) => Some(refresh(p)),
         (REINDEX_KW, _) => Some(reindex(p)),
         (RELEASE_KW, _) => Some(release(p)),
-        (RESET_KW, ROLE_KW) => Some(reset_role(p)),
-        (RESET_KW, SESSION_KW) => Some(reset_session_auth(p)),
+        (RESET_KW, ROLE_KW) if !p.nth_at(2, DOT) => Some(reset_role(p)),
+        (RESET_KW, SESSION_KW) if p.nth_at(2, AUTHORIZATION_KW) => Some(reset_session_auth(p)),
         (RESET_KW, _) => Some(reset(p)),
         (REVOKE_KW, _) => Some(revoke(p)),
         (ROLLBACK_KW, _) => Some(rollback(p)),
@@ -8458,20 +8729,30 @@ pub(crate) fn stmt(p: &mut Parser, r: &StmtRestrictions) -> Option<CompletedMark
                 ..SelectRestrictions::default()
             },
         ),
-        (SET_KW, CONSTRAINTS_KW) => Some(set_constraints(p)),
+        (SET_KW, _) if p.nth_at(2, DOT) => Some(set(p)),
+        (SET_KW, CONSTRAINTS_KW) if !p.nth_at_ts(2, SET_SCOPE_FOLLOW) => Some(set_constraints(p)),
         (SET_KW, LOCAL_KW) => match p.nth(2) {
-            ROLE_KW => Some(set_role(p)),
-            SESSION_KW => Some(set_session_auth(p)),
+            ROLE_KW if !at_generic_set_role(p, 3) => Some(set_role(p)),
+            SESSION_KW if p.nth_at(3, CHARACTERISTICS_KW) && p.nth_at(4, AS_KW) => {
+                Some(set_transaction(p))
+            }
+            SESSION_KW if p.nth_at(3, AUTHORIZATION_KW) => Some(set_session_auth(p)),
+            TRANSACTION_KW if !p.nth_at_ts(3, SET_SCOPE_FOLLOW) => Some(set_transaction(p)),
             _ => Some(set(p)),
         },
-        (SET_KW, ROLE_KW) => Some(set_role(p)),
+        (SET_KW, ROLE_KW) if !at_generic_set_role(p, 2) => Some(set_role(p)),
         (SET_KW, SESSION_KW) => match p.nth(2) {
-            AUTHORIZATION_KW | SESSION_KW => Some(set_session_auth(p)),
-            CHARACTERISTICS_KW => Some(set_transaction(p)),
-            ROLE_KW => Some(set_role(p)),
+            SESSION_KW if p.nth_at(3, CHARACTERISTICS_KW) && p.nth_at(4, AS_KW) => {
+                Some(set_transaction(p))
+            }
+            SESSION_KW if p.nth_at(3, AUTHORIZATION_KW) => Some(set_session_auth(p)),
+            AUTHORIZATION_KW => Some(set_session_auth(p)),
+            CHARACTERISTICS_KW if p.nth_at(3, AS_KW) => Some(set_transaction(p)),
+            TRANSACTION_KW if !p.nth_at_ts(3, SET_SCOPE_FOLLOW) => Some(set_transaction(p)),
+            ROLE_KW if !at_generic_set_role(p, 3) => Some(set_role(p)),
             _ => Some(set(p)),
         },
-        (SET_KW, TRANSACTION_KW) => Some(set_transaction(p)),
+        (SET_KW, TRANSACTION_KW) if !p.nth_at_ts(2, SET_SCOPE_FOLLOW) => Some(set_transaction(p)),
         (SET_KW, _) => Some(set(p)),
         (SHOW_KW, _) => Some(show(p)),
         (START_KW, TRANSACTION_KW) => Some(begin(p)),
@@ -8510,13 +8791,17 @@ fn empty_stmt(p: &mut Parser<'_>) -> CompletedMarker {
 // ALTER STATISTICS name OWNER TO { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }
 // ALTER STATISTICS name RENAME TO new_name
 // ALTER STATISTICS name SET SCHEMA new_schema
-// ALTER STATISTICS name SET STATISTICS { new_target | DEFAULT }
+// ALTER STATISTICS [ IF EXISTS ] name SET STATISTICS { new_target | DEFAULT }
 fn alter_statistics(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(ALTER_KW) && p.nth_at(1, STATISTICS_KW));
     let m = p.start();
     p.bump(ALTER_KW);
     p.bump(STATISTICS_KW);
+    let if_exists = opt_if_exists(p).is_some();
     statistics_ref(p);
+    if if_exists && !(p.at(SET_KW) && p.nth_at(1, STATISTICS_KW)) {
+        p.error("expected `set statistics`");
+    }
     match p.current() {
         OWNER_KW => {
             owner_to(p);
@@ -8567,10 +8852,7 @@ fn alter_server(p: &mut Parser<'_>) -> CompletedMarker {
         _ => {
             let mut found_option = false;
             if p.at(VERSION_KW) {
-                let m = p.start();
-                p.bump(VERSION_KW);
-                string_literal(p);
-                m.complete(p, SERVER_VERSION);
+                server_version(p);
                 found_option = true;
             }
             found_option |= opt_alter_option_list(p);
@@ -8606,6 +8888,39 @@ fn alter_sequence(p: &mut Parser<'_>) -> CompletedMarker {
         SET_KW if p.nth_at(1, SCHEMA_KW) => {
             set_schema(p);
         }
+        SET_KW | OWNER_KW => {
+            let m = p.start();
+            alter_cmd_list(p, ALTER_SEQUENCE_CMD_FIRST, opt_alter_sequence_cmd);
+            m.complete(p, ALTER_SEQUENCE_CMD_LIST);
+        }
+        RENAME_KW => {
+            rename_to(p, SEQUENCE_RENAME_TO, sequence);
+        }
+        _ => {
+            let m = p.start();
+            let mut found_option = false;
+            while !p.at(EOF) {
+                if opt_sequence_option(p).is_none() {
+                    break;
+                }
+                found_option = true;
+            }
+            if found_option {
+                m.complete(p, ALTER_SEQUENCE_OPTIONS);
+            } else {
+                m.abandon(p);
+                p.error("expected `alter sequence` option");
+            }
+        }
+    }
+    p.eat(SEMICOLON);
+    m.complete(p, ALTER_SEQUENCE)
+}
+
+const ALTER_SEQUENCE_CMD_FIRST: TokenSet = TokenSet::new(&[SET_KW, OWNER_KW]);
+
+fn opt_alter_sequence_cmd(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    match p.current() {
         SET_KW => {
             let m = p.start();
             p.bump(SET_KW);
@@ -8617,29 +8932,34 @@ fn alter_sequence(p: &mut Parser<'_>) -> CompletedMarker {
                 p.error("expected `logged` or `unlogged`");
                 SET_LOGGED
             };
-            m.complete(p, kind);
+            Some(m.complete(p, kind))
         }
-        OWNER_KW => {
-            owner_to(p);
+        OWNER_KW => Some(owner_to(p)),
+        _ => None,
+    }
+}
+
+fn alter_cmd_list(
+    p: &mut Parser<'_>,
+    first: TokenSet,
+    cmd: fn(&mut Parser<'_>) -> Option<CompletedMarker>,
+) {
+    while !p.at(EOF) {
+        if cmd(p).is_none() {
+            break;
         }
-        RENAME_KW => {
-            rename_to(p, SEQUENCE_RENAME_TO, sequence);
+        if p.at(COMMA) && matches!(p.nth(1), EOF | SEMICOLON) {
+            p.err_and_bump("unexpected trailing `,`");
+            break;
         }
-        _ => {
-            let mut found_option = false;
-            while !p.at(EOF) {
-                if opt_sequence_option(p).is_none() {
-                    break;
-                }
-                found_option = true;
-            }
-            if !found_option {
-                p.error("expected `alter sequence` option");
+        if !p.eat(COMMA) {
+            if p.at_ts(first) {
+                p.error("missing comma");
+            } else {
+                break;
             }
         }
     }
-    p.eat(SEMICOLON);
-    m.complete(p, ALTER_SEQUENCE)
 }
 
 // ALTER SCHEMA name RENAME TO new_name
@@ -8716,7 +9036,7 @@ fn alter_routine(p: &mut Parser<'_>) -> CompletedMarker {
         OWNER_KW => {
             owner_to(p);
         }
-        SET_KW if p.nth_at(1, SCHEMA_KW) => {
+        SET_KW if p.nth_at(1, SCHEMA_KW) && !p.nth_at_ts(2, SET_SCHEMA_GENERIC_FOLLOW) => {
             set_schema(p);
         }
         NO_KW | DEPENDS_KW => {
@@ -8724,9 +9044,9 @@ fn alter_routine(p: &mut Parser<'_>) -> CompletedMarker {
         }
         _ => {
             func_option_list(p, FuncOptionListKind::OptionsOnly);
+            p.eat(RESTRICT_KW);
         }
     }
-    p.eat(RESTRICT_KW);
     p.eat(SEMICOLON);
     m.complete(p, ALTER_ROUTINE)
 }
@@ -8838,7 +9158,6 @@ fn alter_publication(p: &mut Parser<'_>) -> CompletedMarker {
             while !p.at(EOF) && p.eat(COMMA) {
                 set_all_publication_object(p);
             }
-            opt_except_table_clause(p);
             m.complete(p, SET_ALL_PUBLICATION_OBJECT_LIST);
         }
         SET_KW => {
@@ -8894,7 +9213,7 @@ fn alter_procedure(p: &mut Parser<'_>) -> CompletedMarker {
         OWNER_KW => {
             owner_to(p);
         }
-        SET_KW if p.nth_at(1, SCHEMA_KW) => {
+        SET_KW if p.nth_at(1, SCHEMA_KW) && !p.nth_at_ts(2, SET_SCHEMA_GENERIC_FOLLOW) => {
             set_schema(p);
         }
         DEPENDS_KW | NO_KW => {
@@ -8919,6 +9238,7 @@ fn alter_policy(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(ALTER_KW);
     p.bump(POLICY_KW);
+    opt_if_exists(p);
     policy_ref(p);
     on_table(p);
     if p.at(RENAME_KW) {
@@ -9152,7 +9472,7 @@ fn alter_materialized_view(p: &mut Parser<'_>) -> CompletedMarker {
                 depends_on_extension(p);
             }
             ALTER_KW | CLUSTER_KW | SET_KW | RESET_KW | OWNER_KW => {
-                opt_alter_table_action_list(p);
+                alter_table_action_list(p);
             }
             _ => {
                 p.error("expected `rename`, `set schema`, `depends`, `no depends`, `alter`, `cluster`, `set`, `reset`, or `owner`");
@@ -9178,7 +9498,11 @@ fn depends_on_extension(p: &mut Parser<'_>) {
     m.complete(p, kind);
 }
 
-fn opt_alter_table_action_list(p: &mut Parser<'_>) {
+fn alter_table_action_list(p: &mut Parser<'_>) {
+    if !p.at_ts(ALTER_TABLE_ACTION_FIRST) {
+        p.error("expected an action");
+        return;
+    }
     while !p.at(EOF) {
         if opt_alter_table_action(p).is_none() {
             break;
@@ -9262,15 +9586,8 @@ fn alter_index(p: &mut Parser<'_>) -> CompletedMarker {
             RENAME_KW => {
                 rename_to(p, INDEX_RENAME_TO, index);
             }
-            SET_KW if p.nth_at(1, L_PAREN) => {
-                set_options(p);
-            }
-            SET_KW => {
-                let m = p.start();
-                p.bump(SET_KW);
-                p.expect(TABLESPACE_KW);
-                tablespace_ref(p);
-                m.complete(p, SET_TABLESPACE);
+            SET_KW | RESET_KW | ALTER_KW | OWNER_KW => {
+                alter_cmd_list(p, ALTER_INDEX_CMD_FIRST, opt_alter_index_cmd);
             }
             ATTACH_KW => {
                 let m = p.start();
@@ -9292,36 +9609,55 @@ fn alter_index(p: &mut Parser<'_>) -> CompletedMarker {
                 extension_ref(p);
                 m.complete(p, kind);
             }
-            RESET_KW => {
-                reset_options(p);
-            }
-            ALTER_KW => {
-                let m = p.start();
-                p.bump(ALTER_KW);
-                p.eat(COLUMN_KW);
-                if p.at_ts(COLUMN_FIRST) && p.nth_at(1, SET_KW) && p.nth_at(2, L_PAREN) {
-                    column_name_ref(p);
-                } else {
-                    uint_literal(p);
-                }
-                if p.at(SET_KW) && p.nth_at(1, L_PAREN) {
-                    set_options(p);
-                } else {
-                    let m = p.start();
-                    p.expect(SET_KW);
-                    p.expect(STATISTICS_KW);
-                    int_literal(p);
-                    m.complete(p, SET_STATISTICS);
-                }
-                m.complete(p, ALTER_SET_STATISTICS);
-            }
             _ => {
-                p.error("expected `rename`, `set`, `attach`, `depends`, `reset`, or `alter`");
+                p.error(
+                    "expected `rename`, `set`, `attach`, `depends`, `reset`, `alter`, or `owner`",
+                );
             }
         }
     }
     p.eat(SEMICOLON);
     m.complete(p, ALTER_INDEX)
+}
+
+const ALTER_INDEX_CMD_FIRST: TokenSet = TokenSet::new(&[SET_KW, RESET_KW, ALTER_KW, OWNER_KW]);
+
+fn opt_alter_index_cmd(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    match p.current() {
+        SET_KW if p.nth_at(1, L_PAREN) => Some(set_options(p)),
+        SET_KW => {
+            let m = p.start();
+            p.bump(SET_KW);
+            p.expect(TABLESPACE_KW);
+            tablespace_ref(p);
+            Some(m.complete(p, SET_TABLESPACE))
+        }
+        RESET_KW => Some(reset_options(p)),
+        ALTER_KW => {
+            let m = p.start();
+            p.bump(ALTER_KW);
+            p.eat(COLUMN_KW);
+            if p.at_ts(COLUMN_FIRST) && p.nth_at(1, SET_KW) && p.nth_at(2, L_PAREN) {
+                column_name_ref(p);
+            } else {
+                uint_literal(p);
+            }
+            if p.at(SET_KW) && p.nth_at(1, L_PAREN) {
+                set_options(p);
+            } else {
+                let m = p.start();
+                p.expect(SET_KW);
+                p.expect(STATISTICS_KW);
+                if !p.eat(DEFAULT_KW) {
+                    int_literal(p);
+                }
+                m.complete(p, SET_STATISTICS);
+            }
+            Some(m.complete(p, ALTER_SET_STATISTICS))
+        }
+        OWNER_KW => Some(owner_to(p)),
+        _ => None,
+    }
 }
 
 // ALTER GROUP role_specification ADD USER user_name [, ... ]
@@ -9396,7 +9732,7 @@ fn alter_function(p: &mut Parser<'_>) -> CompletedMarker {
         OWNER_KW => {
             owner_to(p);
         }
-        SET_KW if p.nth_at(1, SCHEMA_KW) => {
+        SET_KW if p.nth_at(1, SCHEMA_KW) && !p.nth_at_ts(2, SET_SCHEMA_GENERIC_FOLLOW) => {
             set_schema(p);
         }
         DEPENDS_KW | NO_KW => {
@@ -9404,9 +9740,9 @@ fn alter_function(p: &mut Parser<'_>) -> CompletedMarker {
         }
         _ => {
             func_option_list(p, FuncOptionListKind::OptionsOnly);
+            p.eat(RESTRICT_KW);
         }
     }
-    p.eat(RESTRICT_KW);
     p.eat(SEMICOLON);
     m.complete(p, ALTER_FUNCTION)
 }
@@ -9463,7 +9799,7 @@ fn alter_foreign_table(p: &mut Parser<'_>) -> CompletedMarker {
             set_schema(p);
         }
         _ => {
-            opt_alter_table_action_list(p);
+            alter_table_action_list(p);
         }
     }
     p.eat(SEMICOLON);
@@ -9639,7 +9975,42 @@ fn opt_update_to(p: &mut Parser<'_>) {
 
 fn extension_member_object(p: &mut Parser<'_>) {
     let m = p.start();
-    match p.current() {
+    let kind = match p.current() {
+        OPERATOR_KW if !matches!(p.nth(1), CLASS_KW | FAMILY_KW) => {
+            p.bump(OPERATOR_KW);
+            qual_op(p);
+            p.expect(L_PAREN);
+            type_name(p);
+            p.expect(COMMA);
+            type_name(p);
+            p.expect(R_PAREN);
+            Some(OBJECT_OPERATOR)
+        }
+        PROPERTY_KW => {
+            p.bump(PROPERTY_KW);
+            p.expect(GRAPH_KW);
+            property_graph_ref(p);
+            Some(OBJECT_PROPERTY_GRAPH)
+        }
+        TEXT_KW => text_search_object(p),
+        _ => {
+            let kind = opt_object(p).or_else(|| opt_member_object(p));
+            if kind.is_none() {
+                p.error("expected valid extension member object type");
+            }
+            kind
+        }
+    };
+    match kind {
+        Some(kind) => {
+            m.complete(p, kind);
+        }
+        None => m.abandon(p),
+    }
+}
+
+fn opt_object(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    let kind = match p.current() {
         DOMAIN_KW | TYPE_KW => {
             let is_domain = p.at(DOMAIN_KW);
             let kind = if is_domain {
@@ -9648,132 +10019,127 @@ fn extension_member_object(p: &mut Parser<'_>) {
                 OBJECT_TYPE
             };
             p.bump_any();
-            if is_domain {
-                domain_ref(p);
-            } else {
-                type_name_ref(p);
-            }
-            m.complete(p, kind);
+            setof_not_allowed(p);
+            type_name(p);
+            kind
         }
         TABLE_KW => {
             p.bump(TABLE_KW);
             table_name_ref(p);
-            m.complete(p, OBJECT_TABLE);
+            OBJECT_TABLE
         }
         VIEW_KW => {
             p.bump(VIEW_KW);
             view_ref(p);
-            m.complete(p, OBJECT_VIEW);
-        }
-        INDEX_KW => {
-            p.bump(INDEX_KW);
-            index_ref(p);
-            m.complete(p, OBJECT_INDEX);
+            OBJECT_VIEW
         }
         SEQUENCE_KW => {
             p.bump(SEQUENCE_KW);
             sequence_ref(p);
-            m.complete(p, OBJECT_SEQUENCE);
-        }
-        COLLATION_KW => {
-            p.bump(COLLATION_KW);
-            collation_ref(p);
-            m.complete(p, OBJECT_COLLATION);
-        }
-        CONVERSION_KW => {
-            p.bump(CONVERSION_KW);
-            conversion_ref(p);
-            m.complete(p, OBJECT_CONVERSION);
-        }
-        STATISTICS_KW => {
-            p.bump(STATISTICS_KW);
-            statistics_ref(p);
-            m.complete(p, OBJECT_STATISTICS);
+            OBJECT_SEQUENCE
         }
         DATABASE_KW => {
             p.bump(DATABASE_KW);
             database_ref(p);
-            m.complete(p, OBJECT_DATABASE);
-        }
-        EXTENSION_KW => {
-            p.bump(EXTENSION_KW);
-            extension_ref(p);
-            m.complete(p, OBJECT_EXTENSION);
+            OBJECT_DATABASE
         }
         PUBLICATION_KW => {
             p.bump(PUBLICATION_KW);
             publication_ref(p);
-            m.complete(p, OBJECT_PUBLICATION);
+            OBJECT_PUBLICATION
         }
         ROLE_KW => {
             p.bump(ROLE_KW);
             role_ref(p);
-            m.complete(p, OBJECT_ROLE);
+            OBJECT_ROLE
         }
         SCHEMA_KW => {
             p.bump(SCHEMA_KW);
             schema_ref(p);
-            m.complete(p, OBJECT_SCHEMA);
-        }
-        SERVER_KW => {
-            p.bump(SERVER_KW);
-            server_ref(p);
-            m.complete(p, OBJECT_SERVER);
+            OBJECT_SCHEMA
         }
         SUBSCRIPTION_KW => {
             p.bump(SUBSCRIPTION_KW);
             subscription_ref(p);
-            m.complete(p, OBJECT_SUBSCRIPTION);
+            OBJECT_SUBSCRIPTION
         }
         TABLESPACE_KW => {
             p.bump(TABLESPACE_KW);
             tablespace_ref(p);
-            m.complete(p, OBJECT_TABLESPACE);
-        }
-        ACCESS_KW => {
-            p.bump(ACCESS_KW);
-            p.expect(METHOD_KW);
-            access_method_ref(p);
-            m.complete(p, OBJECT_ACCESS_METHOD);
-        }
-        AGGREGATE_KW => {
-            p.bump(AGGREGATE_KW);
-            aggregate(p);
-            m.complete(p, OBJECT_AGGREGATE);
-        }
-        CAST_KW => {
-            p.bump(CAST_KW);
-            cast_sig(p);
-            m.complete(p, OBJECT_CAST);
+            OBJECT_TABLESPACE
         }
         EVENT_KW => {
             p.bump(EVENT_KW);
             p.expect(TRIGGER_KW);
             event_trigger_ref(p);
-            m.complete(p, OBJECT_EVENT_TRIGGER);
-        }
-        FOREIGN_KW => {
-            p.bump(FOREIGN_KW);
-            let kind = if p.eat(DATA_KW) {
-                p.expect(WRAPPER_KW);
-                foreign_data_wrapper_ref(p);
-                OBJECT_FOREIGN_DATA_WRAPPER
-            } else {
-                p.expect(TABLE_KW);
-                table_name_ref(p);
-                OBJECT_FOREIGN_TABLE
-            };
-            m.complete(p, kind);
-        }
-        FUNCTION_KW | PROCEDURE_KW | ROUTINE_KW => {
-            let kind = routine_sig_with_keyword(p);
-            m.complete(p, kind);
+            OBJECT_EVENT_TRIGGER
         }
         MATERIALIZED_KW => {
             p.bump(MATERIALIZED_KW);
             p.expect(VIEW_KW);
             view_ref(p);
-            m.complete(p, OBJECT_MATERIALIZED_VIEW);
+            OBJECT_MATERIALIZED_VIEW
+        }
+        FUNCTION_KW | PROCEDURE_KW | ROUTINE_KW => routine_sig_with_keyword(p),
+        AGGREGATE_KW => {
+            p.bump(AGGREGATE_KW);
+            aggregate(p);
+            OBJECT_AGGREGATE
+        }
+        // [ PROCEDURAL ] LANGUAGE object_name
+        LANGUAGE_KW | PROCEDURAL_KW => {
+            p.eat(PROCEDURAL_KW);
+            p.expect(LANGUAGE_KW);
+            language_ref(p);
+            OBJECT_LANGUAGE
+        }
+        _ => return None,
+    };
+    Some(kind)
+}
+
+fn opt_member_object(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    let kind = match p.current() {
+        INDEX_KW => {
+            p.bump(INDEX_KW);
+            index_ref(p);
+            OBJECT_INDEX
+        }
+        COLLATION_KW => {
+            p.bump(COLLATION_KW);
+            collation_ref(p);
+            OBJECT_COLLATION
+        }
+        CONVERSION_KW => {
+            p.bump(CONVERSION_KW);
+            conversion_ref(p);
+            OBJECT_CONVERSION
+        }
+        STATISTICS_KW => {
+            p.bump(STATISTICS_KW);
+            statistics_ref(p);
+            OBJECT_STATISTICS
+        }
+        EXTENSION_KW => {
+            p.bump(EXTENSION_KW);
+            extension_ref(p);
+            OBJECT_EXTENSION
+        }
+        SERVER_KW => {
+            p.bump(SERVER_KW);
+            server_ref(p);
+            OBJECT_SERVER
+        }
+        ACCESS_KW => {
+            p.bump(ACCESS_KW);
+            p.expect(METHOD_KW);
+            access_method_ref(p);
+            OBJECT_ACCESS_METHOD
+        }
+        CAST_KW => {
+            p.bump(CAST_KW);
+            cast_sig(p);
+            OBJECT_CAST
         }
         OPERATOR_KW if matches!(p.nth(1), CLASS_KW | FAMILY_KW) => {
             p.bump(OPERATOR_KW);
@@ -9786,55 +10152,7 @@ fn extension_member_object(p: &mut Parser<'_>) {
                 OBJECT_OPERATOR_CLASS
             };
             opt_using_method(p);
-            m.complete(p, kind);
-        }
-        OPERATOR_KW => {
-            p.bump(OPERATOR_KW);
-            qual_op(p);
-            p.expect(L_PAREN);
-            type_name(p);
-            p.expect(COMMA);
-            type_name(p);
-            p.expect(R_PAREN);
-            m.complete(p, OBJECT_OPERATOR);
-        }
-        LANGUAGE_KW | PROCEDURAL_KW => {
-            p.eat(PROCEDURAL_KW);
-            p.expect(LANGUAGE_KW);
-            language_ref(p);
-            m.complete(p, OBJECT_LANGUAGE);
-        }
-        TEXT_KW => {
-            p.bump(TEXT_KW);
-            p.expect(SEARCH_KW);
-            match p.current() {
-                CONFIGURATION_KW => {
-                    p.bump(CONFIGURATION_KW);
-                    text_search_configuration_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_CONFIG);
-                }
-                DICTIONARY_KW => {
-                    p.bump(DICTIONARY_KW);
-                    text_search_dictionary_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_DICT);
-                }
-                PARSER_KW => {
-                    p.bump(PARSER_KW);
-                    text_search_parser_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_PARSER);
-                }
-                TEMPLATE_KW => {
-                    p.bump(TEMPLATE_KW);
-                    text_search_template_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_TEMPLATE);
-                }
-                _ => {
-                    p.error(
-                        "expected `configuration`, `dictionary`, `parser`, or `template` after `text search`",
-                    );
-                    m.abandon(p);
-                }
-            }
+            kind
         }
         TRANSFORM_KW => {
             p.bump(TRANSFORM_KW);
@@ -9842,11 +10160,54 @@ fn extension_member_object(p: &mut Parser<'_>) {
             type_name(p);
             p.expect(LANGUAGE_KW);
             language_ref(p);
-            m.complete(p, OBJECT_TRANSFORM);
+            OBJECT_TRANSFORM
+        }
+        FOREIGN_KW => {
+            p.bump(FOREIGN_KW);
+            if p.eat(DATA_KW) {
+                p.expect(WRAPPER_KW);
+                foreign_data_wrapper_ref(p);
+                OBJECT_FOREIGN_DATA_WRAPPER
+            } else {
+                p.expect(TABLE_KW);
+                table_name_ref(p);
+                OBJECT_FOREIGN_TABLE
+            }
+        }
+        _ => return None,
+    };
+    Some(kind)
+}
+
+fn text_search_object(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    p.bump(TEXT_KW);
+    p.expect(SEARCH_KW);
+    match p.current() {
+        CONFIGURATION_KW => {
+            p.bump(CONFIGURATION_KW);
+            text_search_configuration_ref(p);
+            Some(OBJECT_TEXT_SEARCH_CONFIG)
+        }
+        DICTIONARY_KW => {
+            p.bump(DICTIONARY_KW);
+            text_search_dictionary_ref(p);
+            Some(OBJECT_TEXT_SEARCH_DICT)
+        }
+        PARSER_KW => {
+            p.bump(PARSER_KW);
+            text_search_parser_ref(p);
+            Some(OBJECT_TEXT_SEARCH_PARSER)
+        }
+        TEMPLATE_KW => {
+            p.bump(TEMPLATE_KW);
+            text_search_template_ref(p);
+            Some(OBJECT_TEXT_SEARCH_TEMPLATE)
         }
         _ => {
-            p.error("expected valid extension member object type");
-            m.abandon(p);
+            p.error(
+                "expected `configuration`, `dictionary`, `parser`, or `template` after `text search`",
+            );
+            None
         }
     }
 }
@@ -10077,23 +10438,28 @@ fn alter_default_privileges(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(ALTER_KW);
     p.bump(DEFAULT_KW);
     p.bump(PRIVILEGES_KW);
-    // [ FOR { ROLE | USER } target_role [, ...] ]
-    if p.at(FOR_KW) {
-        let m = p.start();
-        p.bump(FOR_KW);
-        if !p.eat(ROLE_KW) && !p.eat(USER_KW) {
-            p.error("expected `role` or `user`");
+    while !p.at(EOF) {
+        match p.current() {
+            // [ FOR { ROLE | USER } target_role [, ...] ]
+            FOR_KW => {
+                let m = p.start();
+                p.bump(FOR_KW);
+                if !p.eat(ROLE_KW) && !p.eat(USER_KW) {
+                    p.error("expected `role` or `user`");
+                }
+                role_list(p);
+                m.complete(p, FOR_ROLES);
+            }
+            // [ IN SCHEMA schema_name [, ...] ]
+            IN_KW => {
+                let m = p.start();
+                p.bump(IN_KW);
+                p.expect(SCHEMA_KW);
+                schema_ref_list(p);
+                m.complete(p, IN_SCHEMAS);
+            }
+            _ => break,
         }
-        role_list(p);
-        m.complete(p, FOR_ROLES);
-    }
-    // [ IN SCHEMA schema_name [, ...] ]
-    if p.at(IN_KW) {
-        let m = p.start();
-        p.bump(IN_KW);
-        p.expect(SCHEMA_KW);
-        schema_ref_list(p);
-        m.complete(p, IN_SCHEMAS);
     }
     match p.current() {
         GRANT_KW => {
@@ -10105,7 +10471,7 @@ fn alter_default_privileges(p: &mut Parser<'_>) -> CompletedMarker {
             p.expect(TO_KW);
             role_list(p);
             if p.at(WITH_KW) {
-                grant_with_clause(p);
+                grant_with_clause(p, true);
             }
             m.complete(p, GRANT_DEFAULT_PRIVILEGES);
         }
@@ -10181,22 +10547,17 @@ fn alter_database(p: &mut Parser<'_>) -> CompletedMarker {
         RENAME_KW => {
             rename_to(p, DATABASE_RENAME_TO, database);
         }
-        OWNER_KW => {
+        OWNER_KW if p.nth_at(1, TO_KW) => {
             owner_to(p);
         }
-        SET_KW if p.nth_at(1, TABLESPACE_KW) => {
+        SET_KW if p.nth_at(1, TABLESPACE_KW) && !p.nth_at_ts(2, SET_SCOPE_FOLLOW) => {
             set_tablespace(p);
         }
         SET_KW => {
             set_configuration_param(p);
         }
         RESET_KW => {
-            let m = p.start();
-            p.bump(RESET_KW);
-            if !p.eat(ALL_KW) {
-                config_parameter_ref(p);
-            }
-            m.complete(p, RESET_CONFIG_PARAM);
+            reset_config_param(p);
         }
         REFRESH_KW => {
             let m = p.start();
@@ -10396,6 +10757,12 @@ fn alter_subscription(p: &mut Parser<'_>) -> CompletedMarker {
             publication_ref_list(p);
             opt_with_params(p);
             m.complete(p, DROP_SUBSCRIPTION_PUBLICATION);
+        }
+        REFRESH_KW if p.nth_at(1, SEQUENCES_KW) => {
+            let m = p.start();
+            p.bump(REFRESH_KW);
+            p.bump(SEQUENCES_KW);
+            m.complete(p, REFRESH_SEQUENCES);
         }
         REFRESH_KW => {
             let m = p.start();
@@ -10727,6 +11094,15 @@ fn domain_ref_list(p: &mut Parser<'_>) {
     }
 }
 
+fn type_name_list(p: &mut Parser<'_>) {
+    setof_not_allowed(p);
+    type_name(p);
+    while !p.at(EOF) && p.eat(COMMA) {
+        setof_not_allowed(p);
+        type_name(p);
+    }
+}
+
 fn type_name_ref_list(p: &mut Parser<'_>) {
     type_name_ref(p);
     while !p.at(EOF) && p.eat(COMMA) {
@@ -10766,6 +11142,13 @@ fn constraint_name_ref_list(p: &mut Parser<'_>) {
     constraint_name_ref(p);
     while !p.at(EOF) && p.eat(COMMA) {
         constraint_name_ref(p);
+    }
+}
+
+fn ref_list(p: &mut Parser<'_>, item: fn(&mut Parser<'_>)) {
+    item(p);
+    while !p.at(EOF) && p.eat(COMMA) {
+        item(p);
     }
 }
 
@@ -10903,7 +11286,7 @@ fn alter_type_attribute_action(p: &mut Parser<'_>) {
         p.expect(ATTRIBUTE_KW);
         composite_field_ref(p);
         if p.eat(SET_KW) {
-            p.eat(DATA_KW);
+            p.expect(DATA_KW);
         }
         p.expect(TYPE_KW);
         type_name(p);
@@ -11034,27 +11417,25 @@ fn alter_user(p: &mut Parser<'_>) -> CompletedMarker {
     if !p.eat(ALL_KW) {
         role_ref(p);
     }
-    // be careful of the case where we're at the IN of IN DATABASE
-    if p.at(WITH_KW) || (p.at_ts(ROLE_OPTION_FIRST) && !p.nth_at(1, DATABASE_KW)) {
-        opt_role_option_list(p);
-        return m.complete(p, ALTER_USER);
-    }
-    // RENAME TO new_name
-    if p.at(RENAME_KW) {
-        rename_to(p, ROLE_RENAME_TO, |p| {
-            role(p);
-        });
-        return m.complete(p, ALTER_USER);
-    }
-    opt_in_database(p);
     match p.current() {
-        SET_KW => {
-            set_configuration_param(p);
+        RENAME_KW => {
+            rename_to(p, ROLE_RENAME_TO, |p| {
+                role(p);
+            });
         }
-        RESET_KW => {
-            reset_config_param(p);
+        IN_KW | SET_KW | RESET_KW => {
+            opt_in_database(p);
+            match p.current() {
+                SET_KW => set_configuration_param(p),
+                RESET_KW => {
+                    reset_config_param(p);
+                }
+                _ => p.error("expected `set` or `reset`"),
+            }
         }
-        _ => p.error("expected `set` or `reset`"),
+        _ => {
+            opt_role_option_list(p);
+        }
     }
     p.eat(SEMICOLON);
     m.complete(p, ALTER_USER)
@@ -11070,7 +11451,7 @@ fn alter_user_mapping(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(USER_KW);
     p.bump(MAPPING_KW);
     p.expect(FOR_KW);
-    role_ref(p);
+    user_mapping_role(p);
     server_clause(p);
     if !opt_alter_option_list(p) {
         p.error("expected options");
@@ -11101,18 +11482,18 @@ fn opt_alter_option(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     }
     let m = p.start();
     let kind = match p.current() {
-        DROP_KW => {
+        DROP_KW if !p.nth_at_ts(1, STRING_FIRST) => {
             p.bump(DROP_KW);
             foreign_option_name(p);
             DROP_FOREIGN_OPTION
         }
-        SET_KW => {
+        SET_KW if !p.nth_at_ts(1, STRING_FIRST) => {
             p.bump(SET_KW);
             foreign_option_name(p);
             string_literal(p);
             SET_FOREIGN_OPTION
         }
-        ADD_KW => {
+        ADD_KW if !p.nth_at_ts(1, STRING_FIRST) => {
             p.bump(ADD_KW);
             foreign_option_name(p);
             string_literal(p);
@@ -11143,6 +11524,28 @@ fn alter_view(p: &mut Parser<'_>) -> CompletedMarker {
     opt_if_exists(p);
     view_ref(p);
     match p.current() {
+        RENAME_KW if p.nth_at(1, TO_KW) => {
+            rename_to(p, VIEW_RENAME_TO, view);
+        }
+        RENAME_KW => {
+            rename_column(p);
+        }
+        SET_KW if p.nth_at(1, SCHEMA_KW) => {
+            set_schema(p);
+        }
+        ALTER_KW | OWNER_KW | SET_KW | RESET_KW => {
+            alter_cmd_list(p, ALTER_VIEW_CMD_FIRST, opt_alter_view_cmd);
+        }
+        _ => p.error("expected `alter`, `owner`, `rename`, or `set`"),
+    }
+    p.eat(SEMICOLON);
+    m.complete(p, ALTER_VIEW)
+}
+
+const ALTER_VIEW_CMD_FIRST: TokenSet = TokenSet::new(&[ALTER_KW, OWNER_KW, SET_KW, RESET_KW]);
+
+fn opt_alter_view_cmd(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    match p.current() {
         ALTER_KW => {
             let m = p.start();
             p.bump(ALTER_KW);
@@ -11164,30 +11567,13 @@ fn alter_view(p: &mut Parser<'_>) -> CompletedMarker {
             } else {
                 p.error("expected `set` or `drop`");
             }
-            m.complete(p, ALTER_VIEW_COLUMN);
+            Some(m.complete(p, ALTER_VIEW_COLUMN))
         }
-        OWNER_KW => {
-            owner_to(p);
-        }
-        RENAME_KW if p.nth_at(1, TO_KW) => {
-            rename_to(p, VIEW_RENAME_TO, view);
-        }
-        RENAME_KW => {
-            rename_column(p);
-        }
-        SET_KW if p.nth_at(1, SCHEMA_KW) => {
-            set_schema(p);
-        }
-        SET_KW => {
-            set_options(p);
-        }
-        RESET_KW => {
-            reset_options(p);
-        }
-        _ => p.error("expected `alter`, `owner`, `rename`, or `set`"),
+        OWNER_KW => Some(owner_to(p)),
+        SET_KW if !p.nth_at(1, SCHEMA_KW) => Some(set_options(p)),
+        RESET_KW => Some(reset_options(p)),
+        _ => None,
     }
-    p.eat(SEMICOLON);
-    m.complete(p, ALTER_VIEW)
 }
 
 // ANALYZE [ ( option [, ...] ) ] [ table_and_columns [, ...] ]
@@ -11279,151 +11665,23 @@ fn opt_option_list(p: &mut Parser<'_>) {
 //   [ [ argmode ] [ argname ] argtype [ , ... ] ] ORDER BY [ argmode ] [ argname ] argtype [ , ... ]
 fn comment_object(p: &mut Parser<'_>) {
     let m = p.start();
-    match p.current() {
-        ACCESS_KW => {
-            p.bump(ACCESS_KW);
-            p.expect(METHOD_KW);
-            access_method_ref(p);
-            m.complete(p, OBJECT_ACCESS_METHOD);
-        }
-        AGGREGATE_KW => {
-            p.bump(AGGREGATE_KW);
-            aggregate(p);
-            m.complete(p, OBJECT_AGGREGATE);
-        }
-        CAST_KW => {
-            p.bump(CAST_KW);
-            cast_sig(p);
-            m.complete(p, OBJECT_CAST);
-        }
-        DOMAIN_KW | TYPE_KW => {
-            let is_domain = p.at(DOMAIN_KW);
-            let kind = if is_domain {
-                OBJECT_DOMAIN
-            } else {
-                OBJECT_TYPE
-            };
-            p.bump_any();
-            if is_domain {
-                domain_ref(p);
-            } else {
-                type_name_ref(p);
-            }
-            m.complete(p, kind);
-        }
-        TABLE_KW => {
-            p.bump(TABLE_KW);
-            table_name_ref(p);
-            m.complete(p, OBJECT_TABLE);
-        }
-        VIEW_KW => {
-            p.bump(VIEW_KW);
-            view_ref(p);
-            m.complete(p, OBJECT_VIEW);
-        }
-        INDEX_KW => {
-            p.bump(INDEX_KW);
-            index_ref(p);
-            m.complete(p, OBJECT_INDEX);
-        }
-        SEQUENCE_KW => {
-            p.bump(SEQUENCE_KW);
-            sequence_ref(p);
-            m.complete(p, OBJECT_SEQUENCE);
-        }
-        COLLATION_KW => {
-            p.bump(COLLATION_KW);
-            collation_ref(p);
-            m.complete(p, OBJECT_COLLATION);
-        }
-        CONVERSION_KW => {
-            p.bump(CONVERSION_KW);
-            conversion_ref(p);
-            m.complete(p, OBJECT_CONVERSION);
-        }
-        STATISTICS_KW => {
-            p.bump(STATISTICS_KW);
-            statistics_ref(p);
-            m.complete(p, OBJECT_STATISTICS);
-        }
-        DATABASE_KW => {
-            p.bump(DATABASE_KW);
-            database_ref(p);
-            m.complete(p, OBJECT_DATABASE);
-        }
-        EXTENSION_KW => {
-            p.bump(EXTENSION_KW);
-            extension_ref(p);
-            m.complete(p, OBJECT_EXTENSION);
-        }
-        PUBLICATION_KW => {
-            p.bump(PUBLICATION_KW);
-            publication_ref(p);
-            m.complete(p, OBJECT_PUBLICATION);
-        }
-        ROLE_KW => {
-            p.bump(ROLE_KW);
-            role_ref(p);
-            m.complete(p, OBJECT_ROLE);
-        }
-        SCHEMA_KW => {
-            p.bump(SCHEMA_KW);
-            schema_ref(p);
-            m.complete(p, OBJECT_SCHEMA);
-        }
-        SERVER_KW => {
-            p.bump(SERVER_KW);
-            server_ref(p);
-            m.complete(p, OBJECT_SERVER);
-        }
-        SUBSCRIPTION_KW => {
-            p.bump(SUBSCRIPTION_KW);
-            subscription_ref(p);
-            m.complete(p, OBJECT_SUBSCRIPTION);
-        }
-        TABLESPACE_KW => {
-            p.bump(TABLESPACE_KW);
-            tablespace_ref(p);
-            m.complete(p, OBJECT_TABLESPACE);
-        }
+    let kind = match p.current() {
         COLUMN_KW => {
             p.bump(COLUMN_KW);
             qualified_column_name_ref(p);
-            m.complete(p, OBJECT_COLUMN);
+            Some(OBJECT_COLUMN)
         }
         CONSTRAINT_KW => {
             p.bump(CONSTRAINT_KW);
             constraint_name_ref(p);
             p.expect(ON_KW);
-            if p.eat(DOMAIN_KW) {
+            if p.at(DOMAIN_KW) && !matches!(p.nth(1), IS_KW | DOT) {
+                p.bump(DOMAIN_KW);
                 domain_ref(p);
             } else {
                 table_name_ref(p);
             }
-            m.complete(p, OBJECT_CONSTRAINT);
-        }
-        EVENT_KW => {
-            p.bump(EVENT_KW);
-            p.expect(TRIGGER_KW);
-            event_trigger_ref(p);
-            m.complete(p, OBJECT_EVENT_TRIGGER);
-        }
-        FOREIGN_KW if p.nth_at(1, DATA_KW) => {
-            p.bump(FOREIGN_KW);
-            p.bump(DATA_KW);
-            p.expect(WRAPPER_KW);
-            foreign_data_wrapper_ref(p);
-            m.complete(p, OBJECT_FOREIGN_DATA_WRAPPER);
-        }
-        FOREIGN_KW => {
-            p.bump(FOREIGN_KW);
-            p.expect(TABLE_KW);
-            table_name_ref(p);
-            m.complete(p, OBJECT_FOREIGN_TABLE);
-        }
-        FUNCTION_KW | PROCEDURE_KW | ROUTINE_KW => {
-            let kind = routine_sig_with_keyword(p);
-            m.complete(p, kind);
+            Some(OBJECT_CONSTRAINT)
         }
         LARGE_KW => {
             p.bump(LARGE_KW);
@@ -11431,112 +11689,59 @@ fn comment_object(p: &mut Parser<'_>) {
             if opt_numeric_literal(p).is_none() {
                 p.error("expected object oid");
             }
-            m.complete(p, OBJECT_LARGE_OBJECT);
+            Some(OBJECT_LARGE_OBJECT)
         }
-        MATERIALIZED_KW => {
-            p.bump(MATERIALIZED_KW);
-            p.expect(VIEW_KW);
-            view_ref(p);
-            m.complete(p, OBJECT_MATERIALIZED_VIEW);
-        }
-        OPERATOR_KW if matches!(p.nth(1), CLASS_KW | FAMILY_KW) => {
-            p.bump(OPERATOR_KW);
-            let kind = if p.eat(FAMILY_KW) {
-                op_family_ref(p);
-                OBJECT_OPERATOR_FAMILY
-            } else {
-                p.bump(CLASS_KW);
-                op_class_ref(p);
-                OBJECT_OPERATOR_CLASS
-            };
-            opt_using_method(p);
-            m.complete(p, kind);
-        }
-        OPERATOR_KW => {
+        OPERATOR_KW if !matches!(p.nth(1), CLASS_KW | FAMILY_KW) => {
             p.bump(OPERATOR_KW);
             qual_op(p);
-            p.eat(L_PAREN);
+            p.expect(L_PAREN);
             type_name(p);
             p.expect(COMMA);
             type_name(p);
-            p.eat(R_PAREN);
-            m.complete(p, OBJECT_OPERATOR);
+            p.expect(R_PAREN);
+            Some(OBJECT_OPERATOR)
         }
         POLICY_KW => {
             p.bump(POLICY_KW);
             policy_ref(p);
             p.expect(ON_KW);
             table_name_ref(p);
-            m.complete(p, OBJECT_POLICY);
+            Some(OBJECT_POLICY)
         }
         RULE_KW => {
             p.bump(RULE_KW);
             rule_ref(p);
             p.expect(ON_KW);
             relation_name_ref(p);
-            m.complete(p, OBJECT_RULE);
+            Some(OBJECT_RULE)
         }
         TRIGGER_KW => {
             p.bump(TRIGGER_KW);
             trigger_ref(p);
             p.expect(ON_KW);
             relation_name_ref(p);
-            m.complete(p, OBJECT_TRIGGER);
+            Some(OBJECT_TRIGGER)
         }
         PROPERTY_KW => {
             p.bump(PROPERTY_KW);
             p.expect(GRAPH_KW);
             property_graph_ref(p);
-            m.complete(p, OBJECT_PROPERTY_GRAPH);
+            Some(OBJECT_PROPERTY_GRAPH)
         }
-        LANGUAGE_KW | PROCEDURAL_KW => {
-            p.eat(PROCEDURAL_KW);
-            p.expect(LANGUAGE_KW);
-            language_ref(p);
-            m.complete(p, OBJECT_LANGUAGE);
-        }
-        TEXT_KW => {
-            p.bump(TEXT_KW);
-            p.expect(SEARCH_KW);
-            match p.current() {
-                CONFIGURATION_KW => {
-                    p.bump(CONFIGURATION_KW);
-                    text_search_configuration_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_CONFIG);
-                }
-                DICTIONARY_KW => {
-                    p.bump(DICTIONARY_KW);
-                    text_search_dictionary_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_DICT);
-                }
-                PARSER_KW => {
-                    p.bump(PARSER_KW);
-                    text_search_parser_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_PARSER);
-                }
-                TEMPLATE_KW => {
-                    p.bump(TEMPLATE_KW);
-                    text_search_template_ref(p);
-                    m.complete(p, OBJECT_TEXT_SEARCH_TEMPLATE);
-                }
-                _ => {
-                    p.error("expected `configuration`, `dictionary`, `parser`, or `template`");
-                    m.abandon(p);
-                }
-            }
-        }
-        TRANSFORM_KW => {
-            p.bump(TRANSFORM_KW);
-            p.expect(FOR_KW);
-            type_name(p);
-            p.expect(LANGUAGE_KW);
-            language_ref(p);
-            m.complete(p, OBJECT_TRANSFORM);
-        }
+        TEXT_KW => text_search_object(p),
         _ => {
-            p.err_and_bump("unexpected token");
-            m.abandon(p);
+            let kind = opt_object(p).or_else(|| opt_member_object(p));
+            if kind.is_none() {
+                p.err_and_bump("unexpected token");
+            }
+            kind
         }
+    };
+    match kind {
+        Some(kind) => {
+            m.complete(p, kind);
+        }
+        None => m.abandon(p),
     }
 }
 
@@ -11784,7 +11989,8 @@ fn references_table(p: &mut Parser<'_>) {
 fn source_vertex_table(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(SOURCE_KW);
-    if p.eat(KEY_KW) {
+    if p.at(KEY_KW) && p.nth_at(1, L_PAREN) {
+        p.bump(KEY_KW);
         opt_column_list_with(p, ColumnDefKind::NameRef);
         references_table(p);
     } else {
@@ -11798,7 +12004,8 @@ fn source_vertex_table(p: &mut Parser<'_>) {
 fn dest_vertex_table(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(DESTINATION_KW);
-    if p.eat(KEY_KW) {
+    if p.at(KEY_KW) && p.nth_at(1, L_PAREN) {
+        p.bump(KEY_KW);
         opt_column_list_with(p, ColumnDefKind::NameRef);
         references_table(p);
     } else {
@@ -11857,41 +12064,33 @@ fn alter_vertex_edge_table(p: &mut Parser<'_>) {
     m.complete(p, kind);
 }
 
-fn drop_edge_tables(p: &mut Parser<'_>) {
-    assert!(p.at(DROP_KW) && p.nth_at_ts(1, EDGE));
-    let m = p.start();
+fn drop_element_tables(p: &mut Parser<'_>, item: ListItem) {
     p.bump(DROP_KW);
-    p.bump_any(); // EDGE/RELATIONSHIP
+    p.bump_any(); // EDGE/RELATIONSHIP/VERTEX/NODE
     p.expect(TABLES_KW);
     delimited(
         p,
         L_PAREN,
         R_PAREN,
         COMMA,
-        ListItems::Required(ListItem::EdgeTable),
+        ListItems::Required(item),
         NAME_REF_FIRST,
         |p| opt_element_table_ref(p).is_some(),
     );
     opt_cascade_or_restrict(p);
+}
+
+fn drop_edge_tables(p: &mut Parser<'_>) {
+    assert!(p.at(DROP_KW) && p.nth_at_ts(1, EDGE));
+    let m = p.start();
+    drop_element_tables(p, ListItem::EdgeTable);
     m.complete(p, DROP_EDGE_TABLES);
 }
 
 fn drop_vertex_tables(p: &mut Parser<'_>) {
     assert!(p.at(DROP_KW) && p.nth_at_ts(1, VERTEX));
     let m = p.start();
-    p.bump(DROP_KW);
-    p.bump_any(); // VERTEX/NODE
-    p.expect(TABLES_KW);
-    delimited(
-        p,
-        L_PAREN,
-        R_PAREN,
-        COMMA,
-        ListItems::Required(ListItem::VertexTable),
-        NAME_REF_FIRST,
-        |p| opt_element_table_ref(p).is_some(),
-    );
-    opt_cascade_or_restrict(p);
+    drop_element_tables(p, ListItem::VertexTable);
     m.complete(p, DROP_VERTEX_TABLES);
 }
 
@@ -11971,7 +12170,7 @@ fn drop_property_graph(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(PROPERTY_KW);
     p.expect(GRAPH_KW);
     opt_if_exists(p);
-    property_graph_ref(p);
+    ref_list(p, property_graph_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_PROPERTY_GRAPH)
@@ -12271,7 +12470,7 @@ fn connection_clause(p: &mut Parser<'_>) {
 //     [ , MINITCOND = minitial_condition ]
 //     [ , SORTOP = sort_operator ]
 // )
-fn create_aggregate(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_aggregate(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -12283,7 +12482,9 @@ fn create_aggregate(p: &mut Parser<'_>) -> CompletedMarker {
         aggregate_arg_list(p);
     }
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_AGGREGATE)
 }
 
@@ -12354,7 +12555,7 @@ fn create_cast(p: &mut Parser<'_>) -> CompletedMarker {
 //     [ VERSION = version ]
 // )
 // CREATE COLLATION [ IF NOT EXISTS ] name FROM existing_collation
-fn create_collation(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_collation(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, COLLATION_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -12369,7 +12570,9 @@ fn create_collation(p: &mut Parser<'_>) -> CompletedMarker {
     } else {
         attribute_list(p);
     }
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_COLLATION)
 }
 
@@ -12394,12 +12597,10 @@ fn create_conversion(p: &mut Parser<'_>) -> CompletedMarker {
 
 fn opt_option_value(p: &mut Parser<'_>) -> bool {
     let m = p.start();
-    if opt_numeric_literal(p).is_none()
-        && opt_string_literal(p).is_none()
-        && !opt_bool_literal(p)
-        && !p.eat(DEFAULT_KW)
-    {
-        if p.at_ts(NON_RESERVED_WORD) {
+    if opt_numeric_literal(p).is_none() && opt_string_literal(p).is_none() && !opt_bool_literal(p) {
+        if p.at(DEFAULT_KW) {
+            p.err_and_bump("`default` isn't a valid option value");
+        } else if p.at_ts(NON_RESERVED_WORD) {
             let m = p.start();
             p.bump_any();
             m.complete(p, OPTION_ITEM_VALUE_NAME);
@@ -12450,6 +12651,10 @@ fn opt_database_option(p: &mut Parser<'_>) -> bool {
         IDENT => {
             p.bump(IDENT);
             DATABASE_OPTION_GENERIC
+        }
+        LOCATION_KW => {
+            p.bump(LOCATION_KW);
+            DATABASE_OPTION_LOCATION
         }
         OWNER_KW => {
             p.bump(OWNER_KW);
@@ -12519,7 +12724,7 @@ fn create_database(p: &mut Parser<'_>) -> CompletedMarker {
 // where domain_constraint is:
 // [ CONSTRAINT constraint_name ]
 // { NOT NULL | NULL | CHECK (expression) }
-fn create_domain(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_domain(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, DOMAIN_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -12529,7 +12734,9 @@ fn create_domain(p: &mut Parser<'_>) -> CompletedMarker {
     type_name(p);
     opt_collate(p);
     opt_column_constraint_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_DOMAIN)
 }
 
@@ -12633,12 +12840,12 @@ fn create_foreign_table(p: &mut Parser<'_>) -> CompletedMarker {
     if p.at(PARTITION_KW) {
         partition_of(p);
         if p.at(L_PAREN) {
-            table_arg_list(p);
+            table_arg_list(p, ColumnTypes::Inherited);
         }
         partition_option(p);
     } else {
         if p.at(L_PAREN) {
-            table_arg_list(p);
+            table_arg_list(p, ColumnTypes::Declared);
         } else {
             p.error("expected table arg list");
         }
@@ -12779,7 +12986,7 @@ fn create_language(p: &mut Parser<'_>) -> CompletedMarker {
     opt_or_replace(p);
     p.eat(TRUSTED_KW);
     p.eat(PROCEDURAL_KW);
-    p.eat(LANGUAGE_KW);
+    p.expect(LANGUAGE_KW);
     language(p);
     if p.at(HANDLER_KW) {
         handler_clause(p);
@@ -12794,6 +13001,11 @@ fn create_language(p: &mut Parser<'_>) -> CompletedMarker {
             p.bump(VALIDATOR_KW);
             function_name_ref(p);
             m.complete(p, VALIDATOR_CLAUSE);
+        } else if p.at(NO_KW) && p.nth_at(1, VALIDATOR_KW) {
+            let m = p.start();
+            p.bump(NO_KW);
+            p.bump(VALIDATOR_KW);
+            m.complete(p, NO_VALIDATOR_CLAUSE);
         }
     }
     p.eat(SEMICOLON);
@@ -12845,14 +13057,16 @@ fn create_materialized_view(p: &mut Parser<'_>) -> CompletedMarker {
 //   [, RESTRICT = res_proc ] [, JOIN = join_proc ]
 //   [, HASHES ] [, MERGES ]
 // )
-fn create_operator(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_operator(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, OPERATOR_KW));
     let m = p.start();
     p.bump(CREATE_KW);
     p.bump(OPERATOR_KW);
     qual_op(p);
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_OPERATOR)
 }
 
@@ -12862,7 +13076,7 @@ fn create_operator(p: &mut Parser<'_>) -> CompletedMarker {
 //    | FUNCTION support_number [ ( op_type [ , op_type ] ) ] function_name ( argument_type [, ...] )
 //    | STORAGE storage_type
 //   } [, ... ]
-fn create_operator_class(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_operator_class(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, OPERATOR_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -12877,7 +13091,9 @@ fn create_operator_class(p: &mut Parser<'_>) -> CompletedMarker {
     opt_operator_family(p);
     p.expect(AS_KW);
     operator_class_option_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_OPERATOR_CLASS)
 }
 
@@ -12963,7 +13179,7 @@ fn operator_drop_class_option(p: &mut Parser<'_>) {
 }
 
 // CREATE OPERATOR FAMILY name USING index_method
-fn create_operator_family(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_operator_family(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, OPERATOR_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -12971,7 +13187,9 @@ fn create_operator_family(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(FAMILY_KW);
     op_family_name(p);
     using_method(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_OPERATOR_FAMILY)
 }
 
@@ -13068,7 +13286,7 @@ fn opt_with_check_expr_clause(p: &mut Parser<'_>) {
 //     | AS 'obj_file', 'link_symbol'
 //     | sql_body
 //   } ...
-fn create_procedure(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_procedure(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13078,7 +13296,9 @@ fn create_procedure(p: &mut Parser<'_>) -> CompletedMarker {
     param_list(p, ParamKind::All);
     func_option_list(p, FuncOptionListKind::WithRoutineBody);
     opt_routine_body(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_PROCEDURE)
 }
 
@@ -13135,7 +13355,6 @@ fn create_publication(p: &mut Parser<'_>) -> CompletedMarker {
             while !p.at(EOF) && p.eat(COMMA) {
                 publication_all_object(p);
             }
-            opt_except_table_clause(p);
             FOR_ALL_PUBLICATION_OBJECTS
         } else {
             publication_object(p);
@@ -13155,6 +13374,7 @@ fn publication_all_object(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(ALL_KW);
     let kind = if p.eat(TABLES_KW) {
+        opt_except_table_clause(p);
         ALL_PUBLICATION_TABLES
     } else {
         p.expect(SEQUENCES_KW);
@@ -13267,7 +13487,12 @@ fn rule_do(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(DO_KW);
     let _ = p.eat(ALSO_KW) || p.eat(INSTEAD_KW);
-    if p.at(L_PAREN) {
+    if p.at(L_PAREN)
+        && !at_paren_select_followed_by(
+            p,
+            SELECT_TRAILING_CLAUSES_FIRST.union(COMPOUND_SELECT_FIRST),
+        )
+    {
         rule_stmt_list(p);
     } else if p.at(NOTHING_KW) {
         let m = p.start();
@@ -13303,6 +13528,10 @@ fn rule_stmt_list(p: &mut Parser<'_>) {
     // TODO: use delimited
     // ( command ; command ... )
     while !p.at(EOF) && !p.at(R_PAREN) {
+        if p.at(SEMICOLON) {
+            empty_stmt(p);
+            continue;
+        }
         select_insert_delete_update_or_notify(p, true);
     }
     p.expect(R_PAREN);
@@ -13315,9 +13544,13 @@ fn rule_stmt_list(p: &mut Parser<'_>) {
 //     [ MINVALUE minvalue | NO MINVALUE ] [ MAXVALUE maxvalue | NO MAXVALUE ]
 //     [ START [ WITH ] start ] [ CACHE cache ] [ [ NO ] CYCLE ]
 //     [ OWNED BY { table_name.column_name | NONE } ]
-fn create_sequence(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_sequence(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(
-        p.at(CREATE_KW) && matches!(p.nth(1), TEMPORARY_KW | TEMP_KW | UNLOGGED_KW | SEQUENCE_KW)
+        p.at(CREATE_KW)
+            && matches!(
+                p.nth(1),
+                GLOBAL_KW | LOCAL_KW | TEMPORARY_KW | TEMP_KW | UNLOGGED_KW | SEQUENCE_KW
+            )
     );
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13330,7 +13563,9 @@ fn create_sequence(p: &mut Parser<'_>) -> CompletedMarker {
             break;
         }
     }
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_SEQUENCE)
 }
 
@@ -13351,10 +13586,7 @@ fn create_server(p: &mut Parser<'_>) -> CompletedMarker {
         m.complete(p, SERVER_TYPE);
     }
     if p.at(VERSION_KW) {
-        let m = p.start();
-        p.bump(VERSION_KW);
-        string_literal(p);
-        m.complete(p, SERVER_VERSION);
+        server_version(p);
     }
     p.expect(FOREIGN_KW);
     p.expect(DATA_KW);
@@ -13390,10 +13622,21 @@ fn create_statistics(p: &mut Parser<'_>) -> CompletedMarker {
             p.error("expected expression");
         }
         m.complete(p, STATISTICS_ON_CLAUSE);
+    } else {
+        p.error("expected `on`");
     }
-    from_table(p);
+    statistics_from_table(p);
     p.eat(SEMICOLON);
     m.complete(p, CREATE_STATISTICS)
+}
+
+fn statistics_from_table(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.expect(FROM_KW);
+    table_name_ref(p);
+    p.eat(STAR);
+    opt_from_alias(p);
+    m.complete(p, FROM_TABLE);
 }
 
 fn opt_stat_types(p: &mut Parser<'_>) {
@@ -13466,7 +13709,7 @@ fn create_tablespace(p: &mut Parser<'_>) -> CompletedMarker {
 //     LEXTYPES = lextypes_function
 //     [, HEADLINE = headline_function ]
 // )
-fn create_text_search_parser(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_text_search_parser(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, TEXT_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13475,7 +13718,9 @@ fn create_text_search_parser(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(PARSER_KW);
     text_search_parser(p);
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TEXT_SEARCH_PARSER)
 }
 
@@ -13483,7 +13728,7 @@ fn create_text_search_parser(p: &mut Parser<'_>) -> CompletedMarker {
 //     TEMPLATE = template
 //     [, option = value [, ... ]]
 // )
-fn create_text_search_dict(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_text_search_dict(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, TEXT_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13492,7 +13737,9 @@ fn create_text_search_dict(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(DICTIONARY_KW);
     text_search_dictionary(p);
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TEXT_SEARCH_DICTIONARY)
 }
 
@@ -13500,7 +13747,7 @@ fn create_text_search_dict(p: &mut Parser<'_>) -> CompletedMarker {
 //     PARSER = parser_name |
 //     COPY = source_config
 // )
-fn create_text_search_config(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_text_search_config(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, TEXT_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13509,7 +13756,9 @@ fn create_text_search_config(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(CONFIGURATION_KW);
     text_search_configuration(p);
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TEXT_SEARCH_CONFIGURATION)
 }
 
@@ -13517,7 +13766,7 @@ fn create_text_search_config(p: &mut Parser<'_>) -> CompletedMarker {
 //     [ INIT = init_function , ]
 //     LEXIZE = lexize_function
 // )
-fn create_text_search_template(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_text_search_template(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW) && p.nth_at(1, TEXT_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -13526,7 +13775,9 @@ fn create_text_search_template(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(TEMPLATE_KW);
     text_search_template(p);
     attribute_list(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TEXT_SEARCH_TEMPLATE)
 }
 
@@ -13768,6 +14019,9 @@ fn drop_language(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(LANGUAGE_KW);
     opt_if_exists(p);
     language_ref(p);
+    while !p.at(EOF) && p.eat(COMMA) {
+        language_ref(p);
+    }
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_LANGUAGE)
@@ -13899,6 +14153,9 @@ fn drop_access_method(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(METHOD_KW);
     opt_if_exists(p);
     access_method_ref(p);
+    while !p.at(EOF) && p.eat(COMMA) {
+        access_method_ref(p);
+    }
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_ACCESS_METHOD)
@@ -13974,7 +14231,7 @@ fn drop_conversion(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(DROP_KW);
     p.bump(CONVERSION_KW);
     opt_if_exists(p);
-    conversion_ref(p);
+    ref_list(p, conversion_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_CONVERSION)
@@ -13987,7 +14244,7 @@ fn drop_domain(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(DROP_KW);
     p.bump(DOMAIN_KW);
     opt_if_exists(p);
-    domain_ref_list(p);
+    type_name_list(p);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_DOMAIN)
@@ -14002,6 +14259,9 @@ fn drop_event_trigger(p: &mut Parser<'_>) -> CompletedMarker {
     p.expect(TRIGGER_KW);
     opt_if_exists(p);
     event_trigger_ref(p);
+    while !p.at(EOF) && p.eat(COMMA) {
+        event_trigger_ref(p);
+    }
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_EVENT_TRIGGER)
@@ -14284,7 +14544,7 @@ fn drop_text_search_parser(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(SEARCH_KW);
     p.bump(PARSER_KW);
     opt_if_exists(p);
-    text_search_parser_ref(p);
+    ref_list(p, text_search_parser_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_TEXT_SEARCH_PARSER)
@@ -14304,7 +14564,7 @@ fn drop_text_search_config(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(SEARCH_KW);
     p.bump(CONFIGURATION_KW);
     opt_if_exists(p);
-    text_search_configuration_ref(p);
+    ref_list(p, text_search_configuration_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_TEXT_SEARCH_CONFIG)
@@ -14324,7 +14584,7 @@ fn drop_text_search_dict(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(SEARCH_KW);
     p.bump(DICTIONARY_KW);
     opt_if_exists(p);
-    text_search_dictionary_ref(p);
+    ref_list(p, text_search_dictionary_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_TEXT_SEARCH_DICT)
@@ -14341,7 +14601,7 @@ fn drop_text_search_template(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(SEARCH_KW);
     p.bump(TEMPLATE_KW);
     opt_if_exists(p);
-    text_search_template_ref(p);
+    ref_list(p, text_search_template_ref);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_TEXT_SEARCH_TEMPLATE)
@@ -14423,6 +14683,7 @@ fn explain(p: &mut Parser<'_>) -> CompletedMarker {
             | DECLARE
             | CREATE_TABLE_AS
             | CREATE_MATERIALIZED_VIEW
+            | REFRESH
             // TODO: we need a validation to check inside this
             | PAREN_SELECT => (),
             kind => {
@@ -14465,7 +14726,7 @@ fn opt_explain_option_list(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 }
 
 const EXPLAIN_OPTION_FIRST: TokenSet =
-    TokenSet::new(&[ANALYZE_KW, ANALYSE_KW, VERBOSE_KW, IDENT, FORMAT_KW]);
+    NON_RESERVED_WORD.union(TokenSet::new(&[ANALYZE_KW, ANALYSE_KW, FORMAT_KW]));
 
 // where option can be one of:
 //     ANALYZE [ boolean ]
@@ -14794,6 +15055,15 @@ fn merge_when_clause(p: &mut Parser<'_>) {
     };
     opt_merge_condition(p);
     p.expect(THEN_KW);
+    match (kind, p.current()) {
+        (MERGE_WHEN_NOT_MATCHED_TARGET, UPDATE_KW | DELETE_KW) => {
+            p.error("`not matched` can only `insert` or `do nothing`");
+        }
+        (MERGE_WHEN_MATCHED | MERGE_WHEN_NOT_MATCHED_SOURCE, INSERT_KW) => {
+            p.error("`matched` can only `update`, `delete`, or `do nothing`");
+        }
+        _ => (),
+    }
     merge_action(p);
     m.complete(p, kind);
 }
@@ -14812,9 +15082,9 @@ fn opt_merge_condition(p: &mut Parser<'_>) {
 }
 
 // [ OVERRIDING { SYSTEM | USER } VALUE ]
-fn opt_overriding_clause(p: &mut Parser<'_>) {
+fn opt_overriding_clause(p: &mut Parser<'_>) -> bool {
     if !p.at(OVERRIDING_KW) {
-        return;
+        return false;
     }
     let m = p.start();
     p.bump(OVERRIDING_KW);
@@ -14835,6 +15105,16 @@ fn opt_overriding_clause(p: &mut Parser<'_>) {
             m.abandon(p);
         }
     }
+    true
+}
+
+fn default_values_after(p: &mut Parser<'_>, has_columns: bool, has_overriding: bool) {
+    if has_columns {
+        p.error("`default values` can't follow a column list");
+    } else if has_overriding {
+        p.error("`default values` can't follow `overriding`");
+    }
+    default_values(p);
 }
 
 // DEFAULT VALUES
@@ -14864,14 +15144,14 @@ fn merge_action(p: &mut Parser<'_>) {
         INSERT_KW => {
             p.bump(INSERT_KW);
             // [ ( column_name [, ...] ) ]
-            opt_column_target_list(p);
+            let has_columns = opt_column_target_list(p);
             // [ OVERRIDING { SYSTEM | USER } VALUE ]
-            opt_overriding_clause(p);
+            let has_overriding = opt_overriding_clause(p);
             // { VALUES ( { expression | DEFAULT } [, ...] ) | DEFAULT VALUES }
             if p.at(VALUES_KW) {
                 values(p, None, &SelectRestrictions::none());
             } else if p.at(DEFAULT_KW) {
-                default_values(p);
+                default_values_after(p, has_columns, has_overriding);
             } else {
                 p.error("expected `values` or `default values`");
             }
@@ -14927,7 +15207,7 @@ fn refresh(p: &mut Parser<'_>) -> CompletedMarker {
 //          | ALL TABLES IN SCHEMA schema_name [, ...] }
 //     TO role_specification [, ...] [ WITH GRANT OPTION ]
 //     [ GRANTED BY role_specification ]
-fn grant(p: &mut Parser<'_>) -> CompletedMarker {
+fn grant(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(GRANT_KW));
     let m = p.start();
     p.bump(GRANT_KW);
@@ -14940,7 +15220,7 @@ fn grant(p: &mut Parser<'_>) -> CompletedMarker {
     // [, ...] | ALL [ PRIVILEGES ] ( column_name [, ...] ) }
     // { { SELECT | INSERT | UPDATE | DELETE | TRUNCATE | REFERENCES | TRIGGER | MAINTAIN }
     //  [, ...] | ALL [ PRIVILEGES ] }
-    privileges(p);
+    let is_all = privileges(p);
     // ON { [ TABLE ] table_name [, ...]
     //      | ALL TABLES IN SCHEMA schema_name [, ...] }
     // ON { SEQUENCE sequence_name [, ...]
@@ -14950,18 +15230,19 @@ fn grant(p: &mut Parser<'_>) -> CompletedMarker {
     // ON { { FUNCTION | PROCEDURE | ROUTINE } function_name [ ( [ [ argmode ] [ arg_name ] arg_type [, ...] ] ) ] [, ...]
     //       | ALL { FUNCTIONS | PROCEDURES | ROUTINES } IN SCHEMA schema_name [, ...] }
     // ON PARAMETER configuration_parameter [, ...]
-    opt_on_privilege_objects_clause(p);
+    let has_on = on_privilege_objects_clause(p, is_all);
     // TO role_specification [, ...]
     p.expect(TO_KW);
     role_list(p);
-    // TODO: need more validation here
     // [ WITH GRANT OPTION ]
     // [ WITH { ADMIN | INHERIT | SET } { OPTION | TRUE | FALSE } ]
     if p.at(WITH_KW) {
-        grant_with_clause(p);
+        grant_with_clause(p, has_on);
     }
     opt_granted_by(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, GRANT)
 }
 
@@ -14974,7 +15255,7 @@ fn revoke_command_list(p: &mut Parser<'_>) {
     m.complete(p, REVOKE_COMMAND_LIST);
 }
 
-fn grant_with_clause(p: &mut Parser<'_>) {
+fn grant_with_clause(p: &mut Parser<'_>, has_on: bool) {
     let m = p.start();
     p.expect(WITH_KW);
     if p.at(GRANT_KW) {
@@ -14983,6 +15264,9 @@ fn grant_with_clause(p: &mut Parser<'_>) {
         p.expect(OPTION_KW);
         m.complete(p, GRANT_OPTION);
     } else {
+        if has_on {
+            p.error("expected `grant option`");
+        }
         grant_role_option_list(p);
     }
     m.complete(p, GRANT_WITH_CLAUSE);
@@ -15032,13 +15316,18 @@ fn grant_role_option_name(p: &mut Parser<'_>) {
     m.complete(p, GRANT_ROLE_OPTION_NAME);
 }
 
-fn opt_on_privilege_objects_clause(p: &mut Parser<'_>) {
+fn on_privilege_objects_clause(p: &mut Parser<'_>, is_all: bool) -> bool {
     if p.at(ON_KW) {
         let m = p.start();
         p.bump(ON_KW);
         privilege_target(p);
         m.complete(p, ON_PRIVILEGE_OBJECTS_CLAUSE);
+        return true;
     }
+    if is_all {
+        p.error("expected `on`");
+    }
+    false
 }
 
 const PRIVILEGE_TARGET_FOLLOW: TokenSet = TokenSet::new(&[TO_KW, FROM_KW, COMMA, DOT]);
@@ -15181,8 +15470,8 @@ fn opt_granted_by(p: &mut Parser<'_>) {
 // [ GRANT OPTION FOR ]
 fn opt_revoke_option_for(p: &mut Parser<'_>) {
     let kind = match p.current() {
-        ADMIN_KW => ADMIN_OPTION_FOR,
-        INHERIT_KW => INHERIT_OPTION_FOR,
+        ADMIN_KW if p.nth_at(1, OPTION_KW) => ADMIN_OPTION_FOR,
+        INHERIT_KW if p.nth_at(1, OPTION_KW) => INHERIT_OPTION_FOR,
         GRANT_KW => GRANT_OPTION_FOR,
         SET_KW if p.nth_at(1, OPTION_KW) => SET_OPTION_FOR,
         _ => return,
@@ -15222,7 +15511,7 @@ fn revoke(p: &mut Parser<'_>) -> CompletedMarker {
     // idents not purely keywords
     // TODO: we can cleanup this function a lot
     opt_revoke_option_for(p);
-    privileges(p);
+    let is_all = privileges(p);
     // ON { [ TABLE ] table_name [, ...]
     //      | ALL TABLES IN SCHEMA schema_name [, ...] }
     // ON { SEQUENCE sequence_name [, ...]
@@ -15232,7 +15521,7 @@ fn revoke(p: &mut Parser<'_>) -> CompletedMarker {
     // ON { { FUNCTION | PROCEDURE | ROUTINE } function_name [ ( [ [ argmode ] [ arg_name ] arg_type [, ...] ] ) ] [, ...]
     //       | ALL { FUNCTIONS | PROCEDURES | ROUTINES } IN SCHEMA schema_name [, ...] }
     // ON PARAMETER configuration_parameter [, ...]
-    opt_on_privilege_objects_clause(p);
+    on_privilege_objects_clause(p, is_all);
     // FROM role_specification [, ...]
     p.expect(FROM_KW);
     role_list(p);
@@ -15247,7 +15536,7 @@ fn revoke(p: &mut Parser<'_>) -> CompletedMarker {
 // [, ...] | ALL [ PRIVILEGES ] ( column_name [, ...] ) }
 // { { SELECT | INSERT | UPDATE | DELETE | TRUNCATE | REFERENCES | TRIGGER | MAINTAIN }
 //  [, ...] | ALL [ PRIVILEGES ] }
-fn privileges(p: &mut Parser<'_>) {
+fn privileges(p: &mut Parser<'_>) -> bool {
     // ALL [ PRIVILEGES ] [ ( column_name [, ...] ) ]
     if p.at(ALL_KW) {
         let m = p.start();
@@ -15255,9 +15544,14 @@ fn privileges(p: &mut Parser<'_>) {
         p.eat(PRIVILEGES_KW);
         opt_column_ref_list(p);
         m.complete(p, ALL_PRIVILEGES);
-    } else if !p.at(FROM_KW) && !p.at(TO_KW) {
+        return true;
+    }
+    if p.at(FROM_KW) || p.at(TO_KW) {
+        p.error("expected privileges or roles");
+    } else {
         revoke_command_list(p);
     }
+    false
 }
 
 const REVOKE_COMMAND_FIRST: TokenSet = TokenSet::new(&[
@@ -15303,6 +15597,10 @@ fn role_ref(p: &mut Parser<'_>) {
     if !opt_role_ref(p) {
         p.error(format!("expected role, found {}", p.current()));
     }
+}
+
+fn at_user_mapping(p: &Parser<'_>) -> bool {
+    p.nth_at(2, MAPPING_KW) && matches!(p.nth(3), FOR_KW | IF_KW)
 }
 
 fn user_mapping_role(p: &mut Parser<'_>) {
@@ -15422,91 +15720,15 @@ fn role_name(p: &mut Parser<'_>, role_kind: SyntaxKind) {
 // [ [ argmode ] [ argname ] argtype [ , ... ] ] ORDER BY [ argmode ] [ argname ] argtype [ , ... ]
 fn security_label_object(p: &mut Parser<'_>) {
     let m = p.start();
-    match p.current() {
-        DOMAIN_KW | TYPE_KW => {
-            let is_domain = p.at(DOMAIN_KW);
-            let kind = if is_domain {
-                OBJECT_DOMAIN
-            } else {
-                OBJECT_TYPE
-            };
-            p.bump_any();
-            if is_domain {
-                domain_ref(p);
-            } else {
-                type_name_ref(p);
-            }
-            m.complete(p, kind);
-        }
-        TABLE_KW => {
-            p.bump(TABLE_KW);
-            table_name_ref(p);
-            m.complete(p, OBJECT_TABLE);
-        }
-        VIEW_KW => {
-            p.bump(VIEW_KW);
-            view_ref(p);
-            m.complete(p, OBJECT_VIEW);
-        }
-        SEQUENCE_KW => {
-            p.bump(SEQUENCE_KW);
-            sequence_ref(p);
-            m.complete(p, OBJECT_SEQUENCE);
-        }
-        DATABASE_KW => {
-            p.bump(DATABASE_KW);
-            database_ref(p);
-            m.complete(p, OBJECT_DATABASE);
-        }
-        PUBLICATION_KW => {
-            p.bump(PUBLICATION_KW);
-            publication_ref(p);
-            m.complete(p, OBJECT_PUBLICATION);
-        }
-        ROLE_KW => {
-            p.bump(ROLE_KW);
-            role_ref(p);
-            m.complete(p, OBJECT_ROLE);
-        }
-        SCHEMA_KW => {
-            p.bump(SCHEMA_KW);
-            schema_ref(p);
-            m.complete(p, OBJECT_SCHEMA);
-        }
-        SUBSCRIPTION_KW => {
-            p.bump(SUBSCRIPTION_KW);
-            subscription_ref(p);
-            m.complete(p, OBJECT_SUBSCRIPTION);
-        }
-        TABLESPACE_KW => {
-            p.bump(TABLESPACE_KW);
-            tablespace_ref(p);
-            m.complete(p, OBJECT_TABLESPACE);
-        }
+    let kind = match p.current() {
         COLUMN_KW => {
             p.bump(COLUMN_KW);
             qualified_column_name_ref(p);
-            m.complete(p, OBJECT_COLUMN);
+            Some(OBJECT_COLUMN)
         }
-        EVENT_KW => {
-            p.bump(EVENT_KW);
-            p.expect(TRIGGER_KW);
-            event_trigger_ref(p);
-            m.complete(p, OBJECT_EVENT_TRIGGER);
-        }
-        FOREIGN_KW => {
-            p.bump(FOREIGN_KW);
-            p.expect(TABLE_KW);
-            table_name_ref(p);
-            m.complete(p, OBJECT_FOREIGN_TABLE);
-        }
-        // [ PROCEDURAL ] LANGUAGE object_name
-        PROCEDURAL_KW | LANGUAGE_KW => {
-            p.eat(PROCEDURAL_KW);
-            p.expect(LANGUAGE_KW);
-            language_ref(p);
-            m.complete(p, OBJECT_LANGUAGE);
-        }
+        ACCESS_KW | COLLATION_KW | CONVERSION_KW | EXTENSION_KW | FOREIGN_KW | INDEX_KW
+        | SERVER_KW | STATISTICS_KW => opt_member_object(p),
+        TEXT_KW if p.nth_at(1, SEARCH_KW) => text_search_object(p),
         // LARGE OBJECT large_object_oid
         LARGE_KW => {
             p.bump(LARGE_KW);
@@ -15514,27 +15736,21 @@ fn security_label_object(p: &mut Parser<'_>) {
             if opt_numeric_literal(p).is_none() {
                 p.error("expected a large object OID");
             }
-            m.complete(p, OBJECT_LARGE_OBJECT);
-        }
-        MATERIALIZED_KW => {
-            p.bump(MATERIALIZED_KW);
-            p.expect(VIEW_KW);
-            view_ref(p);
-            m.complete(p, OBJECT_MATERIALIZED_VIEW);
-        }
-        FUNCTION_KW | PROCEDURE_KW | ROUTINE_KW => {
-            let kind = routine_sig_with_keyword(p);
-            m.complete(p, kind);
-        }
-        AGGREGATE_KW => {
-            p.bump(AGGREGATE_KW);
-            aggregate(p);
-            m.complete(p, OBJECT_AGGREGATE);
+            Some(OBJECT_LARGE_OBJECT)
         }
         _ => {
-            p.error("expected database object name");
-            m.abandon(p);
+            let kind = opt_object(p);
+            if kind.is_none() {
+                p.error("expected database object name");
+            }
+            kind
         }
+    };
+    match kind {
+        Some(kind) => {
+            m.complete(p, kind);
+        }
+        None => m.abandon(p),
     }
 }
 
@@ -15640,6 +15856,8 @@ fn set_constraints(p: &mut Parser<'_>) -> CompletedMarker {
 
 const SET_SCOPE_FOLLOW: TokenSet = TokenSet::new(&[EQ, TO_KW, DOT, FROM_KW]);
 
+const SET_SCHEMA_GENERIC_FOLLOW: TokenSet = STRING_FIRST.union(SET_SCOPE_FOLLOW);
+
 // [ SESSION | LOCAL ]
 fn opt_set_scope(p: &mut Parser<'_>) {
     let kind = match p.current() {
@@ -15664,16 +15882,28 @@ fn set_role(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(SET_KW);
     opt_set_scope(p);
     p.expect(ROLE_KW);
-    p.eat(TO_KW);
+    let to = p.eat(TO_KW);
     if p.at(NONE_KW) {
         let target = p.start();
         p.bump(NONE_KW);
         target.complete(p, SET_ROLE_NONE);
+    } else if to && p.at_ts(NUMERIC_FIRST) {
+        literal(p);
     } else if opt_string_literal(p).is_none() {
         role_ref(p);
     }
     p.eat(SEMICOLON);
     m.complete(p, SET_ROLE)
+}
+
+const GENERIC_SET_ROLE_VALUE_FIRST: TokenSet =
+    TokenSet::new(&[DEFAULT_KW, TRUE_KW, FALSE_KW, ON_KW]);
+
+fn at_generic_set_role(p: &Parser<'_>, n: usize) -> bool {
+    p.nth_at(n, EQ)
+        || p.nth_at(n, DOT)
+        || (p.nth_at(n, TO_KW) && p.nth_at_ts(n + 1, GENERIC_SET_ROLE_VALUE_FIRST))
+        || (p.nth_at(n, FROM_KW) && p.nth_at(n + 1, CURRENT_KW))
 }
 
 // RESET ROLE
@@ -15752,6 +15982,9 @@ fn set_transaction(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(SET_KW));
     let m = p.start();
     p.bump(SET_KW);
+    if !(p.at(SESSION_KW) && p.nth_at(1, CHARACTERISTICS_KW)) {
+        opt_set_scope(p);
+    }
     if p.at(SESSION_KW) {
         let m = p.start();
         p.bump(SESSION_KW);
@@ -15864,7 +16097,9 @@ fn opt_reindex_option(p: &mut Parser<'_>) -> bool {
         }
         TABLESPACE_KW => {
             p.bump(TABLESPACE_KW);
-            tablespace_ref(p);
+            if opt_numeric_literal(p).is_none() && opt_string_literal(p).is_none() {
+                tablespace_ref(p);
+            }
             m.complete(p, REINDEX_OPTION_TABLESPACE);
             true
         }
@@ -15986,7 +16221,7 @@ fn opt_with_check_option(p: &mut Parser<'_>) {
 //     [ WITH ( view_option_name [= view_option_value] [, ... ] ) ]
 //     AS query
 //     [ WITH [ CASCADED | LOCAL ] CHECK OPTION ]
-fn create_view(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_view(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -16009,21 +16244,28 @@ fn create_view(p: &mut Parser<'_>) -> CompletedMarker {
         None => p.error("expected `select`"),
     }
     opt_with_check_option(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_VIEW)
 }
 
 // EXECUTE name [ ( parameter [, ...] ) ]
-fn execute(p: &mut Parser<'_>) -> CompletedMarker {
+fn execute(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(EXECUTE_KW));
     let m = p.start();
     p.bump(EXECUTE_KW);
     prepared_statement_ref(p);
     // [ ( parameter [, ...] ) ]
     if p.at(L_PAREN) {
+        if matches!(p.nth(1), R_PAREN | STAR) {
+            p.error("expected a parameter");
+        }
         arg_list(p);
     }
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, EXECUTE)
 }
 
@@ -16033,6 +16275,9 @@ fn prepare(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(PREPARE_KW);
     prepared_statement(p);
+    if p.at(L_PAREN) && p.nth_at(1, R_PAREN) {
+        p.error("expected a parameter type");
+    }
     opt_param_list(p, ParamKind::TypeOnly);
     p.expect(AS_KW);
     preparable_stmt(p);
@@ -16101,7 +16346,9 @@ fn deallocate(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(DEALLOCATE_KW));
     let m = p.start();
     p.bump(DEALLOCATE_KW);
-    p.eat(PREPARE_KW);
+    if p.nth_at_ts(1, NAME_FIRST) || p.nth_at(1, ALL_KW) {
+        p.eat(PREPARE_KW);
+    }
     if !p.eat(ALL_KW) {
         prepared_statement_ref(p);
     }
@@ -16193,29 +16440,7 @@ fn reset(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(RESET_KW));
     let m = p.start();
     p.bump(RESET_KW);
-    match p.current() {
-        ALL_KW => {
-            let m = p.start();
-            p.bump(ALL_KW);
-            m.complete(p, ALL);
-        }
-        TRANSACTION_KW => {
-            let m = p.start();
-            p.bump(TRANSACTION_KW);
-            p.expect(ISOLATION_KW);
-            p.expect(LEVEL_KW);
-            m.complete(p, RESET_TRANSACTION_ISOLATION);
-        }
-        TIME_KW => {
-            let m = p.start();
-            p.bump(TIME_KW);
-            p.expect(ZONE_KW);
-            m.complete(p, RESET_TIME_ZONE);
-        }
-        _ => {
-            config_parameter_ref(p);
-        }
-    }
+    reset_config_param_target(p);
     p.eat(SEMICOLON);
     m.complete(p, RESET)
 }
@@ -16225,7 +16450,7 @@ fn discard(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(DISCARD_KW));
     let m = p.start();
     p.bump(DISCARD_KW);
-    opt_discard_target(p);
+    discard_target(p);
     p.eat(SEMICOLON);
     m.complete(p, DISCARD)
 }
@@ -16233,8 +16458,9 @@ fn discard(p: &mut Parser<'_>) -> CompletedMarker {
 const DISCARD_TARGET_FIRST: TokenSet =
     TokenSet::new(&[ALL_KW, PLANS_KW, SEQUENCES_KW, TEMP_KW, TEMPORARY_KW]);
 
-fn opt_discard_target(p: &mut Parser<'_>) {
+fn discard_target(p: &mut Parser<'_>) {
     if !p.at_ts(DISCARD_TARGET_FIRST) {
+        p.error("expected `all`, `plans`, `sequences`, or `temp`");
         return;
     }
     let m = p.start();
@@ -16249,6 +16475,19 @@ fn opt_discard_target(p: &mut Parser<'_>) {
     m.complete(p, kind);
 }
 
+// VERSION { 'server_version' | NULL }
+fn server_version(p: &mut Parser<'_>) {
+    assert!(p.at(VERSION_KW));
+    let m = p.start();
+    p.bump(VERSION_KW);
+    if p.at(NULL_KW) {
+        literal(p);
+    } else {
+        string_literal(p);
+    }
+    m.complete(p, SERVER_VERSION);
+}
+
 fn opt_temp(p: &mut Parser<'_>) -> bool {
     p.eat(TEMP_KW) || p.eat(TEMPORARY_KW)
 }
@@ -16261,6 +16500,18 @@ fn opt_do_language(p: &mut Parser<'_>) {
     p.bump(LANGUAGE_KW);
     if p.at_ts(NON_RESERVED_WORD) {
         language_ref(p);
+    } else if p.at(STRING) || p.at(ESC_STRING) {
+        let lit = p.start();
+        p.bump_any();
+        lit.complete(p, LITERAL);
+    } else if p.at(UNICODE_ESC_STRING) {
+        let lit = p.start();
+        p.bump(UNICODE_ESC_STRING);
+        if p.at(UESCAPE_KW) && p.nth_at(1, STRING) {
+            p.bump(UESCAPE_KW);
+            p.bump(STRING);
+        }
+        lit.complete(p, LITERAL);
     } else {
         string_literal(p);
     }
@@ -16305,24 +16556,27 @@ fn declare(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(DECLARE_KW);
     cursor(p);
-    // [ BINARY ]
-    p.eat(BINARY_KW);
-    // [ ASENSITIVE | INSENSITIVE ]
-    match p.current() {
-        ASENSITIVE_KW => {
-            let m = p.start();
-            p.bump(ASENSITIVE_KW);
-            m.complete(p, ASENSITIVE);
+    while !p.at(EOF) {
+        match p.current() {
+            BINARY_KW => {
+                let m = p.start();
+                p.bump(BINARY_KW);
+                m.complete(p, CURSOR_BINARY);
+            }
+            ASENSITIVE_KW => {
+                let m = p.start();
+                p.bump(ASENSITIVE_KW);
+                m.complete(p, ASENSITIVE);
+            }
+            INSENSITIVE_KW => {
+                let m = p.start();
+                p.bump(INSENSITIVE_KW);
+                m.complete(p, INSENSITIVE);
+            }
+            NO_KW | SCROLL_KW => opt_cursor_scroll(p),
+            _ => break,
         }
-        INSENSITIVE_KW => {
-            let m = p.start();
-            p.bump(INSENSITIVE_KW);
-            m.complete(p, INSENSITIVE);
-        }
-        _ => (),
     }
-    // [ [ NO ] SCROLL ]
-    opt_cursor_scroll(p);
     p.expect(CURSOR_KW);
     // [ { WITH | WITHOUT } HOLD ]
     match p.current() {
@@ -16358,7 +16612,13 @@ fn declare(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, DECLARE)
 }
 
-pub(crate) fn opt_direction(p: &mut Parser<'_>) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectionCount {
+    Integer,
+    Expr,
+}
+
+pub(crate) fn opt_direction(p: &mut Parser<'_>, count: DirectionCount) -> bool {
     match p.current() {
         NEXT_KW => {
             let m = p.start();
@@ -16388,44 +16648,57 @@ pub(crate) fn opt_direction(p: &mut Parser<'_>) -> bool {
         RELATIVE_KW => {
             let m = p.start();
             p.bump(RELATIVE_KW);
-            if b_expr(p).is_none() {
-                p.error("expected count");
-            }
+            direction_count(p, count);
             m.complete(p, RELATIVE);
         }
         ABSOLUTE_KW => {
             let m = p.start();
             p.bump(ABSOLUTE_KW);
-            if b_expr(p).is_none() {
-                p.error("expected count");
-            }
+            direction_count(p, count);
             m.complete(p, ABSOLUTE);
         }
         FORWARD_KW => {
             let m = p.start();
             p.bump(FORWARD_KW);
-            if !p.eat(ALL_KW) && p.at_ts(EXPR_FIRST) {
-                let _ = b_expr(p);
+            if !p.eat(ALL_KW) && at_direction_count(p, count) {
+                direction_count(p, count);
             }
             m.complete(p, FORWARD);
         }
         BACKWARD_KW => {
             let m = p.start();
             p.bump(BACKWARD_KW);
-            if !p.eat(ALL_KW) && p.at_ts(EXPR_FIRST) {
-                let _ = b_expr(p);
+            if !p.eat(ALL_KW) && at_direction_count(p, count) {
+                direction_count(p, count);
             }
             m.complete(p, BACKWARD);
         }
         // count
         _ if p.at_ts(NUMERIC_FIRST) || p.at(MINUS) || p.at(PLUS) => {
-            if b_expr(p).is_none() {
-                p.error("expected count");
-            }
+            direction_count(p, count);
         }
         _ => return false,
     }
     true
+}
+
+const DIRECTION_COUNT_FOLLOW: TokenSet = TokenSet::new(&[FROM_KW, IN_KW, SEMICOLON, EOF]);
+
+fn at_direction_count(p: &Parser<'_>, count: DirectionCount) -> bool {
+    match count {
+        DirectionCount::Integer => p.at_ts(NUMERIC_FIRST) || p.at(MINUS) || p.at(PLUS),
+        DirectionCount::Expr => !p.at_ts(DIRECTION_COUNT_FOLLOW),
+    }
+}
+
+pub(crate) fn direction_count(p: &mut Parser<'_>, count: DirectionCount) {
+    let int_at = usize::from(matches!(p.current(), MINUS | PLUS));
+    if count == DirectionCount::Integer && !p.nth_at(int_at, INT_NUMBER) {
+        p.error("expected an integer count");
+    }
+    if b_expr(p).is_none() {
+        p.error("expected count");
+    }
 }
 
 // MOVE [ direction ] [ FROM | IN ] cursor_name
@@ -16448,7 +16721,9 @@ fn move_(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(MOVE_KW));
     let m = p.start();
     p.bump(MOVE_KW);
-    opt_direction(p);
+    if p.nth_at_ts(1, DIRECTION_FOLLOW) {
+        opt_direction(p, DirectionCount::Integer);
+    }
     let _ = p.eat(FROM_KW) || p.eat(IN_KW);
     // cursor_name
     cursor_ref(p);
@@ -16476,7 +16751,9 @@ fn fetch(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(FETCH_KW));
     let m = p.start();
     p.bump(FETCH_KW);
-    opt_direction(p);
+    if p.nth_at_ts(1, DIRECTION_FOLLOW) {
+        opt_direction(p, DirectionCount::Integer);
+    }
     let _ = p.eat(FROM_KW) || p.eat(IN_KW);
     // cursor_name
     cursor_ref(p);
@@ -16504,17 +16781,16 @@ fn truncate(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(TRUNCATE_KW);
     p.eat(TABLE_KW);
     table_list(p);
-    if p.at(RESTART_KW) {
+    while p.at(RESTART_KW) || p.at(CONTINUE_KW) {
         let m = p.start();
-        p.bump(RESTART_KW);
+        let kind = if p.eat(RESTART_KW) {
+            RESTART_IDENTITY
+        } else {
+            p.bump(CONTINUE_KW);
+            CONTINUE_IDENTITY
+        };
         p.expect(IDENTITY_KW);
-        m.complete(p, RESTART_IDENTITY);
-    }
-    if p.at(CONTINUE_KW) {
-        let m = p.start();
-        p.bump(CONTINUE_KW);
-        p.expect(IDENTITY_KW);
-        m.complete(p, CONTINUE_IDENTITY);
+        m.complete(p, kind);
     }
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
@@ -16550,13 +16826,16 @@ fn vacuum(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(VACUUM_KW);
     // [ FULL ]
-    p.eat(FULL_KW);
+    let full = p.eat(FULL_KW);
     // [ FREEZE ]
-    p.eat(FREEZE_KW);
+    let freeze = p.eat(FREEZE_KW);
     // [ VERBOSE ]
-    p.eat(VERBOSE_KW);
+    let verbose = p.eat(VERBOSE_KW);
     // [ ANALYZE ]
-    let _ = p.eat(ANALYZE_KW) || p.eat(ANALYSE_KW);
+    let analyze = p.eat(ANALYZE_KW) || p.eat(ANALYSE_KW);
+    if (full || freeze || verbose || analyze) && p.at(L_PAREN) {
+        p.error("parenthesized options must directly follow `vacuum`");
+    }
     opt_vacuum_option_list(p);
     opt_table_and_columns_list(p);
     p.eat(SEMICOLON);
@@ -16636,6 +16915,8 @@ fn opt_vacuum_option(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     // utility_option_name
     if p.at_ts(NON_RESERVED_WORD) || p.at(ANALYZE_KW) || p.at(ANALYSE_KW) || p.at(FORMAT_KW) {
         vacuum_option_name(p);
+    } else {
+        p.error("expected option name");
     }
     opt_vacuum_option_value(p);
     Some(m.complete(p, VACUUM_OPTION))
@@ -16856,10 +17137,10 @@ fn opt_copy_option_item(p: &mut Parser<'_>) -> bool {
 }
 
 // { STDIN | STDOUT | [ PROGRAM ] 'command_or_filename' }
-fn copy_source(p: &mut Parser<'_>, allow_stdin: bool) {
+fn copy_source(p: &mut Parser<'_>) {
     let m = p.start();
     let kind = match p.current() {
-        STDIN_KW if allow_stdin => {
+        STDIN_KW => {
             p.bump(STDIN_KW);
             COPY_STDIN
         }
@@ -16940,7 +17221,8 @@ fn copy(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(COPY_KW));
     let m = p.start();
     p.bump(COPY_KW);
-    if p.at(L_PAREN) {
+    let is_query = p.at(L_PAREN);
+    if is_query {
         let m = p.start();
         p.bump(L_PAREN);
         preparable_stmt(p);
@@ -16955,16 +17237,27 @@ fn copy(p: &mut Parser<'_>) -> CompletedMarker {
         opt_column_ref_list(p);
         m.complete(p, COPY_TABLE);
     }
-    if p.at(FROM_KW) {
+    if p.at(FROM_KW) && !is_query {
         let m = p.start();
         p.bump(FROM_KW);
-        copy_source(p, true);
+        copy_source(p);
         m.complete(p, COPY_FROM);
     } else if p.at(TO_KW) {
         let m = p.start();
         p.bump(TO_KW);
-        copy_source(p, false);
+        copy_source(p);
         m.complete(p, COPY_TO);
+    } else if is_query {
+        p.error("expected `to`");
+    } else {
+        p.error("expected `from` or `to`");
+    }
+    if p.at(DELIMITERS_KW) || (p.at(USING_KW) && p.nth_at(1, DELIMITERS_KW)) {
+        let m = p.start();
+        p.eat(USING_KW);
+        p.bump(DELIMITERS_KW);
+        string_literal(p);
+        m.complete(p, COPY_DELIMITERS);
     }
     p.eat(WITH_KW);
     // [ ( option [, ...] ) ]
@@ -17031,7 +17324,7 @@ fn call(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
 //     UPDATE [ OF column_name [, ... ] ]
 //     DELETE
 //     TRUNCATE
-fn create_trigger(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_trigger(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -17054,9 +17347,56 @@ fn create_trigger(p: &mut Parser<'_>) -> CompletedMarker {
         p.error("expected `function` or `procedure`");
     }
     // function_name ( arguments )
-    call_expr(p);
-    p.eat(SEMICOLON);
+    trigger_call_expr(p);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TRIGGER)
+}
+
+fn trigger_call_expr(p: &mut Parser<'_>) {
+    let Some(mut lhs) = name_ref_(p) else {
+        p.error("expected function name");
+        return;
+    };
+    while p.at(DOT) {
+        lhs = field_expr(p, lhs);
+    }
+    let m = lhs.precede(p);
+    let args = p.start();
+    p.expect(L_PAREN);
+    if p.at(COMMA) && p.nth_at_ts(1, TRIGGER_ARG_FIRST) {
+        p.bump(COMMA);
+    }
+    separated(
+        p,
+        COMMA,
+        ListItem::Argument,
+        TRIGGER_ARG_FIRST,
+        TokenSet::new(&[R_PAREN]),
+        opt_trigger_arg,
+    );
+    p.expect(R_PAREN);
+    args.complete(p, ARG_LIST);
+    m.complete(p, CALL_EXPR);
+}
+
+const TRIGGER_ARG_FIRST: TokenSet = NUMERIC_FIRST.union(STRING_FIRST).union(COL_LABEL_FIRST);
+
+// TriggerFuncArg: Iconst | FCONST | Sconst | ColLabel
+fn opt_trigger_arg(p: &mut Parser<'_>) -> bool {
+    let m = p.start();
+    if opt_numeric_literal(p).is_none() && opt_string_literal(p).is_none() {
+        if !p.at_ts(COL_LABEL_FIRST) {
+            m.abandon(p);
+            return false;
+        }
+        let name = p.start();
+        pg_name(p);
+        name.complete(p, NAME_REF);
+    }
+    m.complete(p, ARG);
+    true
 }
 
 // [ FOR [ EACH ] { ROW | STATEMENT } ]
@@ -17122,12 +17462,6 @@ fn opt_from_table(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         Some(m.complete(p, FROM_TABLE))
     } else {
         None
-    }
-}
-
-fn from_table(p: &mut Parser<'_>) {
-    if opt_from_table(p).is_none() {
-        p.error("expected from table");
     }
 }
 
@@ -17238,83 +17572,93 @@ fn drop_schema(p: &mut Parser<'_>) -> CompletedMarker {
 
 // An SQL statement defining an object to be created within the schema.
 fn opt_schema_elements(p: &mut Parser<'_>) {
-    while !p.at(EOF) {
+    while !p.at(EOF) && !p.at(SEMICOLON) {
         match (p.current(), p.nth(1)) {
-            (CREATE_KW, TABLE_KW | GLOBAL_KW | LOCAL_KW | UNLOGGED_KW)
-                if !p.nth_at(2, SEQUENCE_KW) =>
-            {
-                create_table(p);
+            (CREATE_KW, TABLE_KW) => {
+                create_table(p, false);
+            }
+            (CREATE_KW, UNLOGGED_KW) if !p.nth_at(2, SEQUENCE_KW) => {
+                create_table(p, false);
+            }
+            (CREATE_KW, GLOBAL_KW | LOCAL_KW) => {
+                match p.nth(3) {
+                    RECURSIVE_KW | VIEW_KW => create_view(p, false),
+                    SEQUENCE_KW => create_sequence(p, false),
+                    _ => create_table(p, false),
+                };
             }
             (CREATE_KW, TEMP_KW | TEMPORARY_KW) => {
                 // CREATE TEMP [ RECURSIVE ] VIEW
                 // CREATE TEMP TABLE
                 // ^0     ^1   ^2
                 match p.nth(2) {
-                    RECURSIVE_KW | VIEW_KW => create_view(p),
-                    SEQUENCE_KW => create_sequence(p),
-                    _ => create_table(p),
+                    RECURSIVE_KW | VIEW_KW => create_view(p, false),
+                    SEQUENCE_KW => create_sequence(p, false),
+                    _ => create_table(p, false),
                 };
             }
             (CREATE_KW, OR_KW) => {
                 match p.nth(3) {
-                    AGGREGATE_KW => create_aggregate(p),
-                    CONSTRAINT_KW | TRIGGER_KW => create_trigger(p),
-                    PROCEDURE_KW => create_procedure(p),
-                    RECURSIVE_KW | TEMP_KW | TEMPORARY_KW | VIEW_KW => create_view(p),
-                    _ => create_function(p),
+                    AGGREGATE_KW => create_aggregate(p, false),
+                    CONSTRAINT_KW | TRIGGER_KW => create_trigger(p, false),
+                    PROCEDURE_KW => create_procedure(p, false),
+                    GLOBAL_KW | LOCAL_KW | RECURSIVE_KW | TEMP_KW | TEMPORARY_KW | VIEW_KW => {
+                        create_view(p, false)
+                    }
+                    _ => create_function(p, false),
                 };
             }
             (CREATE_KW, RECURSIVE_KW | VIEW_KW) => {
-                create_view(p);
+                create_view(p, false);
             }
             (CREATE_KW, UNLOGGED_KW) if p.nth_at(2, SEQUENCE_KW) => {
-                create_sequence(p);
+                create_sequence(p, false);
             }
             (CREATE_KW, SEQUENCE_KW) => {
-                create_sequence(p);
+                create_sequence(p, false);
             }
             (CREATE_KW, CONSTRAINT_KW | TRIGGER_KW) => {
-                create_trigger(p);
+                create_trigger(p, false);
             }
             (CREATE_KW, INDEX_KW | UNIQUE_KW) => {
-                create_index(p);
+                create_index(p, false);
             }
             (CREATE_KW, AGGREGATE_KW) => {
-                create_aggregate(p);
+                create_aggregate(p, false);
             }
             (CREATE_KW, COLLATION_KW) => {
-                create_collation(p);
+                create_collation(p, false);
             }
             (CREATE_KW, DOMAIN_KW) => {
-                create_domain(p);
+                create_domain(p, false);
             }
             (CREATE_KW, FUNCTION_KW) => {
-                create_function(p);
+                create_function(p, false);
             }
             (CREATE_KW, OPERATOR_KW) => {
                 match p.nth(2) {
-                    CLASS_KW => create_operator_class(p),
-                    FAMILY_KW => create_operator_family(p),
-                    _ => create_operator(p),
+                    CLASS_KW => create_operator_class(p, false),
+                    FAMILY_KW => create_operator_family(p, false),
+                    _ => create_operator(p, false),
                 };
             }
             (CREATE_KW, PROCEDURE_KW) => {
-                create_procedure(p);
+                create_procedure(p, false);
             }
             (CREATE_KW, TEXT_KW) if p.nth_at(2, SEARCH_KW) => {
                 match p.nth(3) {
-                    CONFIGURATION_KW => create_text_search_config(p),
-                    DICTIONARY_KW => create_text_search_dict(p),
-                    PARSER_KW => create_text_search_parser(p),
-                    TEMPLATE_KW => create_text_search_template(p),
+                    CONFIGURATION_KW => create_text_search_config(p, false),
+                    DICTIONARY_KW => create_text_search_dict(p, false),
+                    PARSER_KW => create_text_search_parser(p, false),
+                    TEMPLATE_KW => create_text_search_template(p, false),
                     _ => return,
                 };
             }
             (CREATE_KW, TYPE_KW) => {
-                create_type(p);
+                create_type(p, false);
             }
             (GRANT_KW, _) => {
-                grant(p);
+                grant(p, false);
             }
             _ => return,
         }
@@ -17397,14 +17741,15 @@ fn insert(p: &mut Parser<'_>, m: Option<Marker>, semi_allowed: bool) -> Complete
     opt_required_as_alias(p);
     // [ ( column_name [, ...] ) ]
     // a leading `(` may open a parenthesized query instead of a column list
-    if !(p.at(L_PAREN) && p.nth_at_ts(1, SELECT_FIRST)) {
-        opt_column_target_list(p);
-    }
+    let at_values_column =
+        p.nth_at(1, VALUES_KW) && matches!(p.nth(2), R_PAREN | COMMA | DOT | L_BRACK);
+    let has_columns = (!(p.at(L_PAREN) && p.nth_at_ts(1, SELECT_FIRST)) || at_values_column)
+        && opt_column_target_list(p);
     // [ OVERRIDING { SYSTEM | USER } VALUE ]
-    opt_overriding_clause(p);
+    let has_overriding = opt_overriding_clause(p);
     // { DEFAULT VALUES | VALUES ( { expression | DEFAULT } [, ...] ) [, ...] | query }
     if p.at(DEFAULT_KW) {
-        default_values(p);
+        default_values_after(p, has_columns, has_overriding);
     } else {
         query(p);
     }
@@ -17649,12 +17994,12 @@ fn update(p: &mut Parser<'_>, m: Option<Marker>, semi_allowed: bool) -> Complete
     let m = m.unwrap_or_else(|| p.start());
     p.bump(UPDATE_KW);
     relation_name(p);
-    opt_for_portion_of(p);
+    let portion = opt_for_portion_of(p);
     // postgres parser has the same setup, it assumes the alias can never be
     // named `SET`
     if !p.at(SET_KW) {
         // [ [ AS ] alias ]
-        opt_optional_as_alias(p);
+        opt_alias_after_for_portion_of(p, portion);
     }
     set_clause(p);
     // [ FROM from_item [, ...] ]
@@ -17671,39 +18016,59 @@ fn update(p: &mut Parser<'_>, m: Option<Marker>, semi_allowed: bool) -> Complete
 
 // FOR PORTION OF column_name FROM expr TO expr [ [ AS ] alias ]
 // FOR PORTION OF column_name ( expr ) [ [ AS ] alias ]
-fn opt_for_portion_of(p: &mut Parser<'_>) {
+fn opt_for_portion_of(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if !p.at(FOR_KW) {
-        return;
+        return None;
     }
     let m = p.start();
     p.expect(FOR_KW);
     p.expect(PORTION_KW);
     p.expect(OF_KW);
     column_name_ref(p);
-    for_portion_of_target(p);
+    let target = for_portion_of_target(p);
     m.complete(p, FOR_PORTION_OF);
+    Some(target)
 }
 
-fn for_portion_of_target(p: &mut Parser<'_>) {
+fn for_portion_of_target(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     if p.eat(L_PAREN) {
         expr(p);
         p.expect(R_PAREN);
-        m.complete(p, PORTION_RANGE);
+        m.complete(p, PORTION_RANGE)
     } else {
         p.expect(FROM_KW);
         // start time
         expr(p);
         p.expect(TO_KW);
         // end time
-        expr(p);
-        m.complete(p, PORTION_FROM_TO);
+        expr_bp(
+            p,
+            1,
+            Restrictions {
+                bare_label: BareLabelBehavior::Allowed,
+                in_disabled: true,
+                ..Restrictions::default()
+            },
+        );
+        m.complete(p, PORTION_FROM_TO)
+    }
+}
+
+fn opt_alias_after_for_portion_of(p: &mut Parser<'_>, portion: Option<CompletedMarker>) {
+    let bare_label_allowed = portion.is_some_and(|cm| cm.kind() == PORTION_FROM_TO);
+    if bare_label_allowed && !p.at(AS_KW) && p.at_ts(BARE_COL_LABEL_FIRST) {
+        let m = p.start();
+        table_alias(p);
+        m.complete(p, OPTIONAL_AS_ALIAS);
+    } else {
+        opt_optional_as_alias(p);
     }
 }
 
 fn opt_where_clause_or_current_of(p: &mut Parser<'_>) {
     if p.at(WHERE_KW) {
-        if p.nth_at(1, CURRENT_KW) {
+        if p.nth_at(1, CURRENT_KW) && p.nth_at(2, OF_KW) {
             opt_where_current_of(p);
         } else {
             opt_where_clause(p);
@@ -17748,9 +18113,9 @@ fn delete(p: &mut Parser<'_>, m: Option<Marker>, semi_allowed: bool) -> Complete
     p.bump(DELETE_KW);
     p.expect(FROM_KW);
     relation_name(p);
-    opt_for_portion_of(p);
-    if !p.at(FOR_KW) {
-        opt_optional_as_alias(p);
+    let portion = opt_for_portion_of(p);
+    if !p.at(FOR_KW) && !p.at(USING_KW) {
+        opt_alias_after_for_portion_of(p, portion);
     }
     opt_using_clause(p);
     // [ WHERE condition | WHERE CURRENT OF cursor_name ]
@@ -17851,7 +18216,7 @@ fn drop_type(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump(DROP_KW);
     p.bump(TYPE_KW);
     opt_if_exists(p);
-    type_name_ref_list(p);
+    type_name_list(p);
     opt_cascade_or_restrict(p);
     p.eat(SEMICOLON);
     m.complete(p, DROP_TYPE)
@@ -17978,7 +18343,7 @@ fn drop_database(p: &mut Parser<'_>) -> CompletedMarker {
 //     [ WITH ( storage_parameter [= value] [, ... ] ) ]
 //     [ TABLESPACE tablespace_name ]
 //     [ WHERE predicate ]
-fn create_index(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_index(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -18013,7 +18378,9 @@ fn create_index(p: &mut Parser<'_>) -> CompletedMarker {
     opt_with_params(p);
     opt_tablespace(p);
     opt_where_clause(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_INDEX)
 }
 
@@ -18137,6 +18504,9 @@ fn param(p: &mut Parser<'_>, kind: ParamKind) {
                     // text[]
                     //     ^
                     L_BRACK => true,
+                    // text array
+                    //      ^
+                    ARRAY_KW => true,
                     // float8 order by
                     //        ^
                     ORDER_KW => true,
@@ -18217,7 +18587,7 @@ fn opt_function_option(p: &mut Parser<'_>) -> bool {
             p.bump(LANGUAGE_KW);
             // string for language is deprecated but let's support it
             if opt_string_literal(p).is_none() {
-                if p.at_ts(UNRESERVED_KEYWORDS) || p.at(IDENT) {
+                if p.at_ts(NON_RESERVED_WORD) {
                     language_ref(p);
                 } else {
                     p.error(format!("expected a language name, found {}", p.current()));
@@ -18270,9 +18640,7 @@ fn opt_function_option(p: &mut Parser<'_>) -> bool {
         // RESET ALL
         RESET_KW => {
             p.bump(RESET_KW);
-            if !p.eat(ALL_KW) {
-                config_parameter_ref(p);
-            }
+            reset_config_param_target(p);
             RESET_FUNC_OPTION
         }
         // { CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | STRICT }
@@ -18391,31 +18759,129 @@ fn routine_body_stmt(p: &mut Parser<'_>) {
 
 // SET configuration_parameter { TO | = } { value | DEFAULT }
 // SET configuration_parameter FROM CURRENT
+// SET TIME ZONE { value | LOCAL | DEFAULT }
+// SET NAMES [ encoding | DEFAULT ]
 fn set_configuration_param(p: &mut Parser<'_>) {
     assert!(p.at(SET_KW));
     let m = p.start();
     p.bump(SET_KW);
-    // configuration_parameter
-    config_parameter_ref(p);
-    // { TO value | = value | FROM CURRENT }
-    config_assignment(p);
+    match p.current() {
+        TIME_KW if p.nth_at(1, ZONE_KW) => {
+            set_time_zone(p);
+        }
+        NAMES_KW if !matches!(p.nth(1), TO_KW | EQ | DOT) => {
+            set_names(p);
+        }
+        SCHEMA_KW if p.nth_at_ts(1, STRING_FIRST) => {
+            set_schema_value(p);
+        }
+        XML_KW if p.nth_at(1, OPTION_KW) => {
+            set_xml_option(p);
+        }
+        CATALOG_KW if p.nth_at_ts(1, STRING_FIRST) => {
+            set_catalog(p);
+        }
+        SESSION_KW if p.nth_at(1, AUTHORIZATION_KW) => {
+            set_session_auth_value(p);
+        }
+        ROLE_KW if !matches!(p.nth(1), TO_KW | EQ | FROM_KW | DOT) => {
+            set_role_value(p);
+        }
+        _ => {
+            config_parameter_ref(p);
+            config_assignment(p);
+        }
+    }
     m.complete(p, SET_CONFIG_PARAM);
+}
+
+fn set_session_auth_value(p: &mut Parser<'_>) {
+    assert!(p.at(SESSION_KW));
+    let m = p.start();
+    p.bump(SESSION_KW);
+    p.bump(AUTHORIZATION_KW);
+    if p.at(DEFAULT_KW) {
+        let target = p.start();
+        p.bump(DEFAULT_KW);
+        target.complete(p, SET_SESSION_AUTH_DEFAULT);
+    } else if opt_string_literal(p).is_none() {
+        role_ref(p);
+    }
+    m.complete(p, SET_SESSION_AUTH_VALUE);
+}
+
+fn set_role_value(p: &mut Parser<'_>) {
+    assert!(p.at(ROLE_KW));
+    let m = p.start();
+    p.bump(ROLE_KW);
+    if opt_string_literal(p).is_none() {
+        role_ref(p);
+    }
+    m.complete(p, SET_ROLE_VALUE);
+}
+
+fn set_schema_value(p: &mut Parser<'_>) {
+    assert!(p.at(SCHEMA_KW));
+    let m = p.start();
+    p.bump(SCHEMA_KW);
+    string_literal(p);
+    m.complete(p, SET_SCHEMA_VALUE);
 }
 
 // RESET configuration_parameter
 // RESET ALL
+// RESET TIME ZONE
+// RESET TRANSACTION ISOLATION LEVEL
+// RESET SESSION AUTHORIZATION
 fn reset_config_param(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(RESET_KW));
     let m = p.start();
     p.bump(RESET_KW);
-    if !p.eat(ALL_KW) {
-        config_parameter_ref(p);
-    }
+    reset_config_param_target(p);
     m.complete(p, RESET_CONFIG_PARAM)
 }
 
+fn reset_config_param_target(p: &mut Parser<'_>) {
+    match p.current() {
+        ALL_KW => {
+            let m = p.start();
+            p.bump(ALL_KW);
+            m.complete(p, ALL);
+        }
+        TIME_KW if p.nth_at(1, ZONE_KW) => reset_time_zone(p),
+        TRANSACTION_KW if p.nth_at(1, ISOLATION_KW) => reset_transaction_isolation(p),
+        SESSION_KW if p.nth_at(1, AUTHORIZATION_KW) => session_authorization(p),
+        _ => config_parameter_ref(p),
+    }
+}
+
+fn reset_time_zone(p: &mut Parser<'_>) {
+    assert!(p.at(TIME_KW));
+    let m = p.start();
+    p.bump(TIME_KW);
+    p.bump(ZONE_KW);
+    m.complete(p, RESET_TIME_ZONE);
+}
+
+fn reset_transaction_isolation(p: &mut Parser<'_>) {
+    assert!(p.at(TRANSACTION_KW));
+    let m = p.start();
+    p.bump(TRANSACTION_KW);
+    p.bump(ISOLATION_KW);
+    p.expect(LEVEL_KW);
+    m.complete(p, RESET_TRANSACTION_ISOLATION);
+}
+
+fn session_authorization(p: &mut Parser<'_>) {
+    assert!(p.at(SESSION_KW));
+    let m = p.start();
+    p.bump(SESSION_KW);
+    p.bump(AUTHORIZATION_KW);
+    m.complete(p, SESSION_AUTHORIZATION);
+}
+
 fn return_table_column(p: &mut Parser<'_>) -> bool {
-    if !p.at_ts(NAME_FIRST) {
+    if !p.at_ts(PARAM_NAME_FIRST) {
         return false;
     }
     let m = p.start();
@@ -18434,7 +18900,7 @@ fn return_table_arg_list(p: &mut Parser<'_>) {
         R_PAREN,
         COMMA,
         ListItems::Required(ListItem::Col),
-        NAME_FIRST,
+        PARAM_NAME_FIRST,
         return_table_column,
     );
     m.complete(p, RETURN_TABLE_ARG_LIST);
@@ -18443,6 +18909,9 @@ fn return_table_arg_list(p: &mut Parser<'_>) {
 fn opt_ret_type(p: &mut Parser<'_>) {
     // [ RETURNS rettype
     //       | RETURNS TABLE ( column_name column_type [, ...] ) ]
+    if p.at(RETURNS_KW) && p.nth_at(1, NULL_KW) && p.nth_at(2, ON_KW) {
+        return;
+    }
     let m = p.start();
     if p.eat(RETURNS_KW) {
         if p.eat(TABLE_KW) {
@@ -18569,7 +19038,7 @@ fn param_list(p: &mut Parser<'_>, kind: ParamKind) {
 //     | sql_body
 //   } ...
 // https://www.postgresql.org/docs/17/sql-createfunction.html
-fn create_function(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_function(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     // CREATE
@@ -18582,7 +19051,9 @@ fn create_function(p: &mut Parser<'_>) -> CompletedMarker {
     opt_ret_type(p);
     func_option_list(p, FuncOptionListKind::WithRoutineBody);
     opt_routine_body(p);
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_FUNCTION)
 }
 
@@ -18637,7 +19108,7 @@ fn opt_or_replace(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 //
 // CREATE TYPE name
 // https://www.postgresql.org/docs/17/sql-createtype.html
-fn create_type(p: &mut Parser<'_>) -> CompletedMarker {
+fn create_type(p: &mut Parser<'_>, semi_allowed: bool) -> CompletedMarker {
     assert!(p.at(CREATE_KW));
     let m = p.start();
     p.bump(CREATE_KW);
@@ -18666,7 +19137,9 @@ fn create_type(p: &mut Parser<'_>) -> CompletedMarker {
         attribute_list(p);
         m.complete(p, BASE_TYPE);
     }
-    p.eat(SEMICOLON);
+    if semi_allowed {
+        p.eat(SEMICOLON);
+    }
     m.complete(p, CREATE_TYPE)
 }
 
@@ -18708,25 +19181,34 @@ fn create_extension(p: &mut Parser<'_>) -> CompletedMarker {
     // extension_name
     extension(p);
     p.eat(WITH_KW);
-    if p.at(SCHEMA_KW) {
-        let m = p.start();
-        p.bump(SCHEMA_KW);
-        schema_ref(p);
-        m.complete(p, EXTENSION_SCHEMA);
-    }
-    if p.at(VERSION_KW) {
-        let m = p.start();
-        p.bump(VERSION_KW);
-        if opt_string_literal(p).is_none() {
-            if p.at(IDENT) {
-                extension_version(p);
-            } else {
-                p.error("expected string literal or identifier");
+    while !p.at(EOF) {
+        match p.current() {
+            SCHEMA_KW => {
+                let m = p.start();
+                p.bump(SCHEMA_KW);
+                schema_ref(p);
+                m.complete(p, EXTENSION_SCHEMA);
             }
+            VERSION_KW => {
+                let m = p.start();
+                p.bump(VERSION_KW);
+                if opt_string_literal(p).is_none() {
+                    if p.at_ts(NON_RESERVED_WORD) {
+                        extension_version(p);
+                    } else {
+                        p.error("expected string literal or identifier");
+                    }
+                }
+                m.complete(p, EXTENSION_VERSION_CLAUSE);
+            }
+            CASCADE_KW => {
+                let m = p.start();
+                p.bump(CASCADE_KW);
+                m.complete(p, EXTENSION_CASCADE);
+            }
+            _ => break,
         }
-        m.complete(p, EXTENSION_VERSION_CLAUSE);
     }
-    p.eat(CASCADE_KW);
     p.eat(SEMICOLON);
     m.complete(p, CREATE_EXTENSION)
 }
@@ -18743,13 +19225,23 @@ fn opt_ident(p: &mut Parser<'_>) -> bool {
     // handle cases like:
     // U&"!0069!006E!0074!0038" UESCAPE '!'
     if p.eat(IDENT) {
-        if p.eat(UESCAPE_KW) {
-            p.expect(STRING);
+        if p.at(UESCAPE_KW) && p.nth_at(1, STRING) {
+            p.bump(UESCAPE_KW);
+            p.bump(STRING);
         }
         true
     } else {
         false
     }
+}
+
+fn non_reserved_name(p: &mut Parser<'_>) {
+    if p.at_ts(RESERVED_KEYWORDS) || p.at_ts(TYPE_FUNC_NAME_KEYWORDS) {
+        p.error(format!("{} is a reserved keyword", p.current()));
+        p.bump_any();
+        return;
+    }
+    pg_name(p);
 }
 
 fn pg_name(p: &mut Parser<'_>) {
@@ -18844,6 +19336,47 @@ fn interval_value(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, CAST_EXPR)
 }
 
+fn set_time_zone(p: &mut Parser<'_>) {
+    assert!(p.at(TIME_KW));
+    let m = p.start();
+    p.bump(TIME_KW);
+    p.expect(ZONE_KW);
+    if !zone_value(p) {
+        p.error(format!("expected time zone value, found {}", p.current()));
+    }
+    m.complete(p, SET_TIME_ZONE);
+}
+
+// NAMES [ encoding | DEFAULT ]
+fn set_names(p: &mut Parser<'_>) {
+    assert!(p.at(NAMES_KW));
+    let m = p.start();
+    p.bump(NAMES_KW);
+    if !p.eat(DEFAULT_KW) {
+        let _ = opt_string_literal(p);
+    }
+    m.complete(p, SET_NAMES);
+}
+
+fn set_xml_option(p: &mut Parser<'_>) {
+    assert!(p.at(XML_KW));
+    let m = p.start();
+    p.bump(XML_KW);
+    p.expect(OPTION_KW);
+    if !opt_xml_document_or_content(p) {
+        p.error("expected `document` or `content`");
+    }
+    m.complete(p, SET_XML_OPTION);
+}
+
+fn set_catalog(p: &mut Parser<'_>) {
+    assert!(p.at(CATALOG_KW));
+    let m = p.start();
+    p.bump(CATALOG_KW);
+    string_literal(p);
+    m.complete(p, SET_CATALOG);
+}
+
 // SET [ SESSION | LOCAL ] configuration_parameter { TO | = } { value | 'value' | DEFAULT }
 // SET [ SESSION | LOCAL ] TIME ZONE { value | 'value' | LOCAL | DEFAULT }
 //
@@ -18853,34 +19386,18 @@ fn set(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(SET_KW);
     opt_set_scope(p);
-    if p.at(XML_KW) {
-        let m = p.start();
-        p.bump(XML_KW);
-        p.expect(OPTION_KW);
-        if !opt_xml_document_or_content(p) {
-            p.error("expected `document` or `content`");
-        }
-        m.complete(p, SET_XML_OPTION);
+    if p.at(XML_KW) && p.nth_at(1, OPTION_KW) {
+        set_xml_option(p);
     } else
     // TIME ZONE { value | 'value' | LOCAL | DEFAULT }
-    if p.at(TIME_KW) {
-        let m = p.start();
-        p.bump(TIME_KW);
-        p.expect(ZONE_KW);
-        if !zone_value(p) {
-            p.error(format!("expected time zone value, found {}", p.current()));
-        }
-        m.complete(p, SET_TIME_ZONE);
-    } else if p.at(CATALOG_KW) || p.at(SCHEMA_KW) {
-        let m = p.start();
-        let kind = if p.eat(CATALOG_KW) {
-            SET_CATALOG
-        } else {
-            p.bump(SCHEMA_KW);
-            SET_SCHEMA_VALUE
-        };
-        string_literal(p);
-        m.complete(p, kind);
+    if p.at(TIME_KW) && p.nth_at(1, ZONE_KW) {
+        set_time_zone(p);
+    } else if p.at(NAMES_KW) && !matches!(p.nth(1), TO_KW | EQ | DOT) {
+        set_names(p);
+    } else if p.at(CATALOG_KW) && p.nth_at_ts(1, STRING_FIRST) {
+        set_catalog(p);
+    } else if p.at(SCHEMA_KW) && p.nth_at_ts(1, STRING_FIRST) {
+        set_schema_value(p);
     // configuration_parameter { TO | = } { value | 'value' | DEFAULT }
     } else {
         let m = p.start();
@@ -18907,20 +19424,17 @@ fn show(p: &mut Parser<'_>) -> CompletedMarker {
             p.bump(ALL_KW);
             m.complete(p, ALL);
         }
-        SESSION_KW => {
-            let m = p.start();
-            p.bump(SESSION_KW);
-            p.expect(AUTHORIZATION_KW);
-            m.complete(p, SESSION_AUTHORIZATION);
+        SESSION_KW if p.nth_at(1, AUTHORIZATION_KW) => {
+            session_authorization(p);
         }
-        TRANSACTION_KW => {
+        TRANSACTION_KW if p.nth_at(1, ISOLATION_KW) => {
             let m = p.start();
             p.bump(TRANSACTION_KW);
             p.expect(ISOLATION_KW);
             p.expect(LEVEL_KW);
             m.complete(p, TRANSACTION_ISOLATION_LEVEL);
         }
-        TIME_KW => {
+        TIME_KW if p.nth_at(1, ZONE_KW) => {
             let m = p.start();
             p.bump(TIME_KW);
             p.expect(ZONE_KW);
@@ -18951,7 +19465,11 @@ fn relation_name(p: &mut Parser<'_>) {
     }
 }
 
-fn opt_relation_name(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn opt_only_relation(
+    p: &mut Parser<'_>,
+    name_ref: fn(&mut Parser<'_>),
+    kind: SyntaxKind,
+) -> Option<CompletedMarker> {
     if !p.at_ts(RELATION_NAME_FIRST) {
         return None;
     }
@@ -18959,15 +19477,19 @@ fn opt_relation_name(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     if p.eat(ONLY_KW) {
         let trailing_paren = p.eat(L_PAREN);
-        relation_name_ref(p);
+        name_ref(p);
         if trailing_paren {
             p.expect(R_PAREN);
         }
     } else {
-        relation_name_ref(p);
+        name_ref(p);
         p.eat(STAR);
     }
-    Some(m.complete(p, RELATION_NAME))
+    Some(m.complete(p, kind))
+}
+
+fn opt_relation_name(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    opt_only_relation(p, relation_name_ref, RELATION_NAME)
 }
 
 fn table_relation_name(p: &mut Parser<'_>) {
@@ -18977,22 +19499,7 @@ fn table_relation_name(p: &mut Parser<'_>) {
 }
 
 fn opt_table_relation_name(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    if !p.at_ts(RELATION_NAME_FIRST) {
-        return None;
-    }
-
-    let m = p.start();
-    if p.eat(ONLY_KW) {
-        let trailing_paren = p.eat(L_PAREN);
-        table_name_ref(p);
-        if trailing_paren {
-            p.expect(R_PAREN);
-        }
-    } else {
-        table_name_ref(p);
-        p.eat(STAR);
-    }
-    Some(m.complete(p, TABLE_RELATION_NAME))
+    opt_only_relation(p, table_name_ref, TABLE_RELATION_NAME)
 }
 
 // ALTER TABLE [ IF EXISTS ] [ ONLY ] name [ * ]
@@ -19083,7 +19590,7 @@ fn alter_table(p: &mut Parser<'_>) -> CompletedMarker {
     } else {
         opt_if_exists(p);
         table_relation_name(p);
-        opt_alter_table_action_list(p);
+        alter_table_action_list(p);
     }
     p.eat(SEMICOLON);
     m.complete(p, ALTER_TABLE)
@@ -19100,6 +19607,8 @@ fn all_in_tablespace(p: &mut Parser<'_>) {
     opt_owned_by_roles(p);
     if p.at(SET_KW) && p.nth_at(1, TABLESPACE_KW) {
         set_tablespace(p);
+    } else {
+        p.error("expected `set tablespace`");
     }
     opt_nowait(p);
     m.complete(p, ALL_IN_TABLESPACE);
@@ -19166,7 +19675,7 @@ fn opt_alter_table_action(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         OF_KW => {
             let m = p.start();
             p.bump(OF_KW);
-            simple_type_name(p);
+            type_name_ref(p);
             m.complete(p, OF_TYPE)
         }
         // NOT OF
@@ -19380,7 +19889,7 @@ fn opt_alter_table_action(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         ADD_KW => {
             let m = p.start();
             p.bump(ADD_KW);
-            let kind = if p.at_ts(TABLE_CONSTRAINT_FIRST) {
+            let kind = if at_table_constraint(p) {
                 // at table_constraint or table_constraint_using_index
                 table_constraint(p);
                 ADD_CONSTRAINT
@@ -19390,9 +19899,11 @@ fn opt_alter_table_action(p: &mut Parser<'_>) -> Option<CompletedMarker> {
                 p.eat(COLUMN_KW);
                 opt_if_not_exists(p);
                 // column_name
-                column_name(p);
+                non_reserved_column_name(p);
                 setof_not_allowed(p);
                 type_name(p);
+                opt_storage(p);
+                opt_compression_method(p);
                 opt_alter_option_list(p);
                 opt_collate(p);
                 opt_column_constraint_list(p);
@@ -19583,7 +20094,8 @@ fn def_arg(p: &mut Parser<'_>) {
     let m = p.start();
     let at_numeric =
         p.at_ts(NUMERIC_FIRST) || ((p.at(MINUS) || p.at(PLUS)) && p.nth_at_ts(1, NUMERIC_FIRST));
-    if opt_bool_literal(p)
+    let at_off_type = p.at(OFF_KW) && matches!(p.nth(1), DOT | L_BRACK | ARRAY_KW | PERCENT);
+    if (!at_off_type && opt_bool_literal(p))
         || opt_string_literal(p).is_some()
         || (at_numeric && opt_numeric_literal(p).is_some())
         || opt_op_or_opcall(p)
@@ -19591,8 +20103,9 @@ fn def_arg(p: &mut Parser<'_>) {
     {
     } else if p.at_ts(RESERVED_KEYWORDS) {
         p.bump_any();
-    } else if p.eat(OPERATOR_KW) {
-        p.expect(L_PAREN);
+    } else if p.at(OPERATOR_KW) && p.nth_at(1, L_PAREN) {
+        p.bump(OPERATOR_KW);
+        p.bump(L_PAREN);
         qual_op(p);
         p.expect(R_PAREN);
     } else if opt_func_type(p).is_none() {

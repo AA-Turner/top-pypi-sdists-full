@@ -1,4 +1,5 @@
-"""Spans, features, the field schemas, and the classify and render loops (design sections 4.4, 5.1, 5.5)."""
+"""Spans, features, the field schemas, and the classify and render loops
+(design.md#design-4-4, #design-5-1, #design-5-5)."""
 from __future__ import annotations
 
 import heapq
@@ -15,8 +16,8 @@ from text2spoken.core.emoji import emoji_view, sequences_in
 from text2spoken.core.numbers import GROUP_SPACES, SPACE_GROUPS, WHOLE_GROUPS, number_marks
 from text2spoken.core.tokens import (EMOJI_MARKS, Token, context_word, fold_digits, is_mark, is_punctuation,
                                      is_word_char, next_visible)
-from text2spoken.errors import (ArgumentTypeError, DeclinedReading, HintWarning, InvalidHintError, Text2SpokenError,
-                                UndefinedGrammaticalGender, UnreadFormError, require_type)
+from text2spoken.errors import (ArgumentTypeError, DeclinedReading, HintWarning, Text2SpokenError,
+                                UnsupportedParameterError, require_type, unread_form)
 from text2spoken.params import Animacy, FrozenMap, Form, GrammaticalGender
 
 if TYPE_CHECKING:
@@ -127,7 +128,7 @@ Verbalizer = Callable[[Span, SpanContext], str]
 
 
 def check_features(features: Features, language: LanguageSpec, lang: str) -> None:
-    """Raise UndefinedGrammaticalGender for a value that the language does not define.
+    """Raise UnsupportedParameterError for a value that the language does not define.
 
     A dimension that the language does not have at all, such as gender in English, has no effect.
     """
@@ -135,7 +136,8 @@ def check_features(features: Features, language: LanguageSpec, lang: str) -> Non
                            (features.noun_class, language.noun_classes),
                            (features.numeral_system, language.numeral_systems)):
         if value is not None and defined and value not in defined:
-            raise UndefinedGrammaticalGender(lang, str(value), frozenset(str(v) for v in defined))
+            raise UnsupportedParameterError(
+                f"{lang!r} does not define {str(value)!r}; it defines {sorted(str(v) for v in defined)}")
 
 
 def _inside(span: Span, blocks: Sequence[tuple[int, int]]) -> bool:
@@ -258,7 +260,7 @@ def _claim(text: str, tokens: Sequence[Token], blocks: Sequence[tuple[int, int]]
            groups: bool = True) -> tuple[tuple[Span, ...], tuple[Span, ...], tuple[Span, ...]]:
     """The claimed spans, every span that holds characters (claimed, kept as written, or waiting), and the spans
     that hold characters as written, by the rules of sections 2.1 and 4.2. With `groups` false, no space joins
-    groups of digits: say-as `telephone`, `digits` and `characters` ask for every digit (design section 17.4 step 3).
+    groups of digits: say-as `telephone`, `digits` and `characters` ask for every digit (design.md#design-17-4 step 3).
 
     A span that one character joins to a digit run waits while no span reads that run, and no other span claims a
     character of a waiting span. A claimed span wakes the waiting spans next to it, which are checked again in claim
@@ -289,7 +291,7 @@ def _claim(text: str, tokens: Sequence[Token], blocks: Sequence[tuple[int, int]]
     spans, so with `digits`, `Flight 12 at 10:30` still reads the time.
 
     An emoji sequence is one character to every other form, with `EMOJI` on or off, so a text reads as it reads with
-    `😀` in place of the sequence (design section 4.7). The recognizers read the view of `emoji_view`, in which the
+    `😀` in place of the sequence (design.md#design-4-7). The recognizers read the view of `emoji_view`, in which the
     digit of `1️⃣` is no digit. `EMOJI` and `ELECTRONIC` read the name of a sequence from the text as written
     (`written_text`). A sequence joins as one character when it holds U+FE0E, U+FE0F or U+20E3, and with `EMOJI` on,
     any sequence does.
@@ -331,7 +333,7 @@ def _claim(text: str, tokens: Sequence[Token], blocks: Sequence[tuple[int, int]]
             # every digit of the span and no `+` reads: a kept span can hold more text than its groups, as the `+44`
             # of `Dial+44 164` or the `,30 118` of `130 509,30 118`, and its reading would drop that text. A run that
             # a letter or a digit touches is kept for the word it is glued to, not for want of evidence, so the
-            # markup does not read it (design section 17.4 step 3), as `76 50` in `76 50h 087`.
+            # markup does not read it (design.md#design-17-4 step 4), as `76 50` in `76 50h 087`.
             extents = {(span.start, span.end) for span in first}
             for kept_span in held:
                 run = fold_digits(text[kept_span.start:kept_span.end])
@@ -614,7 +616,7 @@ def check_hints(hints: Mapping[int, Features], analysis: Analysis) -> dict[int, 
         if key not in starts:
             message = f"no span starts at offset {key!r}"
             if request.params.strict:
-                raise InvalidHintError(message)
+                raise UnsupportedParameterError(message)
             warnings.warn(message, HintWarning, stacklevel=3)
             continue
         checked[key] = features
@@ -639,15 +641,15 @@ def _unread_runs(text: str, seen: str, symbols: frozenset[str], read_digits: boo
 
 
 DECLINED = (DeclinedReading, NotImplementedError)
-"""The errors with which a speller declines a span (design sections 5.4 and 10): it cannot read the number, or it
+"""The errors with which a speller declines a span (design.md#design-5-4, #design-10): it cannot read the number, or it
 does not offer the method of the form. Any other error of a verbalizer is a defect, and it raises."""
 
 
 def render(analysis: Analysis, hints: Mapping[int, Features] | None = None) -> str:
     """The spoken text of an analysis. With `LETTERS` on, a run of capitals in the reading of another form reads
-    as the `LETTERS` form reads it, so a second pass leaves the reading unchanged (design section 11). When the
+    as the `LETTERS` form reads it, so a second pass leaves the reading unchanged (design.md#design-11). When the
     verbalizer declines a say-as span, the text reads as if no say-as were given, with one log warning, or
-    `UnreadFormError` in strict mode (design section 17.4)."""
+    `UnsupportedParameterError` in strict mode (design.md#design-17-4)."""
     require_type(analysis, "analysis", Analysis)
     return _render(analysis, hints, None)
 
@@ -700,10 +702,10 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
             spoken = language.attach(spoken, span.fields.get("prefix", ""), span.fields.get("suffix", ""))
             out.append(span.lead + spoken + sentence_trail(analysis.text, span, request))
         except DECLINED as error:
-            if said:
+            if said and span.recognizer != "say_as_ordinal":
                 reason = f"the say-as {say_as.value!r} does not read {written!r} for {request.tag}: {error}"
                 if request.params.strict:
-                    raise UnreadFormError((written,), reason) from error
+                    raise unread_form((written,), reason) from error
                 LOG.warning("%s; the text reads as if no say-as were given", reason)
                 unsaid = _without_say_as(analysis)
                 starts = {other.start for other in unsaid.spans}
@@ -711,7 +713,7 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
             if unread_runs is not None:
                 unread_runs.append((span.start, span.end))
             elif request.params.strict:
-                raise UnreadFormError((written,), f"{span.form}: {error}") from error
+                raise unread_form((written,), f"{span.form}: {error}") from error
             else:
                 LOG.warning("unread %s span %r at %d: %s", span.form, written, span.start, error)
             out.append(written)
@@ -729,7 +731,7 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
 
 
 def _without_say_as(analysis: Analysis) -> Analysis:
-    """The analysis of the same text with no say-as (design section 17.4)."""
+    """The analysis of the same text with no say-as (design.md#design-17-4)."""
     request = replace(analysis.request, params=analysis.request.say_as.plain, memo={}, say_as=None)
     return replace(analysis, spans=classify(analysis.text, analysis.tokens, analysis.blocks, request), request=request)
 
@@ -760,6 +762,6 @@ def _check_unread(analysis: Analysis, passthrough: list[tuple[int, int]],
     if not texts:
         return
     if request.params.strict:
-        raise UnreadFormError(tuple(texts))
+        raise unread_form(tuple(texts))
     for run in texts:
         LOG.warning("unread written form %r for %s", run, request.tag)

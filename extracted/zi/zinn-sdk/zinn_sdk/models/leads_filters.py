@@ -26,7 +26,7 @@ class LeadsFilters:
         role_only (bool | Unset):
         audiences (list[LeadsFiltersAudiencesItem] | Unset): Who the lead is (any of): `business` (stores, vendors,
             crawls), `customer` (a Zinn Digital® customer), `member` / `seller` / `buyer` (a Zinn Hub® account),
-            `freelancer`.
+            `freelancer`, `recruiter` (a hiring contact from a public job advert, Zinn Hub® jobs import).
         grades (list[LeadsFiltersGradesItem] | Unset):
         company_types (list[str] | Unset):
         verified_only (bool | Unset): Only accounts Zinn Hub® has verified.

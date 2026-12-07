@@ -5,11 +5,11 @@ from typing import (
 )
 
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 
 from mistralai.workflows.core._logger import get_logger
+from mistralai.workflows.core.tracing._otel_logs_compat import LoggerProvider
 
 try:
     from opentelemetry.instrumentation.aiohttp_client import AioHttpClientInstrumentor

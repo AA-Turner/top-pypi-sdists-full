@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.status_page_snapshot_colours import StatusPageSnapshotColours
     from ..models.status_page_snapshot_incidents_item import StatusPageSnapshotIncidentsItem
     from ..models.status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem
+    from ..models.status_page_snapshot_posts_item import StatusPageSnapshotPostsItem
 
 
 T = TypeVar("T", bound="StatusPageSnapshot")
@@ -36,6 +37,8 @@ class StatusPageSnapshot:
         logo (str | Unset):
         favicon (str | Unset):
         show_response_times (bool | Unset):
+        posts (list[StatusPageSnapshotPostsItem] | Unset): The customer's incident posts, open first, then ones resolved
+            in the last 14 days.
         canonical (str | Unset):
     """
 
@@ -53,6 +56,7 @@ class StatusPageSnapshot:
     logo: str | Unset = UNSET
     favicon: str | Unset = UNSET
     show_response_times: bool | Unset = UNSET
+    posts: list[StatusPageSnapshotPostsItem] | Unset = UNSET
     canonical: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -93,6 +97,13 @@ class StatusPageSnapshot:
 
         show_response_times = self.show_response_times
 
+        posts: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.posts, Unset):
+            posts = []
+            for posts_item_data in self.posts:
+                posts_item = posts_item_data.to_dict()
+                posts.append(posts_item)
+
         canonical = self.canonical
 
         field_dict: dict[str, Any] = {}
@@ -123,6 +134,8 @@ class StatusPageSnapshot:
             field_dict["favicon"] = favicon
         if show_response_times is not UNSET:
             field_dict["show_response_times"] = show_response_times
+        if posts is not UNSET:
+            field_dict["posts"] = posts
         if canonical is not UNSET:
             field_dict["canonical"] = canonical
 
@@ -133,6 +146,7 @@ class StatusPageSnapshot:
         from ..models.status_page_snapshot_colours import StatusPageSnapshotColours  # noqa: PLC0415
         from ..models.status_page_snapshot_incidents_item import StatusPageSnapshotIncidentsItem  # noqa: PLC0415
         from ..models.status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem  # noqa: PLC0415
+        from ..models.status_page_snapshot_posts_item import StatusPageSnapshotPostsItem  # noqa: PLC0415
 
         d = dict(src_dict)
         slug = d.pop("slug")
@@ -178,6 +192,15 @@ class StatusPageSnapshot:
 
         show_response_times = d.pop("show_response_times", UNSET)
 
+        _posts = d.pop("posts", UNSET)
+        posts: list[StatusPageSnapshotPostsItem] | Unset = UNSET
+        if _posts is not UNSET:
+            posts = []
+            for posts_item_data in _posts:
+                posts_item = StatusPageSnapshotPostsItem.from_dict(posts_item_data)
+
+                posts.append(posts_item)
+
         canonical = d.pop("canonical", UNSET)
 
         status_page_snapshot = cls(
@@ -195,6 +218,7 @@ class StatusPageSnapshot:
             logo=logo,
             favicon=favicon,
             show_response_times=show_response_times,
+            posts=posts,
             canonical=canonical,
         )
 

@@ -1,7 +1,9 @@
 # Copied from https://github.com/euske/pdfminer/blob/df53c8ed539760b5318d9da5f23b14f7d158710a/pdfminer/pdfdocument.py
 # and refactored
 
+import logging
 import struct
+import unicodedata
 
 from hashlib import md5
 
@@ -14,7 +16,9 @@ from .exceptions import (
     InvalidPasswordError,
     UnsupportedEncryptionError,
 )
-from .types.native import HexString, Stream, String
+from .types.native import HexString, IndirectReference, Stream, String
+
+log = logging.getLogger(__name__)
 
 
 def _strip_pkcs7(data):
@@ -29,11 +33,61 @@ def _strip_pkcs7(data):
     return data
 
 
+def _aes_cbc_decrypt(key, data):
+    """ Decrypts a stream or string stored as ``IV + AES-CBC ciphertext`` (ISO 32000-1, 7.6.2).
+
+        Writers differ in how they encode empty content, and damaged files are not rare, so the
+        framing is read leniently instead of raising:
+
+        * data shorter than the 16-byte IV (a zero-length stream is the common case) holds no
+          ciphertext and decrypts to ``b''``; a warning is logged when such data is not empty;
+        * a trailing partial block cannot be decrypted and is dropped with a warning.
+
+        The padding is removed when valid (see :func:`_strip_pkcs7`). The key is never checked
+        here: a wrong password is detected earlier, while the file key is derived.
+    """
+    if len(data) < 16:
+        if data:
+            log.warning("Encrypted data of %d bytes is shorter than the 16-byte AES IV, read as empty", len(data))
+        return b''
+    ciphertext = data[16:]
+    partial = len(ciphertext) % 16
+    if partial:
+        log.warning("Encrypted data ends with a partial AES block of %d bytes, the block is dropped", partial)
+        ciphertext = ciphertext[:len(ciphertext) - partial]
+    if not ciphertext:
+        return b''
+    return _strip_pkcs7(AES.new(key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(ciphertext))
+
+
+def _hex_to_bytes(value):
+    """ Hex strings (:class:`str`) become bytes; anything else is returned unchanged. """
+    if isinstance(value, str):
+        return bytes(bytearray.fromhex(value))
+    return value
+
+
+def _file_identifier(docid):
+    """ First element of the trailer ``/ID`` array as bytes, ``b''`` when missing or empty.
+
+        The array holds hex strings or literal strings (ISO 32000-1, 14.4).
+    """
+    first = docid[0] if docid else None
+    if isinstance(first, str):
+        return bytes(bytearray.fromhex(first))
+    if isinstance(first, (bytes, bytearray)):
+        return bytes(first)
+    return b''
+
+
 def normalize_password(password):
     """ Returns the password as bytes, the form the PDF algorithms work on.
 
         ``str`` is encoded as UTF-8, ``bytes`` is used as is and ``None`` means no password.
         Any other type raises :class:`TypeError`; a ``str`` that cannot be encoded raises :class:`ValueError`.
+
+        This is the plain form. A security handler tries more encodings of a ``str`` password
+        (see :func:`password_candidates`) before it reports a wrong password.
     """
     if password is None:
         return b''
@@ -51,8 +105,65 @@ def normalize_password(password):
     )
 
 
+_SASLPREP_SPACES = frozenset(
+    u'\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a'
+    u'\u202f\u205f\u3000'
+)
+# RFC 3454 B.1: code points that are mapped to nothing
+_SASLPREP_DROPPED = frozenset(
+    u'\u00ad\u034f\u1806\u180b\u180c\u180d\u200b\u200c\u200d\u2060\ufe00\ufe01\ufe02\ufe03'
+    u'\ufe04\ufe05\ufe06\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d\ufe0e\ufe0f\ufeff'
+)
+
+
+def saslprep(text):
+    """ Prepares a password the way RFC 4013 (SASLprep) does for ISO 32000-2 passwords.
+
+        Non-ASCII spaces become a plain space, characters that are "mapped to nothing" are
+        removed and the result is normalized with NFKC. The prohibited-character and
+        bidirectional checks of the profile are not applied: a password that the profile would
+        reject is still used, so no password is refused only because of its characters.
+    """
+    mapped = u''.join(
+        u' ' if c in _SASLPREP_SPACES else c for c in text if c not in _SASLPREP_DROPPED
+    )
+    return unicodedata.normalize('NFKC', mapped)
+
+
+def password_candidates(password, revision):
+    """ Encodings of a password that are tried, in order, to open a file of the given revision.
+
+        A ``bytes`` password is used exactly as given. A ``str`` password is encoded as the
+        specification asks for the revision, then in the form that earlier releases used:
+
+        * revisions 2 to 4 (ISO 32000-1, 7.6.3.3): Latin-1 (the part of PDFDocEncoding that
+          writers use for passwords), then UTF-8;
+        * revision 5: UTF-8 of the SASLprep form (RFC 4013, NFKC), then plain UTF-8, so
+          a composed and a decomposed spelling of the same password both work.
+
+        Encodings that are not possible (a character outside Latin-1) or equal to an earlier
+        candidate are skipped. ``None`` means the empty password.
+
+        :raises TypeError: for any other type
+        :raises ValueError: for a ``str`` that cannot be encoded as UTF-8
+    """
+    plain = normalize_password(password)
+    if not isinstance(password, str):
+        return [plain]
+    candidates = []
+    if revision >= 5:
+        candidates.append(saslprep(password).encode('utf-8'))
+    else:
+        try:
+            candidates.append(password.encode('latin-1'))
+        except UnicodeEncodeError:
+            pass
+    candidates.append(plain)
+    return [c for i, c in enumerate(candidates) if c not in candidates[:i]]
+
+
 def security_handler_factory(docid, encrypt, password=''):
-    password = normalize_password(password)
+    normalize_password(password)  # rejects unsupported types before the dictionary is read
     try:
         version = encrypt.get('V', 0)
         if version not in SECURITY_HANDLERS_BY_VERSION:
@@ -91,9 +202,10 @@ class StandardSecurityHandler(object):
     supported_revisions = (2, 3)
 
     def __init__(self, docid, encrypt, password=''):
-        self.docid = bytes(bytearray.fromhex(docid[0]))
+        self.docid = _file_identifier(docid)
         self.encrypt = encrypt
         self.password = normalize_password(password)
+        self._given_password = password
         self.init()
         return
 
@@ -122,13 +234,16 @@ class StandardSecurityHandler(object):
         return
 
     def init_key(self):
-        self.key = self.authenticate(self.password)
-        if self.key is None:
-            raise InvalidPasswordError(
-                "The PDF password is incorrect or access is not permitted.",
-                recovery_action="check the password and document permissions",
-            )
-        return
+        for candidate in password_candidates(self._given_password, self.r):
+            key = self.authenticate(candidate)
+            if key is not None:
+                self.key = key
+                self.password = candidate
+                return
+        raise InvalidPasswordError(
+            "The PDF password is incorrect or access is not permitted.",
+            recovery_action="check the password and document permissions",
+        )
 
     def is_printable(self):
         return bool(self.p & 4)
@@ -160,7 +275,9 @@ class StandardSecurityHandler(object):
         password = (password + self.PASSWORD_PADDING)[:32]  # a
         hash = md5(password)  # b
         hash.update(self.o)  # c
-        hash.update(struct.pack('<l', self.p))  # d
+        # P is a signed 32-bit value, but writers also store it unsigned (4294967292)
+        unsigned_p = self.p + 2 ** 32 if -2 ** 31 <= self.p < 0 else self.p
+        hash.update(struct.pack('<L', unsigned_p))  # d
         hash.update(self.docid)  # e
         if self.r >= 4:
             if not self.encrypt_metadata:
@@ -275,11 +392,18 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
         super(StandardSecurityHandlerV4, self).init_params()
         self.length = 128
         self.cf = self.encrypt.get('CF')
-        self.stmf = self.encrypt['StmF']
-        self.strf = self.encrypt['StrF']
+        if self.cf is None:
+            self.cf = {}
+        # a missing /StmF or /StrF means Identity (ISO 32000-1, Table 20)
+        self.stmf = self.encrypt.get('StmF', 'Identity')
+        self.strf = self.encrypt.get('StrF', 'Identity')
         self.encrypt_metadata = bool(self.encrypt.get('EncryptMetadata', True))
         self.cfm = {} # decryption methods
         for k, v in self.cf.items():
+            if v['CFM'] == 'None':
+                # the filter does not encrypt (ISO 32000-1, Table 25)
+                self.cfm[k] = self.decrypt_identity
+                continue
             f = self.get_cfm(v['CFM'])
             if f is None:
                 raise UnsupportedEncryptionError(
@@ -322,7 +446,7 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
             if isinstance(obj.val, Stream):
                 if obj.val.Type != 'Metadata' or self.encrypt_metadata:
                     # metadata remains unchanged if EncryptMetadata is false
-                    decryptor = self.cfm[self.stmf]
+                    decryptor = self.cfm[self.stream_filter_name(obj.val)]
                     obj.val.stream = decryptor(obj.num, obj.gen, obj.val.stream)
                     obj.val.dictionary["Length"] = len(obj.val.stream)
             elif isinstance(obj.val, String):
@@ -348,6 +472,33 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
             ) from error
         return obj
 
+    def stream_filter_name(self, stream):
+        """ Name of the crypt filter that protects the stream data.
+
+            A stream with an explicit ``/Crypt`` filter uses the filter named in its
+            ``/DecodeParms`` (``Identity`` when no name is given, ISO 32000-1, 7.4.10);
+            any other stream uses the document default ``/StmF``.
+        """
+        dictionary = stream.dictionary
+        filters = dictionary.get('Filter')
+        if isinstance(filters, str):
+            filters = [filters]
+        if isinstance(filters, list):
+            for index, name in enumerate(filters):
+                if name != 'Crypt':
+                    continue
+                params = dictionary.get('DecodeParms')
+                if isinstance(params, list):
+                    params = params[index] if index < len(params) else None
+                if isinstance(params, dict):
+                    return params.get('Name') or 'Identity'
+                if isinstance(params, IndirectReference):
+                    # not resolvable while the stream is read: keep decrypting
+                    # with the document default rather than assume Identity
+                    return self.stmf
+                return 'Identity'
+        return self.stmf
+
     def decrypt_identity(self, objid, genno, data):
         return data
 
@@ -355,7 +506,7 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
         key = self.key + struct.pack('<L', objid)[:3] + struct.pack('<L', genno)[:2] + b'sAlT'
         hash = md5(key)
         key = hash.digest()[:min(len(key), 16)]
-        return _strip_pkcs7(AES.new(key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:]))
+        return _aes_cbc_decrypt(key, data)
 
 
 class StandardSecurityHandlerV5(StandardSecurityHandlerV4):
@@ -378,8 +529,11 @@ class StandardSecurityHandlerV5(StandardSecurityHandlerV4):
     def init_params(self):
         super(StandardSecurityHandlerV5, self).init_params()
         self.length = 256
-        self.oe = self.encrypt['OE']
-        self.ue = self.encrypt['UE']
+        # /OE and /UE may be hex strings; /O and /U may carry more than the 48 defined bytes
+        self.oe = _hex_to_bytes(self.encrypt['OE'])
+        self.ue = _hex_to_bytes(self.encrypt['UE'])
+        self.o = self.o[:48]
+        self.u = self.u[:48]
         self.o_hash = self.o[:32]
         self.o_validation_salt = self.o[32:40]
         self.o_key_salt = self.o[40:]
@@ -419,7 +573,7 @@ class StandardSecurityHandlerV5(StandardSecurityHandlerV4):
         return super(StandardSecurityHandlerV5, self).decrypt(obj)
 
     def decrypt_aes256(self, objid, genno, data):
-        return _strip_pkcs7(AES.new(self.key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:]))
+        return _aes_cbc_decrypt(self.key, data)
 
 
 SECURITY_HANDLERS_BY_VERSION = {

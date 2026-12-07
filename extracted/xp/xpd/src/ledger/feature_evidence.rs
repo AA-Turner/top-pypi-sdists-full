@@ -1,3 +1,5 @@
+//! Fold-ablation evidence tracking and checklist invalidation for `xpd feature-engineering`.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -409,7 +411,10 @@ impl RecordedFeatureList {
                 .map(|path| top.join(path))
                 .collect(),
             adapter: journal.adapter,
-            feature_evidence: journal.feature_evidence,
+            feature_evidence: journal.domain_evidence.and_then(|evidence| match evidence {
+                super::domain_evidence::DomainEvidence::Feature(feature) => Some(feature),
+                _ => None,
+            }),
             answered: journal.answered,
         }))
     }

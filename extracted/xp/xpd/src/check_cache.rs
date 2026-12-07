@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -26,7 +27,7 @@ use crate::settings::Settings;
 use crate::severity::Severity;
 use crate::venv::Distributions;
 
-const CACHE_SUBDIR: &str = "check-v2";
+const CACHE_SUBDIR: &str = "check-v3";
 const MAX_CHECK_ENTRIES: usize = 8192;
 
 fn cache_disabled() -> bool {
@@ -61,33 +62,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) {
     }
 }
 
-fn decode_fix_plan_kind(name: Option<&str>) -> Option<&'static str> {
-    match name? {
-        "inject-call-arg" => Some("inject-call-arg"),
-        "choose-kwarg-enum" => Some("choose-kwarg-enum"),
-        "replace-call-args" => Some("replace-call-args"),
-        "insert-statement-before" => Some("insert-statement-before"),
-        "inject-binding-arg" => Some("inject-binding-arg"),
-        "chain-receiver-method" => Some("chain-receiver-method"),
-        "rename-module" => Some("rename-module"),
-        "rename-symbol" => Some("rename-symbol"),
-        "extract-typed-schema" => Some("extract-typed-schema"),
-        "add-new-types" => Some("add-new-types"),
-        "replace-kwarg-enum-dtype" => Some("replace-kwarg-enum-dtype"),
-        "cast-binary-operand" => Some("cast-binary-operand"),
-        "prepend-string-prefix" => Some("prepend-string-prefix"),
-        "extract-lookup-table" => Some("extract-lookup-table"),
-        "scale-comparison-side" => Some("scale-comparison-side"),
-        "route-sample-weight" => Some("route-sample-weight"),
-        "rewrite-call-target" => Some("rewrite-call-target"),
-        "defer-import-side-effect" => Some("defer-import-side-effect"),
-        "migrate-scope-rng" => Some("migrate-scope-rng"),
-        "add-project-dependency" => Some("add-project-dependency"),
-        "refactor-brief" => Some("refactor-brief"),
-        _ => None,
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedIssue {
     id: RuleId,
@@ -97,10 +71,12 @@ struct CachedIssue {
     severity: Severity,
     message: String,
     fix: Option<Applicability>,
-    fix_plan: Option<String>,
+    fix_plan: Option<crate::fix_spec::FixPlanKind>,
     help: Option<String>,
     #[serde(default)]
     related: Vec<RelatedLocation>,
+    #[serde(default)]
+    symbol: Option<String>,
 }
 
 impl From<&Issue> for CachedIssue {
@@ -113,9 +89,10 @@ impl From<&Issue> for CachedIssue {
             severity: issue.severity,
             message: issue.message.clone(),
             fix: issue.fix,
-            fix_plan: issue.fix_plan.map(str::to_owned),
+            fix_plan: issue.fix_plan,
             help: issue.help.clone(),
             related: issue.related.clone(),
+            symbol: issue.symbol.clone(),
         }
     }
 }
@@ -130,9 +107,10 @@ impl From<CachedIssue> for Issue {
             severity: cached.severity,
             message: cached.message,
             fix: cached.fix,
-            fix_plan: decode_fix_plan_kind(cached.fix_plan.as_deref()),
+            fix_plan: cached.fix_plan,
             help: cached.help,
             related: cached.related,
+            symbol: cached.symbol,
         }
     }
 }
@@ -296,6 +274,17 @@ impl CheckCache {
     }
 }
 
+fn append_binary_stamp(fp: &mut String) {
+    if let Ok(meta) = env::current_exe().and_then(|path| fs::metadata(&path)) {
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |dur| dur.as_nanos());
+        let _ = write!(fp, "exe={}:{mtime_nanos}\0", meta.len());
+    }
+}
+
 fn compute_fingerprint(
     settings: &Settings,
     filters: &Filters,
@@ -307,6 +296,7 @@ fn compute_fingerprint(
         EMBEDDED_RULES_DIGEST,
         filters.severity,
     );
+    append_binary_stamp(&mut fp);
     let mut rules = filters.rules.clone();
     rules.sort();
     for rule in &rules {

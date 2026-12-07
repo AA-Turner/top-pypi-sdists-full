@@ -52,7 +52,11 @@
 #ifndef ARC4RANDOM_NO_INCLUDES
 #include "evconfig-private.h"
 #ifdef _WIN32
+#ifndef EVENT__HAVE_BCRYPTGENRANDOM
+#include <wincrypt.h>
+#else
 #include <bcrypt.h>
+#endif
 #include <process.h>
 #include <winerror.h>
 #else
@@ -153,9 +157,25 @@ static int
 arc4_seed_win32(void)
 {
 	unsigned char buf[ADD_ENTROPY];
+#ifndef EVENT__HAVE_BCRYPTGENRANDOM
+	/* This is adapted from Tor's crypto_seed_rng() */
+	static int provider_set = 0;
+	static HCRYPTPROV provider;
+
+	if (!provider_set) {
+		if (!CryptAcquireContext(&provider, NULL, NULL, PROV_RSA_FULL,
+			CRYPT_VERIFYCONTEXT)) {
+			if (GetLastError() != (DWORD)NTE_BAD_KEYSET)
+				return -1;
+		}
+		provider_set = 1;
+	}
+	if (!CryptGenRandom(provider, sizeof(buf), buf))
+#else
 
 	if (BCryptGenRandom(NULL, buf, sizeof(buf),
 		BCRYPT_USE_SYSTEM_PREFERRED_RNG))
+#endif
 		return -1;
 	arc4_addrandom(buf, sizeof(buf));
 	evutil_memclear_(buf, sizeof(buf));
@@ -374,9 +394,9 @@ arc4_stir(void)
 	 * belief that "words" in the Fluhrer/Mantin/Shamir paper refers
 	 * to processor words.
 	 *
-	 * We add another sect to the cargo cult, and choose 12*256.
+	 * We add another sect to the cargo cult, and choose 16*256.
 	 */
-	for (i = 0; i < 12*256; i++)
+	for (i = 0; i < 16*256; i++)
 		(void)arc4_getbyte();
 
 	rekey_fuzz = arc4_getword();
@@ -506,17 +526,8 @@ arc4random_uniform(unsigned int upper_bound)
 	if (upper_bound < 2)
 		return 0;
 
-#if (UINT_MAX > 0xffffffffUL)
-	min = 0x100000000UL % upper_bound;
-#else
-	/* Calculate (2**32 % upper_bound) avoiding 64-bit math */
-	if (upper_bound > 0x80000000)
-		min = 1 + ~upper_bound;		/* 2**32 - upper_bound */
-	else {
-		/* (2**32 - (x * 2)) % x == 2**32 % x when x <= 2**31 */
-		min = ((0xffffffff - (upper_bound * 2)) + 1) % upper_bound;
-	}
-#endif
+	/* 2**32 % x == (2**32 - x) % x */
+	min = -upper_bound % upper_bound;
 
 	/*
 	 * This could theoretically loop forever but each retry has

@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Condition, Thread
 from types import TracebackType
-from typing import Any, Literal, TypeVar, overload
+from typing import Any, Literal, Self, TypeVar, overload
 
 from cryptography import x509
 
@@ -43,31 +43,31 @@ class ThreadLoop(Thread):
             self._cond.wait()
 
     def run(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        _logger.debug("Threadloop: %s", self.loop)
-        self.loop.call_soon_threadsafe(self._notify_start)
-        self.loop.run_forever()
+        with asyncio.Runner() as runner:
+            self.loop = runner.get_loop()
+            _logger.debug("Threadloop: %s", self.loop)
+            self.loop.call_soon_threadsafe(self._notify_start)
+            self.loop.run_forever()
 
     def _notify_start(self) -> None:
         with self._cond:
             self._cond.notify_all()
 
     def stop(self) -> None:
-        if self.loop is None:
+        if self.loop is None or self.loop.is_closed():
             return
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.join()
-        self.loop.close()
 
     def post(self, coro: Coroutine[Any, Any, _T]) -> _T:
         if not self.loop or not self.loop.is_running() or not self.is_alive():
             raise ThreadLoopNotRunning(
                 f"could not post {coro} since asyncio loop in thread has not been started or has been stopped"
             )
-        futur = asyncio.run_coroutine_threadsafe(coro, loop=self.loop)
-        return futur.result(self.timeout)
+        future = asyncio.run_coroutine_threadsafe(coro, loop=self.loop)
+        return future.result(self.timeout)
 
-    def __enter__(self) -> ThreadLoop:
+    def __enter__(self) -> Self:
         self.start()
         return self
 
@@ -77,13 +77,20 @@ class ThreadLoop(Thread):
         self.stop()
 
 
+_PRIMITIVE_TYPES = frozenset({type(None), bool, int, float, str, bytes, datetime})
+
+
+def _holds_only_primitives(items: tuple[Any, ...] | list[Any]) -> bool:
+    return _PRIMITIVE_TYPES.issuperset(map(type, items))
+
+
 def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
-    args = list(args)  # FIXME: might be very inefficient...
+    args = list(args)
     for idx, arg in enumerate(args):
-        if isinstance(arg, SyncNode | Client | Server):
+        if isinstance(arg, (SyncNode, Client, Server)):
             args[idx] = arg.aio_obj
-        elif isinstance(arg, list | tuple):
-            args[idx] = _to_async(arg, {})[0]
+        elif isinstance(arg, (list, tuple)):
+            args[idx] = list(arg) if _holds_only_primitives(arg) else _to_async(arg, {})[0]
     for k, v in kwargs.items():
         if isinstance(v, SyncNode):
             kwargs[k] = v.aio_obj
@@ -93,7 +100,9 @@ def _to_async(args: tuple[Any, ...] | list[Any], kwargs: dict[str, Any]) -> tupl
 def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
     if isinstance(result, node.Node):
         return SyncNode(tloop, result)
-    if isinstance(result, list | tuple):
+    if isinstance(result, (list, tuple)):
+        if _holds_only_primitives(result):
+            return list(result)
         return [_to_sync(tloop, item) for item in result]
     if isinstance(result, server.event_generator.EventGenerator):
         return EventGenerator(tloop, result)
@@ -102,6 +111,17 @@ def _to_sync(tloop: ThreadLoop, result: Any) -> Any:
     if isinstance(result, server.Server):
         return Server(tloop, result)
     return result
+
+
+_IsOwned = bool
+
+
+def init_tloop(tloop: ThreadLoop | None, sync_wrapper_timeout: float | None) -> tuple[_IsOwned, ThreadLoop]:
+    if tloop:
+        return False, tloop
+    tloop = ThreadLoop(sync_wrapper_timeout)
+    tloop.start()
+    return True, tloop
 
 
 def syncmethod(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -249,12 +269,7 @@ class Client:
         sync_wrapper_timeout: float | None = 120,
         watchdog_intervall: float = 1.0,
     ) -> None:
-        self.tloop: ThreadLoop = tloop  # type: ignore[assignment]
-        self.close_tloop: bool = False
-        if not self.tloop:
-            self.tloop = ThreadLoop(sync_wrapper_timeout)
-            self.tloop.start()
-            self.close_tloop = True
+        self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
         try:
             self.aio_obj: client.Client = client.Client(url, timeout, watchdog_intervall)
             self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
@@ -278,6 +293,10 @@ class Client:
     @application_uri.setter
     def application_uri(self, value: str) -> None:
         self.aio_obj.application_uri = value
+
+    @property
+    def session_id(self) -> ua.NodeId | None:
+        return self.aio_obj.session_id
 
     @syncmethod
     def connect(self) -> None: ...
@@ -372,7 +391,7 @@ class Client:
 
     def get_subscription_revised_params(
         self, params: ua.CreateSubscriptionParameters, results: ua.CreateSubscriptionResult
-    ) -> ua.ModifySubscriptionParameters | None:  # type: ignore
+    ) -> ua.ModifySubscriptionParameters | None:
         return self.aio_obj.get_subscription_revised_params(params, results)
 
     @syncmethod
@@ -501,7 +520,7 @@ class Client:
         self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]
     ) -> list[ua.BrowsePathResult]: ...
 
-    def __enter__(self) -> Client:
+    def __enter__(self) -> Self:
         try:
             self.connect()
         except Exception as ex:
@@ -513,6 +532,102 @@ class Client:
         self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
     ) -> None:
         self.disconnect()
+
+
+class RCClient(Client):
+    """Sync wrapper for `client.reverse_connect.RCClient`.
+
+    If you just want a single reverse-connect client or you are ok with starting the RC server for each client
+    connection, instantiate with `client.reverse_connect.RCServer`: `RCClient(RCServer(host, port), ...)`.
+    If you want to use a single server to create multiple clients, use `SyncRCServer`.
+    """
+
+    def __init__(
+        self,
+        rc_server: client.reverse_connect.RCServer,
+        *,
+        rc_timeout: float | None = 30.0,
+        timeout: float = 4,
+        tloop: ThreadLoop | None = None,
+        sync_wrapper_timeout: float | None = 120,
+        watchdog_intervall: float = 1.0,
+    ) -> None:
+        self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
+        try:
+            self.aio_obj = client.reverse_connect.RCClient(
+                rc_server, rc_timeout=rc_timeout, timeout=timeout, watchdog_intervall=watchdog_intervall
+            )
+            self.nodes: Shortcuts = Shortcuts(self.tloop, self.aio_obj.uaclient)
+        except Exception:
+            self._stop_own_tloop()
+            raise
+
+
+class SyncRCServer:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        tloop: ThreadLoop | None = None,
+        sync_wrapper_timeout: float | None = 120,
+        rc_validation_hook: client.reverse_connect.RCValidateHook | None = None,
+        slow_connection_timeout: float | None = None,
+        reuse_address: bool | None = None,
+    ) -> None:
+        self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
+        try:
+            self.aio_obj = client.reverse_connect.RCServer(
+                host,
+                port,
+                rc_validation_hook=rc_validation_hook,
+                slow_connection_timeout=slow_connection_timeout,
+                reuse_address=reuse_address,
+            )
+        except Exception:
+            self._stop_own_tloop()
+            raise
+
+    def _stop_own_tloop(self) -> None:
+        if self.close_tloop:
+            self.tloop.stop()
+
+    @property
+    def is_listening(self) -> bool:
+        return self.aio_obj.is_listening
+
+    @syncmethod
+    def start(self) -> None: ...
+
+    def stop(self) -> None:
+        try:
+            self.tloop.post(self.aio_obj.stop())
+        finally:
+            if self.close_tloop:
+                self.tloop.stop()
+
+    @syncmethod
+    def next_rc(self) -> client.reverse_connect.ReverseConnection: ...
+
+    def create_client(
+        self, *, rc_timeout: float | None = 30.0, timeout: float = 4, watchdog_intervall: float = 1.0
+    ) -> RCClient:
+        return RCClient(
+            self.aio_obj,
+            tloop=self.tloop,
+            rc_timeout=rc_timeout,
+            timeout=timeout,
+            watchdog_intervall=watchdog_intervall,
+        )
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        self.stop()
 
 
 class Shortcuts:
@@ -565,12 +680,7 @@ class Server:
         tloop: ThreadLoop | None = None,
         sync_wrapper_timeout: float | None = 120,
     ) -> None:
-        self.tloop: ThreadLoop = tloop  # type: ignore[assignment]
-        self.close_tloop: bool = False
-        if not self.tloop:
-            self.tloop = ThreadLoop(timeout=sync_wrapper_timeout)
-            self.tloop.start()
-            self.close_tloop = True
+        self.close_tloop, self.tloop = init_tloop(tloop, sync_wrapper_timeout)
         try:
             self.aio_obj: server.Server = server.Server()
             self.tloop.post(self.aio_obj.init(shelf_file))
@@ -588,7 +698,7 @@ class Server:
 
     __repr__ = __str__
 
-    def __enter__(self) -> Server:
+    def __enter__(self) -> Self:
         self.start()
         return self
 
@@ -655,7 +765,8 @@ class Server:
     ) -> EventGenerator: ...
 
     def get_node(self, nodeid: SyncNode | ua.NodeId | str | int) -> SyncNode:
-        return SyncNode(self.tloop, self.aio_obj.get_node(nodeid))
+        aio_nodeid = nodeid.aio_obj if isinstance(nodeid, SyncNode) else nodeid
+        return SyncNode(self.tloop, self.aio_obj.get_node(aio_nodeid))
 
     @syncmethod
     def import_xml(
@@ -1066,13 +1177,13 @@ class Subscription:
         self.tloop: ThreadLoop = tloop
         self.aio_obj: subscription.Subscription = sub
 
-    def __enter__(self) -> Subscription:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type: Any, exc_value: Any, tb: Any) -> None:
         self.delete()
 
-    def __iter__(self) -> Subscription:
+    def __iter__(self) -> Self:
         return self
 
     def __next__(self) -> subscription.SubEvent:
@@ -1132,9 +1243,43 @@ class Subscription:
     def unsubscribe(self, handle: int | Iterable[int]) -> None: ...
 
     @syncmethod
+    def modify_monitored_item(
+        self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
+    ) -> list[ua.MonitoredItemModifyResult]: ...
+
+    @syncmethod
     def create_monitored_items(
         self, monitored_items: Iterable[ua.MonitoredItemCreateRequest]
     ) -> list[int | ua.StatusCode]: ...
+
+    @syncmethod
+    def subscribe_alarms_and_conditions(
+        self,
+        sourcenode: SyncNode | ua.NodeId | str | int = ua.ObjectIds.Server,
+        evtypes: SyncNode
+        | ua.NodeId
+        | str
+        | int
+        | Iterable[SyncNode | ua.NodeId | str | int] = ua.ObjectIds.ConditionType,
+        evfilter: ua.EventFilter | None = None,
+        queuesize: int = 0,
+    ) -> int: ...
+
+    @syncmethod
+    def deadband_monitor(
+        self,
+        var: SyncNode | Iterable[SyncNode],
+        deadband_val: ua.Double,
+        deadbandtype: ua.UInt32 = 1,
+        queuesize: int = 0,
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+    ) -> int | list[int | ua.StatusCode]: ...
+
+    @syncmethod
+    def set_monitoring_mode(self, monitoring: ua.MonitoringMode) -> list[ua.StatusCode]: ...
+
+    @syncmethod
+    def set_publishing_mode(self, publishing: bool) -> list[ua.StatusCode]: ...
 
     @syncmethod
     def delete(self) -> None: ...

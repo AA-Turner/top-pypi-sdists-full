@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 from approvaltests.core.comparator import Comparator
 from approvaltests.core.namer import Namer
@@ -9,16 +10,18 @@ from approvaltests.scrubbers import combine_scrubbers
 
 
 class FileOptions:
-    def __init__(self, fields: dict):
+    def __init__(self, fields: dict[str, Any]):
         self.fields = fields
 
     @property
     def file_extention(self) -> str:
-        return self.fields.get("extension_with_dot", ".txt")
+        extension: str = self.fields.get("extension_with_dot", ".txt")
+        return extension
 
     @property
     def additional_information(self) -> str:
-        return self.fields.get("additional_information", "")
+        information: str = self.fields.get("additional_information", "")
+        return information
 
     def add_additional_information(self, additional_information: str) -> "Options":
         return Options(
@@ -42,7 +45,7 @@ class FileOptions:
 
 
 class Options:
-    def __init__(self, fields: dict | None = None):
+    def __init__(self, fields: dict[str, Any] | None = None):
         self.fields = fields or {}
 
     @property
@@ -62,7 +65,8 @@ class Options:
 
     def scrub(self, data: str) -> str:
         if self.has_scrubber():
-            return self.fields["scrubber_func"](data)
+            scrubbed: str = self.fields["scrubber_func"](data)
+            return scrubbed
         return data
 
     def with_scrubber(

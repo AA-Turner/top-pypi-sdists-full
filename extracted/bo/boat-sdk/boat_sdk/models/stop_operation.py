@@ -29,19 +29,19 @@ class StopOperation(BaseModel):
     StopOperation
     """ # noqa: E501
     id: StrictStr = Field(description="Stable id of this stop. Calling stop again while it is pending returns the same id.")
-    status: StrictStr = Field(description="`pending`: accepted, the sandbox is archiving. `failing`: the last attempt failed (see `error`); it is retried automatically until the sandbox archives. Running commands or prompts does not cancel it. `completed`: the sandbox is archived. `superseded`: a resume ended it before it completed.")
+    status: StrictStr = Field(description="`pending`: accepted, the sandbox is archiving. `failing`: the last attempt failed (see `error`); it is retried automatically. Running commands or prompts does not cancel it. `completed`: the sandbox is archived. `superseded`: a resume ended it before it completed. `failed`: the stop was still failing 5 minutes after the request (or when the save attempt running then failed), so it ended (see `error`). The sandbox keeps running with all its data. `pending` and `failing` are not final. `completed`, `superseded` and `failed` are final.")
     requested_at: Optional[datetime] = Field(description="When the stop was accepted. On the sandbox, null once it has ended. Read by id (`GET /sandboxes/{sandboxId}/stops/{stopId}`), it is kept.", alias="requestedAt")
     last_attempt_at: Optional[datetime] = Field(description="When the last archival attempt ended.", alias="lastAttemptAt")
-    error: Optional[StrictStr] = Field(description="Why the last attempt failed, while `status` is `failing`. Otherwise null.")
-    ended_at: Optional[datetime] = Field(description="When the stop completed or was superseded.", alias="endedAt")
-    forced: Optional[StrictBool] = Field(default=None, description="True when a force (`--force`) ended this stop. The sandbox kept its last completed snapshot, and changes after it are discarded.")
+    error: Optional[StrictStr] = Field(description="Why the last attempt failed, while `status` is `failing` or `failed`. Otherwise null.")
+    ended_at: Optional[datetime] = Field(description="When the stop completed, was superseded or failed.", alias="endedAt")
+    forced: Optional[StrictBool] = Field(default=None, description="True from the moment a force (`--force`) is accepted for this stop. The sandbox keeps its last completed snapshot, and changes after it are discarded.")
     __properties: ClassVar[List[str]] = ["id", "status", "requestedAt", "lastAttemptAt", "error", "endedAt", "forced"]
 
     @field_validator('status')
     def status_validate_enum(cls, value):
         """Validates the enum"""
-        if value not in set(['pending', 'failing', 'completed', 'superseded']):
-            raise ValueError("must be one of enum values ('pending', 'failing', 'completed', 'superseded')")
+        if value not in set(['pending', 'failing', 'completed', 'superseded', 'failed']):
+            raise ValueError("must be one of enum values ('pending', 'failing', 'completed', 'superseded', 'failed')")
         return value
 
     model_config = ConfigDict(

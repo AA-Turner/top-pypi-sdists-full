@@ -192,6 +192,27 @@ def test_nested_sections(tmp_path):
     assert broken_anchor_links(page) == []
 
 
+def test_section_index_pages(tmp_path):
+    """
+    With mkdocs-section-index a section can be a page, printed with its content before the section's pages.
+    """
+    project, _ = build(tmp_path, "section_index/mkdocs.yml")
+    page = read(project, "print_page/index.html").replace("'", '"')
+    assert 'id="install" heading-number="1"' in page
+    assert 'id="usage" heading-number="2"' in page
+    assert 'id="usage-basics" heading-number="2.1"' in page
+    assert page.index("Usage text.") < page.index("Basics text")
+    assert "Install text." in page
+    assert 'href="#install"' in page
+    assert broken_anchor_links(page) == []
+
+    project, _ = build(tmp_path / "excluded", "section_index/mkdocs.yml", plugin_options={"exclude": "['usage/index.md']"})
+    page = read(project, "print_page/index.html").replace("'", '"')
+    assert 'id="section-2" heading-number="2"' in page
+    assert 'id="usage-basics" heading-number="2.1"' in page
+    assert "Usage text." not in page
+
+
 @pytest.mark.parametrize(
     "mkdocs_yml, print_page, img_prefix",
     [
@@ -506,3 +527,21 @@ def test_material_reference(tmp_path):
     assert broken_anchor_links(page) == []
     ids = re.findall(r"\sid=\"([^\"]+)\"", page)
     assert [i for i in set(ids) if ids.count(i) > 1] == []
+
+
+def test_default_cover_page_and_banner(tmp_path):
+    project, _ = build(
+        tmp_path,
+        "basic/mkdocs.yml",
+        plugin_options={"add_cover_page": "true", "add_print_site_banner": "true", "add_full_urls": "true"},
+    )
+    page = read(project, "print_page/index.html")
+    assert '<section id="print-site-cover-page">' in page
+    assert '<div id="print-site-banner">' in page
+    assert 'class="print-site-add-full-url' in page
+
+
+def test_dirty_build_warns(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("sys.argv", ["mkdocs", "build", "--dirty"])
+    build(tmp_path, "basic/mkdocs.yml")
+    assert "only includes the pages that changed" in caplog.text

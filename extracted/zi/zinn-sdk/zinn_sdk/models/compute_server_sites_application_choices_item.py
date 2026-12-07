@@ -14,7 +14,7 @@ class ComputeServerSitesApplicationChoicesItem:
     """
     Attributes:
         key (str):
-        name (str): The application's proper name; blank for the base stacks.
+        name (str): The application's proper name; blank for the base stacks except node (Node.js) and python (Python).
         group (str):
         available (bool):
         refusal (None | str):

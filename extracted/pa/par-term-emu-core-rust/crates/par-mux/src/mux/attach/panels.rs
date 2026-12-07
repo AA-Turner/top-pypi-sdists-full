@@ -1056,6 +1056,205 @@ pub(crate) enum SidebarLineKind {
     Header,
     /// The full-width rule dividing the areas — the split-drag handle.
     Rule,
+    /// A scrollbar thumb cell on the divider column: an area's overflow
+    /// indicator. Never clickable as a row.
+    Thumb,
+}
+
+/// One of the side panel's two independently scrolling areas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SidebarArea {
+    Workspaces,
+    Agents,
+}
+
+/// Each area's scroll offset: the composed lines its top row skips. Zero
+/// is the top; the compose clamps an offset to what the area has to
+/// scroll, so a list that shrank returns to its last full page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct SidebarScroll {
+    pub workspaces: usize,
+    pub agents: usize,
+}
+
+impl SidebarScroll {
+    pub(crate) fn get(self, area: SidebarArea) -> usize {
+        match area {
+            SidebarArea::Workspaces => self.workspaces,
+            SidebarArea::Agents => self.agents,
+        }
+    }
+
+    pub(crate) fn with(self, area: SidebarArea, offset: usize) -> Self {
+        match area {
+            SidebarArea::Workspaces => Self {
+                workspaces: offset,
+                ..self
+            },
+            SidebarArea::Agents => Self {
+                agents: offset,
+                ..self
+            },
+        }
+    }
+}
+
+/// Each area's active entry by click target: the one the panel last
+/// brought into view. A rebuilt roster naming the same entry leaves the
+/// reader's scroll offset alone — only a different active entry scrolls.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct SidebarActiveRow {
+    pub workspaces: Option<SidebarRowId>,
+    pub agents: Option<SidebarRowId>,
+}
+
+impl SidebarActiveRow {
+    pub(crate) fn get(&self, area: SidebarArea) -> Option<&SidebarRowId> {
+        match area {
+            SidebarArea::Workspaces => self.workspaces.as_ref(),
+            SidebarArea::Agents => self.agents.as_ref(),
+        }
+    }
+
+    pub(crate) fn set(&mut self, area: SidebarArea, id: Option<SidebarRowId>) {
+        match area {
+            SidebarArea::Workspaces => self.workspaces = id,
+            SidebarArea::Agents => self.agents = id,
+        }
+    }
+}
+
+/// The scrollbar thumb's glyph, on the divider column.
+pub(crate) const SCROLL_THUMB: &str = "┃";
+
+/// The rail's stand-in for a row's index digit while entries are clipped
+/// past it at that edge of the strip.
+pub(crate) const RAIL_CLIPPED: &str = "⋮";
+
+/// The offset that shows the lines `[first, end)` of a list — an entry's
+/// first line and its continuation lines — on a page `visible` rows tall,
+/// leaving `offset` alone while the page already holds them. An entry
+/// above the page brings its first line to the top; one below scrolls
+/// until its last line sits on the page's last row; one taller than the
+/// page starts at its first line. Pure — the unit-test surface.
+pub(crate) fn scroll_to_entry(first: usize, end: usize, visible: usize, offset: usize) -> usize {
+    if visible == 0 || first >= end {
+        return offset;
+    }
+    if end - first > visible {
+        return first;
+    }
+    if first < offset {
+        first
+    } else if end > offset.saturating_add(visible) {
+        end - visible
+    } else {
+        offset
+    }
+}
+
+/// The active entry of the area `sections` shows for `area`: its click
+/// target and the span of its composed lines `[first, end)` in the area's
+/// list. `None` while no entry there is active.
+pub(crate) fn active_entry(
+    sections: &[SidebarSection],
+    area: SidebarArea,
+) -> Option<(SidebarRowId, usize, usize)> {
+    let mut first = 0;
+    for row in sections
+        .iter()
+        .filter(|section| section.title == area.title())
+        .flat_map(|section| section.rows.iter())
+    {
+        let end = first + 1 + row.continuation.len();
+        if row.active {
+            return Some((row.id.clone(), first, end));
+        }
+        first = end;
+    }
+    None
+}
+
+/// The rows of a list `len` entries long that a strip `room` rows tall
+/// shows: the first shown entry (as many entries hide above it) and how
+/// many hide below the last shown one. The window opens at the list's
+/// top and slides down only as far as it takes to hold the active entry.
+fn rail_window(len: usize, room: usize, active: Option<usize>) -> (usize, usize) {
+    let start = match active {
+        Some(active) if len > room => (active + 1).saturating_sub(room).min(len - room),
+        _ => 0,
+    };
+    (start, len.saturating_sub(start + room))
+}
+
+/// An overflowing area's scrollbar thumb: `(offset from the track's top
+/// row, length in rows)` for a track `track` rows tall showing `visible`
+/// of `total` lines at `start`. The thumb's length is the visible share
+/// (never under one row) and its position the scrolled share of the
+/// track it does not fill — the overlay scrollbars' proportions. `None`
+/// while the content fits: no bar.
+pub(crate) fn scroll_thumb(
+    start: usize,
+    visible: usize,
+    total: usize,
+    track: usize,
+) -> Option<(usize, usize)> {
+    if total <= visible || visible == 0 || track == 0 {
+        return None;
+    }
+    let thumb_len = (track * visible / total).max(1);
+    let max_start = total - visible;
+    Some((
+        start.min(max_start) * (track - thumb_len) / max_start,
+        thumb_len,
+    ))
+}
+
+/// Each area's entry rows `[top, end)` in composed rows: the workspace
+/// area above its footer chips, the agents area below its header and
+/// above the chevron's row. Either is empty on a panel too short for it.
+fn sidebar_area_rows(height: u16, split: f32) -> [(u16, u16); 2] {
+    let ws_rows = sidebar_workspace_rows(height, split);
+    [
+        (0, ws_rows.saturating_sub(1)),
+        (ws_rows.saturating_add(2), height.saturating_sub(1)),
+    ]
+}
+
+/// An area's scroll extent for a panel `height` rows tall at `split`:
+/// the rows it shows and the composed lines its section holds.
+pub(crate) fn sidebar_area_extent(
+    sections: &[SidebarSection],
+    height: u16,
+    split: f32,
+    area: SidebarArea,
+) -> (usize, usize) {
+    let (top, end) = match area {
+        SidebarArea::Workspaces => sidebar_area_rows(height, split)[0],
+        SidebarArea::Agents => sidebar_area_rows(height, split)[1],
+    };
+    let total: usize = sections
+        .iter()
+        .filter(|section| section.title == area.title())
+        .map(|section| section_line_count(&section.rows))
+        .sum();
+    (usize::from(end.saturating_sub(top)), total)
+}
+
+/// The composed lines a section's rows hold: each entry's first line plus
+/// its continuation lines.
+fn section_line_count(rows: &[SidebarRow]) -> usize {
+    rows.iter().map(|row| 1 + row.continuation.len()).sum()
+}
+
+impl SidebarArea {
+    /// The section whose rows the area shows.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Workspaces => "workspaces",
+            Self::Agents => "agents",
+        }
+    }
 }
 
 /// Compose the side panel's lines from its sections, herdr's separated
@@ -1067,17 +1266,20 @@ pub(crate) enum SidebarLineKind {
 /// span. A full-width rule (herdr's `─`.repeat(width) section divider)
 /// opens the agents area, then its header (` agents`) and rows; the
 /// panel's last row carries the collapse chevron `«` at the right edge.
-/// Every text is clipped to `width - 1` columns (the divider column
-/// owns the strip's right edge). Pure — the unit-test surface.
+/// Each area shows its lines from its [`SidebarScroll`] offset and, while
+/// it overflows, a scrollbar thumb on the divider column. Every text is
+/// clipped to `width - 1` columns (the divider column owns the strip's
+/// right edge). Pure — the unit-test surface.
 pub(crate) fn compose_sidebar(
     sections: &[SidebarSection],
     width: u16,
     height: u16,
     split: f32,
     agents_sort: AgentSortMode,
+    scroll: SidebarScroll,
 ) -> Vec<SidebarLine> {
     let mut lines: Vec<SidebarLine> = Vec::new();
-    if height == 0 {
+    if height == 0 || width == 0 {
         return lines;
     }
     let text_width = usize::from(width.saturating_sub(1));
@@ -1101,11 +1303,32 @@ pub(crate) fn compose_sidebar(
     // row keeps the `▸` cursor when active (its state already leads the
     // entry text as the state icon), and its continuation lines indent
     // under the label. Every line keeps the entry's click target and
-    // active block. An entry that does not fit whole still shows the
-    // lines that do.
-    let entries = |lines: &mut Vec<SidebarLine>, rows: &[SidebarRow], top: u16, end: u16| {
+    // active block. An area with more lines than rows shows `skip` lines
+    // onward — the offset clamped so the last page is full — and reports
+    // `(start, visible rows, total lines)` for its scrollbar.
+    fn entries(
+        lines: &mut Vec<SidebarLine>,
+        rows: &[SidebarRow],
+        top: u16,
+        end: u16,
+        skip: usize,
+        content_end: u16,
+        text_width: usize,
+    ) -> (usize, usize, usize) {
+        let visible = usize::from(end.saturating_sub(top));
+        let total = section_line_count(rows);
+        let start = skip.min(total.saturating_sub(visible));
+        let mut skip = start;
         let mut y = top;
         for row in rows {
+            if y >= end {
+                break;
+            }
+            let count = 1 + row.continuation.len();
+            if skip >= count {
+                skip -= count;
+                continue;
+            }
             let marker = if row.active { "▸" } else { " " };
             // A workspace's status glyph rides NEXT TO THE NAME on the
             // first line, as the STATE_ICON placeholder the renderer
@@ -1124,15 +1347,17 @@ pub(crate) fn compose_sidebar(
                 .continuation
                 .iter()
                 .map(|line| format!("   {}", super::chrome_safe(line)));
-            for (i, text) in std::iter::once(first).chain(rest).enumerate() {
-                if y >= end {
-                    return;
-                }
+            for (i, text) in std::iter::once(first)
+                .chain(rest)
+                .enumerate()
+                .skip(skip)
+                .take(usize::from(end - y))
+            {
                 lines.push(SidebarLine {
                     y,
                     x: 0,
                     x_end: content_end,
-                    text: clip(text),
+                    text: text.chars().take(text_width).collect(),
                     id: Some(row.id.clone()),
                     active: row.active,
                     kind: if i == 0 {
@@ -1145,16 +1370,48 @@ pub(crate) fn compose_sidebar(
                 });
                 y += 1;
             }
+            skip = 0;
         }
-    };
+        (start, visible, total)
+    }
+    // An overflowing area's thumb: one cell per row on the divider column.
+    fn thumb(
+        lines: &mut Vec<SidebarLine>,
+        top: u16,
+        (start, visible, total): (usize, usize, usize),
+        column: u16,
+    ) {
+        if let Some((offset, len)) = scroll_thumb(start, visible, total, visible) {
+            for y in offset..offset + len {
+                lines.push(SidebarLine {
+                    y: top + y as u16,
+                    x: column,
+                    x_end: column + 1,
+                    text: SCROLL_THUMB.to_string(),
+                    id: None,
+                    active: false,
+                    kind: SidebarLineKind::Thumb,
+                });
+            }
+        }
+    }
     let workspaces = sections.iter().find(|s| s.title == "workspaces");
     let agents = sections.iter().find(|s| s.title == "agents");
 
     // The workspace area: rows from the top (the tab strip's lead
     // segment names the panel), footer chips on its last row.
-    let footer_y = ws_rows.saturating_sub(1);
+    let [(_, footer_y), (agents_top, last)] = sidebar_area_rows(height, split);
     if let Some(section) = workspaces {
-        entries(&mut lines, &section.rows, 0, footer_y);
+        let extent = entries(
+            &mut lines,
+            &section.rows,
+            0,
+            footer_y,
+            scroll.workspaces,
+            content_end,
+            text_width,
+        );
+        thumb(&mut lines, 0, extent, content_end);
     }
     let new_chip = " new ";
     let menu_chip = " menu ";
@@ -1217,9 +1474,17 @@ pub(crate) fn compose_sidebar(
             });
         }
     }
-    let last = height - 1;
     if let Some(section) = agents {
-        entries(&mut lines, &section.rows, ws_rows + 2, last);
+        let extent = entries(
+            &mut lines,
+            &section.rows,
+            agents_top,
+            last,
+            scroll.agents,
+            content_end,
+            text_width,
+        );
+        thumb(&mut lines, agents_top, extent, content_end);
     }
     if text_width >= 2 && last > ws_rows {
         let cx = content_end - 1;
@@ -1240,8 +1505,11 @@ pub(crate) fn compose_sidebar(
 /// a [`SIDEBAR_RAIL_WIDTH`]-column strip: per workspace its 1-based
 /// index (a digit; `+` past 9) and its agents' most urgent status glyph,
 /// the same split's rule, per agent its index and glyph, and the expand
-/// chevron `»` on the last row. Every entry stays clickable (land on the
-/// workspace, focus the agent's pane). Pure — the unit-test surface.
+/// chevron `»` on the last row. A list longer than its rows shows a
+/// window holding the active entry ([`rail_window`]); where entries hide
+/// past a shown edge, that row's index reads [`RAIL_CLIPPED`]. Every
+/// shown entry stays clickable (land on the workspace, focus the agent's
+/// pane). Pure — the unit-test surface.
 pub(crate) fn compose_sidebar_rail(
     sections: &[SidebarSection],
     height: u16,
@@ -1261,12 +1529,20 @@ pub(crate) fn compose_sidebar_rail(
         }
     };
     let entries = |lines: &mut Vec<SidebarLine>, rows: &[SidebarRow], top: u16, end: u16| {
-        for (i, (y, row)) in (top..end).zip(rows).enumerate() {
+        let room = usize::from(end.saturating_sub(top));
+        let (start, below) = rail_window(rows.len(), room, rows.iter().position(|row| row.active));
+        for (i, (y, row)) in (top..end).zip(&rows[start..]).enumerate() {
+            let clipped = (i == 0 && start > 0) || (i + 1 == room && below > 0);
+            let index = if clipped {
+                RAIL_CLIPPED.to_string()
+            } else {
+                index(start + i).to_string()
+            };
             lines.push(SidebarLine {
                 y,
                 x: 0,
                 x_end: SIDEBAR_RAIL_WIDTH,
-                text: format!("{}{}", index(i), row.status.glyph()),
+                text: format!("{index}{}", row.status.glyph()),
                 id: Some(row.id.clone()),
                 active: row.active,
                 kind: SidebarLineKind::Row,

@@ -43,6 +43,7 @@ from lovia.transcript import (
     ToolResultEntry,
 )
 
+from ..live_model import live_model
 from ..scripted_provider import ScriptedProvider, call, text
 
 
@@ -916,6 +917,26 @@ def test_run_doc_skips_tool_and_system_entries() -> None:
     assert _run_doc(entries[2:4], _ctx()) is None
 
 
+async def test_a_direct_answer_is_archived_as_the_assistants(tmp_path) -> None:
+    # A return_direct tool ended the run, with no model text at all: its
+    # result is the answer the archive keeps.
+    @tool(return_direct=True)
+    def clause(n: int) -> str:
+        """A contract clause."""
+        return "clause seven: quokkas are exempt"
+
+    index = KeywordIndex(":memory:")
+    mem = Memory(tmp_path / "mem", index=index)
+    provider = ScriptedProvider([call("clause", {"n": 7})])
+    agent = Agent(name="a", model=provider, tools=[clause], plugins=[mem])
+    result = await Runner.run(agent, "what about quokkas?")
+    assert result.direct
+    [hit] = await index.search("quokkas", k=10)
+    assert hit.doc.text == (
+        "USER: what about quokkas?\nASSISTANT: clause seven: quokkas are exempt"
+    )
+
+
 def test_long_run_doc_keeps_its_head_and_tail() -> None:
     entries = _msgs(
         ("user", "HEAD " + "x" * 20000), ("assistant", "y" * 20000 + " TAIL")
@@ -952,7 +973,7 @@ def _live_model() -> str:
     _load_env_file()
     if not os.getenv("OPENAI_API_KEY"):
         pytest.skip("OPENAI_API_KEY is not configured")
-    return os.getenv("LOVIA_LIVE_OPENAI_MODEL", "gpt-5.5")
+    return live_model("openai", "gpt-5.5")
 
 
 @pytest.mark.live_provider

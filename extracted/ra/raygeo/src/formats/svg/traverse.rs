@@ -6,7 +6,7 @@ use crate::formats::svg::shape::{
     circle_to_d, ellipse_to_d, is_hidden, line_to_d, poly_to_d, rect_to_d,
 };
 use crate::formats::svg::transform::parse_svg_transform;
-use crate::formats::svg::{GroupKey, SvgGroup};
+use crate::formats::svg::{GroupKey, SvgGroup, SvgShape};
 use crate::geo::geometry::Geometry;
 use crate::geo::matrix::Matrix;
 
@@ -310,7 +310,7 @@ fn add_to_bucket(
 /// A group's list holds one entry per shape drawn directly inside it, so
 /// a caller can turn each shape into its own object instead of one
 /// merged picture for the whole group.
-type ShapeBuckets = BTreeMap<String, Vec<Geometry>>;
+type ShapeBuckets = BTreeMap<String, Vec<SvgShape>>;
 
 /// Walks the SVG tree keeping the group structure it finds.
 ///
@@ -336,7 +336,7 @@ pub(crate) fn traverse_group_tree(
     color_attr: ColorAttr,
     scale_x: f64,
     scale_y: f64,
-) -> (Vec<(String, Vec<Geometry>)>, Vec<SvgGroup>) {
+) -> (Vec<(String, Vec<SvgShape>)>, Vec<SvgGroup>) {
     let mut walk = GroupWalk {
         key,
         color_attr,
@@ -360,21 +360,31 @@ pub(crate) fn traverse_group_tree(
 
 /// The buckets of a group or of the document root, without the keys that
 /// collected nothing.
-fn finish_buckets(buckets: ShapeBuckets) -> Vec<(String, Vec<Geometry>)> {
+fn finish_buckets(buckets: ShapeBuckets) -> Vec<(String, Vec<SvgShape>)> {
     buckets
         .into_iter()
-        .map(|(key, geometries)| {
-            let kept: Vec<Geometry> = geometries
+        .map(|(key, shapes)| {
+            let kept: Vec<SvgShape> = shapes
                 .into_iter()
-                .filter(|geometry| !geometry.is_empty())
+                .filter(|shape| !shape.geometry.is_empty())
                 .collect();
             (key, kept)
         })
-        .filter(|(_, geometries)| !geometries.is_empty())
+        .filter(|(_, shapes)| !shapes.is_empty())
         .collect()
 }
 
 /// The name a group is known by: its Inkscape label, else its `id`.
+/// The name a shape is known by: its Inkscape label, else its `id`.
+fn shape_label(node: roxmltree::Node, id: &str) -> String {
+    node.attribute((INKSCAPE_NS, "label"))
+        .or_else(|| node.attribute("label"))
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .unwrap_or(id)
+        .to_string()
+}
+
 fn group_label(node: roxmltree::Node, id: &str) -> String {
     node.attribute((INKSCAPE_NS, "label"))
         .or_else(|| node.attribute("label"))
@@ -532,6 +542,12 @@ impl GroupWalk {
         layer_key: &str,
         buckets: &mut ShapeBuckets,
     ) {
+        // Fill and stroke travel on the shape itself, so a caller can
+        // group by color without reading the document a second time:
+        // reading it again would give the shapes in bucket order, and
+        // the order a document draws in is its content.
+        let fill_color = paint_color_key(resolve_paint(node, "fill"));
+        let stroke_color = paint_color_key(resolve_paint(node, "stroke"));
         let keys: Vec<String> = match self.key {
             GroupKey::TopLevelGroup => vec![layer_key.to_string()],
             GroupKey::Color => bucket_keys_for(node, self.color_attr),
@@ -544,10 +560,18 @@ impl GroupWalk {
         else {
             return;
         };
-        let mut shape = Geometry::new();
+        let mut merged = Geometry::new();
         for geometry in &geometries {
-            shape.extend(geometry);
+            merged.extend(geometry);
         }
+        let id = node.attribute("id").unwrap_or("").to_string();
+        let shape = SvgShape {
+            id: id.clone(),
+            label: shape_label(node, &id),
+            geometry: merged,
+            fill_color,
+            stroke_color,
+        };
         for key in keys {
             buckets.entry(key).or_default().push(shape.clone());
         }

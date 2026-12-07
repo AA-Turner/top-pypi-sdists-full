@@ -343,6 +343,9 @@ class MtpUnifiedSplitKCompileArgs:
     softcap: float = 0.0
     alibi: bool = False
     relbias: int = 0  # 0 none, 1 factors and a table, 2 per-distance logits
+    # The launch card's stream-K choice (turbo_attn_decode.verify_streamk_on);
+    # None lets the build ask the current device.
+    streamk: bool | None = None
 
     def score_mod_kwargs(self) -> dict:
         """The soft-cap / ALiBi kwargs of the module accessors, empty for a plain build."""
@@ -379,6 +382,7 @@ class MtpUnifiedSplitKCompileArgs:
             "ring": int(self.ring),
             "mma_layout_ok": bool(self.mma_layout_ok),
             **self.score_mod_kwargs(),
+            **({} if self.streamk is None else {"streamk": bool(self.streamk)}),
         }
 
 

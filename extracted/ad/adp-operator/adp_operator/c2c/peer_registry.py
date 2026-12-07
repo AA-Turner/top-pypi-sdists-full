@@ -6,7 +6,7 @@ import time
 from typing import Any, Optional
 
 from adp_operator.c2c.protocol import send_json
-from adp_operator.c2c.file_stream import read_json_line
+from adp_operator.c2c.file_stream import FILE_STREAM_IDLE_TIMEOUT, read_json_line
 from adp_operator.c2c.transport import C2CTransport
 from adp_operator.c2c.capabilities import (
     class_capabilities,
@@ -685,13 +685,20 @@ class PeerRegistry:
         with self._lock:
             transports = self._reverse_connections.get(target.get("instance_id"), ())
             reverse = next(iter(transports), None)
+        pull = message.get("type") == "file_stream" and message.get("direction") == "pull"
         if reverse is not None:
-            connection = reverse.open_stream()
+            lane_index = message.get("file_stream_lane") if pull else None
+            if type(lane_index) is int and lane_index >= 0:
+                connection = reverse.open_stream(lane_index=lane_index)
+            else:
+                connection = reverse.open_stream()
         else:
             return C2CTransport(
                 target["ip"], target["port"], self.state
-            ).open_stream(message)
+            ).open_stream(message, timeout=FILE_STREAM_IDLE_TIMEOUT if pull else 5)
         try:
+            if pull:
+                connection.settimeout(FILE_STREAM_IDLE_TIMEOUT)
             send_json(connection, message)
             response = read_json_line(connection)
             if response.get("type") != "stream_ready" or response.get("status") != "ok":
@@ -708,18 +715,30 @@ class PeerRegistry:
         token: str,
         connection: socket.socket,
     ) -> None:
+        raise ConnectionError("独立反向数据连接协议已停用")
+
+    def accept_reverse_lane(
+        self,
+        instance_id: str,
+        transport_id: str,
+        lane_id: str,
+        connection: socket.socket,
+    ) -> None:
         with self._lock:
             reverse = next(
                 (
-                    reverse_connection
-                    for reverse_connection in self._reverse_connections.get(instance_id, ())
-                    if reverse_connection.has_stream(token)
+                    candidate
+                    for candidate in self._reverse_connections.get(
+                        instance_id, ()
+                    )
+                    if getattr(candidate, "transport_id", None)
+                    == transport_id
                 ),
                 None,
             )
-        if reverse is None or not hasattr(reverse, "accept_stream"):
-            raise ConnectionError("反向数据连接来源无效")
-        reverse.accept_stream(token, connection)
+        if reverse is None or not hasattr(reverse, "accept_lane"):
+            raise ConnectionError("Bridge 数据通道所属控制连接不存在")
+        reverse.accept_lane(connection, lane_id)
 
     def bridge_neighbors(self) -> list[str]:
         with self._lock:

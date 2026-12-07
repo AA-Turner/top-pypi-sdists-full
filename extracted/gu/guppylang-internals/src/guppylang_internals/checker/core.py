@@ -466,8 +466,6 @@ class Context(NamedTuple):
     globals: Globals
     locals: Locals[str, Variable]
     generic_param_inst: dict[str, Argument]
-    modified_block_name_base: str = ""
-    modified_block_counter: Iterator[int] | None = None
 
     """If not None, the call graph node for the function being checked, which also
     stores the effect constraints that function calls in this context must respect,
@@ -476,6 +474,13 @@ class Context(NamedTuple):
 
     #: Active modifiers the function is being called with
     modifier_ctx: ModifierContext = NO_CALL_MODIFIERS
+
+    #: Whether the code being checked is inside a `control` block or the body of a
+    #: function with quantum inputs or outputs (or nested in such code). Operations like
+    #: `global_phase` are only allowed in such scopes, since modifiers are only applied
+    #: to quantum code. `None` means this depends on how the generic parameters of the
+    #: function are instantiated.
+    quantum_scope: bool | None = False
 
     @property
     def parsing_ctx(self) -> "TypeParsingCtx":

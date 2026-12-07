@@ -22,6 +22,7 @@ from tkv.kernels._precompile_latent_mqa import (
 )
 from tkv.kernels._precompile_mla import mla_bake_entries, mla_geometry_from_model
 from tkv.kernels.jit_events import expect_builds
+from tkv.route_spec import model_config, verify_widths
 
 # Ensure CUDA_HOME is set for nvcc.
 ensure_cuda_home()
@@ -153,19 +154,15 @@ def _scan_layer_variants(
 def read_model_config(model_path: str):
     "Read attention geometries and query-head count from model config."
     cfg_path = os.path.join(model_path, "config.json")
-    if not os.path.isfile(cfg_path):
-        sys.exit(f"ERROR: no config.json at {cfg_path}")
-    with open(cfg_path) as f:
-        cfg = json.load(f)
+    cfg = model_config(model_path)
+    if cfg is None:
+        sys.exit(f"ERROR: no readable config.json at {cfg_path}")
 
-    # Multimodal configs nest text-model fields under `text_config`.
-    text_cfg = cfg.get("text_config", cfg)
-
-    head_dim = text_cfg.get("head_dim") or cfg.get("head_dim")
-    n_q = text_cfg.get("num_attention_heads") or cfg.get("num_attention_heads")
-    n_kv = text_cfg.get("num_key_value_heads") or cfg.get("num_key_value_heads") or n_q
+    head_dim = cfg.get("head_dim")
+    n_q = cfg.get("num_attention_heads")
+    n_kv = cfg.get("num_key_value_heads") or n_q
     if head_dim is None:
-        hidden = text_cfg.get("hidden_size") or cfg.get("hidden_size")
+        hidden = cfg.get("hidden_size")
         if hidden and n_q:
             head_dim = hidden // n_q
     if not (head_dim and n_q and n_kv):
@@ -173,7 +170,7 @@ def read_model_config(model_path: str):
 
     # Models like Gemma4 use different head_dim for sliding vs full attention.
     # global_head_dim is the full-attention head_dim (often larger).
-    global_head_dim = text_cfg.get("global_head_dim") or cfg.get("global_head_dim")
+    global_head_dim = cfg.get("global_head_dim")
     head_dims = [int(head_dim)]
     if global_head_dim and int(global_head_dim) != int(head_dim):
         head_dims.append(int(global_head_dim))
@@ -181,7 +178,7 @@ def read_model_config(model_path: str):
     # Scan weights to catch hetero num_kv_heads per layer type (Gemma 4 31B
     # has num_kv=16 for sliding-256 layers AND num_kv=4 for full-512 layers).
     # Disambiguate via layer_types when config provides it.
-    layer_types = text_cfg.get("layer_types") or cfg.get("layer_types")
+    layer_types = cfg.get("layer_types")
     variants = _scan_layer_variants(model_path, head_dims, layer_types)
     if not variants:
         # No weights to scan (a weightless attention shape, or names the scan does not
@@ -230,7 +227,21 @@ def parse_args():
         "--num-spec-tokens",
         type=int,
         default=0,
-        help="If >0, also pre-cache the MTP verification kernel at block_m = 1 + num_spec_tokens.",
+        help=(
+            "If >0, also pre-cache the MTP verification kernel at block_m = 1 + num_spec_tokens "
+            "(MLA: at every block_m in 2..1 + num_spec_tokens)."
+        ),
+    )
+    ap.add_argument(
+        "--verify-rows",
+        type=int,
+        nargs="+",
+        default=[],
+        metavar="M",
+        help=(
+            "MLA: verify widths the serving engine also launches beyond 2..1+num_spec_tokens "
+            "(a pass that verifies in fixed blocks of M rows, such as a drafter's shadow pass)."
+        ),
     )
     ap.add_argument(
         "--print-marker-slug",
@@ -392,30 +403,23 @@ def _resolve_bw_combos(args) -> list[BwCombo]:
 
 def attention_layout(model_path: str) -> tuple[list[int], bool] | None:
     "Read attention layer IDs and sliding-window status from model config."
-    try:
-        with open(os.path.join(model_path, "config.json")) as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
+    cfg = model_config(model_path)
+    if cfg is None:
         return None
-    text = cfg.get("text_config", cfg)
-    layer_types = text.get("layer_types") or cfg.get("layer_types")
+    layer_types = cfg.get("layer_types")
     if layer_types:
         ids = [i for i, t in enumerate(layer_types) if "attention" in t and t != "linear_attention"]
         if not ids:
             return None
         return ids, any("sliding" in t or "chunked" in t for t in layer_types)
-    n = text.get("num_hidden_layers") or cfg.get("num_hidden_layers")
+    n = cfg.get("num_hidden_layers")
     if not n:
         return None
-    window = (
-        text.get("sliding_window")
-        or cfg.get("sliding_window")
-        # Inkling 2 spells the window ``sliding_window_size`` and names the windowed layers
-        # (``local_layer_ids``); a config that lists none has no sliding layer whatever its window.
-        or text.get("sliding_window_size")
-    )
-    switched_off = text.get("use_sliding_window", cfg.get("use_sliding_window")) is False
-    local = text.get("local_layer_ids", cfg.get("local_layer_ids"))
+    # Inkling 2 spells the window ``sliding_window_size`` and names the windowed layers
+    # (``local_layer_ids``); a config that lists none has no sliding layer whatever its window.
+    window = cfg.get("sliding_window") or cfg.get("sliding_window_size")
+    switched_off = cfg.get("use_sliding_window") is False
+    local = cfg.get("local_layer_ids")
     if local is not None and not local:
         switched_off = True
     return list(range(int(n))), bool(window) and not switched_off
@@ -423,16 +427,10 @@ def attention_layout(model_path: str) -> tuple[list[int], bool] | None:
 
 def attention_score_mods(model_path: str) -> tuple[float, bool]:
     "Read the model's attention soft-cap and ALiBi settings."
-    try:
-        with open(os.path.join(model_path, "config.json")) as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
+    cfg = model_config(model_path)
+    if cfg is None:
         return 0.0, False
-    text = cfg.get("text_config", cfg)
-
-    def read(key):
-        return text.get(key, cfg.get(key))
-
+    read = cfg.get
     softcap = float(read("attn_logit_softcapping") or 0.0)
     attn_config = read("attn_config") or {}
     alibi = bool(
@@ -515,6 +513,11 @@ def compute_marker_slug(args) -> str:
         args.model,
         str(args.tensor_parallel_size),
         str(args.num_spec_tokens),
+        *(
+            [f"verify_rows={sorted(set(args.verify_rows))}"]
+            if getattr(args, "verify_rows", None)
+            else []
+        ),
         "combos=" + ",".join(c.tag for c in combos),
         "fusions=" + ",".join("".join(str(int(b)) for b in f) for f, _ in _decode_fusions(args)),
         f"swa={int(_bakes_swa(args.model))}",
@@ -543,13 +546,7 @@ def attention_rel_bias(model_path: str) -> bool:
     The kernels are built for rank ``tkv.rel_bias.REL_BIAS_RANK`` only; another rank is refused
     here, before a bake would name kernels that cannot serve the model.
     """
-    try:
-        with open(os.path.join(model_path, "config.json")) as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
-        return False
-    text = cfg.get("text_config", cfg)
-    rank = text.get("d_rel", cfg.get("d_rel"))
+    rank = (model_config(model_path) or {}).get("d_rel")
     if not rank:
         return False
     from tkv.rel_bias import REL_BIAS_RANK
@@ -600,14 +597,11 @@ def _bakes_swa(model_path: str) -> bool:
 
 def sliding_head_dims(model_path: str, head_dims: list[int]) -> set[int]:
     "Return head dimensions that include sliding-window layers."
-    try:
-        with open(os.path.join(model_path, "config.json")) as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
+    cfg = model_config(model_path)
+    if cfg is None:
         return set(head_dims)
-    text = cfg.get("text_config", cfg)
-    wide = text.get("global_head_dim") or cfg.get("global_head_dim")
-    kinds = text.get("layer_types") or cfg.get("layer_types") or []
+    wide = cfg.get("global_head_dim")
+    kinds = cfg.get("layer_types") or []
     split = (
         wide
         and len(set(head_dims)) > 1
@@ -660,7 +654,7 @@ def _bake_latent_mqa(args, geom) -> None:
 def _bake_mla(args, geom) -> None:
     "Build MLA kernel variants for the deployment."
     k_bits = sorted({c.k_bits for c in _resolve_bw_combos(args)})
-    block_ms = [1 + args.num_spec_tokens] if args.num_spec_tokens > 0 else []
+    block_ms = list(verify_widths(args.num_spec_tokens, getattr(args, "verify_rows", ())))
     from tkv.kernels._jit_common import resolve_archs
 
     entries = mla_bake_entries(geom, k_bits=k_bits, block_ms=block_ms, target_archs=resolve_archs())
@@ -812,6 +806,7 @@ def _bypass_main(args, per_variant) -> None:
 
     _run_entries(entries, _fail)
     _bake_prefill_split_combine(args)
+    _bake_sparse_indexer(args)
     _bake_page_metadata()
     _print_cache_footer()
 
@@ -1159,11 +1154,13 @@ def main():
                 # step.
                 if args.num_spec_tokens > 0:
                     from tkv.kernels.turbo_attn_decode import (
+                        build_capabilities,
                         mtp_block_m_ceiling,
                         mtp_reduce_nwarps_candidates,
                         mtp_row_tile_for_shape,
                         mtp_tile_tokens_candidates,
                         mtp_verify_row_tile,
+                        verify_bake_builds,
                     )
 
                     mtp_bm = 1 + args.num_spec_tokens
@@ -1194,39 +1191,55 @@ def main():
                                 emit_aging_scores=bool(ag),
                                 ring=int(rg),
                             )
-                            label = (
-                                f"  split-K MTP g{gqa_ratio} v{vec_size} "
-                                f"k{k_bw} v{v_bw} m{mtp_bm} tt{mtp_tt} "
-                                f"rw{rw} rt{_rt} ({tag})"
+                            # A card's stream-K verify is a build of its own.
+                            _builds = verify_bake_builds(
+                                _rt,
+                                mtp_bm,
+                                gqa_ratio,
+                                vec_size,
+                                k_bw,
+                                v_bw,
+                                ring=int(rg),
+                                capabilities=build_capabilities(),
+                                logical_head_dim=_logical or head_dim,
+                                score_mod=bool(mods),
+                                oscar_out=bool(fusion.fuse_oscar_out),
                             )
-                            from tkv.kernels.turbo_attn_decode import (
-                                _get_unified_splitk_mtp_module,
-                            )
-
-                            pending.append(
-                                (
-                                    label,
-                                    partial(
-                                        _get_unified_splitk_mtp_module,
-                                        gqa_ratio,
-                                        vec_size,
-                                        k_bw,
-                                        v_bw,
-                                        block_m=mtp_bm,
-                                        tile_tokens=mtp_tt,
-                                        **fusion._asdict(),
-                                        emit_aging_scores=ag,
-                                        reduce_nwarps=rw,
-                                        row_tile=_rt,
-                                        vq_mode_k=vq_k,
-                                        vq_mode_v=vq_v,
-                                        ring=rg,
-                                        logical_head_dim=_logical,
-                                        **mods,
-                                    ),
-                                    fusion,
+                            for _sk, _sk_rt in _builds:
+                                label = (
+                                    f"  split-K MTP g{gqa_ratio} v{vec_size} "
+                                    f"k{k_bw} v{v_bw} m{mtp_bm} tt{mtp_tt} "
+                                    f"rw{rw} rt{_sk_rt}{' sk' if _sk else ''} ({tag})"
                                 )
-                            )
+                                from tkv.kernels.turbo_attn_decode import (
+                                    _get_unified_splitk_mtp_module,
+                                )
+
+                                pending.append(
+                                    (
+                                        label,
+                                        partial(
+                                            _get_unified_splitk_mtp_module,
+                                            gqa_ratio,
+                                            vec_size,
+                                            k_bw,
+                                            v_bw,
+                                            block_m=mtp_bm,
+                                            tile_tokens=mtp_tt,
+                                            **fusion._asdict(),
+                                            emit_aging_scores=ag,
+                                            reduce_nwarps=rw,
+                                            row_tile=_sk_rt,
+                                            streamk=_sk,
+                                            vq_mode_k=vq_k,
+                                            vq_mode_v=vq_v,
+                                            ring=rg,
+                                            logical_head_dim=_logical,
+                                            **mods,
+                                        ),
+                                        fusion,
+                                    )
+                                )
                     else:
                         print(
                             f"  split-K MTP: SKIP (block_m={mtp_bm} not in "

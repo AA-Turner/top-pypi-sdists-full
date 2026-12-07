@@ -39,6 +39,7 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     INSTANCE_IP = "instance_ip"
     INSTANCE_PRIVATE_NIC = "instance_private_nic"
     LB_SERVER = "lb_server"
+    LB_IP = "lb_ip"
     FIP_IP = "fip_ip"
     VPC_GATEWAY = "vpc_gateway"
     VPC_GATEWAY_NETWORK = "vpc_gateway_network"
@@ -54,6 +55,7 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     APPLE_SILICON_PRIVATE_NIC = "apple_silicon_private_nic"
     SERVERLESS_CONTAINER = "serverless_container"
     SERVERLESS_FUNCTION = "serverless_function"
+    SERVERLESS_JOB = "serverless_job"
     VPN_GATEWAY = "vpn_gateway"
     DDL_DATALAB = "ddl_datalab"
     KAFKA_CLUSTER = "kafka_cluster"
@@ -65,6 +67,7 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     EDGE_VPC_ENDPOINT = "edge_vpc_endpoint"
     DVIZ_CLUSTER = "dviz_cluster"
     NATS_CLUSTER = "nats_cluster"
+    KVDB_INSTANCE = "kvdb_instance"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -137,6 +140,11 @@ class IP:
     id: str
     """
     IP ID.
+    """
+
+    srn: str
+    """
+    The SRN of the IP.
     """
 
     address: str

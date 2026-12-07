@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import threading
 import time
@@ -24,15 +25,14 @@ from mcp_gee_sweet.tools.drive.transfer import (
     _upload_local_file,
     _xlsx_range_values,
 )
-from tests.conftest import IS_ROOT
 
-from ..fakes import as_service_account
+from ..fakes import IS_ROOT, as_service_account, needs_symlinks
 
 
 def _make_tool_registry():
     captured = {}
 
-    def tool(annotations=None, local_only=False):
+    def tool(annotations=None, local_only=False, **_):
         def decorator(func):
             captured[func.__name__] = func
             return func
@@ -303,6 +303,42 @@ class TestUploadFileMarkdown:
         assert "<ul>\n<li>nested</li>\n</ul>" in html  # nested, not flattened
         assert '<a href="https://example.com">' in html
         docs.documents.return_value.batchUpdate.assert_not_called()
+
+    async def test_raw_markdown_upload_drops_a_leading_byte_order_mark(self):
+        # This path converts through _md_to_html directly, without the Docs
+        # tools' _convert_doc_content, so it kept the mark the string paths
+        # strip (#1637 item 1); _md_to_html drops it now.
+        drive, docs = self._services()
+        await _transfer_tools["upload_file"](
+            name="notes.html",
+            content="\ufeff" + self._MD,
+            source_format="markdown",
+            ctx=self._ctx(drive, docs),
+        )
+        create = drive.files.return_value.create.call_args.kwargs
+        html = create["media_body"].getbytes(0, create["media_body"].size()).decode()
+        assert "\ufeff" not in html
+
+    async def test_raw_markdown_upload_writes_script_links_as_text(self):
+        # PR #1692 QA round 1: this HTML is uploaded as it is, with no emitter to
+        # screen its links, so a script link renders as its text.
+        drive, docs = self._services()
+        await _transfer_tools["upload_file"](
+            name="notes.html",
+            content=(
+                "[click](javascript:alert(1)) <vbscript:msgbox> [d](data:text/html,x) "
+                "[pad](<\u00a0javascript:x>) [ok](https://example.com) [f](file:///tmp/x) "
+                "**[b](JavaScript:x)**"
+            ),
+            source_format="markdown",
+            ctx=self._ctx(drive, docs),
+        )
+        create = drive.files.return_value.create.call_args.kwargs
+        html = create["media_body"].getbytes(0, create["media_body"].size()).decode()
+        assert (
+            '<p>click vbscript:msgbox d pad <a href="https://example.com">ok</a> '
+            '<a href="file:///tmp/x">f</a> <strong>b</strong></p>'
+        ) in html
 
     async def test_html_convert_to_doc_still_uses_drive_import(self):
         drive, docs = self._services()
@@ -699,10 +735,15 @@ class TestUploadLocalFileConvert:
         assert create_kwargs["body"]["modifiedTime"] == expected_mtime
         assert create_kwargs["body"]["mimeType"] == target_mime
 
-        update_kwargs = drive_svc.files.return_value.update.call_args.kwargs
-        assert update_kwargs["fileId"] == "fid1"
-        assert update_kwargs["body"] == {"modifiedTime": expected_mtime}
-        assert "media_body" not in update_kwargs
+        update_calls = drive_svc.files.return_value.update.call_args_list
+        # Found by its body, not by call order, so another metadata update
+        # added later can't be mistaken for it.
+        restamp_calls = [
+            c for c in update_calls if c.kwargs.get("body") == {"modifiedTime": expected_mtime}
+        ]
+        assert len(restamp_calls) == 1
+        assert restamp_calls[0].kwargs["fileId"] == "fid1"
+        assert "media_body" not in restamp_calls[0].kwargs
 
     async def test_unreadable_mtime_returns_error_instead_of_raising(self, tmp_path, monkeypatch):
         """PR #817 QA round 1: the local mtime used to be read before the create()
@@ -935,6 +976,118 @@ class TestUploadLocalFileConvert:
         assert "error" in result
         assert ".zip" in result["error"]
         drive_svc.files.return_value.create.assert_not_called()
+
+    async def test_convert_name_without_extension_falls_back_to_local_extension(self, tmp_path):
+        """#1307: name= is the natural way to title a converted Doc, and a title
+        without an extension must not be rejected as unconvertible — the
+        conversion falls back to local_path's own extension, and the title stays
+        the display name."""
+        local_file = tmp_path / "report.md"
+        local_file.write_text("# Q3")
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.create.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "Q3 report",
+            "webViewLink": "https://example.com",
+        }
+
+        result = await _upload_local_file(
+            drive_svc,
+            str(local_file),
+            "folder1",
+            name="Q3 report",
+            skip_if_exists=False,
+            convert=True,
+        )
+
+        assert "error" not in result
+        create_kwargs = drive_svc.files.return_value.create.call_args.kwargs
+        assert create_kwargs["body"]["mimeType"] == "application/vnd.google-apps.document"
+        assert all(
+            "name" not in c.kwargs["body"]
+            for c in drive_svc.files.return_value.update.call_args_list
+        )
+
+    async def test_convert_md_change_detection_properties_under_extensionless_name(self, tmp_path):
+        """#1307 follow-up: with name="Q3 report" over report.md the resolved
+        conversion is Markdown, so the front matter is stripped before import
+        and the #814 change-detection properties are stamped — convert_md is
+        based on the resolved conversion suffix, not Path(file_name).suffix."""
+        local_file = tmp_path / "report.md"
+        local_file.write_text("---\ntitle: Q3\n---\n\n# Q3\n")
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.create.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "Q3 report",
+            "webViewLink": "https://example.com",
+        }
+
+        result = await _upload_local_file(
+            drive_svc,
+            str(local_file),
+            "folder1",
+            name="Q3 report",
+            skip_if_exists=False,
+            convert=True,
+        )
+
+        assert "error" not in result
+        create_kwargs = drive_svc.files.return_value.create.call_args.kwargs
+        props = dict(create_kwargs["body"]["properties"])
+        _pop_uploaded_at(props)
+        assert props == {
+            # _convert_properties(file_name) records the title as the generic
+            # source marker; the markdown-specific key stays keyed to .md names.
+            transfer_module._CONVERT_SOURCE_PROP: "Q3 report",
+            # convert_md was True: the #814 change-detection reference is set.
+            transfer_module._CONVERTED_MD_SOURCE_MTIME_PROP: _precise_mtime(local_file),
+        }
+
+    async def test_convert_mismatch_between_convertible_extensions_errors(self, tmp_path):
+        """The #1307 fallback's inverse guard: convertible extensions on both
+        name= and local_path that map to different conversions are a real
+        mismatch — the caller named a different conversion than the file's."""
+        local_file = tmp_path / "report.md"
+        local_file.write_text("# Q3")
+        drive_svc = MagicMock()
+
+        result = await _upload_local_file(
+            drive_svc,
+            str(local_file),
+            "folder1",
+            name="data.csv",
+            skip_if_exists=False,
+            convert=True,
+        )
+
+        assert "error" in result
+        assert "mismatch" in result["error"]
+        drive_svc.files.return_value.create.assert_not_called()
+
+    async def test_convert_same_conversion_spelling_is_not_a_mismatch(self, tmp_path):
+        """Extensions that spell differently but map to the same conversion are
+        not a mismatch: report.htm over a .html source converts as HTML either way."""
+        local_file = tmp_path / "report.html"
+        local_file.write_text("<p>Q3</p>")
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.create.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "report.htm",
+            "webViewLink": "https://example.com",
+        }
+
+        result = await _upload_local_file(
+            drive_svc,
+            str(local_file),
+            "folder1",
+            name="report.htm",
+            skip_if_exists=False,
+            convert=True,
+        )
+
+        assert "error" not in result
+        create_kwargs = drive_svc.files.return_value.create.call_args.kwargs
+        assert create_kwargs["body"]["mimeType"] == "application/vnd.google-apps.document"
 
     async def test_skip_if_exists_does_not_skip_when_existing_file_is_unconverted(self, tmp_path):
         """skip_if_exists must not treat a same-named raw (unconverted) file as the
@@ -1995,6 +2148,241 @@ class TestUploadLocalFolder:
             await self._tool()(str(tmp_path / "missing"), "folder1", ctx=self._ctx(drive_svc))
 
 
+class TestUploadLocalFolderConcurrency:
+    """#1416: a 1,005-file folder uploaded one file at a time ran past the
+    client's timeout with no progress, and a failed file left no log line."""
+
+    def _tool(self):
+        return _transfer_tools["upload_local_folder"]
+
+    def _ctx(self, drive_svc):
+        ctx = _make_ctx(drive_service=drive_svc, drive_folder_cache=MagicMock())
+        ctx.report_progress = AsyncMock()
+        return ctx
+
+    def _drive(self):
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.list.return_value.execute.return_value = {"files": []}
+        return drive_svc
+
+    async def test_uploads_run_concurrently(self, tmp_path):
+        # The barrier sits in execute(), which runs on worker threads: one
+        # upload at a time would leave it waiting and break it on timeout.
+        for n in ("a", "b", "c"):
+            (tmp_path / f"{n}.txt").write_text(n)
+        drive_svc = self._drive()
+        barrier = threading.Barrier(3, timeout=5)
+
+        def _create_execute(*args, **kwargs):
+            barrier.wait()
+            return {"id": "fid", "name": "x"}
+
+        drive_svc.files.return_value.create.return_value.execute.side_effect = _create_execute
+
+        result = await self._tool()(str(tmp_path), "folder1", ctx=self._ctx(drive_svc))
+
+        assert result["failed"] == []
+        assert result["uploaded"] == ["a.txt", "b.txt", "c.txt"]
+
+    async def test_uploads_in_flight_never_exceed_the_bound(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(transfer_module, "_UPLOAD_FOLDER_CONCURRENCY", 2)
+        for i in range(6):
+            (tmp_path / f"f{i}.txt").write_text(str(i))
+        drive_svc = self._drive()
+        lock = threading.Lock()
+        in_flight = [0]
+        peak = [0]
+
+        def _create_execute(*args, **kwargs):
+            with lock:
+                in_flight[0] += 1
+                peak[0] = max(peak[0], in_flight[0])
+            time.sleep(0.05)
+            with lock:
+                in_flight[0] -= 1
+            return {"id": "fid", "name": "x"}
+
+        drive_svc.files.return_value.create.return_value.execute.side_effect = _create_execute
+
+        result = await self._tool()(str(tmp_path), "folder1", ctx=self._ctx(drive_svc))
+
+        assert len(result["uploaded"]) == 6
+        assert peak[0] == 2
+
+    async def test_results_keep_sorted_order_whatever_finishes_first(self, tmp_path):
+        for n in ("a", "b", "c"):
+            (tmp_path / f"{n}.txt").write_text(n)
+        drive_svc = self._drive()
+        delays = {"a.txt": 0.2, "b.txt": 0.1, "c.txt": 0.0}
+
+        def _create(*args, body=None, **kwargs):
+            req = MagicMock()
+
+            def _execute(*a, **k):
+                time.sleep(delays[body["name"]])
+                return {"id": "fid", "name": body["name"]}
+
+            req.execute.side_effect = _execute
+            return req
+
+        drive_svc.files.return_value.create.side_effect = _create
+
+        result = await self._tool()(str(tmp_path), "folder1", ctx=self._ctx(drive_svc))
+
+        assert result["uploaded"] == ["a.txt", "b.txt", "c.txt"]
+
+    async def test_reports_progress_per_file_with_total(self, tmp_path):
+        (tmp_path / "a.txt").write_text("a")
+        (tmp_path / "b.txt").write_text("b")
+        (tmp_path / "skip.txt").write_text("s")
+        drive_svc = self._drive()
+        drive_svc.files.return_value.list.return_value.execute.return_value = {
+            "files": [{"id": "e", "name": "skip.txt", "mimeType": "text/plain"}]
+        }
+
+        def _create(*args, body=None, **kwargs):
+            req = MagicMock()
+            if body["name"] == "b.txt":
+                req.execute.side_effect = RuntimeError("boom")
+            else:
+                req.execute.return_value = {"id": "fid", "name": body["name"]}
+            return req
+
+        drive_svc.files.return_value.create.side_effect = _create
+        ctx = self._ctx(drive_svc)
+
+        await self._tool()(str(tmp_path), "folder1", ctx=ctx)
+
+        calls = ctx.report_progress.await_args_list
+        assert sorted(c.args[0] for c in calls) == [1, 2]
+        # The total is the files to upload: a skipped file isn't one.
+        assert {c.args[1] for c in calls} == {2}
+        assert sorted(c.args[2] for c in calls) == ["a.txt: uploaded", "b.txt: failed"]
+
+    async def test_progress_failure_does_not_change_the_result(self, tmp_path):
+        (tmp_path / "a.txt").write_text("a")
+        drive_svc = self._drive()
+        drive_svc.files.return_value.create.return_value.execute.return_value = {
+            "id": "fid",
+            "name": "a.txt",
+        }
+        ctx = self._ctx(drive_svc)
+        ctx.report_progress.side_effect = RuntimeError("session gone")
+
+        result = await self._tool()(str(tmp_path), "folder1", ctx=ctx)
+
+        assert result["uploaded"] == ["a.txt"]
+        assert result["failed"] == []
+
+    async def test_every_failure_is_logged_and_listed(self, tmp_path, monkeypatch, caplog):
+        for n in ("a", "b", "c"):
+            (tmp_path / f"{n}.txt").write_text(n)
+        drive_svc = self._drive()
+        real_upload = transfer_module._upload_local_file
+
+        async def _flaky(drive_service, local_path, *args, **kwargs):
+            if local_path.endswith("c.txt"):
+                raise ValueError("vanished")
+            return await real_upload(drive_service, local_path, *args, **kwargs)
+
+        monkeypatch.setattr(transfer_module, "_upload_local_file", _flaky)
+
+        def _create(*args, body=None, **kwargs):
+            req = MagicMock()
+            if body["name"] == "b.txt":
+                req.execute.side_effect = RuntimeError("boom")
+            else:
+                req.execute.return_value = {"id": "fid", "name": body["name"]}
+            return req
+
+        drive_svc.files.return_value.create.side_effect = _create
+
+        with caplog.at_level(logging.WARNING, logger="mcp_gee_sweet.tools.drive.transfer"):
+            result = await self._tool()(str(tmp_path), "folder1", ctx=self._ctx(drive_svc))
+
+        assert result["uploaded"] == ["a.txt"]
+        assert result["failed"] == [
+            {"name": "b.txt", "error": "boom"},
+            {"name": "c.txt", "error": "vanished"},
+        ]
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("b.txt" in m and "boom" in m for m in warnings)
+        assert any("c.txt" in m and "vanished" in m for m in warnings)
+
+    async def test_cancel_mid_upload_lets_shielded_work_finish(self, tmp_path, monkeypatch):
+        # PR #1800 QA round 1: under asyncio.gather a cancelled call reached
+        # each upload as a native task.cancel(), which an anyio shield doesn't
+        # hold against, so _restamp_modified_time's shielded restamp could be
+        # skipped. The uploads run in an anyio task group, so the shield holds.
+        (tmp_path / "a.csv").write_text("a")
+        (tmp_path / "b.csv").write_text("b")
+        started = anyio.Event()
+        finished: list[str] = []
+
+        async def _shielded_upload(drive_service, local_path, *args, **kwargs):
+            with anyio.CancelScope(shield=True):
+                started.set()
+                await anyio.sleep(0.2)
+                finished.append(Path(local_path).name)
+            return {"fileId": "fid", "name": Path(local_path).name}
+
+        monkeypatch.setattr(transfer_module, "_upload_local_file", _shielded_upload)
+        ctx = self._ctx(self._drive())
+
+        async with anyio.create_task_group() as tg:
+
+            async def _call():
+                await self._tool()(str(tmp_path), "folder1", ctx=ctx)
+
+            tg.start_soon(_call)
+            await started.wait()
+            tg.cancel_scope.cancel()
+
+        assert sorted(finished) == ["a.csv", "b.csv"]
+        # The cancelled call's uploads may have landed (#1030).
+        ctx.request_context.lifespan_context.drive_folder_cache.mark_dirty.assert_called_with(
+            "folder1"
+        )
+
+    async def test_unexpected_exception_fails_only_its_file(self, tmp_path, monkeypatch):
+        # Anything that escapes one upload is that file's failure; it doesn't
+        # cancel the other uploads in the task group.
+        (tmp_path / "a.txt").write_text("a")
+        (tmp_path / "b.txt").write_text("b")
+
+        async def _upload(drive_service, local_path, *args, **kwargs):
+            if local_path.endswith("a.txt"):
+                await anyio.sleep(0.05)
+            return {"fileId": "fid", "name": Path(local_path).name}
+
+        monkeypatch.setattr(transfer_module, "_upload_local_file", _upload)
+        ctx = self._ctx(self._drive())
+
+        async def _progress(done, total, message):
+            if message.startswith("a.txt"):
+                raise KeyError("escapes")
+
+        ctx.report_progress = _progress
+        real_debug = transfer_module.logger.debug
+
+        def _debug(msg, *args, **kwargs):
+            # The report_progress guard's own log call raises, so the error
+            # escapes _upload_and_report.
+            if msg.startswith("report_progress failed"):
+                raise RuntimeError("log handler broke")
+            return real_debug(msg, *args, **kwargs)
+
+        monkeypatch.setattr(transfer_module.logger, "debug", _debug)
+
+        result = await self._tool()(str(tmp_path), "folder1", ctx=ctx)
+
+        assert result["uploaded"] == ["b.txt"]
+        assert result["failed"] == [{"name": "a.txt", "error": "log handler broke"}]
+        ctx.request_context.lifespan_context.drive_folder_cache.mark_dirty.assert_called_once_with(
+            "folder1"
+        )
+
+
 class TestXlsxRangeValues:
     async def test_no_range_returns_all_rows(self):
         wb = _roundtrip(_make_wb([["A", "B"], ["C", "D"]]))
@@ -2078,6 +2466,17 @@ class TestExportFile:
         msg = str(exc_info.value)
         assert "download_file" in msg
         assert "local_path" not in msg
+
+    async def test_cap_error_hint_reads_as_full_sentences(self, monkeypatch):
+        # #1430: export_file's hint is a complete sentence, so the shared
+        # env-var clause starts a fresh sentence after it — never spliced onto
+        # a trailing ", or " fragment ("…overhead, or Set MAX_TOOL_RESPONSE_CHARS…").
+        monkeypatch.setattr(response_limits, "MAX_TOOL_RESPONSE_CHARS", 10)
+        ctx = self._ctx(self._workspace_svc(b"x" * 1000))
+        with pytest.raises(ValueError) as exc_info:
+            await _transfer_tools["export_file"](file_id="doc1", export_format="pdf", ctx=ctx)
+        assert "without this overhead. Set MAX_TOOL_RESPONSE_CHARS" in str(exc_info.value)
+        assert ", or Set" not in str(exc_info.value)
 
 
 class _FakeDriveFS:
@@ -2746,6 +3145,7 @@ class TestSyncFolderRecursive:
         # the pre-existing local file itself must survive untouched
         assert (tmp_path / "collide").read_text() == "existing local file, not a directory"
 
+    @needs_symlinks
     async def test_dangling_symlink_at_subfolder_path_recorded_as_failed(self, tmp_path):
         """#874: exists() is False for a dangling symlink, so the guard above
         missed it and mkdir raised a raw FileExistsError mid-sync."""
@@ -2775,6 +3175,7 @@ class TestSyncFolderRecursive:
         assert (tmp_path / "collide").is_symlink()
         assert not (tmp_path / "missing-target").exists()
 
+    @needs_symlinks
     async def test_dry_run_reports_subfolder_blocker_as_conflict(self, tmp_path):
         """PR #1001 QA round 1: the blocker check ran only on a real run, so a
         dry_run preview left out the folder the real run reports as failed."""
@@ -6677,6 +7078,7 @@ class TestDownloadFile:
         svc.files.return_value.get.assert_not_called()
         assert clash.read_bytes() == b"i am a file"
 
+    @needs_symlinks
     async def test_trailing_slash_with_dangling_symlink_names_blocker(self, tmp_path):
         """#836: exists() is false for a dangling symlink, but mkdir sees it."""
         svc = MagicMock()
@@ -6690,6 +7092,7 @@ class TestDownloadFile:
 
         svc.files.return_value.get.assert_not_called()
 
+    @needs_symlinks
     async def test_dangling_symlink_at_explicit_file_destination_is_refused(self, tmp_path):
         """#874: without a trailing slash the same dangling symlink used to be
         accepted, and the write followed it to create its missing target."""
@@ -6864,6 +7267,7 @@ class TestFolderToolsLocalPathPreflight:
         svc.files.return_value.list.assert_not_called()
         assert clash.read_bytes() == b"i am a file"
 
+    @needs_symlinks
     @pytest.mark.parametrize("tool", ["download_folder", "sync_folder"])
     async def test_dangling_symlink_local_path_raises_valueerror(self, tmp_path, tool):
         link = tmp_path / "dest"
@@ -6930,6 +7334,45 @@ class TestSyncFolderResponseSizeCap:
                 ctx=self._ctx(fs),
             )
         assert "result_local_path" in str(exc_info.value)
+        # #1465/#1552/#1560: pin the hint/shared-text sentence boundary too — the
+        # hint is a complete sentence naming actions this call (bidirectional,
+        # non-recursive) can actually take, and the shared clause starts
+        # fresh after it. A non-recursive sync can't be shrunk with a narrower
+        # subfolder (#1560).
+        assert "a single direction. Pass result_local_path" in str(exc_info.value)
+        assert "narrower subfolder" not in str(exc_info.value)
+
+    async def test_over_cap_hint_matches_the_calls_own_arguments(self, tmp_path, monkeypatch):
+        # #1552: the hint is built from the call's own arguments — a call
+        # already syncing one way isn't told to narrow its direction, and a
+        # non-recursive call isn't told to set recursive=False.
+        monkeypatch.setattr(response_limits, "MAX_TOOL_RESPONSE_CHARS", 10)
+
+        async def _raises(**kwargs):
+            fs = _FakeDriveFS({"root": [_drive_file("readme.txt", "f1")]})
+            with pytest.raises(ValueError) as exc_info:
+                await _transfer_tools["sync_folder"](
+                    folder_id="root",
+                    local_path=str(tmp_path),
+                    dry_run=True,
+                    ctx=self._ctx(fs),
+                    **kwargs,
+                )
+            return str(exc_info.value)
+
+        one_way_non_recursive = await _raises(direction="download")
+        assert "a very large result list. Pass result_local_path" in one_way_non_recursive
+        assert "narrower subfolder" not in one_way_non_recursive
+        assert "single direction" not in one_way_non_recursive
+        assert "recursive=False" not in one_way_non_recursive
+        assert "Recursive syncs" not in one_way_non_recursive
+
+        one_way_recursive = await _raises(direction="download", recursive=True)
+        assert "Sync a narrower subfolder or set recursive=False. Pass" in one_way_recursive
+        assert "single direction" not in one_way_recursive
+
+        both_recursive = await _raises(recursive=True)
+        assert "single direction, or set recursive=False. Pass" in both_recursive
 
     async def test_result_local_path_bypasses_cap_and_writes_to_disk(self, tmp_path, monkeypatch):
         # #512: unlike the sync destination local_path, result_local_path is the
@@ -7041,7 +7484,7 @@ class TestSyncFolderResponseSizeCap:
 def _tree(root: Path) -> set[str]:
     """Every path under `root`, relative to it — used to prove nothing was
     written anywhere a test didn't expect."""
-    return {str(p.relative_to(root)) for p in root.rglob("*")}
+    return {p.relative_to(root).as_posix() for p in root.rglob("*")}
 
 
 _DOC_MIME = "application/vnd.google-apps.document"
@@ -7093,6 +7536,7 @@ class TestDriveNameUnsafeReason:
         monkeypatch.setattr(Path, "resolve", _no_resolve)
         assert transfer_module._safe_local_dest(tmp_path, "x", resolved) == tmp_path / "x"
 
+    @needs_symlinks
     def test_symlink_inside_base_is_not_followed(self, tmp_path):
         """A symlink the user placed inside the target keeps working: only the
         base is resolved, not the final component."""
@@ -7100,7 +7544,7 @@ class TestDriveNameUnsafeReason:
         outside.mkdir()
         base = tmp_path / "base"
         base.mkdir()
-        (base / "linked").symlink_to(outside)
+        (base / "linked").symlink_to(outside, target_is_directory=True)
         assert transfer_module._safe_local_dest(base, "linked") == base / "linked"
 
 
@@ -7768,3 +8212,326 @@ class TestCallsThatWriteNothingCreateNoDirectories:
 
         assert result["failed"] == []
         assert _tree(tmp_path) == {"new", "new/sub"}
+
+
+class _ImportingDrive(_FakeDriveFS):
+    """_FakeDriveFS whose create() returns a `version` and whose files().get()
+    reports that version moving on only after `writes_after` polls, the way
+    Drive's import conversion writes to a new file a second or two after
+    create() returns (#1415). `events` records the calls in order."""
+
+    def __init__(
+        self,
+        children,
+        *,
+        created_version: str | None = "4",
+        writes_after: int | None = 2,
+        get_error: Exception | None = None,
+    ):
+        super().__init__(children)
+        self.created_version = created_version
+        self.writes_after = writes_after
+        self.get_error = get_error
+        # Raised by the first polls, one each, before any answers.
+        self.get_errors_first: list[Exception] = []
+        self.create_fields: list[str] = []
+        self.get_polls = 0
+        self.events: list[str] = []
+        # Per file ID, since upload_local_folder runs several at once (#1416):
+        # each file's import moves on after its own polls.
+        self.polls_by_file: dict[str, int] = {}
+        self.events_by_file: dict[str, list[str]] = {}
+        self.svc.files.return_value.get.side_effect = self._get
+
+    def _create(self, **kwargs):
+        self.create_fields.append(kwargs.get("fields", ""))
+        self.events.append("create")
+        resp = super()._create(**kwargs)
+        resp.execute.return_value = {
+            **resp.execute.return_value,
+            "version": self.created_version,
+        }
+        return resp
+
+    def _get(self, **kwargs):
+        resp = MagicMock()
+        if self.get_errors_first:
+            self.events.append("get:error")
+            resp.execute.side_effect = self.get_errors_first.pop(0)
+            return resp
+        if self.get_error is not None:
+            self.events.append("get:error")
+            resp.execute.side_effect = self.get_error
+            return resp
+        self.get_polls += 1
+        file_id = kwargs.get("fileId")
+        polls = self.polls_by_file[file_id] = self.polls_by_file.get(file_id, 0) + 1
+        moved = self.writes_after is not None and polls > self.writes_after
+        created = int(self.created_version or 0)
+        version = str(created + 1 if moved else created)
+        self.events.append(f"get:{version}")
+        self.events_by_file.setdefault(file_id, []).append(f"get:{version}")
+        resp.execute.return_value = {"version": version}
+        return resp
+
+    def _update(self, **kwargs):
+        if "media_body" not in kwargs:
+            self.events.append("restamp")
+            self.events_by_file.setdefault(kwargs.get("fileId"), []).append("restamp")
+        return super()._update(**kwargs)
+
+
+def _http_error(status: int, reason: str | None = None) -> HttpError:
+    resp = MagicMock()
+    resp.status = status
+    body = {"error": {"errors": [{"reason": reason}]}} if reason else {}
+    return HttpError(resp=resp, content=json.dumps(body).encode())
+
+
+def _importing_ctx(fs: _FakeDriveFS):
+    ctx = MagicMock()
+    ctx.request_context.lifespan_context.drive_service = fs.svc
+    ctx.request_context.lifespan_context.drive_folder_cache = MagicMock()
+    ctx.report_progress = AsyncMock()
+    return ctx
+
+
+@pytest.fixture
+def _fast_import_poll(monkeypatch):
+    monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_POLL_SECONDS", 0)
+
+
+@pytest.mark.usefixtures("_fast_import_poll")
+class TestRestampWaitsForImportWrite:
+    """#1415: Drive's import conversion moves a converted file's modifiedTime
+    a second or two after create() returns, so a restamp sent before that
+    write was overwritten (3 of 24 CSV → Sheet uploads under OAuth, 6 of 24
+    under a service account, measured live). The restamp now waits until the
+    file's version moves past the one create() returned."""
+
+    async def test_upload_local_file_restamps_only_after_the_version_moves(self, tmp_path):
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=2)
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert "version" in fs.create_fields[0]
+        assert fs.events == ["create", "get:4", "get:4", "get:5", "restamp"]
+
+    async def test_version_already_past_create_restamps_after_one_poll(self, tmp_path):
+        local_file = tmp_path / "deck.pptx"
+        local_file.write_bytes(b"pptx")
+        fs = _ImportingDrive({"folder1": []}, created_version="5", writes_after=0)
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events == ["create", "get:6", "restamp"]
+
+    async def test_no_write_within_the_bound_still_restamps(self, tmp_path, monkeypatch):
+        """If Drive stops making the write, the restamp goes out as it did
+        before the wait existed, not never."""
+        monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_POLL_SECONDS", 0.01)
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=None)
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events[-1] == "restamp"
+        assert fs.events.count("restamp") == 1
+        assert 1 < fs.get_polls < 20
+
+    async def test_transient_poll_errors_keep_polling(self, tmp_path):
+        """PR #1648 QA round 1: a 503 or a 429 on the version read says nothing
+        about the import, so the wait goes on rather than restamping early,
+        which is what loses under quota pressure."""
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=0)
+        fs.get_errors_first = [_http_error(503), _http_error(429), TimeoutError("slow")]
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events == [
+            "create",
+            "get:error",
+            "get:error",
+            "get:error",
+            "get:5",
+            "restamp",
+        ]
+
+    async def test_rate_limit_403_keeps_polling(self, tmp_path):
+        """PR #1648 QA round 2: Drive also refuses for quota with a 403
+        (rateLimitExceeded, userRateLimitExceeded), which is no answer about the
+        import either."""
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=0)
+        fs.get_errors_first = [
+            _http_error(403, "rateLimitExceeded"),
+            _http_error(403, "userRateLimitExceeded"),
+        ]
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events == ["create", "get:error", "get:error", "get:5", "restamp"]
+
+    async def test_transient_poll_errors_until_the_bound_still_restamp(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_POLL_SECONDS", 0.01)
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, get_error=_http_error(503))
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events.count("get:error") > 1
+        assert fs.events[-1] == "restamp"
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            RuntimeError("blip"),
+            _http_error(404),
+            _http_error(403, "insufficientFilePermissions"),
+        ],
+        ids=["unexpected", "404", "403-not-rate-limit"],
+    )
+    async def test_non_transient_poll_error_restamps_without_waiting(self, tmp_path, error):
+        """A 404, a 403 that isn't a rate limit, or an unexpected error won't
+        improve with time: the restamp goes out, and any real problem (the
+        file gone) surfaces from it with the fileId."""
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, get_error=error)
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events == ["create", "get:error", "restamp"]
+
+    async def test_cancel_during_the_wait_still_restamps(self, tmp_path, monkeypatch):
+        """PR #1648 QA round 1: the file exists once create() returns, so a
+        cancellation during the wait must not drop its restamp (the #1415
+        symptom). The wait and the restamp are shielded; the cancel lands
+        after them."""
+        monkeypatch.setattr(transfer_module, "_IMPORT_WRITE_POLL_SECONDS", 0.01)
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=5)
+        finished = []
+
+        async def upload():
+            finished.append(
+                await _upload_local_file(
+                    fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+                )
+            )
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(upload)
+            with anyio.fail_after(5):
+                while fs.get_polls < 1:
+                    await anyio.sleep(0.001)
+            tg.cancel_scope.cancel()
+
+        assert finished == []  # the cancel still reached the caller
+        assert fs.events[-1] == "restamp"
+        assert fs.events.count("restamp") == 1
+        assert fs.events[-2] == "get:5"  # it waited for the import first
+
+    async def test_create_without_version_restamps_at_once(self, tmp_path):
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []}, created_version=None)
+
+        result = await _upload_local_file(
+            fs.svc, str(local_file), "folder1", skip_if_exists=False, convert=True
+        )
+
+        assert "error" not in result
+        assert fs.events == ["create", "restamp"]
+
+    async def test_plain_upload_does_not_wait(self, tmp_path):
+        local_file = tmp_path / "data.csv"
+        local_file.write_text("a,b\n1,2\n")
+        fs = _ImportingDrive({"folder1": []})
+
+        result = await _upload_local_file(fs.svc, str(local_file), "folder1", skip_if_exists=False)
+
+        assert "error" not in result
+        assert fs.events == ["create"]
+
+    async def test_upload_local_folder_waits_for_each_file(self, tmp_path):
+        (tmp_path / "a.csv").write_text("a\n1\n")
+        (tmp_path / "b.csv").write_text("b\n2\n")
+        fs = _ImportingDrive({"folder1": []}, writes_after=1)
+
+        result = await _transfer_tools["upload_local_folder"](
+            local_path=str(tmp_path),
+            parent_folder_id="folder1",
+            convert=True,
+            ctx=_importing_ctx(fs),
+        )
+
+        assert sorted(result["uploaded"]) == ["a.csv", "b.csv"]
+        assert fs.events.count("restamp") == 2
+        # Each file's restamp follows its own poll that saw its version move;
+        # the two files' events interleave, since they upload at once (#1416).
+        assert len(fs.events_by_file) == 2
+        for events in fs.events_by_file.values():
+            assert events == ["get:4", "get:5", "restamp"]
+
+    async def test_sync_folder_convert_markdown_restamps_after_the_version_moves(self, tmp_path):
+        (tmp_path / "notes.md").write_text("# Heading")
+        fs = _ImportingDrive({"root": []}, writes_after=1)
+
+        result = await _transfer_tools["sync_folder"](
+            folder_id="root",
+            local_path=str(tmp_path),
+            direction="upload",
+            convert_markdown=True,
+            ctx=_importing_ctx(fs),
+        )
+
+        assert result["uploaded"] == ["notes.md"]
+        assert "version" in fs.create_fields[0]
+        assert fs.events == ["create", "get:4", "get:5", "restamp"]
+
+    async def test_sync_folder_plain_upload_neither_asks_for_version_nor_waits(self, tmp_path):
+        (tmp_path / "notes.txt").write_text("x")
+        fs = _ImportingDrive({"root": []})
+
+        result = await _transfer_tools["sync_folder"](
+            folder_id="root",
+            local_path=str(tmp_path),
+            direction="upload",
+            ctx=_importing_ctx(fs),
+        )
+
+        assert result["uploaded"] == ["notes.txt"]
+        assert fs.create_fields == ["id"]
+        assert fs.events == ["create"]

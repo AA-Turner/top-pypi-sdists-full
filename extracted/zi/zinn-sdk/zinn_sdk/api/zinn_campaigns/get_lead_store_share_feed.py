@@ -93,8 +93,9 @@ def sync_detailed(
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
     added since the cursor, so a suppression in any project reaches every project. `not_before` carries
-    the 48 h cross-brand gap. The cursor is opaque: send back `next` until it is null, then keep
-    `resume` for the next pull. An unreadable cursor restarts from the beginning.
+    the 28-day cross-brand gap (from the other brand's FIRST mail; follow-ups do not extend it). The
+    cursor is opaque: send back `next` until it is null, then keep `resume` for the next pull. An
+    unreadable cursor restarts from the beginning.
 
     Args:
         project (GetLeadStoreShareFeedProject):
@@ -142,8 +143,9 @@ def sync(
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
     added since the cursor, so a suppression in any project reaches every project. `not_before` carries
-    the 48 h cross-brand gap. The cursor is opaque: send back `next` until it is null, then keep
-    `resume` for the next pull. An unreadable cursor restarts from the beginning.
+    the 28-day cross-brand gap (from the other brand's FIRST mail; follow-ups do not extend it). The
+    cursor is opaque: send back `next` until it is null, then keep `resume` for the next pull. An
+    unreadable cursor restarts from the beginning.
 
     Args:
         project (GetLeadStoreShareFeedProject):
@@ -186,8 +188,9 @@ async def asyncio_detailed(
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
     added since the cursor, so a suppression in any project reaches every project. `not_before` carries
-    the 48 h cross-brand gap. The cursor is opaque: send back `next` until it is null, then keep
-    `resume` for the next pull. An unreadable cursor restarts from the beginning.
+    the 28-day cross-brand gap (from the other brand's FIRST mail; follow-ups do not extend it). The
+    cursor is opaque: send back `next` until it is null, then keep `resume` for the next pull. An
+    unreadable cursor restarts from the beginning.
 
     Args:
         project (GetLeadStoreShareFeedProject):
@@ -233,8 +236,9 @@ async def asyncio(
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
     added since the cursor, so a suppression in any project reaches every project. `not_before` carries
-    the 48 h cross-brand gap. The cursor is opaque: send back `next` until it is null, then keep
-    `resume` for the next pull. An unreadable cursor restarts from the beginning.
+    the 28-day cross-brand gap (from the other brand's FIRST mail; follow-ups do not extend it). The
+    cursor is opaque: send back `next` until it is null, then keep `resume` for the next pull. An
+    unreadable cursor restarts from the beginning.
 
     Args:
         project (GetLeadStoreShareFeedProject):

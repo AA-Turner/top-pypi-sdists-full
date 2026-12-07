@@ -25,7 +25,7 @@ from ..common.node import Node
 from ..common.shortcuts import Shortcuts
 from ..common.structures import load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
-from ..common.subscription import OverflowPolicy, Subscription
+from ..common.subscription import Subscription
 from ..common.ua_utils import get_nodes_of_namespace
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -36,6 +36,7 @@ from .address_space import NodeData
 from .binary_server_asyncio import BinaryServer
 from .event_generator import EventGenerator
 from .internal_server import InternalServer
+from .reverse_connect import ReverseConnectConfig, ReverseConnectManager
 from .user_managers import UserManager
 
 if TYPE_CHECKING:
@@ -104,6 +105,8 @@ class Server:
         self.iserver: InternalServer = iserver if iserver else InternalServer(user_manager=user_manager)
         self.bserver: BinaryServer | None = None
         self.socket_address: tuple[str, int] | None = None
+        self.reverse_connect: ReverseConnectConfig | None = None
+        self._reverse_connect_manager: ReverseConnectManager | None = None
         self._discovery_clients: dict[str, Client] = {}
         self._discovery_period: int = 60
         self._discovery_handle: asyncio.Task[None] | None = None
@@ -319,6 +322,8 @@ class Server:
         if period is 0 registration is not automatically renewed
         """
         # FIXME: have a period per discovery
+        if period and self._discovery_handle:
+            self._discovery_handle.cancel()
         if url in self._discovery_clients:
             await self._discovery_clients[url].disconnect_sessionless()
         self._discovery_clients[url] = Client(url)
@@ -480,10 +485,7 @@ class Server:
             idtoken = ua.UserTokenPolicy()
             idtoken.PolicyId = "username"
             idtoken.TokenType = ua.UserTokenType.UserName
-            if mode == ua.MessageSecurityMode.SignAndEncrypt:
-                # channel is encrypted, no need to encrypt password again
-                idtoken.SecurityPolicyUri = security_policies.SecurityPolicyNone.URI
-            elif mode == ua.MessageSecurityMode.Sign:
+            if mode != ua.MessageSecurityMode.None_:
                 # use same policy for encryption
                 idtoken.SecurityPolicyUri = policy.URI
             # try to avoid plaintext password, find first policy with encryption
@@ -545,6 +547,18 @@ class Server:
         else:
             _logger.debug("%s server started", self)
 
+        if self.reverse_connect is not None:
+            self._reverse_connect_manager = ReverseConnectManager(
+                iserver=self.iserver,
+                policies=self._policies,
+                closing_tasks=self.bserver.closing_tasks,
+                limits=self.limits,
+                server_uri=self._application_uri,
+                server_endpoint_url=self.endpoint.geturl(),
+                config=self.reverse_connect,
+            )
+            await self._reverse_connect_manager.start()
+
     def _get_bind_socket_info(self) -> tuple[str | None, int | None]:
         if self.socket_address is not None:
             return self.socket_address
@@ -560,6 +574,8 @@ class Server:
 
         if self._discovery_clients:
             await asyncio.gather(*[client.disconnect() for client in self._discovery_clients.values()])
+        if self._reverse_connect_manager is not None:
+            await self._reverse_connect_manager.stop()
         if self.bserver is not None:
             await self.bserver.stop()
         await self.iserver.stop()
@@ -591,7 +607,6 @@ class Server:
         handler: Any = None,
         *,
         queue_maxsize: int = 1000,
-        overflow: OverflowPolicy = OverflowPolicy.DROP_OLDEST,
     ) -> Subscription:
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
@@ -605,7 +620,6 @@ class Server:
             params,
             handler,
             queue_maxsize=queue_maxsize,
-            overflow=overflow,
         )
         await subscription.init()
         return subscription
@@ -717,7 +731,9 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        return await self._create_custom_type(idx, name, basetype, properties, variables, methods)
+        base_t = _get_node(self.iserver.isession, basetype)
+        custom_t = await base_t.add_variable_type(idx, name, await base_t.read_data_type())
+        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
 
     async def _create_custom_type(
         self,
@@ -730,6 +746,16 @@ class Server:
     ) -> Node:
         base_t = _get_node(self.iserver.isession, basetype)
         custom_t = await base_t.add_object_type(idx, name)
+        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+
+    async def _add_custom_type_children(
+        self,
+        custom_t: Node,
+        idx: int | ua.NodeId,
+        properties: list[tuple],
+        variables: list[tuple],
+        methods: list[tuple],
+    ) -> Node:
         for prop in properties:
             datatype = None
             if len(prop) > 2:

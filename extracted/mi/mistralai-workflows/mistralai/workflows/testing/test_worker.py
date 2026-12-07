@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Callable, List, Type
+from typing import AsyncGenerator, Callable, List, Sequence, Type
 
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -90,11 +90,16 @@ async def create_test_worker(
     activities: List[Callable] | None = None,
     task_queue: str = "test-task-queue",
     interceptors: List | None = None,
+    workflow_failure_exception_types: Sequence[Type[BaseException]] = (),
 ) -> AsyncGenerator[Worker, None]:
     """Create a test worker with basic workflow event activities.
 
     This helper sets up a Temporal worker for testing with the necessary
     event-emitting activities pre-registered.
+
+    `workflow_failure_exception_types` is passed to the Temporal worker: an exception of
+    one of these types fails the workflow instead of failing (and retrying) the workflow
+    task, so a test sees the error from `handle.result()` instead of hanging.
     """
 
     @activity(name=GET_STICKY_WORKER_SESSION_ACTIVITY_NAME, _skip_registering=True)
@@ -113,6 +118,7 @@ async def create_test_worker(
             workflow_runner=SandboxedWorkflowRunner(
                 restrictions=get_sandbox_restrictions(),
             ),
+            workflow_failure_exception_types=workflow_failure_exception_types,
         )
 
         # Establish a DI context like the production worker does (worker.py:361).

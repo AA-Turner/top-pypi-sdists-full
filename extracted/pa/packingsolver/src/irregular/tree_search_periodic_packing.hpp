@@ -5,6 +5,7 @@
 #include "irregular/empty_spaces.hpp"
 
 #include "algorithms/item_copies_hash.hpp"
+#include "algorithms/invalid_blocks.hpp"
 
 #include "optimizationtools/utils/utils.hpp"
 
@@ -62,6 +63,12 @@ struct PeriodicBlock
      * bin type has no resources.
      */
     std::vector<double> resource_consumption;
+
+    /**
+     * Ids of the resources of the bin type consumed by the item types of the
+     * block, sorted (see 'compute_resource_ids').
+     */
+    std::vector<ResourceId> resource_ids;
 
     /** Total number of items in the block. */
     int number_of_items = 0;
@@ -402,6 +409,12 @@ private:
 
     /** Keys of the hashes of the numbers of copies of the item types. */
     ItemCopiesHashKeys item_copies_hash_keys_;
+
+    /** True iff the bin type has a resource which is not penalized. */
+    bool has_hard_resources_ = false;
+
+    /** Blocks which become invalid after an insertion; see 'apply_insertion'. */
+    mutable InvalidBlocks invalid_blocks_;
 
     /**
      * Rectangles covering the obstacles of the bin (defects, borders and

@@ -3254,6 +3254,12 @@ class Exchange(str, System.Object):
     LTSE: QuantConnect.Exchange
     """Long-Term Stock Exchange"""
 
+    NE_24X: QuantConnect.Exchange
+    """24X National Exchange"""
+
+    TXSE: QuantConnect.Exchange
+    """Texas Stock Exchange"""
+
     NASDAQ: QuantConnect.Exchange
     """National Association of Securities Dealers Automated Quotation."""
 
@@ -3355,6 +3361,9 @@ class Exchange(str, System.Object):
 
     MIAX_SAPPHIRE: QuantConnect.Exchange
     """MIAX Sapphire: Electronic and floor trading for derivatives."""
+
+    MX_2: QuantConnect.Exchange
+    """MX2 Options, the second options exchange of the MEMX group"""
 
     ISE_GEMINI: QuantConnect.Exchange
     """International Securities Options Exchange GEMINI"""

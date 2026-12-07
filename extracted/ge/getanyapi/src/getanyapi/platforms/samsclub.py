@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -288,7 +289,7 @@ class SamsclubNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "samsclub.product", dict(input), options
         )
-        return RunResult[SamsclubProductData].model_validate(raw)
+        return parse_run_result(raw, SamsclubProductData)
 
     def search(
         self,
@@ -308,7 +309,7 @@ class SamsclubNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "samsclub.search", dict(input), options
         )
-        return RunResult[SamsclubSearchData].model_validate(raw)
+        return parse_run_result(raw, SamsclubSearchData)
 
 
 class AsyncSamsclubNamespace:
@@ -335,7 +336,7 @@ class AsyncSamsclubNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "samsclub.product", dict(input), options
         )
-        return RunResult[SamsclubProductData].model_validate(raw)
+        return parse_run_result(raw, SamsclubProductData)
 
     async def search(
         self,
@@ -355,4 +356,4 @@ class AsyncSamsclubNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "samsclub.search", dict(input), options
         )
-        return RunResult[SamsclubSearchData].model_validate(raw)
+        return parse_run_result(raw, SamsclubSearchData)

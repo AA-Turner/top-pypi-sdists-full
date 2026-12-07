@@ -468,6 +468,277 @@ select c from v;
 }
 
 #[test]
+fn create_or_replace_view_typmod_and_collation() {
+    assert_snapshot!(check(r#"
+create table t (
+  a varchar(10),
+  b text
+);
+create view v as
+  select a, b from t;
+create or replace view v as
+  select a::varchar(20), b from t;
+create or replace view v as
+  select a, b collate "C" from t;
+create or replace view v as
+  select a::varchar, b from t;
+create or replace view v as
+  select t.a, b collate "default" from t;
+create view w (x, y) as
+  select a, b from t;
+create or replace view w (x, y) as
+  select a::varchar(20), b from t;
+create or replace view w (x, y) as
+  select a, b collate "C" from t;
+create or replace view v as
+  select q.a, q.b from (select * from t) as q;
+"#), @r#"
+    error: cannot change type of view column `a` from `varchar(10)` to `varchar(20)`
+      ╭▸ 
+    9 │   select a::varchar(20), b from t;
+      ╰╴         ━
+    error: cannot change collation of view column `b` from `default` to `C`
+       ╭▸ 
+    11 │   select a, b collate "C" from t;
+       ╰╴            ━
+    error: cannot change type of view column `a` from `varchar(10)` to `varchar`
+       ╭▸ 
+    13 │   select a::varchar, b from t;
+       ╰╴         ━
+    error: cannot change type of view column `x` from `varchar(10)` to `varchar(20)`
+       ╭▸ 
+    18 │ create or replace view w (x, y) as
+       ╰╴                          ━
+    error: cannot change collation of view column `y` from `default` to `C`
+       ╭▸ 
+    20 │ create or replace view w (x, y) as
+       ╰╴                             ━
+    "#);
+}
+
+#[test]
+fn create_or_replace_view_typmods() {
+    assert_snapshot!(check("
+create type ct as (
+  f varchar(4)
+);
+create table t (
+  n numeric(5, 2),
+  c char,
+  b bit varying(4),
+  ts timestamp(3) with time zone,
+  i interval day to second(3),
+  arr varchar(3)[],
+  comp ct
+);
+create view v1 as
+  select n from t;
+create or replace view v1 as
+  select n + 1 as n from t;
+create or replace view v1 as
+  select round(n) as n from t;
+create or replace view v1 as
+  select n::numeric(5, 2) from t;
+create or replace view v1 as
+  select n::decimal(5, 2) from t;
+create view v2 as
+  select c from t;
+create or replace view v2 as
+  select c::char(1) from t;
+create or replace view v2 as
+  select c::bpchar from t;
+create view v3 as
+  select b from t;
+create or replace view v3 as
+  select b::varbit(5) as b from t;
+create view v4 as
+  select ts from t;
+create or replace view v4 as
+  select ts::timestamptz(3) from t;
+create or replace view v4 as
+  select ts::timestamptz from t;
+create view v5 as
+  select i from t;
+create or replace view v5 as
+  select i::interval from t;
+create or replace view v5 as
+  select i::interval(3) from t;
+create or replace view v5 as
+  select i::interval day to second(3) from t;
+create or replace view v5 as
+  select interval '1' day as i from t;
+create view v6 as
+  select arr from t;
+create or replace view v6 as
+  select arr::varchar(4)[] from t;
+create view v7 as
+  select (comp).f from t;
+create or replace view v7 as
+  select (comp).f::varchar(5) as f from t;
+"), @"
+    error: cannot change type of view column `n` from `numeric(5, 2)` to `numeric`
+       ╭▸ 
+    17 │   select n + 1 as n from t;
+       ╰╴                  ━
+    error: cannot change type of view column `n` from `numeric(5, 2)` to `numeric`
+       ╭▸ 
+    19 │   select round(n) as n from t;
+       ╰╴                     ━
+    error: cannot change type of view column `c` from `bpchar(1)` to `bpchar`
+       ╭▸ 
+    29 │   select c::bpchar from t;
+       ╰╴         ━
+    error: cannot change type of view column `b` from `varbit(4)` to `varbit(5)`
+       ╭▸ 
+    33 │   select b::varbit(5) as b from t;
+       ╰╴                         ━
+    error: cannot change type of view column `ts` from `timestamptz(3)` to `timestamptz`
+       ╭▸ 
+    39 │   select ts::timestamptz from t;
+       ╰╴         ━━
+    error: cannot change type of view column `i` from `interval day to second(3)` to `interval`
+       ╭▸ 
+    43 │   select i::interval from t;
+       ╰╴         ━
+    error: cannot change type of view column `i` from `interval day to second(3)` to `interval(3)`
+       ╭▸ 
+    45 │   select i::interval(3) from t;
+       ╰╴         ━
+    error: cannot change type of view column `i` from `interval day to second(3)` to `interval day`
+       ╭▸ 
+    49 │   select interval '1' day as i from t;
+       ╰╴                             ━
+    error: cannot change type of view column `arr` from `varchar(3)[]` to `varchar(4)[]`
+       ╭▸ 
+    53 │   select arr::varchar(4)[] from t;
+       ╰╴         ━━━
+    error: cannot change type of view column `f` from `varchar(4)` to `varchar(5)`
+       ╭▸ 
+    57 │   select (comp).f::varchar(5) as f from t;
+       ╰╴                                 ━
+    ");
+}
+
+#[test]
+fn create_or_replace_view_combined_typmods() {
+    assert_snapshot!(check("
+create table t (
+  a varchar(10),
+  n numeric(5, 2)
+);
+create table u (
+  a varchar(20),
+  n numeric(5, 2)
+);
+create view v1 as
+  select a, n from t join u using (a, n);
+create or replace view v1 as
+  select a::varchar, n from t;
+create or replace view v1 as
+  select a, n from t;
+create view v2 as
+  select a from t union select a from u;
+create or replace view v2 as
+  select a::varchar from t;
+create or replace view v2 as
+  select a from t;
+create view v3 as
+  select coalesce(a, 'x') as a from t;
+create or replace view v3 as
+  select a from t;
+create view v4 as
+  select a from t;
+alter table u alter column a type varchar(10);
+create or replace view v4 as
+  select a from u;
+"), @"
+    error: cannot change type of view column `a` from `varchar` to `varchar(10)`
+       ╭▸ 
+    15 │   select a, n from t;
+       ╰╴         ━
+    error: cannot change type of view column `a` from `varchar` to `varchar(10)`
+       ╭▸ 
+    21 │   select a from t;
+       ╰╴         ━
+    ");
+}
+
+#[test]
+fn create_or_replace_view_collations() {
+    assert_snapshot!(check(r#"
+create schema s;
+create collation s.c1 (
+  locale = 'C'
+);
+create domain d as text collate "C";
+create table t (
+  a text,
+  b text collate "C",
+  n name,
+  d d,
+  o text collate s.c1
+);
+create view v1 as
+  select a, b, n, d, o from t;
+create or replace view v1 as
+  select a, b, n, d, o from t;
+create or replace view v1 as
+  select a, b::text, n, d, o from t;
+create view v2 as
+  select b::varchar as b from t;
+create or replace view v2 as
+  select (b collate "C")::varchar as b from t;
+create or replace view v2 as
+  select a::varchar as b from t;
+create view v3 as
+  select n from t;
+create or replace view v3 as
+  select n collate "C" from t;
+create or replace view v3 as
+  select n collate "default" from t;
+create view v4 as
+  select d::text as x from t;
+create or replace view v4 as
+  select 'x'::text as x;
+create view v5 as
+  select a || b as x from t;
+create or replace view v5 as
+  select b as x from t;
+create view v6 as
+  select o from t;
+alter collation s.c1 rename to c2;
+create or replace view v6 as
+  select o collate s.c2 from t;
+create view v7 as
+  select 1::text as x;
+create or replace view v7 as
+  select a as x from t;
+alter table t add column z text collate "POSIX";
+create view v8 as
+  select z from t;
+create or replace view v8 as
+  select a as z from t;
+"#), @r#"
+    error: cannot change collation of view column `b` from `C` to `default`
+       ╭▸ 
+    25 │   select a::varchar as b from t;
+       ╰╴                       ━
+    error: cannot change collation of view column `n` from `C` to `default`
+       ╭▸ 
+    31 │   select n collate "default" from t;
+       ╰╴         ━
+    error: cannot change collation of view column `x` from `C` to `default`
+       ╭▸ 
+    35 │   select 'x'::text as x;
+       ╰╴                      ━
+    error: cannot change collation of view column `z` from `POSIX` to `default`
+       ╭▸ 
+    53 │   select a as z from t;
+       ╰╴              ━
+    "#);
+}
+
+#[test]
 fn create_or_replace_view_rename_qualified() {
     assert_snapshot!(check("
 create schema s;
@@ -598,4 +869,127 @@ alter table u drop column j;
        ├ note: view `mv` depends on column `a`
        ╰ hint: use `drop column ... cascade` to drop the dependent objects too
     ");
+}
+
+#[test]
+fn alter_table_on_view() {
+    assert_snapshot!(check("
+create table t (a int default 1);
+create view v as
+  select a from t;
+alter table v alter a set default 2;
+alter table v alter a drop default;
+alter table v set (security_barrier = true);
+alter table v rename to w;
+alter table w rename column a to b;
+select b from w;
+create sequence q;
+alter table q rename to q2;
+select last_value from q2;
+alter table w add column c int;
+alter table w alter b set not null;
+"), @"
+    error: `w` is not a table or foreign table
+       ╭▸ 
+    14 │ alter table w add column c int;
+       ╰╴            ━
+    error: `w` is not a table or foreign table
+       ╭▸ 
+    15 │ alter table w alter b set not null;
+       ╰╴            ━
+    ");
+}
+
+#[test]
+fn view_over_temp_table_is_temp() {
+    assert_snapshot!(check("
+create temp table w (a int);
+create view v as
+  select a from w;
+create table v (b int);
+select a from v;
+select b from public.v;
+create table w2 (a int);
+create view v2 as
+  select a from w2;
+create table v2 (b int);
+"), @"
+    error: relation `v2` already exists
+       ╭▸ 
+    11 │ create table v2 (b int);
+       ╰╴             ━━
+    ");
+}
+
+#[test]
+fn drop_column_used_through_column_aliases() {
+    assert_snapshot!(check("
+create table t (a int, b int, c int);
+create view v as select x.a from t as x(a);
+alter table t drop column a;
+alter table t drop column a cascade;
+create view v as select 1;
+
+create view w as select z from t as x(y, z);
+alter table t drop column c;
+"), @"
+    error: cannot drop column `a` of table `t` because other objects depend on it
+      ╭▸ 
+    4 │ alter table t drop column a;
+      │                           ━
+      │
+      ├ note: view `v` depends on column `a`
+      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+    error: cannot drop column `c` of table `t` because other objects depend on it
+      ╭▸ 
+    9 │ alter table t drop column c;
+      │                           ━
+      │
+      ├ note: view `w` depends on column `c`
+      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+    ");
+}
+
+#[test]
+fn drop_column_used_by_join_using() {
+    assert_snapshot!(check("
+create table t (a int);
+create table u (a int, b int);
+create view v as select count(*) from t join u using (a);
+alter table u drop column a;
+alter table u alter column a type bigint;
+alter table u drop column a cascade;
+create view v as select 1;
+
+create table t2 (a int);
+create table u2 (a int);
+create view v2 as select count(*) from t2 natural join u2;
+alter table u2 drop column a cascade;
+create view v2 as select 1;
+"), @"
+    error: cannot drop column `a` of table `u` because other objects depend on it
+      ╭▸ 
+    5 │ alter table u drop column a;
+      │                           ━
+      │
+      ├ note: view `v` depends on column `a`
+      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+    error: cannot alter type of a column used by a view or rule
+      ╭▸ 
+    6 │ alter table u alter column a type bigint;
+      │                            ━
+      │
+      ╰ note: view `v` depends on column `a`
+    ");
+}
+
+#[test]
+fn recursive_view_self_reference() {
+    assert_snapshot!(check("
+create recursive view nums (n) as
+  values (1)
+  union all
+  select n + 1 from nums where n < 5;
+select n from nums;
+"), @"no diagnostics");
 }

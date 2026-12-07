@@ -37,14 +37,14 @@ export const store = {
   // Both bundled stores support rewind — assume yes until /api/info says no
   // (custom Session backends may lack it).
   canRewind: true,
-  // Follow-up chips after a reply. Off until /api/info says the server can
-  // produce them — the opposite default to canRewind, since asking a server
-  // that has the feature disabled burns a request per run for nothing.
-  canSuggest: false,
-  // The server is configured in Settings (features.settings): its models,
-  // assistant, skills, MCP servers and web search. Off by default: an app
-  // from create_app configures its agents in code.
+  // The server's assistant is configured in Settings (features.settings):
+  // its assistant, skills, MCP servers, web search and voice. Off by
+  // default: an app from create_app configures its agents in code.
   canConfigure: false,
+  // Its models are configured in Settings and each chat picks one
+  // (features.chat_model): the Models tab, the composer's model chip and the
+  // first-run setup. On wherever canConfigure is, and with settings_dir.
+  hasModels: false,
   // False only in the CLI's not-yet-configured state — the chat is replaced
   // by the first-run setup until /api/config receives a model.
   configured: true,
@@ -109,7 +109,12 @@ export const store = {
   emit(event, ...data) {
     const arr = _listeners.get(event);
     if (arr) arr.forEach(fn => fn(...data));
+    store.emitted();
   },
+
+  // Called after every emit, whatever the event: main.js has window.lovia
+  // check its state then.
+  emitted() {},
 
   /**
    * Reflect the active session in the URL query string (?session=…) without

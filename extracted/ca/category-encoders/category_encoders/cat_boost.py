@@ -58,6 +58,23 @@ class CatBoostEncoder(util.SupervisedTransformerMixin, util.BaseEncoder):
         additive smoothing (it is the same variable as "m" in m-probability estimate).
         By default, set to 1.
 
+    min_group_size: int or float, optional
+        minimum group size needed for a category to be encoded as its own
+        group; smaller categories are lumped into a single "leftovers" group
+        before fitting. An int is an absolute group size, a float is a
+        fraction of the number of rows. Default None, which disables lumping.
+    min_group_name: str, optional
+        name of the leftovers group created by `min_group_size`. Default
+        None, in which case the names of the lumped categories are joined
+        alphabetically with a `_` delimiter. The generated name is suffixed
+        with `#` as needed to keep it distinct from retained categories. An
+        explicit name that matches a retained category raises `ValueError`.
+    combine_min_nan_groups: bool or 'force', optional
+        whether the missing-values group is folded into the leftovers group
+        created by `min_group_size`. True folds it in when it is itself below
+        the threshold (the default), 'force' always folds it in, and False
+        never does. 'force' requires `handle_missing` != 'return_nan'.
+
     Example
     -------
     >>> from category_encoders import *
@@ -161,12 +178,9 @@ class CatBoostEncoder(util.SupervisedTransformerMixin, util.BaseEncoder):
             level_notunique = colmap['count'] > 1
 
             unique_train = colmap.index
-            unseen_values = pd.Series(
-                [x for x in X[col].unique() if x not in unique_train], dtype=unique_train.dtype
-            )
-
             is_nan = X[col].isna()
-            is_unknown_value = X[col].isin(unseen_values.dropna().astype(object))
+            # Compare as objects to preserve exact labels across input dtypes.
+            is_unknown_value = ~X[col].astype(object).isin(unique_train.astype(object)) & ~is_nan
 
             if self.handle_unknown == 'error' and is_unknown_value.any():
                 raise ValueError('Columns to be encoded cannot contain new values')
@@ -186,10 +200,10 @@ class CatBoostEncoder(util.SupervisedTransformerMixin, util.BaseEncoder):
                 # Still, it works better than leave-one-out without any noise.
                 # See:
                 #   https://tech.yandex.com/catboost/doc/dg/concepts/algorithm-main-stages_cat-to-numberic-docpage/
-                # Cumsum does not work nicely with None (while cumcount does).
-                # As a workaround, we cast the grouping column as string.
-                # See: issue #209
-                temp = y.groupby(X[col].astype(str).fillna('nan')).agg(['cumsum', 'cumcount'])
+                # Factorize preserves category identity and groups all missing values under -1.
+                # String conversion can merge distinct levels such as 1 and '1'.
+                codes, _ = pd.factorize(X[col])
+                temp = y.groupby(codes).agg(['cumsum', 'cumcount'])
                 X[col] = (temp['cumsum'] - y + self._mean * self.a) / (temp['cumcount'] + self.a)
 
             if self.handle_unknown == 'value':
@@ -203,7 +217,7 @@ class CatBoostEncoder(util.SupervisedTransformerMixin, util.BaseEncoder):
                 # only set value if there are actually missing values.
                 # In case of pd.Categorical columns setting values that are not seen in
                 # pd.Categorical gives an error.
-                nan_cond = is_nan & unseen_values.isna().any()
+                nan_cond = is_nan & (not unique_train.isna().any())
                 if nan_cond.any():
                     X.loc[nan_cond, col] = self._mean
             elif self.handle_missing == 'return_nan':
@@ -227,9 +241,9 @@ class CatBoostEncoder(util.SupervisedTransformerMixin, util.BaseEncoder):
         codes = category.codes.copy()
 
         codes[codes == -1] = len(categories)
-        categories = np.append(categories, np.nan)
+        categories = list(categories) + [np.nan]
 
-        return_map = pd.Series(dict(enumerate(categories)))
+        return_map = pd.Series(dict(enumerate(categories)), dtype=object)
 
         result = y.groupby(codes).agg(['sum', 'count'])
         return result.rename(return_map)

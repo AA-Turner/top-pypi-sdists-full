@@ -48,6 +48,7 @@ impl ResultEnum for ExecutionStatus {
 /// The model phase a failure happened in. Mirrors `sqlbuild.executor.run.types.ExecutionPhase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionPhase {
+    Execute,
     PreHook,
     Staging,
     SchemaChange,
@@ -64,6 +65,7 @@ pub enum ExecutionPhase {
 
 impl ResultEnum for ExecutionPhase {
     const ALL: &'static [Self] = &[
+        Self::Execute,
         Self::PreHook,
         Self::Staging,
         Self::SchemaChange,
@@ -80,6 +82,7 @@ impl ResultEnum for ExecutionPhase {
 
     fn value(self) -> &'static str {
         match self {
+            Self::Execute => "execute",
             Self::PreHook => "pre_hook",
             Self::Staging => "staging",
             Self::SchemaChange => "schema_change",
@@ -734,6 +737,10 @@ pub struct BuildExecutionResult<V> {
     pub audit_result_projection_attempted_count: i64,
     pub audit_result_projection_written_count: i64,
     pub audit_result_projection_failed_count: i64,
+    /// Models rebuilt unchanged whose fingerprint the end-of-build write could not record.
+    pub unrecorded_fingerprint_count: i64,
+    /// Why that write failed; none when it succeeded.
+    pub unrecorded_fingerprint_error: Option<String>,
     pub timings: BuildExecutionTimings,
 }
 

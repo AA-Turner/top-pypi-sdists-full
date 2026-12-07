@@ -4,11 +4,13 @@ from __future__ import print_function
 
 import copy
 import codecs
+import io
 import logging
 import re
 import six
 import sys
 
+from .linebuffer import LogicalLineBuffer
 
 # ------------------------------------ Python 2/3 compatibility challenges  ----
 # Python 3 no longer has a basestring type, so....
@@ -254,7 +256,15 @@ class VBase(object):
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
+
+        On Python 3, a binary buf (such as io.BytesIO, or a file opened with
+        "wb") gets the UTF-8 encoding of the text (#84).
         """
+        if six.PY3 and isinstance(buf, (io.RawIOBase, io.BufferedIOBase)):
+            text = self.serialize(None, lineLength, validate, behavior, *args, **kwargs)
+            buf.write(text.encode("utf-8"))
+            return buf
+
         if not behavior:
             behavior = self.behavior
 
@@ -708,6 +718,14 @@ class Component(VBase):
 
         Sort to get dependency order right, like vtimezone before vevent.
         """
+        ctx = getattr(self.behavior, 'transformContext', None)
+        if ctx is not None:
+            with ctx(self):
+                self._transformChildrenToNative()
+        else:
+            self._transformChildrenToNative()
+
+    def _transformChildrenToNative(self):
         for childArray in (self.contents[k] for k in self.sortChildKeys()):
             for child in childArray:
                 child = child.transformToNative()
@@ -790,20 +808,21 @@ patterns['param_value_grouped'] = """
 " ( {qsafe_char!s} * )" | ( {safe_char!s} + )
 """.format(**patterns)
 
-# get a parameter and its values, without any saved groups
+# get a parameter and its values, without any saved groups.  Each "=value" or
+# ",value" item starts at its "=" or ",", and an unquoted value stops at "="
+# (which then starts the next item): the same strings match as when unquoted
+# values could contain "=", but now in only one way, so a line that fails to
+# match fails in linear time instead of exponential (#149).
 patterns['param'] = r"""
-; (?: {name!s} )                     # parameter name
-(?:
-    (?: = (?: {param_value!s} ) )?   # 0 or more parameter values, multiple
-    (?: , (?: {param_value!s} ) )*   # parameters are comma separated
-)*
+; (?: {name!s} )                                  # parameter name
+(?: [=,] (?: "{qsafe_char!s}*" | [^";:,=]* ) )*   # =value and ,value items
 """.format(**patterns)
 
 # get a parameter, saving groups for name and value (value still needs parsing)
 patterns['params_grouped'] = r"""
 ; ( {name!s} )
 
-(?: =
+(?: ( = )
     (
         (?:   (?: {param_value!s} ) )?   # 0 or more parameter values, multiple
         (?: , (?: {param_value!s} ) )*   # parameters are comma separated
@@ -832,14 +851,18 @@ def parseParams(string):
     """
     all = params_re.findall(string)
     allParameters = []
-    for tup in all:
-        paramList = [tup[0]]  # tup looks like (name, valuesString)
-        for pair in param_values_re.findall(tup[1]):
+    for name, has_eq, values_str in all:
+        paramList = [name]
+        for pair in param_values_re.findall(values_str):
             # pair looks like ('', value) or (value, '')
             if pair[0] != '':
                 paramList.append(pair[0])
             else:
                 paramList.append(pair[1])
+        # An explicit "=" with no value is an empty value, not a bare
+        # (vCard 2.1 style) parameter.
+        if has_eq and len(paramList) == 1:
+            paramList.append('')
         allParameters.append(paramList)
     return allParameters
 
@@ -939,11 +962,10 @@ def getLogicalLines(fp, allowQP=True):
         # trailing '=' will protect it.  A line that ends with an
         # EQUALS-SIGN should escape it (=3D).
 
-        quotedPrintable = False
-        newbuffer = six.StringIO
-        logicalLine = newbuffer()
-        lineNumber = 0
-        lineStartNumber = 1
+        logical_line_qp_encoded = False
+        logical_line_buffer = LogicalLineBuffer()
+        line_number = 0
+        starting_line_number = 1
 
         while True:
             line = fp.readline()
@@ -951,7 +973,7 @@ def getLogicalLines(fp, allowQP=True):
                 break
 
             line = line.rstrip(CRLF)
-            lineNumber += 1
+            line_number += 1
 
             if len(line) == 0:
                 # This is a fragile hack!
@@ -971,40 +993,36 @@ def getLogicalLines(fp, allowQP=True):
                 # Removing the empty line from the 1238 test causes other
                 # issues, so for now, this is checking for zero-length,
                 # which allows both test cases to pass.
-
-                if logicalLine.tell() > 0:
-                    yield logicalLine.getvalue(), lineStartNumber
-                lineStartNumber = lineNumber
-                logicalLine = newbuffer()
-                quotedPrintable = False
+                if logical_line_buffer.length > 0:
+                    yield logical_line_buffer.getvalue(), starting_line_number
+                starting_line_number = line_number
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_qp_encoded = False
                 continue
 
             # If the logical line text read so far appears to be part of a
             # Quoted-Printable folded line, and we're supposed to decode
             # that, then append this line to it.
-            if quotedPrintable and allowQP:
-                # Remove trailing '=' from accumulated text (ugly!).
-                cur = logicalLine.getvalue()
-                cur = cur[:-1]
-                logicalLine.seek(0, 0)
-                logicalLine.write(cur)
+            if logical_line_qp_encoded and allowQP:
+                # Remove trailing '=' from accumulated text.
+                logical_line_buffer.drop_last_char()
                 # Append this line, and reset the QP flag.
-                logicalLine.write(line)
-                quotedPrintable = False
+                logical_line_buffer.write(line)
+                logical_line_qp_encoded = False
             elif line[0] in SPACEORTAB:
                 # Accumulate a vObject-style folded line.
-                logicalLine.write(line[1:])
-            elif logicalLine.tell() > 0:
+                logical_line_buffer.write(line[1:])
+            elif logical_line_buffer.length > 0:
                 # This isn't a folded line, so yield the accumulated text
                 # as a logical line, and reset the accumulation buffer.
-                yield logicalLine.getvalue(), lineStartNumber
-                lineStartNumber = lineNumber
-                logicalLine = newbuffer()
-                logicalLine.write(line)
+                yield logical_line_buffer.getvalue(), starting_line_number
+                starting_line_number = line_number
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_buffer.write(line)
             else:
                 # Start accumulating a new logical line.
-                logicalLine = newbuffer()
-                logicalLine.write(line)
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_buffer.write(line)
 
             # vCard 2.1 allows parameters to be encoded without a parameter
             # name, so we need to look for either ENCODING=QUOTED-PRINTABLE
@@ -1012,14 +1030,15 @@ def getLogicalLines(fp, allowQP=True):
             # unlikely, but possible.
             #
             # If it is QP-encoded, and has a trailing '=' indicating the next
-            # line is a folded continuation, flag that.
-            val = logicalLine.getvalue()
-            if val[-1] == '=' and val.lower().find('quoted-printable') >= 0:
-                quotedPrintable = True
+            # line is a folded continuation, flag that.  The buffer tracks
+            # both as lines are added, so this doesn't rescan the whole
+            # accumulated text for every physical line.
+            if logical_line_buffer.endswith("=") and logical_line_buffer.qp_marker_seen:
+                logical_line_qp_encoded = True
 
         # Return any remaining accumulated text as a logical line.
-        if logicalLine.tell() > 0:
-            yield logicalLine.getvalue(), lineStartNumber
+        if logical_line_buffer.length > 0:
+            yield logical_line_buffer.getvalue(), starting_line_number
 
 
 def textLineToContentLine(text, n=None):
@@ -1030,9 +1049,15 @@ def textLineToContentLine(text, n=None):
 def dquoteEscape(param):
     """
     Return param, or "param" if ',' or ';' or ':' is in param.
+
+    A double quote or a line break can't be written in a parameter value,
+    so either raises.  (A line break used to be written as it was, which
+    broke the line, and let the value add properties of its own.)
     """
     if param.find('"') >= 0:
         raise VObjectError("Double quotes aren't allowed in parameter values.")
+    if "\n" in param or "\r" in param:
+        raise VObjectError("Line breaks aren't allowed in parameter values.")
     for char in ',;:':
         if param.find(char) >= 0:
             return '"' + param + '"'
@@ -1046,7 +1071,7 @@ def foldOneLine(outbuf, input, lineLength=75):
 
     TO-DO: This all seems odd. Is it still needed, especially in python3?
     """
-    if len(input) < lineLength:
+    if len(to_basestring(input)) < lineLength:
         # Optimize for unfolded line case
         try:
             outbuf.write(bytes(input, 'UTF-8'))
@@ -1322,6 +1347,17 @@ def newFromBehavior(name, id=None):
     obj.behavior = behavior
     obj.isNative = False
     return obj
+
+
+def isTextValue(line):
+    """
+    Return True unless line's VALUE parameter names a type other than TEXT.
+
+    Backslash escaping belongs to the TEXT value type only, so a value such
+    as VALUE=URI is read and written as it is, commas and all (#169).
+    """
+    values = line.params.get("VALUE")
+    return not values or str(values[0]).upper() == "TEXT"
 
 
 # --------------------------- Helper function ----------------------------------

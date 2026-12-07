@@ -1,6 +1,6 @@
 [project]
 name = "django-jazzmin"
-version = "4.0.0"
+version = "4.1.1"
 description = "Drop-in theme for Django admin, built on AdminLTE 4 and Bootstrap 5 to make yo' admin look jazzy"
 readme = "README.md"
 license = "MIT"

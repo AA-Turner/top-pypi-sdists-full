@@ -42,10 +42,13 @@
                   bucket and each condition that keeps it open, with who clears it (spec 088),
                   and a goal id (G-3) a goal's state, who holds it, and what moves it (spec 106);
                   --summary says in a few lines whether the gate works and who holds the open
-                  work: you, the agent, needs attention, or nobody (spec 091)
+                  work: you, the agent, needs attention, or nobody (spec 091); with [agents]
+                  state_labels = true it reads the state labels, --full the repo's facts (spec 123)
   queue           read-only: who holds each open issue and pull request, why, and what clears
                   it, from one read of the repo's facts; --json for one object with a record
-                  per item, --fleet for every gate job on this host, one repo at a time (spec 094)
+                  per item, --fleet for every gate job on this host, one repo at a time (spec 094);
+                  with [agents] state_labels = true it reads the state labels from one list
+                  query, and --full the repo's facts (spec 123)
   labels          set each open issue's and pull request's state labels from the record queue
                   builds: holder:<holder>, step:<kind> for the kind of its next step, and
                   zone:<id> for an open question; it writes only where they differ, as gh does,
@@ -205,6 +208,7 @@ from shipmill import (
     gh_call,
     history_chart,
     item_links,
+    item_list,
     item_status,
     land_window,
     link,
@@ -386,7 +390,6 @@ from shipmill.claude_token import (
     TokenFs,
     TokenSource,
     inspect,
-    job_source,
     read_key,
     read_token,
 )
@@ -437,6 +440,7 @@ from shipmill.downstream import (
 )
 from shipmill.errors import ReleaseError
 from shipmill.gate import (
+    NEEDS_SANDBOX,
     PRUNE,
     TICK,
     ClaudeCli,
@@ -453,6 +457,7 @@ from shipmill.gate import (
     gate_precheck,
     head_config,
     host_login,
+    job_credential,
     land_window_of,
     load_prune,
     load_tick,
@@ -468,6 +473,7 @@ from shipmill.gate import (
     tick_lines,
     tick_record,
     tick_state,
+    unsandboxed,
     watch_command,
 )
 from shipmill.github import UPGRADE_LABEL, GhCli, GitHub, PullChange, find_gh
@@ -547,7 +553,16 @@ from shipmill.leaks import (
 from shipmill.lineedit import LineText
 from shipmill.merge_gate import GateRun, Queued, hold_gate, label_args, run_gate, unlabel_args
 from shipmill.notify import Desktop
-from shipmill.operate import Http, Unreachable, UrllibHttp, approve, approve_rollback, operate, summary
+from shipmill.operate import (
+    Http,
+    RollbackNotStarted,
+    Unreachable,
+    UrllibHttp,
+    approve,
+    approve_rollback,
+    operate,
+    summary,
+)
 from shipmill.permission_notice import Seams, api_reads
 from shipmill.planner import Actor, Event, Hotfix, Planner, Proposal
 from shipmill.plugin import CLI_RECORD, MARKERS, GateCli, PluginHost, Runner, load_cli
@@ -913,6 +928,11 @@ def _parser() -> argparse.ArgumentParser:
             " with --json, one JSON object"
         ),
     )
+    p.add_argument(
+        "--full",
+        action="store_true",
+        help="with --summary and [agents] state_labels = true: read the repo's facts, not the state labels (spec 123)",
+    )
 
     p = sub.add_parser(
         "queue", help="say who holds each open issue and pull request, why, and what clears it (spec 094)"
@@ -923,6 +943,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print one JSON object")
     p.add_argument(
         "--fleet", action="store_true", help="read every gate job's repo on this host, one at a time, from its checkout"
+    )
+    p.add_argument(
+        "--full",
+        action="store_true",
+        help="with [agents] state_labels = true: read the repo's facts, not the state labels (spec 123)",
     )
 
     p = sub.add_parser(
@@ -2036,7 +2061,7 @@ def main(
         key: Path | None = None if args.app_key is None else args.app_key.expanduser()
         hub_api, hub_signer = api or UrllibApi(), signer or Openssl()
         job = None if slug is None or sys.platform != "darwin" else read_job(slug, user_home)
-        source = job_source(None if job is None else job_arguments(job), user_home)  # S-100-18
+        job_args = None if job is None else job_arguments(job)
         checks = doctor(
             root,
             github or (GhCli(root) if has_gh else None),
@@ -2045,7 +2070,9 @@ def main(
             slug,
             hooks=hooks,
             auth=_claude_auth(env),
-            credential=lambda: inspect(source),
+            # S-100-18, S-100-23: the job's credential, its key refused unopened without --sandbox;
+            # without a slug there is no job, so the repo is never named
+            credential=lambda: job_credential(job_args, user_home, slug or "<owner/repo>"),
             launchd_job=job is not None,
             launchd_every=None if job is None else job_every(job),  # S-102-15
             downstream=downstream_reader or (GhReader(root) if has_gh else None),
@@ -2199,18 +2226,27 @@ def main(
             print(f"synced {changed}")
     elif args.command == "operate":
         operated = hub()  # before git reads the tags: no gh fails first, with the fix
+        dispatcher = _app_gh(root, env, policy.changelog, DISPATCH_TOKEN)
+        not_started: RollbackNotStarted | None = None
         if args.approve:
-            report = approve(policy, operated, args.approve, args.dry_run) + "\n"
+            report = approve(policy, operated, args.approve, args.dry_run, dispatcher) + "\n"
         elif args.approve_rollback:
-            report = approve_rollback(policy, operated, args.approve_rollback, args.dry_run) + "\n"
+            report = approve_rollback(policy, operated, args.approve_rollback, args.dry_run, dispatcher) + "\n"
         else:
-            proposer = _proposer(root, env, policy.changelog)
-            reports = operate(policy, git, operated, http or UrllibHttp(), _now(args.now), args.dry_run, proposer)
+            proposer = _app_gh(root, env, policy.changelog, PROPOSAL_TOKEN)
+            try:
+                reports = operate(
+                    policy, git, operated, http or UrllibHttp(), _now(args.now), args.dry_run, proposer, dispatcher
+                )
+            except RollbackNotStarted as exc:  # S-125-9: every environment is reported, then exit 2
+                reports, not_started = list(exc.reports), exc
             report = summary(reports, args.dry_run)
         sys.stdout.write(report)
         if args.step_summary is not None:
             with args.step_summary.open("a", encoding="utf-8") as out:
                 out.write(report)
+        if not_started is not None:
+            raise not_started
     elif args.command == "notes":
         text = git.show(args.version.tag, policy.changelog)
         if text is None:
@@ -2416,7 +2452,7 @@ def _gate(root: Path, args: argparse.Namespace, github: GitHub, sessions: Sessio
         hooks=_hook_test(root, os.environ, Path.home()),
         auth=_claude_auth(os.environ),
         roles=roles.resolve,
-        credential=lambda: _credential(args.claude_token, Path.home(), args.anthropic_api_key),
+        credential=lambda: _gate_credential(args, Path.home()),
         prune_hours=lambda: AgentsConfig.load(root, args.slug).prune_hours,
         walk_now=args.walk,
         sweep_now=args.sweep,
@@ -2469,6 +2505,14 @@ def _credential(given: Path | None, home: Path, key: Path | None = None, fs: Tok
     if key is not None:
         return inspect(KeySource.of(key), fs)
     return inspect(TokenSource.of(given, home), fs)
+
+
+def _gate_credential(args: argparse.Namespace, home: Path, fs: TokenFs = TOKEN_FS) -> Credential:
+    """The tick's credential: S-100-21, a key file without --sandbox refused before it is
+    looked at (D-144); else _credential's"""
+    if args.anthropic_api_key is not None and not args.sandbox:
+        return unsandboxed(KeySource.of(args.anthropic_api_key), args.slug)
+    return _credential(args.claude_token, home, args.anthropic_api_key, fs)
 
 
 def _gate_exit(decision: Decision) -> int:
@@ -4965,6 +5009,8 @@ def _status(
         raise ReleaseError("--item explains one item and can't be combined with --rows; use --item REF [--json]")
     if args.summary and (args.rows or args.item is not None):  # S-091-1: before any read
         raise ReleaseError("--summary can't be combined with --rows or --item; use --summary [--json]")
+    if args.full and not args.summary:  # S-123-10: before any read
+        raise ReleaseError("--full goes with --summary; use status --summary --full [--json]")
     ref = None if args.item is None else item_status.parse_item(args.item, slug)  # S-088-2: before any read
     picture = ref is not None or not (args.rows or args.json)
     resolved = roles.resolve(roles.configured(top), login, gate_maintainer)
@@ -4991,8 +5037,9 @@ def _status(
             return None
 
     if args.summary:  # spec 091: the gate's state and who holds the open work, in a few lines
+        labelled = gh_identity_of(top).state_labels and not args.full  # S-123-10
         return _status_summary(
-            top, slug, args.json, run, resolved, autonomy, environments, home, platform, when, bot_login
+            top, slug, args.json, run, resolved, autonomy, environments, home, platform, when, bot_login, labelled
         )
     if isinstance(ref, item_status.GoalRef):  # S-106-25: a goal's state, from the watch's rows alone
         return _status_goal(
@@ -5280,23 +5327,32 @@ def _status_summary(
     platform: str,
     when: dt.datetime,
     bot_login: Callable[[int, Path], str | None],
+    labelled: bool = False,
 ) -> int:
     """Spec 091: the summary of the checkout's repo, as text or one JSON object: the open items'
     readings, the default branch's last landed pull request beside them, then the gate's state
     files, each failing on its own part (D-55). Without a tick, the gate's launchd job says
     why (S-091-10); none of the host's other checks is read: they are shipmill factory's, and
     watch_state.py reads only the sections the open items' rows come from (#1855): its lines
-    are those items' placings and the gate's state files"""
+    are those items' placings and the gate's state files. labelled ([agents] state_labels =
+    true, no --full): the open items' holders come from their state labels in one list read,
+    and no watch_state.py runs (S-123-10)"""
+
+    def no_tick() -> status_summary.NoTick:  # S-091-10: read only when no tick is recorded
+        return status_summary.read_no_tick(slug, home, platform, run, os.getuid(), cli_command())
+
     with ThreadPoolExecutor(max_workers=1) as side:
         landed = side.submit(status_summary.read_landed, slug, run)
+        if labelled:
+            listing = _list_open(slug, run)
+            state = status_summary.read_gate_state(state_dir(Git(top)), True, landed.result(), no_tick)
+            summary = status_summary.summarize_labels(slug, listing, state)
+            sys.stdout.write(json.dumps(summary.record(when)) + "\n" if as_json else summary.text(when))
+            return 0
         read = _read_open(
             top, slug, run, resolved, autonomy, environments, home, platform, when, bot_login, open_items=True
         )
         found = status_summary.split(read.facts, read.detail, read.window)
-
-        def no_tick() -> status_summary.NoTick:  # S-091-10: read only when no tick is recorded
-            return status_summary.read_no_tick(slug, home, platform, run, os.getuid(), cli_command())
-
         configured = read.facts.gate.agents is not None
         state = status_summary.read_gate_state(state_dir(Git(top)), configured, landed.result(), no_tick)
     summary = status_summary.summarize(read.facts, state, found)
@@ -5305,6 +5361,26 @@ def _status_summary(
 
 
 NO_DETAIL = item_status.PullDetail((), "", ())
+
+
+def _list_open(slug: str, run: StateRunner) -> item_list.Listing:
+    """S-123-9, S-123-10: the open items with their labels and blockers, one paged GraphQL read
+    through run"""
+
+    def graphql(query: str, variables: Mapping[str, str]) -> dict[str, Any]:
+        fields = [arg for key, value in variables.items() for arg in ("-f", f"{key}={value}")]
+        out = status.gh_read(
+            ["gh", "api", "graphql", "-f", f"query={query}", *fields], run, "gh api graphql (the open items' list)"
+        )
+        try:
+            found = json.loads(out)
+        except json.JSONDecodeError:
+            raise ReleaseError(f"gh api graphql printed {out[:200]!r}, not JSON") from None
+        if not isinstance(found, dict):
+            raise ReleaseError(f"gh api graphql printed {out[:200]!r}, not an object")
+        return found
+
+    return item_list.read(slug, graphql)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -5412,15 +5488,20 @@ def _queue_command(
             return None
 
     def read(top: Path, slug: str, settle: bool = False) -> queue_mod.Queue:
+        through = reads(top, slug) if settle and reads is not None else run  # S-112-17
+        identity = gh_identity_of(top)  # S-123-9: each repo by its own config
+        labelled = identity.state_labels
+        if labelled and not args.full:
+            return queue_mod.from_labels(slug, _list_open(slug, through), identity.questions)
         resolved = roles.resolve(roles.configured(top), login, gate_maintainer)
         autonomy, environments = status.read_autonomy(top)
-        through = reads(top, slug) if settle and reads is not None else run  # S-112-17
         # #1921: the open items' rows alone, as status --summary reads them (#1855): each record is
         # built from them, and no goal's trigger or report is read (#1866)
         found = _read_open(
             top, slug, through, resolved, autonomy, environments, home, platform, when, bot_login, open_items=True
         )
-        return queue_mod.queue(found.facts, found.detail, found.window)
+        full = queue_mod.queue(found.facts, found.detail, found.window)
+        return dataclasses.replace(full, read=queue_mod.FULL_READ) if labelled else full
 
     if args.fleet:
         if args.slug is not None:  # S-094-12: before any read
@@ -5598,9 +5679,9 @@ def _label_reads(
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _TickLabels:
-    """Spec 117: a gate tick's reconcile (label_reconcile.Labeller): `shipmill labels --item`'s
-    reads through run, the tick's own environment at the budget's report priority, and its
-    writes through `shipmill gh`'s path"""
+    """Spec 123: a sweep tick's reconcile (label_reconcile.Labeller) over every open item, as
+    `shipmill labels` reads it, through run, the tick's own environment at the budget's report
+    priority, and its writes through `shipmill gh`'s path"""
 
     repo: str
     hub: _LabelsHub
@@ -5608,11 +5689,11 @@ class _TickLabels:
     records: Callable[[], Mapping[int, queue_mod.Item]]
     zone: Callable[[int], str | None]
 
-    def set(self, numbers: Sequence[int]) -> tuple[int, ...]:
-        return state_labels.reconcile(numbers, self.repo, self.records, self.zone, self.hub)
+    def set(self) -> tuple[int, ...]:
+        return state_labels.reconcile(self.repo, self.records, self.zone, self.hub)
 
     def updated(self, numbers: Sequence[int]) -> Mapping[int, dt.datetime]:
-        """S-117-18: the written items' updatedAt, in one query"""
+        """S-123-8: the written items' updatedAt, in one query"""
 
         def graphql(query: str, variables: Mapping[str, str]) -> dict[str, Any]:
             fields = [arg for key, value in variables.items() for arg in ("-f", f"{key}={value}")]
@@ -6036,14 +6117,17 @@ def _land_app(root: Path, key: Path, environ: Mapping[str, str], api: Api | None
     return mint_land(app_id, repo, key.expanduser(), dt.datetime.now(dt.UTC), signer or Openssl(), api or UrllibApi())
 
 
-PROPOSAL_TOKEN = "SHIPMILL_PROPOSAL_TOKEN"
+PROPOSAL_TOKEN = "SHIPMILL_PROPOSAL_TOKEN"  # opens the deploy proposals (#1371)
+# starts every deploy and rollback (#2276); its own name, so an operate.yml that mints the
+# token without actions: write never hands operate one it can't dispatch with
+DISPATCH_TOKEN = "SHIPMILL_DISPATCH_TOKEN"
 
 
-def _proposer(root: Path, environ: Mapping[str, str], changelog: str) -> GitHub | None:
-    """operate's deploy proposals as the App (#1371): gh with operate.yml's App token, limited
-    to issues: write, in GH_TOKEN; None when the token is unset or empty, so the workflow
-    token opens them"""
-    token = environ.get(PROPOSAL_TOKEN, "")
+def _app_gh(root: Path, environ: Mapping[str, str], changelog: str, name: str) -> GitHub | None:
+    """operate's writes as the App: gh with operate.yml's App token, from the env var name
+    (PROPOSAL_TOKEN or DISPATCH_TOKEN), in GH_TOKEN; None when it is unset or empty, so the
+    workflow token makes them"""
+    token = environ.get(name, "")
     if not token:
         return None
     return GhCli(root, changelog=changelog, env=as_app(environ, token))
@@ -6650,6 +6734,10 @@ def _launchd(root: Path, args: argparse.Namespace) -> int:
         removed = remove(args.slug, home)
         print(f"removed {removed}" if removed else f"no launchd job for {args.slug}")
         return 0
+    if args.anthropic_api_key is not None and not args.sandbox:  # S-100-22, D-144: before the key is read
+        named = KeySource.of(args.anthropic_api_key).path
+        fix = f"run shipmill launchd {args.slug} {SANDBOX_FLAG} {KEY_FLAG} {named}"
+        raise ReleaseError(f"{KEY_FLAG} needs {SANDBOX_FLAG}: {NEEDS_SANDBOX}; fix: {fix}", fix)
     api_key = _job_key(args.anthropic_api_key)  # the parser refused it with --claude-token (S-100-7)
     if args.sandbox:  # #2082: stderr only, never written into the job or --print's plist
         print(SANDBOX_EXPERIMENTAL, file=sys.stderr)

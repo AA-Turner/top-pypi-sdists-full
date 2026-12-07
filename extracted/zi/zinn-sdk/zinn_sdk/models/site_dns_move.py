@@ -18,6 +18,8 @@ class SiteDnsMove:
     """
     Attributes:
         id (UUID):
+        from_own_account (bool): P6e-035: the move leaves the customer's own DNS account. Their zone there is never
+            deleted; the site switches to Zinn® DNS only once `nameservers` are observed.
         status (SiteDnsMoveStatus): `awaiting_delegation`: both zones answer with the same records and the move waits
             for the domain's nameservers to show `nameservers`; nothing is removed until then.
         from_vendor (str):
@@ -37,6 +39,7 @@ class SiteDnsMove:
     """
 
     id: UUID
+    from_own_account: bool
     status: SiteDnsMoveStatus
     from_vendor: str
     to_vendor: str
@@ -53,6 +56,8 @@ class SiteDnsMove:
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
+
+        from_own_account = self.from_own_account
 
         status = self.status.value
 
@@ -99,6 +104,7 @@ class SiteDnsMove:
         field_dict.update(
             {
                 "id": id,
+                "from_own_account": from_own_account,
                 "status": status,
                 "from_vendor": from_vendor,
                 "to_vendor": to_vendor,
@@ -120,6 +126,8 @@ class SiteDnsMove:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         id = UUID(d.pop("id"))
+
+        from_own_account = d.pop("from_own_account")
 
         status = SiteDnsMoveStatus(d.pop("status"))
 
@@ -199,6 +207,7 @@ class SiteDnsMove:
 
         site_dns_move = cls(
             id=id,
+            from_own_account=from_own_account,
             status=status,
             from_vendor=from_vendor,
             to_vendor=to_vendor,

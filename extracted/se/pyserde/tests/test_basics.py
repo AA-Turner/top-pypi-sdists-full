@@ -9,6 +9,7 @@ from beartype.roar import BeartypeCallHintViolation
 from typing import (
     ClassVar,
     Generic,
+    NewType,
     Optional,
     TypeVar,
     Any,
@@ -746,6 +747,8 @@ def test_rename_and_alias() -> None:
 
     f = Foo(a=1)
     assert '{"z":1}' == serde.json.to_json(f)
+    assert f == serde.json.from_json(Foo, serde.json.to_json(f))
+    assert f == serde.json.from_json(Foo, '{"z":1,"b":10}')
     ff = serde.json.from_json(Foo, '{"b":10}')
     assert ff.a == 10
 
@@ -757,6 +760,7 @@ def test_rename_all_and_alias() -> None:
 
     f = Foo(1)
     assert '{"AField":1}' == serde.json.to_json(f)
+    assert f == serde.json.from_json(Foo, serde.json.to_json(f))
     ff = serde.json.from_json(Foo, '{"b_field":1}')  # alias is not renamed
     assert f == ff
 
@@ -783,6 +787,31 @@ def test_optional_and_alias() -> None:
     assert Foo(None) == serde.json.from_json(Foo, '{"c":1}')
 
 
+@pytest.mark.parametrize("se,de", all_formats)
+def test_rename_and_alias_all_formats(se: Any, de: Any) -> None:
+    @serde.serde
+    class Foo:
+        a: int = serde.field(rename="z", alias=["b"])  # type: ignore[literal-required]
+        o: Optional[int] = serde.field(rename="y", alias=["c"])  # type: ignore[literal-required]
+
+    f = Foo(a=1, o=2)
+    assert f == de(Foo, se(f))
+
+
+def test_optional_rename_and_alias() -> None:
+    @serde.serde
+    class Foo:
+        a: Optional[int] = serde.field(rename="z", alias=["b"])  # type: ignore[literal-required]
+
+    assert {"z": 1} == serde.to_dict(Foo(1))
+    assert Foo(1) == serde.from_dict(Foo, serde.to_dict(Foo(1)))
+    assert Foo(1) == serde.from_dict(Foo, {"b": 1})
+    assert Foo(1) == serde.from_dict(Foo, {"z": 1, "b": 10})
+    assert Foo(None) == serde.from_dict(Foo, {})
+    assert Foo(None) == serde.json.from_json(Foo, '{"z":null}')
+    assert Foo(1) == serde.json.from_json(Foo, '{"b":1}')
+
+
 def test_default_and_rename() -> None:
     @serde.serde
     class Foo:
@@ -803,6 +832,7 @@ def test_default_rename_and_alias() -> None:
 
     f = Foo(a=1)
     assert '{"z":1}' == serde.json.to_json(f)
+    assert f == serde.json.from_json(Foo, serde.json.to_json(f))
     ff = serde.json.from_json(Foo, '{"b":10}')
     assert ff.a == 10
     ff = serde.json.from_json(Foo, '{"e":10}')
@@ -1406,6 +1436,39 @@ def test_defaultdict_invalid_value_type() -> None:
         serde.json.from_json(defaultdict, '{"k":[1,2]}')
 
 
+def test_ordereddict() -> None:
+    @serde.serde
+    class Foo:
+        v: OrderedDict[str, list[int]]
+
+    f = Foo(OrderedDict([("z", [1]), ("a", [2, 3])]))
+    assert '{"v":{"z":[1],"a":[2,3]}}' == serde.json.to_json(f)
+    ff = serde.json.from_json(Foo, '{"v":{"z":[1],"a":[2,3]}}')
+    assert f == ff
+    assert isinstance(ff.v, OrderedDict)
+    assert list(ff.v) == ["z", "a"]
+    assert isinstance(serde.from_dict(Foo, serde.to_dict(f)).v, OrderedDict)
+    assert isinstance(serde.from_tuple(Foo, serde.to_tuple(f)).v, OrderedDict)
+
+    od = serde.json.from_json(OrderedDict[str, list[int]], '{"z":[1],"a":[2,3]}')
+    assert isinstance(od, OrderedDict)
+    assert list(od) == ["z", "a"]
+
+
+def test_ordereddict_in_container() -> None:
+    @serde.serde
+    class Foo:
+        v: Optional[OrderedDict[int, str]]
+        w: list[OrderedDict[str, int]]
+
+    f = Foo(OrderedDict([(2, "b"), (1, "a")]), [OrderedDict(x=1)])
+    ff = serde.json.from_json(Foo, serde.json.to_json(f))
+    assert f == ff
+    assert isinstance(ff.v, OrderedDict)
+    assert list(ff.v) == [2, 1]
+    assert isinstance(ff.w[0], OrderedDict)
+
+
 def test_class_var() -> None:
     @serde.serde
     class Disabled:
@@ -1652,3 +1715,108 @@ def test_generic_with_generic_dataclass_arg() -> None:
     # Nested more than one level deep also works.
     f3 = Foo(Bar(Bar(10)))
     assert f3 == serde.json.from_json(Foo[Bar[Bar[int]]], serde.json.to_json(f3))
+
+
+@pytest.mark.parametrize("se,de", all_formats)
+def test_new_type_container(se: Any, de: Any) -> None:
+    Bare = NewType("Bare", dict)  # type: ignore[type-arg]
+    Mapping = NewType("Mapping", dict[str, int])
+    Ids = NewType("Ids", list[int])
+
+    @serde.serde
+    class Foo:
+        bare: Bare
+        mapping: Mapping
+        ids: Ids
+
+    f = Foo(Bare({"a": "b"}), Mapping({"x": 1}), Ids([1, 2]))
+    assert f == de(Foo, se(f))
+
+
+def test_new_type_container_nested_dataclass() -> None:
+    @dataclasses.dataclass
+    class Item:
+        v: int
+
+    Items = NewType("Items", list[Item])
+    Named = NewType("Named", dict[str, Item | None])
+
+    @serde.serde
+    class Foo:
+        items: Items
+        named: Named
+
+    f = Foo(Items([Item(1)]), Named({"a": Item(2), "b": None}))
+    assert {"items": [{"v": 1}], "named": {"a": {"v": 2}, "b": None}} == serde.to_dict(f)
+    assert f == serde.from_dict(Foo, serde.to_dict(f))
+
+
+@pytest.mark.parametrize("se,de", all_formats)
+def test_new_type_container_optional_and_union(se: Any, de: Any) -> None:
+    Ids = NewType("Ids", list[int])
+    Mapping = NewType("Mapping", dict[str, int])
+
+    @serde.serde
+    class Foo:
+        opt: Optional[Ids]
+        union: Ids | str
+        union_rev: str | Mapping
+        nested: list[Ids]
+
+    for f in [
+        Foo(Ids([1]), Ids([2]), Mapping({"x": 1}), [Ids([3])]),
+        Foo(None, "s", "t", []),
+    ]:
+        assert f == de(Foo, se(f))
+
+
+@pytest.mark.parametrize("se,de", all_formats)
+def test_new_type_dataclass(se: Any, de: Any) -> None:
+    @serde.serde
+    class Item:
+        v: int
+
+    NItem = NewType("NItem", Item)
+    NIds = NewType("NIds", NewType("Ids", list[int]))  # type: ignore[valid-newtype]
+
+    @serde.serde
+    class Foo:
+        item: NItem
+        ids: NIds
+
+    f = Foo(NItem(Item(1)), NIds([1, 2]))  # type: ignore[arg-type]
+    assert f == de(Foo, se(f))
+
+
+def test_new_type_container_type_check() -> None:
+    Ids = NewType("Ids", list[int])
+
+    @serde.serde
+    class Foo:
+        ids: Ids
+
+    with pytest.raises(serde.SerdeError):
+        serde.from_dict(Foo, {"ids": ["x"]})
+
+    @serde.serde(type_check=serde.coerce)
+    class Bar:
+        ids: Ids
+
+    assert serde.from_dict(Bar, {"ids": ["1"]}) == Bar(Ids([1]))
+
+
+def test_new_type_container_top_level() -> None:
+    @serde.serde
+    class Item:
+        v: int
+
+    Items = NewType("Items", list[Item])
+    NItem = NewType("NItem", Item)
+    Named = NewType("Named", dict[str, Optional[Item]])
+
+    assert serde.from_dict(Items, [{"v": 1}]) == [Item(1)]
+    assert serde.from_dict(NItem, {"v": 1}) == Item(1)
+    assert serde.from_dict(Named, {"a": {"v": 1}, "b": None}) == {"a": Item(1), "b": None}
+    assert serde.json.from_json(Items, '[{"v": 1}]') == [Item(1)]
+    assert serde.json.to_json(Items([Item(1)])) == '[{"v":1}]'
+    assert serde.toml.from_toml(NItem, "v = 1") == Item(1)

@@ -27,7 +27,13 @@ class SiteRegionMoveOptions:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         current_region (str): The city code the site is in now.
         offered (bool): Whether region moves are sold to this account.
-        blocked_reason (SiteRegionMoveOptionsBlockedReason):
+        blocked_reason (SiteRegionMoveOptionsBlockedReason): Why no move can start now. `dns_elsewhere` is no longer
+            returned (ANS-056): a site whose DNS is held elsewhere moves, see `customer_dns`; the value stays in the enum
+            for older clients.
+        customer_dns (bool): ANS-056: the site's DNS is held outside Zinn®, so a move will ask the customer to change
+            ONE record (shown as the move's `dns_record`). The new copy is built first; the site is frozen and switched only
+            once public DNS answers the new box (checked every 5 minutes, for up to 7 days; after that the move ends and
+            nothing changed).
         regions (list[SiteRegionMoveOptionsRegionsItem]):
         active_move (None | SiteRegionMove):
         move_back (None | SiteRegionMoveOptionsMoveBackType0): The last move can be taken back to `region` until
@@ -45,6 +51,7 @@ class SiteRegionMoveOptions:
     current_region: str
     offered: bool
     blocked_reason: SiteRegionMoveOptionsBlockedReason
+    customer_dns: bool
     regions: list[SiteRegionMoveOptionsRegionsItem]
     active_move: None | SiteRegionMove
     move_back: None | SiteRegionMoveOptionsMoveBackType0
@@ -64,6 +71,8 @@ class SiteRegionMoveOptions:
         offered = self.offered
 
         blocked_reason = self.blocked_reason.value
+
+        customer_dns = self.customer_dns
 
         regions = []
         for regions_item_data in self.regions:
@@ -98,6 +107,7 @@ class SiteRegionMoveOptions:
                 "current_region": current_region,
                 "offered": offered,
                 "blocked_reason": blocked_reason,
+                "customer_dns": customer_dns,
                 "regions": regions,
                 "active_move": active_move,
                 "move_back": move_back,
@@ -124,6 +134,8 @@ class SiteRegionMoveOptions:
         offered = d.pop("offered")
 
         blocked_reason = SiteRegionMoveOptionsBlockedReason(d.pop("blocked_reason"))
+
+        customer_dns = d.pop("customer_dns")
 
         regions = []
         _regions = d.pop("regions")
@@ -184,6 +196,7 @@ class SiteRegionMoveOptions:
             current_region=current_region,
             offered=offered,
             blocked_reason=blocked_reason,
+            customer_dns=customer_dns,
             regions=regions,
             active_move=active_move,
             move_back=move_back,

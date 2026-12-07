@@ -163,6 +163,7 @@ class SQLSourceKind(str, Enum):
     athena = "athena"
     duckdb = "duckdb"
     dynamodb = "dynamodb"
+    iceberg = "iceberg"
     mssql = "mssql"
     mysql = "mysql"
     postgres = "postgres"
@@ -182,6 +183,7 @@ class SQLSourceKind(str, Enum):
 
 class BaseSQLSource(BaseSQLSourceProtocol):
     registry: ClassVar[List["BaseSQLSource"]] = []
+    _uses_sqlalchemy: ClassVar[bool] = True
 
     kind: SQLSourceKind
 
@@ -195,11 +197,12 @@ class BaseSQLSource(BaseSQLSourceProtocol):
         permission_tags: Optional[List[str]],
     ):
         super().__init__()
-        try:
-            import sqlalchemy
-        except ImportError:
-            raise missing_dependency_exception("chalkpy[sql]")
-        del sqlalchemy  # unused
+        if self._uses_sqlalchemy:
+            try:
+                import sqlalchemy
+            except ImportError:
+                raise missing_dependency_exception("chalkpy[sql]")
+            del sqlalchemy  # unused
 
         self._incremental_settings = None
         self._resolver_and_sqlfile_to_sqlstring: Dict[Tuple[str, str], str] = {}
@@ -211,7 +214,7 @@ class BaseSQLSource(BaseSQLSourceProtocol):
             engine_args = {}
         if async_engine_args is None:
             async_engine_args = {}
-        if self.name is not None:
+        if self.name is not None and self._uses_sqlalchemy:
             for k, v in self._load_env_engine_args(name=self.name, override=None).items():
                 engine_args.setdefault(k, v)
                 async_engine_args.setdefault(k, v)

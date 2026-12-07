@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -41,7 +42,7 @@ class BestbuyReviewsInput(TypedDict, total=False):
     """1-based page of 10 reviews; Best Buy serves at most 1000 pages. Each page is billed as one request; keep url and sort the same while walking pages. Range: 1 to 1000. Default: 1."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["incentivized", "rating"]]]
+    requireFields: NotRequired[list[Literal["incentivized", "rating"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `rating`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sort: NotRequired[
         Literal["recent", "oldest", "relevancy", "helpful", "rating_high", "rating_low"]
@@ -80,6 +81,7 @@ class BestbuySearchInput(TypedDict, total=False):
                 "upc",
                 "variants",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `totalResults`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -449,7 +451,7 @@ class BestbuyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.product", dict(input), options
         )
-        return RunResult[BestbuyProductData].model_validate(raw)
+        return parse_run_result(raw, BestbuyProductData)
 
     def reviews(
         self,
@@ -469,7 +471,7 @@ class BestbuyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.reviews", dict(input), options
         )
-        return RunResult[BestbuyReviewsData].model_validate(raw)
+        return parse_run_result(raw, BestbuyReviewsData)
 
     def search(
         self,
@@ -489,7 +491,7 @@ class BestbuyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.search", dict(input), options
         )
-        return RunResult[BestbuySearchData].model_validate(raw)
+        return parse_run_result(raw, BestbuySearchData)
 
 
 class AsyncBestbuyNamespace:
@@ -515,7 +517,7 @@ class AsyncBestbuyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.product", dict(input), options
         )
-        return RunResult[BestbuyProductData].model_validate(raw)
+        return parse_run_result(raw, BestbuyProductData)
 
     async def reviews(
         self,
@@ -535,7 +537,7 @@ class AsyncBestbuyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.reviews", dict(input), options
         )
-        return RunResult[BestbuyReviewsData].model_validate(raw)
+        return parse_run_result(raw, BestbuyReviewsData)
 
     async def search(
         self,
@@ -555,4 +557,4 @@ class AsyncBestbuyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "bestbuy.search", dict(input), options
         )
-        return RunResult[BestbuySearchData].model_validate(raw)
+        return parse_run_result(raw, BestbuySearchData)

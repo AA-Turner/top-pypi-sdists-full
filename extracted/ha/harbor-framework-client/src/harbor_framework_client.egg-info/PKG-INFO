@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: harbor-framework-client
-Version: 0.7.0
+Version: 0.8.0
 Summary: Typed synchronous and asynchronous clients for the Harbor API.
 Project-URL: Homepage, https://harborframework.com
 Project-URL: Issues, https://github.com/harbor-framework/harbor-client/issues

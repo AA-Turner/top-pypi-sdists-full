@@ -13,13 +13,7 @@ import os
 import pkgutil
 import re
 import sys
-
-try:
-    import tomllib
-# Python 3.10 fallback
-# Flyshell will no longer support 3.10 from v1.8.0
-except ModuleNotFoundError:
-    tomllib = None
+import tomllib
 
 _SKIP_PREFIXES = ("flyshell.bin",)
 _PKG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -121,7 +115,10 @@ def check_environment() -> bool:
         print(
             "\nCRITICAL ERROR: Your Python version is too old to be supported by Flyshell."
         )
-        print("Flyshell cannot launch because it requires Python 3.10 or newer.")
+        print("Flyshell cannot launch because it requires Python 3.11 or newer.")
+        print(
+            "Note: Python 3.10 users can still run Flyshell builds prior to v1.8.0a-b320."
+        )
         return False
     print(f"\nYour OS '{host_os}' is compatible with Flyshell.")
     return True
@@ -173,7 +170,7 @@ def check_storage() -> bool:
 
 
 def _extract_dev_dependencies(pyproject_path: Path) -> list[str]:
-    if tomllib is None or not pyproject_path.exists():
+    if not pyproject_path.exists():
         return []
     try:
         parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))

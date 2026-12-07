@@ -223,13 +223,13 @@ def _register_user(sub: _SubParsersAction[ArgumentParser]) -> None:
     billing = usub.add_parser("billing", help="A user's subscription, and simulated subscriptions outside production")
     bsub = billing.add_subparsers(dest="user_billing_action")
     billing_show = bsub.add_parser(
-        "show", help="Show the user's plan and subscription, with Stripe's ids, and the orgs it pays for"
+        "show", help="Show the user's subscription for each org they pay for, with Stripe's ids"
     )
     _user_id_arg(billing_show)
     billing_show.set_defaults(func=handle_user_billing_show)
     billing_simulate = bsub.add_parser(
         "simulate",
-        help="Put the user into a subscription state without Stripe. Serve offers this only outside production",
+        help="Put the user's orgs into a subscription state without Stripe. Serve offers this only outside production",
     )
     _user_id_arg(billing_simulate)
     billing_simulate.add_argument(
@@ -239,6 +239,9 @@ def _register_user(sub: _SubParsersAction[ArgumentParser]) -> None:
         "--cancelling", action="store_true", help="The subscription runs out its paid period, then ends"
     )
     billing_simulate.add_argument("--period-end", help="When the paid period ends, as an RFC 3339 time")
+    billing_simulate.add_argument(
+        "--org-id", help="The org the user pays for to simulate it for; every org they pay for when left out"
+    )
     billing_simulate.set_defaults(func=handle_user_billing_simulate)
 
     personal_org = usub.add_parser("personal-org", help="An org the user pays for, so they can upgrade")
@@ -641,6 +644,8 @@ def handle_user_billing_simulate(client: api_client.ApiClient, args: Any) -> Any
     body: dict[str, Any] = {"status": args.status, "cancel_at_period_end": args.cancelling}
     if args.period_end:
         body["current_period_end"] = args.period_end
+    if args.org_id:
+        body["org_id"] = args.org_id
     return client.put(f"/api/v1/admin/users/{args.id}/billing/simulation", json=body)
 
 

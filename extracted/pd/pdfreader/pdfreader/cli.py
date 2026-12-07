@@ -10,6 +10,8 @@ import json
 import logging
 import math
 import os
+import re
+import stat
 import sys
 from decimal import Decimal
 from io import BytesIO
@@ -19,6 +21,8 @@ from .exceptions import EncryptionException, InvalidPasswordError, PDFException
 from .types.native import IndirectReference, Stream
 from .types.objects import Page, PageTreeNode
 from .viewer import PageDoesNotExist, SimplePDFViewer
+
+log = logging.getLogger(__name__)
 
 
 SCHEMA = "pdfreader.cli"
@@ -119,57 +123,77 @@ def _parser():
     return parser
 
 
+_PAGE_NUMBER = re.compile(r"[0-9]+\Z")
+_SPEC_ECHO_LIMIT = 80
+
+
+def _echo_spec(spec):
+    """Return ``spec`` as a repr, truncated so an error line stays short."""
+    if len(spec) > _SPEC_ECHO_LIMIT:
+        spec = spec[:_SPEC_ECHO_LIMIT] + "..."
+    return repr(spec)
+
+
 def _parse_page_ranges(spec):
     """Return sorted, merged ``(first, last)`` one-based ranges, or ``None``.
 
-    The ranges are never expanded here, so a specification such as
-    ``1-999999999`` costs the same as ``1-2``.
+    ``None`` (option not given) selects all pages; an empty specification is
+    an error. Only ASCII digits are page numbers. The ranges are never
+    expanded here, so a specification such as ``1-999999999`` costs the same as
+    ``1-2``.
     """
-    if not spec:
+    if spec is None:
         return None
+    echoed = _echo_spec(spec)
+    if not spec.strip(" \t"):
+        raise CLIError(
+            "invalid page selection {}; use one-based numbers such as "
+            "1,3-5".format(echoed)
+        )
+
+    def number(text):
+        text = text.strip(" \t")
+        if not _PAGE_NUMBER.match(text):
+            raise CLIError(
+                "invalid page selection {}; use one-based numbers".format(
+                    echoed
+                )
+            )
+        digits = text.lstrip("0")
+        if len(digits) > 30:
+            # beyond any page count; avoids the interpreter's digit limit
+            return 10 ** 30
+        return int(digits or "0")
 
     ranges = []
     for item in spec.split(","):
-        item = item.strip()
+        item = item.strip(" \t")
         if not item:
             raise CLIError(
-                "invalid page selection; use one-based numbers such as 1,3-5"
+                "invalid page selection {}; use one-based numbers such as "
+                "1,3-5".format(echoed)
             )
         if "-" in item:
             parts = item.split("-")
-            if len(parts) != 2 or not all(part.strip() for part in parts):
+            if len(parts) != 2 or not all(part.strip(" \t") for part in parts):
                 raise CLIError(
-                    "invalid page selection {!r}; use one-based ranges such as 3-5".format(
-                        spec
+                    "invalid page selection {}; use one-based ranges such as 3-5".format(
+                        echoed
                     )
                 )
-            try:
-                first, last = [int(part.strip()) for part in parts]
-            except ValueError:
-                raise CLIError(
-                    "invalid page selection {!r}; use one-based numbers".format(
-                        spec
-                    )
-                )
+            first, last = [number(part) for part in parts]
             if first < 1 or last < 1 or first > last:
                 raise CLIError(
-                    "invalid page selection {!r}; ranges must be ascending and positive".format(
-                        spec
+                    "invalid page selection {}; ranges must be ascending and positive".format(
+                        echoed
                     )
                 )
         else:
-            try:
-                first = last = int(item)
-            except ValueError:
-                raise CLIError(
-                    "invalid page selection {!r}; use one-based numbers".format(
-                        spec
-                    )
-                )
+            first = last = number(item)
             if first < 1:
                 raise CLIError(
-                    "invalid page selection {!r}; page numbers start at 1".format(
-                        spec
+                    "invalid page selection {}; page numbers start at 1".format(
+                        echoed
                     )
                 )
         ranges.append((first, last))
@@ -410,11 +434,18 @@ def _page_summary(viewer, number):
 
 
 def _page_count(viewer):
-    pages = getattr(viewer.doc.root, "Pages", None)
-    count = getattr(pages, "Count", None)
-    if type(count) is int:
-        return count
-    return sum(1 for _ in viewer.doc.pages())
+    """Number of pages reachable through the page tree.
+
+    The declared root ``/Count`` is not trusted: it may be wrong, negative or
+    huge. Pages are counted one at a time, without keeping them.
+    """
+    count = 0
+    try:
+        for _ in viewer.doc.pages():
+            count += 1
+    except PDFException as error:
+        log.warning("The page tree is damaged after page %d: %s", count, error)
+    return count
 
 
 def _diagnostic_summary(diagnostic):
@@ -619,11 +650,26 @@ def _open_input(path):
         raise CLIError(_os_error_message("opening input", error))
 
 
+def _stdin_stat():
+    """Return the ``os.stat_result`` of standard input, or ``None`` when it has
+    no descriptor (closed, replaced by a file-like object) or cannot be
+    examined."""
+    try:
+        return os.fstat(sys.stdin.fileno())
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def _ensure_distinct_output(input_path, output_path):
-    if input_path == "-" or output_path == "-":
+    if output_path == "-":
         return
     try:
-        input_stat = os.stat(input_path)
+        if input_path == "-":
+            input_stat = _stdin_stat()
+            if input_stat is None or not stat.S_ISREG(input_stat.st_mode):
+                return
+        else:
+            input_stat = os.stat(input_path)
         output_stat = os.stat(output_path)
     except OSError as error:
         if error.errno == errno.ENOENT:
@@ -668,9 +714,14 @@ def _write_output(path, content):
         except UnicodeError:
             raise CLIError("writing standard output failed: text encoding error")
         return
+    # Encode before opening: opening for writing truncates an existing file.
     try:
-        with open(path, "w", encoding="utf-8", newline="\n") as output:
-            output.write(content)
+        data = content.encode("utf-8")
+    except UnicodeError:
+        raise CLIError("writing output failed: text encoding error")
+    try:
+        with open(path, "wb") as output:
+            output.write(data)
     except (IOError, OSError) as error:
         if error.errno == errno.ENOENT:
             raise CLIError("output directory does not exist")

@@ -1,10 +1,50 @@
+import logging
+import re
+
 from ..buffer import Buffer
 from ..constants import WHITESPACES, EOL, DELIMITERS, CR, LF, STRING_ESCAPED, DEFAULT_ENCODING
 from ..types import *
 from ..exceptions import BufferReadError, ParserException
 
+log = logging.getLogger(__name__)
+
+# Byte classes for the tokenizer fast paths. They are built from the character
+# constants so that the bulk scans below always agree with ``is_whitespace``,
+# ``is_delimiter`` and ``is_regular``.
+_SPACE_CHARS = b''.join(re.escape(c) for c in WHITESPACES)
+_DELIMITER_CHARS = b''.join(re.escape(c) for c in DELIMITERS)
+_SPACES = re.compile(b'[' + _SPACE_CHARS + b']+')
+_REGULARS = re.compile(b'[^' + _SPACE_CHARS + _DELIMITER_CHARS + b']+')
+_REGULARS_NO_HASH = re.compile(b'[^' + _SPACE_CHARS + _DELIMITER_CHARS + b'#]+')
+_DIGITS = re.compile(b'[0-9]+')
+_EXPONENT_MARKS = (b'e', b'E')
+_HEX_DIGITS = re.compile(b'[0-9A-Fa-f]+')
+_BLANKS = re.compile(b'[ \t]+')
+_COMMENT_BODY = re.compile(b'[^\r\n]+')
+_STRING_PLAIN = re.compile(b'[^()\\\\\r]+')
+# Shortcuts for ``numeric_or_indirect_reference``, which is tried for every
+# number of an indirect object. ``_REFERENCE`` matches a complete ``n g R``;
+# ``_NOT_A_REFERENCE`` matches a start the reference parser is sure to reject
+# (a number followed by a delimiter, by a decimal point, or by something other
+# than another number, ``R``, a sign or a comment). Anything else takes the
+# general path.
+_REFERENCE = re.compile(
+    b'([0-9]{1,18})[' + _SPACE_CHARS + b']+([0-9]{1,18})[' + _SPACE_CHARS + b']*R')
+_NOT_A_REFERENCE = re.compile(
+    b'[0-9]+(?:[.' + b''.join(re.escape(c) for c in DELIMITERS if c != b'%') + b']'
+    b'|[' + _SPACE_CHARS + b']+[^0-9+%' + _SPACE_CHARS + b'-]'
+    b'|[' + _SPACE_CHARS + b']+[0-9]+[' + _SPACE_CHARS + b']*[^0-9R%' + _SPACE_CHARS + b'])')
+_WHITESPACE_SET = frozenset(WHITESPACES)
+_DELIMITER_SET = frozenset(DELIMITERS)
+_EOL_SET = frozenset(EOL)
+
 # Tells a parser's _stream() to read the declared /Length from the dictionary itself.
 _UNSET = object()
+
+#: Deepest nesting of arrays, dictionaries and literal-string parentheses the parsers accept.
+#: Deeper input raises ParserException instead of exhausting the interpreter stack.
+#: Real documents nest a handful of levels.
+MAX_NESTING_DEPTH = 100
 
 
 class BasicTypesParser(object):
@@ -13,6 +53,8 @@ class BasicTypesParser(object):
     exception_class = ParserException
     indirect_references_allowed = True
     empty_names_allowed = True
+    exponents_allowed = False
+    _depth = 0
 
     def __init__(self, fileobj_or_buffer, offset=0):
         if isinstance(fileobj_or_buffer, Buffer):
@@ -47,7 +89,11 @@ class BasicTypesParser(object):
         return self.buffer.set_state(state)
 
     def reset(self, n):
-        return self.buffer.reset(n)
+        try:
+            return self.buffer.reset(n)
+        except OverflowError:
+            # an offset no file can have, e.g. a startxref of 10**30
+            self.on_parser_error("Offset is out of range")
 
     @property
     def boundary_scan_stats(self):
@@ -69,24 +115,23 @@ class BasicTypesParser(object):
         self.maybe_spaces()
 
     def maybe_spaces(self):
-        while self.is_whitespace:
-            self.next()
+        self.buffer.skip(_SPACES)
 
     def maybe_spaces_or_comments(self):
-        self.maybe_spaces()
+        buffer = self.buffer
+        buffer.skip(_SPACES)
+        if buffer.current != b'%':
+            return ''
         comments = []
-        res = ''
-        while self.current == b'%':
+        while buffer.current == b'%':
             comments.append(self.comment())
-            self.maybe_spaces()
-        if comments:
-            # return multiline comment
-            res = Comment("\n".join(comments))
-        return res
+            buffer.skip(_SPACES)
+        # return multiline comment
+        return Comment("\n".join(comments))
 
     def eol(self):
         """ EOL is either CR or LF or the both """
-        if self.current not in EOL:
+        if self.current is None or self.current not in EOL:
             self.on_parser_error("EOL expected")
         self.maybe_eol()
 
@@ -101,27 +146,30 @@ class BasicTypesParser(object):
 
     @property
     def is_eol(self):
-        return self.current is not None and self.current in EOL
+        return self.buffer.current in _EOL_SET
 
     @property
     def is_whitespace(self):
-        return self.current is not None and self.current in WHITESPACES
+        return self.buffer.current in _WHITESPACE_SET
 
     @property
     def is_delimiter(self):
-        return self.current is not None and self.current in DELIMITERS
+        return self.buffer.current in _DELIMITER_SET
 
     @property
     def is_regular(self):
-        return self.current is not None and not (self.is_whitespace or self.is_delimiter)
+        current = self.buffer.current
+        return current is not None and current not in _WHITESPACE_SET and current not in _DELIMITER_SET
 
     @property
     def is_digit(self):
-        return self.current is not None and self.current in b'0123456789'
+        current = self.buffer.current
+        return current is not None and current in b'0123456789'
 
     @property
     def is_hex_digit(self):
-        return self.current is not None and self.current in b'0123456789ABCDEFabcdef'
+        current = self.buffer.current
+        return current is not None and current in b'0123456789ABCDEFabcdef'
 
     def null(self):
         """
@@ -200,9 +248,8 @@ class BasicTypesParser(object):
         """
         if self.current != b"%":
             self.on_parser_error("% expected")
-        line = b""
-        while not (self.is_eol or self.is_eof):
-            line += self.next()
+        # the body is everything up to (not including) CR, LF or the end of input
+        line = self.next() + self.buffer.take(_COMMENT_BODY)
         if self.is_eol:
             self.eol()
         return Comment(line.decode(DEFAULT_ENCODING))
@@ -249,27 +296,25 @@ class BasicTypesParser(object):
         """
         is_negative = False
         is_integer = True
-        if self.current == b"+":
+        current = self.buffer.current
+        if current == b"+":
             self.next()
-        elif self.current == b"-":
+        elif current == b"-":
             is_negative = True
             self.next()
-        ipart, fpart = b'', b''
+        fpart = b''
 
         # read integer part
-        while self.is_digit:
-            ipart += self.current
-            self.next()
+        ipart = self.buffer.take(_DIGITS)
 
         # read point if exists
-        if self.current == b'.':
+        if self.buffer.current == b'.':
             is_integer = False
             self.next()
-            while self.is_digit:
-                fpart += self.next()
+            fpart = self.buffer.take(_DIGITS)
 
         if not ipart and not fpart:
-            self.on_parser_error("Invalid numeric token")
+            return self._number_without_digits(is_negative)
 
         if not ipart:
             ipart = b'0'
@@ -277,14 +322,45 @@ class BasicTypesParser(object):
             fpart = b'0'
 
         if is_integer:
-            val = int(ipart.decode(DEFAULT_ENCODING))
+            try:
+                val = int(ipart.decode(DEFAULT_ENCODING))
+            except ValueError:
+                # more digits than the interpreter converts (4300 by default)
+                self.on_parser_error("Integer has too many digits")
         else:
             val = Decimal("{}.{}".format(ipart.decode(DEFAULT_ENCODING), fpart.decode(DEFAULT_ENCODING)))
 
         if is_negative:
             val = -val
 
+        if self.exponents_allowed and self.buffer.current in _EXPONENT_MARKS:
+            val = self._exponent(val)
+
         return val
+
+    def _number_without_digits(self, is_negative):
+        """ A sign and/or a decimal point with no digit: ``-.``, ``+-``, ``.``.
+            An error here; content streams read it as 0 (see ``ContentParser``). """
+        self.on_parser_error("Invalid numeric token")
+
+    def _exponent(self, val):
+        """ The number ``val`` is followed by ``e`` or ``E``: read an exponent
+            (``1e5``, ``2.5E-3``) when one follows, otherwise leave it alone. """
+        saved = self.get_state()
+        self.next()
+        sign = self.buffer.current
+        if sign == b'+' or sign == b'-':
+            self.next()
+        digits = self.buffer.take(_DIGITS)
+        if not digits or len(digits) > 3:
+            self.set_state(saved)
+            return val
+        exponent = int(digits)
+        if sign == b'-':
+            exponent = -exponent
+        if exponent >= 0 and isinstance(val, int):
+            return val * 10 ** exponent
+        return Decimal(val).scaleb(exponent)
 
     def non_negative_int(self):
         n = self.numeric()
@@ -328,22 +404,22 @@ class BasicTypesParser(object):
             self.on_parser_error("Name token expected")
         token = b''
         self.next()
-        while self.is_regular:
-            if self.current == b'#':
-                self.next()
-                code = b''
-                for i in range(2):
-                    if not self.is_hex_digit:
-                        break
-                    code += self.next()
-                if len(code) == 2:
-                    # must be exactly 2 characters
-                    token += chr(int(code.decode(DEFAULT_ENCODING), 16)).encode(DEFAULT_ENCODING)
-                else:
-                    # leave as is
-                    token += b'#' + code
+        while True:
+            token += self.buffer.take(_REGULARS_NO_HASH)
+            if self.current != b'#':
+                break
+            self.next()
+            code = b''
+            for i in range(2):
+                if not self.is_hex_digit:
+                    break
+                code += self.next()
+            if len(code) == 2:
+                # must be exactly 2 characters
+                token += chr(int(code.decode(DEFAULT_ENCODING), 16)).encode(DEFAULT_ENCODING)
             else:
-                token += self.next()
+                # leave as is
+                token += b'#' + code
         if not self.empty_names_allowed and not token:
             self.on_parser_error("Empty /Name found")
 
@@ -460,6 +536,52 @@ class BasicTypesParser(object):
             return None
         return length
 
+    def _endstream_scan_limit(self):
+        """ Most bytes to search for ``endstream`` when /Length is unusable (``None``: no limit) """
+        return None
+
+    def _unterminated_stream(self, state, length):
+        """
+        Data of a stream that has no ``endstream`` keyword, or ``None``.
+
+        The parser state is rewound to the first byte of the data, and the
+        data is the first of the following that is available: the declared
+        ``/Length`` bytes when they end before ``endobj``; everything up to
+        the ``endobj`` keyword; everything
+        up to the end of the input (only when the search for ``endstream`` was
+        not limited). The position is left behind the data, so that
+        ``endobj`` follows when the file has it. A warning is logged.
+
+        >>> d = dict(Length=3)
+        >>> BasicTypesParser(b'stream\\nabcdef', 0)._stream(d).stream
+        b'abc'
+        >>> BasicTypesParser(b'stream\\nabc\\nendobj', 0)._stream(dict()).stream
+        b'abc'
+        >>> BasicTypesParser(b'stream\\nabc\\nendobj 5 0 obj', 0)._stream(dict(Length=20)).stream
+        b'abc'
+        >>> BasicTypesParser(b'stream\\nabc\\n', 0)._stream(dict()).stream
+        b'abc'
+        """
+        limit = self._endstream_scan_limit()
+        self.set_state(state)
+        distance = self.buffer.find(b'endobj', max_bytes=limit)
+        if length is not None and (distance < 0 or length <= distance):
+            log.warning("endstream is missing: the data is the declared /Length")
+            return self.read(length)
+        if distance >= 0:
+            log.warning("endstream is missing: the data ends at endobj")
+        elif limit is None:
+            distance = self.buffer.remaining_bytes()
+            if distance is None:
+                return None
+            log.warning("endstream is missing: the data ends with the input")
+        else:
+            return None
+        data = self.read(distance)
+        while data and data[-1:] in EOL:
+            data = data[:-1]
+        return data
+
     def _stream(self, d, declared_length=_UNSET):
         """
         Parses binary data which is part of Stream object itself
@@ -499,6 +621,15 @@ class BasicTypesParser(object):
             self.on_parser_error("stream expected")
         # `stream` keyword must be followed by CR+LF or by LF, but NOT by CR alone
         ch = self.next()
+        if ch == b' ' or ch == b'\t':
+            # Blanks between the keyword and the EOL are not data
+            # (a producer's trailing space); blanks followed by data are.
+            after_blank = self.get_state()
+            self.buffer.skip(_BLANKS)
+            if self.buffer.current == CR or self.buffer.current == LF:
+                ch = self.next()
+            else:
+                self.set_state(after_blank)
         if ch == CR:
             ch = self.next()
         if ch != LF:
@@ -530,12 +661,15 @@ class BasicTypesParser(object):
             self.record_boundary_scan('endstream_fallbacks')
             err_state = self.get_state()
             self.set_state(state)
-            data = self.buffer.read_until(b'endstream')
+            data = self.buffer.read_until(b'endstream', max_bytes=self._endstream_scan_limit())
             if data is None:
-                self.set_state(err_state)
-                self.on_parser_error("endstream expected")
-            while data and data[-1:] in EOL:
-                data = data[:-1]
+                data = self._unterminated_stream(state, length)
+                if data is None:
+                    self.set_state(err_state)
+                    self.on_parser_error("endstream expected")
+            else:
+                while data and data[-1:] in EOL:
+                    data = data[:-1]
 
         if 'Length' not in d:
             # Stream requires /Length. A missing entry is filled with the real data length.
@@ -573,8 +707,11 @@ class BasicTypesParser(object):
         self.next()
         token = b''
         self.maybe_spaces_or_comments()
-        while self.is_hex_digit:
-            token += self.next()
+        while True:
+            digits = self.buffer.take(_HEX_DIGITS)
+            if not digits:
+                break
+            token += digits
             self.maybe_spaces_or_comments()
 
         ch = self.next()
@@ -659,12 +796,19 @@ class BasicTypesParser(object):
         val = b''
         self.next()
         while True:
+            val += self.buffer.take(_STRING_PLAIN)
             ch = self.next()
             if ch is None:
                 self.on_parser_error("Unterminated string")
             if ch == b'(':
                 self.prev()
-                val += b"(" + self.string() + b")"
+                self._depth += 1
+                try:
+                    if self._depth > MAX_NESTING_DEPTH:
+                        self._too_deep()
+                    val += b"(" + self.string() + b")"
+                finally:
+                    self._depth -= 1
             elif ch == b'\\':
                 ch = self.next()
                 if ch is None:
@@ -676,59 +820,74 @@ class BasicTypesParser(object):
                         if self.current is None or self.current not in b"01234567":
                             break
                         code += self.next()
-                    icode = int(code, 8)
-                    # 8 bits values are allowed only
-                    if icode <= 255:
-                        val += bytes([icode])
-                    else:
-                        # leave as is
-                        val += b"\\" + code
+                    # high-order overflow is ignored (ISO 32000-1, 7.3.4.2)
+                    val += bytes([int(code, 8) & 0xFF])
                 elif ch in EOL:
                     # multiline string - just skip
                     self.prev()
                     self.eol()
                 else:
-                    # unescape or leave as is
-                    val += STRING_ESCAPED.get(ch) or (b"\\" + ch)
+                    # a reverse solidus before any other character is ignored
+                    val += STRING_ESCAPED.get(ch, ch)
             elif ch == b')':
                 break
-            else:
-                val += ch
+            elif ch == CR:
+                # a raw CR or CR LF inside a string reads as a single LF
+                if self.current == LF:
+                    self.next()
+                val += LF
         return String(val)
 
     def _get_parser(self):
         method = None
-        if self.current == b'<':
+        current = self.buffer.current
+        if current == b'<':
             method = self.dictionary_or_stream_or_hexstring
-        elif self.current == b'[':
+        elif current == b'[':
             method = self.array
-        elif self.current == b'(':
+        elif current == b'(':
             method = self.string
-        elif self.current == b'n':
+        elif current == b'n':
             method = self.null
-        elif self.current == b'f':
+        elif current == b'f':
             method = self.false
-        elif self.current == b't':
+        elif current == b't':
             method = self.true
-        elif self.current in b'+-.':
+        elif current in b'+-.':
             method = self.numeric
-        elif self.current in b'1234567890':
+        elif current in b'1234567890':
             if self.indirect_references_allowed:
                 method = self.numeric_or_indirect_reference
             else:
                 method = self.numeric
-        elif self.current == b"/":
+        elif current == b"/":
             method = self.name
         return method
+
+    def _too_deep(self):
+        self.on_parser_error(
+            "Objects are nested more than {} levels deep".format(MAX_NESTING_DEPTH))
 
     def object(self):
         val = None
         self.maybe_spaces_or_comments()
+        if self.buffer.current is None:
+            self.on_parser_error("Unexpected end of input")
         method = self._get_parser()
-        if method:
-            val = method()
-        else:
+        if not method:
             self.on_parser_error("Unexpected token")
+        self._depth += 1
+        try:
+            if self._depth > MAX_NESTING_DEPTH:
+                self._too_deep()
+            val = method()
+        except RecursionError:
+            # the interpreter limit is lower than MAX_NESTING_DEPTH allows for
+            if self._depth > 1:
+                raise
+            self._too_deep()
+        finally:
+            self._depth -= 1
         return val
 
     def indirect_reference(self):
@@ -748,6 +907,16 @@ class BasicTypesParser(object):
         return IndirectReference(num, gen)
 
     def numeric_or_indirect_reference(self):
+        buffer = self.buffer
+        data = buffer.data
+        index = buffer.index
+        if 0 <= index < len(data):
+            found = _REFERENCE.match(data, index)
+            if found is not None:
+                buffer.index = found.end()
+                return IndirectReference(int(found.group(1)), int(found.group(2)))
+            if _NOT_A_REFERENCE.match(data, index) is not None:
+                return self.numeric()
         state = self.get_state()
         try:
             val = self.indirect_reference()
@@ -775,9 +944,7 @@ class BasicTypesParser(object):
         if not self.is_regular or self.is_digit:
             self.on_parser_error("Regular non-digit character expected")
 
-        token = b''
-        while self.is_regular:
-            token += self.next()
+        token = self.buffer.take(_REGULARS)
         return Token(token.decode(DEFAULT_ENCODING))
 
     def expected_name(self, value):

@@ -13,7 +13,9 @@
 #include <limits>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
+#include <tuple>
 
 namespace mw {
 namespace bspline {
@@ -37,6 +39,7 @@ std::atomic<int> g_length_bits{LENGTH_BITS};
 std::atomic<int> g_image_key_probe{0};
 std::atomic<int> g_routine_probe{0};
 std::atomic<double> g_same_edge_near{NEAR_LENGTHS};
+std::atomic<bool> g_cost_rule{true};
 // The routine bit: w[0]'s top bit, which no general key sets (its exponent,
 // eligibility and two 25-bit types fill bits 0..62).
 constexpr uint64_t ROUTINE_BIT = uint64_t(1) << 63;
@@ -58,6 +61,7 @@ constexpr int LEVEL_HEIGHT_BITS = 44;
 struct Bands {
     std::vector<int64_t> lo, hi;
     int64_t image_edge_pairs = 0;
+    FillCost cost;  // THE COST RULE's counts
 };
 
 bool bit(const std::vector<uint64_t> &b, int64_t c) {
@@ -99,6 +103,57 @@ std::pair<uint64_t, uint64_t> length_type(double h) {
     double inv;
     quantum(h, lb, e, inv);
     return {static_cast<uint64_t>(std::llround(h * inv)), static_cast<uint64_t>(e + 2200) | (uint64_t(1) << 32)};
+}
+
+// THE COST RULE's counts (the header's): each pair's order by the ladder's
+// selector on the census's own lengths and centres, summed in integers so
+// the counts are the same however the rows are shared out.
+FillCost count_cost(const Geometry &g, const std::vector<double> &len, const std::vector<double> &mid,
+                    const FamilyPlan &f) {
+    FillCost c;
+    const int64_t n = g.n;
+    const size_t nt = g.thresholds.size();
+    auto node_pairs = [&](int64_t o, int64_t s) -> int64_t {
+        const double *a = &mid[3 * static_cast<size_t>(o)], *b = &mid[3 * static_cast<size_t>(s)];
+        const double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        const double ratio = std::sqrt(dx * dx + dy * dy + dz * dz) /
+                             std::max(len[static_cast<size_t>(o)], len[static_cast<size_t>(s)]);
+        int64_t q = g.orders[0];
+        for (size_t t = 0; t < nt; t++)
+            if (ratio >= g.thresholds[t]) q = g.orders[t + 1];
+        return q * q;
+    };
+    int64_t all = 0, off = 0;
+#pragma omp parallel for reduction(+ : all, off) schedule(static)
+    for (int64_t o = 0; o < n; o++)
+        for (int64_t s = 0; s < n; s++) {
+            const int64_t q2 = node_pairs(o, s);
+            all += q2;
+            if (g.edge[o] != g.edge[s]) off += q2;
+        }
+    int64_t reps = 0;
+    const int64_t ng = static_cast<int64_t>(f.groups.size());
+#pragma omp parallel for reduction(+ : reps) schedule(dynamic)
+    for (int64_t gi = 0; gi < ng; gi++) {
+        const pair_reuse::Group &G = f.groups[static_cast<size_t>(gi)];
+        for (int32_t o : G.obs)
+            for (int32_t s : G.src) reps += node_pairs(o, s);
+    }
+    std::set<std::tuple<int64_t, uint64_t, uint64_t>> kinds;
+    for (int64_t e0 = 0; e0 < n;) {
+        int64_t e1 = e0;
+        while (e1 < n && g.edge[e1] == g.edge[e0]) e1++;
+        kinds.insert({e1 - e0, bits(g.edge_h[e0]), bits(g.a[e0])});
+        c.edges++;
+        e0 = e1;
+    }
+    c.counted = true;
+    c.pairs = n * n;
+    c.kernel_all = all;
+    c.kernel_off = off;
+    c.kernel_reps = reps;
+    c.edge_kinds = static_cast<int64_t>(kinds.size());
+    return c;
 }
 
 void build(const Geometry &g, Plan &plan_ref) {
@@ -332,6 +387,7 @@ void build(const Geometry &g, Plan &plan_ref) {
         e0 = e1;
     }
     bands->image_edge_pairs = level_pairs;
+    if (!image && g.orders.size() == g.thresholds.size() + 1) bands->cost = count_cost(g, len, mid, f);
     plan->ext_bytes = 16 * static_cast<size_t>(n);
     plan->ext = bands;
     plan->budget_bytes = pair_reuse::held_bytes(*plan);
@@ -356,6 +412,8 @@ std::string fingerprint_of(const Geometry &g) {
     put(s, pair_reuse::cap_key());
     put(s, static_cast<int64_t>(g.thresholds.size()));
     for (double t : g.thresholds) put(s, t);
+    put(s, static_cast<int64_t>(g.orders.size()));
+    for (int64_t q : g.orders) put(s, q);
     put(s, g.group_i != nullptr);
     put(s, g.b_src != nullptr);
     s.append(reinterpret_cast<const char *>(g.seg_l), static_cast<size_t>(3 * g.n) * sizeof(double));
@@ -457,6 +515,27 @@ std::shared_ptr<const Plan> plan_of_classes(const int32_t *cls, int64_t n) {
     }
     pair_reuse::detail::finish(f, reps, 0, POLICY);
     return plan;
+}
+
+void set_cost_rule(bool on) { g_cost_rule.store(on); }
+bool cost_rule() { return g_cost_rule.load(); }
+
+FillCost fill_cost(const Plan &p) {
+    const Bands *b = static_cast<const Bands *>(p.ext.get());
+    return b == nullptr ? FillCost() : b->cost;
+}
+
+std::string repay_reason(const Plan &p, bool tensor, bool off_edge_only) {
+    const FillCost c = fill_cost(p);
+    if (!c.counted || !g_cost_rule.load()) return std::string();
+    const double served = static_cast<double>(c.kernel_reps) + COPY_NODE_PAIRS * static_cast<double>(c.pairs) +
+                          EDGE_NODE_PAIRS * static_cast<double>(c.edges);
+    const double declined = static_cast<double>(tensor && off_edge_only ? c.kernel_off : c.kernel_all) +
+                            EDGE_NODE_PAIRS * static_cast<double>(tensor ? c.edge_kinds : c.edges);
+    if (served < declined) return std::string();
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "the plan would cost more than it saves (est. %.2fx the fill)", served / declined);
+    return buf;
 }
 
 int64_t same_edge_pairs(const Plan &p) { return p.fam.empty() ? 0 : p.fam[0].apart_pairs; }
@@ -617,6 +696,7 @@ std::string remainder_fingerprint(const RemainderPlanGeometry &g) {
     put(s, g_plan_allowance.load());
     put(s, g_remainder_key_probe.load());
     put(s, pair_reuse::cap_key());
+    put(s, static_cast<int32_t>(g_cost_rule.load()));  // the sample's switch
     put(s, g.ground_z);
     s.append(reinterpret_cast<const char *>(g.seg_l), static_cast<size_t>(3 * g.n) * sizeof(double));
     s.append(reinterpret_cast<const char *>(g.seg_r), static_cast<size_t>(3 * g.n) * sizeof(double));
@@ -641,6 +721,38 @@ std::string remainder_cap_reason(int64_t n) {
                   static_cast<long long>(pair_reuse::class_cap(pairs)), static_cast<long long>(pairs),
                   pair_reuse::cap_compression());
     return buf;
+}
+
+// THE SAMPLE (momwire#2159, B20; `remainder_plan_for`'s block comment): the
+// classes a fixed draw of the remainder's ordered pairs bounds from below, as
+// `pair_reuse::floor_of` does, every count taken SAMPLE_SIGMAS low: the own
+// pairs (each its own class), and the shared pairs' classes, the lesser of
+// their pairs and 1 / q, q the collision rate taken high. True when that
+// floor already passes the cap, so the census would decline too.
+constexpr int64_t REMAINDER_SAMPLE_MIN_PAIRS = 480000;
+// The draw's size: 16 sqrt(pairs), so that a deck whose only repeat is
+// reciprocity (classes of two ordered pairs) expects about 256 collisions,
+// enough for the floor, taken two sigma low, to pass the cap; at most the
+// shared SAMPLE_DRAWS. Its cost follows the draws (about 0.8 ms at 11,000).
+int64_t remainder_sample_draws(int64_t pairs) {
+    const double d = 16.0 * std::sqrt(static_cast<double>(pairs));
+    return std::min<int64_t>(pair_reuse::SAMPLE_DRAWS, static_cast<int64_t>(std::ceil(d)));
+}
+bool remainder_sampled_poor(const pair_reuse::Sample &s, int64_t cap_pairs) {
+    if (s.draws <= 0) return false;
+    const double sig = pair_reuse::SAMPLE_SIGMAS, draws = static_cast<double>(s.draws);
+    const auto low = [&](int64_t k) {
+        const double x = static_cast<double>(k);
+        return s.pairs * std::max(0.0, x - sig * std::sqrt(x)) / draws;
+    };
+    double floor = low(s.own);
+    if (s.shared >= 2) {
+        const double d = static_cast<double>(s.collisions);
+        const double draw_pairs = 0.5 * static_cast<double>(s.shared) * static_cast<double>(s.shared - 1);
+        const double q_hi = (d + sig * std::sqrt(d) + 1.0) / draw_pairs;
+        floor += std::min(low(s.shared), 1.0 / q_hi);
+    }
+    return floor > static_cast<double>(pair_reuse::class_cap(cap_pairs));
 }
 
 void build_remainder(const RemainderPlanGeometry &g, Plan &plan) {
@@ -733,6 +845,10 @@ void build_remainder(const RemainderPlanGeometry &g, Plan &plan) {
     pol.rep_rows = 0;  // the kernel evaluates the representatives
     pol.cap_pairs = remainder_cap_pairs(n);
     FamilyPlan &f = plan.fam[0];
+    // THE SAMPLE: a deck the cap would decline declines before its census.
+    if (g_cost_rule.load() && n * n >= REMAINDER_SAMPLE_MIN_PAIRS &&
+        remainder_sampled_poor(pair_reuse::sample<RW>(f.spec, remainder_sample_draws(n * n), key), pol.cap_pairs))
+        return no(remainder_cap_reason(n));
     int64_t peak = 0;
     const Outcome out = pair_reuse::census<RW>(f, pol, std::numeric_limits<int64_t>::max(), peak, key);
     plan.census_peak_bytes = maps_bytes + peak;

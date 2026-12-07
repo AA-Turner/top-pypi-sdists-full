@@ -5,6 +5,7 @@ use squawk_fmt::FormatOptions;
 use squawk_fmt::validation::assert_valid_format;
 use squawk_syntax::SyntaxKind;
 use squawk_syntax::ast::{self, AstNode};
+use std::fmt::Write;
 
 #[dir_test(
     dir: "$CARGO_MANIFEST_DIR/tests/before",
@@ -150,6 +151,30 @@ fn configurable_width() {
     select
       first_column,
       second_column;
+    ");
+}
+
+#[test]
+fn empty_delimiters_at_narrow_width() {
+    let sql = "select count(*) over (), json_object(), json_array(), overlay(), substring() from t window w as ();\n";
+    let options = squawk_fmt::FormatOptions {
+        width: 5,
+        ..Default::default()
+    };
+
+    let formatted = squawk_fmt::fmt_str(sql, options).unwrap();
+    assert_valid_format(sql, &formatted, options);
+    assert_snapshot!(formatted, @"
+    select
+      count(
+        *
+      ) over (),
+      json_object(),
+      json_array(),
+      overlay(),
+      substring()
+    from t
+    window w as ();
     ");
 }
 
@@ -328,6 +353,22 @@ select * from graph_table(g match (a)-> /* c */ {1, 3}(b) columns (a.id));
     ");
     }
 
+    #[test]
+    fn trailing_whitespace() {
+        assert_snapshot!(validation_diagnostic("select f(\n  \n);"), @"
+        error: trailing whitespace
+          |
+        2 |   
+          | ^^
+        ");
+        assert_snapshot!(validation_diagnostic("select 1;  \nselect 2;"), @"
+        error: trailing whitespace
+          |
+        1 | select 1;  
+          |          ^^
+        ");
+    }
+
     /// Block comments must have whitespace between them.
     #[test]
     fn between_block_comments() {
@@ -451,4 +492,42 @@ select 1 /* c */;
       |                                              ^^^^^^^
     ");
     }
+}
+
+#[dir_test(
+    dir: "$CARGO_MANIFEST_DIR/tests/before",
+    glob: "*.sql",
+)]
+fn fmt_keeps_interleaved_comments(fixture: Fixture<&str>) {
+    let content = with_interleaved_comments(fixture.into_content());
+    let formatted = squawk_fmt::fmt_str(&content, FormatOptions::default()).unwrap();
+    assert_valid_format(&content, &formatted, FormatOptions::default());
+}
+
+fn with_interleaved_comments(text: &str) -> String {
+    use squawk_lexer::TokenKind;
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut offset = 0;
+    let mut n = 0;
+    let mut prev_ends_line = true;
+    let mut prev_is_literal = false;
+    for token in squawk_lexer::tokenize(text) {
+        let len = token.len as usize;
+        let slice = &text[offset..offset + len];
+        let continues_string = prev_is_literal && slice.contains(['\n', '\r']);
+        if token.kind == TokenKind::Whitespace && !prev_ends_line && !continues_string {
+            n += 1;
+            write!(out, " /* c{n} */").unwrap();
+        }
+        if token.kind != TokenKind::Whitespace {
+            prev_ends_line = matches!(
+                token.kind,
+                TokenKind::LineComment | TokenKind::PsqlCommand { .. }
+            );
+            prev_is_literal = matches!(token.kind, TokenKind::Literal { .. });
+        }
+        out.push_str(slice);
+        offset += len;
+    }
+    out
 }

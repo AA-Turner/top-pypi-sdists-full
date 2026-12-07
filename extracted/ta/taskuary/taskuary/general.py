@@ -209,7 +209,9 @@ def provider_down(e) -> str:
     A turn cut part-way (clipool.Unfinished: its own limit, a timeout, a stop) is never one: its work may have run, so it is never run again
     by itself (the owner's ruling: a cut turn is not resumed automatically) - it is said once, and his next line carries its conversation on."""
     import requests
-    from . import agents, clipool, harness, llm
+    from . import agents, clipool, harness, llm, sandboxsetup
+    # ...A START THAT WAITS FOR ITS WALL (sandbox.WallError: not set up yet, or not buildable now): queued, its why said, Set up on the card
+    if (w := sandboxsetup.held(e)): return w
     for e in _chain(e):
         # ...AN AI CARD'S HARNESS NOT RUNNING HERE (harness.NotReady: missing, installing, failing to start) waits for the card's own Install or
         # Update, said in the card's line - never run on the card's endpoint around it (the owner, 2026-12-01)
@@ -225,27 +227,31 @@ def provider_down(e) -> str:
         if isinstance(e, requests.ConnectionError): return DOWN[3]
     return ''
 def _until(e): return next((x.until for x in _chain(e) if getattr(x, 'until', None) is not None), None)
-def queue_retry(store, tid: int, e, why: str, fresh: bool = False, soon: bool = False) -> str:
+def queue_retry(store, tid: int, e, why: str, fresh: bool = False, soon: bool = False, turn: str = RETRY_TURN, agent: str = 'assistant') -> str:
     """The turn queued for its next try (the start queue's row, Turn RETRY_TURN) -> the one line the chat holds. `fresh`: his own line or Try
     again failed - a new round of tries. Past RETRY_WAITS the queue lets go, and the line says Try again is his. `soon`: tried at once - another
-    AI stands in for the one that failed (GeneralSession._moved_off)."""
+    AI stands in for the one that failed (GeneralSession._moved_off). `turn` None: a coding session's start, which the drain starts again
+    (terminal.start_on_task) - its row the start queue's own, `agent` its role."""
     from datetime import datetime, timedelta
     from . import blackboard
     from . import harness
     q = store.get_dispatch(tid) or {}
-    n = 1 if fresh or q.get('Turn') != RETRY_TURN else int(q.get('Attempts') or 0) + 1
+    n = 1 if fresh or q.get('Turn') != turn or q.get('State') != 'retrying' else int(q.get('Attempts') or 0) + 1
     # ...A TASK WAITING ON ITS CARD'S HARNESS never stops waiting: its press on the card starts it (harness.ready_again), and its line says so
     if (card := next((x for x in _chain(e) if isinstance(x, harness.NotReady)), None)):
         harness.WAITING[int(tid)] = card.cid; n = min(n, len(RETRY_WAITS))
+    # ...nor one that waits for its wall: tried on the clock, and at once at his Set up (sandboxsetup.ready_again)
+    from . import sandboxsetup
+    if sandboxsetup.held(e): sandboxsetup.WAITING.add(int(tid)); n = min(n, len(RETRY_WAITS))
     if n > len(RETRY_WAITS):
         store.clear_dispatch(tid)
         return f'{why} - it was tried {n} times. Try again when you want one more try.'
     wait = 1 if soon else RETRY_WAITS[n - 1]
     if not soon and (until := _until(e)): wait = max(wait, (until - datetime.now()).total_seconds())
     at = datetime.now() + timedelta(seconds=wait)
-    store.enqueue_dispatch(tid, None, 'assistant', why, turn=RETRY_TURN)
+    store.enqueue_dispatch(tid, None, agent, why, turn=turn)
     store._exec("UPDATE dispatchq SET Turn=?, Attempts=?, LastError=?, NextAt=?, State='retrying' WHERE TaskId=?",
-                (RETRY_TURN, n, why, at.isoformat(sep=' ', timespec='seconds'), tid))
+                (turn, n, why, at.isoformat(sep=' ', timespec='seconds'), tid))
     blackboard.drain_later(store, wait + 0.5)
     return retry_said(why, None if soon else at, tid)
 def retry_said(why: str, at, tid=None) -> str:
@@ -617,7 +623,7 @@ def _failed(store, pick: str) -> bool:
     return p.startswith('cli:') and hub_agents.cli_tests(store).get(p[4:]) is False and not hub_agents.owners_pick(store, p)
 
 
-REPLY_TOOL_CLIS = ('claude', 'codex')       # the CLIs agenttools.session_args wires Taskuary's tools into
+REPLY_TOOL_CLIS = ('claude', 'codex')       # the CLIs agenttools.session_args wires Taskuary's tools into on their command line (and over ACP: wired)
 
 def _cli_of_pick(store, pick: str) -> str:
     "The CLI family a `cli:` pick runs - 'codex' - read off the row it launches."
@@ -2495,6 +2501,10 @@ class GeneralSession:
             # ...the END is the turn's news, never the answer to the press that started it: the turn runs in that request's context (live.TAB),
             # and a wake-up naming his tab as its writer made that tab's rail wait out its own writes' window (~1.5 s) over a finished turn
             if flipped: handraise.moved(int(tid)) if self.busy else contextvars.Context().run(handraise.moved, int(tid))
+            # ...and a session that let go leaves its chat at rest: what came in under the turn, the cards, written by the one worker (chatlog.rest)
+            if flipped and not self.busy and (st := self.__dict__.get('store')) is not None:
+                from . import chatlog
+                chatlog.advance_soon(st, int(tid), whole=chatlog.REST)
         except Exception as e: logger.debug(f'general: run-tail not sent for task {tid}: {e}')
     label = 'Agent'                     # how a task's agent is named everywhere (kinds.SHOWN)
     agent = 'assistant'
@@ -3122,12 +3132,14 @@ class GeneralSession:
             from . import capabilities
             told = not is_dock(self.store.get_task(self.task_id)) and _origin_of(self.store, self.task_id) != 'stranger'
             if told and run.startswith('cli:'): late.append(capabilities.fact(self.store, 'all' if hands else 'look', self.pick))
-            # ...ITS TOOLS ARE HOW IT ACTS (agenttools.session_args: Claude and Codex, with hands, on the owner's task): each says how it is used.
-            # A session with none of Taskuary's tools writes its acts as marks in its answer instead (marker_lines) - its only road
-            from .agenttools import STRANGER_CLIS
-            tooled = hands and _cli_of_pick(self.store, run) in (STRANGER_CLIS if _origin_of(self.store, self.task_id) == 'stranger' else REPLY_TOOL_CLIS)
+            # ...ITS TOOLS ARE HOW IT ACTS (agenttools.wired: Claude and Codex on any road, every other CLI over ACP's mcpServers, with hands, on
+            # the owner's task): each says how it is used. A session with none of Taskuary's tools writes its acts as marks in its answer instead
+            # (marker_lines) - its only road
+            from .agenttools import STRANGER_CLIS, wired
+            cli_ = _cli_of_pick(self.store, run)
+            tooled = hands and (cli_ in STRANGER_CLIS if _origin_of(self.store, self.task_id) == 'stranger' else wired(cli_))
             # ...and one launched to read only has its card tool where its CLI is wired for it (agenttools.card_argv)
-            carded = tooled or (run.startswith('cli:') and _cli_of_pick(self.store, run) in REPLY_TOOL_CLIS)
+            carded = tooled or (run.startswith('cli:') and cli_ in REPLY_TOOL_CLIS)
             markers = '' if carded or is_dock(self.store.get_task(self.task_id)) else marker_lines(self.store, self.task_id, hands, run.startswith('cli:'))
             # ...and only what it was told is read off its answer as its acts (_file): words are no question from a session with ask_owner
             self.worded = bool(markers) and not api_hands
@@ -3775,7 +3787,7 @@ def _opening_moved(tid):
 OPENING = _Opening()
 # ...EVERY KIND'S START IN FLIGHT, one mark (the owner, 2026-11-10: "coding and general use the same code when it comes to interactions so there
 # should be no difference"): a coding task's reopening held a set of its own (ingest's CODING_OPENING), and the pages read neither the same way
-PRESSED = {}                 # task id -> when the owner pressed the line that started the turn in flight: that turn's clock (line_state)
+PRESSED = {}                 # task id -> when the owner pressed the line that started the turn in flight: that turn's clock (turn_started)
 STOP_ASKED = {}              # task id -> when: his Stop on a turn still starting (stop_turn, send_prompt) - a new press of his clears it
 STOP_KEEPS = 120             # ...seconds such a stop is kept for the turn it was pressed on
 def stop_asked(tid: int) -> bool:
@@ -3911,19 +3923,6 @@ def turn_started(tid: int):
     "The clock of the turn at work: from the press that began it (PRESSED), else the session's own start of it."
     s = _live_of(tid)
     return PRESSED.get(tid) or getattr(s, 'turn_at', 0) or (getattr(s, 'last', 0) if getattr(s, 'busy', False) else 0) or None
-
-
-def line_state(store, tid: int, rows: list = None, was: bool = False) -> dict:
-    """WHAT EVERY CHAT DRAWS OF THE OWNER'S LINES AND THE TURN THEY ASKED FOR, for every kind of agent - one function, both payloads (the owner,
-    2026-11-10: "IT should not say waiting on top of the prompt only under it and it should happen right away"): `working` - a start in flight
-    for an accepted line (OPENING) or a turn at work; `turnStarted` - that turn's clock, from the press (PRESSED) where a press began it; and
-    `waiting` - the lines kept for the agent (wait_line) that no turn has taken, each once. `rows`: the lines already read by the caller, read
-    BEFORE what a turn turns them into (send_prompt's take, a session's record) - a line moves from one to the other, never through neither.
-    `was`: at_work read BEFORE the caller read the conversation - a turn that ended between the two reads is still at work in this one, its
-    answer not in what was read: read only after, the payload drew his line with no answer under it and nothing at work (CI, 2026-11-10)."""
-    s = _live_of(tid)
-    at = PRESSED.get(tid) or (getattr(s, 'turn_at', 0) or getattr(s, 'last', 0) if _at_work(s) else 0) or None
-    return {'working': was or starting(tid) or _at_work(s), 'turnStarted': at, 'waiting': waiting_lines(store, tid) if rows is None else rows}
 
 
 def kept_held(ref: str, out) -> str:

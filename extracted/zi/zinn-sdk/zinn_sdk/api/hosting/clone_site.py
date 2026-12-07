@@ -103,7 +103,10 @@ def sync_detailed(
 ) -> Response[Error | SiteCloneAccepted]:
     """Copy this site onto a new domain, as a new site.
 
-     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
+     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
     this site's files and database, and restores that copy onto the new site once it has finished being
     built — then points the copy's stored web addresses (a WordPress database names its own URLs) at the
     new domain. This site is only read, never changed.
@@ -160,7 +163,10 @@ def sync(
 ) -> Error | SiteCloneAccepted | None:
     """Copy this site onto a new domain, as a new site.
 
-     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
+     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
     this site's files and database, and restores that copy onto the new site once it has finished being
     built — then points the copy's stored web addresses (a WordPress database names its own URLs) at the
     new domain. This site is only read, never changed.
@@ -212,7 +218,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCloneAccepted]:
     """Copy this site onto a new domain, as a new site.
 
-     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
+     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
     this site's files and database, and restores that copy onto the new site once it has finished being
     built — then points the copy's stored web addresses (a WordPress database names its own URLs) at the
     new domain. This site is only read, never changed.
@@ -267,7 +276,10 @@ async def asyncio(
 ) -> Error | SiteCloneAccepted | None:
     """Copy this site onto a new domain, as a new site.
 
-     Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
+     P3-078: on a WordPress multisite network copying the site is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    Creates a new site on the same plan, product line, stack and region as this one, takes a copy of
     this site's files and database, and restores that copy onto the new site once it has finished being
     built — then points the copy's stored web addresses (a WordPress database names its own URLs) at the
     new domain. This site is only read, never changed.

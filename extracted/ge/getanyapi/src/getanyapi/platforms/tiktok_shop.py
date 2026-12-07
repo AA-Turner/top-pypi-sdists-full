@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -65,7 +66,7 @@ class TiktokShopProductInput(TypedDict, total=False):
     region: NotRequired[str]
     """Two-letter country code for the proxy location used to access region-specific products (e.g. US, GB, FR). Defaults to US."""
     requireFields: NotRequired[
-        list[Literal["brand", "name", "specifications", "value"]]
+        list[Literal["brand", "name", "specifications", "value"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `brand`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a product that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -87,7 +88,7 @@ class TiktokShopProductReviewsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     region: NotRequired[str]
     """Two-letter country code of the product's shop region (e.g. US). Strongly recommended for correct results."""
-    requireFields: NotRequired[list[Literal["rating"]]]
+    requireFields: NotRequired[list[Literal["rating"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `rating`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be empty on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -128,7 +129,7 @@ class TiktokShopSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Search keyword for TikTok Shop products (e.g. wireless earbuds)."""
-    requireFields: NotRequired[list[Literal["currency", "reviewCount"]]]
+    requireFields: NotRequired[list[Literal["currency", "reviewCount"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `currency`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a product that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -166,7 +167,9 @@ class TiktokShopShopProductsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     region: NotRequired[str]
     """Two-letter country code of the store's market (e.g. US)."""
-    requireFields: NotRequired[list[Literal["productCount", "shopRating", "soldCount"]]]
+    requireFields: NotRequired[
+        list[Literal["productCount", "shopRating", "soldCount"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `shopRating`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a store that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sortBy: NotRequired[Literal["top", "new_releases"]]
     """Product ordering within the store. Default: top."""
@@ -716,7 +719,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.categories", dict(input), options
         )
-        return RunResult[TiktokShopCategoriesData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopCategoriesData)
 
     def creator(
         self,
@@ -736,7 +739,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.creator", dict(input), options
         )
-        return RunResult[TiktokShopCreatorData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopCreatorData)
 
     def product(
         self,
@@ -755,7 +758,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.product", dict(input), options
         )
-        return RunResult[TiktokShopProductData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopProductData)
 
     def product_reviews(
         self,
@@ -774,7 +777,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.product_reviews", dict(input), options
         )
-        return RunResult[TiktokShopProductReviewsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopProductReviewsData)
 
     def search(
         self,
@@ -793,7 +796,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.search", dict(input), options
         )
-        return RunResult[TiktokShopSearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopSearchData)
 
     def search_suggestions(
         self,
@@ -812,7 +815,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.search_suggestions", dict(input), options
         )
-        return RunResult[TiktokShopSearchSuggestionsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopSearchSuggestionsData)
 
     def shop_products(
         self,
@@ -831,7 +834,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.shop_products", dict(input), options
         )
-        return RunResult[TiktokShopShopProductsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopShopProductsData)
 
     def iter_shop_products(
         self,
@@ -873,7 +876,7 @@ class TiktokShopNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.user_showcase", dict(input), options
         )
-        return RunResult[TiktokShopUserShowcaseData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopUserShowcaseData)
 
     def iter_user_showcase(
         self,
@@ -922,7 +925,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.categories", dict(input), options
         )
-        return RunResult[TiktokShopCategoriesData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopCategoriesData)
 
     async def creator(
         self,
@@ -942,7 +945,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.creator", dict(input), options
         )
-        return RunResult[TiktokShopCreatorData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopCreatorData)
 
     async def product(
         self,
@@ -961,7 +964,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.product", dict(input), options
         )
-        return RunResult[TiktokShopProductData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopProductData)
 
     async def product_reviews(
         self,
@@ -980,7 +983,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.product_reviews", dict(input), options
         )
-        return RunResult[TiktokShopProductReviewsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopProductReviewsData)
 
     async def search(
         self,
@@ -999,7 +1002,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.search", dict(input), options
         )
-        return RunResult[TiktokShopSearchData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopSearchData)
 
     async def search_suggestions(
         self,
@@ -1018,7 +1021,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.search_suggestions", dict(input), options
         )
-        return RunResult[TiktokShopSearchSuggestionsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopSearchSuggestionsData)
 
     async def shop_products(
         self,
@@ -1037,7 +1040,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.shop_products", dict(input), options
         )
-        return RunResult[TiktokShopShopProductsData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopShopProductsData)
 
     def iter_shop_products(
         self,
@@ -1079,7 +1082,7 @@ class AsyncTiktokShopNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok_shop.user_showcase", dict(input), options
         )
-        return RunResult[TiktokShopUserShowcaseData].model_validate(raw)
+        return parse_run_result(raw, TiktokShopUserShowcaseData)
 
     def iter_user_showcase(
         self,

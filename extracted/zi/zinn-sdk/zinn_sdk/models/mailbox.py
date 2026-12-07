@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.mailbox_archive_state import MailboxArchiveState
 from ..models.mailbox_status import MailboxStatus
 from ..types import UNSET, Unset
 
@@ -38,6 +39,11 @@ class Mailbox:
 
             A client should hide those two actions on a `system_managed` mailbox rather than offer them and report the
             refusal, and should explain why the mailbox is there.
+        archive_available (bool): Whether this mailbox's mail server can keep a mail archive (P4-070). The archive extra
+            (`mailbox_archive`) is offered only when this is `true`; buying it for a mailbox where it is `false` is refused.
+        archive_state (MailboxArchiveState): The mailbox's archive. `on`: a read-only copy of every message the mailbox
+            receives is being kept. `stopped`: the extra ended, nothing new is copied and the copy is kept read-only until
+            `archive_kept_until`, then deleted; buying it again before then resumes the same archive. `off`: no archive.
         created_at (datetime.datetime):
         usage_checked_at (datetime.datetime | None | Unset): When the backend was last asked. `null` until the first
             sweep sees it.
@@ -54,6 +60,7 @@ class Mailbox:
             While it is off, `setMailboxRecovery` answers `422`.
         migration_access_until (datetime.datetime | None | Unset): A move may copy mail INTO this mailbox until then (an
             import credential our team issued); `null` when there is none. Never who, never the credential.
+        archive_kept_until (datetime.datetime | None | Unset): When a `stopped` archive is deleted; `null` otherwise.
     """
 
     id: UUID
@@ -66,6 +73,8 @@ class Mailbox:
     receive_enabled: bool
     status: MailboxStatus
     system_managed: bool
+    archive_available: bool
+    archive_state: MailboxArchiveState
     created_at: datetime.datetime
     usage_checked_at: datetime.datetime | None | Unset = UNSET
     send_suspended_at: datetime.datetime | None | Unset = UNSET
@@ -75,6 +84,7 @@ class Mailbox:
     recovery_verified: bool | Unset = UNSET
     self_reset_available: bool | Unset = UNSET
     migration_access_until: datetime.datetime | None | Unset = UNSET
+    archive_kept_until: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -97,6 +107,10 @@ class Mailbox:
         status = self.status.value
 
         system_managed = self.system_managed
+
+        archive_available = self.archive_available
+
+        archive_state = self.archive_state.value
 
         created_at = self.created_at.isoformat()
 
@@ -140,6 +154,14 @@ class Mailbox:
         else:
             migration_access_until = self.migration_access_until
 
+        archive_kept_until: None | str | Unset
+        if isinstance(self.archive_kept_until, Unset):
+            archive_kept_until = UNSET
+        elif isinstance(self.archive_kept_until, datetime.datetime):
+            archive_kept_until = self.archive_kept_until.isoformat()
+        else:
+            archive_kept_until = self.archive_kept_until
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -154,6 +176,8 @@ class Mailbox:
                 "receive_enabled": receive_enabled,
                 "status": status,
                 "system_managed": system_managed,
+                "archive_available": archive_available,
+                "archive_state": archive_state,
                 "created_at": created_at,
             }
         )
@@ -173,6 +197,8 @@ class Mailbox:
             field_dict["self_reset_available"] = self_reset_available
         if migration_access_until is not UNSET:
             field_dict["migration_access_until"] = migration_access_until
+        if archive_kept_until is not UNSET:
+            field_dict["archive_kept_until"] = archive_kept_until
 
         return field_dict
 
@@ -198,6 +224,10 @@ class Mailbox:
         status = MailboxStatus(d.pop("status"))
 
         system_managed = d.pop("system_managed")
+
+        archive_available = d.pop("archive_available")
+
+        archive_state = MailboxArchiveState(d.pop("archive_state"))
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -277,6 +307,23 @@ class Mailbox:
 
         migration_access_until = _parse_migration_access_until(d.pop("migration_access_until", UNSET))
 
+        def _parse_archive_kept_until(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                archive_kept_until_type_0 = datetime.datetime.fromisoformat(data)
+
+                return archive_kept_until_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        archive_kept_until = _parse_archive_kept_until(d.pop("archive_kept_until", UNSET))
+
         mailbox = cls(
             id=id,
             address=address,
@@ -288,6 +335,8 @@ class Mailbox:
             receive_enabled=receive_enabled,
             status=status,
             system_managed=system_managed,
+            archive_available=archive_available,
+            archive_state=archive_state,
             created_at=created_at,
             usage_checked_at=usage_checked_at,
             send_suspended_at=send_suspended_at,
@@ -297,6 +346,7 @@ class Mailbox:
             recovery_verified=recovery_verified,
             self_reset_available=self_reset_available,
             migration_access_until=migration_access_until,
+            archive_kept_until=archive_kept_until,
         )
 
         mailbox.additional_properties = d

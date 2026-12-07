@@ -16,6 +16,7 @@ agent about a row or an archived session (begin, say, read); POST /rem/review
 records the owner's verdict on a review in 问题与关联 (reviews.decide); POST /rem/sender
 ignores one mail sender from Today and the night's drafts, or undoes it (threads.ignore_sender);
 POST /rem/direct-send sets one person's send policy, the owner's own Direct send line (direct_send.set_tier);
+POST /rem/policy sets one topic for one counterpart to flow by itself, ask first or never (policy_view.edit);
 POST /rem/translate-all starts, follows or stops translating every page (translate.every_page).
 POST /rem/investigate runs `co rem investigate PAGE --enrich` (or its quick and rewrite levels) for the
 Investigate button, follows it step by step, and undoes it or accepts or discards a rewrite (page_runs).
@@ -26,9 +27,12 @@ page polls the same POST until it is ready or failed.
 """
 
 import asyncio
+import gzip
 import hmac
 import json
-from urllib.parse import parse_qs, urlsplit
+import re
+import time
+from urllib.parse import parse_qs, quote, urlsplit
 
 from ..asgi.http import read_body
 
@@ -39,12 +43,30 @@ SECURITY_HEADERS = [[b"cache-control", b"no-store"], [b"x-frame-options", b"DENY
                     [b"referrer-policy", b"no-referrer"], [b"x-content-type-options", b"nosniff"]]
 # One translation per (notebook, page, language) at a time; the Host runs one worker.
 TASKS: dict[tuple, asyncio.Task] = {}
+# Last monotonic timestamp an authenticated browser reader hit this Host per notebook root,
+# used to avoid opening duplicate tabs when the reader is already open (#3474).
+ACTIVE_READER_SEEN: dict[str, float] = {}
 
 
-async def _reply(send, status: int, body: str, kind: str = "text/plain", headers=()):
+async def _reply(send, status: int, body: str, kind: str = "text/plain", headers=(), *, accept_encoding=""):
+    content = body.encode("utf-8")
+    extra = list(headers)
+    if len(content) >= 1024 and accept_encoding:
+        extra.append([b"vary", b"Accept-Encoding"])
+        if _accepts_gzip(accept_encoding):
+            content = gzip.compress(content)
+            extra.append([b"content-encoding", b"gzip"])
     await send({"type": "http.response.start", "status": status,
-                "headers": [[b"content-type", f"{kind}; charset=utf-8".encode()], *SECURITY_HEADERS, *headers]})
-    await send({"type": "http.response.body", "body": body.encode("utf-8")})
+                "headers": [[b"content-type", f"{kind}; charset=utf-8".encode()], *SECURITY_HEADERS, *extra]})
+    await send({"type": "http.response.body", "body": content})
+
+
+def _accepts_gzip(value: str) -> bool:
+    for encoding in value.lower().split(","):
+        name, *parameters = encoding.strip().split(";")
+        if name == "gzip" and not any(re.fullmatch(r"q\s*=\s*0(?:\.0*)?", p.strip()) for p in parameters):
+            return True
+    return False
 
 
 def _headers(scope) -> dict:
@@ -54,6 +76,24 @@ def _headers(scope) -> dict:
 def _local(scope, headers: dict) -> bool:
     client = (scope.get("client") or ("",))[0]
     return client in LOOPBACK and urlsplit("//" + headers.get("host", "")).hostname in LOOPBACK_NAMES
+
+
+def _allowed_origin(scope, headers: dict) -> bool:
+    """Reject cross-origin or cross-port browser requests against loopback (#3453)."""
+    if scope["method"] == "GET" and scope["path"] == "/rem" and headers.get("sec-fetch-mode", "").lower() == "navigate":
+        return True
+    fetch_site = headers.get("sec-fetch-site", "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
+        return False
+    origin = headers.get("origin", "").strip()
+    if origin:
+        parsed = urlsplit(origin)
+        host = headers.get("host", "").strip().lower()
+        if origin.lower() == "null" or parsed.hostname not in LOOPBACK_NAMES:
+            return False
+        if host and parsed.netloc.lower() != host:
+            return False
+    return True
 
 
 def _cookie(header: str) -> str:
@@ -93,6 +133,11 @@ def _session_ended(headers: dict) -> str:
             f'<button type="button" onclick="location.reload()">{again}</button></main></body></html>')
 
 
+def _graph_3d_url() -> str:
+    from ...rem.reader import GRAPH_3D_URL
+    return GRAPH_3D_URL
+
+
 def _same(given: str, token: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode(), token.encode())
 
@@ -102,6 +147,12 @@ async def handle_rem_http(scope, receive, send, routes):
     root, directory = routes.get("rem_root"), routes.get("identity_dir")
     if not _local(scope, headers) or root is None or directory is None:
         await _reply(send, 404, "not found")
+        return
+    if scope["method"] == "OPTIONS":
+        await _reply(send, 405, "method not allowed")
+        return
+    if not _allowed_origin(scope, headers):
+        await _reply(send, 403, "cross-origin request refused")
         return
     if not root.is_dir():
         await _reply(send, 404, "co rem is not available on this Host: run `co rem init`")
@@ -122,14 +173,32 @@ async def handle_rem_http(scope, receive, send, routes):
         from ...rem.reader import cached_page
         # The saved page at once; a stale one is rebuilt by a detached process
         # and the open page reloads when /rem/version names a newer render.
+        ACTIVE_READER_SEEN[str(root)] = time.monotonic()
         name = "live.html" if scope["path"] == "/rem" else "data.json"
         page, _ = await asyncio.to_thread(cached_page, root, name)
-        await _reply(send, 200, page, "text/html" if name == "live.html" else "application/json")
+        await _reply(send, 200, page, "text/html" if name == "live.html" else "application/json",
+                     accept_encoding=headers.get("accept-encoding", ""))
+    elif scope["method"] == "GET" and scope["path"] == _graph_3d_url():
+        # The 3D graph's engine (#3309), pinned and vendored: only the live reader asks for it, the first time
+        # the knowledge graph opens in 3D. Signed in like every other reader path.
+        from ...rem.reader import GRAPH_3D
+        await _reply(send, 200, await asyncio.to_thread(GRAPH_3D.read_text, encoding="utf-8"), "text/javascript")
     elif scope["method"] == "GET" and scope["path"] == "/rem/version":
         from ...rem.reader import latest
-        await _reply(send, 200, json.dumps(await asyncio.to_thread(latest, root)), "application/json")
+        now_m = time.monotonic()
+        last_seen = ACTIVE_READER_SEEN.get(str(root))
+        age_s = round(max(0.0, now_m - last_seen), 2) if last_seen is not None else None
+        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        if query.get("probe", [""])[0] != "1":
+            ACTIVE_READER_SEEN[str(root)] = now_m
+        payload = {**await asyncio.to_thread(latest, root), "active_reader_age_s": age_s}
+        await _reply(send, 200, json.dumps(payload), "application/json")
+    elif scope["method"] == "GET" and scope["path"] == "/rem/query":
+        await _query(scope, send, root)
     elif scope["method"] == "GET" and scope["path"] == "/rem/task-file":
         await _task_file(scope, send, root)
+    elif scope["method"] == "GET" and scope["path"] == "/rem/attachment":
+        await _attachment(scope, send, root)
     elif scope["method"] == "GET" and scope["path"] == "/rem/source":
         await _source(scope, send, root)
     elif scope["method"] == "POST" and scope["path"] == "/rem/translate":
@@ -137,19 +206,37 @@ async def handle_rem_http(scope, receive, send, routes):
     elif scope["method"] == "GET" and scope["path"] == "/rem/thread":
         from ...rem.threads import listing
         await _reply(send, 200, json.dumps(await asyncio.to_thread(listing, root)), "application/json")
-    elif scope["method"] == "POST" and scope["path"] in ("/rem/keys/add", "/rem/keys/reveal", "/rem/keys/import"):
+    elif scope["method"] == "POST" and scope["path"] in ("/rem/keys/add", "/rem/keys/reveal", "/rem/keys/import", "/rem/keys/env"):
         await _keys(scope, receive, send, root, headers)
-    elif scope["method"] == "POST" and scope["path"] in ("/rem/draft", "/rem/thread", "/rem/translation-request", "/rem/translate-all", "/rem/language", "/rem/approve", "/rem/task", "/rem/talk", "/rem/review", "/rem/sender", "/rem/person", "/rem/investigate", "/rem/direct-send"):
+    elif scope["method"] == "POST" and scope["path"] == "/rem/source-fix":
+        await _source_fix(receive, send, headers)
+    elif scope["method"] == "POST" and scope["path"] in ("/rem/draft", "/rem/thread", "/rem/translation-request", "/rem/translate-all", "/rem/language", "/rem/approve", "/rem/task", "/rem/talk", "/rem/review", "/rem/sender", "/rem/person", "/rem/investigate", "/rem/direct-send", "/rem/policy"):
         await _action(scope, receive, send, root, headers)
     else:
         await _reply(send, 404, "not found")
 
 
+async def _query(scope, send, root):
+    """Direct SQLite-backed JSON query endpoint on Agent Host (`store.dispatch_query`)."""
+    from ...rem import store
+    from ...rem.files import RemError
+
+    raw = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="replace"))
+    params = {key: values[-1] for key, values in raw.items() if values}
+    try:
+        result = await asyncio.to_thread(store.dispatch_query, root, params, max_privacy="all")
+    except (RemError, ValueError, TypeError) as error:
+        await _reply(send, 400, json.dumps({"error": str(error)}), "application/json")
+        return
+    await _reply(send, 200, json.dumps(result, ensure_ascii=False), "application/json",
+                 accept_encoding=_headers(scope).get("accept-encoding", ""))
+
+
 async def _source(scope, send, root):
     """One cited source's retained excerpt, for a card the snapshot had no room for (#3165).
 
-    The snapshot's excerpts share one budget across the notebook, mail first, so a project's files, sessions and
-    commits rarely fit. Only what REM itself retained is read (the same readers as the snapshot), by a source id
+    The snapshot's excerpts share one budget across the notebook, so long sources may not fit.
+    Only what REM itself retained is read (the same readers as the snapshot), by a source id
     of a known kind; never a path the request names."""
     from ...rem.reader_model import SOURCE, cited_context
     value = parse_qs(scope.get('query_string', b'').decode('utf-8')).get('id', [''])[0]
@@ -162,7 +249,8 @@ async def _source(scope, send, root):
     if not context:
         await _reply(send, 404, 'not found')
         return
-    await _reply(send, 200, json.dumps(context, ensure_ascii=False), 'application/json')
+    await _reply(send, 200, json.dumps(context, ensure_ascii=False), 'application/json',
+                 accept_encoding=_headers(scope).get("accept-encoding", ""))
 
 
 async def _task_file(scope, send, root):
@@ -185,6 +273,29 @@ async def _task_file(scope, send, root):
                             [b'content-security-policy', b"sandbox; default-src 'none'"],
                             *([] if safe else [[b'content-disposition', b'attachment']])]})
     await send({'type': 'http.response.body', 'body': content})
+
+
+async def _attachment(scope, send, root):
+    """Only authenticated loopback readers reach this retained-file endpoint."""
+    from ...rem.attachments import attachment_path, attachment_type
+
+    source = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="replace")).get("id", [""])[0]
+    path = attachment_path(root, source)
+    if path is None:
+        await _reply(send, 404, "not found")
+        return
+    mime, kind = attachment_type(path)
+    inline = kind in ("pdf", "image")
+    disposition = "inline" if inline else "attachment"
+    filename = quote(path.name, safe=" .-_")
+    policy = ("default-src 'self' 'unsafe-inline' data: blob:; script-src 'none'; object-src 'self'"
+              if inline else "sandbox; default-src 'none'")
+    await send({"type": "http.response.start", "status": 200, "headers": [
+        [b"content-type", mime.encode()], [b"x-content-type-options", b"nosniff"],
+        [b"x-frame-options", b"SAMEORIGIN"], [b"referrer-policy", b"no-referrer"],
+        [b"cache-control", b"private, max-age=300"], [b"content-security-policy", policy.encode()],
+        [b"content-disposition", f"{disposition}; filename=\"{filename}\"; filename*=UTF-8''{quote(path.name, safe='')}".encode()]]})
+    await send({"type": "http.response.body", "body": await asyncio.to_thread(path.read_bytes)})
 
 
 def _moment_or_none(value) -> bool:
@@ -260,7 +371,7 @@ async def _action(scope, receive, send, root, headers):
             return
     elif scope["path"] == "/rem/approve":
         from ...rem import approvals
-        if (body.get("action", "approve") not in ("approve", "undo")
+        if (body.get("action", "approve") not in ("approve", "undo", "decline")
                 or not isinstance(body.get("ids"), list) or len(body["ids"]) > 500
                 or any(not isinstance(key, str) for key in body["ids"])
                 or not isinstance(body.get("bodies", {}), dict)
@@ -268,6 +379,7 @@ async def _action(scope, receive, send, root, headers):
             await _reply(send, 400, json.dumps({"error": "Expected selected ids and reply bodies"}), "application/json")
             return
         operation = lambda: (approvals.undo(root, body["ids"]) if body.get("action") == "undo"
+                             else approvals.decline(root, body["ids"]) if body.get("action") == "decline"
                              else approvals.approve(root, body["ids"], bodies=body.get("bodies")))
     elif scope["path"] == "/rem/thread":
         if (not isinstance(body.get("key"), str) or "\n" not in body["key"]
@@ -291,10 +403,12 @@ async def _action(scope, receive, send, root, headers):
         operation = lambda: {"ignored": threads.ignore_sender(root, body["address"], ignored=body["ignored"])}
     elif scope["path"] == "/rem/person":
         from ...rem.files import EMAIL
-        # 不是人 / 是人 for one address, or null to let the rules decide again; never a domain.
+        # 不是人 / 是人 for one address or chat handle (a WeChat id, #3339), or null to let the rules decide again;
+        # never a domain or a pattern.
+        from ...rem.files import person_handle
         if (not isinstance(body.get("address"), str) or len(body["address"]) > 254
-                or not EMAIL.fullmatch(body["address"]) or body.get("person") not in (True, False, None)):
-            await _reply(send, 400, json.dumps({"error": "Expected one mail address and person true, false or null"}), "application/json")
+                or not person_handle(body["address"]) or body.get("person") not in (True, False, None)):
+            await _reply(send, 400, json.dumps({"error": "Expected one mail address or chat handle and person true, false or null"}), "application/json")
             return
         operation = lambda: {"marks": threads.mark_person(root, body["address"], person=body["person"])}
     elif scope["path"] == "/rem/direct-send":
@@ -305,6 +419,15 @@ async def _action(scope, receive, send, root, headers):
             await _reply(send, 400, json.dumps({"error": "Expected a person's page and tier partner, close, none or never"}), "application/json")
             return
         operation = lambda: direct_send.set_tier(root, body["page"], body["tier"], body.get("reason", ""))
+    elif scope["path"] == "/rem/policy":
+        # 自动 / 先问我 / 不提 (#3542): the owner's choice for one topic and one counterpart. Trust levels are
+        # not set from the page.
+        from ...rem import policy_view
+        if (not isinstance(body, dict) or not isinstance(body.get("tags", []), list)
+                or not policy_view.editable(body.get("page"), body.get("action"), body.get("words", ""), body.get("mode"))):
+            await _reply(send, 400, json.dumps({"error": "Expected a person, organisation, agent or device page, a short sentence, and a choice: auto, ask or never"}), "application/json")
+            return
+        operation = lambda: policy_view.edit(root, body["page"], body["action"], body.get("words") or "", body.get("mode"), body.get("tags"))
     elif scope["path"] == "/rem/language":
         from ...rem.config import request_language
         operation = lambda: request_language(root, body.get("language"))
@@ -346,8 +469,35 @@ async def _action(scope, receive, send, root, headers):
                                                         or body.get("action", "status") == "status"
                                                         and (result or {}).get("result") == "running")
             or scope["path"] in ("/rem/talk", "/rem/translate-all")):
-        await asyncio.to_thread(owner_changed, root)
+        if scope["path"] in ("/rem/thread", "/rem/sender", "/rem/language", "/rem/translation-request"):
+            await asyncio.to_thread(owner_changed, root, builds=("live",))
+        else:
+            await asyncio.to_thread(owner_changed, root)
     await _reply(send, 200, json.dumps(result or {"state": "saved"}), "application/json")
+
+
+async def _source_fix(receive, send, headers):
+    """Today's 补全微信 button (#3353): start a fix that needs the owner in his own Terminal, or hand back the command.
+
+    Like every /rem route only this computer reaches it, with the page's cookie. The body names a fix kind from a
+    fixed list (rem.coverage.FIX_COMMANDS), never a command, so nothing the page sends is ever run."""
+    from ...rem.coverage import open_fix
+    from ...rem.files import RemError
+    if headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        await _reply(send, 415, "application/json required")
+        return
+    try:
+        body = json.loads(await read_body(receive, 1024) or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        await _reply(send, 400, json.dumps({"error": "Invalid JSON"}), "application/json")
+        return
+    kind = body.get("fix") if isinstance(body, dict) and isinstance(body.get("fix"), str) else ""
+    try:
+        result = await asyncio.to_thread(open_fix, kind)
+    except RemError as error:
+        await _reply(send, 400, json.dumps({"error": str(error)}), "application/json")
+        return
+    await _reply(send, 200, json.dumps(result), "application/json")
 
 
 async def _keys(scope, receive, send, root, headers):
@@ -367,18 +517,32 @@ async def _keys(scope, receive, send, root, headers):
     text = lambda name: body.get(name) if isinstance(body, dict) and isinstance(body.get(name), str) else ""  # noqa: E731
     action = scope["path"].rsplit("/", 1)[1]
     operations = {"add": lambda: {"page": keys.add(root, text("service"), text("account"), text("secret"),
-                                                   purpose=text("purpose"), link=text("link"))},
+                                                   purpose=text("purpose"), link=text("link"), notes=text("notes"))},
                   "reveal": lambda: {"secret": keys.reveal(root, text("page"))},
-                  "import": lambda: keys.import_csv(root, text("csv"))}
+                  "import": _key_import(keys, root, text("source"), text("csv")),
+                  # co's own credentials: names and where the file is, never a value (#3305).
+                  "env": lambda: keys.env_names()}
     try:
         result = await asyncio.to_thread(operations[action])
     except RemError as error:
-        await _reply(send, 409, json.dumps({"error": str(error)}), "application/json")
+        # The reason (no_gui, denied, timeout, ...) is what the reader turns into what to do (#3305). Not "code":
+        # the reader's hostPost already uses that name for the HTTP status.
+        reason = {"reason": error.code} if getattr(error, "code", "") else {}
+        await _reply(send, 409, json.dumps({"error": str(error), **reason}), "application/json")
         return
-    if action != "reveal":
+    if action not in ("reveal", "env"):
         from ...rem.reader import owner_changed
         await asyncio.to_thread(owner_changed, root)
     await _reply(send, 200, json.dumps(result), "application/json")  # SECURITY_HEADERS carry no-store
+
+
+def _key_import(keys, root, source: str, csv_text: str):
+    """The import one /rem/keys/import body asks for: a browser, the macOS login keychain, or a CSV export."""
+    if source == "keychain":
+        return lambda: keys.import_keychain(root)
+    if source:
+        return lambda: keys.import_browser(root, source)
+    return lambda: keys.import_csv(root, csv_text)
 
 
 def _talk(root, body):
@@ -433,13 +597,15 @@ def _progress(root, page: str, language: str) -> dict:
 def approval_tick(root, create_agent, storage, result_ttl, extra_tick=None):
     """Attach durable REM outbox delivery to the Host's existing minute clock."""
     async def tick(at):
-        from ...rem.approvals import release
+        from ...rem.approvals import expire_asks, release
         from ...rem.tasks import host_dispatch
 
         def dispatch(item):
             return host_dispatch(root, item)
 
         if root is not None and root.is_dir():
+            # An ask nobody answered in a day is a deny (DD-082); checked on the same clock as the outbox.
+            await asyncio.to_thread(expire_asks, root, at)
             await asyncio.to_thread(release, root, at=at, dispatch=dispatch)
         if extra_tick is not None:
             await extra_tick(at)

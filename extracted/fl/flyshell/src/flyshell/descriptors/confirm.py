@@ -1,8 +1,9 @@
 # src/flyshell/descriptors/confirm.py
 
-from flyshell import BaseDescriptor
+from flyshell.abstract.base_descriptor import BaseDescriptor
 
-from typing import Callable, TextIO
+from collections.abc import Callable
+from typing import TextIO
 import io
 
 

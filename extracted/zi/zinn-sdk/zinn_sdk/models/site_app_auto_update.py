@@ -13,9 +13,12 @@ from ..models.site_app_auto_update_app_key_type_3_type_1 import SiteAppAutoUpdat
 from ..models.site_app_auto_update_last_outcome_type_1 import SiteAppAutoUpdateLastOutcomeType1
 from ..models.site_app_auto_update_last_outcome_type_2_type_1 import SiteAppAutoUpdateLastOutcomeType2Type1
 from ..models.site_app_auto_update_last_outcome_type_3_type_1 import SiteAppAutoUpdateLastOutcomeType3Type1
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.money_amount import MoneyAmount
+    from ..models.site_app_auto_update_update_now import SiteAppAutoUpdateUpdateNow
+    from ..models.site_app_auto_update_version import SiteAppAutoUpdateVersion
 
 
 T = TypeVar("T", bound="SiteAppAutoUpdate")
@@ -54,6 +57,10 @@ class SiteAppAutoUpdate:
             last_outcome (None | SiteAppAutoUpdateLastOutcomeType1 | SiteAppAutoUpdateLastOutcomeType2Type1 |
                 SiteAppAutoUpdateLastOutcomeType3Type1):
             last_detail (None | str): What the last run changed, or why it was rolled back.
+            update_now (SiteAppAutoUpdateUpdateNow): The FREE manual update (`runSiteAppUpdateNow`), offered whether or not
+                the paid add-on is bought. Not offered for WordPress or WooCommerce.
+            version (SiteAppAutoUpdateVersion | Unset): P3-111: the app's installed release and whether a newer one is out,
+                from the last `checkSiteAppVersion` run on the site's own server.
     """
 
     site_id: UUID
@@ -80,6 +87,8 @@ class SiteAppAutoUpdate:
         | SiteAppAutoUpdateLastOutcomeType3Type1
     )
     last_detail: None | str
+    update_now: SiteAppAutoUpdateUpdateNow
+    version: SiteAppAutoUpdateVersion | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.money_amount import MoneyAmount  # noqa: PLC0415
@@ -166,6 +175,12 @@ class SiteAppAutoUpdate:
         last_detail: None | str
         last_detail = self.last_detail
 
+        update_now = self.update_now.to_dict()
+
+        version: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.version, Unset):
+            version = self.version.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -189,14 +204,19 @@ class SiteAppAutoUpdate:
                 "last_run_at": last_run_at,
                 "last_outcome": last_outcome,
                 "last_detail": last_detail,
+                "update_now": update_now,
             }
         )
+        if version is not UNSET:
+            field_dict["version"] = version
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.money_amount import MoneyAmount  # noqa: PLC0415
+        from ..models.site_app_auto_update_update_now import SiteAppAutoUpdateUpdateNow  # noqa: PLC0415
+        from ..models.site_app_auto_update_version import SiteAppAutoUpdateVersion  # noqa: PLC0415
 
         d = dict(src_dict)
         site_id = UUID(d.pop("site_id"))
@@ -416,6 +436,15 @@ class SiteAppAutoUpdate:
 
         last_detail = _parse_last_detail(d.pop("last_detail"))
 
+        update_now = SiteAppAutoUpdateUpdateNow.from_dict(d.pop("update_now"))
+
+        _version = d.pop("version", UNSET)
+        version: SiteAppAutoUpdateVersion | Unset
+        if isinstance(_version, Unset):
+            version = UNSET
+        else:
+            version = SiteAppAutoUpdateVersion.from_dict(_version)
+
         site_app_auto_update = cls(
             site_id=site_id,
             app_key=app_key,
@@ -436,6 +465,8 @@ class SiteAppAutoUpdate:
             last_run_at=last_run_at,
             last_outcome=last_outcome,
             last_detail=last_detail,
+            update_now=update_now,
+            version=version,
         )
 
         return site_app_auto_update

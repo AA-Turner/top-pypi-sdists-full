@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -531,7 +532,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.album", dict(input), options
         )
-        return RunResult[SpotifyAlbumData].model_validate(raw)
+        return parse_run_result(raw, SpotifyAlbumData)
 
     def artist(
         self,
@@ -550,7 +551,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.artist", dict(input), options
         )
-        return RunResult[SpotifyArtistData].model_validate(raw)
+        return parse_run_result(raw, SpotifyArtistData)
 
     def play_count(
         self,
@@ -568,7 +569,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.play_count", dict(input), options
         )
-        return RunResult[SpotifyPlayCountData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPlayCountData)
 
     def podcast(
         self,
@@ -587,7 +588,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.podcast", dict(input), options
         )
-        return RunResult[SpotifyPodcastData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPodcastData)
 
     def podcast_episodes(
         self,
@@ -606,7 +607,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.podcast_episodes", dict(input), options
         )
-        return RunResult[SpotifyPodcastEpisodesData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPodcastEpisodesData)
 
     def iter_podcast_episodes(
         self,
@@ -648,7 +649,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.search", dict(input), options
         )
-        return RunResult[SpotifySearchData].model_validate(raw)
+        return parse_run_result(raw, SpotifySearchData)
 
     def track(
         self,
@@ -667,7 +668,7 @@ class SpotifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.track", dict(input), options
         )
-        return RunResult[SpotifyTrackData].model_validate(raw)
+        return parse_run_result(raw, SpotifyTrackData)
 
 
 class AsyncSpotifyNamespace:
@@ -693,7 +694,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.album", dict(input), options
         )
-        return RunResult[SpotifyAlbumData].model_validate(raw)
+        return parse_run_result(raw, SpotifyAlbumData)
 
     async def artist(
         self,
@@ -712,7 +713,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.artist", dict(input), options
         )
-        return RunResult[SpotifyArtistData].model_validate(raw)
+        return parse_run_result(raw, SpotifyArtistData)
 
     async def play_count(
         self,
@@ -730,7 +731,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.play_count", dict(input), options
         )
-        return RunResult[SpotifyPlayCountData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPlayCountData)
 
     async def podcast(
         self,
@@ -749,7 +750,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.podcast", dict(input), options
         )
-        return RunResult[SpotifyPodcastData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPodcastData)
 
     async def podcast_episodes(
         self,
@@ -768,7 +769,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.podcast_episodes", dict(input), options
         )
-        return RunResult[SpotifyPodcastEpisodesData].model_validate(raw)
+        return parse_run_result(raw, SpotifyPodcastEpisodesData)
 
     def iter_podcast_episodes(
         self,
@@ -810,7 +811,7 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.search", dict(input), options
         )
-        return RunResult[SpotifySearchData].model_validate(raw)
+        return parse_run_result(raw, SpotifySearchData)
 
     async def track(
         self,
@@ -829,4 +830,4 @@ class AsyncSpotifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "spotify.track", dict(input), options
         )
-        return RunResult[SpotifyTrackData].model_validate(raw)
+        return parse_run_result(raw, SpotifyTrackData)

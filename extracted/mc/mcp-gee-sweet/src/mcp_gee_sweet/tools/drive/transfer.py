@@ -12,12 +12,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
+import anyio
+import anyio.lowlevel
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload, MediaIoBaseDownload
 from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from ...auth import execute_in_thread, invalidating, thread_http
+from ...cache import _is_transient
 from ...local_files import (
     LocalFileAccessError,
     check_read,
@@ -27,9 +30,10 @@ from ...local_files import (
 )
 from ..atomic_write import _check_destination, _is_partial_download, _write_atomically
 from ..front_matter import strip_front_matter
-from ..http_errors import is_storage_quota_error
+from ..http_errors import is_rate_limit_403, is_storage_quota_error
 from ..mime_types import guess_mime_type
 from ..pagination import PageLimitExceeded, iter_pages
+from ..params import NullableRef, NullableText
 from ..response_limits import (
     _blocked_destination_error,
     _is_dangling_symlink,
@@ -76,6 +80,15 @@ _SYNC_MTIME_TOLERANCE = 5  # seconds — absorbs clock skew and upload-time drif
 # reads run concurrently, capped here so a large folder doesn't queue
 # hundreds of whole-file reads against the same disk at once (PR #841 QA).
 _SYNC_HASH_CONCURRENCY = 8
+
+# upload_local_folder's uploads in flight at once (#1416). One at a time took
+# about 2 s a file, so a 1,005-file folder ran past a client's 30-minute
+# timeout. Each upload holds a thread of the default executor, which every
+# execute_in_thread call shares and which has min(32, cpu + 4) threads: 5 on a
+# 1-CPU host. Kept below that, as files.py's _CSV_WRITE_CONCURRENCY is, so
+# another tool call on the same server doesn't queue behind a folder upload
+# (PR #1800 QA round 1).
+_UPLOAD_FOLDER_CONCURRENCY = 4
 
 # Custom Drive file property set on a Google Doc created via convert_markdown's
 # native import conversion, recording the exact local filename it was created
@@ -126,6 +139,14 @@ _CONVERTED_MD_IMPORT_REV_PROP = "geeSweetImportRevision"
 # to absorb. _SYNC_MTIME_TOLERANCE's 5s would hide a local save made within 5s
 # of the upload (PR #854 QA round 1). This only absorbs float rounding.
 _CONVERTED_MD_STAMP_TOLERANCE = 0.001
+
+# How long a converted upload's restamp waits for the import's own write
+# (_await_import_write, #1415), and how often it checks. The longest wait
+# measured was 5.2s, under a service account with 8 uploads in flight. The
+# bound only matters if Drive stops making that write, and then the restamp
+# goes out as it did before the wait existed.
+_IMPORT_WRITE_WAIT_SECONDS = 15.0
+_IMPORT_WRITE_POLL_SECONDS = 0.5
 
 # An import's revision appears seconds after the upload. A candidate import
 # revision timestamped later than this after the upload isn't the import: Drive
@@ -539,8 +560,67 @@ async def _upload_media(
     return MediaFileUpload(str(path), mimetype=mime, resumable=True)
 
 
+async def _await_import_write(drive_service: Any, file_id: str, created_version: Any) -> None:
+    """Wait for Drive's import conversion to make its first write after
+    create(), seen as the file's `version` moving past `created_version`, the
+    one create() returned. That write is the one that moves modifiedTime to
+    just after the import's revision, so a restamp sent before it is
+    overwritten (#1415).
+
+    Measured live on Sheets, Slides and Docs (2026-11-27,
+    docs/design/converted-upload-restamp.md): the import's write that moves
+    modifiedTime was always version 5, and no later write moved it. create()
+    returns version 4, sometimes 5, so once the version is past create()'s,
+    that write has landed. Sent then, the restamp held on every file.
+
+    Bounded by _IMPORT_WRITE_WAIT_SECONDS. A transient poll failure (5xx,
+    429, transport: cache._is_transient) or a rate-limit 403
+    (http_errors.is_rate_limit_403) keeps polling to that bound. Returns
+    without waiting when create() reported no version, and stops waiting on
+    any other poll failure: either way the restamp goes out as it did before
+    #1415, so nothing is worse than without the wait. A failure that matters
+    (the file gone, a quota refusal) surfaces from the restamp itself, with
+    its fileId."""
+    if created_version is None:
+        return
+    try:
+        baseline = int(created_version)
+    except (TypeError, ValueError):
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _IMPORT_WRITE_WAIT_SECONDS
+    while True:
+        try:
+            current = await execute_in_thread(
+                drive_service.files()
+                .get(fileId=file_id, fields="version", supportsAllDrives=True)
+                .execute,
+                drive_service,
+            )
+            if int(current["version"]) > baseline:
+                return
+        except Exception as e:
+            # A 5xx, a 429, Drive's rate-limit 403 or a transport failure says
+            # nothing about the import, so keep polling: under quota pressure,
+            # restamping early is exactly what loses (PR #1648 QA rounds 1-2).
+            # Anything else (a 404, another 403, a RefreshError, a malformed
+            # reply) won't improve with time.
+            if not (_is_transient(e) or is_rate_limit_403(e)):
+                logger.debug("Restamping %s without waiting for its import: %s", file_id, e)
+                return
+            logger.debug("Version read for %s failed, polling again: %s", file_id, e)
+        if loop.time() + _IMPORT_WRITE_POLL_SECONDS > deadline:
+            logger.debug(
+                "Import of %s made no write within %ss; restamping anyway",
+                file_id,
+                _IMPORT_WRITE_WAIT_SECONDS,
+            )
+            return
+        await asyncio.sleep(_IMPORT_WRITE_POLL_SECONDS)
+
+
 async def _restamp_modified_time(
-    drive_service: Any, file_id: str, lmtime_str: str
+    drive_service: Any, file_id: str, lmtime_str: str, created_version: Any
 ) -> dict[str, Any] | None:
     """Re-apply modifiedTime to a file that create() just produced via Drive's
     native import conversion. Under conversion, create() doesn't keep the
@@ -549,12 +629,18 @@ async def _restamp_modified_time(
     trigger reconversion. No single call can do both, so every conversion costs
     this second call (#421 finding #5).
 
-    The restamp doesn't reliably stick, though. For a Google Doc, Drive updates
-    modifiedTime from the Docs backend asynchronously, minutes behind, and that
-    late update can land after this one and overwrite it (#814; it held 40s+ in
-    PR #817 QA round 1, but drifted up to 29s in TC-D266). So sync_folder no
-    longer relies on it for a convert_markdown Doc: that Doc's change detection
-    runs off properties and revision history instead (see
+    The import finishes asynchronously, a second or two after create()
+    returns, and its last step moves modifiedTime to just after the import's
+    revision. A restamp sent before that write was overwritten by it, on any
+    conversion type (#1415: 3 of 24 Sheets under OAuth, 6 of 24 under a
+    service account). So the restamp waits for it first
+    (_await_import_write), which needs create()'s `version`: request it in
+    create()'s fields and pass it as `created_version`.
+
+    For a Google Doc, Drive also updates modifiedTime from the Docs backend
+    asynchronously, minutes behind, after an edit (#814). sync_folder doesn't
+    rely on modifiedTime for a convert_markdown Doc: that Doc's change
+    detection runs off properties and revision history instead (see
     _CONVERTED_MD_SOURCE_MTIME_PROP). For such a Doc the restamp is cosmetic,
     keeping Drive's displayed "last modified" near the source mtime.
 
@@ -564,29 +650,36 @@ async def _restamp_modified_time(
     from a converted Sheet's display name, so export_format='csv' maps it
     straight back to the local file. An unrestamped CSV → Sheet would read as
     "Drive newer" on the next sync exactly the way an unrestamped .md → Doc
-    would (#435 declined gating this on .md for that reason). Those types still
-    compare modifiedTime and so can still hit the race; see #818.
+    would (#435 declined gating this on .md for that reason).
 
     Returns None on success, or _restamp_failure_result's {"error", "fileId"}
     on failure — create() already succeeded, so the file is real and its ID
     must not be lost (#420). Shared by _upload_local_file and
     _sync_level._run_one so a future change to this workaround lands in both
     (#435)."""
-    try:
-        await execute_in_thread(
-            drive_service.files()
-            .update(
-                fileId=file_id,
-                body={"modifiedTime": lmtime_str},
-                supportsAllDrives=True,
-                fields="id",
+    # Shielded: the file already exists, and a cancellation during the wait
+    # would otherwise drop the restamp and leave it on its upload time, the
+    # #1415 symptom (PR #1648 QA round 1). Bounded by the wait's own bound
+    # plus one request. The checkpoint after it delivers a held-off cancel.
+    failure: dict[str, Any] | None = None
+    with anyio.CancelScope(shield=True):
+        await _await_import_write(drive_service, file_id, created_version)
+        try:
+            await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    body={"modifiedTime": lmtime_str},
+                    supportsAllDrives=True,
+                    fields="id",
+                )
+                .execute,
+                drive_service,
             )
-            .execute,
-            drive_service,
-        )
-    except Exception as e:
-        return _restamp_failure_result(file_id, e, drive_service)
-    return None
+        except Exception as e:
+            failure = _restamp_failure_result(file_id, e, drive_service)
+    await anyio.lowlevel.checkpoint()
+    return failure
 
 
 def _format_bytes_note(so_far: int, total: int | None) -> str:
@@ -803,12 +896,37 @@ async def _upload_local_file(
     file_name = name or Path(local_path).name
 
     convert_mime: tuple[str, str] | None = None
+    convert_suffix = ""
     if convert:
         # Derived from the effective destination name, not local_path's suffix —
         # a name= override changes what conversion applies (#188 QA review, PR #410).
+        # A name= without an extension falls back to the local file's own (#1307)
+        # — titling a converted Doc must not mean renaming the file — while a
+        # name= that does carry an extension still owns the choice outright:
+        # unsupported there is an error, never a silent conversion as
+        # local_path's type (PR #410 QA review, kept). Convertible extensions on
+        # each side that differ are a real mismatch and also error. Mapping
+        # extensions compare by their conversion, not their spelling:
+        # report.htm over a .html source is the same conversion, not a mismatch.
         dest_suffix = Path(file_name).suffix.lower()
-        convert_mime = _CONVERT_MIME.get(dest_suffix)
-        if convert_mime is None:
+        local_suffix = Path(local_path).suffix.lower()
+        dest_mime = _CONVERT_MIME.get(dest_suffix)
+        local_mime = _CONVERT_MIME.get(local_suffix)
+        if dest_mime is not None and local_mime is not None and dest_mime != local_mime:
+            supported = ", ".join(sorted(_CONVERT_MIME))
+            return {
+                "error": (
+                    f"Conversion mismatch: name extension {dest_suffix!r} differs from "
+                    f"local_path extension {local_suffix!r}. Both are convertible "
+                    f"({supported}); pass a name without an extension to convert as "
+                    f"the local file, or make the extensions agree."
+                )
+            }
+        if dest_mime is None and dest_suffix:
+            # #1307's fallback is only for an extension-less title: a name= that
+            # carries an unsupported extension would otherwise silently convert
+            # as local_path's type instead of the one the caller named (the
+            # #410 QA review's rule this whole branch used to enforce).
             supported = ", ".join(sorted(_CONVERT_MIME))
             return {
                 "error": (
@@ -816,6 +934,16 @@ async def _upload_local_file(
                     f"Supported extensions: {supported}"
                 )
             }
+        convert_mime = dest_mime or local_mime
+        if convert_mime is None:
+            supported = ", ".join(sorted(_CONVERT_MIME))
+            return {
+                "error": (
+                    f"Conversion not supported for extension {(dest_suffix or local_suffix)!r}. "
+                    f"Supported extensions: {supported}"
+                )
+            }
+        convert_suffix = dest_suffix or local_suffix
 
     if skip_if_exists:
         # Under convert, also look up the extension-stripped stem — Drive's
@@ -896,7 +1024,11 @@ async def _upload_local_file(
         lmtime = _local_mtime_dt(path)
         lmtime_str = _drive_time_str(lmtime)
         metadata["modifiedTime"] = lmtime_str
-        convert_md = convert_mime is not None and Path(file_name).suffix.lower() == ".md"
+        # The resolved conversion suffix, not Path(file_name).suffix: with an
+        # extension-less name= over a .md source ("Q3 report" over report.md)
+        # the conversion is Markdown, so the front matter must be stripped
+        # before import and the #814 change-detection properties stamped.
+        convert_md = convert_mime is not None and convert_suffix == ".md"
         if convert_md:
             # sync_folder's change-detection references for this Doc (#814).
             metadata["properties"] = {
@@ -912,7 +1044,8 @@ async def _upload_local_file(
                 supportsAllDrives=True,
                 # webContentLink saves an image-embedding caller a follow-up
                 # files().get() (#511); it's absent for a converted Workspace file.
-                fields="id, name, webViewLink, webContentLink"
+                # version is what a conversion's restamp waits past (#1415).
+                fields="id, name, webViewLink, webContentLink, version"
                 + (", permissionIds" if include_permission_ids else ""),
             )
             .execute,
@@ -933,7 +1066,9 @@ async def _upload_local_file(
         # See _restamp_modified_time for why every conversion type needs this.
         # A plain (non-converting) upload has no such override — the create()
         # body's modifiedTime above already sticks, no restamp needed.
-        restamp_failure = await _restamp_modified_time(drive_service, result["id"], lmtime_str)
+        restamp_failure = await _restamp_modified_time(
+            drive_service, result["id"], lmtime_str, result.get("version")
+        )
         if restamp_failure is not None:
             return restamp_failure
 
@@ -2242,7 +2377,8 @@ async def _sync_level(
                                 body=body,
                                 media_body=media,
                                 supportsAllDrives=True,
-                                fields="id",
+                                # version: what the restamp waits past (#1415).
+                                fields="id, version" if convert_this else "id",
                             )
                             .execute,
                             drive_service,
@@ -2252,7 +2388,7 @@ async def _sync_level(
                             # runs off the properties above, not modifiedTime.
                             # See _restamp_modified_time.
                             restamp_failure = await _restamp_modified_time(
-                                drive_service, created["id"], lmtime_str
+                                drive_service, created["id"], lmtime_str, created.get("version")
                             )
                             if restamp_failure is not None:
                                 return {"kind": "upload_fail", "name": name, **restamp_failure}
@@ -2674,7 +2810,7 @@ class _DownloadCandidate:
 
 
 def register(tool):
-    @tool(annotations=ToolAnnotations(title="Export File", readOnlyHint=True))
+    @tool(annotations=ToolAnnotations(title="Export File", readOnlyHint=True), default=True)
     async def export_file(
         file_id: str,
         export_format: str,
@@ -2683,9 +2819,11 @@ def register(tool):
         """
         Export or download a file from Google Drive.
 
-        **Prefer `download_file` when saving to disk** — this tool returns raw
-        base64-encoded bytes for binary formats (xlsx, pdf, docx, etc.) that require
-        manual decoding. Use `export_file` only when you need the file content in-memory.
+        **Prefer `download_file` when saving to disk** (if it isn't listed, through
+        run_tool where available and the server allows local files) — this tool
+        returns raw base64-encoded bytes for binary formats (xlsx, pdf, docx, etc.)
+        that require manual decoding. Use `export_file` only when you need the file
+        content in-memory.
 
         For Google Workspace files (Docs, Sheets, Slides) the file is converted to the
         requested format. For non-Google files the raw content is downloaded.
@@ -2705,11 +2843,12 @@ def register(tool):
             fileId, name, mime_type, format, encoding ('utf-8' or 'base64'), content.
             Text formats (txt, html, csv, rtf) are returned as plain strings; all others
             are base64-encoded bytes. Raises ValueError if the response exceeds a safety
-            cap (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured
-            default) — base64 encoding inflates raw file size by ~33%, so binary exports hit this
+            cap (set by the server's MAX_TOOL_RESPONSE_CHARS) — base64 encoding inflates raw file
+            size by ~33%, so binary exports hit this
             cap at a much smaller *file* size than text ones. Call download_file instead
-            for anything but small files; it writes raw bytes straight to disk with no
-            base64/JSON overhead.
+            for anything but small files (if it isn't listed, through run_tool where
+            available and the server allows local files); it writes raw bytes
+            straight to disk with no base64/JSON overhead.
         """
         _TEXT_MIME_PREFIXES = ("text/",)
 
@@ -2768,7 +2907,7 @@ def register(tool):
             result,
             tool_name="export_file",
             hint="Base64 encoding inflates raw file size by ~33%. Call download_file "
-            "instead to write the file straight to disk without this overhead, or ",
+            "instead to write the file straight to disk without this overhead. ",
             local_path_available=False,
         )
         return result
@@ -2822,9 +2961,9 @@ def register(tool):
     async def export_revision(
         file_id: str,
         revision_id: str,
-        range: str | None = None,
-        sheet: str | None = None,
-        local_path: str | None = None,
+        range: NullableRef = None,
+        sheet: NullableText = None,
+        local_path: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -2887,7 +3026,7 @@ def register(tool):
             For a Doc, a user identity (OAuth, or ADC with user credentials)
             creates the temporary Doc in My Drive root, not shared with anyone.
             That needs room in My Drive and permission to create files there,
-            even when the default folder is a Shared Drive. A service account
+            even when the default folder is a Shared Drive. A service identity
             has no My Drive storage, so it uses the default folder, which must
             be a Shared Drive: that drive's members can open the copy while the
             export runs.
@@ -2991,12 +3130,12 @@ def register(tool):
             "values": values,
         }
 
-    @tool(annotations=ToolAnnotations(title="Upload File", destructiveHint=True))
+    @tool(annotations=ToolAnnotations(title="Upload File", destructiveHint=True), default=True)
     async def upload_file(
         name: str,
         content: str,
         source_format: str = "text",
-        folder_id: str | None = None,
+        folder_id: NullableRef = None,
         convert_to_doc: bool = False,
         auto_downscale: bool = False,
         ctx: Context = None,
@@ -3029,16 +3168,23 @@ def register(tool):
                 local-path source uploads the resized bytes. No effect otherwise.
 
         Returns:
-            fileId, name, parent folder ID, and webViewLink of the created file. A
-            Markdown Doc also gets create_doc's "images" (per-image outcomes) and
-            "dropped_links" (links written as plain text) when there are any. If writing
-            a Markdown Doc's content fails after the Doc was created, returns
-            {"error", "fileId"} plus those fields instead.
+            fileId, name, parent (the parent folder's ID, "root" when Drive names
+            none), and web_link of the created file. A Markdown Doc also gets
+            create_doc's "images" (per-image outcomes) and "dropped_links" (links
+            written as plain text) when there are any. If Markdown content for a Doc
+            can't be converted, returns {"error"} and creates no Doc, as create_doc
+            does. If writing a Markdown Doc's content fails after the Doc was
+            created, returns {"error", "fileId"} plus those fields instead. A full
+            Drive storage quota on the file's or Doc's create returns {"error"}, with
+            nothing created; one on a Markdown image's upload is that image's
+            "images" entry.
 
         Note:
-            Requires OAuth or ADC auth. Service accounts cannot upload files to personal
-            Drive (no storage quota). Works on Shared Drives regardless of auth method.
-            Check server://auth-status for your current auth method.
+            A service identity (a service account, or ADC that resolves to one)
+            has no My Drive storage, so a file it creates must go in a Shared
+            Drive. A user identity (OAuth, or ADC with user credentials) can use
+            My Drive or a Shared Drive. server://auth-status shows the current
+            auth method.
         """
         lc = ctx.request_context.lifespan_context
         drive_service = lc.drive_service
@@ -3084,7 +3230,10 @@ def register(tool):
         if source_format == "markdown":
             from ..docs.md_to_html import _md_to_html
 
-            html_body = await asyncio.to_thread(_md_to_html, content, True)
+            # The HTML is uploaded as it is, with no emitter to screen its links.
+            html_body = await asyncio.to_thread(
+                _md_to_html, content, True, screen_script_links=True
+            )
             upload_content = (
                 f"<!DOCTYPE html><html><head><meta charset='utf-8'></head>"
                 f"<body>{html_body}</body></html>"
@@ -3149,7 +3298,7 @@ def register(tool):
     async def upload_local_file(
         local_path: str,
         parent_folder_id: str,
-        name: str | None = None,
+        name: NullableText = None,
         skip_if_exists: bool = True,
         convert: bool = False,
         ctx: Context = None,
@@ -3177,7 +3326,7 @@ def register(tool):
                      -> Google Docs, .pptx -> Google Slides. Any other extension
                      returns an error. Default False (upload preserving original format).
                      A .md conversion is recognized by sync_folder's convert_markdown
-                     matching too (same underlying mechanism, #211) — a later
+                     matching too (same underlying mechanism) — a later
                      sync_folder call on the same folder won't create a duplicate.
                      A .md file is rendered by Drive's Markdown importer, not this
                      server's converter, so it looks different from create_doc's
@@ -3185,13 +3334,12 @@ def register(tool):
                      monospace box with a language label ('None' when it has no
                      recognized language), at the page margin even inside a list
                      item, quotes without a border, nested numbering '1.' rather
-                     than 'a.'. Full list:
-                     docs/known-limitations.md. To render a .md the way the Docs
+                     than 'a.'. To render a .md the way the Docs
                      tools do, use create_doc_from_file instead. Leading YAML front
                      matter is left out of the Doc, as in the Docs tools.
 
         Returns:
-            fileId, name, webViewLink, and 'skipped' (True if skip_if_exists fired) on
+            fileId, name, web_link, and 'skipped' (True if skip_if_exists fired) on
             success, plus web_content_link (a direct download link) for a new
             non-converted upload. A skip on a stem match whose existing file carries no marker
             proving this tool converted it from this file (an earlier conversion
@@ -3199,13 +3347,15 @@ def register(tool):
             'skipped_unverified': True plus a 'reason'; pass skip_if_exists=False to
             upload anyway. On failure, 'error' — plus a 'fileId' alongside it in the narrow
             case where convert=True and the file was actually created in Drive but a
-            follow-up metadata call then failed (#420): that fileId names a real,
+            follow-up metadata call then failed: that fileId names a real,
             already-created Drive file, not something to retry creating again.
 
         Note:
-            Requires OAuth or ADC auth. Service accounts cannot upload files to personal
-            Drive (no storage quota). Works on Shared Drives regardless of auth method.
-            Check server://auth-status for your current auth method.
+            A service identity (a service account, or ADC that resolves to one)
+            has no My Drive storage, so a file it creates must go in a Shared
+            Drive. A user identity (OAuth, or ADC with user credentials) can use
+            My Drive or a Shared Drive. server://auth-status shows the current
+            auth method.
         """
         try:
             lc = ctx.request_context.lifespan_context
@@ -3249,6 +3399,12 @@ def register(tool):
         Upload all files in a local directory (non-recursive) to a Google Drive folder.
         Not available when the server runs with LOCAL_FILE_ACCESS=off.
 
+        Several files upload at once. A progress notification is sent as each
+        file finishes, counting against the number of files to upload (those not
+        skipped), so a large folder doesn't look idle to the client. Every
+        failed file is logged as a warning on the server, as well as listed in
+        'failed'.
+
         Args:
             local_path: Absolute path to the local directory.
             parent_folder_id: ID of the destination Drive folder.
@@ -3266,8 +3422,7 @@ def register(tool):
                      a gray monospace box with a language label ('None' when it has
                      no recognized language), at the page margin even inside a list
                      item, quotes without a border, nested numbering '1.' rather
-                     than 'a.'. Full list: docs/known-limitations.md. Leading
-                     YAML front matter is left out of the Doc.
+                     than 'a.'. Leading YAML front matter is left out of the Doc.
 
         Returns:
             Summary with lists of 'uploaded', 'skipped', 'skipped_unverified', and
@@ -3284,12 +3439,14 @@ def register(tool):
             one anyway (upload_local_file applies the same check). Each
             'failed' entry is {name, error} plus a 'fileId' in the narrow convert=True
             case where the file was actually created in Drive but a follow-up metadata
-            call then failed (#420) — see upload_local_file's own Returns docs.
+            call then failed — see upload_local_file's own Returns docs.
 
         Note:
-            Requires OAuth or ADC auth. Service accounts cannot upload files to personal
-            Drive (no storage quota). Works on Shared Drives regardless of auth method.
-            Check server://auth-status for your current auth method.
+            A service identity (a service account, or ADC that resolves to one)
+            has no My Drive storage, so a file it creates must go in a Shared
+            Drive. A user identity (OAuth, or ADC with user credentials) can use
+            My Drive or a Shared Drive. server://auth-status shows the current
+            auth method.
         """
         try:
             lc = ctx.request_context.lifespan_context
@@ -3350,6 +3507,11 @@ def register(tool):
             # One deny-list snapshot for every entry this walk checks (#796). A
             # cancelled upload can still land after the call unwinds (#1030).
             with many_checks(), invalidating(invalidate, on_success=False):
+                # Skips are decided first, from the one bulk listing above, so the
+                # uploads below can run concurrently: none of them changes what
+                # another is checked against, since every check reads that same
+                # snapshot, as it did when they ran one at a time (#1416).
+                to_upload: list[Path] = []
                 for p in sorted(candidates):
                     # Gated explicitly on skip_if_exists here, rather than relying on
                     # existing_by_name being empty when it's False — a future change
@@ -3415,27 +3577,87 @@ def register(tool):
                                     )
                                 continue
 
-                    # skip_if_exists=False here — existence was already decided above from the
-                    # single bulk list() call, so _upload_local_file doesn't need its own
-                    # per-file check (preserves the one-list-call-per-run contract, TC-D100).
-                    try:
-                        result = await _upload_local_file(
-                            drive_service,
-                            str(p),
-                            parent_folder_id,
-                            skip_if_exists=False,
-                            convert=convert,
-                        )
-                    except Exception as e:
-                        # _upload_local_file raises ValueError uncaught if the file no
-                        # longer exists at call time (e.g. deleted between the directory
-                        # scan above and this file's turn in the loop) — without this,
-                        # one missing file crashed the whole call, discarding every
-                        # already-accumulated uploaded/skipped/failed result instead of
-                        # recording a single failed entry (PR #505 review, issue #411).
-                        failed.append({"name": p.name, "error": str(e)})
-                        continue
+                    to_upload.append(p)
 
+                total = len(to_upload)
+                done = [0]
+                sem = anyio.Semaphore(_UPLOAD_FOLDER_CONCURRENCY)
+                outcomes: list[dict[str, Any] | Exception | None] = [None] * total
+
+                async def _upload_one(i: int, p: Path) -> None:
+                    try:
+                        outcomes[i] = await _upload_and_report(p)
+                    except Exception as e:
+                        # Anything _upload_and_report doesn't turn into a result:
+                        # kept per file, so it can't cancel the other uploads.
+                        outcomes[i] = e
+
+                async def _upload_and_report(p: Path) -> dict[str, Any]:
+                    async with sem:
+                        # skip_if_exists=False: existence was already decided above
+                        # from the single bulk list() call, so _upload_local_file
+                        # doesn't need its own per-file check (preserves the
+                        # one-list-call-per-run contract, TC-D100).
+                        try:
+                            result = await _upload_local_file(
+                                drive_service,
+                                str(p),
+                                parent_folder_id,
+                                skip_if_exists=False,
+                                convert=convert,
+                            )
+                        except Exception as e:
+                            # _upload_local_file raises ValueError if the file no
+                            # longer exists at call time (deleted after the scan
+                            # above): one missing file must not discard every other
+                            # file's result (PR #505 review, issue #411). Nothing was
+                            # sent for it, so it doesn't count as a change.
+                            result = {"error": str(e), "_not_sent": True}
+                    if "error" in result:
+                        # Logged here, not only returned: a client that gave up
+                        # waiting never sees the result's 'failed' list (#1416).
+                        logger.warning(
+                            "upload_local_folder: %s failed: %s", p.name, result["error"]
+                        )
+                    else:
+                        logger.debug("Uploaded %s", p.name)
+                    done[0] += 1
+                    try:
+                        await ctx.report_progress(
+                            done[0],
+                            total,
+                            f"{p.name}: {'failed' if 'error' in result else 'uploaded'}",
+                        )
+                    except Exception:
+                        # The upload already succeeded or failed on its own terms;
+                        # a broken notification channel must not change that.
+                        logger.debug("report_progress failed for %s", p.name, exc_info=True)
+                    return result
+
+                # An anyio task group, never asyncio.gather: gather cancels its
+                # children with a native task.cancel(), which an anyio shield
+                # doesn't hold against, so a cancelled call could skip a converted
+                # file's restamp (_restamp_modified_time, #1415). Through a task
+                # group the request's anyio cancellation reaches each upload as
+                # the only kind, as it did when they ran in the host task (PR
+                # #1800 QA round 1).
+                async with anyio.create_task_group() as tg:
+                    for i, p in enumerate(to_upload):
+                        tg.start_soon(_upload_one, i, p)
+
+                for p, result in zip(to_upload, outcomes, strict=True):
+                    assert result is not None  # every task stored its outcome
+                    if isinstance(result, Exception):
+                        # Whatever the upload was sending may have landed (#1030).
+                        may_have_changed = True
+                        logger.warning("upload_local_folder: %s failed: %s", p.name, result)
+                        failed.append(
+                            {"name": p.name, "error": str(result) or type(result).__name__}
+                        )
+                        continue
+                    if result.pop("_not_sent", False):
+                        failed.append({"name": p.name, "error": result["error"]})
+                        continue
                     # An error result counts for cache invalidation below even though
                     # it never reaches `uploaded`: a create() can fail after Drive
                     # applied it (a timeout), and one carrying "fileId" genuinely
@@ -3451,7 +3673,6 @@ def register(tool):
                         failed.append(entry)
                     else:
                         uploaded.append(p.name)
-                        logger.debug("Uploaded %s", p.name)
 
             if may_have_changed:
                 invalidate()
@@ -3476,7 +3697,7 @@ def register(tool):
     async def download_file(
         file_id: str,
         local_path: str,
-        export_format: str | None = None,
+        export_format: NullableRef = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
         """
@@ -3601,8 +3822,8 @@ def register(tool):
     async def download_folder(
         folder_id: str,
         local_path: str,
-        export_format: str | None = None,
-        mime_type_filter: str | None = None,
+        export_format: NullableRef = None,
+        mime_type_filter: NullableRef = None,
         skip_if_exists: bool = True,
         progress_unit: Literal["files", "bytes"] = "files",
         ctx: Context = None,
@@ -3621,19 +3842,17 @@ def register(tool):
         Files transfer concurrently rather than one at a time. If the caller supplied
         a progressToken, a `notifications/progress` update is sent as each file
         finishes (e.g. "12/217: report.pdf: ok"). The message text always adds bytes
-        transferred so far as supplementary context (#352), e.g.
+        transferred so far as supplementary context, e.g.
         "12/217, 4823001/98234112 bytes: report.pdf: ok" when every candidate's
         size is known upfront, or "12/217, 4823001 bytes so far: report.pdf: ok"
         when one or more candidates (a Workspace export) has an unknown size.
 
         The structured `progress`/`total` fields default to file-count
-        (progress_unit='files'), for consistency with every other progress-reporting
-        tool in this file. Pass progress_unit='bytes' to report bytes transferred
+        (progress_unit='files'). Pass progress_unit='bytes' to report bytes transferred
         instead, for a client that renders a progress bar from the structured fields
-        alone rather than parsing the message text (#741) — this only takes effect
-        when every candidate's size is known upfront (see _DownloadCandidate's
-        docstring); otherwise it silently falls back to file-count, since there's no
-        reliable byte total to report against.
+        alone rather than parsing the message text — this only takes effect when
+        every candidate's size is known upfront; otherwise it silently falls back
+        to file-count, since there's no reliable byte total to report against.
 
         Args:
             folder_id: The Google Drive folder ID.
@@ -3651,8 +3870,8 @@ def register(tool):
                            every candidate's size is known upfront.
 
         Returns:
-            Summary with lists of 'downloaded', 'skipped', and 'failed' filenames,
-            plus total 'size_bytes' downloaded.
+            Summary with 'downloaded' and 'skipped' filenames, 'failed' entries as
+            {name, error}, plus total 'size_bytes' downloaded.
         """
         try:
             drive_service = ctx.request_context.lifespan_context.drive_service
@@ -3914,13 +4133,13 @@ def register(tool):
         folder_id: str,
         local_path: str,
         direction: str = "bidirectional",
-        export_format: str | None = None,
+        export_format: NullableRef = None,
         convert_markdown: bool = False,
         use_checksum: bool = False,
         skip_system_files: bool = True,
         dry_run: bool = False,
         recursive: bool = False,
-        result_local_path: str | None = None,
+        result_local_path: NullableRef = None,
         resolve: dict[str, str] | None = None,
         ctx: Context = None,
     ) -> dict[str, Any]:
@@ -3928,257 +4147,70 @@ def register(tool):
         Sync files between a Google Drive folder and a local directory.
         Not available when the server runs with LOCAL_FILE_ACCESS=off.
 
-        ## Sync logic
-
-        Files are matched by name. For Google Workspace files (Docs, Sheets, Slides),
-        the export extension is appended to form the local name — e.g. a Doc called
-        'Notes' with export_format='docx' matches the local file 'Notes.docx'.
-        Workspace files with no export_format are skipped entirely — except a Doc
-        produced by convert_markdown, which keeps its '.md' name and matches its
-        local .md file directly regardless of export_format (see convert_markdown
-        below).
-
-        For each matched name the action is decided as follows:
-
-          Drive only  + direction includes download  → download
-          Drive only  + direction is 'upload'        → skip
-          Local only  + direction includes upload    → upload
-          Local only  + direction is 'download'      → skip
-          Both sides, mtimes within 5 s tolerance    → skip (already in sync)
-          Both sides, mtimes match but byte sizes differ → conflict (content
-                                                      diverged; recency unknown — any direction)
-          Both sides, mtimes and sizes match but md5 differs → conflict (use_checksum=True
-                                                      only; recency unknown — any direction)
-          Both sides, local newer by > 5 s           → upload  (if direction includes upload)
-          Both sides, Drive newer by > 5 s           → download (if direction includes download)
-          Both sides, conflict (direction mismatch)  → skip, listed under 'conflicts'
-
-        A name that isn't a single ordinary filename (it contains '/' or '\\', is
-        '.' or '..', etc.), for a file or a subfolder on either side, is never
-        synced: it's listed under 'failed' (action 'unsafe_name' in a dry_run),
-        unless it exists only on the side this direction wouldn't act on, where
-        it's skipped as usual.
-
-        Modified times are compared in UTC. When a file is uploaded, its Drive
-        modifiedTime is set to the local file's mtime so future syncs stay accurate.
-        A convert_markdown Doc is the exception: its changes are tracked through
-        properties and revision history instead (see convert_markdown below).
-
-        The "mtimes match but byte sizes differ" row (#659) exists because equal
-        mtimes don't guarantee equal content: a rename-in-place (`mv` keeps the
-        mtime) leaves a name pointing at different bytes with an unchanged
-        timestamp, which the plain equal-mtime skip would hide permanently.
-        Drive's `size` is already in the folder listing, so this check is nearly
-        free (one stat) and runs during dry_run too. It is always a 'conflict',
-        never an auto-transfer: the mtimes agree, so which side is newer is
-        unknown, and a directional sync already reports 'conflict' rather than
-        overwrite a target it *can* tell is newer. It only applies to non-Workspace
-        files (Workspace and convert_markdown files report no `size`). A same-size
-        content edit that also preserves mtime is still reported as "in sync"
-        unless use_checksum=True (below) — hashing every within-tolerance pair by
-        default would make every sync read every file.
-
-        When use_checksum=True, every name present on both sides is checked for a
-        content match (local md5 vs. Drive's md5Checksum) before the direction
-        decision above runs — a match is always treated as in sync regardless of
-        how far apart the modifiedTimes are. This includes a pair whose mtimes
-        are within tolerance and whose sizes match: a checksum mismatch there
-        means a same-size, mtime-preserving content change, reported as a
-        'conflict' for every direction (recency unknown, same as the byte-size
-        row above). A within-tolerance pair whose sizes already differ is
-        reported by the byte-size row without being read. Every such file is
-        read, so this costs a full read of the folder's matched content on
-        every sync (run concurrently, a few files at a time). Skipped during
-        dry_run, so this never turns a cheap preview into a full read of every
-        file — an affected step's reason then ends in "(checksum not verified in
-        dry_run)", since the real run may decide differently. This catches the
-        cases mtime alone gets wrong. A local overwrite that preserves mtime
-        hides a real change. A local regeneration that rewrites the same bytes
-        reads as "local newer." A file created by upload_file (inline content, no
-        local mtime to stamp) carries its upload time as modifiedTime, so a
-        same-content local copy reads as changed. A local
-        read failure for one file (deleted, permission-denied, etc.) reports that
-        name under 'failed' rather than aborting the whole call. Only
-        applies to files with a real md5Checksum — Google Workspace files (Docs,
-        Sheets, Slides) and convert_markdown Docs have none and always fall back
-        to the mtime comparison. A checksum mismatch doesn't change anything by
-        itself when the mtimes disagree; it just falls through to the same
-        mtime-based direction decision used when use_checksum=False.
-
-        ## direction values
-
-          'bidirectional' (default) — newer side wins; Drive-only files are downloaded,
-                                      local-only files are uploaded.
-          'upload'                  — only push local changes to Drive; Drive-only files
-                                      and Drive-newer files are left alone.
-          'download'                — only pull Drive changes locally; local-only files
-                                      and local-newer files are left alone.
-
-        ## recursive
-
-        By default (recursive=False) only files directly inside `folder_id` /
-        `local_path` are considered — subfolders are ignored entirely, on either side.
-
-        When recursive=True, subfolders matched by name (same rules as files) are
-        walked to any depth. A subfolder present on only one side is only descended
-        into — and created on the missing side — when `direction` would actually
-        create it there:
-          - a Drive-only subfolder is downloaded (local dir created) when direction
-            includes download; left alone under 'upload' direction.
-          - a local-only subfolder is uploaded (Drive folder created) when direction
-            includes upload; left alone under 'download' direction.
-        Subfolders left alone this way are listed under 'folders_skipped' (relative
-        path, trailing '/') instead of being silently ignored.
-
-        ## dry_run
-
-        When dry_run=True no files or folders are created/transferred, local_path
-        included: a local_path that doesn't exist yet is planned as empty. 'uploaded',
-        'downloaded', 'skipped', 'conflicts', and 'failed' are always empty in this
-        mode (nothing was materialized to report there) — the response instead
-        includes an 'actions' list with {name, action, reason} for every file
-        considered at every level visited; this is the complete, non-redundant
-        picture of what a real run would do and why, without duplicating each name
-        into a second, action-labelless list alongside it (#512).
-
-        ## Progress
-
-        File transfers within each level run concurrently rather than one at a time.
-        If the caller supplied a progressToken, a `notifications/progress` update is
-        sent as each individual upload/download completes (skips and conflicts don't
-        emit updates — they're free, not transfers). No update is sent during dry_run,
-        since nothing is transferred. `progress` stays a running file-transfer count
-        with no `total` (recursive descent means the overall file count isn't known
-        upfront) — the message text adds a running total of bytes transferred so far
-        as supplementary context (#352), e.g. "notes.txt: upload_ok, 40231 bytes
-        so far".
+        Files are matched by name. A Workspace file (Doc, Sheet, Slides) takes part
+        only when export_format is set, matching '<name>.<export_format>' locally; a
+        convert_markdown Doc keeps its '.md' name and always matches its local .md.
+        For a name on both sides, modified times within 5 s are in sync; otherwise
+        the newer side is copied over the other when direction allows it, and is
+        listed under 'conflicts' when it doesn't. Equal times with different byte
+        sizes (or, with use_checksum, different md5s) are a conflict for every
+        direction, since which side is newer is unknown. An upload stamps the Drive
+        file's modifiedTime with the local mtime. A name that isn't a plain file
+        name ('a/b', '..') is never synced: it's listed under 'failed' (an
+        'unsafe_name' action under dry_run). Full rules:
+        https://khuisman.github.io/mcp-gee-sweet/latest/sync-folder/
 
         Args:
             folder_id: Google Drive folder ID to sync against.
-            local_path: Local directory path to sync against. A missing one plans
-                        as empty, and is created only at the first local write (a
-                        download, or a Drive-only subfolder), so a dry_run or an
-                        upload-only sync never creates it.
-            direction: 'bidirectional', 'upload', or 'download'.
-            export_format: Required to include Workspace files in the sync. They are
-                           exported/compared using this format (e.g. 'pdf', 'docx', 'csv').
-            convert_markdown: If True, local .md files are uploaded via Drive's native
-                           import conversion, landing as Google Docs (still named
-                           '<name>.md') instead of raw text files — same mechanism as
-                           upload_local_file's convert param (#188), and a Doc created
-                           either way is recognized by this matching. Drive's importer
-                           renders the Markdown, not this server's converter: '-'
-                           bullets at every level, fenced code in a gray monospace
-                           box with a language label ('None' when it has no
-                           recognized language), at the page margin even inside a
-                           list item, quotes without a border, nested numbering
-                           '1.' rather than 'a.' (full list:
-                           docs/known-limitations.md). Leading YAML
-                           front matter is left out of the Doc. The converted Doc
-                           is matched back to its local .md file directly on later
-                           syncs (independent of export_format, and independent of
-                           whether a later sync passes convert_markdown=True again),
-                           so edits round-trip normally instead of re-uploading a
-                           duplicate every run. Matching is scoped to Docs carrying an
-                           internal Drive property this tool sets on conversion — a
-                           pre-existing Doc a human happened to name '<name>.md' is
-                           never mistaken for one and never has its content
-                           overwritten. There is no reverse conversion: if the Doc is
-                           edited in Drive, or has no local counterpart at all, that
-                           entry is reported under 'conflicts' instead of downloaded.
-                           A converted Doc's changes aren't judged from modifiedTime,
-                           which Drive updates minutes behind a Docs edit: the local
-                           .md is compared with the mtime recorded at its last upload,
-                           and a Drive edit is detected from the Doc's revision history
-                           (one extra metadata call per converted Doc per sync). A Doc
-                           edited in Drive is a conflict even when the local .md changed
-                           too, rather than being overwritten by the upload; clear it
-                           with `resolve` (below). A local
-                           change made within seconds of the previous upload waits for
-                           a later sync. A Doc converted by an older version of this
-                           tool keeps the modifiedTime comparison until it's next
-                           re-uploaded.
-                           A .md previously synced with convert_markdown=False can't be
-                           promoted to a Doc in place — that entry is reported under
-                           'failed' with an explanatory message; delete it in Drive and
-                           re-sync to convert it.
-            use_checksum: If True, treat a name present on both sides as in sync
-                           whenever its local md5 hash matches Drive's md5Checksum,
-                           regardless of modifiedTime drift, and report a
-                           within-tolerance pair whose hashes differ as a conflict
-                           (see above). Reads every both-sides file with a Drive
-                           md5Checksum. Default False (mtime + size comparison).
+            local_path: Local directory to sync against. A missing one plans as
+                empty and is created only at the first local write.
+            direction: 'bidirectional' (default: the newer side wins, and a file
+                on one side only is copied across), 'upload', or 'download' (one
+                way only; a file that exists only on, or is newer on, the other
+                side is left alone).
+            export_format: Required to include Workspace files, exported and
+                compared in this format (e.g. 'pdf', 'docx', 'csv').
+            convert_markdown: Upload local .md files as Google Docs through
+                Drive's own Markdown import (its rendering, not this server's),
+                still named '<name>.md'. Later syncs recognize the Doc by a
+                property this tool sets, with or without this flag. There's no
+                reverse conversion: a Doc edited in Drive, or with no local .md,
+                is listed under 'conflicts' (see resolve). A .md already synced as
+                a plain file can't be converted in place ('failed').
+            use_checksum: Compare md5 for every file on both sides that has one: a
+                match is in sync whatever the times say. Reads every such file;
+                skipped under dry_run. Default False.
             skip_system_files: Skip .DS_Store and similar OS metadata files (default True).
-            dry_run: If True, plan the sync but transfer nothing.
-            recursive: If True, also sync matching subfolders at any depth (see above).
-                       Defaults to False — a single call only covers the top-level folder.
-            result_local_path: If set, write the result to this file/directory path
-                       instead of returning it inline, unconditionally bypassing the
-                       response-size safety cap below — useful for a large recursive
-                       sync (dry_run or real) whose result would otherwise exceed it.
-                       Returns a manifest ({local_path, bytes_written, folder_id,
-                       dry_run}) instead of the sync result itself. Must not be
-                       `local_path` or a path inside it — `local_path` is scanned as
-                       sync input on every call, so a result manifest written there
-                       would show up as a new local-only file on the next sync (and
-                       get uploaded to Drive on a real run); raises ValueError if it
-                       resolves inside `local_path`. A path ending in '/' is a
-                       directory, created if missing. A file in place of a parent
-                       directory, or at a path ending in '/', raises ValueError; an
-                       existing file at a plain file path is replaced. Both checks
-                       run before any transfer or local write.
+            dry_run: Plan the sync but create or transfer nothing. The result
+                lists stay empty; 'actions' holds {name, action, reason} for every
+                file considered.
+            recursive: Also sync subfolders matched by name, at any depth (default
+                False). A subfolder on one side only is created on the other only
+                when direction allows; otherwise it's listed under
+                'folders_skipped'.
+            result_local_path: Write the result to this file (or directory, with a
+                trailing '/') instead of returning it, bypassing the response-size
+                cap; returns a manifest {local_path, bytes_written, folder_id,
+                dry_run}. Must not be inside local_path.
             resolve: Clears convert_markdown conflicts one Doc at a time, keeping
-                       its file ID (and so its sharing, comments, and links). Maps a
-                       name exactly as 'conflicts' reports it ('sub/notes.md' under
-                       recursive) to one of:
-                         'keep_drive' — accept the Doc's current Drive version as
-                                        the new baseline. Nothing in Drive changes,
-                                        and the local .md is recorded as matching
-                                        it, so use this only once the local file
-                                        holds exactly the Doc's content (carry the
-                                        Drive edits in first). If the local file
-                                        has edits of its own, merge and use
-                                        'keep_local' instead, or those edits never
-                                        reach Drive. From then on, a local change
-                                        uploads as usual. Also moves a Doc
-                                        converted by an older version of this tool
-                                        onto the revision-history check.
-                         'keep_local' — re-upload the local .md over the Drive
-                                        version, in place. The Drive edits are
-                                        overwritten (they stay in the Doc's version
-                                        history). Not allowed with
-                                        direction='download'.
-                       Every name must be a convert_markdown Doc with a matching
-                       local .md that this sync would report under 'conflicts';
-                       otherwise the call returns an error listing each bad name
-                       and changes nothing (there's no folder-wide form). With
-                       dry_run=True, 'actions' previews each one as a 'keep_drive'
-                       or 'keep_local' action. If the Doc is edited in Drive again
-                       between the plan and the write, it stays under 'conflicts'
-                       instead. Checking the names costs one read-only planning
-                       pass before a real run.
+                its file ID. Maps a name as 'conflicts' reports it ('sub/notes.md'
+                under recursive) to 'keep_drive' (accept the Doc as it is and
+                record the local .md as matching it: only once the local file
+                holds the Doc's content) or 'keep_local' (re-upload the .md over
+                the Doc; not with direction='download'). If any name isn't such a
+                conflict, the call returns an error and changes nothing.
 
         Returns:
-            uploaded, downloaded, skipped, conflicts, failed lists (relative paths —
-            just the filename at the top level, 'subdir/name' for nested matches when
-            recursive descends; always empty when dry_run=True, see the dry_run
-            section above), 'folders_skipped' (relative subfolder paths not entered —
-            always empty when recursive=False), 'resolved' (names `resolve` was
-            applied to; a 'keep_local' name is also under 'uploaded'), size_bytes transferred (uploaded plus
-            downloaded), dry_run flag,
-            and — when dry_run=True — an 'actions' list with {name, action, reason}
-            for every file considered at every level visited. A '.gee-sweet-partial-*'
-            temp file an interrupted download left locally is never synced; it's
-            listed under 'skipped' (a 'skip' action under dry_run). Each 'failed' entry is
-            {name, error} plus a 'fileId' in the narrow convert_markdown case where
-            create() actually succeeded in Drive but a follow-up metadata call then
-            failed (#420) — that fileId names a real, already-created Drive file, not
-            something the next sync will retry creating from scratch. Raises
-            ValueError if the response exceeds a safety cap (see
-            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured
-            default, or pass result_local_path to bypass it and write to disk
-            instead) — a recursive sync/preview over many files is the most likely
-            way to hit this.
+            uploaded, downloaded, skipped, conflicts, failed (relative paths,
+            'sub/name' under recursive; empty under dry_run), folders_skipped,
+            resolved, size_bytes transferred, dry_run, and, under dry_run, actions.
+            A 'failed' entry is {name, error}, plus 'fileId' when a converted
+            upload created the Drive file but a follow-up call failed. Raises
+            ValueError over the response-size cap; see result_local_path.
+
+        Note:
+            A service identity has no My Drive storage, so for one an upload
+            needs folder_id on a Shared Drive (see upload_local_file).
         """
         if direction not in ("bidirectional", "upload", "download"):
             return {
@@ -4343,12 +4375,32 @@ def register(tool):
             # recursive=True removes the previous implicit bound (one folder's direct
             # children) on every list here, especially 'actions' during a dry run — the
             # decision doc's own reproduction case (22 subfolders / ~225 files) is a
-            # realistic scale to hit the cap.
+            # realistic scale to hit the cap. The hint names only the actions this
+            # call can still take: a call that already syncs a single direction, or
+            # already runs non-recursively, has nothing to gain from that remedy
+            # (#1552), and a narrower subfolder can't shrink a non-recursive sync —
+            # its overflow is the folder's own direct children (#1560).
+            if recursive and direction == "bidirectional":
+                hint = (
+                    "Recursive syncs can produce very large result lists. Sync a "
+                    "narrower subfolder, a single direction, or set recursive=False. "
+                )
+            elif recursive:
+                hint = (
+                    "Recursive syncs can produce very large result lists. Sync a "
+                    "narrower subfolder or set recursive=False. "
+                )
+            elif direction == "bidirectional":
+                hint = (
+                    "A folder's direct children can still produce a very large "
+                    "result list. Sync a single direction. "
+                )
+            else:
+                hint = "A folder's direct children can still produce a very large result list. "
             enforce_response_size_cap(
                 result,
                 tool_name="sync_folder",
-                hint="Recursive syncs can produce very large result lists. Narrow "
-                "folder_id, direction, or recursive scope, or ",
+                hint=hint,
                 local_path_param="result_local_path",
             )
             return result

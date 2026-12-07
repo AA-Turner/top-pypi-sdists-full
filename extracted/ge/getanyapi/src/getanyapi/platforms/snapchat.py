@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -112,7 +113,7 @@ class SnapchatNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "snapchat.profile", dict(input), options
         )
-        return RunResult[SnapchatProfileData].model_validate(raw)
+        return parse_run_result(raw, SnapchatProfileData)
 
 
 class AsyncSnapchatNamespace:
@@ -138,4 +139,4 @@ class AsyncSnapchatNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "snapchat.profile", dict(input), options
         )
-        return RunResult[SnapchatProfileData].model_validate(raw)
+        return parse_run_result(raw, SnapchatProfileData)

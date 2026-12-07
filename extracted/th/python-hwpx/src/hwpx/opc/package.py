@@ -48,11 +48,9 @@ from .relationships import (
     parse_manifest_relationships,
 )
 from .security import (
+    ArchiveReader,
     _duplicate_entry_notice,
-    guard_zip_file,
     open_archive,
-    read_member,
-    read_zip_members,
     register_written_archive,
     sharing_archive_reads,
 )
@@ -680,7 +678,7 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
         rb"<" + prefix + rb":(\w+)((?:\s+[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*(?:/>|>([^<]*)</"
         + prefix + rb":\1>)"
     )
-    found: dict[str, tuple[int, int, bytes, bytes]] = {}
+    found: dict[str, tuple[int, int, bytes, bytes, bytes]] = {}
     position = block.start(1)
     end = block.end(1)
     while position < end:
@@ -690,7 +688,8 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
                 position += 1
                 continue
             return None
-        local, attributes, text = match.group(1).decode(), match.group(2), match.group(3)
+        local_bytes = match.group(1)
+        local, attributes, text = local_bytes.decode(), match.group(2), match.group(3)
         key = local
         if local == "meta":
             name = re.search(rb'\bname\s*=\s*["\']([^"\']*)["\']', attributes)
@@ -699,7 +698,7 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
             key = name.group(1).decode("utf-8")
         if key in found:
             return None
-        found[key] = (match.start(), match.end(), attributes, text if text is not None else b"")
+        found[key] = (match.start(), match.end(), local_bytes, attributes, text if text is not None else b"")
         position = match.end()
 
     wanted: dict[str, str] = {}
@@ -730,15 +729,16 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
 
     for key, text in sorted(wanted.items(), key=lambda item: hangul_place(item[0])):
         if key in found:
-            start, stop, attributes, raw = found[key]
+            start, stop, orig_local, attributes, raw = found[key]
             old = etree.fromstring(b"<x>" + raw + b"</x>").text or "" if raw else ""
             if old != text:
-                local = b"meta" if key not in ("title", "language") else key.encode()
-                edits.append((start, stop, render(local, attributes, text)))
+                edits.append((start, stop, render(orig_local, attributes, text)))
             continue
         if not text:
             continue
         local = key.encode() if key in ("title", "language") else b"meta"
+        if local == b"meta" and any(ch in key for ch in ('&', '<', '>', '"', "'")):
+            return None
         attributes = b"" if local != b"meta" else b' name="' + key.encode("utf-8") + b'" content="text"'
         order = _METADATA_ORDER.index(key) if key in _METADATA_ORDER else len(_METADATA_ORDER)
         later = [found[k][0] for k in found if k in _METADATA_ORDER and _METADATA_ORDER.index(k) > order]
@@ -1043,7 +1043,7 @@ class HwpxPackage:
         # (doc.package.save warns about them).
         self._unsaved_document_parts: Callable[[], list[str]] | None = None
         # SHA-256 of the last archive bytes this package's save verified as
-        # editor-open safe (see _save_to_zip); None until such a save.
+        # editor-open safe (see _build_checked_archive); None until such a save.
         self._verified_archive_digest: bytes | None = None
         # The report of that validation, for a caller that needs its evidence for the same bytes.
         self._verified_archive_report: "EditorOpenSafetyReport | None" = None
@@ -1175,10 +1175,10 @@ class HwpxPackage:
             # In-memory input goes through ``open_archive`` so the reopen a save
             # does of its own output shares that save's member reads.
             with open_archive(source_bytes) as zf:
-                guard_zip_file(zf)
+                reader = ArchiveReader(zf)
                 infos = [info for info in zf.infolist() if not info.is_dir()]
-                duplicates = duplicate_entry_names(infos)
-                files = read_zip_members(zf)
+                duplicates = list(reader.duplicates)
+                files = reader.read_all()
                 zip_infos = {info.filename: info for info in infos}
                 # Directory entries hold no part; they are kept (in the central directory's order, with
                 # the files) so a save writes them back where they were.
@@ -1314,6 +1314,64 @@ class HwpxPackage:
             logger.debug("파트 누락: path=%s", norm_path)
             raise HwpxPackageError(f"File '{norm_path}' is not present in the package.") from exc
 
+    def _snapshot_mutation_state(self, norm_path: str) -> tuple[Any, ...]:
+        return (
+            norm_path in self._files,
+            self._files.get(norm_path),
+            norm_path in self._zip_infos,
+            self._zip_infos.get(norm_path),
+            list(self._zip_order),
+            self._mimetype,
+            list(self._rootfiles),
+            self._version,
+            self._manifest_tree,
+            self._spine_cache,
+            self._section_paths_cache,
+            self._header_paths_cache,
+            self._master_page_paths_cache,
+            self._history_paths_cache,
+            self._version_path_cache,
+            self._version_path_cache_resolved,
+            self._settings_path_cache,
+            self._settings_path_cache_resolved,
+        )
+
+    def _restore_mutation_state(self, norm_path: str, snapshot: tuple[Any, ...]) -> None:
+        (
+            had_file,
+            prev_file,
+            had_zip_info,
+            prev_zip_info,
+            prev_zip_order,
+            prev_mimetype,
+            prev_rootfiles,
+            prev_version,
+            self._manifest_tree,
+            self._spine_cache,
+            self._section_paths_cache,
+            self._header_paths_cache,
+            self._master_page_paths_cache,
+            self._history_paths_cache,
+            self._version_path_cache,
+            self._version_path_cache_resolved,
+            self._settings_path_cache,
+            self._settings_path_cache_resolved,
+        ) = snapshot
+        if had_file:
+            assert prev_file is not None
+            self._files[norm_path] = prev_file
+        else:
+            self._files.pop(norm_path, None)
+        if had_zip_info:
+            assert prev_zip_info is not None
+            self._zip_infos[norm_path] = prev_zip_info
+        else:
+            self._zip_infos.pop(norm_path, None)
+        self._zip_order = prev_zip_order
+        self._mimetype = prev_mimetype
+        self._rootfiles = prev_rootfiles
+        self._version = prev_version
+
     def write(self, path: str, data: bytes | str) -> None:
         norm_path = self._normalize_path(path)
         if isinstance(data, str):
@@ -1332,19 +1390,24 @@ class HwpxPackage:
             pending_rootfiles = self._parse_container(data)
         elif norm_path == self.VERSION_PATH:
             pending_version = self._parse_version(data)
-        self._files[norm_path] = data
-        if norm_path not in self._zip_order:
-            self._zip_order.append(norm_path)
-        if norm_path == self.MIMETYPE_PATH:
-            self._mimetype = mimetype
-        elif norm_path == self.CONTAINER_PATH:
-            assert pending_rootfiles is not None
-            self._rootfiles = pending_rootfiles
-        elif norm_path == self.VERSION_PATH:
-            assert pending_version is not None
-            self._version = pending_version
-        self._invalidate_caches(norm_path)
-        self._validate_structure()
+        snapshot = self._snapshot_mutation_state(norm_path)
+        try:
+            self._files[norm_path] = data
+            if norm_path not in self._zip_order:
+                self._zip_order.append(norm_path)
+            if norm_path == self.MIMETYPE_PATH:
+                self._mimetype = mimetype
+            elif norm_path == self.CONTAINER_PATH:
+                assert pending_rootfiles is not None
+                self._rootfiles = pending_rootfiles
+            elif norm_path == self.VERSION_PATH:
+                assert pending_version is not None
+                self._version = pending_version
+            self._invalidate_caches(norm_path)
+            self._validate_structure()
+        except Exception:
+            self._restore_mutation_state(norm_path, snapshot)
+            raise
 
     def delete(self, path: str) -> None:
         norm_path = self._normalize_path(path)
@@ -1354,11 +1417,16 @@ class HwpxPackage:
             raise HwpxStructureError(
                 "Cannot remove mandatory files ('mimetype', 'container.xml', 'version.xml')."
             )
-        del self._files[norm_path]
-        self._zip_infos.pop(norm_path, None)
-        self._zip_order = [name for name in self._zip_order if name != norm_path]
-        self._invalidate_caches(norm_path)
-        self._validate_structure()
+        snapshot = self._snapshot_mutation_state(norm_path)
+        try:
+            del self._files[norm_path]
+            self._zip_infos.pop(norm_path, None)
+            self._zip_order = [name for name in self._zip_order if name != norm_path]
+            self._invalidate_caches(norm_path)
+            self._validate_structure()
+        except Exception:
+            self._restore_mutation_state(norm_path, snapshot)
+            raise
 
     @staticmethod
     def _normalize_path(path: str) -> str:
@@ -1469,11 +1537,13 @@ class HwpxPackage:
 
     def section_paths(self) -> list[str]:
         if self._section_paths_cache is None:
-            paths = [
-                path
-                for path in self._resolve_spine_paths()
-                if path and is_section_part_name(path)
-            ]
+            paths = list(
+                dict.fromkeys(
+                    path
+                    for path in self._resolve_spine_paths()
+                    if path and is_section_part_name(path)
+                )
+            )
             if not paths:
                 logger.warning("manifest spine에서 section 경로를 찾지 못해 파일명 기반 fallback을 사용합니다.")
                 paths = [
@@ -1486,11 +1556,13 @@ class HwpxPackage:
 
     def header_paths(self) -> list[str]:
         if self._header_paths_cache is None:
-            paths = [
-                path
-                for path in self._resolve_spine_paths()
-                if path and is_header_part_name(path)
-            ]
+            paths = list(
+                dict.fromkeys(
+                    path
+                    for path in self._resolve_spine_paths()
+                    if path and is_header_part_name(path)
+                )
+            )
             if not paths and self.has_part(self.HEADER_PATH):
                 logger.warning(
                     "manifest spine에서 header 경로를 찾지 못해 기본 header 경로 fallback을 사용합니다: %s",
@@ -1851,6 +1923,73 @@ class HwpxPackage:
         if tree is not None:
             self.set_part(self.main_content.full_path, tree)
 
+    def _snapshot_state(self) -> tuple[Any, ...]:
+        """What a save or a validation may change in this package, for :meth:`_restore_state`.
+
+        The part payloads are bytes, so a copy of the mapping keeps them as they are now. The manifest
+        tree and ``version.xml`` are trees a change may edit in place: their elements are marked
+        (:class:`~hwpx._checkpoint.TreeMark`), and put back on the same elements (#926)."""
+
+        from .._checkpoint import StateMark, TreeMark
+
+        trees = tuple(
+            TreeMark(tree)
+            for tree in (self._manifest_tree, getattr(self._version, "_element", None))
+            if tree is not None
+        )
+        return (
+            dict(self._files),
+            list(self._zip_order),
+            dict(self._zip_infos),
+            self._manifest_tree,
+            self._mimetype,
+            self._rootfiles,
+            self._version,
+            self._verified_archive_digest,
+            self._verified_archive_report,
+            self._last_built_archive,
+            getattr(self, "_zip_records_outcome", None),
+            trees,
+            StateMark(self._version) if self._version is not None else None,
+        )
+
+    def _restore_state(self, state: tuple[Any, ...]) -> None:
+        """Put back what :meth:`_snapshot_state` took: a validation, or a save that was refused, leaves
+        the package holding the parts it held before the call (#902)."""
+
+        (
+            files,
+            zip_order,
+            zip_infos,
+            manifest_tree,
+            self._mimetype,
+            self._rootfiles,
+            self._version,
+            self._verified_archive_digest,
+            self._verified_archive_report,
+            self._last_built_archive,
+            self._zip_records_outcome,
+            trees,
+            version_state,
+        ) = state
+        for tree in trees:
+            tree.restore()
+        if version_state is not None:
+            version_state.restore()
+        changed = (
+            self._files != files
+            or self._zip_order != zip_order
+            or self._zip_infos != zip_infos
+        )
+        self._files.clear()
+        self._files.update(files)
+        self._zip_order[:] = zip_order
+        self._zip_infos.clear()
+        self._zip_infos.update(zip_infos)
+        if changed:
+            self._invalidate_caches(self.CONTAINER_PATH)
+        self._manifest_tree = manifest_tree
+
     def _invalidate_caches(self, changed_path: str) -> None:
         if changed_path in {self.CONTAINER_PATH, self.main_content.full_path}:
             self._manifest_tree = None
@@ -2000,16 +2139,20 @@ class HwpxPackage:
     ) -> bytes:
         if not verify_open_safety:
             _require_unchecked_save_token(_unchecked_token)
-        buffer: io.BytesIO = (
-            _UncheckedSaveBuffer() if not verify_open_safety else io.BytesIO()
-        )
-        self._save_to_zip(
-            buffer,
-            verify_open_safety=verify_open_safety,
-            mark_clean=mark_clean,
-            _unchecked_token=_unchecked_token,
-        )
-        return buffer.getvalue()
+            buffer = _UncheckedSaveBuffer()
+            self._save_to_zip(
+                buffer,
+                verify_open_safety=False,
+                mark_clean=mark_clean,
+                _unchecked_token=_unchecked_token,
+            )
+            return buffer.getvalue()
+        # The checked archive is handed back as it is: copying it through a BytesIO would hold a second
+        # copy of the whole package for the rest of the save (#898).
+        payload, version_was_dirty = self._build_checked_archive(verify_open_safety=True)
+        if mark_clean and version_was_dirty:
+            self._version.mark_clean()
+        return payload
 
     def _save_to_zip(
         self,
@@ -2022,6 +2165,25 @@ class HwpxPackage:
         if not verify_open_safety:
             _require_unchecked_save_token(_unchecked_token)
             _require_unchecked_save_buffer(pkg_file)
+        payload, version_was_dirty = self._build_checked_archive(verify_open_safety=verify_open_safety)
+
+        if isinstance(pkg_file, (str, os.PathLike)):
+            # The engine's one atomic writer (it asks judge_document_target again before writing).
+            from ..quality.save_pipeline import write_bytes_atomically
+
+            write_bytes_atomically(pkg_file, payload)
+        else:
+            _write_stream_or_rollback(pkg_file, payload)
+        if mark_clean and version_was_dirty:
+            self._version.mark_clean()
+
+    def _build_checked_archive(self, *, verify_open_safety: bool) -> tuple[bytes, bool]:
+        """Assemble the archive this save writes and run the save's checks on it.
+
+        Returns the archive and whether ``version.xml`` was dirty before it (the caller marks it clean once
+        the archive is written or handed back). Nothing is written here.
+        """
+
         self._refuse_duplicate_entry_names()
         self._files[self.MIMETYPE_PATH] = self._mimetype.encode("utf-8")
         version_was_dirty = self._version.dirty
@@ -2036,12 +2198,17 @@ class HwpxPackage:
         with sharing_archive_reads():
             register_written_archive(payload)
             with open_archive(payload) as zf_check:
-                bad = zf_check.testzip()
-                if bad is not None:
-                    raise HwpxPackageError(
-                        f"ZIP integrity check failed for entry '{bad}'"
-                    )
-                self._check_written_entries(zf_check)
+                check = ArchiveReader(zf_check)
+                for info in zf_check.infolist():
+                    if info.is_dir():
+                        continue
+                    try:
+                        check.verify(info)
+                    except BadZipFile:
+                        raise HwpxPackageError(
+                            f"ZIP integrity check failed for entry '{info.filename}'"
+                        ) from None
+                self._check_written_entries(check)
             if verify_open_safety:
                 report = self._verify_editor_open_safe_archive(payload)
                 # Remember which exact bytes passed, so the document-level
@@ -2049,16 +2216,7 @@ class HwpxPackage:
                 verified = report is not None and report.ok
                 self._verified_archive_digest = hashlib.sha256(payload).digest() if verified else None
                 self._verified_archive_report = report if verified else None
-
-        if isinstance(pkg_file, (str, os.PathLike)):
-            # The engine's one atomic writer (it asks judge_document_target again before writing).
-            from ..quality.save_pipeline import write_bytes_atomically
-
-            write_bytes_atomically(pkg_file, payload)
-        else:
-            _write_stream_or_rollback(pkg_file, payload)
-        if mark_clean and version_was_dirty:
-            self._version.mark_clean()
+        return payload, version_was_dirty
 
     def _refuse_duplicate_entry_names(self) -> None:
         """A package opened from an archive holding one name twice is refused at save, before anything is
@@ -2200,10 +2358,11 @@ class HwpxPackage:
             for field_name in _RECORD_FIELDS
         )
 
-    def _check_written_entries(self, archive: ZipFile) -> None:
+    def _check_written_entries(self, reader: ArchiveReader) -> None:
         """Refuse the save unless the written archive holds exactly the entries meant, in order, each with
         the content meant -- a copied source record must never stand for content it does not hold."""
 
+        archive = reader.zipfile
         names = [info.filename for info in archive.infolist()]
         expected = self._write_order()
         kept_order = getattr(self, "_expected_entry_order", None)
@@ -2214,7 +2373,7 @@ class HwpxPackage:
             mismatched = [
                 info.filename
                 for info in archive.infolist()
-                if read_member(archive, info) != self._files.get(info.filename, b"")
+                if reader.read(info) != self._files.get(info.filename, b"")
             ]
         if mismatched:
             raise HwpxPackageError(

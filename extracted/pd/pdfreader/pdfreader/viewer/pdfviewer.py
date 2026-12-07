@@ -206,7 +206,7 @@ class ContextualViewer(object):
 
     def on_i(self, obj):
         """ Set flatness tolerance """
-        self.gss.state.FL = obj.args[0]
+        self.gss.state.I = obj.args[0]
 
     def on_gs(self, obj):
         """ Set graphics state from resources """
@@ -460,7 +460,10 @@ class PDFViewer(ContextualViewer):
                 "Page /Contents array: skipped %d entr%s that %s null, dangling or not a stream",
                 skipped, "y" if skipped == 1 else "ies", "is" if skipped == 1 else "are",
             )
-        return b''.join(parts)
+        # Streams of one page are concatenated as if separated by whitespace
+        # (ISO 32000-1, 7.8.2): a token must not run into the next stream and a
+        # trailing comment must not swallow its first line.
+        return b'\n'.join(parts)
 
     @property
     def annotations(self):

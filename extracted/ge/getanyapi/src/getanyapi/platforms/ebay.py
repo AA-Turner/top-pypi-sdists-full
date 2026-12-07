@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ class EbayProductFullInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["countryCode"]]]
+    requireFields: NotRequired[list[Literal["countryCode"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `countryCode`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -107,6 +108,7 @@ class EbaySearchInput(TypedDict, total=False):
                 "sellerFeedbackPercent",
                 "sellerName",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `sellerName`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -800,7 +802,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.accepted_offers", dict(input), options
         )
-        return RunResult[EbayAcceptedOffersData].model_validate(raw)
+        return parse_run_result(raw, EbayAcceptedOffersData)
 
     def product(
         self,
@@ -820,7 +822,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.product", dict(input), options
         )
-        return RunResult[EbayProductData].model_validate(raw)
+        return parse_run_result(raw, EbayProductData)
 
     def product_full(
         self,
@@ -841,7 +843,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.product_full", dict(input), options
         )
-        return RunResult[EbayProductFullData].model_validate(raw)
+        return parse_run_result(raw, EbayProductFullData)
 
     def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[EbaySearchInput]
@@ -858,7 +860,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.search", dict(input), options
         )
-        return RunResult[EbaySearchData].model_validate(raw)
+        return parse_run_result(raw, EbaySearchData)
 
     def sold_listings(
         self,
@@ -879,7 +881,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.sold_listings", dict(input), options
         )
-        return RunResult[EbaySoldListingsData].model_validate(raw)
+        return parse_run_result(raw, EbaySoldListingsData)
 
     def sold_listings_thin(
         self,
@@ -900,7 +902,7 @@ class EbayNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.sold_listings_thin", dict(input), options
         )
-        return RunResult[EbaySoldListingsThinData].model_validate(raw)
+        return parse_run_result(raw, EbaySoldListingsThinData)
 
 
 class AsyncEbayNamespace:
@@ -933,7 +935,7 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.accepted_offers", dict(input), options
         )
-        return RunResult[EbayAcceptedOffersData].model_validate(raw)
+        return parse_run_result(raw, EbayAcceptedOffersData)
 
     async def product(
         self,
@@ -953,7 +955,7 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.product", dict(input), options
         )
-        return RunResult[EbayProductData].model_validate(raw)
+        return parse_run_result(raw, EbayProductData)
 
     async def product_full(
         self,
@@ -974,7 +976,7 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.product_full", dict(input), options
         )
-        return RunResult[EbayProductFullData].model_validate(raw)
+        return parse_run_result(raw, EbayProductFullData)
 
     async def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[EbaySearchInput]
@@ -991,7 +993,7 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.search", dict(input), options
         )
-        return RunResult[EbaySearchData].model_validate(raw)
+        return parse_run_result(raw, EbaySearchData)
 
     async def sold_listings(
         self,
@@ -1012,7 +1014,7 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.sold_listings", dict(input), options
         )
-        return RunResult[EbaySoldListingsData].model_validate(raw)
+        return parse_run_result(raw, EbaySoldListingsData)
 
     async def sold_listings_thin(
         self,
@@ -1033,4 +1035,4 @@ class AsyncEbayNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ebay.sold_listings_thin", dict(input), options
         )
-        return RunResult[EbaySoldListingsThinData].model_validate(raw)
+        return parse_run_result(raw, EbaySoldListingsThinData)

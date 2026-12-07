@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: css-inline
-Version: 0.25.0
+Version: 0.27.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -8,19 +8,21 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Programming Language :: Rust
+Classifier: Topic :: Communications :: Email
+Classifier: Topic :: Text Processing :: Markup :: HTML
 License-File: LICENSE
 Summary: High-performance library for inlining CSS into HTML 'style' attributes
-Keywords: css,html,email,stylesheet,inlining
+Keywords: css,html,email,stylesheet,inlining,inliner,inline-css,premailer
 Author-email: Dmitry Dygalo <dmitry@dygalo.dev>
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
 Project-URL: homepage, https://github.com/Stranger6667/css-inline/tree/master/crates/css-inline-python
 Project-URL: repository, https://github.com/Stranger6667/css-inline
@@ -71,7 +73,7 @@ into:
 - Processes multiple documents in parallel
 - Works on Linux, Windows, macOS and in the browser via Pyodide
 - Supports HTML5 & CSS3
-- Tested on CPython 3.10, 3.11, 3.12, 3.13, 3.14 and PyPy 3.11.
+- Tested on CPython 3.11, 3.12, 3.13, 3.14, 3.15 and PyPy 3.11.
 
 ## Playground
 
@@ -184,8 +186,9 @@ inliner.inline("...")
 - `keep_link_tags`. Keep `link` tags after inlining. Default: `False`
 - `keep_at_rules`. Keep at-rules (starting with `@`) after inlining. Errors in fragment inlining. Default: `False`
 - `minify_css`. Remove trailing semicolons and spaces between properties and values. Default: `False`
-- `base_url`. Base URL for resolving relative URLs. Use the `file://` scheme to load stylesheets from the filesystem. Default: `None`
-- `load_remote_stylesheets`. Load stylesheets from `link` tags, over the network or from `file://` paths. Default: `True`
+- `base_url`. Base URL for relative stylesheet `link` hrefs. Use the `file://` scheme to load stylesheets from the filesystem. Default: `None`
+- `rewrite_urls_against`. Rewrite relative URLs in `href`, `src`, `srcset`, `poster` and `background` attributes and in CSS `url()` values to absolute URLs against this base, e.g. `https://example.com/`. `url()` values from `link` stylesheets resolve against it too, not the stylesheet's own URL. Default: `None`
+- `load_remote_stylesheets`. Load stylesheets from `link` tags, over the network or from local files. A `link` tag can point to any URL the process can reach or any file it can read, so disable this for untrusted HTML. Default: `True`
 - `cache`. Cache for external stylesheets, for example `StylesheetCache(size=5)`. Default: `None`
 - `extra_css`. Extra CSS to inline. Default: `None`
 - `preallocate_node_capacity`. **Advanced**. Number of HTML nodes to preallocate during parsing. Set it to your expected node count to avoid reallocations. Default: `32`
@@ -193,11 +196,12 @@ inliner.inline("...")
 - `apply_width_attributes`. Add `width` HTML attributes from CSS `width` properties on supported elements (`table`, `td`, `th`, `img`). Default: `False`
 - `apply_height_attributes`. Add `height` HTML attributes from CSS `height` properties on supported elements (`table`, `td`, `th`, `img`). Default: `False`
 - `resolve_css_variables`. Replace `var()` references with the values of the custom properties they refer to and drop the `--*` declarations. Default: `False`
-- `media_type`. Inline rules from `@media` blocks whose query lists this media type or `all`, e.g. `@media print` or `@media screen, print` for `print`. Queries with media features, such as `print and (min-width: 600px)`, never apply. An inlined block is not kept as an at-rule. Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled. Default: `None`
+- `media_type`. Inline rules from `@media` blocks whose query lists this media type or `all`, e.g. `@media print` or `@media screen, print` for `print`. Queries with media features, such as `print and (min-width: 600px)`, never apply. An inlined block is not kept as an at-rule. Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled. `style` and `link` tags follow the same rule for their `media` attribute, matched against `screen` when this option is unset. Default: `None`
 - `keep_classes`. Keep `class` attributes in the output. When disabled, class selectors in kept `<style>` blocks and at-rules match nothing. Default: `True`
+- `keep_ids`. Keep `id` attributes in the output. When disabled, id selectors in kept `<style>` blocks and at-rules match nothing. Default: `True`
 - `remove_unused_at_rules`. Remove rules that match no element from kept at-rules (`@media`, `@supports`, ...), along with blocks left empty. Needs `keep_at_rules` or `remove_inlined_selectors`. Matching ignores `:hover`, `::before` and similar. This also removes rules that target markup injected by an email client (e.g. Gmail's `u ~ div .x`). Default: `False`
 
-To skip CSS inlining for an HTML tag, add the `data-css-inline="ignore"` attribute:
+To skip CSS inlining for an HTML tag and keep its URLs as written by `rewrite_urls_against`, add the `data-css-inline="ignore"` attribute:
 
 ```html
 <head>
@@ -291,6 +295,19 @@ inliner.inline("...")
 
 `size` is the maximum number of stylesheets in the cache and must be greater than zero; otherwise `StylesheetCache` raises `InlineError`. When it is full, the least recently used entry is evicted. Caching is off by default.
 
+In `asyncio` code, `inline_async` and `inline_fragment_async` inline without blocking the event loop and fetch a document's external stylesheets concurrently:
+
+```python
+import css_inline
+
+inliner = css_inline.CSSInliner()
+
+async def render(html: str) -> str:
+    return await inliner.inline_async(html)
+```
+
+Call them from a running event loop. Pyodide builds do not include them.
+
 ### Errors
 
 Inlining raises `css_inline.InlineError`, a `ValueError` subclass, when a stylesheet fails to load (missing file, network error) or to parse.
@@ -319,22 +336,73 @@ tree = html.fromstring(inlined)
 inlined = etree.tostring(tree).decode(encoding="utf-8")
 ```
 
+## Migrating from premailer
+
+```python
+# premailer
+from premailer import Premailer, transform
+
+transform(html)
+Premailer(html, keep_style_tags=True, remove_classes=True).transform()
+
+# css_inline
+import css_inline
+
+css_inline.inline(html)
+css_inline.CSSInliner(keep_style_tags=True, keep_classes=False).inline(html)
+```
+
+"Not needed" means `css_inline` already behaves that way. "No equivalent" means it has no such feature.
+
+| `premailer`                                                  | `css_inline`                                                                                    |
+|--------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| `remove_classes=True`                                        | `keep_classes=False`                                                                            |
+| `base_url` for stylesheets                                   | `base_url`                                                                                      |
+| `base_url` for rewriting `href` and `src` to absolute URLs   | `rewrite_urls_against`                                                                          |
+| `keep_style_tags`                                            | `keep_style_tags`                                                                               |
+| `cssutils_logging_level`, `cssutils_logging_handler`         | Not needed                                                                                      |
+| `disable_validation`                                         | Not needed                                                                                      |
+| `strip_important=False`                                      | Not needed: `!important` is always kept                                                         |
+| `strip_important=True` (default)                             | No equivalent                                                                                   |
+| `allow_network=False`                                        | `load_remote_stylesheets=False`                                                                 |
+| `allow_loading_external_files=True`                          | Not needed: `load_remote_stylesheets=True` (default) loads both files and URLs                  |
+| `external_styles`, `css_text`                                | `extra_css`, with the files' contents joined into one string                                    |
+| `disable_leftover_css=True`                                  | Not needed                                                                                      |
+| `include_star_selectors=True`                                | Not needed: `*` rules are always inlined                                                        |
+| `base_path`                                                  | `base_url="file:///path/to/styles/"`                                                            |
+| `disable_link_rewrites`, `preserve_internal_links`           | Not needed: links are rewritten only with `rewrite_urls_against`, and `#` links never           |
+| `capitalize_float_margin`                                    | No equivalent                                                                                   |
+| `align_floating_images` (default)                            | No equivalent                                                                                   |
+| `width` / `height` attributes from CSS (default)             | `apply_width_attributes=True`, `apply_height_attributes=True` (`table`, `td`, `th`, `img` only) |
+| `bgcolor`, `align`, `valign` attributes from CSS (default)   | No equivalent                                                                                   |
+| `remove_unset_properties` (default)                          | No equivalent                                                                                   |
+| `allow_insecure_ssl`                                         | No equivalent                                                                                   |
+| `pretty_print`                                               | No equivalent                                                                                   |
+| `data-premailer="ignore"`                                    | `data-css-inline="ignore"`                                                                      |
+
+Behaviour differences:
+
+- `css_inline` drops `@media` and `:hover` rules by default. `keep_at_rules=True` keeps `@media` in a `style` tag. `remove_inlined_selectors=True` keeps every rule it could not inline, `:hover` and `@media` included.
+- Stylesheet `!important` declarations override the `style` attribute and keep `!important` in the output.
+- `css_inline` loads local files from `link` tags by default. Set `load_remote_stylesheets=False` for untrusted HTML.
+- `css_inline` takes and returns strings. Serialize `lxml` trees before inlining.
+
 ## Performance
 
-`css-inline` is 18x to 1115x faster than the next fastest Python inliner, `premailer`, on the inputs below:
+`css-inline` is 16x to 993x faster than the next fastest Python inliner, `premailer`, on the inputs below:
 
-|             | Size    | `css_inline 0.23.1` | `premailer 3.10.0`     | `toronado 0.1.0`        | `pynliner 0.8.0`        |
+|             | Size    | `css_inline 0.26.0` | `premailer 3.10.0`     | `toronado 0.1.0`        | `pynliner 0.8.0`        |
 |-------------|---------|---------------------|------------------------|-------------------------|-------------------------|
-| Basic       | 230 B   | 4.10 µs             | 111.34 µs (**27.15x**) | 633.87 µs (**154.58x**) | 1.08 ms (**263.88x**)   |
-| Realistic-1 | 8.58 KB | 71.52 µs            | 1.31 ms (**18.26x**)   | 14.30 ms (**200.02x**)  | 15.21 ms (**212.69x**)  |
-| Realistic-2 | 4.30 KB | 40.38 µs            | 1.67 ms (**41.33x**)   | ERROR                   | ERROR                   |
-| GitHub page | 1.81 MB | 11.22 ms            | 12.51 s (**1114.78x**) | ERROR                   | ERROR                   |
+| Basic       | 230 B   | 4.02 µs             | 91.63 µs (**22.79x**)  | 550.70 µs (**136.98x**) | 1.00 ms (**248.88x**)   |
+| Realistic-1 | 8.58 KB | 71.06 µs            | 1.13 ms (**15.89x**)   | 12.28 ms (**172.75x**)  | 12.97 ms (**182.47x**)  |
+| Realistic-2 | 4.30 KB | 40.61 µs            | 1.53 ms (**37.70x**)   | ERROR                   | ERROR                   |
+| GitHub page | 1.81 MB | 11.80 ms            | 11.72 s (**993.17x**)  | ERROR                   | ERROR                   |
 
 `toronado` and `pynliner` fail on Realistic-2 and the GitHub page because those inputs contain CSS they do not support: `toronado` raises `ExpressionError: Pseudo-elements are not supported.`, `pynliner` raises `Exception: No match was found. We're done or something is broken`.
 `inlinestyler` 0.2.5 is not in the table: it crashes with current `lxml` (`'CSSSelector' object has no attribute 'evaluate'`).
 
 Inputs live in [`benchmarks/benchmarks.json`](https://github.com/Stranger6667/css-inline/blob/master/benchmarks/benchmarks.json): Basic is `simple`, Realistic-1 is `big_email_1`, Realistic-2 is `big_email_2`, GitHub page is `big_page`.
-Benchmark code: [`benches/bench.py`](https://github.com/Stranger6667/css-inline/blob/master/crates/css-inline-python/benches/bench.py) (`pytest-benchmark`, mean time). Environment: `rustc 1.99` (stable), Python `3.14.5`, Ryzen 9 9950X.
+Benchmark code: [`benches/bench.py`](https://github.com/Stranger6667/css-inline/blob/master/crates/css-inline-python/benches/bench.py) (`pytest-benchmark`, mean time). Environment: `rustc 1.100` (stable), Python `3.14.8`, Ryzen 9 9950X.
 
 ## Comparison with other libraries
 

@@ -6,6 +6,7 @@ The policy itself is tested in test_local_files.py."""
 import base64
 import inspect
 import json
+import os
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,13 +15,17 @@ from mcp_gee_sweet import auth, cache, local_files
 from mcp_gee_sweet.local_files import LocalFileAccessError
 from mcp_gee_sweet.tools import gmail, response_limits
 from mcp_gee_sweet.tools.docs import content, images
+from mcp_gee_sweet.tools.docs.md_to_html import _md_to_html
 from mcp_gee_sweet.tools.drive import files as files_module
 from mcp_gee_sweet.tools.drive.transfer import _upload_local_file
 
 from .drive.test_transfer import _drive_file, _drive_folder, _FakeDriveFS, _transfer_tools
-from .fakes import use_local_file_policy
+from .fakes import all_tool_functions, needs_symlinks, posix_dotdot, use_local_file_policy
 
 _OFF = "local file access is disabled on this server (LOCAL_FILE_ACCESS=off)"
+# The policy the process resolved at import (conftest pins LOCAL_FILE_ACCESS=full),
+# which every test's own policy must give back.
+_PROCESS_POLICY = local_files.POLICY
 
 
 @pytest.fixture(autouse=True)
@@ -84,12 +89,15 @@ class TestUploads:
 
     async def test_upload_local_folder_outside_root_refused(self, root, tmp_path):
         svc = MagicMock()
-        with pytest.raises(LocalFileAccessError, match="outside this server's LOCAL_FILE_ROOTS"):
+        with pytest.raises(
+            LocalFileAccessError, match="outside the directories this server allows"
+        ):
             await _transfer_tools["upload_local_folder"](
                 local_path=str(tmp_path), parent_folder_id="parent", ctx=_ctx(svc)
             )
         svc.files.assert_not_called()
 
+    @needs_symlinks
     async def test_upload_local_folder_symlink_escaping_root_lands_in_failed(self, root, tmp_path):
         (root / "ok.txt").write_text("fine")
         (root / "escape.txt").symlink_to(tmp_path / "outside.txt")
@@ -101,7 +109,7 @@ class TestUploads:
 
         assert result["uploaded"] == ["ok.txt"]
         assert [f["name"] for f in result["failed"]] == ["escape.txt"]
-        assert "outside this server's LOCAL_FILE_ROOTS" in result["failed"][0]["error"]
+        assert "outside the directories this server allows" in result["failed"][0]["error"]
         assert [b["name"] for b in fs.created_files] == ["ok.txt"]
 
 
@@ -142,6 +150,7 @@ class TestDownloads:
         assert not (tmp_path / "elsewhere").exists()
         svc.files.assert_not_called()
 
+    @needs_symlinks
     async def test_download_folder_symlink_in_destination_lands_in_failed(self, root, tmp_path):
         (root / "Escape.pdf").symlink_to(tmp_path / "outside.txt")
         svc = MagicMock()
@@ -166,6 +175,8 @@ class TestDownloads:
         assert (tmp_path / "outside.txt").read_text() == "secret"
 
 
+@needs_symlinks
+@posix_dotdot
 class TestSymlinkDotDotWalk:
     """PR #1039 QA round 2, Sky's live repro: a walk rooted at `<symlink>/..` must
     check the directory the kernel actually writes into."""
@@ -241,6 +252,7 @@ class TestSyncFolder:
             )
         assert fs.list_calls == []
 
+    @needs_symlinks
     @pytest.mark.parametrize("dry_run", [False, True])
     async def test_symlink_escaping_root_is_reported_not_uploaded(self, root, tmp_path, dry_run):
         (root / "ok.txt").write_text("fine")
@@ -259,13 +271,14 @@ class TestSyncFolder:
             by_name = {a["name"]: a for a in result["actions"]}
             assert by_name["ok.txt"]["action"] == "upload"
             assert by_name["escape.txt"]["action"] == "local_read_fail"
-            assert "outside this server's LOCAL_FILE_ROOTS" in by_name["escape.txt"]["reason"]
+            assert "outside the directories this server allows" in by_name["escape.txt"]["reason"]
             assert fs.created_files == []
         else:
             assert result["uploaded"] == ["ok.txt"]
             assert [f["name"] for f in result["failed"]] == ["escape.txt"]
             assert [b["name"] for b in fs.created_files] == ["ok.txt"]
 
+    @needs_symlinks
     async def test_download_never_writes_through_an_escaping_symlink(self, root, tmp_path):
         (root / "a.pdf").symlink_to(tmp_path / "outside.txt")
         fs = _FakeDriveFS(
@@ -311,6 +324,7 @@ class TestSyncFolder:
         assert "own credential" in result["failed"][0]["error"]
         assert not (_isolated_deny_list / "token.json").exists()
 
+    @needs_symlinks
     async def test_local_only_refused_file_is_a_plain_skip_for_download(self, root, tmp_path):
         # Never touched by a download-only sync, so not reported as a failure.
         (root / "escape.txt").symlink_to(tmp_path / "outside.txt")
@@ -323,6 +337,7 @@ class TestSyncFolder:
         assert result["failed"] == []
         assert result["skipped"] == ["escape.txt"]
 
+    @needs_symlinks
     @pytest.mark.parametrize("dry_run", [False, True])
     async def test_recursion_never_descends_through_an_escaping_symlink(
         self, root, tmp_path, dry_run
@@ -362,6 +377,7 @@ class TestCappedResultWrites:
             )
         assert _tree(tmp_path) == ["secrets"]
 
+    @needs_symlinks
     async def test_joined_default_filename_is_checked(self, root, tmp_path):
         # A directory inside the root, but the joined file is a symlink leading out.
         (root / "x.json").symlink_to(tmp_path / "outside.txt")
@@ -392,7 +408,7 @@ class TestOtherReaders:
         (tmp_path / "a.csv").write_text("a,b\n")
         tools = {}
 
-        def tool(annotations=None, local_only=False):
+        def tool(annotations=None, local_only=False, **_):
             def decorator(func):
                 tools[func.__name__] = func
                 return func
@@ -412,14 +428,129 @@ class TestOtherReaders:
         result = content._read_doc_source_file(
             str(tmp_path / "notes.md"), None, format_overridable=False
         )
-        assert "outside this server's LOCAL_FILE_ROOTS" in result["error"]
+        assert "outside the directories this server allows" in result["error"]
 
+    @needs_symlinks
     def test_doc_source_file_symlink_keeps_its_own_suffix(self, root, tmp_path):
         (root / "notes.txt").write_text("# hi")
         (root / "notes.md").symlink_to(root / "notes.txt")
         assert content._read_doc_source_file(
             str(root / "notes.md"), None, format_overridable=False
         ) == ("# hi", "markdown")
+
+    def test_doc_source_file_drops_a_leading_byte_order_mark(self, root):
+        # #1581: a BOM at the start of the file would keep its U+FEFF in the
+        # text, so the parser missed the first Markdown heading (`_md_to_html`
+        # rendered it a plain paragraph reading "# Title") and an HTML source
+        # carried the stray character at its start. utf-8-sig drops it, as
+        # import_csv_to_sheet's reader did in #1575. Written as bytes, not a
+        # literal BOM character.
+        (root / "bom.md").write_bytes(b"\xef\xbb\xbf# Title\n\nbody\n")
+        text, fmt = content._read_doc_source_file(
+            str(root / "bom.md"), None, format_overridable=False
+        )
+        assert (text, fmt) == ("# Title\n\nbody\n", "markdown")
+        html = _md_to_html(text, autolink_urls=False)
+        assert "<h1>Title</h1>" in html and "\ufeff" not in html
+        (root / "bom.html").write_bytes(b"\xef\xbb\xbf<h1>Title</h1>\n")
+        assert content._read_doc_source_file(
+            str(root / "bom.html"), None, format_overridable=False
+        ) == ("<h1>Title</h1>\n", "html")
+
+    def test_doc_source_file_without_a_byte_order_mark_is_unchanged(self, root):
+        (root / "plain.md").write_text("no mark\n")
+        assert content._read_doc_source_file(
+            str(root / "plain.md"), None, format_overridable=False
+        ) == ("no mark\n", "markdown")
+
+    def test_doc_source_file_with_bom_and_front_matter_reads_and_converts(self, root):
+        # #1607's missing test: a file whose mark sits in front of the front
+        # matter, through the reader and the conversion — an <h1> comes out, and
+        # neither the mark nor the front matter does.
+        (root / "bomfm.md").write_bytes(b"\xef\xbb\xbf---\ntitle: T\n---\n\n# Title\n\nbody\n")
+        text, fmt = content._read_doc_source_file(
+            str(root / "bomfm.md"), None, format_overridable=False
+        )
+        assert (text, fmt) == ("---\ntitle: T\n---\n\n# Title\n\nbody\n", "markdown")
+        converted = content._convert_doc_content(text, "markdown", autolink_urls=False)
+        named = [
+            r["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
+            for r in converted.requests
+            if "updateParagraphStyle" in r
+        ]
+        inserted = "".join(r["insertText"]["text"] for r in converted.requests if "insertText" in r)
+        assert "HEADING_1" in named
+        assert "Title" in inserted and "title: T" not in inserted and "\ufeff" not in inserted
+        # The same mark pasted into a string (create_doc, write_doc_content,
+        # upload_file's Markdown Doc) is stripped by the conversion itself, so
+        # every entry point agrees on the same start (#1607).
+        converted = content._convert_doc_content(
+            "\ufeff---\ntitle: T\n---\n\n# Title\n\nbody\n", "markdown", autolink_urls=False
+        )
+        named = [
+            r["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
+            for r in converted.requests
+            if "updateParagraphStyle" in r
+        ]
+        inserted = "".join(r["insertText"]["text"] for r in converted.requests if "insertText" in r)
+        assert "HEADING_1" in named
+        assert "Title" in inserted and "title: T" not in inserted and "\ufeff" not in inserted
+
+        # No front matter: the mark sits directly on the heading, which is the
+        # shape that actually breaks. Front matter already tolerated a mark
+        # before the strip, so the case above alone couldn't catch a dropped
+        # strip (#1637 item 2).
+        converted = content._convert_doc_content(
+            "\ufeff# Title\n\nbody\n", "markdown", autolink_urls=False
+        )
+        named = [
+            r["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
+            for r in converted.requests
+            if "updateParagraphStyle" in r
+        ]
+        inserted = "".join(r["insertText"]["text"] for r in converted.requests if "insertText" in r)
+        assert "HEADING_1" in named
+        assert "Title" in inserted and "\ufeff" not in inserted
+
+    def test_an_html_string_drops_a_leading_byte_order_mark(self, root):
+        # The Markdown string path strips its mark inside _md_to_html, and the
+        # file readers through utf-8-sig; an HTML string is the one entry point
+        # left that kept it, riding along as a stray character in the Doc's
+        # first paragraph (#1637 item 4).
+        converted = content._convert_doc_content(
+            "\ufeff<h1>Title</h1>\n", "html", autolink_urls=False
+        )
+        inserted = "".join(r["insertText"]["text"] for r in converted.requests if "insertText" in r)
+        assert "Title" in inserted and "\ufeff" not in inserted
+
+    def test_doc_source_file_error_counts_the_byte_order_mark(self, root):
+        # utf-8-sig's UnicodeDecodeError.start counts from after the mark, so
+        # "EF BB BF 'ab' FF" reported byte 2, not byte 5 (#1607).
+        (root / "bad.md").write_bytes(b"\xef\xbb\xbfab\xff")
+        result = content._read_doc_source_file(
+            str(root / "bad.md"), "markdown", format_overridable=False
+        )
+        assert result["error"].endswith("invalid start byte at byte 5)")
+
+    def test_doc_source_file_utf16_error_names_the_encoding(self, root):
+        # A UTF-16 file's own first byte is what "invalid start byte at byte 0"
+        # named; say what the file is and suggest the re-save that reads (#1607).
+        (root / "u16.md").write_bytes(b"\xff\xfeh\x00i\x00")
+        result = content._read_doc_source_file(
+            str(root / "u16.md"), "markdown", format_overridable=False
+        )
+        assert "UTF-16" in result["error"] and "re-save the file as UTF-8" in result["error"]
+
+    def test_doc_source_file_utf32_error_names_the_encoding(self, root):
+        # A UTF-32 LE file's mark (FF FE 00 00) begins with the UTF-16 LE mark,
+        # so head[:2] alone named every UTF-32 file UTF-16; the 32-bit marks are
+        # tested first (#1637 item 6). LE and BE both.
+        for name, mark in (("u32le.md", b"\xff\xfe\x00\x00"), ("u32be.md", b"\x00\x00\xfe\xff")):
+            (root / name).write_bytes(mark + b"h\x00\x00\x00")
+            result = content._read_doc_source_file(
+                str(root / name), "markdown", format_overridable=False
+            )
+            assert "UTF-32" in result["error"] and "re-save the file as UTF-8" in result["error"]
 
     def test_gmail_attachment_refused(self, off, tmp_path):
         (tmp_path / "a.pdf").write_bytes(b"x")
@@ -443,30 +574,13 @@ class TestOtherReaders:
         result = await images.upload_and_share_local_image(
             svc, str(tmp_path / "outside.txt"), "folder", auto_downscale=False
         )
-        assert "outside this server's LOCAL_FILE_ROOTS" in result["error"]
+        assert "outside the directories this server allows" in result["error"]
         svc.files.assert_not_called()
 
 
 def test_policy_fixture_is_scoped_to_the_test():
-    # The process default (stdio, unset) is back after the fixtures above.
-    assert local_files.POLICY.mode is local_files.LocalFileAccess.FULL
-    assert local_files.POLICY.explicit is False
-
-
-def _all_tools():
-    from mcp_gee_sweet.tools import register_all
-
-    captured = {}
-
-    def tool(annotations=None, local_only=False):
-        def decorator(func):
-            captured[func.__name__] = func
-            return func
-
-        return decorator
-
-    register_all(tool)
-    return captured
+    # The process's own policy is back after the fixtures above.
+    assert local_files.POLICY is _PROCESS_POLICY
 
 
 _OPTIONAL_LOCAL_PATH_TOOLS = [
@@ -487,7 +601,7 @@ _OPTIONAL_LOCAL_PATH_TOOLS = [
 async def test_optional_local_path_refused_before_any_api_call(off, tmp_path, name):
     """A refused local_path costs no fetch: it's checked at the tool's entry, not
     only when the capped result is written."""
-    func = _all_tools()[name]
+    func = all_tool_functions()[name]
     kwargs = {}
     for param in inspect.signature(func).parameters.values():
         if param.default is not inspect.Parameter.empty or param.name == "ctx":
@@ -502,34 +616,48 @@ async def test_optional_local_path_refused_before_any_api_call(off, tmp_path, na
 
 class TestMalformedPathFailsOneItem:
     """QA round 1, finding 1: a NUL byte in a path fails that item, as a missing
-    file did before #796, instead of raising out of the whole call."""
+    file did before #796, instead of raising out of the whole call. PR #1739 QA
+    round 1: so does a lone surrogate, which POSIX can't encode."""
 
-    _NUL = "/tmp/a\x00b"
+    @pytest.fixture(
+        params=[
+            "/tmp/a\x00b",
+            pytest.param(
+                "/tmp/a\ud800b",
+                marks=pytest.mark.skipif(
+                    os.name == "nt", reason="a lone surrogate is a legal Windows filename"
+                ),
+            ),
+        ],
+        ids=["nul", "lone-surrogate"],
+    )
+    def bad(self, request):
+        return request.param
 
-    async def test_markdown_image(self, monkeypatch):
+    async def test_markdown_image(self, monkeypatch, bad):
         use_local_file_policy(monkeypatch, LOCAL_FILE_ACCESS="full")
-        result = await content._resolve_image_source(MagicMock(), self._NUL + ".png", "folder")
+        result = await content._resolve_image_source(MagicMock(), bad + ".png", "folder")
         assert "isn't a usable local path" in result["error"]
 
-    def test_doc_source_file(self, monkeypatch):
+    def test_doc_source_file(self, monkeypatch, bad):
         use_local_file_policy(monkeypatch, LOCAL_FILE_ACCESS="full")
-        result = content._read_doc_source_file(self._NUL + ".md", None, format_overridable=False)
+        result = content._read_doc_source_file(bad + ".md", None, format_overridable=False)
         assert "isn't a usable local path" in result["error"]
 
-    async def test_import_csv(self, monkeypatch):
+    async def test_import_csv(self, monkeypatch, bad):
         use_local_file_policy(monkeypatch, LOCAL_FILE_ACCESS="full")
-        tools = _all_tools()
+        tools = all_tool_functions()
         result = await tools["import_csv_to_sheet"](
-            local_path=self._NUL + ".csv", title="t", ctx=_ctx(MagicMock())
+            local_path=bad + ".csv", title="t", ctx=_ctx(MagicMock())
         )
         assert "isn't a usable local path" in result["error"]
 
-    async def test_upload_local_folder_entry(self, monkeypatch):
+    async def test_upload_local_folder_entry(self, monkeypatch, bad):
         # _upload_local_file raises it as the LocalFileAccessError the folder loop
         # records per file.
         use_local_file_policy(monkeypatch, LOCAL_FILE_ACCESS="full")
         with pytest.raises(LocalFileAccessError):
-            await _upload_local_file(MagicMock(), self._NUL, "parent")
+            await _upload_local_file(MagicMock(), bad, "parent")
 
 
 class TestSyncVerbFollowsTheOperation:

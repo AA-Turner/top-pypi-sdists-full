@@ -111,15 +111,17 @@ fn tls_config() -> rustls::ClientConfig {
     static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .expect("`ring` supports the default protocol versions")
-            .with_root_certificates(rustls::RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-            })
-            .with_no_client_auth()
+            // Deprecated only for lacking post-quantum key exchange; switching providers would
+            // change the native build of every binding
+            #[allow(deprecated)]
+            let provider = rustls::crypto::ring::default_provider();
+            rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
+                .with_safe_default_protocol_versions()
+                .expect("`ring` supports the default protocol versions")
+                .with_root_certificates(rustls::RootCertStore {
+                    roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+                })
+                .with_no_client_auth()
         })
         .clone()
 }
@@ -161,6 +163,7 @@ impl StylesheetResolver for DefaultStylesheetResolver {
             .map_err(into_error)?
             .get(url)
             .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(into_error)?
             .text()
             .map_err(into_error)
@@ -190,6 +193,7 @@ impl StylesheetResolver for DefaultStylesheetResolver {
                 .get(location)
                 .send()
                 .await
+                .and_then(reqwest::Response::error_for_status)
                 .map_err(into_error)?
                 .text()
                 .await

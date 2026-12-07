@@ -20,7 +20,7 @@ struct le_ssl_ops {
 	int (*clear)(void *ssl);
 	void (*set_connect_state)(void *ssl);
 	void (*set_accept_state)(void *ssl);
-	int (*err_is_ok)(int err);
+	int (*handshake_is_ok)(int err);
 	int (*err_is_want_read)(int err);
 	int (*err_is_want_write)(int err);
 	evutil_socket_t (*get_fd)(void *ssl);
@@ -78,7 +78,7 @@ struct bufferevent_ssl {
 
 	/* Are we currently connecting, accepting, or doing IO? */
 	unsigned state : 2;
-	/* If we reset fd, we sould reset state too */
+	/* If we reset fd, we should reset state too */
 	unsigned old_state : 2;
 
 	ev_uint64_t flags;

@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -3708,7 +3709,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.ai_ark", dict(input), options
         )
-        return RunResult[PeopleSearchAiArkData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAiArkData)
 
     def aviato(
         self,
@@ -3728,7 +3729,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.aviato", dict(input), options
         )
-        return RunResult[PeopleSearchAviatoData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAviatoData)
 
     def aviato_company_employees(
         self,
@@ -3748,7 +3749,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.aviato_company_employees", dict(input), options
         )
-        return RunResult[PeopleSearchAviatoCompanyEmployeesData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAviatoCompanyEmployeesData)
 
     def crustdata(
         self,
@@ -3766,7 +3767,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.crustdata", dict(input), options
         )
-        return RunResult[PeopleSearchCrustdataData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchCrustdataData)
 
     def crustdata_v3(
         self,
@@ -3784,7 +3785,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.crustdata_v3", dict(input), options
         )
-        return RunResult[PeopleSearchCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchCrustdataV3Data)
 
     def fullenrich(
         self,
@@ -3804,7 +3805,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.fullenrich", dict(input), options
         )
-        return RunResult[PeopleSearchFullenrichData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchFullenrichData)
 
     def iter_fullenrich(
         self,
@@ -3847,7 +3848,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.lusha", dict(input), options
         )
-        return RunResult[PeopleSearchLushaData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchLushaData)
 
     def peopledatalabs(
         self,
@@ -3868,7 +3869,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.peopledatalabs", dict(input), options
         )
-        return RunResult[PeopleSearchPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchPeopledatalabsData)
 
     def prospeo(
         self,
@@ -3888,7 +3889,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.prospeo", dict(input), options
         )
-        return RunResult[PeopleSearchProspeoData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchProspeoData)
 
     def quickenrich(
         self,
@@ -3909,7 +3910,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.quickenrich", dict(input), options
         )
-        return RunResult[PeopleSearchQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchQuickenrichData)
 
     def quickenrich_company(
         self,
@@ -3929,7 +3930,7 @@ class PeopleSearchNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.quickenrich_company", dict(input), options
         )
-        return RunResult[PeopleSearchQuickenrichCompanyData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchQuickenrichCompanyData)
 
 
 class AsyncPeopleSearchNamespace:
@@ -3954,7 +3955,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.ai_ark", dict(input), options
         )
-        return RunResult[PeopleSearchAiArkData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAiArkData)
 
     async def aviato(
         self,
@@ -3974,7 +3975,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.aviato", dict(input), options
         )
-        return RunResult[PeopleSearchAviatoData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAviatoData)
 
     async def aviato_company_employees(
         self,
@@ -3994,7 +3995,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.aviato_company_employees", dict(input), options
         )
-        return RunResult[PeopleSearchAviatoCompanyEmployeesData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchAviatoCompanyEmployeesData)
 
     async def crustdata(
         self,
@@ -4012,7 +4013,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.crustdata", dict(input), options
         )
-        return RunResult[PeopleSearchCrustdataData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchCrustdataData)
 
     async def crustdata_v3(
         self,
@@ -4030,7 +4031,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.crustdata_v3", dict(input), options
         )
-        return RunResult[PeopleSearchCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchCrustdataV3Data)
 
     async def fullenrich(
         self,
@@ -4050,7 +4051,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.fullenrich", dict(input), options
         )
-        return RunResult[PeopleSearchFullenrichData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchFullenrichData)
 
     def iter_fullenrich(
         self,
@@ -4093,7 +4094,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.lusha", dict(input), options
         )
-        return RunResult[PeopleSearchLushaData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchLushaData)
 
     async def peopledatalabs(
         self,
@@ -4114,7 +4115,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.peopledatalabs", dict(input), options
         )
-        return RunResult[PeopleSearchPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchPeopledatalabsData)
 
     async def prospeo(
         self,
@@ -4134,7 +4135,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.prospeo", dict(input), options
         )
-        return RunResult[PeopleSearchProspeoData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchProspeoData)
 
     async def quickenrich(
         self,
@@ -4155,7 +4156,7 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.quickenrich", dict(input), options
         )
-        return RunResult[PeopleSearchQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchQuickenrichData)
 
     async def quickenrich_company(
         self,
@@ -4175,4 +4176,4 @@ class AsyncPeopleSearchNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "people_search.quickenrich_company", dict(input), options
         )
-        return RunResult[PeopleSearchQuickenrichCompanyData].model_validate(raw)
+        return parse_run_result(raw, PeopleSearchQuickenrichCompanyData)

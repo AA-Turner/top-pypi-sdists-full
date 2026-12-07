@@ -59,6 +59,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Error.from_dict(response.json())
 
@@ -99,9 +104,15 @@ def sync_detailed(
     an unpaid, failed, refunded or lapsed one does not count), else 422 `PURCHASE_REQUIRED` with the
     refusal key `refusal.apiDefault.cdnPremiumPurchaseRequired`; the tier switch never charges.
     Selecting `premium` for an org that is not in good standing (no live plan) returns 422
-    `NOT_IN_GOOD_STANDING`. `enterprise` is not selectable on this path. The zone is created or torn
-    down asynchronously; the response reflects the requested desired state. Requires
-    `hosting.cdn.manage`.
+    `NOT_IN_GOOD_STANDING`. Selecting `off` on a site whose CDN is on and which we serve from our own
+    servers returns 409 `CONFLICT` with the refusal key `refusal.edge.originCertificateNotReady` while
+    the server holds no browser-trusted certificate for the site's domain (P6e-037): the domain would
+    point straight at the server and visitors would see a certificate warning. A domain that was never
+    delegated to the CDN zone's nameservers is not refused (its traffic never reached the CDN, so off
+    changes nothing). The refusal also starts a browser-trusted (Let's Encrypt) certificate for the
+    server, proved through the CDN zone, so the same request succeeds once it is installed (usually
+    within minutes). `enterprise` is not selectable on this path. The zone is created or torn down
+    asynchronously; the response reflects the requested desired state. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -156,9 +167,15 @@ def sync(
     an unpaid, failed, refunded or lapsed one does not count), else 422 `PURCHASE_REQUIRED` with the
     refusal key `refusal.apiDefault.cdnPremiumPurchaseRequired`; the tier switch never charges.
     Selecting `premium` for an org that is not in good standing (no live plan) returns 422
-    `NOT_IN_GOOD_STANDING`. `enterprise` is not selectable on this path. The zone is created or torn
-    down asynchronously; the response reflects the requested desired state. Requires
-    `hosting.cdn.manage`.
+    `NOT_IN_GOOD_STANDING`. Selecting `off` on a site whose CDN is on and which we serve from our own
+    servers returns 409 `CONFLICT` with the refusal key `refusal.edge.originCertificateNotReady` while
+    the server holds no browser-trusted certificate for the site's domain (P6e-037): the domain would
+    point straight at the server and visitors would see a certificate warning. A domain that was never
+    delegated to the CDN zone's nameservers is not refused (its traffic never reached the CDN, so off
+    changes nothing). The refusal also starts a browser-trusted (Let's Encrypt) certificate for the
+    server, proved through the CDN zone, so the same request succeeds once it is installed (usually
+    within minutes). `enterprise` is not selectable on this path. The zone is created or torn down
+    asynchronously; the response reflects the requested desired state. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -208,9 +225,15 @@ async def asyncio_detailed(
     an unpaid, failed, refunded or lapsed one does not count), else 422 `PURCHASE_REQUIRED` with the
     refusal key `refusal.apiDefault.cdnPremiumPurchaseRequired`; the tier switch never charges.
     Selecting `premium` for an org that is not in good standing (no live plan) returns 422
-    `NOT_IN_GOOD_STANDING`. `enterprise` is not selectable on this path. The zone is created or torn
-    down asynchronously; the response reflects the requested desired state. Requires
-    `hosting.cdn.manage`.
+    `NOT_IN_GOOD_STANDING`. Selecting `off` on a site whose CDN is on and which we serve from our own
+    servers returns 409 `CONFLICT` with the refusal key `refusal.edge.originCertificateNotReady` while
+    the server holds no browser-trusted certificate for the site's domain (P6e-037): the domain would
+    point straight at the server and visitors would see a certificate warning. A domain that was never
+    delegated to the CDN zone's nameservers is not refused (its traffic never reached the CDN, so off
+    changes nothing). The refusal also starts a browser-trusted (Let's Encrypt) certificate for the
+    server, proved through the CDN zone, so the same request succeeds once it is installed (usually
+    within minutes). `enterprise` is not selectable on this path. The zone is created or torn down
+    asynchronously; the response reflects the requested desired state. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -263,9 +286,15 @@ async def asyncio(
     an unpaid, failed, refunded or lapsed one does not count), else 422 `PURCHASE_REQUIRED` with the
     refusal key `refusal.apiDefault.cdnPremiumPurchaseRequired`; the tier switch never charges.
     Selecting `premium` for an org that is not in good standing (no live plan) returns 422
-    `NOT_IN_GOOD_STANDING`. `enterprise` is not selectable on this path. The zone is created or torn
-    down asynchronously; the response reflects the requested desired state. Requires
-    `hosting.cdn.manage`.
+    `NOT_IN_GOOD_STANDING`. Selecting `off` on a site whose CDN is on and which we serve from our own
+    servers returns 409 `CONFLICT` with the refusal key `refusal.edge.originCertificateNotReady` while
+    the server holds no browser-trusted certificate for the site's domain (P6e-037): the domain would
+    point straight at the server and visitors would see a certificate warning. A domain that was never
+    delegated to the CDN zone's nameservers is not refused (its traffic never reached the CDN, so off
+    changes nothing). The refusal also starts a browser-trusted (Let's Encrypt) certificate for the
+    server, proved through the CDN zone, so the same request succeeds once it is installed (usually
+    within minutes). `enterprise` is not selectable on this path. The zone is created or torn down
+    asynchronously; the response reflects the requested desired state. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

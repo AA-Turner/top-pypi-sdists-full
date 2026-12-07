@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import momwire.bspline as bs
+from momwire import _accel
 from momwire.bspline import BSplineSolver
 
 from _reuse_seam import bs2
@@ -49,7 +50,10 @@ def _fresh():
     acc.bspline_reuse_cache_clear()
     acc.bspline_reuse_set_small_deck_segs(0)
     acc.bspline_reuse_set_window_probe(0)
+    # the plan's mechanics on decks too small to repay it (momwire#2249)
+    acc.bspline_reuse_set_cost_rule(False)
     yield
+    acc.bspline_reuse_set_cost_rule(True)
     acc.bspline_reuse_set_window_probe(0)
     acc.bspline_reuse_set_small_deck_segs(-1)
     acc.bspline_reuse_cache_clear()
@@ -404,10 +408,16 @@ _TENSOR_DECKS = {
 
 @pytest.fixture
 def no_cap():
-    """The census's compression rule lifted (the hairpin's classes)."""
+    """The census's compression rule lifted (the hairpin's classes).
+
+    The cap is process state shared by every basis's census, and the hook's
+    0 only READS it (momwire#2184): restoring with 0 left the cap lifted for
+    every later test on the worker, and a bs2 gate that needs the 4/3x cap to
+    decline (test_pair_reuse_1809's reciprocity gate) then served. Negative
+    restores the compiled 4/3."""
     bs._acc.pair_reuse_cap_compression(1)
     yield
-    bs._acc.pair_reuse_cap_compression(0)
+    bs._acc.pair_reuse_cap_compression(-1)
 
 
 class _NoGather:
@@ -465,13 +475,15 @@ def test_the_tensor_route_is_the_gathered_tensor_to_the_bit(deck, ek, no_cap, ga
 def test_the_tensor_route_moves_z_by_its_sum_order_alone(no_cap, monkeypatch):
     """Against the gathered tensor through `assemble_Z` (the route it
     replaced) Z moves at the two assemblers' sum orders: last digits. Not
-    at all on this deck without the lane kernel (sse2, arm64), whose
-    windowed reference loop sums as `assemble_Z` does here."""
+    at all on this deck where the windowed assembler's multiply-adds are
+    unfused (the `_sse2` variant, whose lanes are its walk to the bit since
+    momwire#2256) or where it has no lanes (arm64): there it sums as
+    `assemble_Z` does here."""
     Z = _fill(_yagi(swept_mem_mb=256))
     monkeypatch.setattr(bs, "_HAVE_BSPLINE_WINDOWED_ASSEMBLE_ACCEL", False)
     s = _yagi(swept_mem_mb=256)
     ref = _fill(s)
     assert s.pair_reuse_served["route"] == "tensor"
     assert _moved(Z, ref) <= Z_DRIFT
-    if LANES:
+    if LANES and _accel.VARIANT != "sse2":
         assert _moved(Z, ref) > 0.0

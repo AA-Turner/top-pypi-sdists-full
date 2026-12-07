@@ -1,5 +1,7 @@
 # src/flyshell/descriptors/__init__.py
 
+# TODO: Actually hook these descriptors up
+# TODO: Once above todo is done pipes / redirection before v1.10.0
 from flyshell import get_ctx
 from flyshell.descriptors.confirm import Confirm
 from flyshell.descriptors.output import OutputMode, OutputStream
@@ -7,7 +9,8 @@ from flyshell.descriptors.stderr import ErrorLevel, Stderr
 from flyshell.descriptors.stdin import Stdin
 from flyshell.descriptors.stdout import Stdout
 
-from typing import Any, Callable, Iterable, TextIO, cast
+from collections.abc import Callable, Iterable
+from typing import Any, TextIO, cast
 
 
 class _StdinProxy:

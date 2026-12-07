@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -298,7 +299,7 @@ class SimilarwebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "similarweb.overview", dict(input), options
         )
-        return RunResult[SimilarwebOverviewData].model_validate(raw)
+        return parse_run_result(raw, SimilarwebOverviewData)
 
     def similar_sites(
         self,
@@ -319,7 +320,7 @@ class SimilarwebNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "similarweb.similar_sites", dict(input), options
         )
-        return RunResult[SimilarwebSimilarSitesData].model_validate(raw)
+        return parse_run_result(raw, SimilarwebSimilarSitesData)
 
 
 class AsyncSimilarwebNamespace:
@@ -347,7 +348,7 @@ class AsyncSimilarwebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "similarweb.overview", dict(input), options
         )
-        return RunResult[SimilarwebOverviewData].model_validate(raw)
+        return parse_run_result(raw, SimilarwebOverviewData)
 
     async def similar_sites(
         self,
@@ -368,4 +369,4 @@ class AsyncSimilarwebNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "similarweb.similar_sites", dict(input), options
         )
-        return RunResult[SimilarwebSimilarSitesData].model_validate(raw)
+        return parse_run_result(raw, SimilarwebSimilarSitesData)

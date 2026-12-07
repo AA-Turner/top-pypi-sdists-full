@@ -1,4 +1,6 @@
-mod static_review;
+//! `xpd math-opt`: review ledger for mathematical optimization formulations and solvers.
+
+use crate::math_opt_static as static_review;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -16,8 +18,8 @@ use crate::ledger::fact_cache::CachedFinding;
 use crate::ledger::survey_engine::{self, WorkflowSurvey};
 use crate::ledger::survey_snapshot::{SurveyFile, SurveySnapshot};
 use crate::ledger::{
-    self, AdapterPolicy, Goal, LedgerFinding, PackScanTarget, QuestionCatalog, Select,
-    SurveyOutput, Tree, WorkflowId,
+    self, AdapterPolicy, DomainRuleCatalog, Goal, LedgerFinding, PackScanTarget, QuestionCatalog,
+    Select, SurveyOutput, Tree, WorkflowId,
 };
 use crate::output::Format;
 use crate::pack::{RuleCandidate, WorkflowRuleSelection};
@@ -29,22 +31,9 @@ const OPT_CATALOG: &str = include_str!("../rules/xpd/math-opt.yml");
 const SOLVER_FACTS: &str = include_str!("../py/solver_facts.py");
 const OPT_KEYWORDS: &[&str] = &["cvxpy", "pymc", "pymoo", "skfolio"];
 
-#[derive(Deserialize, Serialize)]
-struct OptCatalog {
-    #[serde(flatten)]
-    checklist: QuestionCatalog,
-    rules: BTreeMap<String, Kind>,
-}
-
-impl OptCatalog {
-    fn cached() -> Result<&'static Self> {
-        static CACHED: OnceLock<OptCatalog> = OnceLock::new();
-        if let Some(catalog) = CACHED.get() {
-            return Ok(catalog);
-        }
-        let parsed: OptCatalog = serde_saphyr::from_str(OPT_CATALOG)?;
-        Ok(CACHED.get_or_init(|| parsed))
-    }
+fn cached_catalog() -> Result<&'static DomainRuleCatalog<Kind>> {
+    static CACHED: OnceLock<DomainRuleCatalog<Kind>> = OnceLock::new();
+    DomainRuleCatalog::cached(&CACHED, OPT_CATALOG)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -98,19 +87,6 @@ impl ledger::LedgerKind for Kind {
     }
 }
 
-pub(crate) fn opt_rule_detector(
-    package: &str,
-    rule: &str,
-) -> Option<for<'a, 't> fn(&'a Node<'t>) -> Option<Node<'t>>> {
-    match (package, rule) {
-        ("cvxpy", "non-dcp-problem") => Some(static_review::non_dcp),
-        ("cvxpy", "unchecked-solver-status") => Some(static_review::unchecked_status),
-        ("cvxpy", "constraint-unit-mismatch") => Some(static_review::unit_mismatch),
-        ("skfolio", "skfolio-fit-on-holdout") => Some(static_review::fit_on_holdout),
-        _ => None,
-    }
-}
-
 /// Review numerical optimization and portfolio problems.
 #[derive(Debug, clap::Args)]
 pub(crate) struct MathOptArgs {
@@ -156,7 +132,7 @@ pub(crate) fn audit_survey_on_snapshot(
 impl MathOptArgs {
     pub(crate) fn run(self, default: Format) -> Result<ExitCode> {
         if self.questions {
-            let catalog: OptCatalog = serde_saphyr::from_str(OPT_CATALOG)?;
+            let catalog = DomainRuleCatalog::<Kind>::load(OPT_CATALOG)?;
             let format = self.select.format_override().unwrap_or(default);
             return ledger::print_catalog_questions(
                 WorkflowId::MathOpt,
@@ -336,7 +312,7 @@ struct OptFileFacts {
 }
 
 fn matches_math_opt_rule(candidate: RuleCandidate<'_>) -> bool {
-    let Ok(catalog) = OptCatalog::cached() else {
+    let Ok(catalog) = cached_catalog() else {
         return false;
     };
     let qualified = format!("{}/{}", candidate.module, candidate.public_id);
@@ -349,7 +325,7 @@ fn keep_all_compiled(_rule: &crate::rule::Rule) -> bool {
 
 struct MathOptWorkflow<'a> {
     root: PathBuf,
-    catalog: &'static OptCatalog,
+    catalog: &'static DomainRuleCatalog<Kind>,
     adapter: Option<&'a str>,
 }
 
@@ -512,7 +488,7 @@ fn survey_problems_on_snapshot(
     adapter: Option<&str>,
     _policy: AdapterPolicy,
 ) -> Result<SurveyOutput<Kind, OptRead>> {
-    let catalog = OptCatalog::cached()?;
+    let catalog = cached_catalog()?;
     let cwd = std::env::current_dir()?;
     let root = tree.top.unwrap_or(&cwd).to_path_buf();
     let workflow = MathOptWorkflow {

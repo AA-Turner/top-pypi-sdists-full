@@ -96,9 +96,10 @@ def sync_detailed(
     """A sister project reports contact events back to the shared lead store.
 
      **Unauthenticated by design**, signed like the feed with `"\\n" + sha256(body)` appended to the
-    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (the 48 h
-    cross-brand gap, only ever moved forward); `replied`, `unsubscribed`, `bounced` and `complained` add
-    the address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
+    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (only ever
+    moved forward) and the start of the 28-day cross-brand gap (the first mail of a brand's run; that
+    brand's follow-ups do not extend it); `replied`, `unsubscribed`, `bounced` and `complained` add the
+    address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
     request; malformed rows are counted in `rejected`, never fatal.
 
     Args:
@@ -140,9 +141,10 @@ def sync(
     """A sister project reports contact events back to the shared lead store.
 
      **Unauthenticated by design**, signed like the feed with `"\\n" + sha256(body)` appended to the
-    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (the 48 h
-    cross-brand gap, only ever moved forward); `replied`, `unsubscribed`, `bounced` and `complained` add
-    the address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
+    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (only ever
+    moved forward) and the start of the 28-day cross-brand gap (the first mail of a brand's run; that
+    brand's follow-ups do not extend it); `replied`, `unsubscribed`, `bounced` and `complained` add the
+    address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
     request; malformed rows are counted in `rejected`, never fatal.
 
     Args:
@@ -179,9 +181,10 @@ async def asyncio_detailed(
     """A sister project reports contact events back to the shared lead store.
 
      **Unauthenticated by design**, signed like the feed with `"\\n" + sha256(body)` appended to the
-    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (the 48 h
-    cross-brand gap, only ever moved forward); `replied`, `unsubscribed`, `bounced` and `complained` add
-    the address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
+    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (only ever
+    moved forward) and the start of the 28-day cross-brand gap (the first mail of a brand's run; that
+    brand's follow-ups do not extend it); `replied`, `unsubscribed`, `bounced` and `complained` add the
+    address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
     request; malformed rows are counted in `rejected`, never fatal.
 
     Args:
@@ -221,9 +224,10 @@ async def asyncio(
     """A sister project reports contact events back to the shared lead store.
 
      **Unauthenticated by design**, signed like the feed with `"\\n" + sha256(body)` appended to the
-    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (the 48 h
-    cross-brand gap, only ever moved forward); `replied`, `unsubscribed`, `bounced` and `complained` add
-    the address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
+    signed material, so the body cannot be swapped. `mailed` stamps the person's last contact (only ever
+    moved forward) and the start of the 28-day cross-brand gap (the first mail of a brand's run; that
+    brand's follow-ups do not extend it); `replied`, `unsubscribed`, `bounced` and `complained` add the
+    address hash to the ONE suppression list and delete the person everywhere. At most 5000 events a
     request; malformed rows are counted in `rejected`, never fatal.
 
     Args:

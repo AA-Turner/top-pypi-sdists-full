@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.marketplace_billing_mode import MarketplaceBillingMode
+from ..models.marketplace_purchase_asset_kind import MarketplacePurchaseAssetKind
 from ..models.marketplace_sale_state import MarketplaceSaleState
 from ..types import UNSET, Unset
 
@@ -41,6 +42,8 @@ class MarketplacePurchase:
             package_description (str | Unset):
             vendor_display_name (str | Unset): Always "Zinn Digital®" (merchant of record). The vendor's own name is never
                 sent on a public or buyer-facing marketplace payload (owner, s1014 MKTPLACE-r1, 2026-10-31).
+            asset_kind (MarketplacePurchaseAssetKind | Unset): "domain" when the buyer bought a domain (the listing type is
+                the domain type), so the purchase is labelled as a domain rather than by a package name; null otherwise.
             delivery_days (int | Unset):
             revisions_included (int | Unset):
             guarantee (MarketplacePurchaseGuaranteeType0 | None | Unset): The free replacement guarantee frozen on this link
@@ -82,6 +85,7 @@ class MarketplacePurchase:
     listed_currency: str | Unset = UNSET
     package_description: str | Unset = UNSET
     vendor_display_name: str | Unset = UNSET
+    asset_kind: MarketplacePurchaseAssetKind | Unset = UNSET
     delivery_days: int | Unset = UNSET
     revisions_included: int | Unset = UNSET
     guarantee: MarketplacePurchaseGuaranteeType0 | None | Unset = UNSET
@@ -127,6 +131,10 @@ class MarketplacePurchase:
         package_description = self.package_description
 
         vendor_display_name = self.vendor_display_name
+
+        asset_kind: str | Unset = UNSET
+        if not isinstance(self.asset_kind, Unset):
+            asset_kind = self.asset_kind.value
 
         delivery_days = self.delivery_days
 
@@ -235,6 +243,8 @@ class MarketplacePurchase:
             field_dict["package_description"] = package_description
         if vendor_display_name is not UNSET:
             field_dict["vendor_display_name"] = vendor_display_name
+        if asset_kind is not UNSET:
+            field_dict["asset_kind"] = asset_kind
         if delivery_days is not UNSET:
             field_dict["delivery_days"] = delivery_days
         if revisions_included is not UNSET:
@@ -301,6 +311,13 @@ class MarketplacePurchase:
         package_description = d.pop("package_description", UNSET)
 
         vendor_display_name = d.pop("vendor_display_name", UNSET)
+
+        _asset_kind = d.pop("asset_kind", UNSET)
+        asset_kind: MarketplacePurchaseAssetKind | Unset
+        if isinstance(_asset_kind, Unset):
+            asset_kind = UNSET
+        else:
+            asset_kind = MarketplacePurchaseAssetKind(_asset_kind)
 
         delivery_days = d.pop("delivery_days", UNSET)
 
@@ -469,6 +486,7 @@ class MarketplacePurchase:
             listed_currency=listed_currency,
             package_description=package_description,
             vendor_display_name=vendor_display_name,
+            asset_kind=asset_kind,
             delivery_days=delivery_days,
             revisions_included=revisions_included,
             guarantee=guarantee,

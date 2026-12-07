@@ -45,6 +45,11 @@ def _parse_response(
 
         return response_200
 
+    if response.status_code == 400:
+        response_400 = Error.from_dict(response.json())
+
+        return response_400
+
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
 
@@ -94,6 +99,10 @@ def sync_detailed(
      ⭐ Sending `assignee_id: null` **unassigns**; omitting the field leaves the assignee alone. The two
     are different requests and the API distinguishes them, because a `null`-means-absent API cannot
     express "unassign" at all.
+    ⛔ `assignee_id` must name a member of the board's organisation or a non-client seat on the board;
+    anything else is refused `400` (`refusal.agencyboard.assigneeNotMember`) and the card is unchanged.
+    The card renders its assignee by NAME, so an unchecked id would read any user's name back. Same rule
+    on create.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -135,6 +144,10 @@ def sync(
      ⭐ Sending `assignee_id: null` **unassigns**; omitting the field leaves the assignee alone. The two
     are different requests and the API distinguishes them, because a `null`-means-absent API cannot
     express "unassign" at all.
+    ⛔ `assignee_id` must name a member of the board's organisation or a non-client seat on the board;
+    anything else is refused `400` (`refusal.agencyboard.assigneeNotMember`) and the card is unchanged.
+    The card renders its assignee by NAME, so an unchecked id would read any user's name back. Same rule
+    on create.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -171,6 +184,10 @@ async def asyncio_detailed(
      ⭐ Sending `assignee_id: null` **unassigns**; omitting the field leaves the assignee alone. The two
     are different requests and the API distinguishes them, because a `null`-means-absent API cannot
     express "unassign" at all.
+    ⛔ `assignee_id` must name a member of the board's organisation or a non-client seat on the board;
+    anything else is refused `400` (`refusal.agencyboard.assigneeNotMember`) and the card is unchanged.
+    The card renders its assignee by NAME, so an unchecked id would read any user's name back. Same rule
+    on create.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -210,6 +227,10 @@ async def asyncio(
      ⭐ Sending `assignee_id: null` **unassigns**; omitting the field leaves the assignee alone. The two
     are different requests and the API distinguishes them, because a `null`-means-absent API cannot
     express "unassign" at all.
+    ⛔ `assignee_id` must name a member of the board's organisation or a non-client seat on the board;
+    anything else is refused `400` (`refusal.agencyboard.assigneeNotMember`) and the card is unchanged.
+    The card renders its assignee by NAME, so an unchecked id would read any user's name back. Same rule
+    on create.
 
     Args:
         board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

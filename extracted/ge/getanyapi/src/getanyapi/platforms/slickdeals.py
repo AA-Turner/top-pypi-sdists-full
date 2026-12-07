@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -282,7 +283,7 @@ class SlickdealsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "slickdeals.deal", dict(input), options
         )
-        return RunResult[SlickdealsDealData].model_validate(raw)
+        return parse_run_result(raw, SlickdealsDealData)
 
     def search(
         self,
@@ -302,7 +303,7 @@ class SlickdealsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "slickdeals.search", dict(input), options
         )
-        return RunResult[SlickdealsSearchData].model_validate(raw)
+        return parse_run_result(raw, SlickdealsSearchData)
 
 
 class AsyncSlickdealsNamespace:
@@ -329,7 +330,7 @@ class AsyncSlickdealsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "slickdeals.deal", dict(input), options
         )
-        return RunResult[SlickdealsDealData].model_validate(raw)
+        return parse_run_result(raw, SlickdealsDealData)
 
     async def search(
         self,
@@ -349,4 +350,4 @@ class AsyncSlickdealsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "slickdeals.search", dict(input), options
         )
-        return RunResult[SlickdealsSearchData].model_validate(raw)
+        return parse_run_result(raw, SlickdealsSearchData)

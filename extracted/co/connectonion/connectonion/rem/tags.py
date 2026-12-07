@@ -8,7 +8,10 @@ disagree with them. docs/cli/rem-tags.md is the contract.
 """
 
 import re
+import threading
 from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
 
 from .files import read_json, state_path, write_json
 
@@ -148,8 +151,79 @@ def counts(texts) -> Counter:
     return Counter(tag for text in texts for tag in page_tags(text))
 
 
+# One page build reads the notebook and writes none of it. Tag nodes asked for the whole-notebook tag scans once
+# per tag page, each reading every page: with every WeChat friend on a page (~1.8k people, #3347) that doubled the
+# build. `held` keeps each scan's answer for one build only, so the long-running Host never serves a stale one.
+_LOCAL = threading.local()
+# Root spelling -> its resolution, so a build does not resolve it on every page read (#3523).
+_RESOLVED: dict = {}
+
+
+def _held_map() -> dict:
+    found = getattr(_LOCAL, "held", None)
+    if found is None:
+        found = _LOCAL.held = {}
+    return found
+
+
+def _root_key(root) -> str:
+    """The store key for one spelling of the notebook root, resolved once (#3523).
+
+    One `co rem status` reads the notebook ~39,000 times, and every read resolved the root
+    (realpath syscalls on each parent) only to look this key up. The spelling is stable within
+    a run, so the answer is kept; the map is bounded because a Host may name many notebooks.
+    """
+    text = str(root)
+    found = _RESOLVED.get(text)
+    if found is None:
+        found = str(Path(text).resolve())
+        if len(_RESOLVED) >= 64:
+            _RESOLVED.clear()
+        _RESOLVED[text] = found
+    return found
+
+
+def held_store(root) -> dict | None:
+    return _held_map().get(_root_key(root))
+
+
+def __getattr__(name: str):
+    if name == "_HELD":
+        return _held_map()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+@contextmanager
+def held(root):
+    mapping = _held_map()
+    key = _root_key(root)
+    outer = key in mapping
+    mapping.setdefault(key, {})
+    try:
+        yield
+    finally:
+        if not outer:
+            mapping.pop(key, None)
+
+
+def once(root, name: str, compute):
+    """`compute()`, or inside `held(root)` the answer this build already has."""
+    store = held_store(root)
+    if store is None:
+        return compute()
+    if name not in store:
+        store[name] = compute()
+    return store[name]
+
+
 def vocabulary(root, records=None) -> dict:
     """Every tag with its count over the pages: {slug: {label, kind, aliases, count}}."""
+    if records is None:
+        return once(root, "vocabulary", lambda: _vocabulary(root, None))
+    return _vocabulary(root, records)
+
+
+def _vocabulary(root, records) -> dict:
     from .files import Notebook
     if records is None:
         book = Notebook(root)

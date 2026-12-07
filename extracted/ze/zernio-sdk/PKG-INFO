@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: zernio-sdk
-Version: 1.4.2279
+Version: 1.5.9
 Summary: The official Python library for the Zernio API
 Project-URL: Homepage, https://zernio.com
 Project-URL: Documentation, https://docs.zernio.com
@@ -26,6 +26,7 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: httpx>=0.27.0
 Requires-Dist: pydantic[email]>=2.0.0
+Requires-Dist: typing-extensions>=4.12.0
 Provides-Extra: ai
 Requires-Dist: openai>=1.0.0; extra == 'ai'
 Provides-Extra: all
@@ -46,6 +47,7 @@ Requires-Dist: respx>=0.21.0; extra == 'dev'
 Requires-Dist: ruff>=0.8.0; extra == 'dev'
 Provides-Extra: mcp
 Requires-Dist: fastmcp>=4.2.1; (python_version >= '3.11') and extra == 'mcp'
+Requires-Dist: jsonschema>=4.20.0; extra == 'mcp'
 Requires-Dist: mcp>=2.3.0; extra == 'mcp'
 Requires-Dist: pypdf>=6.21.4; extra == 'mcp'
 Requires-Dist: sentry-sdk>=2.43.0; extra == 'mcp'
@@ -304,6 +306,42 @@ except ZernioAPIError as e:
     print(f"API error: {e}")
 ```
 
+## API v2
+
+> API v2 is available from December 7, 2026. API v1 (every resource above) stays supported until March 7, 2027.
+
+The same client and API key reach v2 under `client.v2`, at `https://api.zernio.com/v2`. Namespaces follow the v2 tags in snake_case (`client.v2.accounts`, `client.v2.api_keys`) and method names are the v2 operation ids in snake_case, as in v1 (`listPosts` is `list_posts`). Every method has an async twin with an `a` prefix (`await client.v2.posts.alist_posts()`).
+
+```python
+from zernio import Zernio
+from zernio.v2 import ZernioV2Error, ZernioV2JobError
+
+client = Zernio(v2={"timeout": 60, "max_retries": 3})
+
+page = client.v2.posts.list_posts(query={"limit": 20})
+
+for post in client.v2.posts.list_posts_all(query={"status": "scheduled"}):
+    print(post["id"])
+
+try:
+    job = client.v2.posts.create_post_job(body={...})
+    finished = client.v2.wait_for_job(job, timeout=120)
+    print(finished["result"])
+except ZernioV2JobError as error:
+    print(error.reason, error.job)
+except ZernioV2Error as error:
+    print(error.status, error.code, error.param, error.request_id)
+```
+
+- Path parameters are keyword arguments (`get_post(post_id="...")`); `query=` and `body=` take the wire field names of the v2 spec. `If-Match` and `If-None-Match` go through `headers=`. Responses are plain dicts typed with the `TypedDict`s in `zernio.v2.types`.
+- v2 methods return the response body and raise a `ZernioV2Error` (`status`, `code`, `type`, `message`, `param`, `issues`, `accepted`, `details`, `retryable`, `request_id`, `doc_url`).
+- Operations that require an `Idempotency-Key` get a random one when you pass none (`idempotency_key=` or the header), and every retry of that call reuses it.
+- Retries: up to `max_retries` (3) for GETs and operations that require an `Idempotency-Key` (the API ignores a key sent to any other operation, so it does not make that call replayable) when the error is `retryable`, a 429 or a 503, or the network failed, honouring `Retry-After` up to 60 seconds, else exponential backoff with jitter.
+- Other writes are sent again only when a Zernio rate limit refused them before any work (a 429 with `details.scope`) or the connection never opened; a 5xx, a platform 429, a timeout or a lost response is raised without a retry.
+- `timeout` (60 s by default, `None` or `0` disables it) applies to each attempt; a per-call `timeout=` is also accepted. Async attempts are bounded as a whole; sync attempts apply it to each phase of the attempt (connect, write, read), not as a total. Async calls are cancelled with their task; sync and async calls also take `cancel=threading.Event()`, checked before each attempt and during waits.
+- Every list paged with a cursor has an `..._all` method (and `a..._all` for `async for`) that yields each item across pages.
+- `client.v2.wait_for_job(job_or_id, timeout=600, interval=2)` polls `GET /jobs/{jobId}` until the job succeeds and raises `ZernioV2JobError` (`reason` `failed` or `timeout`, with the last `job` seen); `timeout=float("inf")` waits without a deadline. Async: `await client.v2.await_for_job(...)`.
+
 ## Migration from Late
 
 All old names continue to work. No code changes are required:
@@ -326,6 +364,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | Method | Description |
 |--------|-------------|
 | `posts.list_posts()` | List posts |
+| `posts.bulk_delete_posts()` | Delete posts in bulk |
 | `posts.bulk_upload_posts()` | Bulk upload from CSV |
 | `posts.create_post()` | Create post |
 | `posts.get_post()` | Get post |
@@ -333,6 +372,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `posts.update_post_metadata()` | Update post metadata |
 | `posts.delete_post()` | Delete post |
 | `posts.edit_post()` | Edit published post |
+| `posts.hide_post()` | Hide post |
 | `posts.pin_post()` | Pin post |
 | `posts.retry_post()` | Retry failed post |
 | `posts.review_post()` | Approve or reject a post |
@@ -415,8 +455,13 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `analytics.get_analytics()` | Get post analytics |
 | `analytics.get_analytics_dashboard()` | Get an analytics dashboard |
 | `analytics.get_analytics_delta()` | Analytics changed since a cursor |
+| `analytics.get_analytics_share_card()` | Get a period's shareable stats |
+| `analytics.get_analytics_share_card_image()` | Get a period's share card image |
 | `analytics.get_best_time_to_post()` | Get best times to post |
+| `analytics.get_campaign_manager_floodlight_report()` | Get a Campaign Manager 360 Floodlight report |
+| `analytics.get_campaign_manager_standard_report()` | Get a Campaign Manager 360 standard report |
 | `analytics.get_content_decay()` | Get content performance decay |
+| `analytics.get_content_format_breakdown()` | Get performance by content format |
 | `analytics.get_daily_metrics()` | Get daily aggregated metrics |
 | `analytics.get_facebook_demographics()` | Get Facebook Page demographics |
 | `analytics.get_facebook_page_insights()` | Get Facebook Page insights |
@@ -476,6 +521,9 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | Method | Description |
 |--------|-------------|
 | `webhooks.create_webhook_settings()` | Create webhook |
+| `webhooks.get_webhook_delivery_stats()` | Get delivery stats per webhook |
+| `webhooks.get_webhook_log_facets()` | Count webhook deliveries by status and event |
+| `webhooks.get_webhook_log_histogram()` | Count webhook deliveries over time |
 | `webhooks.get_webhook_logs()` | List webhook delivery logs |
 | `webhooks.get_webhook_settings()` | List webhooks |
 | `webhooks.update_webhook_settings()` | Update webhook |
@@ -513,17 +561,26 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Usage
 | Method | Description |
 |--------|-------------|
+| `usage.get_ads_addon_access()` | Check Ads add-on access |
+| `usage.get_analytics_addon_access()` | Check Analytics add-on access |
 | `usage.get_billing()` | Account billing snapshot (plan, cycle, balance, caps, status) |
+| `usage.get_billing_details()` | Get billing details |
 | `usage.get_calls_usage()` | Calling usage and cost |
+| `usage.get_inbox_addon_access()` | Check Inbox add-on access |
 | `usage.get_sms_usage()` | SMS usage (volumes) |
 | `usage.get_usage()` | Usage snapshot (default) or billed-spend metering (with params) |
 | `usage.get_usage_stats()` | Get plan and usage snapshot (plan, limits, payment status) |
 | `usage.get_x_api_pricing()` | Get X API pricing table |
+| `usage.update_auto_upgrade()` | Turn plan auto-upgrade on or off |
+| `usage.update_billing_details()` | Update billing details |
 
 ### Logs
 | Method | Description |
 |--------|-------------|
 | `logs.list_logs()` | List activity logs |
+| `logs.get_log_facets()` | Count activity logs by field value |
+| `logs.get_log_histogram()` | Count activity logs over time |
+| `logs.export_logs()` | Export activity logs |
 
 ### Connect (OAuth)
 | Method | Description |
@@ -579,6 +636,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `connect.get_subreddit_rules()` | Get subreddit rules |
 | `connect.get_telegram_connect_status()` | Generate Telegram code |
 | `connect.get_webflow_connect_url()` | Get Webflow OAuth URL |
+| `connect.get_wechat_connect_url()` | Get WeChat QR authorization URL |
 | `connect.get_wechat_ip_whitelist()` | Get WeChat IP whitelist |
 | `connect.get_whats_app_sdk_config()` | Get Embedded Signup SDK config |
 | `connect.get_wix_connect_url()` | Get Wix site install URL |
@@ -604,6 +662,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `connect.complete_telegram_connect()` | Check Telegram status |
 | `connect.complete_whats_app_phone_selection()` | Complete number selection |
 | `connect.configure_tik_tok_ads_brand_identity()` | Set TikTok brand identity |
+| `connect.connect_ad_roll_ads_credentials()` | Connect AdRoll conversions |
 | `connect.connect_ads()` | Connect ads for a platform |
 | `connect.connect_app_lovin_ads_credentials()` | Connect an AppLovin account (not available yet) |
 | `connect.connect_attentive_credentials()` | Connect an Attentive company |
@@ -617,9 +676,11 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `connect.connect_klaviyo_credentials()` | Connect a Klaviyo account |
 | `connect.connect_line_credentials()` | Connect LINE Official Account |
 | `connect.connect_mailchimp_credentials()` | Connect a Mailchimp account |
+| `connect.connect_nextdoor_ads_credentials()` | Connect Nextdoor Ads conversions |
 | `connect.connect_open_ai_ads_credentials()` | Connect an OpenAI Ads account |
 | `connect.connect_outbrain_ads_credentials()` | Connect an Outbrain marketer |
 | `connect.connect_paddle_credentials()` | Connect a Paddle account |
+| `connect.connect_quora_ads_credentials()` | Connect Quora Ads conversions |
 | `connect.connect_shopify_with_token()` | Connect a Shopify store with a custom-app Admin token |
 | `connect.connect_slack_channel()` | Connect a Slack channel |
 | `connect.connect_snapchat_ads_credentials()` | Connect a Snapchat Ads pixel |
@@ -763,6 +824,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_accounts.add_account_callouts()` | Add account callouts |
 | `ad_accounts.add_account_sitelinks()` | Add account sitelinks |
 | `ad_accounts.add_account_structured_snippets()` | Add account snippets |
+| `ad_accounts.answer_managed_ads_info_request()` | Answer the review's request for a detail |
 | `ad_accounts.ask_managed_ads_owner()` | Ask an owner to finish the application |
 | `ad_accounts.assign_ad_account_user()` | Assign a user to an ad account |
 | `ad_accounts.assign_page_user()` | Assign a user to a Page |
@@ -1000,6 +1062,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Automations
 | Method | Description |
 |--------|-------------|
+| `automations.list_ai_provider_keys()` | List AI provider keys |
 | `automations.list_automation_actions()` | List automation actions |
 | `automations.list_automation_approvals()` | List an automation's approval requests |
 | `automations.list_automation_checks()` | List an automation's checks |
@@ -1017,10 +1080,12 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `automations.get_automation_test_sample()` | Get a sample test body for an automation |
 | `automations.get_shared_automation_template()` | Get a shared automation template |
 | `automations.get_zernio_automation_template()` | Get a Zernio automation template |
+| `automations.update_ai_provider_fallback()` | Let members use the workspace's AI keys |
 | `automations.update_automation()` | Edit an automation |
 | `automations.update_automation_ad_account_controls()` | Update one ad account's controls |
 | `automations.update_automation_controls()` | Turn every ad automation off or on |
 | `automations.update_automation_template()` | Update an automation template |
+| `automations.delete_ai_provider_key()` | Remove an AI provider key |
 | `automations.delete_automation()` | Delete an automation |
 | `automations.delete_automation_template()` | Delete an automation template |
 | `automations.activate_automation()` | Turn an automation on |
@@ -1034,6 +1099,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `automations.preview_automation()` | Preview a saved automation |
 | `automations.preview_automation_draft()` | Preview an unsaved automation |
 | `automations.reject_automation_approval()` | Reject an approval request |
+| `automations.set_ai_provider_key()` | Set an AI provider key |
 | `automations.take_over_automation()` | Take over an automation |
 | `automations.test_automation()` | Test an automation on a sample event |
 
@@ -1178,7 +1244,9 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `comment_automations.list_comment_automations()` | List comment-to-DM automations |
 | `comment_automations.create_comment_automation()` | Create comment-to-DM automation |
 | `comment_automations.get_comment_automation()` | Get automation details |
+| `comment_automations.get_comment_link_tracking()` | Get comment-to-DM link tracking |
 | `comment_automations.update_comment_automation()` | Update automation settings |
+| `comment_automations.update_comment_link_tracking()` | Turn comment-to-DM link tracking on or off |
 | `comment_automations.delete_comment_automation()` | Delete automation |
 
 ### Comments (Inbox)
@@ -1339,6 +1407,11 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `conversions.list_event_names()` | List stored event names |
 | `conversions.list_events()` | List stored events |
 | `conversions.list_forwarding_rules()` | List forwarding rules |
+| `conversions.list_tag_manager_containers()` | List Google Tag Manager containers |
+| `conversions.list_tracking_site_ad_accounts()` | List a profile's ad accounts that can receive conversions |
+| `conversions.list_tracking_site_ad_clicks()` | List a tracking site's ad clicks by platform |
+| `conversions.list_tracking_site_recent_hits()` | List a tracking site's latest hits |
+| `conversions.list_tracking_site_seen_events()` | List unmapped events seen on a tracking site |
 | `conversions.list_tracking_sites()` | List tracking sites |
 | `conversions.create_ad_conversion_destination()` | Create a conversion destination |
 | `conversions.create_ad_custom_conversion()` | Create custom conversion |
@@ -1362,6 +1435,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `conversions.get_ltv_cohorts()` | Get buyer cohorts by first purchase month and first channel |
 | `conversions.get_survey_answers()` | Get post-purchase survey answers |
 | `conversions.get_tracking_site()` | Get a tracking site |
+| `conversions.get_tracking_site_dns_setup()` | Get a one-click DNS setup link for a tracking site |
 | `conversions.update_ad_conversion_destination()` | Update a conversion destination |
 | `conversions.update_ad_conversion_goals()` | Update account conversion goals |
 | `conversions.update_conversion_action()` | Update a conversion action's settings |
@@ -1377,16 +1451,21 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `conversions.add_ad_conversion_associations()` | Associate campaigns |
 | `conversions.add_conversion_associations()` | Associate campaigns |
 | `conversions.adjust_conversions()` | Adjust uploaded conversions |
+| `conversions.check_tracking_site_hostname()` | Check a tracking site's custom subdomain now |
 | `conversions.check_tracking_site_proxy()` | Check a tracking site's own-domain path |
 | `conversions.check_tracking_site_tag()` | Check the tag on a tracking site's homepage |
+| `conversions.install_tracking_site_with_tag_manager()` | Install a tracking site's tag through Google Tag Manager |
+| `conversions.link_tracking_site_ad_account()` | Send a profile's conversions to an ad account |
 | `conversions.remove_ad_conversion_associations()` | Remove associated campaigns |
 | `conversions.remove_conversion_associations()` | Remove associated campaigns |
 | `conversions.remove_custom_conversion_goal()` | Remove a custom conversion goal |
 | `conversions.restate_event()` | Change a stored event's value |
 | `conversions.retract_event()` | Retract a stored event |
+| `conversions.retry_tracking_site_install()` | Retry a tracking site's tag install |
 | `conversions.rotate_tracking_site_key()` | Rotate a tracking site's key |
 | `conversions.send_conversions()` | Send conversion events to one destination (legacy) |
 | `conversions.send_events()` | Send events to every destination |
+| `conversions.send_tracking_site_install_email()` | Email a tracking site's install line |
 | `conversions.test_custom_endpoint()` | Send a test event to a custom endpoint |
 
 ### Creator Campaigns
@@ -1753,6 +1832,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | Method | Description |
 |--------|-------------|
 | `oauth_server.get_o_auth_user_info()` | Get the signed-in user |
+| `oauth_server.delete_o_auth_client()` | Delete an OAuth client |
 | `oauth_server.exchange_o_auth_token()` | Exchange a code or refresh token |
 | `oauth_server.register_o_auth_client()` | Register an OAuth client |
 | `oauth_server.revoke_o_auth_token()` | Revoke a token |
@@ -1949,14 +2029,17 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | Method | Description |
 |--------|-------------|
 | `treasury.list_payees()` | List payees |
+| `treasury.list_payment_methods()` | List saved cards |
 | `treasury.list_topups()` | List top-ups |
 | `treasury.list_transfers()` | List transfers |
 | `treasury.create_hosted_topup()` | Add funds on a hosted payment page |
 | `treasury.create_payee_onboarding_link()` | Create a payee onboarding link |
+| `treasury.create_payment_method_setup_link()` | Get a link to add a card |
 | `treasury.create_topup()` | Add funds |
 | `treasury.create_transfer()` | Create a transfer (removed) |
 | `treasury.get_auto_recharge()` | Get auto top-up settings |
 | `treasury.get_balance()` | Get balance |
+| `treasury.get_payment_method_setup_link()` | Get where a card link stands |
 | `treasury.get_payout_batch()` | Get a payout batch |
 | `treasury.get_topup_invoice()` | Get a top-up invoice |
 | `treasury.get_topup_receipt()` | Get a top-up receipt |
@@ -2186,6 +2269,13 @@ The SDK includes a Model Context Protocol (MCP) server for integration with Clau
 ```bash
 pip install zernio-sdk[mcp]
 ```
+
+Hosted endpoints:
+
+| URL | Serves |
+|-----|--------|
+| `https://mcp.zernio.com/mcp` | The v1 API tools |
+| `https://mcp.zernio.com/v2/mcp` | The v2 API: pinned tools plus `search_operations` / `call_operation` (available from December 7, 2026) |
 
 ## Requirements
 

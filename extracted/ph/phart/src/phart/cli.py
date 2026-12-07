@@ -49,6 +49,7 @@ CLI_LAYOUT_FIELD_MAP = {
     "--constrained": {"constrained"},
     "--node-order": {"node_order_mode"},
     "--node-order-attr": {"node_order_attr"},
+    "--layout-weight": {"layout_weight_attr"},
     "--node-order-reverse": {"node_order_reverse"},
     "--flow-direction": {"flow_direction"},
     "--flow": {"flow_direction"},
@@ -76,6 +77,7 @@ CLI_LAYOUT_FIELD_MAP = {
     "--node-label-lines": {"node_label_lines"},
     "--node-label-sep": {"node_label_sep"},
     "--node-label-max-lines": {"node_label_max_lines"},
+    "--node-label-width": {"node_label_max_width"},
     "--bbox-multiline-labels": {"bbox_multiline_labels"},
     "--bbox-singleline-labels": {"bbox_multiline_labels"},
     "--subgraph-fit-edge-labels": {"subgraph_fit_edge_labels"},
@@ -86,6 +88,11 @@ CLI_LAYOUT_FIELD_MAP = {
     "--subgraph-color": {"subgraph_color"},
     "--collision-color": {"edge_conflict_color"},
     "--edge-glyph-preset": {"edge_glyph_preset"},
+    "--annotations": {"annotations"},
+    "--edge-weight": {"edge_weight_attr"},
+    "--edge-weight-scale": {"edge_weight_scale"},
+    "--edge-weight-thresholds": {"edge_weight_thresholds"},
+    "--hide-annotation": {"hidden_annotations"},
     "--edge-arrow-style": {"edge_arrow_style"},
     "--edge-color-rule": {"edge_color_rules"},
     "--style-rule": {"style_rules"},
@@ -389,6 +396,16 @@ def parse_args() -> tuple[argparse.Namespace, list[str], set[str], list[str]]:
         help="Optional node attribute name to use as the ordering key",
     )
     parser.add_argument(
+        "--layout-weight",
+        metavar="ATTR",
+        type=str,
+        default=None,
+        help=(
+            "Edge attribute the spring and kamada-kawai layouts use as edge "
+            "weight. By default weights never affect node placement."
+        ),
+    )
+    parser.add_argument(
         "--node-order-reverse",
         action="store_true",
         help="The result of the sorting method used by the layout strategy will be reversed",
@@ -579,6 +596,18 @@ def parse_args() -> tuple[argparse.Namespace, list[str], set[str], list[str]]:
         help="Optional maximum number of synthesized label lines",
     )
     parser.add_argument(
+        "--node-label-width",
+        type=int,
+        default=None,
+        metavar="COLS",
+        help=(
+            "Wrap node labels so each box is at most COLS columns wide. The width "
+            "is the total rendered width, including box borders, --hpad padding, "
+            "and any node style decorators. Requires --bboxes; explicit newlines "
+            "in a label still break lines first."
+        ),
+    )
+    parser.add_argument(
         "--bbox-multiline-labels",
         action="store_true",
         dest="bbox_multiline_labels",
@@ -659,9 +688,55 @@ def parse_args() -> tuple[argparse.Namespace, list[str], set[str], list[str]]:
         choices=["default", "thick", "double"],
         default="default",
         help=(
-            "Global edge line-art preset: default (thin), thick, or double "
-            "(Unicode mode only for thick/double; ASCII falls back to standard glyphs)"
+            "Global edge line-art preset: default (thin), thick, or double. "
+            "ASCII has one heavy set ('=' across, '#' elsewhere) used by both "
+            "thick and double"
         ),
+    )
+    parser.add_argument(
+        "--edge-weight",
+        metavar="ATTR",
+        type=str,
+        default=None,
+        help=(
+            "Draw edges heavier by this numeric edge attribute (e.g. weight). "
+            "Unicode has three line levels, ASCII two; when there are more "
+            "distinct values than levels they are binned and a legend is shown"
+        ),
+    )
+    parser.add_argument(
+        "--edge-weight-scale",
+        choices=["rank", "log", "linear"],
+        default="rank",
+        help=(
+            "How --edge-weight bins values: rank splits the sorted distinct "
+            "values evenly (default), log and linear split the value range"
+        ),
+    )
+    parser.add_argument(
+        "--edge-weight-thresholds",
+        metavar="N,N",
+        type=str,
+        default=None,
+        help="Explicit bin boundaries for --edge-weight, e.g. 10,100 (overrides the scale)",
+    )
+    parser.add_argument(
+        "--annotations",
+        choices=["auto", "always", "none"],
+        default="auto",
+        help=(
+            "Notes phart adds to the diagram (e.g. a legend) so it doesn't "
+            "mislead: auto shows them only when information would otherwise be "
+            "lost, always shows them all, none shows none. Errors and warnings "
+            "on stderr are not affected (default: auto)"
+        ),
+    )
+    parser.add_argument(
+        "--hide-annotation",
+        metavar="KIND",
+        action="append",
+        default=[],
+        help="Hide one kind of annotation (e.g. weight-legend). Repeatable.",
     )
     parser.add_argument(
         "--edge-arrow-style",
@@ -1017,6 +1092,15 @@ def create_layout_options(
         raise ValueError("--partition-affinity-strength must be non-negative")
     if args.constrained and target_canvas_width is None:
         raise ValueError("--constrained requires --target-canvas-width")
+    if args.node_label_width is not None:
+        if args.node_label_width <= 0:
+            raise ValueError("--node-label-width must be greater than zero")
+        if not args.bboxes:
+            raise ValueError("--node-label-width requires --bboxes")
+        if not args.bbox_multiline_labels:
+            raise ValueError(
+                "--node-label-width cannot be combined with --bbox-singleline-labels"
+            )
     if args.labels:
         if node_label_attr is None:
             node_label_attr = "label"
@@ -1033,6 +1117,7 @@ def create_layout_options(
         constrained=args.constrained,
         node_order_mode=args.node_order,
         node_order_attr=args.node_order_attr,
+        layout_weight_attr=args.layout_weight,
         node_order_reverse=args.node_order_reverse,
         flow_direction=args.flow_direction,
         target_canvas_width=target_canvas_width,
@@ -1057,6 +1142,7 @@ def create_layout_options(
         node_label_lines=node_label_lines,
         node_label_sep=args.node_label_sep,
         node_label_max_lines=args.node_label_max_lines,
+        node_label_max_width=args.node_label_width,
         bbox_multiline_labels=args.bbox_multiline_labels,
         subgraph_fit_edge_labels=args.subgraph_fit_edge_labels,
         ansi_colors=(color_mode != "none"),
@@ -1065,6 +1151,11 @@ def create_layout_options(
         edge_color_rules=edge_color_rules,
         style_rules=style_rules,
         edge_glyph_preset=args.edge_glyph_preset,
+        annotations=args.annotations,
+        edge_weight_attr=args.edge_weight,
+        edge_weight_scale=args.edge_weight_scale,
+        edge_weight_thresholds=args.edge_weight_thresholds,
+        hidden_annotations=tuple(args.hide_annotation),
         edge_arrow_style=args.edge_arrow_style,
         color_nodes=color_nodes,
         node_color=args.node_color,

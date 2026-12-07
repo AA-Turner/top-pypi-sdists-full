@@ -36,6 +36,11 @@ The revisions stay the record; the repository is derived from them, one way:
   cursor is then the last commit carrying ``Exuvia-Prefix: DIR``, only a
   commit that changed ``DIR/`` without being one of those stops it, and
   tags are named ``DIR/<tag>``.
+- Into a new, empty repository (or a shallow clone) it fetches only as much
+  of the remote's branch as it needs: the tip, then deeper only until it
+  finds where the project left off. A run's download is its new saves, not
+  the whole history; a project mirrored for the first time, or a code tag
+  on a save older than what was fetched, still reads all of it.
 """
 
 from __future__ import annotations
@@ -90,15 +95,24 @@ class RemoteSource:
                 f"{self.where} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to your own agent "
                 "token from the workbench's account menu, or to the server's token"
             )
+        # The address asked, without its query: a proxy in front of the
+        # server that does not pass this path on shows in it.
+        asked = str(r.request.url).split("?", 1)[0]
         if r.status_code == 404:
             try:
                 detail = str(r.json().get("detail", ""))
-            except ValueError:
+            except (ValueError, AttributeError):
                 detail = ""
-            raise _NotFound(detail)
+            raise _NotFound(detail, asked)
         if r.status_code >= 400:
-            raise MirrorError(f"{self.where}: {r.text[:500]}")
-        return r.json()
+            raise MirrorError(f"{self.where}: GET {asked} answered {r.status_code}: {r.text[:500]}")
+        try:
+            return r.json()
+        except ValueError:  # a proxy's sign-in page, say
+            kind = r.headers.get("content-type", "").split(";")[0] or "no content type"
+            raise MirrorError(
+                f"{self.where}: GET {asked} answered {r.status_code} with {kind}, not exuvia's JSON. {ROUTES_HINT}"
+            ) from None
 
     def revisions_after(self, after: str | None) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -108,7 +122,7 @@ class RemoteSource:
             except _NotFound as e:
                 if str(e).startswith("no revision"):
                     raise KeyError(after) from None
-                raise MirrorError(f"no exuvia project at {self.where}" + (f" ({e})" if str(e) else "")) from None
+                raise MirrorError(f"no exuvia project at {self.where}: {e.answer()}. {ROUTES_HINT}") from None
             # An exuvia from before ``after`` ignores it and answers newest first.
             if any(r["id"] == after for r in page) or page != sorted(page, key=lambda r: (r["saved_at"], r["id"])):
                 raise MirrorError(f"{self.where} is too old to mirror (it cannot page through revisions): upgrade it")
@@ -120,18 +134,34 @@ class RemoteSource:
     def source(self, digest: str) -> str | None:
         try:
             return self._get(f"/code/blobs/{quote(digest, safe='')}")["source"]
-        except _NotFound:
-            return None
+        except _NotFound as e:
+            if str(e).startswith("no saved version"):
+                return None  # the server has no text for it: fast_import_stream says so
+            raise MirrorError(f"{self.where} did not serve a saved version: {e.answer()}. {ROUTES_HINT}") from None
 
     def tags(self) -> list[dict[str, Any]]:
-        try:
-            return list(self._get("/code/tags"))
-        except _NotFound:
-            return []  # an exuvia from before tags
+        """The code tags; raises _NotFound when the server has no tags route
+        (an exuvia from before tags, or a proxy that does not pass it on)."""
+        return list(self._get("/code/tags"))
+
+
+# Every 404 from --url ends in this: what --url is, and what a proxy in front of it must pass on.
+ROUTES_HINT = (
+    "--url is the project's address (<hub>/p/<project>, or an `exuvia serve` address), "
+    "where exuvia mirror reads GET /api/code/revisions, /api/code/blobs/<hash> and /api/code/tags: "
+    "a proxy in front of it must pass those on"
+)
 
 
 class _NotFound(Exception):
-    """A 404 from the server, with its detail."""
+    """A 404 from the server, with its detail and the address asked."""
+
+    def __init__(self, detail: str, url: str):
+        super().__init__(detail)
+        self.url = url
+
+    def answer(self) -> str:
+        return f"GET {self.url} answered 404" + (f" ({self})" if str(self) else "")
 
 
 class LocalSource:
@@ -267,14 +297,17 @@ def fast_import_stream(
 class Git:
     exe: str
     cwd: Path
+    # Added to every git process's environment (a hub's backup: its credential).
+    env: dict[str, str] | None = None
 
     def run(
         self, *args: str, input: bytes | None = None, check: bool = True, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[bytes]:
         import os
 
+        extra = {**(self.env or {}), **(env or {})}
         p = subprocess.run(
-            [self.exe, *args], cwd=self.cwd, input=input, capture_output=True, env={**os.environ, **env} if env else None
+            [self.exe, *args], cwd=self.cwd, input=input, capture_output=True, env={**os.environ, **extra} if extra else None
         )
         if check and p.returncode != 0:
             err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
@@ -446,10 +479,22 @@ def mirror_tags(
     of its revision (named ``<prefix>/<tag>`` with ``prefix``), pushed to
     ``remote`` when given. Returns (made here, pushed); a git tag of the
     same name on another commit is left alone."""
-    tags = source.tags()
+    try:
+        tags = source.tags()
+    except _NotFound as e:
+        log(f"tags: none mirrored: {e.answer()} (an exuvia from before tags, or a proxy that does not pass it on)")
+        return 0, 0
     if not tags:
         return 0, 0
     commits = commits_by_revision(git, tip, prefix)
+    theirs: dict[str, str] | None = None
+    if remote and is_shallow(git) and any(t["revision"] not in commits for t in tags):
+        # Only part of the branch is here: a tag whose save is older than it
+        # is found on the remote, or needs the rest of the history.
+        theirs = remote_tags(git, remote)
+        if any(_in(prefix, str(t["name"])) not in theirs for t in tags if t["revision"] not in commits):
+            unshallow(git, remote)
+            commits = commits_by_revision(git, tip, prefix)
     made, ready = 0, []
     for tag in sorted(tags, key=lambda t: (t["created_at"], t["name"])):
         name, commit = str(tag["name"]), commits.get(tag["revision"])
@@ -460,6 +505,8 @@ def mirror_tags(
             log(f"tag {name!r}: not a tag name exuvia makes; left out")
             continue
         name = _in(prefix, name)
+        if commit is None and theirs is not None and name in theirs:
+            continue  # pushed by an earlier run, on a save older than the history fetched here
         if commit is None or git.run("check-ref-format", f"refs/tags/{name}", check=False).returncode != 0:
             log(f"tag {name}: its revision {tag['revision']} is not on this branch; left out")
             continue
@@ -480,14 +527,8 @@ def mirror_tags(
         ready.append((name, commit))
     if not remote or not ready:
         return made, 0
-    theirs: dict[str, str] = {}
-    for line in git.out("ls-remote", "--tags", remote).splitlines():
-        sha, _, ref = line.partition("\t")
-        ref = ref.removeprefix("refs/tags/")
-        if ref.endswith("^{}"):
-            theirs[ref[:-3]] = sha  # an annotated tag, peeled to its commit
-        else:
-            theirs.setdefault(ref, sha)
+    if theirs is None:
+        theirs = remote_tags(git, remote)
     push = []
     for name, commit in ready:
         if name not in theirs:
@@ -499,14 +540,52 @@ def mirror_tags(
     return made, len(push)
 
 
-def remote_tip(git: Git, remote: str, branch: str) -> str | None:
-    """Fetch ``branch`` from ``remote``; its tip, or None when it has none yet."""
+def remote_tags(git: Git, remote: str) -> dict[str, str]:
+    """The remote's tags: name -> the commit it points at."""
+    theirs: dict[str, str] = {}
+    for line in git.out("ls-remote", "--tags", remote).splitlines():
+        sha, _, ref = line.partition("\t")
+        ref = ref.removeprefix("refs/tags/")
+        if ref.endswith("^{}"):
+            theirs[ref[:-3]] = sha  # an annotated tag, peeled to its commit
+        else:
+            theirs.setdefault(ref, sha)
+    return theirs
+
+
+def is_shallow(git: Git) -> bool:
+    return git.out("rev-parse", "--is-shallow-repository") == "true"
+
+
+def unshallow(git: Git, remote: str) -> None:
+    """Fetch the rest of the history of a shallow repository from remote
+    (its branches by name: a bare remote's HEAD may name none)."""
+    git.run("fetch", "-q", "--unshallow", "--no-tags", remote, "+refs/heads/*:refs/exuvia/remote/*")
+
+
+def remote_tip(git: Git, remote: str, branch: str, depth: int | None = None) -> str | None:
+    """Fetch ``branch`` from ``remote`` (only its last ``depth`` commits when
+    given); its tip, or None when it has none yet."""
     listed = git.run("ls-remote", "--heads", remote, f"refs/heads/{branch}")
     if not listed.stdout.strip():
         return None
     ref = f"refs/exuvia/remote/{branch}"
-    git.run("fetch", "-q", "--no-tags", remote, f"+refs/heads/{branch}:{ref}")
+    git.run("fetch", "-q", "--no-tags", *([f"--depth={depth}"] if depth else []), remote, f"+refs/heads/{branch}:{ref}")
     return git.sha(ref)
+
+
+# How many more commits each deepening fetches: 16, then 4 times more each time.
+DEEPEN_FIRST = 16
+
+
+def deepen_to_cursor(git: Git, remote: str, branch: str, tip: str, prefix: str) -> None:
+    """In a shallow repository, fetch more of ``branch`` until the last
+    commit that mirrored into ``prefix`` is here, or the whole history is
+    (a project not mirrored yet)."""
+    step = DEEPEN_FIRST
+    while is_shallow(git) and not _mine(git, tip, prefix):
+        git.run("fetch", "-q", "--no-tags", f"--deepen={step}", remote, f"+refs/heads/{branch}:refs/exuvia/remote/{branch}")
+        step *= 4
 
 
 def mirror(
@@ -518,31 +597,40 @@ def mirror(
     github: str | None = None,
     prefix: str | None = None,
     log: Callable[[str], None] = lambda _: None,
+    env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Add a commit to ``branch`` in the repository at ``dest`` for each
     save of ``source`` not mirrored yet (its files under the folder
     ``prefix`` when given), then push the branch to ``remote`` (a remote's
     name or URL) or ``github`` (``owner/name``, through ``gh``) when given,
-    with a git tag for each code tag. Returns ``{commits, tip, pushed, tags,
-    tags_pushed}``; raises MirrorError."""
+    with a git tag for each code tag. ``env`` is added to every git
+    process's environment. Returns ``{commits, tip, revision, prefix,
+    pushed, remote, tags, tags_pushed}`` (``revision``: the newest code
+    revision on the branch, in ``prefix`` when given, None when it holds
+    none; ``prefix``: the folder, as given but without its slashes);
+    raises MirrorError."""
     if remote and github:
         raise MirrorError("give --remote or --github, not both")
     prefix = check_prefix(prefix)
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or branch.startswith(("-", "/")) or ".." in branch:
         raise MirrorError(f"not a branch name: {branch!r}")
     git = open_repo(dest, branch)
+    git.env = env
     if github:
         remote = github_remote(github)
         log(f"github: {github} -> {remote}")
 
-    if git.out("rev-parse", "--is-shallow-repository") == "true":
-        # A CI checkout (actions/checkout) holds one commit: the cursor and
-        # the tags are found in the branch's history, so fetch all of it.
-        if not remote:
-            raise MirrorError(f"{dest} is a shallow clone: fetch its whole history first (git fetch --unshallow)")
-        git.run("fetch", "-q", "--unshallow", "--no-tags", remote)
+    shallow = is_shallow(git)
+    if shallow and not remote:
+        raise MirrorError(f"{dest} is a shallow clone: fetch its whole history first (git fetch --unshallow)")
     local = git.sha(f"refs/heads/{branch}")
-    theirs = remote_tip(git, remote, branch) if remote else None
+    # A new, empty repository fetches only the remote branch's tip; it and a
+    # shallow clone (a CI checkout) then fetch deeper only as far as the
+    # cursor needs (below). A repository with history of its own is left whole.
+    empty = not git.out("for-each-ref", "--count=1", "--format=%(refname)")
+    theirs = remote_tip(git, remote, branch, depth=1 if empty else None) if remote else None
+    if remote and is_shallow(git) and not theirs:
+        unshallow(git, remote)
     if local and theirs and local != theirs:
         if git.is_ancestor(local, theirs):
             base = theirs
@@ -555,6 +643,8 @@ def mirror(
             )
     else:
         base = local or theirs
+    if base and prefix and remote and theirs and is_shallow(git):
+        deepen_to_cursor(git, remote, branch, base, prefix)
     after = cursor(git, base, prefix) if base else None
 
     try:
@@ -586,4 +676,15 @@ def mirror(
         git.run("push", "-q", remote, f"{tip}:refs/heads/{branch}")
         pushed = True
     tags, tags_pushed = mirror_tags(git, source, tip, remote, log, prefix) if tip else (0, 0)
-    return {"commits": len(groups), "tip": tip, "pushed": pushed, "remote": remote, "tags": tags, "tags_pushed": tags_pushed}
+    return {
+        "commits": len(groups),
+        "tip": tip,
+        # The newest revision the branch now holds (in ``prefix``): the last
+        # one committed, else where it already was; None when it holds none.
+        "revision": revisions[-1]["id"] if revisions else after,
+        "prefix": prefix,
+        "pushed": pushed,
+        "remote": remote,
+        "tags": tags,
+        "tags_pushed": tags_pushed,
+    }

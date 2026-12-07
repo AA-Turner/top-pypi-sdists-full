@@ -4,6 +4,7 @@ import argparse
 import ipaddress
 import json
 import logging
+import os
 import select
 import socket
 import ssl
@@ -26,10 +27,9 @@ RECONNECT_DELAY = 2
 RECOVERY_RETRY_DELAY = 60
 RECOVERY_RETRY_LIMIT = 3
 TLS_SERVER_NAME = "c2c-bridge"
-TLS_ASSET_DIRECTORY = Path(__file__).resolve().parents[1] / "certs"
-TLS_CA_FILE = TLS_ASSET_DIRECTORY / "bridge_ca.pem"
-TLS_CERT_FILE = TLS_ASSET_DIRECTORY / "bridge_cert.pem"
-TLS_KEY_FILE = TLS_ASSET_DIRECTORY / "bridge_key.pem"
+DEFAULT_DATA_LANES = 4
+MAX_DATA_LANES = 8
+DATA_LANE_RECONNECT_DELAY = 1
 
 
 class C2CBridgeNode(PermanentOperator):
@@ -40,6 +40,7 @@ class C2CBridgeNode(PermanentOperator):
 
     def bind_client(self, client) -> None:
         self._check_tls_support()
+        self.data_lane_count = self._configured_data_lane_count()
         self._tls_client_context = self._create_client_tls_context()
         self._tls_server_context = self._create_server_tls_context()
         self._start_thread = client.start_thread
@@ -50,6 +51,22 @@ class C2CBridgeNode(PermanentOperator):
         client.registry.add_listener(self._on_bridge_peer_change)
         for peer_id, peer in client.registry.active().items():
             self._on_bridge_peer_change(peer_id, peer, None)
+
+    @staticmethod
+    def _configured_data_lane_count() -> int:
+        configured = os.getenv(
+            "C2C_BRIDGE_DATA_LANES", str(DEFAULT_DATA_LANES)
+        )
+        try:
+            count = int(configured)
+        except ValueError as error:
+            raise SystemExit("C2C_BRIDGE_DATA_LANES 必须是整数") from error
+        if not 1 <= count <= MAX_DATA_LANES:
+            raise SystemExit(
+                "C2C_BRIDGE_DATA_LANES 必须位于 1 到 %s 之间"
+                % MAX_DATA_LANES
+            )
+        return count
 
     def _register_virtual_bridge(self, peer_id: str, peer: dict) -> None:
         instance_id = peer.get("parent_instance_id")
@@ -136,44 +153,56 @@ class C2CBridgeNode(PermanentOperator):
         except (ConnectionError, OSError, RuntimeError, ValueError) as error:
             logging.warning("[桥接] 向父层注销虚拟节点失败: %s", error)
 
-    @staticmethod
-    def _check_tls_support() -> None:
+    @property
+    def tls_directory(self) -> Path:
+        configured = os.getenv("C2C_BRIDGE_TLS_DIR")
+        if configured:
+            return Path(configured).expanduser()
+        return Path.home() / ".config" / "adp-operator" / "bridge-tls"
+
+    def _check_tls_support(self) -> None:
         if not getattr(ssl, "HAS_TLSv1_3", False):
             raise SystemExit("C2CBridgeNode 需要 OpenSSL TLS 1.3 支持")
+        directory = self.tls_directory
+        if not directory.is_absolute():
+            raise SystemExit("C2C_BRIDGE_TLS_DIR 必须是绝对路径")
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise SystemExit(
+                f"C2CBridgeNode 无法创建或访问 TLS 证书目录 {directory}: {error}"
+            ) from error
         missing = [
-            str(path)
-            for path in (TLS_CA_FILE, TLS_CERT_FILE, TLS_KEY_FILE)
-            if not path.is_file()
+            str(directory / name)
+            for name in ("bridge_ca.pem", "bridge_cert.pem", "bridge_key.pem")
+            if not (directory / name).is_file()
         ]
         if missing:
             raise SystemExit(
-                "C2CBridgeNode 内置 TLS 证书不完整: " + ", ".join(missing)
+                "C2CBridgeNode 本地 TLS 证书不完整: " + ", ".join(missing)
             )
+        key = directory / "bridge_key.pem"
+        if os.name == "posix" and key.stat().st_mode & 0o077:
+            raise SystemExit(f"Bridge 私钥只能由运行用户读取: {key}")
 
-    @staticmethod
-    def _create_client_tls_context() -> ssl.SSLContext:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    def _create_tls_context(self, protocol: int) -> ssl.SSLContext:
+        directory = self.tls_directory
+        context = ssl.SSLContext(protocol)
         context.minimum_version = ssl.TLSVersion.TLSv1_3
         context.maximum_version = ssl.TLSVersion.TLSv1_3
         context.verify_mode = ssl.CERT_REQUIRED
-        context.check_hostname = True
-        context.load_verify_locations(cafile=str(TLS_CA_FILE))
+        context.load_verify_locations(cafile=str(directory / "bridge_ca.pem"))
         context.load_cert_chain(
-            certfile=str(TLS_CERT_FILE), keyfile=str(TLS_KEY_FILE)
+            certfile=str(directory / "bridge_cert.pem"),
+            keyfile=str(directory / "bridge_key.pem"),
         )
         return context
 
-    @staticmethod
-    def _create_server_tls_context() -> ssl.SSLContext:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
-        context.maximum_version = ssl.TLSVersion.TLSv1_3
-        context.verify_mode = ssl.CERT_REQUIRED
-        context.load_verify_locations(cafile=str(TLS_CA_FILE))
-        context.load_cert_chain(
-            certfile=str(TLS_CERT_FILE), keyfile=str(TLS_KEY_FILE)
-        )
-        return context
+    def _create_client_tls_context(self) -> ssl.SSLContext:
+        return self._create_tls_context(ssl.PROTOCOL_TLS_CLIENT)
+
+    def _create_server_tls_context(self) -> ssl.SSLContext:
+        return self._create_tls_context(ssl.PROTOCOL_TLS_SERVER)
 
     def background(self) -> None:
         self.run()
@@ -189,20 +218,10 @@ class C2CBridgeNode(PermanentOperator):
             raise ConnectionError("反向连接尚未建立")
         return self.multiplexer.open_socket()
 
-    def open_stream(self) -> socket.socket:
-        connection = self._dial(5)
-        try:
-            client_handshake(connection, self.c2c.client.state, 5)
-            return connection
-        except Exception:
-            connection.close()
-            raise
-
-    def has_stream(self, token: str) -> bool:
-        return self.multiplexer is not None and self.multiplexer.has_stream(token)
-
-    def accept_stream(self, token: str, connection: socket.socket) -> None:
-        self.multiplexer.accept_stream(token, connection)
+    def open_stream(self, *, lane_index=None) -> socket.socket:
+        if self.multiplexer is None:
+            raise ConnectionError("Bridge 长期数据通道尚未建立")
+        return self.multiplexer.open_stream(lane_index=lane_index)
 
     def open_channel(self, message: dict) -> socket.socket:
         connection = self.open_stream()
@@ -216,9 +235,26 @@ class C2CBridgeNode(PermanentOperator):
             connection.close()
             raise
 
+    @staticmethod
+    def _configure_tcp_connection(connection: socket.socket) -> None:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for option, value in (
+            (getattr(socket, "TCP_KEEPIDLE", None), 30),
+            (getattr(socket, "TCP_KEEPINTVL", None), 10),
+            (getattr(socket, "TCP_KEEPCNT", None), 3),
+        ):
+            if option is None:
+                continue
+            try:
+                connection.setsockopt(socket.IPPROTO_TCP, option, value)
+            except OSError:
+                pass
+
     def _dial(self, timeout=5):
         raw_connection = socket.create_connection(self.target, timeout=timeout)
         try:
+            self._configure_tcp_connection(raw_connection)
             connection = self._tls_client_context.wrap_socket(
                 raw_connection,
                 server_hostname=TLS_SERVER_NAME,
@@ -240,6 +276,7 @@ class C2CBridgeNode(PermanentOperator):
         connection = None
         upstream = None
         try:
+            self._configure_tcp_connection(raw_connection)
             raw_connection.settimeout(HANDSHAKE_TIMEOUT)
             connection = self._tls_server_context.wrap_socket(
                 raw_connection,
@@ -342,17 +379,19 @@ class C2CBridgeNode(PermanentOperator):
             joined_this_connection = False
             error = None
             try:
+                transport_id = uuid.uuid4().hex
                 connection = self._dial(CONNECT_TIMEOUT)
                 self.connection = connection
                 stage = "通过 TLS 等待远端 C2C 握手"
                 gateway = client_handshake(connection, self.c2c.client.state, HANDSHAKE_TIMEOUT)
                 self.multiplexer = ReverseMultiplexer(
-                    connection, self.c2c.client.state.service_port, gateway, dial=self._dial
+                    connection, self.c2c.client.state.service_port, gateway
                 )
                 join = {
                     "type": "join",
                     "session": True,
                     "connection_mode": "direct",
+                    "transport_id": transport_id,
                     "node_id": self.c2c.client.node_id,
                     "instance_id": self.c2c.client.instance_id,
                     "parent_node_id": self.c2c.client.state.parent_node_id,
@@ -390,10 +429,10 @@ class C2CBridgeNode(PermanentOperator):
                 recovering = True
                 recovery_failures = 0
                 logging.warning(
-                    "[桥接] 已建立的连接断开：%s；%ss 后开始第 1/%s 次恢复",
-                    error, RECOVERY_RETRY_DELAY, RECOVERY_RETRY_LIMIT,
+                    "[桥接] 已建立的连接断开：%s；立即开始第 1/%s 次恢复",
+                    error, RECOVERY_RETRY_LIMIT,
                 )
-                delay = RECOVERY_RETRY_DELAY
+                continue
             elif recovering:
                 recovery_failures += 1
                 if recovery_failures >= RECOVERY_RETRY_LIMIT:
@@ -477,6 +516,9 @@ class C2CBridgeNode(PermanentOperator):
 
     def _register_gateway(self, message: dict) -> None:
         gateway_node_id = message["instance_id"]
+        transport_id = message.get("transport_id")
+        if not isinstance(transport_id, str) or not transport_id:
+            raise ValueError("Bridge join_ack 缺少 transport_id")
         self.mode = message.get("connection_mode", "reverse")
         peer = {
             "node_id": message["node_id"],
@@ -506,7 +548,112 @@ class C2CBridgeNode(PermanentOperator):
             gateway_node_id, message.get("services")
         )
         self.gateway_node_id = gateway_node_id
-        logging.info("[桥接] 通道已接入: mode=%s peer_instance_id=%s @ %s:%s", self.mode, gateway_node_id, self.host, self.port)
+        logging.info(
+            "[桥接] 控制通道已接入: mode=%s peer_instance_id=%s @ %s:%s；"
+            "开始维持 %s 条长期数据通道",
+            self.mode,
+            gateway_node_id,
+            self.host,
+            self.port,
+            self.data_lane_count,
+        )
+        multiplexer = self.multiplexer
+        for lane_number in range(self.data_lane_count):
+            self._start_thread(
+                target=self._maintain_data_lane,
+                args=(
+                    multiplexer,
+                    gateway_node_id,
+                    transport_id,
+                    lane_number,
+                ),
+            )
+
+    def _maintain_data_lane(
+        self,
+        multiplexer: ReverseMultiplexer,
+        gateway_instance_id: str,
+        transport_id: str,
+        lane_number: int,
+    ) -> None:
+        lane_id = "%s-%s" % (
+            self.c2c.client.instance_id[:8],
+            lane_number + 1,
+        )
+        failures = 0
+        while (
+            not self.c2c.client.stop_event.is_set()
+            and self.multiplexer is multiplexer
+            and not multiplexer.closed
+        ):
+            connection = None
+            try:
+                connection = self._dial(CONNECT_TIMEOUT)
+                peer = client_handshake(
+                    connection,
+                    self.c2c.client.state,
+                    HANDSHAKE_TIMEOUT,
+                )
+                if peer.get("instance_id") != gateway_instance_id:
+                    raise ConnectionError(
+                        "Bridge 数据通道连接到了错误实例: %s"
+                        % peer.get("instance_id")
+                    )
+                send_json(connection, {
+                    "type": "bridge_lane_attach",
+                    "instance_id": self.c2c.client.instance_id,
+                    "transport_id": transport_id,
+                    "lane_id": lane_id,
+                })
+                acknowledgement = read_json_response_line(connection)
+                if (
+                    acknowledgement.get("type")
+                    != "bridge_lane_attach_ack"
+                    or acknowledgement.get("status") != "ok"
+                    or acknowledgement.get("transport_id") != transport_id
+                    or acknowledgement.get("lane_id") != lane_id
+                ):
+                    raise ConnectionError(
+                        acknowledgement.get(
+                            "error", "Bridge 长期数据通道绑定失败"
+                        )
+                    )
+                lane = multiplexer.add_lane(connection, name=lane_id)
+                connection = None
+                failures = 0
+                logging.info(
+                    "[桥接数据] 长期通道已就绪: lane=%s peer_instance_id=%s "
+                    "ready=%s/%s",
+                    lane_id,
+                    gateway_instance_id,
+                    multiplexer.lane_count,
+                    self.data_lane_count,
+                )
+                lane.wait_closed()
+            except (ConnectionError, OSError, ValueError) as error:
+                failures += 1
+                if (
+                    not self.c2c.client.stop_event.is_set()
+                    and self.multiplexer is multiplexer
+                    and not multiplexer.closed
+                ):
+                    logging.warning(
+                        "[桥接数据] 长期通道建立失败: lane=%s failures=%s "
+                        "error=%s；%ss 后重试",
+                        lane_id,
+                        failures,
+                        error,
+                        DATA_LANE_RECONNECT_DELAY,
+                    )
+            finally:
+                if connection is not None:
+                    connection.close()
+            if (
+                self.c2c.client.stop_event.wait(DATA_LANE_RECONNECT_DELAY)
+                or self.multiplexer is not multiplexer
+                or multiplexer.closed
+            ):
+                return
 
     def _send(self, message: dict) -> None:
         if self.multiplexer is None:

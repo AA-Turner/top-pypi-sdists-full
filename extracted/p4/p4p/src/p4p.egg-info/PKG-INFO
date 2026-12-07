@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: p4p
-Version: 4.3.0
+Version: 4.3.1
 Summary: Python interface to PVAccess protocol client
 Home-page: https://epics-base.github.io/p4p
 Author: Michael Davidsaver
@@ -20,8 +20,8 @@ Classifier: Operating System :: Microsoft :: Windows
 Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: epicscorelibs<7.0.10.99.1,>=7.0.10.99.0.2
-Requires-Dist: pvxslibs<1.6.0a1,>=1.5.3
+Requires-Dist: epicscorelibs<7.0.11.99.1,>=7.0.11.99.0.0
+Requires-Dist: pvxslibs<1.6.0a1,>=1.5.4
 Requires-Dist: nose2>=0.8.0
 Requires-Dist: ply
 Requires-Dist: numpy>=1.15
@@ -52,6 +52,10 @@ Python bindings for the PVAccess network client and server.
     python -m pip install -U pip
     python -m pip install p4p
     python -m nose2 p4p
+
+The tests must be run from outside the p4p source tree.
+In a git clone, `src/p4p` is found before the installed package and the
+tests fail with `ImportError: cannot import name '_p4p'`.
 
 See documentation
 

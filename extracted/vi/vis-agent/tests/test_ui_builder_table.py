@@ -6,11 +6,11 @@ import json
 import pickle
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any, get_type_hints
 
 import pytest
 from blockether.vis import _contracts, _ui_generated, ui
+from sdk_paths import VIS
 
 # A one-pixel image with a real header.
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
@@ -36,7 +36,7 @@ def _rows():
 
 
 def _python_notes() -> dict[str, str]:
-    descriptor = Path(__file__).resolve().parents[3] / "resources/vis-guest/python.json"
+    descriptor = VIS / "resources/vis-guest/python.json"
     return json.loads(descriptor.read_text(encoding="utf-8"))["builder_notes"]
 
 

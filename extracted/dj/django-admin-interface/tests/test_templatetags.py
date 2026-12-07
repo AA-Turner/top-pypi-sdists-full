@@ -86,6 +86,17 @@ class AdminInterfaceTemplateTagsTestCase(TestCase):
         tag_context = templatetags.admin_interface_language_chooser(context)
         self.assertEqual(tag_context["next"], "/admin/")
 
+    @override_settings(LANGUAGES=(("en", "English"), ("fil", "Filipino")))
+    def test_admin_interface_language_chooser_uses_configured_language_codes(self):
+        for path, expected in (
+            ("/hr/admin/?q=active", "/hr/admin/?q=active"),
+            ("/fil/admin/?q=active", "/admin/?q=active"),
+        ):
+            with self.subTest(path=path):
+                context = Context({"request": self.request_factory.get(path)})
+                result = templatetags.admin_interface_language_chooser(context)
+                self.assertEqual(result["next"], expected)
+
     def test_get_theme(self):
         Theme.objects.all().delete()
         context = Context({})
@@ -235,6 +246,23 @@ class AdminInterfaceTemplateTagsTestCase(TestCase):
         self.assertEqual(context["removal_link"], "?")
         self.assertEqual(context["date_label"], "last login")
         self.assertEqual(context["date_value"], date(2022, 11, 1))
+
+    def test_date_hierarchy_removal_preserves_filters_with_shared_prefix(self):
+        params = {
+            "last_login__year": 2022,
+            "last_login__year__gte": 2020,
+            "last_login_method": "sso",
+        }
+        changelist = self._get_changelist_mock(params)
+        changelist.model._meta.get_field.return_value.verbose_name = "last login"
+
+        context = templatetags.admin_interface_date_hierarchy_removal_link(
+            changelist, "last_login"
+        )
+
+        self.assertEqual(
+            context["removal_link"], "?last_login__year__gte=2020&last_login_method=sso"
+        )
 
     def test_date_hierarchy_removal_link_year_month_day(self):
         params = {

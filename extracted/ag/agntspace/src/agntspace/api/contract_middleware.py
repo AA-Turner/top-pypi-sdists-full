@@ -134,6 +134,9 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     # tool (log, edit, submit your own hours), same exemption class as
     # /api/focus. It does not write the vault. The agent uses log_time
     # (journal_write) and time_report (list_tasks) instead of these routes.
+    # The one exception writes a PDF and a CSV into a project's output folder.
+    # Sending one goes through the email route's own send_email check.
+    ("POST", "/api/time/client-reports", "write_vault"),
 
     # === Tasks ===
     ("POST", "/api/tasks", "create_task"),

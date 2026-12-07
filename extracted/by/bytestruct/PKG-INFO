@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bytestruct
-Version: 0.2.0
+Version: 0.3.0
 Summary: Declarative binary records and composable codecs, using only the standard library
 Author-email: doronz88 <doron88@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>
@@ -94,8 +94,8 @@ its default (on a `Const` field, the constant). Fields without a wire type may f
 ignored by parse/build. Records cannot be subclassed.
 
 Available field types include `u8`..`u64`, `i16`..`i64`, byte-order pinned `u32le`/`u32be`, `Bytes(n)`,
-`PaddedString(n)`, `uuid_t`, `ipv4`/`ipv6`, `Array(element, n)`, int-enum fields and `Const` magics; custom
-ones subclass `Format`.
+`PaddedString(n)`, `uuid_t`, `ipv4`/`ipv6`, `Array(element, n)`, nested records, int-enum fields and `Const`
+magics; custom ones subclass `Format`.
 
 ## Codecs
 

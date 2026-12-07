@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: trame-vtklocal
-Version: 1.8.1
+Version: 1.9.0
 Summary: VTK Local Rendering using WASM
 Author: Kitware Inc.
 License: Apache Software License

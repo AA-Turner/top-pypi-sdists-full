@@ -97,6 +97,23 @@ class JamesSteinEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
         standard deviation (spread or "width") of the normal distribution.
 
 
+    min_group_size: int or float, optional
+        minimum group size needed for a category to be encoded as its own
+        group; smaller categories are lumped into a single "leftovers" group
+        before fitting. An int is an absolute group size, a float is a
+        fraction of the number of rows. Default None, which disables lumping.
+    min_group_name: str, optional
+        name of the leftovers group created by `min_group_size`. Default
+        None, in which case the names of the lumped categories are joined
+        alphabetically with a `_` delimiter. The generated name is suffixed
+        with `#` as needed to keep it distinct from retained categories. An
+        explicit name that matches a retained category raises `ValueError`.
+    combine_min_nan_groups: bool or 'force', optional
+        whether the missing-values group is folded into the leftovers group
+        created by `min_group_size`. True folds it in when it is itself below
+        the threshold (the default), 'force' always folds it in, and False
+        never does. 'force' requires `handle_missing` != 'return_nan'.
+
     Example
     -------
     >>> from category_encoders import *
@@ -210,25 +227,7 @@ class JamesSteinEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
             self.mapping = self._train_beta(X_ordinal, y)
         elif self.model == 'binary':
             # The label must be binary with values {0,1}
-            unique = y.unique()
-            if len(unique) != 2:
-                raise ValueError(
-                    'The target column y must be binary. But the target contains '
-                    + str(len(unique))
-                    + ' unique value(s).'
-                )
-            if y.isna().any():
-                raise ValueError('The target column y must not contain missing values.')
-            if np.max(unique) < 1:
-                raise ValueError(
-                    'The target column y must be binary with values {0, 1}. '
-                    'Value 1 was not found in the target.'
-                )
-            if np.min(unique) > 0:
-                raise ValueError(
-                    'The target column y must be binary with values {0, 1}. '
-                    'Value 0 was not found in the target.'
-                )
+            util.validate_binary_target(y)
             # Perform the training
             self.mapping = self._train_log_odds_ratio(X_ordinal, y)
         else:
@@ -358,6 +357,8 @@ class JamesSteinEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
             smoothing = smoothing.clip(
                 lower=0, upper=1
             )  # Smoothing should be in the interval <0,1>
+            # With a constant target, both variances vanish and all category means equal the prior.
+            smoothing = smoothing.fillna(1)
 
             estimate = smoothing * (stats['mean']) + (1 - smoothing) * prior
 
@@ -389,10 +390,13 @@ class JamesSteinEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
         # This problem is traditionally solved with Newton-Raphson method:
         #   https://en.wikipedia.org/wiki/Newton%27s_method
         # But we just use sklearn minimizer.
-        def get_best_sigma(sigma, mu_k, sigma_k, K):
-            global mu  # Ugly. But I want to be able to read it once the optimization ends.
+        def get_mu(sigma, mu_k, sigma_k):
             w_k = 1.0 / (sigma**2 + sigma_k**2)  # Weights depends on sigma
-            mu = sum(w_k * mu_k) / sum(w_k)  # Mu transitively depends on sigma
+            return sum(w_k * mu_k) / sum(w_k)  # Mu transitively depends on sigma
+
+        def get_best_sigma(sigma, mu_k, sigma_k, K):
+            w_k = 1.0 / (sigma**2 + sigma_k**2)
+            mu = get_mu(sigma, mu_k, sigma_k)
             total = sum(w_k * (mu_k - mu) ** 2)  # We want this to be close to K-1
             loss = abs(total - (K - 1))
             return loss
@@ -446,6 +450,7 @@ class JamesSteinEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
                         options={'gtol': 1e-12, 'ftol': 1e-12, 'eps': 1e-12},
                     )
                     sigma = result.x[0]
+                    mu = get_mu(sigma, mu_k, sigma_k)
 
                     # Empirical Bayes follows equation 7.
                     # However, James-Stein estimator behaves perversely when K < 3.

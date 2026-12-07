@@ -104,12 +104,14 @@ def _cut(s, n=CAP) -> str: s = str(s or ''); return s if len(s) <= n else s[:n] 
 # reached. The reading tools take `from` (FROM), and the cut says where the next part starts.
 def _part(s, a: dict) -> str:
     "One part of a reading tool's answer: CAP characters from the call's `from`, and where the cut is, where the next part starts."
+    # ...COUNTED FROM 1, AS THE CUT SAYS ITS CHARACTERS (the Codex walk, 2026-12-06: `from: 1` read as "the start" lost the page's first letter -
+    # "AGE https://...")
     s = str(s or '')
-    try: at = max(0, int(a.get('from') or 0))
+    try: at = max(1, int(a.get('from') or 1)) - 1
     except (TypeError, ValueError): at = 0
     part = s[at:at + CAP]
     if at + CAP >= len(s): return part if part or not at else f'(nothing past character {at:,} - it has {len(s):,})'
-    return part + f'\n... (characters {at:,}-{at + CAP:,} of {len(s):,}; call it again with from={at + CAP} for the rest)'
+    return part + f'\n... (characters {at + 1:,}-{at + CAP:,} of {len(s):,}; call it again with from={at + CAP + 1} for the rest)'
 
 
 def _act(store, tid, sid, args: list) -> str:
@@ -304,10 +306,9 @@ MCP_WAIT = 300.0
 
 def _mcp(tid: int, sid: str, method: str, params: dict = None, stranger: bool = False, post=None) -> dict:
     import requests
-    from . import guard, terminal
+    from . import terminal
     env = terminal.session_env('assistant', tid, sid=sid, stranger=stranger)
-    h = {'X-Taskuary-Token': env.get(guard.AGENT_ENV, ''), **({guard.TASK_HDR: env[guard.TASK_ENV]} if env.get(guard.TASK_ENV) else {})}
-    r = (post or requests.post)(agenttools.url(tid), json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}}, headers=h,
+    r = (post or requests.post)(agenttools.url(tid), json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}}, headers=agenttools.headers(env),
                                 timeout=MCP_WAIT)
     if r.status_code != 200: raise RuntimeError(f'Taskuary tools answered {r.status_code}')
     got = r.json()
@@ -506,7 +507,7 @@ def _hands(store, tid: int, sid: str, name: str, a: dict) -> str:
         if held and (no := _pressed(tid, sid, held)): return no
         import subprocess, time
         # ...its own process group off Windows, so the whole of it can be ended (_kill)
-        p = spawn.popen(shellgate._argv(shell, cmd), cwd=cwd, env=env_of(store, tid, sid), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        p = spawn.agent(shellgate._argv(shell, cmd), task=tid, cwd=cwd, env=env_of(store, tid, sid), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                         stdin=subprocess.DEVNULL, start_new_session=True)
         stop, end = STOPS.get((tid, sid)), time.monotonic() + RUN_WAIT
         while True:
@@ -516,6 +517,10 @@ def _hands(store, tid: int, sid: str, name: str, a: dict) -> str:
                 if stop is not None and stop.is_set(): _kill(p); raise RuntimeError('stopped')
                 if time.monotonic() > end: _kill(p); raise ValueError(f'it ran past {RUN_WAIT // 60} minutes and was stopped')
         said = (shellgate.text(out) + shellgate.text(errs)).strip()
+        # ...and where the wall refused it at a folder of his, that folder's card holds the call for his press (readgate.refused)
+        from . import readgate
+        if (held := readgate.refused(store, tid, sid, said, waits=True)):
+            said += chr(10) + (_pressed(tid, sid, held) or readgate.ALLOWED)
         return _cut(f'exit {p.returncode} in {cwd}' + chr(10) + (said or '(no output)'))
     raise ValueError(no_tool(name))
 
@@ -527,7 +532,7 @@ def _pressed(tid, sid, held: dict) -> str:
     if not held.get('wait'): return gate.reason(held) or f'{gate.HELD_SAID}.'
     stop = STOPS.get((tid, sid))
     got, said = presswait.wait(held['wait'], gone=lambda: stop is not None and stop.is_set())
-    return '' if got == presswait.APPROVED else said if got == presswait.DISMISSED and said else gate.reason(held) or f'{gate.HELD_SAID}.'
+    return '' if got == presswait.APPROVED else said if got in (presswait.DISMISSED, presswait.RAN) and said else gate.reason(held) or f'{gate.HELD_SAID}.'
 
 
 def _kill(p):

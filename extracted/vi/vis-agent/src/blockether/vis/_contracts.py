@@ -18,10 +18,8 @@ if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
 
 _DATA = Path(__file__).with_name("_data")
-if not _DATA.is_dir():
-    _DATA = Path(__file__).resolve().parents[4] / "vis-contract/resources/vis-contract"
 
-# The bundled files are the catalog. Keep the same allowlist in a source checkout.
+# The bundled files are the catalog.
 # `os.listdir`, not `Path.glob`: the sandbox audit refuses a glob pattern, and this
 # module loads inside the sandbox (`attach`, `errors`).
 _SCHEMA_NAMES = tuple(
@@ -324,10 +322,16 @@ def problems(name: str, definition: str | None, value: Any) -> list[str]:
 
 def _local_problems(name: str, definition: str | None, value: Any) -> list[str]:
     errors = _validator(name, definition).iter_errors(value)
-    return [
+    messages = [
         _problem(error)
         for error in sorted(errors, key=lambda e: list(map(str, e.absolute_path)))
     ]
+    if not messages and name == "extension" and definition is None:
+        from ._extension_refs import problem
+
+        if issue := problem(value, schema(name)["x-vis-result-schema-children"]):
+            messages.append(issue)
+    return messages
 
 
 _T = TypeVar("_T")

@@ -3,10 +3,22 @@ Pure Python OPC-UA library
 """
 
 import sys
-from importlib import metadata
-
-__version__ = metadata.version("asyncua")
 
 from .common import Node, uamethod
 from .client import Client
 from .server import Server
+from .common.instantiate_util import instantiate
+from .common.statemachine import StateMachine
+from .common.structures104 import new_enum, new_struct, new_struct_field
+from .common.subscription import DataChangeNotif, Subscription
+from .common.xmlexporter import XmlExporter
+from .crypto.uacrypto import CertProperties
+
+
+def __getattr__(name: str) -> str:
+    if name != "__version__":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import metadata
+
+    version = globals()["__version__"] = metadata.version("asyncua")
+    return version

@@ -10,6 +10,8 @@ import pandas as pd
 
 import category_encoders.utils as util
 
+PANDAS_MAJOR = int(pd.__version__.split('.')[0])
+
 __author__ = 'willmcginnis'
 
 
@@ -61,6 +63,23 @@ class OrdinalEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
         Set to 0 for zero-indexed labels, which can be convenient when feeding
         the encoded values into models that expect zero-indexed inputs such as
         embedding layers.
+
+    min_group_size: int or float, optional
+        minimum group size needed for a category to be encoded as its own
+        group; smaller categories are lumped into a single "leftovers" group
+        before fitting. An int is an absolute group size, a float is a
+        fraction of the number of rows. Default None, which disables lumping.
+    min_group_name: str, optional
+        name of the leftovers group created by `min_group_size`. Default
+        None, in which case the names of the lumped categories are joined
+        alphabetically with a `_` delimiter. The generated name is suffixed
+        with `#` as needed to keep it distinct from retained categories. An
+        explicit name that matches a retained category raises `ValueError`.
+    combine_min_nan_groups: bool or 'force', optional
+        whether the missing-values group is folded into the leftovers group
+        created by `min_group_size`. True folds it in when it is itself below
+        the threshold (the default), 'force' always folds it in, and False
+        never does. 'force' requires `handle_missing` != 'return_nan'.
 
     Example
     -------
@@ -288,11 +307,15 @@ class OrdinalEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
         """Map one column through its fitted category-to-code mapping."""
         # Convert to object to accept np.nan (dtype string doesn't)
         # fillna changes None and pd.NA to np.nan
-        try:
-            with pd.option_context('future.no_silent_downcasting', True):
-                values = values.astype('object').fillna(np.nan).map(col_mapping)
-        except pd._config.config.OptionError:  # old pandas versions
+        if PANDAS_MAJOR >= 3:
+            # pandas 3 never downcasts silently, and 3.1 deprecates the option that opted in to it
             values = values.astype('object').fillna(np.nan).map(col_mapping)
+        else:
+            try:
+                with pd.option_context('future.no_silent_downcasting', True):
+                    values = values.astype('object').fillna(np.nan).map(col_mapping)
+            except pd._config.config.OptionError:  # old pandas versions
+                values = values.astype('object').fillna(np.nan).map(col_mapping)
         if util.is_category(values.dtype):
             nan_identity = col_mapping.loc[col_mapping.index.isna()].array[0]
             values = values.cat.add_categories(nan_identity)
@@ -386,14 +409,28 @@ class OrdinalEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
         )
 
         if handle_missing == 'value' and ~data.index.isna().any():
-            data.loc[nan_identity] = util.MISSING_SENTINEL
+            data = OrdinalEncoder._append_missing_sentinel(data, nan_identity)
         elif handle_missing == 'return_nan':
-            data.loc[nan_identity] = util.MISSING_SENTINEL
+            data = OrdinalEncoder._append_missing_sentinel(data, nan_identity)
         elif callable(handle_missing) or isinstance(handle_missing, util.NUMERIC_SCALARS):
             # reserve the missing code so transform can replace it with
             # the user's scalar / callable result
-            data.loc[nan_identity] = util.MISSING_SENTINEL
+            data = OrdinalEncoder._append_missing_sentinel(data, nan_identity)
 
+        return data
+
+    @staticmethod
+    def _append_missing_sentinel(data: pd.Series, nan_identity: float) -> pd.Series:
+        """Add the missing-value sentinel code without lossy index dtype promotion.
+
+        Enlarging an integer-indexed mapping with ``loc[np.nan]`` promotes the
+        index to float64, which collapses distinct labels beyond float64
+        precision and breaks the mapping with a non-unique index.
+        """
+        if data.index.dtype.kind in 'iu':
+            labels = pd.Index(list(data.index) + [nan_identity], dtype=object)
+            return pd.Series(list(data) + [util.MISSING_SENTINEL], index=labels)
+        data.loc[nan_identity] = util.MISSING_SENTINEL
         return data
 
     def _validate_supplied_mapping(
@@ -419,10 +456,20 @@ class OrdinalEncoder( util.UnsupervisedTransformerMixin,util.BaseEncoder):
                 raise KeyError("Mapping must contain a key 'col' for each column to encode")
             if 'mapping' not in mapping_el:
                 raise KeyError("Mapping must contain a key 'mapping' for each column to encode")
-            mapping = mapping_el['mapping']
-            if isinstance(mapping_el, dict):
-                # convert to dict in order to standardise
-                mapping_el['mapping'] = pd.Series(mapping)
+            mapping = pd.Series(mapping_el['mapping'])
+            # Canonicalise missing-value keys (None, pd.NA, NaN) to np.nan. Without this,
+            # pandas < 3 keeps a None key in an object index, which never matches the NaN
+            # that missing values become in _map_column, while pandas >= 3 infers a str
+            # index that stores None as NaN. The same supplied mapping would then encode
+            # missing values differently depending on the installed pandas version.
+            if mapping.index.hasnans or any(key is None for key in mapping.index):
+                cleaned = [np.nan if pd.isna(key) else key for key in mapping.index]
+                new_index = pd.Index(cleaned)
+                non_null = [key for key in cleaned if not pd.isna(key)]
+                if not new_index.is_unique and len(set(non_null)) == len(non_null):
+                    new_index = pd.Index(cleaned, dtype=object)
+                mapping.index = new_index
+            mapping_el['mapping'] = mapping
             if 'data_type' not in mapping_el:
                 mapping_el['data_type'] = mapping_el['mapping'].index.dtype
         return supplied_mapping

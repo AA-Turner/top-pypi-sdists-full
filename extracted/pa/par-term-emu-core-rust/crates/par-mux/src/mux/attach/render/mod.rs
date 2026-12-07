@@ -232,6 +232,14 @@ pub struct PaneRenderer {
     /// The panel is collapsed to the status rail (its strip is
     /// [`super::SIDEBAR_RAIL_WIDTH`] columns).
     sidebar_collapsed: bool,
+    /// Each panel area's scroll offset ([`super::SidebarScroll`]): what
+    /// the wheel over the panel and a thumb drag move, clamped by the
+    /// compose.
+    sidebar_scroll: super::SidebarScroll,
+    /// Each panel area's active entry ([`super::SidebarActiveRow`]): the
+    /// one the offsets last brought into view. A different active entry
+    /// scrolls its area's list to it; the same one leaves the offset.
+    sidebar_active: super::SidebarActiveRow,
     /// Per-pane effective titles (`pane-title`: the user `-T` label when
     /// set, else the pane's OSC title) — what border labels paint. The
     /// daemon is authoritative; the client re-queries on the throttled
@@ -1356,7 +1364,7 @@ impl WindowSession {
         match cascade_landing(conn, session.as_deref(), workspace.as_deref()) {
             // The reseed refreshes the status itself.
             Ok(Some(window)) if window != self.window => {
-                self.reseed_window(conn, &window, true);
+                self.reseed_window_armed(conn, &window);
             }
             // A failed landing retries on the next poll tick or
             // event, not immediately (the same storm rule).

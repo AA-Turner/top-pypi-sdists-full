@@ -8,8 +8,9 @@ import itertools
 import os
 import sys
 
-from tkv.core import EXACT_HEAD_DIMS, VQ2_SERVABLE_BIT_WIDTHS, is_exact_head, lane_dim
+from tkv.core import EXACT_HEAD_DIMS, VQ2_SERVABLE_BIT_WIDTHS, is_exact_head, lane_dim, padded_dim
 from tkv.kernels._jit_common import ensure_cuda_home
+from tkv.route_spec import LayerRouteSpec
 
 # CUDA_HOME for nvcc.
 ensure_cuda_home()
@@ -52,6 +53,37 @@ def _bake_capability() -> tuple[int, int] | None:
         return None
     major, _, minor = archs[0].removesuffix("+PTX").partition(".")
     return (int(major), int(minor or 0)) if major.isdigit() and minor.isdigit() else None
+
+
+def plan_route_spec(
+    head_dim: int,
+    num_kv_heads: int,
+    num_q_heads: int,
+    k_bw: int,
+    v_bw: int,
+    *,
+    vq_mode_k: bool,
+    vq_mode_v: bool,
+    fused_oscar: bool = False,
+    relbias: bool = False,
+) -> LayerRouteSpec:
+    """The route spec a bake plans a layer's kernels by. Card, window and ring width are the boot's:
+    left open, the plan builds what any of them loads."""
+    return LayerRouteSpec(
+        head_dim=head_dim,
+        d_pad=padded_dim(head_dim),
+        num_heads=num_q_heads,
+        num_kv_heads=num_kv_heads,
+        k_bits=k_bw,
+        v_bits=v_bw,
+        vq_k=vq_mode_k,
+        vq_v=vq_mode_v,
+        fused_oscar=fused_oscar,
+        rel_bias_form=2 if relbias else 0,
+        sliding_window=None,
+        ring_w=None,
+        capability=_bake_capability(),
+    )
 
 
 def _keep_cells(variants: list[dict], cells: dict) -> list[dict]:
@@ -113,12 +145,14 @@ def compile_decode_and_cs(
         _RANGE_SWA,
         _get_unified_splitk_module,
         _get_unified_splitk_mtp_module,
+        build_capabilities,
         mtp_block_m_ceiling,
         mtp_reduce_nwarps_candidates,
         mtp_row_tile_for_shape,
         mtp_tile_tokens_candidates,
         mtp_verify_row_tile,
-        verify_mma_keep_band,
+        verify_bake_builds,
+        verify_mma_keep_decision,
     )
 
     # The codec build of a head that is not a power of two: its lane width,
@@ -166,6 +200,17 @@ def compile_decode_and_cs(
     # dispatch resolves, or the baked .so drifts and verify re-JITs.
     # Skip block_m values outside the kernel's ceiling (mtp_block_m_ceiling)
     # rather than fail the whole bake.
+    plan_spec = plan_route_spec(
+        head_dim,
+        num_kv_heads,
+        num_q_heads,
+        k_bw,
+        v_bw,
+        vq_mode_k=vq_mode_k,
+        vq_mode_v=vq_mode_v,
+        fused_oscar=fuse_oscar_q or fuse_oscar_out,
+        relbias=relbias,
+    )
     _bm_ceil = mtp_block_m_ceiling()
     _rw_candidates = mtp_reduce_nwarps_candidates()
     for block_m in mtp_block_ms or ():
@@ -176,18 +221,12 @@ def compile_decode_and_cs(
         # A chain verify DecodeAttend keeps on the tensor-core body takes a
         # pre-rotated Q (DecodeAttend.keeps_verify_on_mma), so a fused-rotation
         # layer serves that width through the unfused build as well.
+        # Every card of the architecture: a width one card keeps is built.
         _mtp_fq = (fuse_q_rot,)
         if (
             fuse_q_rot
             and not (fuse_oscar_q or fuse_oscar_out)
-            and verify_mma_keep_band(
-                block_m,
-                gqa,
-                vec_size=vec_size,
-                k_bit_width=k_bw,
-                v_bit_width=v_bw,
-                capability=_bake_capability(),
-            )
+            and verify_mma_keep_decision(plan_spec, block_m)[0]
         ):
             _mtp_fq = (True, False)
         for mtp_tt, rw, rg, mtp_fq in itertools.product(
@@ -208,7 +247,23 @@ def compile_decode_and_cs(
                 emit_aging_scores=False,
                 ring=int(rg),
             )
-            for rng in (_RANGE_FULL, _RANGE_SWA) if include_swa else (_RANGE_FULL,):
+            # A card's stream-K verify is a build of its own (verify_streamk_on).
+            builds = verify_bake_builds(
+                row_tile,
+                block_m,
+                gqa,
+                vec_size,
+                k_bw,
+                v_bw,
+                ring=int(rg),
+                capabilities=(_bake_capability(),) if _bake_capability() else build_capabilities(),
+                logical_head_dim=logical if logical is not None else head_dim,
+                score_mod=bool(score_mod),
+                oscar_out=bool(fuse_oscar_out),
+            )
+            for rng, (sk, rt) in itertools.product(
+                (_RANGE_FULL, _RANGE_SWA) if include_swa else (_RANGE_FULL,), builds
+            ):
                 tasks.append(
                     partial(
                         _get_unified_splitk_mtp_module,
@@ -224,10 +279,11 @@ def compile_decode_and_cs(
                         fuse_oscar_q=fuse_oscar_q,
                         fuse_oscar_out=fuse_oscar_out,
                         reduce_nwarps=rw,
-                        row_tile=row_tile,
+                        row_tile=rt,
                         vq_mode_k=vq_mode_k,
                         vq_mode_v=vq_mode_v,
                         ring=rg,
+                        streamk=sk,
                         **score_mod,
                         **shape_kw,
                     )

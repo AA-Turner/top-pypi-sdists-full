@@ -16,6 +16,7 @@ from collections import deque, defaultdict
 from copy import copy
 from bisect import insort, bisect_left
 
+from ...core import closed_trade_stats as _trade_stats  # underscore-aliased, as above
 from ...core.closed_trade_stats import ClosedTradeStats as _ClosedTradeStats
 from ...core.module_property import module_property
 from ... import lib
@@ -382,6 +383,7 @@ class Order:
         "budget_money",  # Money budget of a default-sized entry frozen at (last) placement
         "budget_pv",  # Account point value (quote->account rate) frozen with it
         "budget_price",  # Would-execute price at that placement: the level, or the close past it
+        "oca_reduced",  # Quantity oca.reduce fills took off a default-sized entry before it resolved
         "filled_qty",  # Live: quantity of this entry order already reflected in open_trades
         #               (its full size once the venue completed it, net of a base-coin fee)
         "flip_extra",  # Reversal flip magnitude frozen at creation (added back on deferred re-size)
@@ -510,6 +512,7 @@ class Order:
         self.budget_money: float | None = None
         self.budget_pv: float | None = None
         self.budget_price: float | None = None
+        self.oca_reduced = 0.0
         # Live-only fill accounting: how much of this retained entry order has
         # already been recorded as an open trade. The simulator removes a
         # market entry order on fill, so it stays 0.0 there; the live broker
@@ -1197,6 +1200,7 @@ class SimPosition(PositionBase):
         'risk_intraday_filled_orders', 'risk_intraday_start_equity',
         '_deferred_margin_call', '_mc_stage2', '_mc_ghosts', '_bar_start_size', '_bar_start_equity',
         '_fill_counter', '_last_fill_price', '_partial_close_bar', '_batch_waiting',
+        '_open_batch_carried',
         '_entry_book', '_entry_seq', '_act_counter', '_deferred_immediate_closes', '_coof_cursor', '_market_fill_price',
         '_walk_node', '_path_node', '_leg_start', '_spawned_trail_legs', '_triggered_stop_limits',
         '_spread_nodes', '_spread_at_close', '_spread_opposite',
@@ -1236,7 +1240,7 @@ class SimPosition(PositionBase):
 
         # Trades
         self.open_trades: list[Trade] = []
-        self.closed_trades: deque[Trade] = deque(maxlen=9000)  # 9000 is the limit of TV
+        self.closed_trades: deque[Trade] = deque(maxlen=_trade_stats.STRATEGY_CLOSED_TRADES_LIMIT)
         self.new_closed_trades: list[Trade] = []
         # The binding book: one live entry per FILL, oldest first. It drives the
         # exit-order lifecycle and the pyramiding limit, while ``open_trades``
@@ -1357,6 +1361,10 @@ class SimPosition(PositionBase):
         # ``id()`` of every market order of the running market-order batch that has
         # not had its turn yet; empty outside the batch (see _close_outlives_position).
         self._batch_waiting: set[int] = set()
+        # Exit legs ``_drop_binding`` carried over to a pending same-id entry while
+        # the bar-open batch runs; ``None`` outside that batch (see
+        # :meth:`~SimPosition._process_at_bar_open`).
+        self._open_batch_carried: list[Order] | None = None
         # FIFO buffer of strategy.close/close_all(immediately=True) orders enqueued
         # during the body; drained by settle_immediate_closes() right after the body
         # so position series stay constant for the rest of the bar (TV semantics).
@@ -1604,6 +1612,13 @@ class SimPosition(PositionBase):
             # Both entry and normal orders are stored in entry_orders dict
             existing_order = self.entry_orders.get(order.order_id)
             self.entry_orders[order.order_id] = order
+            # A queued market order replaced by a price-based one of the same id
+            # must leave the market book too, or it would still fill at the next
+            # open, beyond the reach of a cancel of that id.
+            if existing_order is not None and existing_order.is_market_order:
+                previous_key = _market_order_key(existing_order)
+                if self.market_orders.get(previous_key) is existing_order:
+                    del self.market_orders[previous_key]
 
         # Remove existing order from order book before adding new one. A re-issue
         # that leaves the price levels and the quantity alone modifies the resting
@@ -1666,6 +1681,12 @@ class SimPosition(PositionBase):
         order = self.entry_orders.get(order_id)
         if order:
             self._remove_order(order)
+            # TV-verified (BINANCE:ETHUSDT.P 15min, 2026-12-04): cancelling a member
+            # of an oca.cancel group cancels the rest of the group, just as its
+            # fill would. A cancelled oca.reduce or oca.none member leaves the
+            # others untouched.
+            if order.oca_name and order.oca_type == _oca.cancel:
+                self._cancel_oca_group(order.oca_name, order)
 
     def _cancel_all_orders(self) -> None:
         # Market orders live in their own dict too, so clearing the books alone
@@ -1679,26 +1700,34 @@ class SimPosition(PositionBase):
         self.exit_orders.clear()
         self.orderbook.clear()
 
+    # TV-verified (BINANCE:ETHUSDT.P 15min, 2026-12-04): an OCA group is the pair
+    # of name and type. Orders that share the name but not the type are separate
+    # groups, so the helpers below never touch them: an oca.cancel fill or cancel
+    # leaves same-name oca.none, oca.reduce and strategy.exit orders alone, and an
+    # oca.reduce fill (an exit leg included) leaves same-name oca.cancel orders.
+
     def _cancel_oca_group(self, oca_name: str, executed_order: Order):
-        """Cancel all orders in the same OCA group except the executed one"""
+        """Cancel all orders of the oca.cancel group except the executed one"""
         # Cancel entry orders in the same OCA group
         for order in list(self.entry_orders.values()):
-            if order.oca_name == oca_name and order != executed_order:
+            if (order.oca_name == oca_name and order.oca_type == _oca.cancel
+                    and order != executed_order):
                 self._remove_order(order)
 
         # Cancel exit orders in the same OCA group (consumed tombstones are
         # retired — they keep their reservation until the entry fully closes)
         for order in list(self.exit_orders.values()):
-            if order.oca_name == oca_name and order != executed_order and not order.consumed:
+            if (order.oca_name == oca_name and order.oca_type == _oca.cancel
+                    and order != executed_order and not order.consumed):
                 self._remove_order(order)
 
     def _reduce_oca_group(self, oca_name: str, filled_size: PyneFloat):
-        """Reduce the size of all orders in the same OCA group"""
+        """Reduce the size of all orders of the oca.reduce group"""
         reduction = abs(filled_size)
 
         # Reduce entry orders
         for order in list(self.entry_orders.values()):
-            if order.oca_name == oca_name and not order.cancelled:
+            if order.oca_name == oca_name and order.oca_type == _oca.reduce and not order.cancelled:
                 new_size = abs(order.size) - reduction
                 if new_size <= 0:
                     # Mark order as cancelled if size would be 0 or negative
@@ -1706,11 +1735,16 @@ class SimPosition(PositionBase):
                 else:
                     # Keep original sign
                     order.size = new_size * order.sign
+                    # A default-sized entry re-resolves its quantity at the
+                    # fill, so the reduction is also kept to come off that.
+                    if order.deferred_qty:
+                        order.oca_reduced += reduction
 
         # Reduce exit orders (skip consumed tombstones: a leg that fired its
         # slice is retired and keeps its reservation until the entry closes)
         for order in list(self.exit_orders.values()):
-            if order.oca_name == oca_name and not order.cancelled and not order.consumed:
+            if (order.oca_name == oca_name and order.oca_type == _oca.reduce
+                    and not order.cancelled and not order.consumed):
                 new_size = abs(order.size) - reduction
                 if new_size <= 0:
                     self._remove_order(order)
@@ -1905,7 +1939,7 @@ class SimPosition(PositionBase):
         except ValueError:
             return
         for exit_order in list(self.exit_orders.values()):
-            if exit_order.gap_committed:
+            if exit_order.gap_committed or exit_order.cancelled:
                 continue
             bound_here = exit_order.entry_seq == binding.seq
             if not (bound_here
@@ -1917,7 +1951,10 @@ class SimPosition(PositionBase):
             # carries over to that order's fill instead of dying with the binding
             # ``close_all`` just spent, and is walked on the entry bar itself. It is
             # re-keyed off the retired binding so ``_bind_entry`` hands it to the new
-            # fill, and ``_exit_awaits_entry`` keeps it inert until then.
+            # fill, and ``_exit_awaits_entry`` keeps it inert until then. The carry
+            # lasts only for an order that fills in the same bar-open batch: the end
+            # of that batch drops a carried leg still unbound (see
+            # ``_process_at_bar_open``).
             #
             # The long-only restriction is TradingView's, not a simplification.
             # Measured on `Gap Filling Strategy` (NASDAQ:AAPL 30m, 906 trades), where
@@ -1945,7 +1982,20 @@ class SimPosition(PositionBase):
             if (pending is not None and pending.sign > 0.0
                     and exit_order.order_id != reversing_id):
                 if bound_here:
+                    # The pending order's own leg, issued by the same call while
+                    # this binding was still open, sits on the key the carried leg
+                    # moves to. TradingView keeps one leg there, the carried one:
+                    # the pending order gets no leg of its own while its id is open
+                    # (MEASURED, CAPITALCOM:EURUSD 60, 2026-12-06; `Babypips:
+                    # Inside Bar Momentum Strategy` would otherwise keep the rival
+                    # as an orphan that sells into a flat position at the open).
+                    rival = self.exit_orders.get(_exit_key(
+                        exit_order.exit_id, exit_order.order_id, None, exit_order.book_seq))
+                    if rival is not None and rival is not exit_order:
+                        self._remove_order(rival)
                     self._rebind_exit(exit_order, None)
+                if self._open_batch_carried is not None:
+                    self._open_batch_carried.append(exit_order)
                 continue
             self._remove_order(exit_order)
 
@@ -2083,10 +2133,13 @@ class SimPosition(PositionBase):
                     closed_trade = copy(trade)
 
                     size_ratio = 1 + size / closed_trade.size
+                    # The closed part takes its share of the entry fee on the cash
+                    # grid, and the open remainder keeps the decimal difference (see
+                    # _commission_share).
+                    closed_trade.commission = _commission_share(
+                        trade.commission, abs(size), abs(trade.size))
+                    trade.commission = _cash_sub(trade.commission, closed_trade.commission)
                     if closed_trade.size != -size:
-                        # Modify commission
-                        trade.commission *= size_ratio
-                        closed_trade.commission *= (1 - size_ratio)
                         # Modify drawdown and runup
                         trade.max_drawdown *= size_ratio
                         trade.max_runup *= size_ratio
@@ -2489,10 +2542,18 @@ class SimPosition(PositionBase):
 
         # If position has just closed
         if not self.open_trades:
-            # Reset position variables
+            # Reset position variables. ``open_commission`` is NOT one of them:
+            # TradingView never clears that accumulator, so what the share
+            # roundings of the closed trades left in it (see _commission_share)
+            # stays in the published grossloss and netprofit for the rest of the
+            # run. Measured on the wild "Acrypto - Weighted Strategy"
+            # (currency=USD on BINANCE:BTCUSDT 30m, 666 trades): with the
+            # accumulator kept, grossprofit, grossloss and netprofit reproduce on
+            # 33679 of 33679 bars; cleared here, grossloss runs 3e-11 short from
+            # the 2025-10-21 close on, and folded into grossloss first, 965 bars
+            # land one ULP off (the sum rounds differently on near-ties).
             self.avg_price = na_float
             self.openprofit = 0.0
-            self.open_commission = 0.0
             self._entry_book.clear()
 
             # Cancel all exit orders when position is closed (TradingView behavior)
@@ -2557,11 +2618,20 @@ class SimPosition(PositionBase):
         close_only = False
         # Apply risk management only to entry orders, not normal orders from strategy.order()
         if order.order_type == _order_type_entry or order.order_type == _order_type_normal:
-            # A default-sized order settles its quantity at the actual fill price
+            # A default-sized order settles its quantity at the actual fill
+            # price, except a limit that was already past the close when
+            # placed: the open stepped away from it and it fills later at its
+            # level, but it is sized at the placement close. TV-verified
+            # (NASDAQ:TSLA 15min, 2026-12-05) on every such fill of the probe.
             if order.deferred_qty:
-                self._resolve_deferred_qty(
-                    order, price if order.triggered_stop is None
-                    else _stop_limit_sizing_price(order, price))
+                if order.triggered_stop is not None:
+                    sizing_price = _stop_limit_sizing_price(order, price)
+                elif (order.stop is None and order.budget_price is not None
+                        and order.budget_price != order.limit):
+                    sizing_price = order.budget_price
+                else:
+                    sizing_price = price
+                self._resolve_deferred_qty(order, sizing_price)
                 if order.size == 0.0:
                     self._remove_order(order)
                     return False
@@ -4569,10 +4639,10 @@ class SimPosition(PositionBase):
         sized off the placement bar's equity, reproduced one-shot by probe;
         an order re-placed every bar degenerates to prev-close equity, which
         is what earlier fill-time measurements saw). For those the
-        placement-time size was only the margin-check estimate — a marketable
-        limit filling at the open re-sizes here. A stop the open gapped through
-        is not re-priced: its caller passes the would-execute price frozen at
-        placement (``Order.budget_price``). Market entries never defer:
+        placement-time size was only the margin-check estimate. A stop or a
+        limit the open gapped through, and a limit already marketable when
+        placed, is not re-priced: its caller passes the would-execute price
+        frozen at placement (``Order.budget_price``). Market entries never defer:
         they keep the placement-close size computed in ``entry``
         (TV-probe-verified). The reversal flip component stays frozen from
         creation (TV computes the flip quantity at order creation time).
@@ -4596,12 +4666,36 @@ class SimPosition(PositionBase):
         if not (0.0 < qty < math.inf):  # unsizable_qty
             order.size = 0.0
             return
-        size = _size_floor((qty + order.flip_extra) * order.sign)
-        if size != 0.0:
+        # TV-verified (BINANCE:ETHUSDT.P 15min, 2026-12-05): the quantity that
+        # oca.reduce fills took off the order while it rested comes off the
+        # quantity resolved here, at the fill, and off the WHOLE order: a
+        # reduction larger than the money-sized part eats into the reversal
+        # flip part instead of cancelling the order.
+        # The reductions are fills, whole lots, so they come off in lot counts
+        # after the money-sized part is floored: subtracting them from the raw
+        # quotient first would let float dirt cost a lot that is still there.
+        flip_extra = order.flip_extra
+        if order.oca_reduced > 0.0:
+            rfactor = syminfo._size_round_factor  # noqa
+            money_lots = int(qty * rfactor) - round(order.oca_reduced * rfactor)
+            flip_lots = round(flip_extra * rfactor)
+            if money_lots < 0:
+                flip_lots += money_lots
+                money_lots = 0
+            if money_lots + flip_lots <= 0:
+                order.size = 0.0
+                return
+            unit = 1.0 / rfactor
+            qty = money_lots * unit
+            flip_extra = flip_lots * unit
+            size = _size_units((money_lots + flip_lots) * unit * order.sign)
+        else:
+            size = _size_floor((qty + flip_extra) * order.sign)
+        if size != 0.0 and qty > 0.0:
             # The big-money sizing judgment applies to the money-sized part of
             # the order only; the reversal flip component is the old position,
             # already an exact lot multiple.
-            flip = order.flip_extra * order.sign
+            flip = flip_extra * order.sign
             size = _judge_money_entry(size - flip, float(fill_price), money=money) + flip
         order.size = size
         # A default-sized entry that resolves LARGER than its placement estimate
@@ -5340,6 +5434,7 @@ class SimPosition(PositionBase):
         # an empty one has nothing to mutate, so it is not copied at all.
         batch = list(self.market_orders.values()) if self.market_orders else []
         self._batch_waiting = {id(order) for order in batch}
+        self._open_batch_carried = carried = []
         for index, order in enumerate(batch):
             self._batch_waiting.discard(id(order))
             if index == queued_before_bar:
@@ -5417,12 +5512,22 @@ class SimPosition(PositionBase):
             # close, gapped fills -> stop+slip in every case, 1128 of them fit
             # nothing else; stop below close -> close+slip in every case,
             # stop+slip in 2.
+            # A limit the open gapped through, or one already past the close
+            # when placed, is sized the same way without slippage: at its limit
+            # level, or at the placement close. TV-verified (2026-12-05), with
+            # strategy.entry and strategy.order, long and short, with and
+            # without an OCA group: BINANCE:ETHUSDT.P 15min, 398/398 marketable
+            # limits at the placement close (100 of them off the open);
+            # NASDAQ:TSLA 15min, 50/50 overnight gaps through the level at the
+            # level, never at the open.
             # A stop-limit is sized at that frozen price wherever it fills (see
             # ``_stop_limit_sizing_price``).
             if order.deferred_qty:
                 sizing_price = fill_price
                 if order.triggered_stop is not None:
                     sizing_price = _stop_limit_sizing_price(order, fill_price)
+                elif order.budget_price is not None and gap_trigger == 'limit':
+                    sizing_price = order.budget_price
                 elif (gap_trigger == 'stop' and order.limit is None
                         and order.budget_price is not None):
                     sizing_price = (order.budget_price
@@ -5498,6 +5603,17 @@ class SimPosition(PositionBase):
                 same_bar_entry_sign = order.sign
 
         self._batch_waiting = set()
+        self._open_batch_carried = None
+        # A leg carried over to a pending entry of its id (see _drop_binding) lives
+        # on only when that entry filled in this same batch, a gapped stop or limit
+        # included. MEASURED on TradingView (CAPITALCOM:EURUSD 60, 2026-12-06): a
+        # `strategy.exit(from_entry)` re-issued with a stop re-entry after
+        # `close_all` closes nothing when the entry fills intrabar or on a later
+        # bar (811/811 events; `Babypips: Inside Bar Momentum Strategy` 68/68),
+        # while the same entry gapping through at the open keeps the leg live.
+        for leg in carried:
+            if leg.entry_seq is None and not leg.cancelled and not leg.is_market_order:
+                self._remove_order(leg)
         # The batch is over: a leg that outlived it (its fill was a no-op) is
         # cancellable again from here on.
         for order in (self.exit_orders.values() if self.exit_orders else ()):
@@ -6656,26 +6772,33 @@ def _book_commission(booking: list, qty: float, price: float,
     booking[2].append(qty)
     qty_total = booking[3] or float(booking[0])
     if is_percent:
-        # The account-currency conversion happens on the PRICE, as a plain
-        # double multiply, and the cash rounding lands on the double of the
-        # decimal price*pct product (CommProbe5, currency.USD on
-        # BINANCE:BTCUSDT: 2829/2829 reversal + 2830/2830 single orders
-        # reproduce both per-trade commission fields bit-exactly). Rate-level
-        # decimal fx placements fail on the exact repr ties the float price
-        # conversion breaks the other way (4 orders in the probe corpus).
-        # Without conversion the raw double rate is the measured law, so the
-        # extra rounding is skipped.
+        # The account-currency conversion happens on the PRICE, and a converted
+        # rate is plain double arithmetic: ``price * fx * (pct / 100)``, rounded
+        # to the cash grid. Measured on the wild "Acrypto - Weighted Strategy"
+        # (currency=USD on BINANCE:BTCUSDT 30m): the commission each of its 686
+        # order bars takes out of TV's plotted netprofit is this law on 686 of
+        # 686. Its 2026-08-01 20:00 order pins the doubles: 62529.82 * 0.999 *
+        # 0.00075 is the exact decimal tie 46.850467635, the double chain lands
+        # on 46.850467635 and rounds half-up to 46.85046764, while a decimal
+        # product over the converted price's repr (62467.290179999996) falls
+        # under the tie and books 1e-10 less. Decimal placements of the rate
+        # (over the price, or over price and fx) miss one or two orders, and
+        # ``price * fx * pct / 100`` misses four.
+        # Without conversion the rate is the double of the exact decimal
+        # price*pct product and takes no rounding of its own (CommProbe1/3/4).
         # The caller sampled pv on this bar, but a non-converting run takes the
         # identity latch in _account_point_value and never refreshes _conv_safe --
         # in a process running several scripts that global can still hold the rate
         # another, converting script sampled. The latch itself is the authority:
         # when it holds this script, this run does not convert and fx IS 1.0.
         fx = 1.0 if _conv_identity_script is lib._script else _conv_safe
-        base = price * fx if fx != 1.0 else price
-        try:
-            rate = float(Decimal(repr(base)) * Decimal(repr(commission_value)) * _DEC_CENT)
-        except _InvalidOperation:
-            raise _decimal_error('_book_commission', _WHY_INFINITY_TIMES_ZERO) from None
+        if fx != 1.0:
+            rate = price * fx * (commission_value / 100.0)
+        else:
+            try:
+                rate = float(Decimal(repr(price)) * Decimal(repr(commission_value)) * _DEC_CENT)
+            except _InvalidOperation:
+                raise _decimal_error('_book_commission', _WHY_INFINITY_TIMES_ZERO) from None
         pointvalue = syminfo.pointvalue
         if pointvalue != 1.0:
             rate *= pointvalue
@@ -6761,20 +6884,68 @@ def _apply_booking(booking: list, total: float, qty_total: float) -> float:
         # order distinguishes the two).
         total_dec = Decimal(repr(total))
         legs_dec, qty_dec = _split_lots(booking[2], qty_total)
-        target = 0.0
+        target_dec = Decimal(0)
         for leg_dec in legs_dec:
             try:
                 share = _SPLIT_CTX.multiply(total_dec, leg_dec)
             except _InvalidOperation:
                 raise _decimal_error('_apply_booking', _WHY_INFINITY_TIMES_ZERO) from None
             try:
-                target += float(_CASH_CTX.divide(share, qty_dec))
+                target_dec += _CASH_CTX.divide(share, qty_dec)
             except (_DivisionByZero, _InvalidOperation):
                 raise _decimal_error('_apply_booking', _WHY_DIVISION_BY_ZERO if qty_dec.is_zero()
                                      else _WHY_SPECIAL) from None
-    amount = target - booking[1]
+        target = float(target_dec)
+    # The increment is a decimal difference: a double one leaves dirt past the
+    # cash grid (0.7487854999000001) that the next share rounding trips over.
+    amount = _cash_sub(target, booking[1])
     booking[1] = target
     return amount
+
+
+def _cash_sub(amount: float, part: float) -> float:
+    """
+    Subtract one booked cash amount from another in exact decimal arithmetic.
+
+    :param amount: The amount to take from
+    :param part: The amount to take
+    :return: The decimal difference as a double
+    """
+    if not (math.isfinite(amount) and math.isfinite(part)):
+        return amount - part
+    return float(Decimal(repr(amount)) - Decimal(repr(part)))
+
+
+def _commission_share(entry_fee: float, qty: float, qty_total: float) -> float:
+    """
+    The part of an open trade's entry commission that a close realizes.
+
+    :param entry_fee: The entry commission the open trade still carries
+    :param qty: The absolute quantity being closed
+    :param qty_total: The absolute quantity of the open trade before the close
+    :return: The closed part's share, on the cash grid
+    """
+    # TV rounds the entry fee a closed trade reports to the cash grid, half-up,
+    # over the exact lot counts, and the open remainder keeps the DECIMAL
+    # difference. A remainder can therefore carry an eleventh digit, which its
+    # own close rounds again; the rounding error is never handed to another
+    # trade and stays in ``open_commission``. Measured on the wild "Acrypto -
+    # Weighted Strategy" (currency=USD on BINANCE:BTCUSDT 30m, partial
+    # take-profits): its 2025-01-17 15:00 take-profit moves exactly
+    # 0.1020872538 out of the published grossloss where the plain proportion
+    # is 0.10208725384629, and on 2026-03-04 a remainder of 0.42822377985
+    # closes as 0.4282237799. With these shares TV's plotted grossprofit
+    # reproduces on 33679 of 33679 bars; a double proportion matches 13744.
+    legs_dec, qty_dec = _split_lots([qty], qty_total)
+    try:
+        share = _SPLIT_CTX.multiply(Decimal(repr(entry_fee)), legs_dec[0])
+    except _InvalidOperation:
+        raise _decimal_error('_commission_share', _WHY_INFINITY_TIMES_ZERO) from None
+    try:
+        return float(_CASH_CTX.divide(share, qty_dec))
+    except (_DivisionByZero, _InvalidOperation):
+        raise _decimal_error('_commission_share', _WHY_DIVISION_BY_ZERO if qty_dec.is_zero()
+                             else _WHY_SPECIAL) from None
 
 
 def _tick_snap(price: float) -> float:
@@ -7895,7 +8066,16 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
     # TradingView rule: ``default_qty_value`` is a const float that rejects na at
     # compile time (CE10034 on a TV probe), so a compiled script cannot reach
     # this state -- hand-written Pyne code can.
-    if not (0.0 < qty < math.inf):  # unsizable_qty
+    # An explicit qty of exactly 0 is NOT dropped here: TradingView treats it as
+    # a quantity that snaps to zero lots (see below), so it still reverses an
+    # opposite position and still removes the pending order of the same id.
+    # MEASURED on CAPITALCOM:EURUSD 60m (102 cycles per case): a stop entry
+    # re-issued from flat with qty 0 never fills; with a long open, a qty 0
+    # short closes the long and opens nothing. A live broker has no zero order
+    # to send, so it keeps dropping the call.
+    if not (0.0 <= qty < math.inf):  # unsizable_qty
+        return
+    if qty == 0.0 and not isinstance(position, SimPosition):
         return
 
     size = qty * direction_sign
@@ -8330,8 +8510,9 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     # frozen at its first size and stops tracking the stop level the script
     # keeps moving.
     # A leg restored by ``BrokerPosition.reconstruct_exit_order`` after a restart
-    # carries no basis at all (``bound_size`` stays 0.0, which no issued leg can
-    # have -- a zero bound reserves nothing and returns above). It still holds a
+    # carries no basis at all (``bound_size`` stays 0.0; an issued leg with a zero
+    # bound waits on a pending entry and reserves nothing, so counting it adds
+    # nothing). It still holds a
     # real live broker reservation, so it counts until the script re-issues it
     # and stamps its own basis; skipping it would let the reissued sibling
     # reserve the whole entry and protect more exposure than the script allocated.
@@ -8370,7 +8551,20 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
             reserved = _qty_percent_round(reserved, unreserved)
         else:
             reserved = _size_round(reserved)
-    if reserved <= 0.0:
+    # A no-qty leg waiting on a PENDING entry is issued even when that order has
+    # nothing bindable yet -- a reversal re-issued with qty 0 only closes, but the
+    # part of its frozen flip that finds nothing left to close still opens under
+    # the entry's id. The leg holds no slice until then; ``_bind_entry`` sizes it
+    # to the whole fill. MEASURED on CAPITALCOM:EURUSD 60m (127-128 cycles per
+    # case; long 1 closed by a market close at the open, short stop entry filling
+    # right after it and opening 1): a stop leg issued only while the entry had
+    # qty 0 fires on the entry's fill bar; a leg first issued at a level that
+    # triggers at once and re-issued at a far level while the entry had qty 0
+    # does NOT fire there (the re-issue moved it), and the reverse order fires.
+    pending_rest = entry_seq is None and is_rest_leg and isinstance(position, SimPosition)
+    if pending_rest:
+        reserved = max(reserved, 0.0)
+    elif reserved <= 0.0:
         # The level-less replacement still cancels the resting leg even when its
         # own slice rounds to nothing.
         if dormant and existing is not None:
@@ -8506,6 +8700,11 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
         alert_loss=_alert_loss,
         alert_trailing=_alert_trailing
     )
+    if size == 0.0:
+        # A zero-sized pending leg still closes in its own direction once its
+        # entry fills and ``_bind_entry`` grows it; the constructor reads no sign
+        # off a zero size.
+        order.sign = -direction
     if dormant:
         # No level to index it at and no market fill: it only holds its slice.
         order.is_market_order = False
@@ -8901,9 +9100,12 @@ def order(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             market_sizing_price = exec_price
         qty = _default_entry_qty(exec_price)
 
-    # qty must be a positive finite number; an unsizable NaN or infinite qty is
-    # dropped with the non-positive ones (see strategy.entry)
-    if not (0.0 < qty < math.inf):  # unsizable_qty
+    # qty must be a non-negative finite number; an unsizable NaN or infinite qty
+    # is dropped with the negative ones. An explicit 0 goes on as a zero-lot
+    # order, which removes the pending order of the same id (see strategy.entry).
+    if not (0.0 <= qty < math.inf):  # unsizable_qty
+        return
+    if qty == 0.0 and not isinstance(position, SimPosition):
         return
 
     size = qty * direction_sign

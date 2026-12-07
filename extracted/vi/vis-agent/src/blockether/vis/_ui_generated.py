@@ -1,7 +1,7 @@
 """Generated UI builders. Do not edit.
 
 These builders come from `vis-contract/schema/view.json`.
-Run `guest-ui-python-test/regenerate!` to write this file again.
+Run `clojure -X:ui :source '"target/vis-sdk-inputs"'` to write this file again.
 """
 
 from __future__ import annotations

@@ -17,6 +17,12 @@ const el = (tag = 'div') => ({
   replaceChildren(...kids) {
     this.children = kids;
   },
+  append(...kids) {
+    this.children.push(...kids);
+  },
+  remove() {
+    page.sidebar.children = page.sidebar.children.filter((kid) => kid !== this);
+  },
 });
 
 /** A link as views.js reads it; `inTurn` puts it inside a message. */
@@ -40,6 +46,7 @@ const page = {
   chat: { inert: false },
   composer: { inert: false },
   bodyClasses: new Set(),
+  sidebar: el('nav'),
   nav: [],
   onClick: null,
 };
@@ -50,6 +57,7 @@ globalThis.document = /** @type {any} */ ({
       id
     ] ?? null,
   createElement: (tag) => el(tag),
+  querySelector: () => page.sidebar,
   querySelectorAll: () => page.nav,
   addEventListener: (type, fn) => {
     if (type === 'click') page.onClick = fn;
@@ -112,6 +120,51 @@ test('registerView checks the id and the view', () => {
     { name: 'TypeError', message: 'lovia.registerView: unknown field "titel"' },
   );
   assert.throws(() => openView('nope'), /no view "nope"/);
+});
+
+test('registerView checks `nav`', () => {
+  const bad = (/** @type {any} */ nav, /** @type {RegExp} */ message) =>
+    assert.throws(() => registerView('ok', { nav, render() {} }), message);
+  bad(true, /`nav` must be an object/);
+  bad({ lable: 'x' }, /unknown field "lable"/);
+  bad({ label: ' ' }, /`nav.label` must be a non-empty string/);
+  bad({ icon: 1 }, /`nav.icon` must be a string/);
+  // A lower-case word that names no icon is a typo: the error lists the names.
+  bad({ icon: 'no-such-icon' }, /`nav.icon`: no built-in icon "no-such-icon" .* one of: .*\bbraces\b/);
+});
+
+test('views with `nav` get sidebar links, in registration order, until undone', () => {
+  const drawn = () =>
+    page.sidebar.children.map((a) => [a.href, a.children[0].textContent, a.innerHTML ?? '']);
+  const nav = { icon: 'braces', label: 'Runs' };
+  const offRuns = registerView('runs', { title: 'Test runs', nav, render() {} });
+  nav.label = 'changed'; // the view kept its own copy
+  registerView('plain', { title: 'Hidden', render() {} })();
+  const offDocs = registerView('docs', { title: 'Docs', nav: {}, render() {} });
+  const offSvg = registerView('svg', { nav: { icon: ' <svg id="mine"></svg>' }, render() {} });
+  const [runs, docs, svg] = drawn();
+  assert.deepEqual(runs.slice(0, 2), ['?view=runs', 'Runs']);
+  assert.match(runs[2], /^<svg /); // the built-in icon
+  assert.deepEqual(docs, ['?view=docs', 'Docs', '']); // label from the title, no icon
+  assert.deepEqual(svg, ['?view=svg', 'svg', ' <svg id="mine"></svg>']); // no title: the id
+  // Text such as an emoji is an icon too: its own element, ahead of the label.
+  const offText = registerView('stats', { title: 'Stats', nav: { icon: '📊' }, render() {} });
+  const stats = page.sidebar.children[3];
+  assert.deepEqual(
+    stats.children.map((c) => [c.className, c.textContent]),
+    [['lv-nav-glyph', '📊'], ['', 'Stats']],
+  );
+  offText();
+  // A second registration under an id takes over its link, in place.
+  const offRuns2 = registerView('runs', { nav: { label: 'Runs v2' }, render() {} });
+  assert.deepEqual(drawn().map((d) => d[1]), ['Runs v2', 'Docs', 'svg']);
+  offRuns2();
+  assert.deepEqual(drawn().map((d) => d[1]), ['Runs', 'Docs', 'svg']);
+  offRuns();
+  offSvg();
+  assert.deepEqual(drawn().map((d) => d[1]), ['Docs']);
+  offDocs();
+  assert.deepEqual(drawn(), []);
 });
 
 test('opening a view shows it, titles it, and records it beside the session', () => {
@@ -209,6 +262,7 @@ test('a render that throws or rejects shows the failure note', async () => {
     });
     openView('boom');
     assert.equal(page.view.children[0].children[0].className, 'lv-view-failed');
+    assert.match(page.view.children[0].children[0].textContent, / x$/); // the reason too
 
     registerView('later', { render: async () => Promise.reject(new Error('y')) });
     openView('later');

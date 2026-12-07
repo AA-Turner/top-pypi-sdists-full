@@ -20,6 +20,7 @@ def _get_kwargs(
     from_: datetime.date | Unset = UNSET,
     to: datetime.date | Unset = UNSET,
     billed: bool | Unset = UNSET,
+    board_card_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> dict[str, Any]:
@@ -52,6 +53,11 @@ def _get_kwargs(
     params["to"] = json_to
 
     params["billed"] = billed
+
+    json_board_card_id: str | Unset = UNSET
+    if not isinstance(board_card_id, Unset):
+        json_board_card_id = str(board_card_id)
+    params["board_card_id"] = json_board_card_id
 
     params["limit"] = limit
 
@@ -110,6 +116,7 @@ def sync_detailed(
     from_: datetime.date | Unset = UNSET,
     to: datetime.date | Unset = UNSET,
     billed: bool | Unset = UNSET,
+    board_card_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Response[Error | TimeEntryPage]:
@@ -130,6 +137,7 @@ def sync_detailed(
         from_ (datetime.date | Unset):
         to (datetime.date | Unset):
         billed (bool | Unset):
+        board_card_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -148,6 +156,7 @@ def sync_detailed(
         from_=from_,
         to=to,
         billed=billed,
+        board_card_id=board_card_id,
         limit=limit,
         cursor=cursor,
     )
@@ -168,6 +177,7 @@ def sync(
     from_: datetime.date | Unset = UNSET,
     to: datetime.date | Unset = UNSET,
     billed: bool | Unset = UNSET,
+    board_card_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Error | TimeEntryPage | None:
@@ -188,6 +198,7 @@ def sync(
         from_ (datetime.date | Unset):
         to (datetime.date | Unset):
         billed (bool | Unset):
+        board_card_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -207,6 +218,7 @@ def sync(
         from_=from_,
         to=to,
         billed=billed,
+        board_card_id=board_card_id,
         limit=limit,
         cursor=cursor,
     ).parsed
@@ -221,6 +233,7 @@ async def asyncio_detailed(
     from_: datetime.date | Unset = UNSET,
     to: datetime.date | Unset = UNSET,
     billed: bool | Unset = UNSET,
+    board_card_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Response[Error | TimeEntryPage]:
@@ -241,6 +254,7 @@ async def asyncio_detailed(
         from_ (datetime.date | Unset):
         to (datetime.date | Unset):
         billed (bool | Unset):
+        board_card_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -259,6 +273,7 @@ async def asyncio_detailed(
         from_=from_,
         to=to,
         billed=billed,
+        board_card_id=board_card_id,
         limit=limit,
         cursor=cursor,
     )
@@ -277,6 +292,7 @@ async def asyncio(
     from_: datetime.date | Unset = UNSET,
     to: datetime.date | Unset = UNSET,
     billed: bool | Unset = UNSET,
+    board_card_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     cursor: str | Unset = UNSET,
 ) -> Error | TimeEntryPage | None:
@@ -297,6 +313,7 @@ async def asyncio(
         from_ (datetime.date | Unset):
         to (datetime.date | Unset):
         billed (bool | Unset):
+        board_card_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -317,6 +334,7 @@ async def asyncio(
             from_=from_,
             to=to,
             billed=billed,
+            board_card_id=board_card_id,
             limit=limit,
             cursor=cursor,
         )

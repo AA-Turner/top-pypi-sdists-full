@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import string
 from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 
 from asyncua import ua
 
-from ..common.events import Event, get_event_properties_from_type_node
+from ..common.events import Event, select_clauses_from_evtype
 from ..common.sql_injection import validate_table_name
 from ..common.utils import Buffer
 from ..ua.ua_binary import variant_from_binary, variant_to_binary
@@ -18,6 +19,8 @@ from .history import HistoryStorageInterface
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 class HistorySQLite(HistoryStorageInterface):
@@ -43,9 +46,7 @@ class HistorySQLite(HistoryStorageInterface):
         await self._db.close()
         self.logger.info("Historizing SQL connection closed")
 
-    async def new_historized_node(
-        self, node_id: ua.NodeId, period: timedelta | None, count: int = 0
-    ) -> None:
+    async def new_historized_node(self, node_id: ua.NodeId, period: timedelta | None, count: int = 0) -> None:
         table = self._get_table_name(node_id)
         self._datachanges_period[node_id] = period, count
         # create a table for the node which will store attributes of the DataValue object
@@ -66,9 +67,7 @@ class HistorySQLite(HistoryStorageInterface):
         except aiosqlite.Error as e:
             self.logger.info("Historizing SQL Table Creation Error for %s: %s", node_id, e)
 
-    async def execute_sql_delete(
-        self, condition: str, args: Iterable[Any], table: str, node_id: ua.NodeId
-    ) -> None:
+    async def execute_sql_delete(self, condition: str, args: Iterable[Any], table: str, node_id: ua.NodeId) -> None:
         try:
             validate_table_name(table)
             await self._db.execute(f'DELETE FROM "{table}" WHERE {condition}', args)
@@ -99,7 +98,7 @@ class HistorySQLite(HistoryStorageInterface):
         period, count = self._datachanges_period[node_id]
         if period:
             # after the insert, if a period was specified delete all records older than period
-            date_limit = datetime.now(timezone.utc) - period
+            date_limit = datetime.now(UTC) - period
             validate_table_name(table)
             await self.execute_sql_delete("SourceTimestamp < ?", (date_limit,), table, node_id)
         if count:
@@ -162,18 +161,24 @@ class HistorySQLite(HistoryStorageInterface):
         try:
             validate_table_name(table)
             await self._db.execute(
-                f'CREATE TABLE "{table}" '
+                f'CREATE TABLE IF NOT EXISTS "{table}" '
                 f"(_Id INTEGER PRIMARY KEY NOT NULL, _Timestamp TIMESTAMP, _EventTypeName TEXT, {columns})",
                 None,
             )
+            async with self._db.execute(f'PRAGMA table_info("{table}")') as cursor:
+                existing_columns = {self._column_key(row[1]) async for row in cursor}
+            for field in ev_fields:
+                if self._column_key(field) not in existing_columns:
+                    await self._db.execute(f'ALTER TABLE "{table}" ADD COLUMN {self._quote_identifier(field)} BLOB')
+                    existing_columns.add(self._column_key(field))
             await self._db.commit()
         except aiosqlite.Error as e:
             self.logger.info("Historizing SQL Table Creation Error for events from %s: %s", source_id, e)
 
     async def save_event(self, event: Event) -> None:
-        # Event has dynamic attributes (SourceNode, EventType, Time) set at runtime by
+        # Event has dynamic attributes (EventType, Time) set at runtime by
         # event_objects' generated subclasses; mypy can't see them on the base Event.
-        table = self._get_table_name(event.SourceNode)  # type: ignore[attr-defined]
+        table = self._get_table_name(event.emitting_node)
         columns, placeholders, evtup = self._format_event(event)
         event_type = event.EventType  # type: ignore[attr-defined]
         try:
@@ -185,16 +190,18 @@ class HistorySQLite(HistoryStorageInterface):
             )
             await self._db.commit()
         except aiosqlite.Error as e:
-            self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.SourceNode, e)  # type: ignore[attr-defined]
+            self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.emitting_node, e)
         period = self._datachanges_period[event.emitting_node]
         if period:
-            date_limit = datetime.now(timezone.utc) - period
+            date_limit = datetime.now(UTC) - period
             try:
                 validate_table_name(table)
-                await self._db.execute(f'DELETE FROM "{table}" WHERE Time < ?', (date_limit.isoformat(" "),))
+                await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (date_limit.isoformat(" "),))
                 await self._db.commit()
             except aiosqlite.Error as e:
-                self.logger.error("Historizing SQL Delete Old Data Error for events from %s: %s", event.SourceNode, e)  # type: ignore[attr-defined]
+                self.logger.error(
+                    "Historizing SQL Delete Old Data Error for events from %s: %s", event.emitting_node, e
+                )
 
     async def read_event_history(
         self,
@@ -243,27 +250,29 @@ class HistorySQLite(HistoryStorageInterface):
         Args:
             evtypes: List of event type nodes
 
-        Returns: List of fields for all event types
+        Returns: List of fields for all event types, named like the fields of the events that the
+        history subscription delivers: the browse path joined with "/" (for example "AckedState/Id"),
+        or the attribute name for clauses without a browse path (the ConditionId of conditions)
         """
-        # get all fields from the event types that are to be historized
-        ev_aggregate_fields = []
-        for event_type in evtypes:
-            ev_aggregate_fields.extend(await get_event_properties_from_type_node(event_type))
         ev_fields = []
-        for field in set(ev_aggregate_fields):
-            ev_fields.append((await field.read_display_name()).Text)
-        return ev_fields
+        for clause in await select_clauses_from_evtype(evtypes):
+            ev_fields.append(self._select_clause_name(clause))
+        return list(dict.fromkeys(ev_fields))
 
     @staticmethod
-    def _get_bounds(
-        start: datetime | None, end: datetime | None, nb_values: int
-    ) -> tuple[str, str, str, int]:
+    def _select_clause_name(clause: ua.SimpleAttributeOperand) -> str:
+        if not clause.BrowsePath:
+            return ua.AttributeIds(clause.AttributeId).name
+        return Event.browse_path_to_attribute_name(clause.BrowsePath)
+
+    @staticmethod
+    def _get_bounds(start: datetime | None, end: datetime | None, nb_values: int) -> tuple[str, str, str, int]:
         order = "ASC"
         if start is None or start == ua.get_win_epoch():
             order = "DESC"
             start = ua.get_win_epoch()
         if end is None or end == ua.get_win_epoch():
-            end = datetime.now(timezone.utc) + timedelta(days=1)
+            end = datetime.now(UTC) + timedelta(days=1)
         if start < end:
             start_time = start.isoformat(" ")
             end_time = end.isoformat(" ")
@@ -291,6 +300,12 @@ class HistorySQLite(HistoryStorageInterface):
         ev_variant_dict = event.get_event_props_as_fields_dict()
         names = list(ev_variant_dict.keys())
         names.sort()  # sort alphabetically since dict is not sorted
+        columns: dict[str, str] = {}
+        for name in names:
+            key = self._column_key(name)
+            if key not in columns or ev_variant_dict[columns[key]].Value is None:
+                columns[key] = name
+        names = list(columns.values())
         # split dict into two synchronized lists which will be converted to SQL strings
         # note that the variants are converted to binary objects for storing in SQL BLOB format
         for name in names:
@@ -301,20 +316,28 @@ class HistorySQLite(HistoryStorageInterface):
 
     def _get_event_columns(self, ev_fields: list[str]) -> str:
         fields = []
+        columns = set()
         for field in ev_fields:
-            fields.append(field + " BLOB")
+            if self._column_key(field) in columns:
+                continue
+            columns.add(self._column_key(field))
+            fields.append(f"{self._quote_identifier(field)} BLOB")
         return self._list_to_sql_str(fields, False)
+
+    @staticmethod
+    def _column_key(name: str) -> str:
+        """
+        SQLite compares column names without regard to case, for ASCII letters only,
+        so fields whose names differ only in ASCII case share one column
+        """
+        return name.translate(_ASCII_LOWER)
 
     def _get_select_clauses(self, source_id: ua.NodeId, evfilter: Any) -> tuple[list[str], str]:
         s_clauses = []
         for select_clause in evfilter.SelectClauses:
             try:
-                if not select_clause.BrowsePath:
-                    s_clauses.append(select_clause.Attribute.name)
-                else:
-                    name = select_clause.BrowsePath[0].Name
-                    s_clauses.append(name)
-            except AttributeError:
+                s_clauses.append(self._select_clause_name(select_clause))
+            except (AttributeError, ValueError):
                 self.logger.warning(
                     "Historizing SQL OPC UA Select Clause Warning for node %s, Clause: %s:", source_id, select_clause
                 )
@@ -323,6 +346,10 @@ class HistorySQLite(HistoryStorageInterface):
         return clauses, self._list_to_sql_str(clauses)
 
     @staticmethod
+    def _quote_identifier(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    @staticmethod
     def _list_to_sql_str(ls: list[str], quotes: bool = True) -> str:
-        items = [f'"{item}"' if quotes else str(item) for item in ls]
+        items = [HistorySQLite._quote_identifier(item) if quotes else str(item) for item in ls]
         return ", ".join(items)

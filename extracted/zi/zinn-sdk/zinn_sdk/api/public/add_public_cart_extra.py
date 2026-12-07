@@ -91,7 +91,9 @@ def sync_detailed(
 
     `422` covers all three refusals — withdrawn (no fulfilment handler is registered, so we could take
     the money and run nothing), not sold on this product line, or already in the basket. One of each
-    service per basket.
+    service per basket. And one CDN tier per order: a Premium CDN or Enterprise-grade CDN rung beside
+    one already in the basket is refused with `error.refusal.key` `refusal.cart.oneCdnTier` (params
+    `current`, `extra`).
 
     Args:
         token (str):
@@ -138,7 +140,9 @@ def sync(
 
     `422` covers all three refusals — withdrawn (no fulfilment handler is registered, so we could take
     the money and run nothing), not sold on this product line, or already in the basket. One of each
-    service per basket.
+    service per basket. And one CDN tier per order: a Premium CDN or Enterprise-grade CDN rung beside
+    one already in the basket is refused with `error.refusal.key` `refusal.cart.oneCdnTier` (params
+    `current`, `extra`).
 
     Args:
         token (str):
@@ -180,7 +184,9 @@ async def asyncio_detailed(
 
     `422` covers all three refusals — withdrawn (no fulfilment handler is registered, so we could take
     the money and run nothing), not sold on this product line, or already in the basket. One of each
-    service per basket.
+    service per basket. And one CDN tier per order: a Premium CDN or Enterprise-grade CDN rung beside
+    one already in the basket is refused with `error.refusal.key` `refusal.cart.oneCdnTier` (params
+    `current`, `extra`).
 
     Args:
         token (str):
@@ -225,7 +231,9 @@ async def asyncio(
 
     `422` covers all three refusals — withdrawn (no fulfilment handler is registered, so we could take
     the money and run nothing), not sold on this product line, or already in the basket. One of each
-    service per basket.
+    service per basket. And one CDN tier per order: a Premium CDN or Enterprise-grade CDN rung beside
+    one already in the basket is refused with `error.refusal.key` `refusal.cart.oneCdnTier` (params
+    `current`, `extra`).
 
     Args:
         token (str):

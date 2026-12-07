@@ -9,6 +9,7 @@ class ClientReportSectionKey(StrEnum):
     MENTIONS = "mentions"
     ONPAGE = "onpage"
     RANK = "rank"
+    UPTIME = "uptime"
     WORK = "work"
 
     def __str__(self) -> str:

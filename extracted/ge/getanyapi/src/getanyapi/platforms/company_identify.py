@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -124,7 +125,7 @@ class CompanyIdentifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_identify.crustdata_v3", dict(input), options
         )
-        return RunResult[CompanyIdentifyCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, CompanyIdentifyCrustdataV3Data)
 
 
 class AsyncCompanyIdentifyNamespace:
@@ -151,4 +152,4 @@ class AsyncCompanyIdentifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_identify.crustdata_v3", dict(input), options
         )
-        return RunResult[CompanyIdentifyCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, CompanyIdentifyCrustdataV3Data)

@@ -1,11 +1,15 @@
+import hashlib
 import json
 import logging
 import time
+import warnings
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from jwkest import b64e
 from testfixtures import LogCapture
 
+from oic import unreserved
 from oic.oauth2.consumer import Consumer
 from oic.oauth2.message import (
     AccessTokenRequest,
@@ -25,6 +29,7 @@ from oic.utils.authz import Implicit
 from oic.utils.http_util import Response
 from oic.utils.sdb import AuthnEvent
 from oic.utils.session_backend import DictSessionBackend
+from oic.utils.settings import OauthProviderSettings
 
 CLIENT_CONFIG = {"client_id": "client1", "config": {"issuer": "https://example.com/as"}}
 
@@ -64,6 +69,10 @@ CDB = {
         "response_types": ["code", "token"],
     },
 }
+
+
+def _s256(verifier):
+    return b64e(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii")
 
 
 def _eq(l1, l2):
@@ -142,20 +151,42 @@ class TestProvider:
         assert provider.urlmap["client1"] == ["https://example.com/authz"]
 
     def test_init_capabilities(self, session_db_factory):
-        provider = Provider(
-            "pyoicserv",
-            session_db_factory(ISSUER),
-            CDB,
-            AUTHN_BROKER,
-            AUTHZ,
-            verify_client,
-            capabilities={
-                "grant_types_supported": ["authorization_code"],
-                "version": "1.0",
-                "response_types_supported": ["code", "token"],
-            },
-        )
+        with pytest.warns(DeprecationWarning, match="capabilities"):
+            provider = Provider(
+                "pyoicserv",
+                session_db_factory(ISSUER),
+                CDB,
+                AUTHN_BROKER,
+                AUTHZ,
+                verify_client,
+                capabilities={
+                    "grant_types_supported": ["authorization_code"],
+                    "version": "1.0",
+                    "response_types_supported": ["code", "token"],
+                },
+            )
         assert provider
+        assert provider.capabilities["version"] == "1.0"
+        assert provider.capabilities["grant_types_supported"] == ["authorization_code"]
+
+    def test_init_capabilities_via_settings(self, session_db_factory):
+        caps = {
+            "grant_types_supported": ["authorization_code"],
+            "version": "1.0",
+            "response_types_supported": ["code", "token"],
+        }
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            provider = Provider(
+                "pyoicserv",
+                session_db_factory(ISSUER),
+                CDB,
+                AUTHN_BROKER,
+                AUTHZ,
+                verify_client,
+                settings=OauthProviderSettings(capabilities=caps),
+            )
+        assert not [w for w in caught if issubclass(w.category, DeprecationWarning)]
         assert provider.capabilities["version"] == "1.0"
         assert provider.capabilities["grant_types_supported"] == ["authorization_code"]
 
@@ -163,6 +194,10 @@ class TestProvider:
         self.provider.baseurl = "http://example.com/path1/path2"
         resp = self.provider.create_providerinfo()
         assert resp.to_dict()["authorization_endpoint"] == "http://example.com/path1/path2/authorization"
+
+    def test_providerinfo_code_challenge_methods(self):
+        resp = self.provider.create_providerinfo()
+        assert resp["code_challenge_methods_supported"] == ["S256", "S384", "S512"]
 
     def test_providerinfo_trailing(self):
         self.provider.baseurl = "http://example.com/path1/path2/"
@@ -337,7 +372,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -388,7 +423,9 @@ class TestProvider:
                 "oic.oauth2.provider",
                 "DEBUG",
                 (
-                    "_tinfo: {'oauth_state': 'token', 'sub': 'sub', 'authzreq': '', 'client_id': "
+                    "_tinfo: {'oauth_state': 'token', 'sub': 'sub', 'authzreq': "
+                    '\'{"state": "state", "redirect_uri": "http://example.com/authz", "client_id": "client1"}\', '
+                    "'client_id': "
                     "'client1', 'code': '<REDACTED>', 'code_used': True, 'redirect_uri': "
                     "'http://example.com/authz', 'access_token': '<REDACTED>', "
                     "'access_token_scope': '?', 'token_type': 'Bearer', 'refresh_token': "
@@ -414,7 +451,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -445,7 +482,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -480,7 +517,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -514,7 +551,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -560,7 +597,7 @@ class TestProvider:
         access_grant = _sdb.access_token(sid=sid)
         _sdb[sid] = {
             "oauth_state": "authz",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -599,7 +636,7 @@ class TestProvider:
         access_grant = _sdb.access_token(sid=sid)
         _sdb[sid] = {
             "oauth_state": "authz",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -640,7 +677,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "authn_event": ae.to_json(),
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "state": "state",
@@ -680,7 +717,7 @@ class TestProvider:
         access_grant = _sdb.access_token(sid=sid)
         _sdb[sid] = {
             "oauth_state": "authz",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "state": "state",
@@ -707,15 +744,17 @@ class TestProvider:
         atr = TokenErrorResponse().deserialize(resp.message, "json")
         assert atr["error"] == "invalid_grant"
 
-    def _code_for_client1(self):
-        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
+    def _code_for_client1(self, **authzreq_extra):
+        authreq = AuthorizationRequest(
+            state="state", redirect_uri="http://example.com/authz", client_id="client1", **authzreq_extra
+        )
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
         access_grant = _sdb.access_token(sid=sid)
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -754,6 +793,76 @@ class TestProvider:
         assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_client"
         assert self.provider.sdb[sid]["code_used"] is False
 
+    # --- PKCE (RFC 7636) ---
+
+    def _pkce_token(self, access_grant, **extra):
+        areq = AccessTokenRequest(
+            code=access_grant,
+            redirect_uri="http://example.com/authz",
+            client_id="client1",
+            client_secret="hemlighet",
+            grant_type="authorization_code",
+            **extra,
+        )
+        return self.provider.token_endpoint(request=areq.to_urlencoded())
+
+    def test_pkce_challenge_with_correct_verifier_issues_token(self):
+        cv = unreserved(64)
+        _, access_grant = self._code_for_client1(code_challenge=_s256(cv), code_challenge_method="S256")
+
+        resp = self._pkce_token(access_grant, code_verifier=cv)
+
+        assert resp.status_code == 200
+        assert "access_token" in json.loads(resp.message)
+
+    @pytest.mark.parametrize("verifier", [None, "wrong"], ids=["missing", "wrong"])
+    def test_pkce_challenge_without_matching_verifier_is_rejected(self, verifier):
+        sid, access_grant = self._code_for_client1(code_challenge=_s256(unreserved(64)), code_challenge_method="S256")
+        extra = {} if verifier is None else {"code_verifier": unreserved(64)}
+
+        resp = self._pkce_token(access_grant, **extra)
+
+        assert resp.status_code == 400
+        assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_pkce_verifier_without_challenge_is_rejected(self):
+        sid, access_grant = self._code_for_client1()
+
+        resp = self._pkce_token(access_grant, code_verifier=unreserved(64))
+
+        assert resp.status_code == 400
+        assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_code_grant_type_unknown_code(self):
+        # token_endpoint rejects unknown codes first; the grant type handler itself must not crash either
+        areq = AccessTokenRequest(
+            code="unknown", redirect_uri="http://example.com/authz", grant_type="authorization_code"
+        )
+
+        resp = self.provider.code_grant_type(areq)
+
+        assert resp.status_code == 400
+        assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_grant"
+
+    def test_pkce_unsupported_challenge_method_is_rejected_at_authorization_endpoint(self):
+        bib = {
+            "state": "state",
+            "redirect_uri": "http://localhost:8087/authz",
+            "response_type": ["code"],
+            "client_id": "client1",
+            "code_challenge": _s256(unreserved(64)),
+            "code_challenge_method": "plain",
+        }
+
+        resp = self.provider.authorization_endpoint(request=AuthorizationRequest(**bib).to_urlencoded())
+
+        assert resp.status_code == 303
+        params = parse_qs(urlparse(resp.message).query)
+        assert "code" not in params
+        assert params["error"] == ["invalid_request"]
+
     def test_token_endpoint_client_credentials(self):
         authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
@@ -763,7 +872,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -785,7 +894,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -807,7 +916,7 @@ class TestProvider:
         _sdb[sid] = {
             "oauth_state": "authz",
             "sub": "sub",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": False,
@@ -836,7 +945,7 @@ class TestProvider:
         access_grant = _sdb.access_token(sid=sid)
         _sdb[sid] = {
             "oauth_state": "authz",
-            "authzreq": "",
+            "authzreq": authreq.to_json(),
             "client_id": "client1",
             "code": access_grant,
             "code_used": True,

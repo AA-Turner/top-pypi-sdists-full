@@ -103,6 +103,12 @@ def sync_detailed(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
+    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
+    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
+    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
+    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
+    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+
     **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
     `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
@@ -176,6 +182,12 @@ def sync(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
+    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
+    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
+    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
+    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
+    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
+
     **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
     `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
@@ -243,6 +255,12 @@ async def asyncio_detailed(
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
+
+    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
+    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
+    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
+    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
+    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
 
     **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
     `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
@@ -314,6 +332,12 @@ async def asyncio(
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
+
+    **AI credit packs on a direct account (ONE wallet, owner ruling 2026-12-06).** An `ai_credits` pack
+    for an account that buys straight from Zinn® (not a reseller's client, not a reseller) is a wallet
+    top-up: `POST /v1/wallet/top-ups` with `ai_pack`. Here it is refused with a 422
+    `refusal.extras.aiPackViaWallet` (`details[0].code` `USE_WALLET_TOP_UP`) and nothing is charged.
+    `GET /v1/ai/credits` says which path an account uses (`state.buys_via_wallet`).
 
     **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
     `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before

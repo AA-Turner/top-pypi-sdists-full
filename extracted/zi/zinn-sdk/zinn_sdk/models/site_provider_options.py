@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.site_deploy_target_offer import SiteDeployTargetOffer
     from ..models.site_dns_choice import SiteDnsChoice
     from ..models.site_provider_options_edge import SiteProviderOptionsEdge
+    from ..models.site_provider_options_labels import SiteProviderOptionsLabels
     from ..models.site_provider_options_wordpress_install import SiteProviderOptionsWordpressInstall
     from ..models.site_provider_options_wordpress_theme import SiteProviderOptionsWordpressTheme
 
@@ -72,6 +73,10 @@ class SiteProviderOptions:
 
                 ⛔ This list is about **your own** accounts. Which of our platforms your plan places you on — the fleet, or a
                 resold package — is not in it and is not a choice; see `deploy_target` on `SiteCreate`.
+            labels (SiteProviderOptionsLabels | Unset): P6e-057. `vendor -> customer-facing name` for every CDN and DNS
+                network this answer names (`cdn.vendors`, the DNS pool, `dns.paid`, `dns.registrar_scoped`), from the platform's
+                one name map, so the wizard names a network exactly as the CDN tab, the move targets and the connect form do.
+                DNS networks carry their real name.
             default_stack (str | Unset): The stack the create form opens on for this line when the customer has not chosen
                 one: the line's own product (Node on Developer Hosting, Nextcloud on the Nextcloud line), otherwise the first of
                 `stacks` in display order. Always a member of `stacks`, or empty when `stacks` is empty. Example: wordpress.
@@ -88,6 +93,7 @@ class SiteProviderOptions:
     sources: list[SiteSource]
     wordpress_theme: SiteProviderOptionsWordpressTheme
     deploy_targets: list[SiteDeployTargetOffer]
+    labels: SiteProviderOptionsLabels | Unset = UNSET
     default_stack: str | Unset = UNSET
     wordpress_install: SiteProviderOptionsWordpressInstall | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -120,6 +126,10 @@ class SiteProviderOptions:
             deploy_targets_item = deploy_targets_item_data.to_dict()
             deploy_targets.append(deploy_targets_item)
 
+        labels: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.labels, Unset):
+            labels = self.labels.to_dict()
+
         default_stack = self.default_stack
 
         wordpress_install: dict[str, Any] | Unset = UNSET
@@ -141,6 +151,8 @@ class SiteProviderOptions:
                 "deploy_targets": deploy_targets,
             }
         )
+        if labels is not UNSET:
+            field_dict["labels"] = labels
         if default_stack is not UNSET:
             field_dict["default_stack"] = default_stack
         if wordpress_install is not UNSET:
@@ -154,6 +166,7 @@ class SiteProviderOptions:
         from ..models.site_deploy_target_offer import SiteDeployTargetOffer  # noqa: PLC0415
         from ..models.site_dns_choice import SiteDnsChoice  # noqa: PLC0415
         from ..models.site_provider_options_edge import SiteProviderOptionsEdge  # noqa: PLC0415
+        from ..models.site_provider_options_labels import SiteProviderOptionsLabels  # noqa: PLC0415
         from ..models.site_provider_options_wordpress_install import SiteProviderOptionsWordpressInstall  # noqa: PLC0415
         from ..models.site_provider_options_wordpress_theme import SiteProviderOptionsWordpressTheme  # noqa: PLC0415
 
@@ -191,6 +204,13 @@ class SiteProviderOptions:
 
             deploy_targets.append(deploy_targets_item)
 
+        _labels = d.pop("labels", UNSET)
+        labels: SiteProviderOptionsLabels | Unset
+        if isinstance(_labels, Unset):
+            labels = UNSET
+        else:
+            labels = SiteProviderOptionsLabels.from_dict(_labels)
+
         default_stack = d.pop("default_stack", UNSET)
 
         _wordpress_install = d.pop("wordpress_install", UNSET)
@@ -210,6 +230,7 @@ class SiteProviderOptions:
             sources=sources,
             wordpress_theme=wordpress_theme,
             deploy_targets=deploy_targets,
+            labels=labels,
             default_stack=default_stack,
             wordpress_install=wordpress_install,
         )

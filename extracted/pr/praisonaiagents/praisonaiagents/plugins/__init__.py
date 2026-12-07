@@ -46,6 +46,7 @@ __all__ = [
     "get_plugin_registry",
     # Core
     "PluginManager",
+    "PluginScope",
     "Plugin",
     "PluginHook",
     "PluginType",
@@ -190,12 +191,6 @@ def enable(plugins: list = None, options_by_name: dict = None) -> None:
     # registered *after* enable() default to disabled unless allow-listed.
     # Setting it only here keeps standalone managers unrestricted.
     manager.set_registration_allow_list(target_plugins)
-    
-    def _plugin_name(plugin_info):
-        """Read a plugin name from either PluginInfo or legacy dict data."""
-        if isinstance(plugin_info, dict):
-            return plugin_info.get("name", "")
-        return getattr(plugin_info, "name", "")
 
     # Enable specific plugins or all.  Registration defaults each plugin to
     # enabled, so a selective call must also disable discovered plugins that
@@ -484,6 +479,7 @@ from .._lazy import create_lazy_getattr
 _LAZY_IMPORTS = {
     # Core classes
     "PluginManager": (f"{__name__}.manager", "PluginManager"),
+    "PluginScope": (f"{__name__}.manager", "PluginScope"),
     "get_plugin_manager": (f"{__name__}.manager", "get_plugin_manager"),
     "Plugin": (f"{__name__}.plugin", "Plugin"),
     "PluginHook": (f"{__name__}.plugin", "PluginHook"),

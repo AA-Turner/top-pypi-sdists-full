@@ -109,7 +109,7 @@ export const EN = {
   'topbar.files': 'Workspace files',
   'toast.exported': 'Chat exported',
   'toast.exportFailed': 'Export failed',
-  'toast.extensionFailed': 'Extension {name} failed to load',
+  'toast.extensionFailed': 'Extension {name} failed to load: {reason}',
   'view.failed': 'This view failed to load.',
   'view.unknown': 'No view named {name}',
   'view.needsYou': 'The chat is waiting for you',
@@ -149,7 +149,6 @@ export const EN = {
   'toast.signedOut': 'Not signed in, or your sign-in has expired',
   'auth.tokenPrompt':
     'This server requires an access token (see the server startup log):',
-  'chat.followups': 'Suggested follow-ups',
   'chat.thinking': 'Thinking…',
   'chat.thought': 'Thought for {s}s',
   'chat.thoughtDone': 'Thought',
@@ -302,6 +301,7 @@ export const EN = {
   'toolview.page': 'Page',
   'toolview.chart': 'Chart',
   'toolview.startSession': 'Start a chat',
+  'toolview.askHuman': 'Question for you',
   'toolview.spawnTask': 'Start task',
   'toolview.waitTasks': 'Wait for tasks',
   'toolview.messageTask': 'Message task',
@@ -314,6 +314,7 @@ export const EN = {
   'ui.missing': 'No renderer for “{kind}”',
   'ui.failed': "Couldn't render this component",
   'ui.partial': 'The full data is no longer available; showing a preview.',
+  'ui.broken': 'This result is incomplete and can’t be shown.',
   'tool.openInFiles': 'Open in Files panel',
   'tool.lines': 'Lines {start}–{end} of {total}',
   'tool.linesAll': '{total} lines',
@@ -460,6 +461,9 @@ export const EN = {
   'bg.endedByClosed': 'Ended with its workspace',
   'bg.endedByLost': 'Connection lost',
   'bg.viewOutput': 'View output',
+  'bg.moved': 'Moved to the background',
+  'bg.movedSec': 'Moved to the background after {n} s',
+  'bg.movedMin': 'Moved to the background after {n} min',
   'bg.viewTask': 'View task',
   'bg.openChat': 'Open full chat',
   'bg.prompt': 'What it was asked',
@@ -476,8 +480,14 @@ export const EN = {
   'log.gap': '… {n} characters left out here',
   'log.trimmed': 'Showing the newest {n} lines; download for all that is kept',
   'files.noWorkspace': 'This agent has no workspace',
-  'changed.title': 'Files changed: {n}',
+  'changed.title': 'Edited {n} files',
+  'changed.titleOne': 'Edited 1 file',
   'changed.more': '{n} more',
+  'changed.view': 'View changes',
+  'changed.undoTitle': 'Undo this reply’s changes to these files',
+  'changed.undidOne': 'Undid this reply’s changes to {file}',
+  'changed.undid': 'Undid this reply’s changes to {n} files',
+  'changed.redid': 'Redid the changes to {n} files',
   'files.openFailed': 'Couldn’t open that file in the panel',
   'lightbox.close': 'Close',
   'lightbox.download': 'Download original',
@@ -895,6 +905,7 @@ export const EN = {
   'cfg.proxyOff': 'Direct',
   'cfg.proxyOn': 'Use proxy',
   'cfg.proxyHint': 'Default: as Settings → General → System proxy says.',
+  'cfg.proxyHintOwn': 'Default: as the server was started.',
   'settings.keepAwake': 'Keep awake while working',
   'settings.keepAwakeHint':
     "This computer won't sleep on its own while a task is running, except one waiting on you. Closing the lid still puts it to sleep.",
@@ -921,8 +932,7 @@ export const EN = {
   'cfg.roleVisionHint':
     'Looks at images (describe_image) when the chat model cannot',
   'cfg.roleAux': 'Aux tasks',
-  'cfg.roleAuxHint':
-    'Titles and follow-up suggestions; a cheaper model works well',
+  'cfg.roleAuxHint': 'Chat titles; a cheaper model works well',
   'cfg.roleNone': 'Off',
   'cfg.roleFollow': 'Follow the chat model',
   'cfg.scopeUnsaved': '(not written to a file yet)',
@@ -956,7 +966,7 @@ export const EN = {
   'cfg.instructionsPlaceholder': 'e.g. Lead with the answer; keep it short.',
   'cfg.instructionsHint': 'A system prompt for every chat. The project’s AGENTS.md (in a Git repository, each one from its root down to the chat’s folder) is added after it; leave empty to use AGENTS.md alone.',
   'cfg.followups': 'Suggest follow-up questions',
-  'cfg.followupsHint': 'One extra model call after each reply to offer questions to ask next.',
+  'cfg.followupsHint': 'The assistant may end a reply with questions you can send in one click.',
   'cfg.subagents': 'Background tasks',
   'cfg.subagentsHint': 'Lets the agent hand self-contained work to background subagents.',
   'cfg.memory': 'Long-term memory',
@@ -990,13 +1000,12 @@ export const EN = {
   'ws.whereDocker': 'Container',
   'ws.hostSsh': 'host alias, or user@host',
   'ws.hostDocker': '[user@]container',
-  'ws.addRemoteHint':
-    'SSH must log in without a password (a key or ssh-agent), and the host needs python3 3.10+. Commands, files and attachments live there.',
+  'ws.addRemoteHint': 'The host needs passwordless SSH (a key or ssh-agent) and python3 3.10+.',
   'ws.dockerOn': 'on',
   'ws.dockerHere': 'this computer',
   'ws.dockerHostLabel': 'Where Docker runs: empty for this computer, or an SSH host',
   'ws.addDockerHint':
-    'The container must be running, with python3 3.10+. Leave “on” empty for this computer’s Docker, or name an SSH host to use the Docker there.',
+    'The container must be running with python3 3.10+. For remote Docker, replace “this computer” with an SSH host, e.g. user@box.',
   'ws.errHost': 'Name the host first',
   'ws.errContainer': 'Name the container first',
   'ws.errHostWord': 'Host and container names can’t contain spaces or /, or start with -',
@@ -1105,6 +1114,10 @@ export const EN = {
     'lovia needs a model endpoint to chat. Enter a Base URL, API key and '
     + 'model ID — saved server-side in config.json, ready on every '
     + 'later launch.',
+  'cfg.heroBodyOwn':
+    'A model endpoint is needed to chat. Enter a Base URL, API key and '
+    + 'model ID — saved server-side in config.json, ready on every '
+    + 'later launch.',
   'cfg.heroCta': 'Configure a model',
-  'cfg.heroAlt': 'Or hand-edit ~/.lovia/config.json',
+  'cfg.heroAlt': 'Or hand-edit {file}',
 };

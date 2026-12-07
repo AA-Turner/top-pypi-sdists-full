@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use crate::SyntaxNode;
 use crate::generated::keywords::{
     AS_LABEL_KEYWORDS, COL_NAME_KEYWORDS, RESERVED_KEYWORDS, TYPE_FUNC_NAME_KEYWORDS,
 };
@@ -45,39 +44,16 @@ pub fn quote_quoted_ident(text: &str) -> Cow<'_, str> {
     }
 }
 
-pub fn unquote_ident(node: &SyntaxNode) -> Option<String> {
-    let text = node.text().to_string();
-
-    if text.len() < 2 || !text.starts_with('"') || !text.ends_with('"') {
+pub fn unquote_ident(text: &str) -> Option<&str> {
+    let text = text.strip_prefix('"')?.strip_suffix('"')?;
+    if needs_quoting(text)
+        || is_reserved_word(text)
+        || is_type_func_name_word(text)
+        || is_col_name_word(text)
+    {
         return None;
     }
-
-    let text = &text[1..text.len() - 1];
-
-    if is_reserved_word(text) || is_type_func_name_word(text) {
-        return None;
-    }
-
-    if text.is_empty() {
-        return None;
-    }
-
-    let mut chars = text.chars();
-
-    // see: https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS
-    match chars.next() {
-        Some(c) if c.is_ascii_lowercase() || !c.is_ascii() || c == '_' => {}
-        _ => return None,
-    }
-
-    for c in chars {
-        if c.is_ascii_lowercase() || !c.is_ascii() || c.is_ascii_digit() || c == '_' || c == '$' {
-            continue;
-        }
-        return None;
-    }
-
-    Some(text.to_string())
+    Some(text)
 }
 
 pub fn needs_quoting(text: &str) -> bool {
@@ -106,44 +82,30 @@ pub fn needs_quoting(text: &str) -> bool {
     false
 }
 
-pub fn is_reserved_word(text: &str) -> bool {
-    RESERVED_KEYWORDS
+pub(crate) fn is_keyword_in(keywords: &[&str], text: &str) -> bool {
+    keywords
         .binary_search_by(|keyword| {
             keyword
                 .bytes()
                 .cmp(text.bytes().map(|b| b.to_ascii_lowercase()))
         })
         .is_ok()
+}
+
+pub fn is_reserved_word(text: &str) -> bool {
+    is_keyword_in(RESERVED_KEYWORDS, text)
 }
 
 pub(crate) fn is_col_name_word(text: &str) -> bool {
-    COL_NAME_KEYWORDS
-        .binary_search_by(|keyword| {
-            keyword
-                .bytes()
-                .cmp(text.bytes().map(|b| b.to_ascii_lowercase()))
-        })
-        .is_ok()
+    is_keyword_in(COL_NAME_KEYWORDS, text)
 }
 
 pub(crate) fn is_type_func_name_word(text: &str) -> bool {
-    TYPE_FUNC_NAME_KEYWORDS
-        .binary_search_by(|keyword| {
-            keyword
-                .bytes()
-                .cmp(text.bytes().map(|b| b.to_ascii_lowercase()))
-        })
-        .is_ok()
+    is_keyword_in(TYPE_FUNC_NAME_KEYWORDS, text)
 }
 
 fn is_as_label_word(text: &str) -> bool {
-    AS_LABEL_KEYWORDS
-        .binary_search_by(|keyword| {
-            keyword
-                .bytes()
-                .cmp(text.bytes().map(|b| b.to_ascii_lowercase()))
-        })
-        .is_ok()
+    is_keyword_in(AS_LABEL_KEYWORDS, text)
 }
 
 pub fn strip_quotes(text: &str) -> Option<&str> {
@@ -159,33 +121,28 @@ pub fn strip_unicode_esc_prefix(text: &str) -> Option<&str> {
 }
 
 pub fn quote_dollar_string_literal(content: &str) -> Option<String> {
-    let tag = if !content.contains("$$") && !content.ends_with('$') {
-        String::new()
-    } else {
-        let mut tag = String::with_capacity(11);
-        tag.push('q');
-        let mut found = false;
-        for idx in 0..10 {
-            if !content.contains(&format!("${tag}$")) {
-                found = true;
-                break;
-            }
-            tag.push(char::from(b'0' + idx));
+    let mut tag = String::with_capacity(11);
+    for idx in 0..=10 {
+        match idx {
+            0 => (),
+            1 => tag.push('q'),
+            _ => tag.push(char::from(b'0' + idx - 2)),
         }
-        if !found {
-            return None;
+        let delimiter_len = tag.len() + 2;
+        let mut quoted = String::with_capacity(content.len() + 2 * delimiter_len);
+        quoted.push('$');
+        quoted.push_str(&tag);
+        quoted.push('$');
+        quoted.push_str(content);
+        quoted.push('$');
+        quoted.push_str(&tag);
+        quoted.push('$');
+        let delimiter = &quoted[..delimiter_len];
+        if quoted[delimiter_len..].find(delimiter) == Some(content.len()) {
+            return Some(quoted);
         }
-        tag
-    };
-    let mut quoted = String::with_capacity(content.len() + 2 * (tag.len() + 2));
-    quoted.push('$');
-    quoted.push_str(&tag);
-    quoted.push('$');
-    quoted.push_str(content);
-    quoted.push('$');
-    quoted.push_str(&tag);
-    quoted.push('$');
-    Some(quoted)
+    }
+    None
 }
 
 pub fn dollar_quote_tag(text: &str) -> Option<&str> {
@@ -208,14 +165,7 @@ mod tests {
 
     #[test]
     fn unquote_lone_double_quote() {
-        let parse = crate::SourceFile::parse(r#"select ""#);
-        let node = parse
-            .tree()
-            .syntax()
-            .descendants()
-            .find(|node| node.text() == r#"""#)
-            .unwrap();
-        assert_eq!(unquote_ident(&node), None);
+        assert_eq!(unquote_ident(r#"""#), None);
     }
 
     #[test]
@@ -228,9 +178,21 @@ mod tests {
             "$q$",
             "trailing $",
             "$$ $q$ $q0$",
+            "$$q",
+            "$$q0",
+            "$ $q",
         ] {
             let quoted = quote_dollar_string_literal(content).unwrap();
-            assert_eq!(strip_dollar_quotes(&quoted), Some(content));
+            let parse = crate::SourceFile::parse(&format!("select {quoted};"));
+            assert!(parse.errors().is_empty(), "{quoted}");
+            let literal = parse
+                .tree()
+                .syntax()
+                .descendants()
+                .find_map(crate::ast::Literal::cast)
+                .unwrap();
+            assert_eq!(literal.syntax().text(), quoted.as_str());
+            assert_eq!(literal.string_value().as_deref(), Some(content));
         }
         assert_eq!(
             quote_dollar_string_literal("hello").as_deref(),

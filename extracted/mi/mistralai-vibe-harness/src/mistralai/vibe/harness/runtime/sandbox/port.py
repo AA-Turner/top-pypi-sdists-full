@@ -1,0 +1,1376 @@
+"""Sandbox helper routing and Runtime built-in tool handlers.
+
+`SandboxPort` is the narrow host-handle boundary; `ReplacementAwareSandboxPort`
+adds the replacement state a sandbox-backed host needs after a confirmed loss. The Harness owns
+helper source integrity, trusted workspace selection, retry intent, tool argument
+validation, and helper response mapping.
+"""
+
+import asyncio
+import base64
+import binascii
+import contextlib
+import errno
+import functools
+import json
+import random
+import shlex
+import signal
+import sys
+from collections.abc import AsyncIterator, Iterator
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field, JsonValue, field_validator, model_validator
+
+from ... import sandbox_helpers
+from ...core import protocol as core_protocol
+from ...sandbox_helpers import installed as installed_helper
+from ...session_values import EXPERIMENTAL
+from ..logging import get_logger
+from ..model import RuntimeModel
+from ..sandbox_loss import is_sandbox_lost_error, sandbox_lost_message
+from ..tools.handler import BuiltinToolHandler
+from ..tools.models import (
+    ToolExecutionFailed,
+    ToolExecutionResult,
+    ToolExecutionResultAdapter,
+    ToolFailure,
+    build_tool_execution_failure,
+)
+from ..tools.sandbox import (
+    UNSET_BASH_TIMEOUT_SECONDS,
+    BashCommandGuard,
+    FilesystemToolName,
+    SandboxFilesystemHandler,
+    SandboxToolExecutor,
+    SandboxToolRequest,
+    SandboxToolRetryMode,
+    build_sandbox_tool_handlers,
+)
+from .activity_errors import (
+    application_error_type,
+    is_activity_error,
+)
+from .partial_results import (
+    call_partial_results_target,
+    show_command_partial_results_at,
+)
+from .provisioning import SandboxProvisioningError
+
+logger = get_logger(__name__)
+
+MAX_TRANSPORT_RESERVE_SECONDS = 10
+# The most an adapter waits beyond a command's timeout before its own limit fires: the Docker
+# client's read timeout.
+SANDBOX_ADAPTER_SLACK_SECONDS = 15
+
+
+class SandboxTransportSettings(RuntimeModel):
+    """Workflow infrastructure reserves around a portable helper request."""
+
+    transport_reserve_seconds: Annotated[int, Field(ge=1, le=MAX_TRANSPORT_RESERVE_SECONDS)] = 5
+
+
+class SandboxExecuteRequest(RuntimeModel):
+    """One command for the host sandbox adapter, including its retry safety."""
+
+    command: str
+    """The shell command to run."""
+    operation_name: str
+    """What sent the command, such as ``file_system.bash`` or ``hook.execute``."""
+    arguments: dict[str, JsonValue]
+    """The tool's arguments, such as ``{"command": "ls"}`` for ``bash``. Empty for a hook."""
+    cwd: str
+    """The folder to run the command in."""
+    timeout_seconds: int | None = None
+    """How long the command may run, or ``None`` for no limit."""
+    redact_stdout_json: bool = True
+    """Whether ``stdout`` is a tool's JSON result rather than the output of ``bash``."""
+    retry_mode: Literal["retry_safe", "at_most_once"]
+    """Whether the command may run again after a failure, or must run at most once."""
+    env: dict[str, str] = Field(default_factory=dict)
+    """The environment variables to add."""
+    stop_process_group_on_cancel: bool = Field(
+        default=False, exclude_if=lambda value: not value, json_schema_extra=EXPERIMENTAL
+    )
+    """Experimental: whether the command is a tool call to stop with SIGTERM when it is cancelled.
+    The sandbox helper runs a tool call's command in a session of its own and stops it on SIGTERM,
+    which a SIGKILL to the helper skips. A host that ends a cancelled command with SIGKILL sends its
+    process group SIGTERM first. Other commands leave it unset and run as given."""
+
+
+class SandboxExecuteResult(RuntimeModel):
+    """The result of one command."""
+
+    exit_code: int
+    """The command's exit code: non-zero for a failure or a refused request."""
+    stdout: str
+    """The command's standard output."""
+    stderr: str
+    """The command's standard error."""
+    stdout_truncated: bool = False
+    """Whether the sandbox kept only the start of ``stdout`` because of its own output limit."""
+    stderr_truncated: bool = False
+    """Whether the sandbox kept only the start of ``stderr`` because of its own output limit."""
+
+
+class SandboxReadFileRequest(RuntimeModel):
+    """One file to read from the sandbox."""
+
+    path: str
+    """The absolute path of the file."""
+    max_bytes: Annotated[int, Field(gt=0)]
+    """The largest file to return: refuse a larger one."""
+
+
+class SandboxReadFileResult(RuntimeModel):
+    """The content of one file."""
+
+    content_base64: str
+    """The file's bytes, in base64."""
+    size_bytes: Annotated[int, Field(ge=0)]
+    """The file's size, in bytes."""
+
+    @field_validator("content_base64")
+    @classmethod
+    def _validate_content_base64(cls, value: str) -> str:
+        try:
+            base64.b64decode(value.encode("ascii"), validate=True)
+        except (binascii.Error, UnicodeEncodeError) as error:
+            raise ValueError("content_base64 must be valid base64") from error
+        return value
+
+    @model_validator(mode="after")
+    def _validate_size(self) -> "SandboxReadFileResult":
+        if len(self.content_bytes()) != self.size_bytes:
+            raise ValueError("size_bytes does not match decoded content")
+        return self
+
+    def content_bytes(self) -> bytes:
+        return base64.b64decode(self.content_base64.encode("ascii"), validate=True)
+
+
+class WorkflowSandboxUnavailableError(RuntimeError):
+    """The Sandbox cannot serve an operation because its provider resource is unavailable."""
+
+
+class WorkflowSandboxLostError(WorkflowSandboxUnavailableError):
+    """The provider confirmed that this managed Sandbox no longer exists.
+
+    ``before_start`` says the failed call never reached the Sandbox: even an at-most-once call did
+    not run, so it can be retried once the Sandbox is replaced.
+    """
+
+    def __init__(self, *args: object, before_start: bool = False) -> None:
+        super().__init__(*args)
+        self.before_start = before_start
+
+
+class WorkflowSandboxCommandPreparationError(RuntimeError):
+    """A Sandbox command did not run because preparing it failed, for example renewing the
+    credentials it runs with.
+
+    A driver raises it before the command starts. The Sandbox itself is still there, so the
+    operation that needed it fails, and the Session goes on. A later command can succeed unless
+    ``retryable`` is false: preparing it is refused for good, for example the credentials.
+    """
+
+    retryable: bool = True
+
+
+SANDBOX_PROVISIONING_FAILED = "sandbox_provisioning_failed"
+
+
+class SandboxHelperError(RuntimeError):
+    """The packaged sandbox helper could not run an operation or answered with no valid result."""
+
+
+class _HelperNotStartedError(SandboxHelperError):
+    """The sandbox could not start the interpreter a helper or its request staging runs in."""
+
+    def __init__(self, result: SandboxExecuteResult) -> None:
+        super().__init__(f"sandbox helper could not start (exit code {result.exit_code})")
+        self.result = result
+
+
+def sandbox_provisioning_failure_message(error: SandboxProvisioningError) -> str:
+    """Tell the model that the operation never ran, and whether trying again can help."""
+
+    outcome = (
+        "The next sandbox operation tries to create it again."
+        if error.retryable
+        else "Trying again is unlikely to help."
+    )
+    return (
+        f"The sandbox could not be created ({error.stage} failed), so this call did not run. "
+        f"{outcome}"
+    )
+
+
+def build_sandbox_provisioning_failure(
+    error: SandboxProvisioningError, *, tool: str
+) -> ToolExecutionFailed:
+    return build_tool_execution_failure(
+        sandbox_provisioning_failure_message(error),
+        code=SANDBOX_PROVISIONING_FAILED,
+        retryable=error.retryable,
+        details={"tool": tool, "stage": error.stage},
+    )
+
+
+def sandbox_command_preparation_failure_message(
+    error: WorkflowSandboxCommandPreparationError,
+) -> str:
+    """Tell the model that the operation never ran, and whether retrying can help."""
+
+    if not error.retryable:
+        return (
+            f"The sandbox could not prepare this call ({error}), so it did not run. "
+            "Retrying will not help: tell the user."
+        )
+    return (
+        f"The sandbox could not prepare this call ({error}), so it did not run. "
+        "It is safe to retry."
+    )
+
+
+def build_sandbox_command_preparation_failure(
+    error: WorkflowSandboxCommandPreparationError, *, tool: str
+) -> ToolExecutionFailed:
+    return build_tool_execution_failure(
+        sandbox_command_preparation_failure_message(error),
+        code="tool_execution_unavailable",
+        retryable=error.retryable,
+        details={"tool": tool},
+    )
+
+
+def build_sandbox_lost_failure(
+    *,
+    tool: FilesystemToolName,
+    retry_mode: SandboxToolRetryMode,
+    replaces_on_loss: bool,
+    before_start: bool = False,
+) -> ToolExecutionFailed:
+    """One failure for a confirmed loss.
+
+    The message and `retryable` follow `replaces_on_loss`, not the instantaneous
+    replacement state: with parallel calls the state can already describe a later
+    generation, but a root always replaces at the next operation and a borrowed
+    sandbox never does. A call lost `before_start` never reached the sandbox: even an
+    at-most-once one did not run, so its outcome is known and it is safe to call again.
+    """
+
+    if before_start:
+        retry_mode = "retry_safe"
+    details: dict[str, JsonValue] = {"tool": tool}
+    if retry_mode == "at_most_once":
+        details["outcome"] = "unknown"
+    return build_tool_execution_failure(
+        sandbox_lost_message(replaces_on_loss=replaces_on_loss, before_start=before_start),
+        code="sandbox_lost",
+        retryable=replaces_on_loss and retry_mode == "retry_safe",
+        details=details,
+    )
+
+
+_FILE_NOT_FOUND_ERROR_TYPE = "FileNotFoundError"
+
+
+class SandboxFileNotFoundError(FileNotFoundError):
+    """A sandbox file that does not exist: a retry cannot make it appear."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(errno.ENOENT, "No such file in the sandbox", path)
+
+
+@contextlib.contextmanager
+def raising_file_not_found(path: str) -> Iterator[None]:
+    """Raise `SandboxFileNotFoundError` for a missing file, whether the read ran in the calling
+    process or behind Temporal, where the error arrives as an activity failure of its type.
+
+    Every driver then reports a missing file the same way.
+    """
+
+    try:
+        yield
+    except SandboxFileNotFoundError:
+        raise
+    except Exception as error:
+        cause = error.__cause__ if is_activity_error(error) else error
+        if application_error_type(cause) == _FILE_NOT_FOUND_ERROR_TYPE:
+            raise SandboxFileNotFoundError(path) from error
+        raise
+
+
+def fail_invalid_image_data(result: ToolExecutionResult) -> ToolExecutionResult:
+    """Fail a result whose image data is not valid base64, and keep its output.
+
+    A host's secret redaction masks each match in a tool's JSON result, also in image data.
+    A completion refuses such an image, and each later completion of the session carries
+    it, so the result fails before the image enters the session.
+    """
+    for block in result.content:
+        if not isinstance(block, core_protocol.ImageContentBlock):
+            continue
+        try:
+            base64.b64decode(block.data, validate=True)
+        except binascii.Error:
+            return ToolExecutionFailed(
+                failure=ToolFailure(
+                    code="invalid_image_data",
+                    message=(
+                        f"The sandbox host changed the {block.mime_type} image data, so it is "
+                        "not valid base64. Secret redaction changes it when a part of the data "
+                        "matches a sandbox secret."
+                    ),
+                    details={"mime_type": block.mime_type},
+                ),
+                output=result.output,
+            )
+    return result
+
+
+class SandboxPort(Protocol):
+    """Adapt an existing managed sandbox without leaking its framework models."""
+
+    @property
+    def workspace(self) -> str: ...
+
+    async def execute(
+        self,
+        request: SandboxExecuteRequest,
+    ) -> SandboxExecuteResult: ...
+
+    async def read_file(
+        self,
+        request: SandboxReadFileRequest,
+    ) -> SandboxReadFileResult:
+        """Read one sandbox file; raise `FileNotFoundError` when it does not exist."""
+        ...
+
+
+class BorrowedSandboxPort(SandboxPort, Protocol):
+    """A host-owned sandbox, always present, that also reports its replacement state.
+
+    It satisfies both `SandboxPort` (its `workspace` is always a `str`) and
+    `ReplacementAwareSandboxPort`, so a host adapter can be passed to either.
+    """
+
+    @property
+    def is_ready(self) -> bool: ...
+
+    @property
+    def replacement_pending(self) -> bool: ...
+
+    @property
+    def replaces_on_loss(self) -> bool: ...
+
+
+class ReplacementAwareSandboxPort(Protocol):
+    """A `SandboxPort` that also reports its replacement state.
+
+    `SandboxTools` and the background-process transport take this port. After a
+    confirmed loss they read `replacement_pending` to avoid provisioning a replacement
+    from a cleanup path, and `replaces_on_loss` to tell the model whether a retry can
+    succeed on a new workspace. Unlike the base port, `workspace` may be `None` while no
+    sandbox is provisioned.
+    """
+
+    @property
+    def workspace(self) -> str | None: ...
+
+    @property
+    def is_ready(self) -> bool: ...
+
+    @property
+    def replacement_pending(self) -> bool: ...
+
+    @property
+    def replaces_on_loss(self) -> bool: ...
+
+    async def execute(
+        self,
+        request: SandboxExecuteRequest,
+    ) -> SandboxExecuteResult: ...
+
+    async def read_file(
+        self,
+        request: SandboxReadFileRequest,
+    ) -> SandboxReadFileResult:
+        """Read one sandbox file; raise `FileNotFoundError` when it does not exist."""
+        ...
+
+
+class SandboxCalls(Protocol):
+    """How the host a sandbox runs under names a helper request and reads a failed call."""
+
+    def request_file_name(self) -> str:
+        """A fresh name for a helper request staged in a sandbox file."""
+        ...
+
+    def tool_failure(
+        self,
+        error: Exception,
+        *,
+        tool: FilesystemToolName,
+        retry_mode: SandboxToolRetryMode,
+        replaces_on_loss: bool,
+    ) -> ToolExecutionFailed | None:
+        """The tool failure for a sandbox call that ``error`` ended, or None to let it propagate."""
+        ...
+
+
+class InProcessSandboxCalls:
+    """Sandbox calls that run in the calling process, where a failure propagates as raised."""
+
+    def request_file_name(self) -> str:
+        return request_file_name(random.SystemRandom())
+
+    def tool_failure(
+        self,
+        error: Exception,
+        *,
+        tool: FilesystemToolName,
+        retry_mode: SandboxToolRetryMode,
+        replaces_on_loss: bool,
+    ) -> ToolExecutionFailed | None:
+        # A provider driver raises `WorkflowSandboxLostError`, which is no `SandboxLostError`:
+        # `is_sandbox_lost_error` matches both.
+        if not is_sandbox_lost_error(error):
+            return None
+        return build_sandbox_lost_failure(
+            tool=tool, retry_mode=retry_mode, replaces_on_loss=replaces_on_loss
+        )
+
+
+IN_PROCESS_SANDBOX_CALLS = InProcessSandboxCalls()
+
+
+class SandboxHelperRoute(SandboxToolExecutor):
+    """Run the helper installed in one Session sandbox, installing it first when it is missing."""
+
+    def __init__(
+        self,
+        sandbox: ReplacementAwareSandboxPort,
+        settings: SandboxTransportSettings,
+        *,
+        reads_partial_results: bool,
+        calls: SandboxCalls,
+        command_environment: core_protocol.CommandEnvironment | None = None,
+    ) -> None:
+        self._sandbox = sandbox
+        self._settings = settings
+        self._reads_partial_results = reads_partial_results
+        self._calls = calls
+        # The Windows shell the Session's command environment names, which Core describes to
+        # the model: `bash` runs in it, as background processes do.
+        self._windows_shell: str | None = (
+            command_environment.mode
+            if isinstance(
+                command_environment,
+                core_protocol.GitBashCommandEnvironment
+                | core_protocol.PowerShellCommandEnvironment,
+            )
+            else None
+        )
+        self._requests = HelperRequestTransport(sandbox, calls=calls)
+
+    async def execute(self, request: SandboxToolRequest) -> ToolExecutionResult:
+        """Execute one helper operation with adapter-owned workspace context."""
+
+        effective_arguments = dict(request.arguments)
+        execution_timeout_seconds: int | None = None
+        helper_timeout_seconds = request.timeout_seconds
+        if request.operation == "bash" and helper_timeout_seconds is None:
+            helper_timeout_seconds = UNSET_BASH_TIMEOUT_SECONDS
+        if helper_timeout_seconds is not None:
+            effective_arguments["timeout_seconds"] = helper_timeout_seconds
+            execution_timeout_seconds = (
+                helper_timeout_seconds + self._settings.transport_reserve_seconds
+            )
+        workspace = self._sandbox.workspace
+        if workspace is None:
+            raise WorkflowSandboxUnavailableError("No sandbox is configured")
+        # A call whose clients see its result entry asks the helper for its partial results, when
+        # the sandbox reads them (`SandboxPartialResultsReader`); an operation that has none to show
+        # ignores the request.
+        partial_results = call_partial_results_target() if self._reads_partial_results else None
+        payload: dict[str, JsonValue] = {
+            **effective_arguments,
+            "workspace": workspace,
+            "sandbox": True,
+            **({"partial_results": True} if partial_results is not None else {}),
+            **(
+                {"command_environment": self._windows_shell}
+                if request.operation == "bash" and self._windows_shell is not None
+                else {}
+            ),
+        }
+        # Whether the operation may have run: staging the request and installing the helper
+        # come before it.
+        operation_may_have_run = False
+        try:
+            async with self._requests.command(request.operation, payload, cwd=workspace) as command:
+                operation_may_have_run = True
+                try:
+                    # Only the command that asked the helper for frames reads them.
+                    with show_command_partial_results_at(partial_results):
+                        result = await self._requests.execute(
+                            SandboxExecuteRequest(
+                                command=command,
+                                operation_name=request.name,
+                                arguments=effective_arguments,
+                                cwd=workspace,
+                                timeout_seconds=execution_timeout_seconds,
+                                retry_mode=request.retry_mode,
+                                stop_process_group_on_cancel=True,
+                            )
+                        )
+                except HelperInstallError as error:
+                    # The install runs before the operation: it fails as a staging step does.
+                    operation_may_have_run = False
+                    # The install's own error keeps its cause: on an activity error, Temporal's
+                    # cause says whether the install was cancelled or the sandbox unavailable.
+                    raise error.cause from error.cause.__cause__
+                except WorkflowSandboxLostError as error:
+                    return build_sandbox_lost_failure(
+                        tool=request.name,
+                        retry_mode=request.retry_mode,
+                        replaces_on_loss=self._sandbox.replaces_on_loss,
+                        before_start=error.before_start,
+                    )
+                except Exception as error:
+                    failure = self._calls.tool_failure(
+                        error,
+                        tool=request.name,
+                        retry_mode=request.retry_mode,
+                        replaces_on_loss=self._sandbox.replaces_on_loss,
+                    )
+                    if failure is None:
+                        raise
+                    return failure
+        except WorkflowSandboxLostError as error:
+            return build_sandbox_lost_failure(
+                tool=request.name,
+                retry_mode="retry_safe",
+                replaces_on_loss=self._sandbox.replaces_on_loss,
+                before_start=error.before_start,
+            )
+        except SandboxProvisioningError as error:
+            return build_sandbox_provisioning_failure(error, tool=request.name)
+        except WorkflowSandboxCommandPreparationError as error:
+            # Raised before the command started, so even an at-most-once call can be retried.
+            return build_sandbox_command_preparation_failure(error, tool=request.name)
+        except _HelperNotStartedError as error:
+            # Staging a large request, or installing the helper, runs the same interpreter as
+            # the helper.
+            return _build_helper_not_started_failure(error.result)
+        except Exception as error:
+            if operation_may_have_run:
+                # The helper run's own error, which the host let propagate.
+                raise
+            # Staging the request or installing the helper failed, so the helper never started.
+            failure = self._calls.tool_failure(
+                error,
+                tool=request.name,
+                retry_mode="retry_safe",
+                replaces_on_loss=self._sandbox.replaces_on_loss,
+            )
+            if failure is None:
+                raise
+            return failure
+        if result.exit_code != 0:
+            logger.warning(
+                "Sandbox helper exited before reporting a result",
+                exit_code=result.exit_code,
+                operation=request.operation,
+                tool=request.name,
+                error_type="SandboxHelperExited",
+            )
+            if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
+                return _build_helper_not_started_failure(result)
+            return _build_helper_exit_failure(result, retry_mode=request.retry_mode)
+        try:
+            return fail_invalid_image_data(
+                ToolExecutionResultAdapter.validate_json(result.stdout).model_copy(
+                    update={"process_state_update": None}
+                )
+            )
+        except ValueError as error:
+            logger.warning(
+                "Sandbox helper returned an invalid response",
+                operation=request.operation,
+                tool=request.name,
+                error_type="SandboxHelperInvalidResponse",
+            )
+            return _build_helper_invalid_response_failure(error, retry_mode=request.retry_mode)
+
+
+class _SandboxCommandPort(Protocol):
+    @property
+    def is_ready(self) -> bool: ...
+
+    @property
+    def replacement_pending(self) -> bool: ...
+
+    async def execute(
+        self,
+        request: SandboxExecuteRequest,
+    ) -> SandboxExecuteResult: ...
+
+
+class HelperRequestTransport:
+    """Run helper commands in one sandbox, installing the helper there when it is missing.
+
+    The helper source goes to a sandbox once, with the install command; each helper run then
+    sends only its operation and request. A sandbox that lost the helper, for example one
+    replaced or restored from a checkpoint, gets it again at its next run.
+
+    Linux caps a single command-line argument at 128 KiB, and some hosts pass the
+    whole command as one `bash -c` argument, so a request is inline only while the
+    whole helper command fits `HELPER_COMMAND_BUDGET_BYTES`; a larger one is streamed
+    into a private file instead. The file lives as long as the `command()` block, so a
+    retried helper run reads it again; it is removed when the block exits.
+    """
+
+    def __init__(self, sandbox: _SandboxCommandPort, *, calls: SandboxCalls) -> None:
+        self._sandbox = sandbox
+        self._helper_command = build_helper_run_command()
+        self._calls = calls
+        # Built here, so a helper source that does not match its digest fails the Session open,
+        # not a tool call.
+        self._install_command = build_helper_install_command()
+        # Calls of this transport that find no helper at the same time install it once; another
+        # transport on the same sandbox may install concurrently, and the install tolerates that.
+        self._install_lock = asyncio.Lock()
+        self._installs = 0
+
+    async def execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult:
+        """Run one helper command; when the sandbox has no helper, install it and run it again.
+
+        A run that finds no helper, or a damaged one, exits before the operation starts, so
+        running it again is safe, even for an at-most-once call. Calls that find no helper at
+        the same time install it once when that install succeeds; after a failed install, each
+        waiting call tries its own. An install that fails raises `HelperInstallError`: the
+        operation did not run. The host installs a second time, since another install of the
+        same helper can replace a damaged copy while this run reads it; a helper still not found
+        then raises `_HelperNotInstalledError`.
+        """
+
+        # Read before the run: a run that started before another call's install runs again
+        # without installing.
+        installs = self._installs
+        result = await self._sandbox.execute(request)
+        for _ in range(_HELPER_INSTALL_ATTEMPTS):
+            if not _found_no_helper(result):
+                return result
+            async with self._install_lock:
+                # Another call installed the helper after this run started: run again first.
+                if self._installs == installs:
+                    await self._install(request.cwd)
+                    self._installs += 1
+            installs = self._installs
+            result = await self._sandbox.execute(request)
+        if _found_no_helper(result):
+            stderr = result.stderr[: sandbox_helpers.MAX_PROCESS_OUTPUT_BYTES].strip()
+            raise _HelperNotInstalledError(
+                "sandbox could not run its tool helper once installed; the sandbox must "
+                f"keep its files between commands: {stderr}"
+            )
+        return result
+
+    async def _install(self, cwd: str) -> None:
+        try:
+            # The install asks the helper for no frames, whatever the run it serves asked.
+            with show_command_partial_results_at(None):
+                await self._run_host_step(
+                    self._install_command,
+                    cwd,
+                    operation_name=HELPER_INSTALL_OPERATION_NAME,
+                    purpose="install its tool helper",
+                    refused_exit_code=_INSTALL_FAILED_EXIT_CODE,
+                )
+        except Exception as error:
+            raise HelperInstallError(error) from None
+
+    @contextlib.asynccontextmanager
+    async def command(
+        self, operation: str, payload: dict[str, JsonValue], *, cwd: str
+    ) -> AsyncIterator[str]:
+        """Yield the helper command for `payload`, staging the request if needed.
+
+        A failure while staging raises before the block runs, so callers can tell
+        it from a failure of the helper run itself.
+        """
+
+        encoded = encode_helper_request(payload)
+        prefix = f"{self._helper_command} {shlex.quote(operation)}"
+        inline = f"{prefix} --request-base64 {encoded}"
+        if len(inline.encode()) <= HELPER_COMMAND_BUDGET_BYTES:
+            yield inline
+            return
+        name = self._calls.request_file_name()
+        try:
+            path = await self._store_request(name, encoded, cwd)
+            yield f"{prefix} --request-file {shlex.quote(path)}"
+        finally:
+            await self._remove_request(name, cwd)
+
+    async def _store_request(self, name: str, encoded: str, cwd: str) -> str:
+        """Stream a large request into a private sandbox file and return its path.
+
+        The host names the file, so a retried step rewrites the same file and a
+        failed one can still be removed by name. Staging commands do not carry the
+        helper source, so each chunk fills what is left of the command budget.
+        """
+
+        first = encoded[: _staging_chunk_bytes(_CREATE_REQUEST_FILE, name)]
+        created = await self._run_request_step(
+            _python_command(_CREATE_REQUEST_FILE, name, first), cwd
+        )
+        path = created.stdout.strip()
+        if not path:
+            raise WorkflowSandboxCommandPreparationError(
+                "sandbox could not store a tool request: no file path returned"
+            )
+        # Size every later chunk for the longest offset, so the chunks do not shift.
+        chunk_bytes = _staging_chunk_bytes(_WRITE_REQUEST_CHUNK, path, str(len(encoded)))
+        for offset in range(len(first), len(encoded), chunk_bytes):
+            chunk = encoded[offset : offset + chunk_bytes]
+            await self._run_request_step(
+                _python_command(_WRITE_REQUEST_CHUNK, path, str(offset), chunk), cwd
+            )
+        return path
+
+    async def _remove_request(self, name: str, cwd: str) -> None:
+        if self._sandbox.replacement_pending or not self._sandbox.is_ready:
+            # The file is gone with a lost generation, or was never written because provisioning
+            # failed. Cleanup must not create a sandbox.
+            return
+        # Best effort: the file sits in the sandbox's temporary directory.
+        try:
+            await self._run_request_step(_python_command(_REMOVE_REQUEST_FILE, name), cwd)
+        except Exception as error:
+            if not (is_activity_error(error) or isinstance(error, RuntimeError)):
+                raise
+
+    async def _run_request_step(self, command: str, cwd: str) -> SandboxExecuteResult:
+        return await self._run_host_step(
+            command,
+            cwd,
+            operation_name="sandbox_helper.store_request",
+            purpose="store a tool request",
+        )
+
+    async def _run_host_step(
+        self,
+        command: str,
+        cwd: str,
+        *,
+        operation_name: str,
+        purpose: str,
+        refused_exit_code: int | None = None,
+    ) -> SandboxExecuteResult:
+        """Run a step that prepares a helper run; raise when it fails, as the run cannot start.
+
+        An exit with `refused_exit_code` raises `_HelperNotInstalledError`, not retryable.
+        """
+
+        result = await self._sandbox.execute(
+            SandboxExecuteRequest(
+                command=command,
+                operation_name=operation_name,
+                arguments={},
+                cwd=cwd,
+                timeout_seconds=_HOST_STEP_TIMEOUT_SECONDS,
+                retry_mode="retry_safe",
+            )
+        )
+        if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
+            raise _HelperNotStartedError(result)
+        if result.exit_code != 0:
+            stderr = result.stderr[: sandbox_helpers.MAX_PROCESS_OUTPUT_BYTES]
+            message = (
+                f"sandbox could not {purpose}: "
+                f"exit code {result.exit_code}: {stderr or '<empty stderr>'}"
+            )
+            if result.exit_code == refused_exit_code:
+                # The next attempt would be refused the same way.
+                raise _HelperNotInstalledError(message)
+            raise WorkflowSandboxCommandPreparationError(message)
+        return result
+
+
+class SandboxTools:
+    """Bind every Core filesystem built-in to one managed sandbox."""
+
+    def __init__(
+        self,
+        sandbox: ReplacementAwareSandboxPort,
+        settings: SandboxTransportSettings | None = None,
+        bash_guard: BashCommandGuard | None = None,
+        reads_partial_results: bool = False,
+        command_environment: core_protocol.CommandEnvironment | None = None,
+        *,
+        calls: SandboxCalls,
+    ) -> None:
+        resolved_settings = settings or SandboxTransportSettings()
+        helper = SandboxHelperRoute(
+            sandbox,
+            resolved_settings,
+            reads_partial_results=reads_partial_results,
+            command_environment=command_environment,
+            calls=calls,
+        )
+        self._handlers = build_sandbox_tool_handlers(helper, bash_guard=bash_guard)
+        self._filesystem = SandboxFilesystemHandler(helper)
+
+    @property
+    def handlers(
+        self,
+    ) -> dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler]:
+        return dict(self._handlers)
+
+    @property
+    def filesystem(self) -> SandboxFilesystemHandler:
+        return self._filesystem
+
+
+HELPER_COMMAND_PREFIX = "python3 -I -S -c "
+"""How every helper command the host sends to the sandbox starts, its script quoted after it.
+
+`-I -S`: the sandbox's `python3` may be a project's, so the helper loads nothing from the
+workspace, the environment or that interpreter's packages, only the standard library and the
+helper's own directories. A sandbox that runs the helpers on an interpreter of its own, in
+place of the image's ``python3``, replaces this prefix: see `helper_command_on`.
+"""
+
+IMAGE_HARNESS_DIRECTORY = "/opt/mistralai-vibe-harness"
+"""Where a sandbox image installs the harness, so the helper runs with no install:
+`pip install --no-deps --target /opt/mistralai-vibe-harness mistralai-vibe-harness==<version>`.
+
+The image's helper runs only at the harness version the worker runs; any other gets this
+version installed in the sandbox's temporary directory.
+"""
+
+
+@functools.cache
+def build_helper_run_command() -> str:
+    """Build the command that runs the helper installed in the sandbox; the operation and its
+    request follow it.
+
+    It assumes the helper is there and imports it, so the command stays under 1 KiB. It
+    runs the first helper whose `BUNDLE_DIGEST` is this host's, the same sources, in this order:
+
+    - The one in the interpreter's own packages, when the interpreter is one a sandbox names
+      for the helper, as the local host names the worker's (see `helper_command_on`). The
+      image's `python3` loads no packages of its own.
+    - The one the image installed in `IMAGE_HARNESS_DIRECTORY`.
+    - Otherwise the copy this host installed in the sandbox's temporary directory. Nothing
+      checks who else can write there, so on a host shared with other OS users that directory
+      can hold code another user planted before any install; keeping them out is the
+      sandbox's job (see `_HELPER_HOME`).
+
+    A sandbox with neither, or with a copy that lost a file the call loads, exits with
+    `installed_helper.NOT_INSTALLED_EXIT_CODE` before the operation starts.
+    """
+
+    return _python_command(_helper_home_script() + _run_helper_script())
+
+
+@functools.cache
+def build_helper_install_command() -> str:
+    """Build the command that installs the helper source in the sandbox, once per helper digest.
+
+    Built once per process: reading, checking and compressing the helper sources takes about
+    30 ms, inside the Workflow task.
+    """
+
+    bundle = sandbox_helpers.source_bundle()
+    if sandbox_helpers.compute_bundle_digest(bundle) != sandbox_helpers.BUNDLE_DIGEST:
+        raise RuntimeError("sandbox helper source does not match its declared digest")
+    command = _python_command(
+        _helper_home_script() + _INSTALL_HELPER, sandbox_helpers.encode_source_archive(bundle)
+    )
+    if len(command.encode()) > HELPER_COMMAND_BUDGET_BYTES:
+        raise RuntimeError(
+            f"the sandbox helper install command is {len(command.encode())} bytes, over the "
+            f"{HELPER_COMMAND_BUDGET_BYTES}-byte command budget"
+        )
+    return command
+
+
+@functools.cache
+def build_helper_preinstall_command() -> str:
+    """Build the command that installs the helper while a provider readies a new sandbox.
+
+    It does nothing when the image's helper in `IMAGE_HARNESS_DIRECTORY` has this host's digest.
+    It always exits 0. If the install fails, the first tool call installs the helper.
+    It is one shell group, so a command chained before it with `&&` keeps its own failure.
+    """
+
+    # The line the wheel's build stamps in the image's copy (see `_bundle.build_digest_update`).
+    image_helper = f"{IMAGE_HARNESS_DIRECTORY}/mistralai/vibe/harness/sandbox_helpers/__init__.py"
+    image_digest = f'BUNDLE_DIGEST = "{sandbox_helpers.BUNDLE_DIGEST}"'
+    return (
+        f"{{ {{ grep -qsF {shlex.quote(image_digest)} {shlex.quote(image_helper)}"
+        f" || {build_helper_install_command()}; }} >/dev/null 2>&1; true; }}"
+    )
+
+
+def _helper_home_script() -> str:
+    digest = sandbox_helpers.BUNDLE_DIGEST.removeprefix(_DIGEST_PREFIX)[:_HELPER_DIGEST_HEX_DIGITS]
+    return _HELPER_HOME + f'digest = "{digest}"\nhome = os.path.join(base, digest)\n'
+
+
+# Names the helper's directory in the sandbox's temporary directory. `base` is one directory per
+# sandbox user. Neither the install nor a run checks who else may write there: code that runs as
+# the sandbox user can change the helper anyway, so keeping other OS users out is the sandbox's
+# job, as with a private `TMPDIR` on a shared host. `home` is one directory per helper digest
+# (its first `_HELPER_DIGEST_HEX_DIGITS` hex digits), so each helper version gets its own. An
+# install never removes another version's copy: a worker of an earlier build may still run it in
+# the same sandbox. On Windows, `os.getuid` does not exist and `base` has no user suffix.
+_HELPER_HOME = """
+import os, sys, tempfile
+uid = os.getuid() if hasattr(os, "getuid") else None
+base = os.path.join(tempfile.gettempdir(), "sandbox-helpers" + ("" if uid is None else f"-{uid}"))
+"""
+
+# 64 bits of the digest tell helper versions apart; the command sends no more of it.
+_HELPER_DIGEST_HEX_DIGITS = 16
+_DIGEST_PREFIX = "sha256:"
+
+_HELPER_INSTALL_ATTEMPTS = 2
+
+HELPER_INSTALL_OPERATION_NAME = "sandbox_helper.install"
+"""The `operation_name` of the command that installs the helper in the sandbox."""
+
+# Python's exit when the install itself fails, as on a full disk: the next install would fail
+# the same way. A timeout or a kill exits with another code,
+# and a later install can succeed.
+_INSTALL_FAILED_EXIT_CODE = 1
+
+
+class _HelperNotInstalledError(WorkflowSandboxCommandPreparationError):
+    """The helper cannot run in this sandbox, and later calls would fail the same way.
+
+    The install itself failed (exit 1, as on a full disk), or a run
+    still found no helper after each install.
+    """
+
+    retryable = False
+
+
+class HelperInstallError(Exception):
+    """Installing the helper failed, so the helper run it served did not start.
+
+    `cause` is the install's own error. A caller maps it as a failure before the run: even an
+    at-most-once call did not run.
+    """
+
+    def __init__(self, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+# Tries the interpreter's own packages, then the image's harness directory, and runs the first
+# helper that carries this digest. Each miss forgets every `mistralai` module it imported and
+# the directory it added, so the next place's packages load from there alone. Then any failure
+# before the operation starts counts as no helper: a missing or broken copy.
+# TODO: an image copy that lost `sandbox_helpers/processes/` matches the digest here, so a
+# `process_*` call runs 3 times and installs twice, then fails with a message that names the
+# wrong cause.
+# `installed.run` then loads what the operation imports later, so a copy that lost one of those
+# files fails before the operation starts too.
+# A double-quoted literal: the script goes in single quotes on the shell command line.
+_NOT_INSTALLED_MESSAGE = json.dumps(installed_helper.NOT_INSTALLED_MESSAGE)
+
+
+def _run_helper_script() -> str:
+    start = len(_DIGEST_PREFIX)
+    return f"""
+for place in [], [{json.dumps(IMAGE_HARNESS_DIRECTORY)}]:
+    sys.path[:0] = place
+    try:
+        from mistralai.vibe.harness.sandbox_helpers import BUNDLE_DIGEST, installed
+        if BUNDLE_DIGEST[{start}:{start + _HELPER_DIGEST_HEX_DIGITS}] == digest:
+            break
+    except Exception:
+        pass
+    del sys.path[: len(place)]
+    for name in [n for n in sys.modules if n.split(".")[0] == "mistralai"]:
+        del sys.modules[name]
+else:
+    try:
+        sys.path.insert(0, home)
+        from mistralai.vibe.harness.sandbox_helpers import installed
+    except Exception as error:
+        sys.stderr.write({_NOT_INSTALLED_MESSAGE} + f" in {{home}}: {{error}}\\n")
+        raise SystemExit({installed_helper.NOT_INSTALLED_EXIT_CODE})
+raise SystemExit(installed.run())
+"""
+
+
+# Keeps `home` when its files are the sources it carries.
+# Otherwise writes them into a new directory and renames it to `home`, so a run never finds a
+# partial helper; a damaged `home` is moved aside first. When another install of the same digest
+# renamed first, its copy wins.
+_INSTALL_HELPER = """
+import base64, contextlib, json, shutil, zlib
+from pathlib import Path
+os.makedirs(base, 0o700, exist_ok=True)
+sources = json.loads(zlib.decompress(base64.urlsafe_b64decode(sys.argv[1])))
+def intact():
+    try:
+        return all(Path(home, p).read_bytes() == s.encode() for p, s in sources.items())
+    except OSError:
+        return False
+if not intact():
+    staging = tempfile.mkdtemp(dir=base)
+    damaged = None
+    try:
+        for relative_path, source in sources.items():
+            path = Path(staging, relative_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.encode())
+        if os.path.lexists(home) and not intact():
+            damaged = tempfile.mkdtemp(dir=base)
+            with contextlib.suppress(FileNotFoundError):
+                os.rename(home, os.path.join(damaged, "helper"))
+        try:
+            os.rename(staging, home)
+        except OSError:
+            if not intact():
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        if damaged is not None:
+            shutil.rmtree(damaged, ignore_errors=True)
+"""
+
+
+def _found_no_helper(result: SandboxExecuteResult) -> bool:
+    # The message as well as the code: running a command again after its operation ran would
+    # repeat an at-most-once call.
+    return (
+        result.exit_code == installed_helper.NOT_INSTALLED_EXIT_CODE
+        and installed_helper.NOT_INSTALLED_MESSAGE in result.stderr
+    )
+
+
+HELPER_COMMAND_BUDGET_BYTES = 120 * 1024
+"""The longest command the host sends to the sandbox, in bytes.
+
+Linux caps a single argument at 128 KiB, and some hosts pass the whole command as one
+`bash -c` argument; the install command carries the whole helper source. The budget
+leaves room under that cap for whatever the host wraps around the command. A request
+is inline only while the whole helper command fits; otherwise it is streamed into a
+file with staging commands that also fit.
+"""
+
+_HOST_STEP_TIMEOUT_SECONDS = 30
+
+# Creates (or, on a retry, truncates) the named file in the temporary directory,
+# readable only by the sandbox user, writes the first chunk of a request and
+# prints its path.
+_CREATE_REQUEST_FILE = """
+import os, sys, tempfile
+path = os.path.join(tempfile.gettempdir(), sys.argv[1])
+flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+with os.fdopen(os.open(path, flags, 0o600), "w", encoding="ascii") as handle:
+    handle.write(sys.argv[2])
+sys.stdout.write(path)
+"""
+
+_REMOVE_REQUEST_FILE = """
+import contextlib, os, sys, tempfile
+with contextlib.suppress(FileNotFoundError):
+    os.unlink(os.path.join(tempfile.gettempdir(), sys.argv[1]))
+"""
+
+# Writes one later chunk at its offset, so a retried step does not duplicate it.
+_WRITE_REQUEST_CHUNK = """
+import sys
+with open(sys.argv[1], "r+", encoding="ascii") as handle:
+    handle.seek(int(sys.argv[2]))
+    handle.write(sys.argv[3])
+"""
+
+
+_STAGING_SCRIPTS = (_CREATE_REQUEST_FILE, _REMOVE_REQUEST_FILE, _WRITE_REQUEST_CHUNK)
+
+
+def _python_command(script: str, *arguments: str) -> str:
+    return HELPER_COMMAND_PREFIX + shlex.join([_compact(script), *arguments])
+
+
+def _compact(script: str) -> str:
+    """Return ``script`` with one space per indentation level in place of four, and no blank
+    line around it, so each command carries fewer bytes; the source keeps the readable form.
+
+    The scripts indent by multiples of four spaces and hold no multi-line string literal.
+    """
+
+    lines = []
+    for line in script.strip("\n").splitlines():
+        code = line.lstrip(" ")
+        lines.append(" " * ((len(line) - len(code)) // 4) + code)
+    return "\n".join(lines)
+
+
+def helper_command_on(python: str, command: str) -> str:
+    """Return ``command`` run on the interpreter ``python`` in place of the image's `python3`,
+    when the host built it to install or run the helper, or to stage a request.
+
+    ``python`` is one the sandbox names for the helper, such as the worker's own, so the
+    helper in its own packages runs. Any other command comes back unchanged.
+    """
+
+    if not is_helper_command(command):
+        return command
+    return f"{shlex.quote(python)} -I -c {command.removeprefix(HELPER_COMMAND_PREFIX)}"
+
+
+def is_helper_command(command: str) -> bool:
+    """Whether the host built ``command`` to install or run the helper, or to stage a request.
+
+    It matches the host's own trusted scripts, not the ``HELPER_COMMAND_PREFIX`` they start
+    with, so a command of the agent's own that starts the same way is never taken for a helper.
+    """
+
+    if command == build_helper_install_command():
+        return True
+    if command.startswith(f"{build_helper_run_command()} "):
+        return True
+    return any(command.startswith(_python_command(script) + " ") for script in _STAGING_SCRIPTS)
+
+
+def _staging_chunk_bytes(script: str, *arguments: str) -> int:
+    """Return how many request bytes one more argument can carry within the budget.
+
+    Encoded requests are URL-safe base64, which `shlex` leaves unquoted, so the
+    chunk adds its own length plus one separating space.
+    """
+    room = HELPER_COMMAND_BUDGET_BYTES - len(_python_command(script, *arguments).encode()) - 1
+    if room <= 0:
+        raise WorkflowSandboxCommandPreparationError(
+            "sandbox could not store a tool request: request file path too long"
+        )
+    return room
+
+
+def request_file_name(rng: random.Random) -> str:
+    """A helper request file name drawn from ``rng``, which a Workflow host makes deterministic."""
+
+    # A neutral name keeps product words out of the helper argv (`pkill -f`).
+    return f"tool-request-{rng.getrandbits(128):032x}"
+
+
+def encode_helper_request(payload: dict[str, JsonValue]) -> str:
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(serialized).decode()
+
+
+def build_helper_command(
+    helper_command: str,
+    operation: str,
+    payload: dict[str, JsonValue],
+) -> str:
+    encoded = encode_helper_request(payload)
+    return f"{helper_command} {shlex.quote(operation)} --request-base64 {shlex.quote(encoded)}"
+
+
+_HELPER_NOT_STARTED_EXIT_CODES = frozenset({126, 127})
+_SHELL_SIGNAL_EXIT_OFFSET = 128
+_HELPER_STDERR_TAIL_CHARS = 2_000
+
+
+def _build_helper_not_started_failure(result: SandboxExecuteResult) -> ToolExecutionFailed:
+    """Report a helper the shell could not run, such as an image without python3.
+
+    Every sandbox tool fails the same way, so the call is not retryable; the Session goes on,
+    so the model can tell the user, and work that needs no sandbox can continue.
+    """
+
+    stderr = result.stderr[: sandbox_helpers.MAX_PROCESS_OUTPUT_BYTES]
+    return build_tool_execution_failure(
+        f"sandbox helper could not start (exit code {result.exit_code}):"
+        f" {stderr or '<empty stderr>'}. Trying again is unlikely to help.",
+        code="sandbox_helper_failed",
+        details={"exit_code": result.exit_code},
+    )
+
+
+def _build_helper_invalid_response_failure(
+    error: ValueError,
+    *,
+    retry_mode: SandboxToolRetryMode,
+) -> ToolExecutionFailed:
+    """Report a helper whose output is not a result as a tool failure, as a helper that exited is.
+
+    The helper ran, so the command may have too: only a retry-safe call is said to be safe to retry.
+    """
+
+    return _failure_after_the_helper_ran(
+        f"The sandbox helper running this tool returned an invalid response: {error}.",
+        retry_mode=retry_mode,
+    )
+
+
+def _failure_after_the_helper_ran(
+    message: str,
+    *,
+    retry_mode: SandboxToolRetryMode,
+    details: JsonValue = None,
+) -> ToolExecutionFailed:
+    """A helper failure once the helper ran: the command may have too, so only a retry-safe call
+    may be retried, and the message says so."""
+
+    if retry_mode == "at_most_once":
+        message += " The command's effects are unknown."
+    else:
+        message += " It is safe to retry."
+    return build_tool_execution_failure(
+        message,
+        code="sandbox_helper_failed",
+        retryable=retry_mode == "retry_safe",
+        details=details,
+    )
+
+
+def _decode_exit_signal(exit_code: int) -> tuple[int, str | None] | None:
+    """Return the signal that ended the helper and its name, or None for an ordinary exit.
+
+    The local route reports a signal as a negative return code, while a sandbox shell
+    reports it as 128 plus the signal number. A code above 128 that maps to no known
+    signal, such as 255 from `exit(-1)`, is an ordinary exit.
+    """
+
+    if exit_code < 0:
+        return -exit_code, _local_signal_name(-exit_code)
+    shell_signal = exit_code - _SHELL_SIGNAL_EXIT_OFFSET
+    if shell_signal > 0 and (name := _shell_signal_name(shell_signal)) is not None:
+        return shell_signal, name
+    return None
+
+
+# The signals whose numbers Linux and macOS share. A Windows host knows only a few signals, some
+# under other numbers (22 is SIGABRT there), but the sandbox shell it reads runs Linux or Git Bash.
+_POSIX_SIGNAL_NAMES = {
+    1: "SIGHUP",
+    2: "SIGINT",
+    3: "SIGQUIT",
+    4: "SIGILL",
+    5: "SIGTRAP",
+    6: "SIGABRT",
+    8: "SIGFPE",
+    9: "SIGKILL",
+    11: "SIGSEGV",
+    13: "SIGPIPE",
+    14: "SIGALRM",
+    15: "SIGTERM",
+}
+_SIGKILL = 9
+_HOST_IS_POSIX = sys.platform != "win32"
+
+
+def _local_signal_name(signal_number: int) -> str | None:
+    """Name a signal that ended a process of this host."""
+    try:
+        return signal.Signals(signal_number).name
+    except ValueError:
+        return _POSIX_SIGNAL_NAMES.get(signal_number)
+
+
+def _shell_signal_name(signal_number: int) -> str | None:
+    """Name a signal that a sandbox shell reports, with the POSIX numbers first.
+
+    A POSIX host also names its own other signals, such as Linux's SIGUSR1; a Windows host
+    does not, as its numbers are not the shell's.
+    """
+    if (name := _POSIX_SIGNAL_NAMES.get(signal_number)) is not None:
+        return name
+    if not _HOST_IS_POSIX:
+        return None
+    try:
+        return signal.Signals(signal_number).name
+    except ValueError:
+        return None
+
+
+def _build_helper_exit_failure(
+    result: SandboxExecuteResult,
+    *,
+    retry_mode: SandboxToolRetryMode,
+) -> ToolExecutionFailed:
+    """Report a helper process that died before reporting a result as a tool failure.
+
+    The helper prints its JSON result and exits 0 even when the command fails, so a
+    nonzero exit means the helper itself did not finish: the sandbox shell closed, a
+    command such as `pkill -f` killed it, or the helper crashed. The tool call failed,
+    not the Session, so the model gets the error and can choose another approach.
+    """
+
+    decoded = _decode_exit_signal(result.exit_code)
+    if decoded is None:
+        stderr = result.stderr.strip()[-_HELPER_STDERR_TAIL_CHARS:] or "<empty stderr>"
+        message = (
+            f"The sandbox helper running this tool exited with code {result.exit_code}: {stderr}."
+        )
+    else:
+        signal_number, signal_name = decoded
+        message = (
+            f"The sandbox helper running this tool was killed by"
+            f" {signal_name or f'signal {signal_number}'}"
+            f" (exit code {result.exit_code})"
+        )
+        if signal_number == _SIGKILL:
+            message += (
+                ", most likely by the sandbox running out of memory or by a command that killed it."
+            )
+        else:
+            message += ", most likely by a command that killed it."
+    return _failure_after_the_helper_ran(
+        message, retry_mode=retry_mode, details={"exit_code": result.exit_code}
+    )
+
+
+__all__ = [
+    "MAX_TRANSPORT_RESERVE_SECONDS",
+    "IN_PROCESS_SANDBOX_CALLS",
+    "SANDBOX_ADAPTER_SLACK_SECONDS",
+    "BashCommandGuard",
+    "BorrowedSandboxPort",
+    "HELPER_INSTALL_OPERATION_NAME",
+    "HelperInstallError",
+    "HelperRequestTransport",
+    "ReplacementAwareSandboxPort",
+    "SANDBOX_PROVISIONING_FAILED",
+    "InProcessSandboxCalls",
+    "SandboxCalls",
+    "SandboxFileNotFoundError",
+    "SandboxHelperRoute",
+    "SandboxPort",
+    "SandboxExecuteRequest",
+    "SandboxExecuteResult",
+    "SandboxTransportSettings",
+    "SandboxReadFileRequest",
+    "SandboxReadFileResult",
+    "SandboxHelperError",
+    "WorkflowSandboxCommandPreparationError",
+    "WorkflowSandboxLostError",
+    "WorkflowSandboxUnavailableError",
+    "SandboxTools",
+    "build_helper_command",
+    "build_sandbox_lost_failure",
+    "build_sandbox_command_preparation_failure",
+    "sandbox_command_preparation_failure_message",
+    "build_sandbox_provisioning_failure",
+    "build_helper_install_command",
+    "build_helper_run_command",
+    "fail_invalid_image_data",
+    "raising_file_not_found",
+    "request_file_name",
+    "sandbox_provisioning_failure_message",
+]

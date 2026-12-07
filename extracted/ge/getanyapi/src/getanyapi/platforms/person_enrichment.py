@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -3289,7 +3290,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.aviato", dict(input), options
         )
-        return RunResult[PersonEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentAviatoData)
 
     def bettercontact(
         self,
@@ -3310,7 +3311,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.bettercontact", dict(input), options
         )
-        return RunResult[PersonEnrichmentBettercontactData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentBettercontactData)
 
     def crustdata_v3(
         self,
@@ -3331,7 +3332,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.crustdata_v3", dict(input), options
         )
-        return RunResult[PersonEnrichmentCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentCrustdataV3Data)
 
     def datalegion(
         self,
@@ -3353,7 +3354,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.datalegion", dict(input), options
         )
-        return RunResult[PersonEnrichmentDatalegionData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentDatalegionData)
 
     def fullenrich_bulk(
         self,
@@ -3375,7 +3376,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_bulk", dict(input), options
         )
-        return RunResult[PersonEnrichmentFullenrichBulkData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentFullenrichBulkData)
 
     def fullenrich_reverse_email(
         self,
@@ -3396,7 +3397,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_reverse_email", dict(input), options
         )
-        return RunResult[PersonEnrichmentFullenrichReverseEmailData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentFullenrichReverseEmailData)
 
     def lusha(
         self,
@@ -3415,7 +3416,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.lusha", dict(input), options
         )
-        return RunResult[PersonEnrichmentLushaData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentLushaData)
 
     def peopledatalabs(
         self,
@@ -3435,7 +3436,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.peopledatalabs", dict(input), options
         )
-        return RunResult[PersonEnrichmentPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentPeopledatalabsData)
 
     def prospeo(
         self,
@@ -3458,7 +3459,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.prospeo", dict(input), options
         )
-        return RunResult[PersonEnrichmentProspeoData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentProspeoData)
 
     def quickenrich(
         self,
@@ -3478,7 +3479,7 @@ class PersonEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.quickenrich", dict(input), options
         )
-        return RunResult[PersonEnrichmentQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentQuickenrichData)
 
 
 class AsyncPersonEnrichmentNamespace:
@@ -3506,7 +3507,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.aviato", dict(input), options
         )
-        return RunResult[PersonEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentAviatoData)
 
     async def bettercontact(
         self,
@@ -3527,7 +3528,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.bettercontact", dict(input), options
         )
-        return RunResult[PersonEnrichmentBettercontactData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentBettercontactData)
 
     async def crustdata_v3(
         self,
@@ -3548,7 +3549,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.crustdata_v3", dict(input), options
         )
-        return RunResult[PersonEnrichmentCrustdataV3Data].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentCrustdataV3Data)
 
     async def datalegion(
         self,
@@ -3570,7 +3571,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.datalegion", dict(input), options
         )
-        return RunResult[PersonEnrichmentDatalegionData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentDatalegionData)
 
     async def fullenrich_bulk(
         self,
@@ -3592,7 +3593,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_bulk", dict(input), options
         )
-        return RunResult[PersonEnrichmentFullenrichBulkData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentFullenrichBulkData)
 
     async def fullenrich_reverse_email(
         self,
@@ -3613,7 +3614,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_reverse_email", dict(input), options
         )
-        return RunResult[PersonEnrichmentFullenrichReverseEmailData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentFullenrichReverseEmailData)
 
     async def lusha(
         self,
@@ -3632,7 +3633,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.lusha", dict(input), options
         )
-        return RunResult[PersonEnrichmentLushaData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentLushaData)
 
     async def peopledatalabs(
         self,
@@ -3652,7 +3653,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.peopledatalabs", dict(input), options
         )
-        return RunResult[PersonEnrichmentPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentPeopledatalabsData)
 
     async def prospeo(
         self,
@@ -3675,7 +3676,7 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.prospeo", dict(input), options
         )
-        return RunResult[PersonEnrichmentProspeoData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentProspeoData)
 
     async def quickenrich(
         self,
@@ -3695,4 +3696,4 @@ class AsyncPersonEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.quickenrich", dict(input), options
         )
-        return RunResult[PersonEnrichmentQuickenrichData].model_validate(raw)
+        return parse_run_result(raw, PersonEnrichmentQuickenrichData)

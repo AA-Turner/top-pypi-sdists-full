@@ -108,7 +108,7 @@ RUN_LIMITS = {"tag_nodes_per_round", "topic_min_pages", "runner_calls_per_day", 
               "investigation_quota_points", "quota_floor_percent", "cheap_ceiling_percent", "depth_quota_points",
               "depth_workers", "depth_pages_per_slot", "depth_slot_minutes",
               "investigations_per_night", "skill_pages_per_night", "abstract_rounds_per_night",
-              "summaries_per_round", "translations_per_round", "tags_per_round"}
+              "summaries_per_round", "translations_per_round", "tags_per_round", "policies_per_round"}
 # Evidence-sizing limits decide what a prepared task holds, so they are hashed.
 # A new default limit belongs in one of the two sets: unclassified it is hashed, and
 # every task the release before it prepared is parked "Task input changed" (2026-11-17,
@@ -206,6 +206,15 @@ def _inputs(root, task, directory, *, handler):
                 if item.get("role") == "evidence-index" and key == "file":
                     paths.update(child for child in path.parent.rglob("*") if child.is_file())
     return {str(path): _input_hash(root, path) for path in sorted(paths)}
+
+
+def _inputs_changed(root, task):
+    """True when a pending task can no longer be submitted: what it was prepared from changed."""
+    inputs = _inputs(root, task["task"], Path(task["directory"]), handler=task["handler"])
+    # Older tasks also saved unrelated notebook files; apply today's input scope.
+    return (any(not _input_matches(root, task, Path(path), digest)
+                for path, digest in task["inputs"].items() if path in inputs)
+            or task["source_view"] != _source_view(root, task["task"], handler=task["handler"]))
 
 
 def _audit_progress(task):
@@ -444,6 +453,13 @@ def _skip_stalled(root):
     stall = read_json(state_path(root, STALLED), {})
     if not stall:
         return []
+    from .native_round import ONBOARDING_STEPS, defer_onboarding
+    step = stall.get("step")
+    if step in ONBOARDING_STEPS:
+        defer_onboarding(root, at=stall.get("at") or service.now().isoformat(),
+                         seconds=stall.get("timings", {}).get(step))
+        state_path(root, STALLED).unlink()
+        return []
     state_path(root, STALLED).unlink()
     cursor = read_json(state_path(root, "round.json"), {})
     if not stall.get("record") and cursor:
@@ -472,7 +488,14 @@ def _stall_hold(root):
     count = cursor.get("unnamed_stalls", 0)
     if count < STALL_HOLD_AFTER:
         return ""
-    if service.now() - datetime.fromisoformat(cursor["unnamed_stall_at"]) >= timedelta(hours=STALL_HOLD_HOURS):
+    from .native_round import ONBOARDING_STEPS, UPKEEP, defer_onboarding
+    expired = service.now() - datetime.fromisoformat(cursor["unnamed_stall_at"]) >= timedelta(hours=STALL_HOLD_HOURS)
+    onboarding = cursor.get("unnamed_stall_step") in ONBOARDING_STEPS
+    if onboarding and not expired and "onboarding" not in read_json(state_path(root, UPKEEP), {}):
+        defer_onboarding(root, at=cursor["unnamed_stall_at"])
+    if expired or onboarding:
+        if onboarding:
+            _held(root, "")
         for key in ("unnamed_stalls", "unnamed_stall_step", "unnamed_stall_at"):
             cursor.pop(key, None)
         write_json(state_path(root, "round.json"), cursor)
@@ -537,7 +560,7 @@ def _next_task(root, *, scheduled, discard, own=False, in_round=False):
         stall_notices = _skip_stalled(root)
         if hold := _stall_hold(root):
             _held(root, hold)
-            return {"outcome": "done", "reason": hold, "notices": stall_notices}
+            return {"outcome": "done", "reason": hold, "notices": stall_notices, "held": True}
         cursor = read_json(state_path(root, "round.json"), {})
         previous = read_json(state_path(root, f"tasks/{cursor['pending']}/task.json"), {}) if cursor.get("pending") else {}
         notices = stall_notices
@@ -656,7 +679,8 @@ def _next_round(root, cursor, *, scheduled, notices, driven=False):
                 return {"outcome": "done", "reason": "round done", "notices": notices}
             return {"outcome": "done", "reason": reason, "notices": notices}
     if not cursor or cursor.get("done"):
-        progress_step("starting a new round")
+        if translation_only:
+            progress_step(native_round.ROUND_START)
         cursor = (native_round.prepare_translation_round(root, config, scheduled=scheduled) if translation_only
                   else native_round.prepare(root, config, scheduled=scheduled))
         if cursor.get("reason"):
@@ -751,7 +775,10 @@ def _new_task(root, cursor, config, meter, notices, *, translation_only=False, m
         shutil.rmtree(directory)
         write_json(state_path(root, "round.json"), cursor)
         runner.scrub_finished_tasks(directory.parent)
-        return {"outcome": "done", "reason": prepared["stop"] if prepared else stop_reason or "round done", "notices": notices}
+        reason = prepared["stop"] if prepared else stop_reason or "round done"
+        partial = cursor.get("run", {}).get("upkeep_deferred") if cursor.get("done") else None
+        return {"outcome": "done", "reason": reason, "notices": notices,
+                **({"partial_reason": partial} if partial else {})}
     if prepared["phase"] in ("daily-investigation", "daily-update") and "investigation_left" in cursor:
         cursor["investigation_left"] -= 1
     run, _ = _reserve(root, prepared["phase"], 1, meter, moment=service.now())
@@ -781,6 +808,12 @@ def _resume(root, cursor, task, *, discard, scheduled=False):
         _accept(root, cursor, task, committed if committed is not None else _recovered_result(root, task))
     elif service.now() - datetime.fromisoformat(task["created_at"]) > timedelta(days=1):
         return _discard(root, cursor, task, "stale: older than the daily window")
+    elif scheduled and task.get("status") == "pending" and _inputs_changed(root, task):
+        # 2026-11-23: its submit can only fail "Task input changed", and handing it back made
+        # every 15-minute turn of a night submit it again. It is parked and the round goes on.
+        task.setdefault("refusals", [])
+        _park(root, task, "its input changed after it was prepared", cursor=cursor)
+        return [f"Parked {task['id']}: its input changed after it was prepared"]
     return []
 
 
@@ -998,11 +1031,7 @@ def _submit(root, task_id, *, usage):
             return _accept(root, cursor, task, committed)
         if _promoted(root, task):
             return _accept(root, cursor, task, _recovered_result(root, task))
-        inputs = _inputs(root, task["task"], Path(task["directory"]), handler=task["handler"])
-        # Older tasks also saved unrelated notebook files; apply today's input scope.
-        if (any(not _input_matches(root, task, Path(path), digest)
-                for path, digest in task["inputs"].items() if path in inputs)
-                or task["source_view"] != _source_view(root, task["task"], handler=task["handler"])):
+        if _inputs_changed(root, task):
             raise TaskFault("Task input changed; preserve the current notebook. Run co rem next --discard")
         result = _check_submission(root, task)
         if result.get("outcome") in ("refused", "parked"):
@@ -1034,7 +1063,7 @@ def _submission_output(task):
             raise RemError("Output must be a regular file within the one-megabyte limit")
         output["result"] = json.dumps({key: path.read_text(encoding="utf-8") if path.is_file() else ""
                                        for key, path in files.items()}, ensure_ascii=False)
-    elif task["handler"] in ("sessions", "translate", "same-person", "draft", "tag"):
+    elif task["handler"] in ("sessions", "translate", "same-person", "draft", "tag", "policy"):
         if not candidate.is_file():
             raise RemError(f"Write the output file: {candidate}")
         output["result"] = (json.dumps(read_json(candidate, None), ensure_ascii=False) if candidate.suffix == ".json"
@@ -1210,7 +1239,7 @@ def _batch_material(task, items):
     return [item for item in items if item.get("role") != "page"]
 
 
-def _park(root, task, why):
+def _park(root, task, why, *, cursor=None):
     """Set the task aside for a later day, recorded with its reasons; the round moves on."""
     from .catchup import number
     from .refusals import material_sources, remember_refusal, short_cause
@@ -1227,7 +1256,7 @@ def _park(root, task, why):
         items = task["task"].get("items", [])
         remember_refusal(root, task["record"], material_sources(items), reason, stage="parked", parked=True,
                          candidate=candidate, material=_batch_material(task, items))
-    _discard(root, read_json(state_path(root, "round.json"), {}), task, reason, outcome="parked",
+    _discard(root, cursor if cursor is not None else read_json(state_path(root, "round.json"), {}), task, reason, outcome="parked",
              refusals=[refusal[:300] for refusal in task["refusals"]], record=task.get("record"),
              candidate=candidate, parked_night=number(root), cause=cause)
     _leave_job(root, task)
@@ -1451,7 +1480,7 @@ def _offer_review(root, task):
 
 
 def _source_view(root, task, *, handler):
-    if handler in ("extract", "translate", "sessions", "draft", "tag"):
+    if handler in ("extract", "translate", "sessions", "draft", "tag", "policy"):
         return None
     from .reader_model import _source_ids, cited_context, later_in_threads
     items = [*task.get("items", []), *task.get("prior_items", [])]

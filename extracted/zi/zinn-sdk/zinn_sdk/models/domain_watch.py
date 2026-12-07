@@ -34,12 +34,17 @@ class DomainWatch:
             expire". Render it as unknown; a client that treats it as a far-future date shows a customer a reassuring answer
             we never received.
         days_until_expiry (int | None | Unset): Whole days, or `null` when `expires_at` is unknown.
+        certificate_expires_at (datetime.datetime | None | Unset): When the HTTPS security certificate the name serves
+            runs out, from a verified handshake at the last check (P7-264). `null` means no verifying certificate answered
+            (no website on the name, or an invalid certificate), never "expired".
         registrar (str | Unset): As the registry reports it. Empty when redacted or not yet read.
         nameservers (list[str] | Unset):
         status (list[str] | Unset): The EPP status set — `clientHold`, `redemptionPeriod`, `pendingDelete`, …
         last_checked_at (datetime.datetime | None | Unset): When the registry last answered. ⛔ Every value on this row
             is a snapshot of the outside world taken at this instant, so it is never rendered without this beside it
             (§2.36).
+        check_failing (bool | Unset): True when the most recent attempt to read the registry failed. Every registry
+            value above is then a stale snapshot, and the domain is shown as "cannot check", never as healthy (P7-264).
     """
 
     id: UUID
@@ -52,10 +57,12 @@ class DomainWatch:
     muted_until: datetime.datetime | None | Unset = UNSET
     expires_at: datetime.datetime | None | Unset = UNSET
     days_until_expiry: int | None | Unset = UNSET
+    certificate_expires_at: datetime.datetime | None | Unset = UNSET
     registrar: str | Unset = UNSET
     nameservers: list[str] | Unset = UNSET
     status: list[str] | Unset = UNSET
     last_checked_at: datetime.datetime | None | Unset = UNSET
+    check_failing: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,6 +114,14 @@ class DomainWatch:
         else:
             days_until_expiry = self.days_until_expiry
 
+        certificate_expires_at: None | str | Unset
+        if isinstance(self.certificate_expires_at, Unset):
+            certificate_expires_at = UNSET
+        elif isinstance(self.certificate_expires_at, datetime.datetime):
+            certificate_expires_at = self.certificate_expires_at.isoformat()
+        else:
+            certificate_expires_at = self.certificate_expires_at
+
         registrar = self.registrar
 
         nameservers: list[str] | Unset = UNSET
@@ -124,6 +139,8 @@ class DomainWatch:
             last_checked_at = self.last_checked_at.isoformat()
         else:
             last_checked_at = self.last_checked_at
+
+        check_failing = self.check_failing
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -146,6 +163,8 @@ class DomainWatch:
             field_dict["expires_at"] = expires_at
         if days_until_expiry is not UNSET:
             field_dict["days_until_expiry"] = days_until_expiry
+        if certificate_expires_at is not UNSET:
+            field_dict["certificate_expires_at"] = certificate_expires_at
         if registrar is not UNSET:
             field_dict["registrar"] = registrar
         if nameservers is not UNSET:
@@ -154,6 +173,8 @@ class DomainWatch:
             field_dict["status"] = status
         if last_checked_at is not UNSET:
             field_dict["last_checked_at"] = last_checked_at
+        if check_failing is not UNSET:
+            field_dict["check_failing"] = check_failing
 
         return field_dict
 
@@ -247,6 +268,23 @@ class DomainWatch:
 
         days_until_expiry = _parse_days_until_expiry(d.pop("days_until_expiry", UNSET))
 
+        def _parse_certificate_expires_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                certificate_expires_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return certificate_expires_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        certificate_expires_at = _parse_certificate_expires_at(d.pop("certificate_expires_at", UNSET))
+
         registrar = d.pop("registrar", UNSET)
 
         nameservers = cast(list[str], d.pop("nameservers", UNSET))
@@ -270,6 +308,8 @@ class DomainWatch:
 
         last_checked_at = _parse_last_checked_at(d.pop("last_checked_at", UNSET))
 
+        check_failing = d.pop("check_failing", UNSET)
+
         domain_watch = cls(
             id=id,
             fqdn=fqdn,
@@ -281,10 +321,12 @@ class DomainWatch:
             muted_until=muted_until,
             expires_at=expires_at,
             days_until_expiry=days_until_expiry,
+            certificate_expires_at=certificate_expires_at,
             registrar=registrar,
             nameservers=nameservers,
             status=status,
             last_checked_at=last_checked_at,
+            check_failing=check_failing,
         )
 
         domain_watch.additional_properties = d

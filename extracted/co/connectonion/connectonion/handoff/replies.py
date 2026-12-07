@@ -185,8 +185,32 @@ _CHANGED = "this code is cut off or has a typo; copy it again, character for cha
 # 1.9.6rc45: no handoff transport change; the recipient installs this release too.
 # 1.9.6rc46: no handoff transport change; the recipient installs this release too.
 # 1.9.6rc47: no handoff transport change; the recipient installs this release too.
+# 1.9.6rc48: no handoff transport change; the recipient installs this release too.
 # 1.9.6: no handoff transport change; the recipient installs this release too.
-MIN_VERSION = "1.9.6"
+# 1.9.7rc1: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc2: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc3: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc4: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc5: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc6: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc8: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc13: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc14: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc15: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc17: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc18: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc19: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc20: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc21: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc22: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc23: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc35: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc36: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc37: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc38: no handoff transport change; the recipient installs this release too.
+# 1.9.7rc39: no handoff transport change; the recipient installs this release too.
+# 1.9.7: no handoff transport change; the recipient installs this release too.
+MIN_VERSION = "1.9.7"
 # From the floor's own tag, so what runs is the script that was released, not whatever main has now.
 INSTALLER = f"https://raw.githubusercontent.com/openonion/connectonion/v{MIN_VERSION}/install.sh"
 

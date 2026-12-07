@@ -17,6 +17,12 @@ from pathlib import Path
 
 import pytest
 
+from .fakes import needs_posix_shell
+
+# Every test here but the role-list check runs one of the bash scripts, so the
+# module skips on Windows as a whole.
+pytestmark = needs_posix_shell
+
 _SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 _WRITER = _SCRIPTS / "write_team_mcp_configs.sh"
 _QA_BROWSER = _SCRIPTS / "qa_browser.sh"
@@ -33,10 +39,6 @@ _ALL_SERVERS = [
     "mcp-gee-sweet-oauth",
     "mcp-gee-sweet-sa",
     "playwright",
-    "playwright-1",
-    "playwright-2",
-    "playwright-3",
-    "playwright-4",
 ]
 
 # None: no role config; `make team-<name>` launches without --strict-mcp-config.
@@ -135,6 +137,17 @@ def test_lane_server_points_at_its_own_worktree(written):
     assert entry["env"]["TOKEN_PATH"] == f"{worktree}/token.json"
 
 
+def test_every_gee_sweet_server_registers_every_tool(written):
+    # #1364: unset ENABLED_TOOLS loads only `default`, and QA covers every tool.
+    root, _ = written
+    servers = _load(root / ".claude/mcp-configs/team.mcp.json")
+    gee_sweet = {k: v for k, v in servers.items() if k.startswith("mcp-gee-sweet-")}
+    assert gee_sweet
+    assert {k: v["env"].get("ENABLED_TOOLS") for k, v in gee_sweet.items()} == dict.fromkeys(
+        gee_sweet, "all"
+    )
+
+
 def _qa_browser(*args: str, **env: str) -> str:
     result = subprocess.run(
         ["bash", str(_QA_BROWSER), *args],
@@ -146,35 +159,23 @@ def _qa_browser(*args: str, **env: str) -> str:
     return result.stdout.strip()
 
 
-def test_every_playwright_server_uses_one_pinned_package(written):
-    # A range or @latest lets each `npx` resolve on its own, and the shards' tab
-    # protocol was verified against one specific version (#1410).
+def test_the_playwright_server_uses_the_pinned_package(written):
+    # A range or @latest lets each session's `npx` resolve on its own, and
+    # setup_team.sh pre-installs exactly this version (#1410).
     root, _ = written
     package = _qa_browser("mcp-package")
     assert re.fullmatch(r"@playwright/mcp@\d+\.\d+\.\d+", package)
     team = _load(root / ".claude/mcp-configs/team.mcp.json")
-    for key in [k for k in team if k.startswith("playwright")]:
-        assert team[key]["command"] == "npx"
-        assert team[key]["args"][:2] == ["-y", package]
+    assert [k for k in team if k.startswith("playwright")] == ["playwright"]
+    assert team["playwright"]["command"] == "npx"
+    # Its own per-directory profile, not the shared QA browser: shards drive
+    # that through scripts/qa_browser_drive.py.
+    assert team["playwright"]["args"] == ["-y", package]
 
 
-def test_shard_playwright_servers_attach_to_the_shared_browser(written):
-    root, _ = written
-    endpoint = _qa_browser("endpoint")
-    team = _load(root / ".claude/mcp-configs/team.mcp.json")
-    for k in range(1, 5):
-        assert team[f"playwright-{k}"]["args"][2:] == ["--cdp-endpoint", endpoint]
-    # The default server keeps its own per-directory profile.
-    assert team["playwright"]["args"][2:] == []
-
-
-def test_shared_browser_endpoint_is_loopback_and_honors_the_port_override(tmp_path):
+def test_shared_browser_endpoint_is_loopback_and_honors_the_port_override():
     assert _qa_browser("endpoint", QA_BROWSER_PORT="9333") == "http://127.0.0.1:9333"
     assert _qa_browser("endpoint", QA_BROWSER_PORT="9444") == "http://127.0.0.1:9444"
-    result = _run(tmp_path, _setup_team_roles(), env={"QA_BROWSER_PORT": "9444"})
-    assert result.returncode == 0, result.stderr
-    team = _load(tmp_path / ".claude/mcp-configs/team.mcp.json")
-    assert team["playwright-1"]["args"][-1] == "http://127.0.0.1:9444"
 
 
 def test_qa_browser_rejects_an_unknown_command():
@@ -205,9 +206,9 @@ def _free_port() -> int:
 
 @pytest.fixture
 def browser_env(tmp_path):
-    """A copy of qa_browser.sh under tmp_path/scripts (so its repo root, and the
-    .mcp.json it reads, is tmp_path), a fake Chrome, and a private cache dir.
-    Runs from tmp_path, so a relative cache path can't land in the checkout."""
+    """A copy of qa_browser.sh under tmp_path/scripts, a fake Chrome, and a
+    private cache dir. Runs from tmp_path, so a relative cache path can't land
+    in the checkout."""
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     script = scripts / "qa_browser.sh"
@@ -304,7 +305,7 @@ def test_a_profile_prefix_is_not_mistaken_for_its_own(browser_env):
     assert status.returncode == 1
 
 
-def test_start_on_a_port_another_browser_holds_says_to_rerun_setup(browser_env):
+def test_start_on_a_port_another_browser_holds_says_to_pick_another_port(browser_env):
     run, tmp = browser_env
     port = _free_port()
     assert (
@@ -313,44 +314,13 @@ def test_start_on_a_port_another_browser_holds_says_to_rerun_setup(browser_env):
     )
     clash = run("start", QA_BROWSER_PORT=str(port), QA_BROWSER_PROFILE=_profile(tmp, "b"))
     assert clash.returncode == 1
-    assert "setup_team.sh" in clash.stderr
-
-
-def test_start_warns_when_the_mcp_config_names_another_port(browser_env):
-    run, tmp = browser_env
-    port = _free_port()
-    (tmp / ".mcp.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "playwright-1": {"args": ["-y", "x", "--cdp-endpoint", "http://127.0.0.1:1"]}
-                }
-            }
-        )
-    )
-    started = run("start", QA_BROWSER_PORT=str(port), QA_BROWSER_PROFILE=_profile(tmp, "a"))
-    assert started.returncode == 0
-    assert "attach to http://127.0.0.1:1, not" in started.stderr
-    (tmp / ".mcp.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "playwright-1": {
-                        "args": ["-y", "x", "--cdp-endpoint", f"http://127.0.0.1:{port}"]
-                    }
-                }
-            }
-        )
-    )
-    status = run("status", QA_BROWSER_PORT=str(port), QA_BROWSER_PROFILE=_profile(tmp, "a"))
-    assert status.returncode == 0
-    assert "warning" not in status.stderr
+    assert "QA_BROWSER_PORT" in clash.stderr
 
 
 @pytest.mark.parametrize("config", [None, {"mcpServers": {}}], ids=["no-mcp-json", "no-endpoint"])
-def test_start_and_status_succeed_when_the_config_names_no_endpoint(browser_env, config):
-    # Kit's round-2 repro: a .mcp.json written before playwright-<k> existed
-    # made every start/status exit 1 after reporting success.
+def test_start_and_status_succeed_whatever_the_mcp_config(browser_env, config):
+    # Kit's round-2 repro (#1410): reading .mcp.json for the endpoint once made
+    # every start/status exit 1 after reporting success. Nothing reads it now.
     run, tmp = browser_env
     if config is not None:
         (tmp / ".mcp.json").write_text(json.dumps(config))
@@ -369,6 +339,92 @@ def test_a_relative_xdg_cache_home_is_ignored(browser_env):
     assert result.returncode == 0, result.stderr
     assert f"profile {tmp / 'home' / '.cache' / 'mcp-gee-sweet' / 'qa-browser'}" in result.stdout
     assert not (tmp / "relative").exists()
+
+
+_OPEN_SHIM = """\
+#!/bin/bash
+# Stands in for macOS `open -g -n -a <app> ... --args ...`: starts the app's
+# binary in the background and records its pid for the lsof stand-in.
+echo "$*" > "$SHIM_STATE/open-argv"
+app=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -a) app="$2"; shift 2 ;;
+    --stdout | --stderr) shift 2 ;;
+    --args) shift; args=("$@"); break ;;
+    *) shift ;;
+  esac
+done
+bin="$(ls "$app/Contents/MacOS/"* | head -n 1)"
+nohup "$bin" "${args[@]}" >/dev/null 2>&1 &
+echo $! > "$SHIM_STATE/chrome-pid"
+"""
+
+
+@pytest.fixture
+def mac_launch(browser_env):
+    """browser_env, but on the macOS `open` path: the fake Chrome sits inside an
+    .app bundle, and PATH stand-ins report Darwin, launch it as `open` would,
+    and name it as the port's listener as lsof would."""
+    run, tmp = browser_env
+    binary = tmp / "Fake.app" / "Contents" / "MacOS" / "Fake"
+    binary.parent.mkdir(parents=True)
+    shutil.copy(tmp / "fake-chrome", binary)
+    binary.chmod(0o755)
+    shims = tmp / "shims"
+    shims.mkdir()
+    state = tmp / "shim-state"
+    state.mkdir()
+    for name, body in {
+        "uname": "#!/bin/bash\necho Darwin\n",
+        "open": _OPEN_SHIM,
+        "lsof": '#!/bin/bash\ncat "$SHIM_STATE/chrome-pid" 2>/dev/null\n',
+    }.items():
+        (shims / name).write_text(body)
+        (shims / name).chmod(0o755)
+    env = {
+        "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+        "SHIM_STATE": str(state),
+        "QA_BROWSER_CHROME": str(binary),
+        "QA_BROWSER_PORT": str(_free_port()),
+        "QA_BROWSER_PROFILE": _profile(tmp, "mac"),
+    }
+    try:
+        yield (lambda *args: run(*args, **env)), tmp, state
+    finally:
+        subprocess.run(["pkill", "-f", str(binary)], capture_output=True)
+
+
+def _pid_file(tmp: Path, port: str) -> Path:
+    return tmp / "home" / "Library" / "Caches" / "mcp-gee-sweet" / f"qa-browser-{port}.pid"
+
+
+def test_mac_start_launches_through_open_in_the_background_and_records_chrome(mac_launch):
+    run, tmp, state = mac_launch
+    started = run("start")
+    assert started.returncode == 0, started.stderr
+    argv = (state / "open-argv").read_text()
+    assert argv.startswith("-g -n -a ") and "--no-startup-window" in argv
+    chrome_pid = (state / "chrome-pid").read_text().strip()
+    port = argv.split("--remote-debugging-port=")[1].split()[0]
+    assert _pid_file(tmp, port).read_text().strip() == chrome_pid
+    assert run("status").returncode == 0
+    assert run("stop").stdout.strip() == "QA browser stopped"
+    assert run("status").returncode == 1
+
+
+def test_a_browser_with_no_pid_record_is_found_by_its_listener(mac_launch):
+    # Rio's round-1 case on PR #1738: a start that timed out on the `open`
+    # path recorded nothing, and Chrome came up afterwards.
+    run, tmp, state = mac_launch
+    assert run("start").returncode == 0
+    port = (state / "open-argv").read_text().split("--remote-debugging-port=")[1].split()[0]
+    _pid_file(tmp, port).unlink()
+    assert run("status").returncode == 0
+    assert "already running" in run("start").stdout
+    assert run("stop").stdout.strip() == "QA browser stopped"
+    assert run("status").returncode == 1
 
 
 def test_root_and_worktree_mcp_json_are_the_combined_config(written):

@@ -9,11 +9,15 @@ import httpx
 
 from fireworks.training.sdk._core import _exceptions
 from fireworks.training.sdk.errors import (
+    _free_tier_error,
     _is_serverless_gateway_url,
     _attach_training_error_source,
     _serverless_gateway_source_error,
 )
 from fireworks.training.sdk._core._qs import Querystring
+
+if TYPE_CHECKING:
+    from fireworks.lib.workload_identity import WorkloadIdentity, WorkloadIdentityAuth
 from fireworks.training.sdk._core._types import (
     NOT_GIVEN,
     Omit,
@@ -26,11 +30,16 @@ from fireworks.training.sdk._core._types import (
 from fireworks.training.sdk._core._utils import is_given, get_async_library
 from fireworks.training.sdk._core._compat import cached_property
 from fireworks.training.sdk._core._version import PROTOCOL_CLIENT_VERSION, __version__
+from fireworks.training.sdk._core._constants import ACCEPT_TRAINING_API_VALUE, ACCEPT_TRAINING_API_HEADER
 from fireworks.training.sdk._core._streaming import AsyncStream as AsyncStream
-from fireworks.training.sdk._core._exceptions import APIStatusError
+from fireworks.training.sdk._core._exceptions import TrainingError, APIStatusError
 from fireworks.training.sdk._core._base_client import DEFAULT_MAX_RETRIES, AsyncAPIClient
 from fireworks.training.sdk.types.client_config_response import ClientConfigResponse
-from fireworks.training.sdk._core.lib._auth_token_provider import AuthTokenProvider, ApiKeyAuthProvider
+from fireworks.training.sdk._core.lib._auth_token_provider import (
+    AuthTokenProvider,
+    ApiKeyAuthProvider,
+    WorkloadIdentityAuthProvider,
+)
 
 if TYPE_CHECKING:
     from fireworks.training.sdk._core.resources import futures, telemetry
@@ -60,11 +69,27 @@ def resolve_training_base_url(base_url: str | httpx.URL | None) -> str | httpx.U
     return base_url or "https://api.fireworks.ai/training/v1/serverless"
 
 
+def _is_free_tier_refusal(response: httpx.Response) -> bool:
+    """Whether a serverless gateway error response is a training-tier refusal."""
+    # lazy: the v2 wire module imports this client module for typing.
+    from fireworks.training.sdk._wire.transport import decode_error_response
+
+    try:
+        if not _is_serverless_gateway_url(response.request.url):
+            return False
+        decoded = decode_error_response(response)
+        body = decoded[1] if decoded is not None else response.json()
+        return _free_tier_error(body, status_code=response.status_code) is not None
+    except Exception:
+        return False
+
+
 class AsyncTrainingHTTPClient(AsyncAPIClient):
     def __init__(
         self,
         *,
         api_key: str | None = None,
+        workload_identity: WorkloadIdentity | WorkloadIdentityAuth | None = None,
         base_url: str | httpx.URL | None = None,
         timeout: Union[float, Timeout, None, NotGiven] = NOT_GIVEN,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -92,12 +117,20 @@ class AsyncTrainingHTTPClient(AsyncAPIClient):
 
         This automatically infers the `api_key` argument from the `FIREWORKS_API_KEY` environment variable if it is not provided.
         """
-        if _auth is not None:
-            self._auth = _auth
-        else:
-            self._auth = ApiKeyAuthProvider(api_key=api_key)
+        if api_key is not None and workload_identity is not None:
+            raise TrainingError("The api_key and workload_identity client options are mutually exclusive")
 
         base_url = resolve_training_base_url(base_url)
+
+        if _auth is not None:
+            self._auth = _auth
+        elif workload_identity is not None:
+            self._auth = WorkloadIdentityAuthProvider(
+                workload_identity,
+                base_url=base_url,
+            )
+        else:
+            self._auth = ApiKeyAuthProvider(api_key=api_key)
 
         super().__init__(
             version=__version__,
@@ -183,6 +216,7 @@ class AsyncTrainingHTTPClient(AsyncAPIClient):
         return {
             **super().default_headers,
             "X-Stainless-Async": f"async:{get_async_library()}",
+            ACCEPT_TRAINING_API_HEADER: ACCEPT_TRAINING_API_VALUE,
             **self._custom_headers,
         }
 
@@ -237,14 +271,42 @@ class AsyncTrainingHTTPClient(AsyncAPIClient):
     with_options = copy
 
     @override
+    def _make_status_error_from_response(self, response: httpx.Response) -> APIStatusError:
+        # lazy: the v2 wire module imports this client module for typing.
+        from fireworks.training.sdk._wire.transport import decode_error_response
+
+        decoded = decode_error_response(response)
+        if decoded is None:
+            return super()._make_status_error_from_response(response)
+        # A Training API v2 Error body: same exception class per status as v1.
+        err_msg, body, source = decoded
+        exc = self._make_status_error(err_msg, body=body, response=response)
+        _attach_training_error_source(exc, source)
+        return exc
+
+    @override
+    def _should_retry(self, response: httpx.Response) -> bool:
+        return not _is_free_tier_refusal(response) and super()._should_retry(response)
+
+    @override
     def _make_status_error(self, err_msg: str, *, body: object, response: httpx.Response) -> APIStatusError:
         exc = self._make_status_error_unclassified(err_msg, body=body, response=response)
+        free_tier_error = None
         try:
             if _is_serverless_gateway_url(response.request.url):
                 candidate = body if isinstance(body, Mapping) else response.json()
-                _attach_training_error_source(exc, _serverless_gateway_source_error(candidate))
+                source = _serverless_gateway_source_error(candidate)
+                _attach_training_error_source(exc, source)
+                free_tier_error = _free_tier_error(candidate, status_code=response.status_code)
+                if free_tier_error is not None:
+                    _attach_training_error_source(free_tier_error, source)
         except Exception:
             pass
+        if free_tier_error is not None:
+            # A tier refusal is not an HTTP-status retry candidate anywhere in
+            # the SDK: raise the typed error instead of returning an
+            # APIStatusError that future polling would retry on 400.
+            raise free_tier_error from None
         return exc
 
     def _make_status_error_unclassified(

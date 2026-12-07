@@ -45,6 +45,7 @@ from chalk.sql._internal.incremental import IncrementalSettings
 from chalk.sql._internal.integrations.bigquery import BigQuerySourceImpl
 from chalk.sql._internal.integrations.cloudsql import CloudSQLSourceImpl
 from chalk.sql._internal.integrations.databricks import DatabricksSourceImpl
+from chalk.sql._internal.integrations.iceberg import ICEBERG_WRITE_ONLY_MESSAGE, IcebergSource
 from chalk.sql._internal.integrations.mssql import MSSQLSourceImpl
 from chalk.sql._internal.integrations.mysql import MySQLSourceImpl
 from chalk.sql._internal.integrations.postgres import PostgreSQLSourceImpl
@@ -1568,7 +1569,16 @@ def _get_sql_glot(
                         )
                     )
                 source = possible_source
-    if source is None and not is_chalk_sql:
+    if isinstance(source, IcebergSource):
+        message = f"SQL file resolver refers to source '{source_name}'. {ICEBERG_WRITE_ONLY_MESSAGE}"
+        error_builder.add_diagnostic(
+            message=message,
+            code="232",
+            label="Write-only source",
+            range=error_builder.comment_range_by_key("source"),
+        )
+        errors.append(ResolverError(display=message, path=path, parameter=source_name))
+    elif source is None and not is_chalk_sql:
         message = (
             f"SQL file resolver refers to unrecognized source '{source_name}'. "
             f"Please refer to your source via its name on your Chalk dashboard, "

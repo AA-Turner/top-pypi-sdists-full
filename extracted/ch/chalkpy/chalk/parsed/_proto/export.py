@@ -34,6 +34,7 @@ from chalk.config.project_config import ProjectSettings, load_project_config
 from chalk.features import FeatureSetBase
 from chalk.features.resolver import RESOLVER_REGISTRY, ResolverRegistry
 from chalk.importer import CHALK_IMPORTER, import_all_files
+from chalk.integrations.iceberg import iceberg_write_to_source_name
 from chalk.ml.model_reference import MODEL_REFERENCE_REGISTRY
 from chalk.parsed._proto.global_variables import (
     get_function_capture_global_variable_values,
@@ -56,7 +57,7 @@ from chalk.queries.materialized_feature_view import MATERIALIZED_FEATURE_VIEW_RE
 from chalk.queries.named_query import NAMED_QUERY_REGISTRY
 from chalk.queries.scheduled_aggregate_backfill import SCHEDULED_AGGREGATE_BACKFILL_REGISTRY, AggregateBackfillTarget
 from chalk.queries.scheduled_query import CRON_QUERY_REGISTRY, lint_incremental_resolvers
-from chalk.sql._internal.sql_source import BaseSQLSource, TableIngestMixIn
+from chalk.sql._internal.sql_source import BaseSQLSource, SQLSourceKind, TableIngestMixIn
 from chalk.sql._internal.sql_source_group import SQLSourceGroup
 from chalk.stores.online_store_config import ONLINE_STORE_CONFIG_REGISTRY
 from chalk.streams import StreamSource
@@ -303,6 +304,7 @@ def export_from_registries(
         source_root=source_root,
     )
 
+    iceberg_source_names = {source.name for source in sql_source_registry if source.kind == SQLSourceKind.iceberg}
     crons: List[CronQuery] = []
     for cron in cron_query_registry.values():
         if cron.errors:
@@ -323,6 +325,14 @@ def export_from_registries(
             continue
 
         lint_incremental_resolvers(cron, resolver_registry)
+
+        try:
+            source_name = iceberg_write_to_source_name(cron.write_to)
+            if source_name is not None and source_name not in iceberg_source_names:
+                raise ValueError(f"No IcebergSource named '{source_name}' is declared in this project")
+        except ValueError as e:
+            failed_protos.append(build_failed_import(str(e), f"scheduled query '{cron.name}'"))
+            continue
 
         # Build resources proto from ResourceRequests if present
         resources_proto = None

@@ -65,6 +65,7 @@ from .types import PublicCatalogProductPropertiesServerlessJobsMemoryType
 from .types import PublicCatalogProductPropertiesApacheKafka
 from .types import PublicCatalogProductPropertiesAppleSilicon
 from .types import PublicCatalogProductPropertiesBlockStorage
+from .types import PublicCatalogProductPropertiesCockpit
 from .types import PublicCatalogProductPropertiesDedibox
 from .types import PublicCatalogProductPropertiesElasticMetal
 from .types import PublicCatalogProductPropertiesFileStorage
@@ -87,6 +88,7 @@ from .types import PublicCatalogProductPropertiesServerlessContainers
 from .types import PublicCatalogProductPropertiesServerlessFunctions
 from .types import PublicCatalogProductPropertiesServerlessJobs
 from .types import PublicCatalogProductPropertiesServerlessSqlDatabase
+from .types import PublicCatalogProductPropertiesSupportPlan
 from .types import PublicCatalogProductEnvironmentalImpactEstimation
 from .types import PublicCatalogProductLocality
 from .types import PublicCatalogProductPrice
@@ -155,6 +157,7 @@ __all__ = [
     "PublicCatalogProductPropertiesApacheKafka",
     "PublicCatalogProductPropertiesAppleSilicon",
     "PublicCatalogProductPropertiesBlockStorage",
+    "PublicCatalogProductPropertiesCockpit",
     "PublicCatalogProductPropertiesDedibox",
     "PublicCatalogProductPropertiesElasticMetal",
     "PublicCatalogProductPropertiesFileStorage",
@@ -177,6 +180,7 @@ __all__ = [
     "PublicCatalogProductPropertiesServerlessFunctions",
     "PublicCatalogProductPropertiesServerlessJobs",
     "PublicCatalogProductPropertiesServerlessSqlDatabase",
+    "PublicCatalogProductPropertiesSupportPlan",
     "PublicCatalogProductEnvironmentalImpactEstimation",
     "PublicCatalogProductLocality",
     "PublicCatalogProductPrice",

@@ -771,6 +771,12 @@ class Customers(BaseSDK):
         billing_details: Optional[
             Union[models.BillingDetailsParams, models.BillingDetailsParamsTypedDict]
         ] = None,
+        discounts: OptionalNullable[
+            Union[
+                List[models.UpdateCustomerDiscounts],
+                List[models.UpdateCustomerDiscountsTypedDict],
+            ]
+        ] = UNSET,
         new_customer_id: Optional[str] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -790,6 +796,7 @@ class Customers(BaseSDK):
         :param billing_controls:
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details stored on the linked Stripe customer. Requires a Stripe customer.
+        :param discounts: Replaces the customer-level discount (at most one), even before the customer has a paid subscription. Send null or [] to clear it, or omit to keep it. Subscription discounts are unchanged.
         :param new_customer_id: Your unique identifier for the customer
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -824,6 +831,9 @@ class Customers(BaseSDK):
             ),
             billing_details=utils.get_pydantic_model(
                 billing_details, Optional[models.BillingDetailsParams]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, OptionalNullable[List[models.UpdateCustomerDiscounts]]
             ),
             new_customer_id=new_customer_id,
         )
@@ -913,6 +923,12 @@ class Customers(BaseSDK):
         billing_details: Optional[
             Union[models.BillingDetailsParams, models.BillingDetailsParamsTypedDict]
         ] = None,
+        discounts: OptionalNullable[
+            Union[
+                List[models.UpdateCustomerDiscounts],
+                List[models.UpdateCustomerDiscountsTypedDict],
+            ]
+        ] = UNSET,
         new_customer_id: Optional[str] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -932,6 +948,7 @@ class Customers(BaseSDK):
         :param billing_controls:
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details stored on the linked Stripe customer. Requires a Stripe customer.
+        :param discounts: Replaces the customer-level discount (at most one), even before the customer has a paid subscription. Send null or [] to clear it, or omit to keep it. Subscription discounts are unchanged.
         :param new_customer_id: Your unique identifier for the customer
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -966,6 +983,9 @@ class Customers(BaseSDK):
             ),
             billing_details=utils.get_pydantic_model(
                 billing_details, Optional[models.BillingDetailsParams]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, OptionalNullable[List[models.UpdateCustomerDiscounts]]
             ),
             new_customer_id=new_customer_id,
         )

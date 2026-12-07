@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -411,7 +412,7 @@ class AhrefsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.backlinks", dict(input), options
         )
-        return RunResult[AhrefsBacklinksData].model_validate(raw)
+        return parse_run_result(raw, AhrefsBacklinksData)
 
     def keyword_ideas(
         self,
@@ -430,7 +431,7 @@ class AhrefsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.keyword_ideas", dict(input), options
         )
-        return RunResult[AhrefsKeywordIdeasData].model_validate(raw)
+        return parse_run_result(raw, AhrefsKeywordIdeasData)
 
     def keywords(
         self,
@@ -450,7 +451,7 @@ class AhrefsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.keywords", dict(input), options
         )
-        return RunResult[AhrefsKeywordsData].model_validate(raw)
+        return parse_run_result(raw, AhrefsKeywordsData)
 
     def overview(
         self,
@@ -470,7 +471,7 @@ class AhrefsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.overview", dict(input), options
         )
-        return RunResult[AhrefsOverviewData].model_validate(raw)
+        return parse_run_result(raw, AhrefsOverviewData)
 
     def traffic(
         self,
@@ -494,7 +495,7 @@ class AhrefsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.traffic", dict(input), options
         )
-        return RunResult[AhrefsTrafficData].model_validate(raw)
+        return parse_run_result(raw, AhrefsTrafficData)
 
 
 class AsyncAhrefsNamespace:
@@ -520,7 +521,7 @@ class AsyncAhrefsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.backlinks", dict(input), options
         )
-        return RunResult[AhrefsBacklinksData].model_validate(raw)
+        return parse_run_result(raw, AhrefsBacklinksData)
 
     async def keyword_ideas(
         self,
@@ -539,7 +540,7 @@ class AsyncAhrefsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.keyword_ideas", dict(input), options
         )
-        return RunResult[AhrefsKeywordIdeasData].model_validate(raw)
+        return parse_run_result(raw, AhrefsKeywordIdeasData)
 
     async def keywords(
         self,
@@ -559,7 +560,7 @@ class AsyncAhrefsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.keywords", dict(input), options
         )
-        return RunResult[AhrefsKeywordsData].model_validate(raw)
+        return parse_run_result(raw, AhrefsKeywordsData)
 
     async def overview(
         self,
@@ -579,7 +580,7 @@ class AsyncAhrefsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.overview", dict(input), options
         )
-        return RunResult[AhrefsOverviewData].model_validate(raw)
+        return parse_run_result(raw, AhrefsOverviewData)
 
     async def traffic(
         self,
@@ -603,4 +604,4 @@ class AsyncAhrefsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ahrefs.traffic", dict(input), options
         )
-        return RunResult[AhrefsTrafficData].model_validate(raw)
+        return parse_run_result(raw, AhrefsTrafficData)

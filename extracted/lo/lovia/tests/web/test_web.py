@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 
 import pytest
 
@@ -12,7 +14,7 @@ pytest.importorskip("fastapi")
 from fastapi import Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from lovia import Agent, Todo, __version__, tool  # noqa: E402
+from lovia import Agent, Todo, UserError, __version__, tool  # noqa: E402
 from lovia.web import ChatUI, create_app  # noqa: E402
 from lovia.web.api import RouterDeps  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
@@ -153,6 +155,28 @@ def _inside(page: str, part: str, needle: str) -> bool:
     return needle in page[start : start + 4000]
 
 
+def test_a_block_the_page_does_not_have_is_refused_or_reported(tmp_path) -> None:
+    """Jinja drops an unknown block silently: a typo fails the start, and one
+    made while the server runs reaches the page (which warns in the console)."""
+    page = tmp_path / "index.html"
+    typo = '{% extends "lovia/index.html" %}{% block composr_actions %}x{% endblock %}'
+    page.write_text(typo, encoding="utf-8")
+    with pytest.raises(UserError, match="composr_actions") as raised:
+        _app(_make_agent([text("hi")]), ui=ChatUI(assets=tmp_path))
+    assert "composer_actions" in str(raised.value)  # the hint lists the real ones
+
+    # A page of its own (no extends) names its blocks itself.
+    page.write_text("<html>{% block mine %}{% endblock %}</html>", encoding="utf-8")
+    _app(_make_agent([text("hi")]), ui=ChatUI(assets=tmp_path))
+
+    page.write_text(typo.replace("composr", "composer"), encoding="utf-8")
+    client = TestClient(_app(_make_agent([text("hi")]), ui=ChatUI(assets=tmp_path)))
+    assert _app_config(client.get("/").text)["unknown_blocks"] == []
+    page.write_text(typo, encoding="utf-8")
+    os.utime(page, (time.time() + 5, time.time() + 5))  # a later edit
+    assert _app_config(client.get("/").text)["unknown_blocks"] == ["composr_actions"]
+
+
 def test_assets_index_overrides_the_page_and_fills_the_blocks(tmp_path) -> None:
     from starlette.staticfiles import StaticFiles
 
@@ -264,7 +288,7 @@ def test_index_at_the_root_has_no_base_path() -> None:
 
 
 # The public styling contract: deployer CSS may target these (docs list them
-# in web-server.md); renaming one is a breaking change.
+# in web-customizing.md); renaming one is a breaking change.
 _PUBLIC_PARTS = (
     "sidebar", "sidebar-header", "sidebar-toggle",
     "sidebar-nav", "new-chat", "schedules", "settings",
@@ -356,7 +380,7 @@ def test_chat_ui_default_lang_may_be_a_bundled_or_added_language() -> None:
 
 
 def test_documented_design_tokens_exist() -> None:
-    """The token table in web-server.md is a contract; keep it honest.
+    """The token table in web-customizing.md is a contract; keep it honest.
 
     Every token it names is one styles.css marks `/* public */`, and back.
     """
@@ -375,7 +399,7 @@ def test_documented_design_tokens_exist() -> None:
     assert re.search(r'@layer lovia \{\s*:root,\s*\[data-theme="light"\] \{', bare)
     docs = Path(__file__).parents[2] / "docs"
     for lang in ("en", "zh"):
-        page = (docs / lang / "web-server.md").read_text(encoding="utf-8")
+        page = (docs / lang / "web-customizing.md").read_text(encoding="utf-8")
         table = "| `--lv-bg`" + page.split("| `--lv-bg`", 1)[1].split("\n\n", 1)[0]
         # Only a row's first cell names tokens; descriptions may mention one.
         tokens = {
@@ -1444,7 +1468,6 @@ def test_info_single_agent_capabilities() -> None:
     assert set(data["features"]) == {
         "checkpointing",
         "titles",
-        "followups",
         "transcription",
         "workspace",
         "memory",

@@ -3,7 +3,9 @@
 from pathlib import Path
 from runpy import run_path
 
-CHECKER = run_path(str(Path(__file__).resolve().parents[3] / "bin/check-sdk"))
+from sdk_paths import SDK, VIS
+
+CHECKER = run_path(str(SDK / "check_sdk.py"))
 
 
 def test_legacy_check_reports_unmapped_engine_export_and_stale_rows():
@@ -32,7 +34,7 @@ def test_legacy_check_reports_unmapped_engine_export_and_stale_rows():
 def test_first_party_catalog_matches_the_publish_workflow():
     """The sibling gate and the publisher name the same repositories."""
     workflow = (
-        Path(__file__).resolve().parents[3] / ".github/workflows/extension-publish.yml"
+        VIS / ".github/workflows/extension-publish.yml"
     ).read_text(encoding="utf-8")
     heredoc = workflow.split("<<'FIRST_PARTY'", 1)[1].split("FIRST_PARTY", 1)[0]
     published = {

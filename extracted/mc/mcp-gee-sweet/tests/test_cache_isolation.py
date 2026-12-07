@@ -30,9 +30,7 @@ from mcp_gee_sweet.cache import (
 )
 from mcp_gee_sweet.local_files import LocalFileAccessError
 
-from .fakes import FakeSheetsService
-
-posix_only = pytest.mark.skipif(os.name == "nt", reason="POSIX owner and mode bits")
+from .fakes import FakeSheetsService, posix_only
 
 
 def _http_error(status: int) -> HttpError:
@@ -231,7 +229,7 @@ class TestCrossPrincipalInvalidation:
 
         registry = {}
 
-        def tool(annotations=None, local_only=False):
+        def tool(annotations=None, local_only=False, **_):
             def decorator(func):
                 registry[func.__name__] = func
                 return func
@@ -518,21 +516,32 @@ class TestSchemaUpgrade:
         )
 
 
+# The POSIX-platform cases set HOME and expect "/" separators. On Windows,
+# expanduser reads USERPROFILE instead and os.path joins with "\".
+_posix_paths = pytest.mark.skipif(
+    os.name == "nt", reason="HOME and POSIX separators; Windows has its own case"
+)
+
+
 class TestPathResolution:
+    @_posix_paths
     def test_linux_default(self, monkeypatch):
         monkeypatch.setenv("HOME", "/home/u")
         assert cache.default_db_path({}, "linux") == "/home/u/.cache/mcp-gee-sweet/cache.db"
 
+    @_posix_paths
     def test_absolute_xdg_cache_home(self, monkeypatch):
         monkeypatch.setenv("HOME", "/home/u")
         env = {"XDG_CACHE_HOME": "/xdg"}
         assert cache.default_db_path(env, "linux") == "/xdg/mcp-gee-sweet/cache.db"
 
+    @_posix_paths
     def test_relative_xdg_cache_home_is_ignored(self, monkeypatch):
         monkeypatch.setenv("HOME", "/home/u")
         env = {"XDG_CACHE_HOME": "rel"}
         assert cache.default_db_path(env, "linux") == "/home/u/.cache/mcp-gee-sweet/cache.db"
 
+    @_posix_paths
     def test_macos_default(self, monkeypatch):
         monkeypatch.setenv("HOME", "/Users/u")
         assert (

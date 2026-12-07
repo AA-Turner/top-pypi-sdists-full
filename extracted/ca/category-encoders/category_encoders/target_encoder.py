@@ -73,6 +73,23 @@ class TargetEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
         1:N and 1:M define the hierarchy for each column where 1 is the highest hierarchy
         (top of the tree).  A single column or multiple can be used, as relevant.
 
+    min_group_size: int or float, optional
+        minimum group size needed for a category to be encoded as its own
+        group; smaller categories are lumped into a single "leftovers" group
+        before fitting. An int is an absolute group size, a float is a
+        fraction of the number of rows. Default None, which disables lumping.
+    min_group_name: str, optional
+        name of the leftovers group created by `min_group_size`. Default
+        None, in which case the names of the lumped categories are joined
+        alphabetically with a `_` delimiter. The generated name is suffixed
+        with `#` as needed to keep it distinct from retained categories. An
+        explicit name that matches a retained category raises `ValueError`.
+    combine_min_nan_groups: bool or 'force', optional
+        whether the missing-values group is folded into the leftovers group
+        created by `min_group_size`. True folds it in when it is itself below
+        the threshold (the default), 'force' always folds it in, and False
+        never does. 'force' requires `handle_missing` != 'return_nan'.
+
     Examples
     --------
     >>> from category_encoders import *
@@ -278,9 +295,10 @@ class TargetEncoder( util.SupervisedTransformerMixin,util.BaseEncoder):
                             scalar_hier = (
                                 scalar * (1 - smoove_hier) + stats_hier['mean'] * smoove_hier
                             )
-                            scalar_hier_long = X[[col_hier_m1, col_hier]].drop_duplicates()
-                            scalar_hier_long.index = np.arange(1, scalar_hier_long.shape[0] + 1)
-                            scalar = scalar_hier_long[col_hier].map(scalar_hier.to_dict())
+                            # key the parent prior by child ordinal code (codes need not follow
+                            # row order); a child seen under several parents in a columnwise
+                            # hierarchy gets the mean prior over its rows
+                            scalar = X[col_hier].map(scalar_hier).groupby(X[col_hier_m1]).mean()
 
                 stats = y.groupby(X[col]).agg(['count', 'mean'])
                 smoove = self._weighting(stats['count'])

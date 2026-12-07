@@ -1,12 +1,11 @@
 Metadata-Version: 2.4
 Name: awsebcli
-Version: 3.27.7
+Version: 3.27.8
 Summary: Command Line Interface for AWS EB.
 Home-page: http://aws.amazon.com/elasticbeanstalk/
 Author: AWS Elastic Beanstalk
 Author-email: aws-eb-cli@amazon.com
 License: Apache License 2.0
-Platform: UNKNOWN
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: System Administrators
@@ -128,6 +127,11 @@ in the *AWS Elastic Beanstalk Developer Guide*.
 
 Changelog
 =========
+--------------------
+3.27.8 (2026-12-02)
+--------------------
+- Run the browser subprocess for ``eb console``, ``eb open`` and ``eb local open`` in isolated mode without a shell
+
 --------------------
 3.27.7 (2026-11-12)
 --------------------

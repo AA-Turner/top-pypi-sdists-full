@@ -484,6 +484,21 @@ alter table lp add primary key (b);
 }
 
 #[test]
+fn like_including_indexes_constraint_names() {
+    assert_snapshot!(check("
+create table a (
+  id int,
+  x int,
+  constraint uq unique (id),
+  constraint ex exclude (x with =)
+);
+create table b (like a including indexes);
+alter index b_id_key rename to b1;
+alter index b_x_excl rename to b2;
+"), @"no diagnostics");
+}
+
+#[test]
 fn rename_builtin_table_column() {
     assert_snapshot!(check("
 create index on pg_class (relname);
@@ -1117,4 +1132,202 @@ alter table p6 alter column a type text;
        │
        ╰ note: key columns `a` and `a` are of incompatible types: `text` and `int4`
     ");
+}
+
+#[test]
+fn check_constraint_name_with_field_selection() {
+    assert_snapshot!(check("
+create type attbl as (
+  a int,
+  b int
+);
+create table atref (b attbl check ((b).a is not null));
+alter table atref drop constraint atref_b_check;
+create table two (
+  b attbl,
+  c attbl,
+  check ((b).a = (c).a),
+  check ((b).a = (b).b)
+);
+alter table two drop constraint two_check;
+alter table two drop constraint two_b_check;
+alter table two drop constraint two_c_check;
+"), @"
+    error: constraint `two_c_check` does not exist
+       ╭▸ 
+    16 │ alter table two drop constraint two_c_check;
+       ╰╴                                ━━━━━━━━━━━
+    ");
+}
+
+#[test]
+fn not_null_constraint_name_collision() {
+    assert_snapshot!(check("
+create table t (
+  col integer not null,
+  constraint t_col_not_null check (col is not null)
+);
+alter table t drop constraint t_col_not_null1;
+create table u (
+  a int primary key,
+  b int,
+  constraint u_a_not_null check (a > 0),
+  constraint u_pkey check (b > 0)
+);
+alter index u_pkey1 rename to renamed;
+create table v (
+  a int references u,
+  b int constraint v_a_fkey unique
+);
+alter table v drop constraint v_a_fkey1;
+create table w (
+  a int check (a > 0),
+  constraint w_a_check check (a > 1)
+);
+create table x (
+  a int not null,
+  b int constraint x_a_not_null not null
+);
+create table y (
+  a int not null,
+  b int constraint y_a_not_null unique
+);
+"), @"
+    error: constraint `w_a_check` for relation `w` already exists
+       ╭▸ 
+    21 │   constraint w_a_check check (a > 1)
+       ╰╴             ━━━━━━━━━
+    error: constraint `x_a_not_null` for relation `x` already exists
+       ╭▸ 
+    25 │   b int constraint x_a_not_null not null
+       ╰╴                   ━━━━━━━━━━━━
+    error: constraint `y_a_not_null` for relation `y` already exists
+       ╭▸ 
+    29 │   b int constraint y_a_not_null unique
+       ╰╴                   ━━━━━━━━━━━━
+    ");
+}
+
+#[test]
+fn add_constraint_using_index_in_table_schema() {
+    assert_snapshot!(check("
+create schema s;
+create table s.t (a int);
+create unique index i on s.t (a);
+alter table s.t add primary key using index i;
+"), @"no diagnostics");
+}
+
+#[test]
+fn add_constraint_using_index_renames_index() {
+    assert_snapshot!(check("
+create table t (a int);
+create unique index i on t (a);
+alter table t add constraint c unique using index i;
+alter index c rename to d;
+alter table t drop constraint d;
+
+create table u (a int);
+create unique index i on u (a);
+alter table u add constraint pk primary key using index i;
+create index i on u (a);
+"), @"no diagnostics");
+}
+
+#[test]
+fn exclusion_constraint_expression_names() {
+    assert_snapshot!(check("
+create table circles (
+  c1 circle,
+  c2 box,
+  exclude using gist (c1 with &&, (c2::circle) with &&)
+);
+insert into circles values (null, null)
+  on conflict on constraint circles_c1_c2_excl do nothing;
+reindex index circles_c1_c2_excl;
+
+create table t (
+  r int4range,
+  exclude using gist (coalesce(r, 'empty'::int4range) with &&)
+);
+alter table t drop constraint t_coalesce_excl;
+
+create table u (
+  r int4range,
+  exclude using gist ((case when isempty(r) then r else r end) with &&)
+);
+alter table u drop constraint u_r_excl;
+"), @"no diagnostics");
+}
+
+#[test]
+fn create_table_merges_identical_index_constraints() {
+    assert_snapshot!(check("
+create table t1 (
+  a int,
+  constraint c1 unique (a),
+  constraint c1 unique (a)
+);
+
+create table t2 (
+  a int,
+  constraint c2 unique (a),
+  constraint c2 primary key (a)
+);
+
+create table t3 (
+  a int,
+  constraint c3 primary key (a),
+  constraint c3 unique (a)
+);
+
+create table t4 (
+  a int constraint c4 unique,
+  constraint c4 unique (a)
+);
+"), @"no diagnostics");
+}
+
+#[test]
+fn create_table_index_constraints_with_different_deferral_not_merged() {
+    assert_snapshot!(check("
+create table t (
+  a int,
+  constraint c unique (a),
+  constraint c unique (a) deferrable
+);
+"), @"
+    error: constraint `c` for relation `t` already exists
+      ╭▸ 
+    5 │   constraint c unique (a) deferrable
+      ╰╴             ━
+    ");
+}
+
+#[test]
+fn drop_merged_index_constraint() {
+    assert_snapshot!(check("
+create table t (
+  a int unique,
+  unique (a)
+);
+alter table t drop constraint t_a_key1;
+alter table t drop constraint t_a_key;
+"), @"
+    error: constraint `t_a_key1` does not exist
+      ╭▸ 
+    6 │ alter table t drop constraint t_a_key1;
+      ╰╴                              ━━━━━━━━
+    ");
+}
+
+#[test]
+fn unnamed_kept_constraint_takes_merged_name() {
+    assert_snapshot!(check("
+create table t (
+  a int unique,
+  constraint c unique (a)
+);
+alter table t drop constraint c;
+"), @"no diagnostics");
 }

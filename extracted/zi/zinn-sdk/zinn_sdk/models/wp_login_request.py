@@ -18,19 +18,29 @@ class WpLoginRequest:
     Attributes:
         wp_username (str | Unset): The WordPress user to sign in as. Omit or leave blank for the site's primary
             administrator (the plugin resolves it). Default: ''.
+        blog_id (int | Unset): On a WordPress multisite network, the sub-site whose admin to open (its id from
+            listSiteWordPressNetworkSites). Omit or 1 for the main site. A sub-site whose address is not the site's own
+            domain, a subdomain of it or a domain attached to the site answers 404. A sub-site login network-activates the
+            one-click login plugin if it is active on the main site only, and, when wp_username is empty, signs in as the
+            network's super admin (a sub-site rarely has an administrator of its own). Default: 1.
     """
 
     wp_username: str | Unset = ""
+    blog_id: int | Unset = 1
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         wp_username = self.wp_username
+
+        blog_id = self.blog_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
         if wp_username is not UNSET:
             field_dict["wp_username"] = wp_username
+        if blog_id is not UNSET:
+            field_dict["blog_id"] = blog_id
 
         return field_dict
 
@@ -39,8 +49,11 @@ class WpLoginRequest:
         d = dict(src_dict)
         wp_username = d.pop("wp_username", UNSET)
 
+        blog_id = d.pop("blog_id", UNSET)
+
         wp_login_request = cls(
             wp_username=wp_username,
+            blog_id=blog_id,
         )
 
         wp_login_request.additional_properties = d

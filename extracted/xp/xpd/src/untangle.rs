@@ -5,15 +5,13 @@ mod go_graph;
 mod go_symbols;
 mod javascript_graph;
 mod javascript_symbols;
-pub(crate) mod lookalikes;
 mod module_graph;
 mod python_facts;
 mod redundancy;
 mod rust_graph;
 mod symbol_reach;
-pub(crate) mod zones;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -21,31 +19,24 @@ use ast_grep_language::SupportLang;
 use serde::{Deserialize, Serialize};
 
 use crate::javascript;
-use crate::ledger::gix_source::Listing;
-use crate::ledger::{FindingPlace, Tree};
+use crate::repo_tree::gix_source::Listing;
+use crate::repo_tree::{FindingPlace, Tree};
 use crate::syntax;
 
 /// Internal finding shape produced by workspace graph analyzers before rule mapping.
 #[derive(Debug, Clone)]
 pub(super) struct Finding {
     pub(super) kind: UntangleKind,
-    #[expect(dead_code, reason = "retained for graph analyzer helper signatures")]
-    pub(super) key: String,
     pub(super) places: Vec<FindingPlace>,
     pub(super) evidence: String,
-    #[expect(dead_code, reason = "retained for graph analyzer helper signatures")]
-    pub(super) weight: usize,
+    pub(super) symbol: Option<String>,
 }
 
 /// Finding kinds emitted internally by workspace graph modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum UntangleKind {
-    VolatileImport,
     ImportCycle,
     Unreferenced,
-    TestOnlyHelper,
-    ConstantParameter,
-    OneCallerParameter,
     DefaultArgument,
     OrphanedModule,
     SingleUseModule,
@@ -128,6 +119,7 @@ pub(crate) struct WorkspaceDiagnostic {
     pub(crate) rule: &'static str,
     pub(crate) places: Vec<(String, Option<usize>)>,
     pub(crate) message: String,
+    pub(crate) symbol: Option<String>,
 }
 
 /// Whether workspace evaluation should include library `default-argument` checks.
@@ -148,25 +140,25 @@ pub(crate) fn evaluate_workspace_graph(
     let findings = collect_workspace_findings(files, tree, listing, defaults)?;
     Ok(findings
         .into_iter()
-        .filter_map(|finding| {
+        .map(|finding| {
             let rule = match finding.kind {
                 UntangleKind::Unreferenced => "unreferenced",
                 UntangleKind::ImportCycle => "import-cycle",
                 UntangleKind::DefaultArgument => "default-argument",
                 UntangleKind::OrphanedModule => "orphaned-module",
                 UntangleKind::SingleUseModule => "single-use-module",
-                _ => return None,
             };
             let places = finding
                 .places
                 .into_iter()
                 .map(|place| (place.path, place.line))
                 .collect();
-            Some(WorkspaceDiagnostic {
+            WorkspaceDiagnostic {
                 rule,
                 places,
                 message: finding.evidence,
-            })
+                symbol: finding.symbol,
+            }
         })
         .collect())
 }
@@ -177,17 +169,6 @@ fn collect_workspace_findings(
     listing: &Listing,
     defaults: DefaultArgsMode,
 ) -> Result<Vec<Finding>> {
-    let empty_changes: HashMap<&str, Vec<usize>> = HashMap::new();
-    let tracked: HashMap<String, String> = files
-        .iter()
-        .map(|file| {
-            (
-                file.shown.clone(),
-                file.tracked.clone().unwrap_or_else(|| file.shown.clone()),
-            )
-        })
-        .collect();
-
     let mut findings = Vec::new();
     if defaults == DefaultArgsMode::Include {
         let default_inputs: Vec<(&str, Option<&str>, &redundancy::DefaultArgFacts)> = files
@@ -230,7 +211,7 @@ fn collect_workspace_findings(
     }
 
     if !python_modules.is_empty() {
-        let mut entry_points = zones::EntryPoints::registered_for(
+        let mut entry_points = crate::zones::EntryPoints::registered_for(
             python_modules
                 .iter()
                 .map(|module| module.tracked.as_deref().unwrap_or(&module.shown)),
@@ -240,33 +221,27 @@ fn collect_workspace_findings(
             .iter()
             .map(|module| module.tracked.as_deref().unwrap_or(&module.shown))
             .collect();
-        for (path, text) in listing.repo_texts(zones::names_code_from_outside) {
+        for (path, text) in listing.repo_texts(crate::zones::names_code_from_outside) {
             if !surveyed.contains(path.as_str()) {
                 entry_points.name_outside(&text);
             }
         }
         findings.extend(python_facts::cross_module_findings(
             &python_modules,
-            &empty_changes,
             &entry_points,
         ));
     }
     if !javascript.is_empty() {
-        let (_, js_findings) =
-            javascript_graph::module_graph(&javascript, tree, listing, &empty_changes);
+        let (_, js_findings) = javascript_graph::module_graph(&javascript, tree, listing);
         findings.extend(js_findings);
     }
     if !go.is_empty() {
-        let (_, go_findings) = go_graph::package_graph(&go, tree, listing, &empty_changes);
+        let (_, go_findings) = go_graph::package_graph(&go, tree, listing);
         findings.extend(go_findings);
     }
     if !rust_modules.is_empty() {
         let rust_graph = rust_graph::build_rust_graph_from_modules(rust_modules, listing);
-        findings.extend(rust_graph::rust_findings(
-            &rust_graph,
-            &tracked,
-            &empty_changes,
-        ));
+        findings.extend(rust_graph::rust_findings(&rust_graph));
     }
     Ok(findings)
 }

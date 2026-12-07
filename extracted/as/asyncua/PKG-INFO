@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: asyncua
-Version: 2.1.0
+Version: 2.2.0
 Summary: Pure Python OPC-UA client and server library
 Project-URL: Homepage, http://freeopcua.github.io/
 Project-URL: Repository, https://github.com/FreeOpcUa/opcua-asyncio
@@ -11,26 +11,26 @@ Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: GNU Lesser General Public License v3 or later (LGPLv3+)
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: aiosqlite
 Requires-Dist: anyio
 Requires-Dist: cryptography>=45.0.0
 Requires-Dist: python-dateutil
 Requires-Dist: pytz
 Requires-Dist: sortedcontainers
-Requires-Dist: typing-extensions
 Requires-Dist: wait-for2; python_version < '3.12'
 Provides-Extra: profile
 Requires-Dist: pytest-profiling; extra == 'profile'
 Description-Content-Type: text/markdown
 
-OPC UA / IEC 62541 Client and Server for Python >= 3.10 and pypy3 .
+OPC UA / IEC 62541 Client and Server for Python >= 3.11 and pypy3 .
 http://freeopcua.github.io/, https://github.com/FreeOpcUa/opcua-asyncio
 
 [![Python package](https://github.com/FreeOpcUa/opcua-asyncio/workflows/Python%20package/badge.svg)](https://github.com/FreeOpcUa/opcua-asyncio/actions)
@@ -76,10 +76,10 @@ The client can be used as a context manager. The client will then automatically 
 ```python
 from asyncua import Client
 
-async with Client(url='opc.tcp://localhost:4840/freeopcua/server/') as client:
+async with Client(url="opc.tcp://localhost:4840/freeopcua/server/") as client:
     while True:
         # Do something with client
-        node = client.get_node('i=85')
+        node = client.get_node("i=85")
         value = await node.read_value()
 ```
 

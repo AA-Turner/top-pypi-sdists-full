@@ -42,7 +42,11 @@ class ExtraPurchaseCreate:
             (`mailbox_pack_10`, ten more mailboxes at the included 10 GB) is bought for. It must belong to `org_id`: any
             other, or none, is a `422` at checkout before any money moves. A pack never lifts the platform's per-domain
             mailbox limit. A fulfilment failure after payment puts the purchase on HOLD with a staff alert; it is never
-            refunded automatically (refunds are Zinn® credit only).
+            refunded automatically (refunds are Zinn® credit only). ANS-305: a pack may instead be bought for a **domain
+            with no mail service yet** (a free transfer grants no mailboxes) by sending `domain_id` and no
+            `mail_service_id`; fulfilment then creates the domain's mail service with the pack's ten mailboxes. A domain
+            that is not `org_id`'s, that already has a mail service, or whose DNS is run by an external app is a keyed `422`
+            at checkout before any money moves.
         currency (None | str | Unset): The currency the customer was quoted in on the catalogue screen. Omit it and the
             engine uses the `X-Zinn-Currency` header. `Extra` rows are stored in the base currency only, so the charge
             converts per request off the cached FX rates and **captures the converted amount immutably** on the purchase —

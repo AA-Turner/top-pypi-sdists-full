@@ -24,6 +24,8 @@ from mcp_gee_sweet.tools.docs.content import (
     _to_doc_requests,
 )
 from mcp_gee_sweet.tools.docs.emitter import (
+    _IMAGE_TEXT_STYLE_FIELDS,
+    _LINKED_IMAGE_TEXT_STYLE_FIELDS,
     CellImages,
     _build_blank_para_before_table_collapses,
     _build_cell_style_requests,
@@ -51,6 +53,11 @@ from mcp_gee_sweet.tools.docs.html_parser import html_to_ast
 
 def _cell(text: str, colspan: int = 1, rowspan: int = 1) -> Cell:
     return Cell(children=[Run(text)], colspan=colspan, rowspan=rowspan)
+
+
+def _text(node) -> str:
+    """A node's run text, joined."""
+    return "".join(r.text for r in node.runs if isinstance(r, Run))
 
 
 def _row(*cells: Cell) -> Row:
@@ -240,7 +247,7 @@ class TestHtmlToDocRequests:
         assert link == {
             "range": {"startIndex": 11, "endIndex": 15},
             "textStyle": {},
-            "fields": "link",
+            "fields": _IMAGE_TEXT_STYLE_FIELDS,
         }
         assert _text_offset_since_last_table(children, cursor=2, images=images) == 5
 
@@ -719,12 +726,15 @@ class TestLooseListItemKeepsItsBullet:
 
     def test_named_style_paragraph_inside_an_item_keeps_its_style(self):
         # A styled paragraph isn't the item's transparent `<p>`: it's a block inside
-        # the item, which has no text of its own and so is an empty bullet (#1075).
+        # the item. #1414: an `<li>` whose only content is that block is the block
+        # itself, indented under the list with no bullet — not an empty bullet above
+        # it, which is what #1075's "the marker sits on its own line" premise got
+        # wrong for this shape (a browser draws it beside the block's first line).
         nodes = html_to_ast('<ul><li><p data-style="title">T</p></li></ul>')
-        assert [type(n) for n in nodes] == [BulletItem, NamedBlock]
-        assert nodes[0].runs == []
-        assert nodes[1].style_type == "TITLE"
-        assert nodes[1].list_depth == 0
+        assert [type(n) for n in nodes] == [NamedBlock]
+        assert nodes[0].style_type == "TITLE"
+        assert nodes[0].runs == [Run("T")]
+        assert nodes[0].list_depth == 0
 
     def test_emitter_bullets_the_loose_list(self):
         # End to end: the requests actually sent to Docs must carry the bullets,
@@ -810,19 +820,28 @@ class TestBlockInsideListItemAst:
 
     def test_heading_item_interrupted_before_its_close_tag(self):
         # PR #1301 QA round 1: </h1> after the nested list fell through to the inline
-        # end-tag path and decremented _tag_depth, so the later bare "z" and <hr>
-        # became paragraphs inside the <span>.
+        # end-tag path and decremented _tag_depth, so the <hr> in the <p> after the
+        # list, still inside the <span>, read as one with no inline tag open and split
+        # the <p> with a rule. With the depth right the rule stays out of the <p>,
+        # leaving the line break a dropped rule draws (PR #1802). (Before #1795 the
+        # signal was bare "z<hr>" in the span, dropped; text there now opens the
+        # parser's own paragraph, where the rule is drawn either way.)
         interrupted = html_to_ast(
-            "<span><ul><li><h1>T<ul><li>x</li></ul></h1>a</li></ul>z<hr></span>"
+            "<span><ul><li><h1>T<ul><li>x</li></ul></h1>a</li></ul><p>q<hr>s</p></span>"
         )
-        plain = html_to_ast("<span><ul><li><h1>T</h1>a</li></ul>z<hr></span>")
-        assert [(type(n), n.runs[0].text) for n in interrupted] == [
+        plain = html_to_ast("<span><ul><li><h1>T</h1>a</li></ul><p>q<hr>s</p></span>")
+        assert [(type(n), _text(n)) for n in interrupted] == [
             (BulletItem, "T"),
             (BulletItem, "x"),
             (Paragraph, "a"),
+            (Paragraph, "q\vs"),
         ]
         assert interrupted[0].heading_level == 1
-        assert [type(n) for n in plain] == [BulletItem, Paragraph]
+        assert [(type(n), _text(n)) for n in plain] == [
+            (BulletItem, "T"),
+            (Paragraph, "a"),
+            (Paragraph, "q\vs"),
+        ]
 
     def test_block_loose_in_a_nested_list_belongs_to_no_item(self):
         # Not inside the outer item's own content: a list opened since.
@@ -900,15 +919,158 @@ class TestUnsupportedConstructPreservesParagraphBoundary:
         assert nodes[1].runs == []
         assert nodes[1].rule
 
-    def test_hr_wrapped_in_inline_tag_with_no_block_ancestor_still_dropped(self):
-        # PR #406 QA pass 2: the bare-<hr> check omitted the _tag_depth == 0
-        # condition that handle_data's sibling bare-text check uses (#343),
-        # so an <hr> wrapped only in an inline tag with no block ancestor
-        # (e.g. "<span><hr></span>") spuriously injected a paragraph
-        # boundary — contradicting the existing, tested policy that
-        # inline-only content with no block ancestor is a deliberate no-op
-        # (see test_span_wrapped_text_still_dropped in test_docs_content.py).
-        assert html_to_ast("<span><hr></span>") == []
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "<span></span>",
+            "<a id='x'></a>",
+            "<wbr>",
+            "<meta>",
+            "<x-el></x-el>",
+            "<input type='Hidden'>",
+            "<div></div>",
+        ],
+    )
+    def test_a_tag_that_draws_nothing_leaves_no_paragraph_in_a_resumed_segment(self, tag):
+        # #1795: every tag reaching the start-tag fallthrough counted as dropped
+        # content, so one in a resumed segment kept that otherwise-empty segment
+        # as an empty paragraph. The implicit paragraph a leading inline tag now
+        # opens resumes after every later block, so this hit any such document.
+        item = html_to_ast(f"<ul><li>a<ul><li>b</li></ul>{tag}</li></ul>")
+        assert [type(n) for n in item] == [BulletItem, BulletItem]
+        implicit = html_to_ast(f"<b>x</b><p>p</p>{tag}<p>e</p>")
+        assert ["".join(r.text for r in n.runs) for n in implicit] == ["x", "p", "e"]
+
+    def test_a_docs_export_blank_line_stays_a_blank_line(self):
+        # PR #1802 QA round 1: Google Docs' HTML export writes a blank line as a <p>
+        # holding only an empty <span>. A fresh block that held any element keeps
+        # #401's boundary, as on develop; only a resumed segment reads the tag.
+        export = (
+            '<p>a</p><p style="margin-top:0pt;height:11pt">'
+            '<span style="font-size:11pt;font-family:Arial"></span></p><p>b</p>'
+        )
+        nodes = html_to_ast(export)
+        assert [_text(n) for n in nodes] == ["a", "", "b"]
+        heading = html_to_ast("<p>a</p><h3><span></span></h3><p>b</p>")
+        assert [type(n) for n in heading] == [Paragraph, Heading, Paragraph]
+
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "<progress></progress>",
+            "<meter></meter>",
+            "<textarea></textarea>",
+            "<button></button>",
+            "<select><option>A</option></select>",
+        ],
+    )
+    def test_a_dropped_form_control_keeps_its_boundary(self, tag):
+        # PR #1802 QA round 1: a browser draws each as a widget of its own.
+        item = html_to_ast(f"<ul><li>a<ul><li>b</li></ul>{tag}</li></ul>")
+        assert [type(n) for n in item] == [BulletItem, BulletItem, Paragraph]
+        assert item[2].runs == []
+
+    def test_text_a_browser_never_draws_stays_out(self):
+        # PR #1802 QA round 1: an inline icon's SVG description, MathML's annotation
+        # and a <select>'s option list reached the Doc as paragraphs.
+        assert [
+            _text(n)
+            for n in html_to_ast(
+                '<svg><desc>icon of a cat</desc><metadata>m</metadata><path d=""/></svg><p>x</p>'
+            )
+        ] == ["x"]
+        assert [
+            _text(n)
+            for n in html_to_ast(
+                "<math><semantics><mi>x</mi><annotation>TeX x</annotation>"
+                "<annotation-xml>X</annotation-xml></semantics></math>"
+            )
+        ] == ["x"]
+        assert html_to_ast("<select><option>A</option><option>B</option></select>") == []
+        assert [
+            _text(n) for n in html_to_ast("<p>pick <select><option>A</option></select> now</p>")
+        ] == ["pick  now"]
+
+    @pytest.mark.parametrize("tag", ["<canvas></canvas>", "<input>", "<svg></svg>"])
+    def test_a_dropped_element_that_draws_keeps_its_boundary(self, tag):
+        # What a browser draws a box for keeps #401's empty-paragraph boundary.
+        item = html_to_ast(f"<ul><li>a<ul><li>b</li></ul>{tag}</li></ul>")
+        assert [type(n) for n in item] == [BulletItem, BulletItem, Paragraph]
+        assert item[2].runs == []
+
+    def test_hr_in_an_inline_tag_inside_the_parsers_own_paragraph_is_a_rule(self):
+        # #1795: the implicit paragraph a leading inline tag opens resumes after each
+        # later block, so the <span> around this <hr> sits in an open block. Every
+        # inline tag open there keeps its style on its element, so the rule goes in
+        # and the style carries across it.
+        def shape(html):
+            return [
+                ("rule" if n.rule else [(r.text, r.bold, r.italic, r.link_url) for r in n.runs])
+                for n in html_to_ast(html)
+            ]
+
+        assert shape("<b>x</b><p>p</p><span><hr></span><p>e</p>") == [
+            [("x", True, None, None)],
+            [("p", None, None, None)],
+            "rule",
+            [("e", None, None, None)],
+        ]
+        assert shape("<b>a<hr>b</b>") == [
+            [("a", True, None, None)],
+            "rule",
+            [("b", True, None, None)],
+        ]
+        assert shape("<div><i>a<hr>b</i></div>") == [
+            [("a", None, True, None)],
+            "rule",
+            [("b", None, True, None)],
+        ]
+        assert shape('<a href="https://x.test">a<hr>b</a>') == [
+            [("a", None, None, "https://x.test")],
+            "rule",
+            [("b", None, None, "https://x.test")],
+        ]
+
+    def test_hr_in_an_inline_tag_with_a_live_style_keeps_the_style_not_the_rule(self):
+        # A tag opened inside a real <p> keeps its style on the live counters, even in
+        # the anonymous continuation a container split leaves (#1551). A boundary at
+        # the <hr> would reset them, so "c" lost its bold and its link: the rule stays
+        # out there, as in "<p>a<span><hr></span>b</p>", leaving a line break where it
+        # was, so "b" and "c" stay on lines of their own (PR #1802 QA round 1).
+        for html, field, value in (
+            ("<p><b>a<div>x</div>b<hr>c</b></p>", "bold", True),
+            (
+                '<p><a href="https://x.test">a<div>x</div>b<hr>c</a></p>',
+                "link_url",
+                "https://x.test",
+            ),
+        ):
+            nodes = html_to_ast(html)
+            assert not any(n.rule for n in nodes)
+            assert [(r.text, getattr(r, field)) for r in nodes[-1].runs] == [
+                ("b", value),
+                ("\vc", value),
+            ]
+
+    def test_a_dropped_rule_in_a_real_block_leaves_a_line_break(self):
+        # PR #1802 QA round 1: "<p>a<span><hr></span>b</p>" wrote "ab". The rule
+        # can't interrupt a real block with an inline tag open, but the text on
+        # either side of it keeps to lines of its own, as a browser draws them.
+        assert [_text(n) for n in html_to_ast("<p>a<span><hr></span>b</p>")] == ["a\vb"]
+        # Only beside text: at the block's start or end it draws no extra line.
+        assert [_text(n) for n in html_to_ast("<p><span><hr></span>b</p>")] == ["b"]
+        assert [_text(n) for n in html_to_ast("<p>a<span><hr></span></p>")] == ["a"]
+        # Inside <pre> the text is literal: no break goes in.
+        assert [_text(n) for n in html_to_ast("<pre>a<span><hr></span>b</pre>")] == ["ab"]
+
+    def test_hr_wrapped_in_inline_tag_with_no_block_ancestor_is_a_rule(self):
+        # PR #406 kept "<span><hr></span>" a no-op to match the policy that
+        # inline-only content with no block ancestor was dropped. #1795 keeps
+        # that content, text and rule alike, as a browser draws it.
+        nodes = html_to_ast("<span><hr></span>")
+        assert len(nodes) == 1
+        assert nodes[0].runs == []
+        assert nodes[0].rule
 
     def test_whitespace_only_paragraph_preserved(self):
         # #402: unlike the runs=[] case above (gated on preserve_if_empty),
@@ -1920,7 +2082,9 @@ class TestRowspanFill:
 
 
 class TestFillRequestsFontSizeClear:
-    """Table cell text must not inherit font size from a preceding heading (issue #189)."""
+    """Table cell text is cleared of every inherited character style before its runs set
+    their own: a heading's font size (#189), or the style of the text before a nested
+    table (#1321)."""
 
     def _doc_cell(self, start_index):
         return {"startIndex": start_index, "content": [{"startIndex": start_index + 1}]}
@@ -1940,7 +2104,7 @@ class TestFillRequestsFontSizeClear:
             i
             for i, r in enumerate(reqs)
             if "updateTextStyle" in r
-            and r["updateTextStyle"].get("fields") == "fontSize"
+            and r["updateTextStyle"].get("fields") == "*"
             and r["updateTextStyle"].get("textStyle") == {}
         )
         # Clear must come after insertText in the request list
@@ -1955,7 +2119,7 @@ class TestFillRequestsFontSizeClear:
             r
             for r in reqs
             if "updateTextStyle" in r
-            and r["updateTextStyle"].get("fields") == "fontSize"
+            and r["updateTextStyle"].get("fields") == "*"
             and r["updateTextStyle"].get("textStyle") == {}
         )
         rng = clear["updateTextStyle"]["range"]
@@ -1975,7 +2139,7 @@ class TestFillRequestsFontSizeClear:
             i
             for i, r in enumerate(reqs)
             if "updateTextStyle" in r
-            and r["updateTextStyle"].get("fields") == "fontSize"
+            and r["updateTextStyle"].get("fields") == "*"
             and r["updateTextStyle"].get("textStyle") == {}
         )
         explicit_idx = next(
@@ -2298,7 +2462,8 @@ class TestListMarkerStyle:
             [BulletItem(runs=[Run("bold", bold=True), image])], image_uris={id(image): "u"}
         )
         assert len(self._guards(requests)) == 1
-        assert self._position(requests, "insertInlineImage") == len(requests) - 1
+        # The image's insert is followed only by its own style request (#1334).
+        assert self._position(requests, "insertInlineImage") == len(requests) - 2
 
     @staticmethod
     def _final_text(requests):
@@ -3669,13 +3834,25 @@ class TestImageLinks:
         assert len(nodes) == 1
         assert self._image(nodes).link_url == "https://t"
 
-    def test_parser_top_level_link_does_not_reach_later_text_or_images(self):
+    def test_parser_top_level_link_stays_within_its_element(self):
         nodes = html_to_ast(
             '<a href="https://t">dropped</a><img src="https://x/a.png"><p>text</p>'
             '<a href="https://u"><p>in block</p></a>'
         )
         assert self._image(nodes).link_url is None
-        assert [r.link_url for node in nodes[1:] for r in node.runs] == [None, None]
+        # #1404: the link no longer reaches *later* content — "text" and the
+        # first image, outside its element — but a block a bare <a> itself
+        # wraps now keeps it, like a browser's.
+        assert [r.link_url for node in nodes[1:] for r in node.runs] == [None, "https://u"]
+
+    def test_parser_link_wrapping_a_paragraph_links_its_image(self):
+        # #1404 review: the paragraph's text kept the bare <a>'s link, but the
+        # in-block <img> fallback read a bare link only in a container's own
+        # paragraph, so the image here came out unlinked while a browser links it.
+        nodes = html_to_ast('<a href="https://u"><p>see <img src="https://x/i.png"></p></a>')
+        runs = nodes[0].runs
+        assert [r.link_url for r in runs if isinstance(r, Run)] == ["https://u"]
+        assert self._image(nodes).link_url == "https://u"
 
     def test_parser_hrefless_nested_anchor_keeps_outer_link_bare(self):
         # PR #992 QA round 2: an href-less </a> popped the outer bare link.
@@ -3713,7 +3890,7 @@ class TestImageLinks:
             "updateTextStyle": {
                 "range": {"startIndex": 8, "endIndex": 9},
                 "textStyle": {"link": {"url": "https://t"}},
-                "fields": "link",
+                "fields": _LINKED_IMAGE_TEXT_STYLE_FIELDS,
             }
         }
 
@@ -3786,7 +3963,10 @@ class TestImageLinks:
             index = requests[i]["insertInlineImage"]["location"]["index"]
             following = requests[i + 1] if i + 1 < len(requests) else {}
             if img.link_url is None:
-                assert "updateTextStyle" not in following
+                # An unlinked image's own style request clears the character styles
+                # it inherited (#1334) and sets no link.
+                assert following["updateTextStyle"]["textStyle"] == {}
+                assert following["updateTextStyle"]["fields"] == _IMAGE_TEXT_STYLE_FIELDS
             else:
                 assert following["updateTextStyle"]["range"] == {
                     "startIndex": index,
@@ -4636,4 +4816,128 @@ class TestEmptyListItemIsABullet:
             ("", 0, 2),
             ("", None, None),
             ("Rule item after", 0, 3),
+        ]
+
+
+class TestStyledBlockOnlyItemIsTheBlock:
+    """#1414: an `<li>` that is the first item of a `<ul>` and holds only a styled
+    block (a data-style `<p>`, with no `&nbsp;` before it) is that block, indented
+    under the list with no bullet before it, as before #1075 (PR #1322) and as
+    TC-DOC242's check reads it. A browser draws the item's marker beside the block's
+    first line, so the item reads as one line, not as an empty bullet above the
+    block. Every other item keeps the bullet #1075 gives it: an item with text of
+    its own, a later item of the list, an item of an `<ol>` (whose start/value
+    numbering counts it), one padded with `&nbsp;`, and #1075's own rows — an
+    authored-empty item, an item whose only content is a nested list, quote, code
+    block or rule."""
+
+    def test_the_regression_row(self):
+        # The TC-DOC242 release-pass repro: `styled` used to gain an empty bullet
+        # before it (the same list as `plain`), indented 36pt under that bullet.
+        nodes = html_to_ast('<ul><li><p data-style="subtitle">styled</p></li><li>plain</li></ul>')
+        assert [type(n) for n in nodes] == [NamedBlock, BulletItem]
+        assert nodes[0].style_type == "SUBTITLE"
+        assert nodes[0].runs == [Run("styled")]
+        assert nodes[0].list_depth == 0
+        assert nodes[1].runs == [Run("plain")]
+
+    def test_the_requests_carry_no_empty_bullet(self):
+        # End to end: the Doc gets one list of one item (`plain`), with `styled` a
+        # SUBTITLE paragraph outside it — not an empty first item sharing `plain`'s
+        # list, which is what the release pass caught live.
+        requests, _ = _html_to_doc_requests(
+            '<ul><li><p data-style="subtitle">styled</p></li><li>plain</li></ul>'
+        )
+        assert _render_lists(requests) == [
+            ("styled", None, None, None),
+            ("plain", 0, "B1", 1),
+        ]
+
+    def test_an_item_with_text_keeps_the_styled_block_inside_it(self):
+        # The styled block still interrupts an item that has text of its own: the
+        # item is a bullet, the block a block inside it (#1094).
+        nodes = html_to_ast('<ul><li>a<p data-style="subtitle">s</p></li></ul>')
+        assert [type(n) for n in nodes] == [BulletItem, NamedBlock]
+        assert nodes[0].runs == [Run("a")]
+        assert nodes[1].style_type == "SUBTITLE" and nodes[1].list_depth == 0
+
+    def test_text_after_the_styled_block_stays_in_the_item(self):
+        # The resumed segment after the block is still a paragraph inside the item.
+        nodes = html_to_ast('<ul><li><p data-style="subtitle">s</p>t</li></ul>')
+        assert [type(n) for n in nodes] == [NamedBlock, Paragraph]
+        assert nodes[0].style_type == "SUBTITLE"
+        assert nodes[1].runs == [Run("t")] and nodes[1].list_depth == 0
+
+    def test_a_plain_first_p_is_still_the_items_own_text(self):
+        # The transparent `<p>` (#1111) is untouched: a loose item keeps its bullet.
+        nodes = html_to_ast("<ul><li><p>a</p></li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert nodes[0].runs == [Run("a")]
+
+    def test_the_1075_rows_keep_their_empty_bullet(self):
+        # The fix is scoped to the styled-block row; #1075's own shapes are unchanged.
+        nodes = html_to_ast("<ul><li><ul><li>inner</li></ul></li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem]
+        assert nodes[0].runs == [] and nodes[1].runs == [Run("inner")]
+        nodes = html_to_ast("<ul><li><blockquote>q</blockquote></li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem, Paragraph]
+        assert nodes[0].runs == []
+        nodes = html_to_ast("<ul><li><pre>code</pre></li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem, Paragraph]
+        assert nodes[0].runs == []
+
+    def test_an_authored_empty_item_still_keeps_its_bullet(self):
+        nodes = html_to_ast("<ul><li></li><li> </li><li>d</li></ul>")
+        assert [n.runs for n in nodes] == [[], [], [Run("d")]]
+
+    def test_an_ol_item_keeps_the_bullet_so_start_numbering_counts_it(self):
+        # The skip is a <ul> row: in an <ol> the skipped item would no longer
+        # count, so `b` would show 3 — #1075's empty bullet keeps it at 4.
+        nodes = html_to_ast('<ol start="3"><li><p data-style="subtitle">s</p></li><li>b</li></ol>')
+        assert [type(n) for n in nodes] == [BulletItem, NamedBlock, BulletItem]
+        assert nodes[0].runs == [] and nodes[0].number == 3
+        assert nodes[1].style_type == "SUBTITLE" and nodes[1].list_depth == 0
+        assert nodes[2].runs == [Run("b")] and nodes[2].number == 4
+
+    def test_an_ol_item_keeps_the_bullet_so_value_numbering_counts_it(self):
+        # Same for <li value>: `x` keeps the 6 a skipped item would have eaten.
+        nodes = html_to_ast('<ol><li value="5"><p data-style="title">T</p></li><li>x</li></ol>')
+        assert [type(n) for n in nodes] == [BulletItem, NamedBlock, BulletItem]
+        assert [n.number for n in nodes if isinstance(n, BulletItem)] == [5, 6]
+        assert nodes[1].style_type == "TITLE" and nodes[1].list_depth == 0
+
+    def test_a_styled_block_in_a_middle_item_keeps_the_empty_bullet(self):
+        # Skipping a middle item would make the block parse exactly like content
+        # of the item before it (`<ul><li>a<p …>s</p></li><li>b</li></ul>`); the
+        # empty bullet keeps the item boundary instead, as on develop.
+        nodes = html_to_ast('<ul><li>a</li><li><p data-style="subtitle">s</p></li><li>b</li></ul>')
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem, NamedBlock, BulletItem]
+        assert nodes[0].runs == [Run("a")]
+        assert nodes[1].runs == []
+        assert nodes[2].style_type == "SUBTITLE" and nodes[2].list_depth == 0
+        assert nodes[3].runs == [Run("b")]
+
+    def test_an_nbsp_before_the_styled_block_keeps_the_bullet(self):
+        # `&nbsp;` marks a deliberate empty bullet elsewhere (#1075); padding the
+        # styled block with one keeps that bullet, like any other content.
+        nodes = html_to_ast('<ul><li>&nbsp;<p data-style="subtitle">s</p></li></ul>')
+        assert [type(n) for n in nodes] == [BulletItem, NamedBlock]
+        assert nodes[0].runs == []
+        assert nodes[1].style_type == "SUBTITLE" and nodes[1].list_depth == 0
+
+    def test_tc_doc242_fixture(self):
+        # The QA fixture the release pass runs: the second list is `styled` (a
+        # SUBTITLE paragraph with no bullet) then `plain`, and the first list's
+        # transparent `<p>` items keep their bullets.
+        rendered = _html_to_doc_requests(
+            (Path(__file__).parent / "../docs/qa/fixtures/tc-doc242-loose.html")
+            .read_text()
+            .replace("<evidence doc, in the trashed run folder>", "")
+        )[0]
+        lists = _render_lists(rendered)
+        assert lists == [
+            ("a", 0, "B2", 1),
+            ("b", 0, "B2", 2),
+            ("styled", None, None, None),
+            ("plain", 0, "B1", 1),
         ]

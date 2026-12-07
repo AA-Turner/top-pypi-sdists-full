@@ -16,6 +16,7 @@ def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
     source: ListDomainWatchesSource | Unset = UNSET,
+    site_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
 ) -> dict[str, Any]:
@@ -32,6 +33,11 @@ def _get_kwargs(
         json_source = source.value
 
     params["source"] = json_source
+
+    json_site_id: str | Unset = UNSET
+    if not isinstance(site_id, Unset):
+        json_site_id = str(site_id)
+    params["site_id"] = json_site_id
 
     params["limit"] = limit
 
@@ -66,6 +72,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -88,6 +99,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     source: ListDomainWatchesSource | Unset = UNSET,
+    site_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
 ) -> Response[DomainWatchPage | Error]:
@@ -111,6 +123,7 @@ def sync_detailed(
     Args:
         org_id (UUID | Unset):
         source (ListDomainWatchesSource | Unset):
+        site_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         offset (int | Unset):  Default: 0.
 
@@ -125,6 +138,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         source=source,
+        site_id=site_id,
         limit=limit,
         offset=offset,
     )
@@ -141,6 +155,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     source: ListDomainWatchesSource | Unset = UNSET,
+    site_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
 ) -> DomainWatchPage | Error | None:
@@ -164,6 +179,7 @@ def sync(
     Args:
         org_id (UUID | Unset):
         source (ListDomainWatchesSource | Unset):
+        site_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         offset (int | Unset):  Default: 0.
 
@@ -179,6 +195,7 @@ def sync(
         client=client,
         org_id=org_id,
         source=source,
+        site_id=site_id,
         limit=limit,
         offset=offset,
     ).parsed
@@ -189,6 +206,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     source: ListDomainWatchesSource | Unset = UNSET,
+    site_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
 ) -> Response[DomainWatchPage | Error]:
@@ -212,6 +230,7 @@ async def asyncio_detailed(
     Args:
         org_id (UUID | Unset):
         source (ListDomainWatchesSource | Unset):
+        site_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         offset (int | Unset):  Default: 0.
 
@@ -226,6 +245,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         source=source,
+        site_id=site_id,
         limit=limit,
         offset=offset,
     )
@@ -240,6 +260,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     source: ListDomainWatchesSource | Unset = UNSET,
+    site_id: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     offset: int | Unset = 0,
 ) -> DomainWatchPage | Error | None:
@@ -263,6 +284,7 @@ async def asyncio(
     Args:
         org_id (UUID | Unset):
         source (ListDomainWatchesSource | Unset):
+        site_id (UUID | Unset):
         limit (int | Unset):  Default: 50.
         offset (int | Unset):  Default: 0.
 
@@ -279,6 +301,7 @@ async def asyncio(
             client=client,
             org_id=org_id,
             source=source,
+            site_id=site_id,
             limit=limit,
             offset=offset,
         )

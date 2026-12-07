@@ -27,6 +27,14 @@ TAKERS = ('agent', 'assistant', 'taskuary')     # who takes a card back: never h
 
 
 def _p(r) -> dict: return cq._p(r)
+def asked(r) -> bool:
+    "Is review `r` the agent's questions card (proposals.ASKS) - whose yes is his answers, never an approval?"
+    from .proposals import ASKS
+    return (r or {}).get('Kind') == 'action' and _p(r).get('action') == ASKS
+def settled_as(r) -> str:
+    """The word for how review `r` was settled, as its row has it - a questions card he answered reads `answered` (the walks, 2026-12-07: his
+    answers came back to the agent as "rv1 approved")."""
+    return 'answered' if r.get('Status') in ('approved', 'edited') and asked(r) else str(r.get('Status') or '')
 
 
 def sort_of(r: dict) -> str:
@@ -199,6 +207,13 @@ def _waiting(store, tid: int, asks: bool, trust: bool = True) -> list:
         line, h = waiting(store, tid, asks=False, trust=False), origin.keeps_him(store, tid) if trust and not watch.watching(store.get_task(tid)) else None
         out = [{'id': f'trust:{tid}', 'task': tid, 'kind': TRUST, 'sort': 'trust', 'state': 'pending', 'verb': None, 'what': cq._flat(h.get('line')),
                 'rids': [], 'at': None, 'decided': None, 'by': None, 'error': '', 'front': True}] if h else []
+        # ...A STEP ON A PAGE IS ONE CARD (pagestep): its ask (`on_page`) where asks are read, never its review's card beside it as well
+        # ...where that ask is open: a card whose step stands asked of nobody is still its own card to press, never in no list at all
+        if asks:
+            from .pagestep import _cards, _open
+            asked = {r['RequestId'] for r in _open(store, tid)}
+            pg = {r['ReviewId'] for r in _cards(store, tid) if json.loads(r['DraftText'] or '{}').get('request') in asked}
+            line = [x for x in line if not (x.get('rids') and set(x['rids']) <= pg)]
         return out + line + (_asks(store, tid) if asks else [])
     out, st = [], cq.state(store, tid)
     for i, u in enumerate(st['units']):
@@ -333,7 +348,7 @@ def did(store, c: dict, verb: str = None) -> str:
     if st == 'done' and (g := cq.posted(r)): return went_said(store, r, g)
     if v == 'yes':
         got = cq._result(r) if r and st == 'done' else ''
-        return f"{'Approved' if not letter else 'Sent'} {what}." + (f' {got}' if got else '')
+        return f"{'Answered:' if asked(r) else 'Approved' if not letter else 'Sent'} {what}{'' if what[-1:] in '.?!' else '.'}" + (f' {got}' if got else '')
     return ''
 
 
@@ -481,6 +496,9 @@ def kept(store, tid) -> dict:
 def kept_rows(store, tid) -> list:
     "Every review of task `tid` whose card settled, as it settled (its View's `row`), with its view: the page draws these, never the review."
     return [{**v['row'], 'view': shown(v)} for v in _kept(store, tid).values() if v.get('row')]
+def bare(r: dict) -> dict:
+    "Review row `r` with a field that holds nothing (none, '', 0) left out - as a chat's card carries it (chatlog._serve)."
+    return {k: x for k, x in r.items() if x not in (None, '', 0)}
 
 
 # A POST'S CARD (a tool a catalogue card declares an action view for - a post, a tracker comment: connectorcatalog.action_for): what ActionCard

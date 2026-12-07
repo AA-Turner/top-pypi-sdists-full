@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
@@ -15,6 +16,7 @@ from ..common.callback import CallbackType, ServerItemCallback
 from ..common.utils import ServiceError, create_nonce
 from ..crypto.uacrypto import x509
 from .address_space import AddressSpace
+from .browse_continuation import BrowseContinuationPoints
 from .subscription_service import SubscriptionService
 
 if TYPE_CHECKING:
@@ -53,6 +55,7 @@ class InternalSession(AbstractSession):
         self.name: str = name
         self.user: User = user
         self.nonce: bytes | None = None
+        self._browse_continuation_points = BrowseContinuationPoints()
         self.state = SessionState.Created
         self.session_id = ua.NodeId(self._counter)
         InternalSession._counter += 1
@@ -91,9 +94,7 @@ class InternalSession(AbstractSession):
             self.iserver.max_session_timeout_ms,
         )
         if revised_ms != requested_timeout_ms:
-            self.logger.info(
-                "Clamping RequestedSessionTimeout %.0fms to %.0fms", requested_timeout_ms, revised_ms
-            )
+            self.logger.info("Clamping RequestedSessionTimeout %.0fms to %.0fms", requested_timeout_ms, revised_ms)
         result.RevisedSessionTimeout = revised_ms
         result.MaxRequestMessageSize = 65536
         self.session_timeout = result.RevisedSessionTimeout / 1000
@@ -155,7 +156,7 @@ class InternalSession(AbstractSession):
         except Exception:
             self.logger.exception("Session timeout watchdog crashed")
 
-    def activate_session(
+    async def activate_session(
         self, params: ua.ActivateSessionParameters, peer_certificate: bytes | None
     ) -> ua.ActivateSessionResult:
         self.logger.info("activate session")
@@ -193,6 +194,8 @@ class InternalSession(AbstractSession):
             user = self.iserver.user_manager.get_user(
                 self.iserver, username=username, password=password, certificate=peer_certificate
             )
+            if inspect.isawaitable(user):
+                user = await user
             if user is None:
                 raise ServiceError(ua.StatusCodes.BadUserAccessDenied)
             self.user = user
@@ -214,7 +217,7 @@ class InternalSession(AbstractSession):
         await self.iserver.callback_service.dispatch(
             CallbackType.PreRead, ServerItemCallback(params, None, user, self.external)
         )
-        results = self.iserver.attribute_service.read(params)
+        results = self.iserver.attribute_service.read(params, user=user)
         await self.iserver.callback_service.dispatch(
             CallbackType.PostRead, ServerItemCallback(params, results, user, self.external)
         )
@@ -241,14 +244,16 @@ class InternalSession(AbstractSession):
         return write_result
 
     async def browse(self, params: ua.BrowseParameters) -> list[ua.BrowseResult]:
-        return self.iserver.view_service.browse(params)
+        results = self.iserver.view_service.browse(params)
+        page_size = params.RequestedMaxReferencesPerNode
+        return [self._browse_continuation_points.first_page(result, page_size) for result in results]
 
     async def browse_next(self, parameters: ua.BrowseNextParameters) -> list[ua.BrowseResult]:
-        # TODO
-        # ContinuationPoint: https://reference.opcfoundation.org/v104/Core/docs/Part4/7.6/
-        # Add "ContinuationPoints" and some form of management for them to current sessionimplementation
-        # BrowseNext: https://reference.opcfoundation.org/Core/Part4/v104/5.8.3/
-        raise NotImplementedError
+        release = parameters.ReleaseContinuationPoints
+        return [
+            self._browse_continuation_points.next_page(continuation_point, release)
+            for continuation_point in parameters.ContinuationPoints
+        ]
 
     async def register_nodes(self, nodes: list[ua.NodeId]) -> list[ua.NodeId]:
         self.logger.info("Node registration not implemented")
@@ -257,16 +262,14 @@ class InternalSession(AbstractSession):
     async def unregister_nodes(self, nodes: list[ua.NodeId]) -> None:
         self.logger.info("Node registration not implemented")
 
-    async def translate_browsepaths_to_nodeids(
-        self, params: list[ua.BrowsePath]
-    ) -> list[ua.BrowsePathResult]:
+    async def translate_browsepaths_to_nodeids(self, params: list[ua.BrowsePath]) -> list[ua.BrowsePathResult]:
         return self.iserver.view_service.translate_browsepaths_to_nodeids(params)
 
     async def add_nodes(self, params: list[ua.AddNodesItem]) -> list[ua.AddNodesResult]:
         return self.iserver.node_mgt_service.add_nodes(params, self.user)
 
     async def delete_nodes(self, params: ua.DeleteNodesParameters) -> list[ua.StatusCode]:
-        return self.iserver.node_mgt_service.delete_nodes(params, self.user)
+        return await self.iserver.node_mgt_service.delete_nodes(params, self.user)
 
     async def add_references(self, params: list[ua.AddReferencesItem]) -> list[ua.StatusCode]:
         return self.iserver.node_mgt_service.add_references(params, self.user)
@@ -296,7 +299,9 @@ class InternalSession(AbstractSession):
         self, params: ua.CreateMonitoredItemsParameters
     ) -> list[ua.MonitoredItemCreateResult]:
         """Returns Future"""
-        subscription_result = await self.subscription_service.create_monitored_items(params)
+        subscription_result = await self.subscription_service.create_monitored_items(
+            params, lambda readvalue: self.iserver.attribute_service.read_denial(readvalue, self.user)
+        )
         await self.iserver.callback_service.dispatch(
             CallbackType.ItemSubscriptionCreated, ServerItemCallback(params, subscription_result, None, self.external)
         )
@@ -323,9 +328,7 @@ class InternalSession(AbstractSession):
     async def delete_subscriptions(self, ids: list[int]) -> list[ua.StatusCode]:
         return await self.subscription_service.delete_subscriptions(ids)
 
-    async def delete_monitored_items(
-        self, params: ua.DeleteMonitoredItemsParameters
-    ) -> list[ua.StatusCode]:
+    async def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
         # This is an async method, dues to symmetry with client code
         subscription_result = self.subscription_service.delete_monitored_items(params)
         await self.iserver.callback_service.dispatch(
@@ -337,9 +340,7 @@ class InternalSession(AbstractSession):
     def publish(self, acks: Iterable[ua.SubscriptionAcknowledgement] | None = None) -> tuple[int, list[ua.StatusCode]]:
         return self.subscription_service.publish(acks or [])
 
-    def modify_subscription(
-        self, params: ua.ModifySubscriptionParameters
-    ) -> ua.ModifySubscriptionResult:
+    def modify_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
         # Sync because the underlying service is sync; the client-side UaSession
         # is async (RPC). Not part of AbstractSession because the shapes diverge.
         return self.subscription_service.modify_subscription(params)

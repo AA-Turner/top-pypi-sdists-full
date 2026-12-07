@@ -3,8 +3,8 @@
 Three layers, by lifetime:
 
 * :class:`ActiveAgent` — everything *derived from the run's agent*: its
-  resolved provider, tool set, structured-output contract, workspace
-  session, and plugin contributions. A run has one agent, so this is
+  resolved provider, tool set, structured-output contract, and plugin
+  contributions. A run has one agent, so this is
   resolved once at bootstrap and never replaced.
 * :class:`RunState` — everything that changes while a run executes (the
   transcript, turn counter, token bookkeeping, ...). It *embeds* the run's
@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from ..guardrails import InputGuardrail, OutputGuardrail, ToolGuardrail
     from ..hooks import AgentHooks
     from ..plugins import ViewInjector
-    from ..workspace.protocol import WorkspaceSession
 
 
 @dataclass
@@ -66,8 +65,8 @@ class ActiveAgent:
     """All state resolved from the run's agent.
 
     Built once at bootstrap (see :meth:`RunLoop._resolve_active`).
-    ``RunContext.agent``/``RunContext.workspace`` mirror ``agent`` and
-    ``workspace`` here so user code sees the same agent and workspace.
+    ``RunContext.agent`` mirrors ``agent`` here so user code sees the same
+    agent.
 
     ``provider`` is the agent's resolved provider (resolved once per run so
     its HTTP client is reused across turns; a provider built from a string
@@ -81,7 +80,6 @@ class ActiveAgent:
     provider: Provider
     structured_output: StructuredOutput | None
     tools_by_name: dict[str, Tool]
-    workspace: "WorkspaceSession | None" = None
     plugins: PluginActivation = field(default_factory=PluginActivation)
 
 
@@ -146,6 +144,9 @@ class RunState:
     # A fork spawned by one of those calls gets the transcript up to here.
     # Persisted in ``output_step``: a resume may run them, a fork among them.
     turn_start: int | None = None
+    # Set when a ``return_direct`` tool's result settled as the answer; saved
+    # in ``output_step`` with the completed run so its replay says so too.
+    direct: bool = False
     # Whether the run has input that passed the input guardrails. Until it
     # has, nothing of it is saved: a snapshot would be resumed with no check,
     # handing the model an input that was refused, or never judged. Not
@@ -224,6 +225,8 @@ class RunState:
             step["turn"] = self.turn_start
         if self.last_finish_reason is not None:
             step["finish"] = self.last_finish_reason
+        if self.direct:
+            step["direct"] = True
         return step
 
 

@@ -80,11 +80,11 @@ class _MeshSpatial(_MeshEngine):
     ) -> MeshDataset:
         """Crop the mesh to a polygon mask or a bbox — the unstructured-mesh analogue of crop.
 
-        The mesh equivalent of :meth:`pyramids.dataset.Dataset.crop` / :meth:`NetCDF.crop`. Rather
+        The mesh equivalent of :meth:`pyramids.dataset.Dataset.crop` / :meth:`NetCDFBase.crop`. Rather
         than warping a raster, it selects the **faces** that fall inside the region (renumbering the
         node connectivity for the resulting sub-mesh) and keeps the data on the surviving elements.
         This is THE mesh spatial-subset method, named ``crop`` to match the raster
-        ``Dataset.crop`` / ``NetCDF.crop``. It selects faces through the shared ``clip_mesh``
+        ``Dataset.crop`` / ``NetCDFBase.crop``. It selects faces through the shared ``clip_mesh``
         (polygon) and ``subset_by_bounds`` (bbox) helpers directly; :meth:`clip` (on the
         analysis engine) and :meth:`subset_by_bounds` are deprecated aliases of it (#1688).
 
@@ -218,7 +218,22 @@ class _MeshSpatial(_MeshEngine):
 
         Uses pyproj.Transformer to reproject node coordinates.
         Face/edge center coordinates are recomputed after reprojection.
-        Data values are preserved — only coordinates change.
+        Data values are preserved — only the *horizontal* coordinates change.
+
+        The **vertical** coordinate is not one of them: a reprojection moves nodes, not layers,
+        so the result carries this mesh's
+        :attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.layer_coordinate` -- its sigma levels
+        or z-levels, with their ``units`` and ``positive`` sense -- unchanged (issue #1743), and
+        its :attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.volume_topology` with it, since
+        renumbering nothing leaves the face-to-volume map valid.
+
+        A carried :attr:`~pyramids.netcdf.ugrid.dataset.MeshDataset.network` is the one piece
+        that is neither left behind nor carried untouched: its vertex geometry *is* horizontal
+        coordinates, so it is reprojected with the nodes and the result records the new CRS on
+        the network as well as on the dataset (issue #1752). Its ``branch_ids``,
+        ``vertices_per_branch`` and ``edge_length`` are topology and a declared length rather
+        than coordinates, so those three travel unchanged. The source dataset's network is left
+        as it was -- a new one is built.
 
         Args:
             to_epsg: The target CRS, in any form `pyproj.CRS.from_user_input` accepts — an
@@ -270,6 +285,38 @@ class _MeshSpatial(_MeshEngine):
                 True
                 >>> "Robinson" in robinson.crs.name
                 True
+
+                ```
+            - The nodes move, the sigma levels do not (#1743):
+                ```python
+                >>> import numpy as np
+                >>> from pyramids.netcdf.ugrid import (
+                ...     LayerCoordinate, Mesh2d, MeshDataset, MeshVariable
+                ... )
+                >>> mesh = Mesh2d(
+                ...     node_x=np.array([0.0, 1.0, 1.0, 0.0]),
+                ...     node_y=np.array([0.0, 0.0, 1.0, 1.0]),
+                ...     face_node_connectivity=np.array([[0, 1, 2], [0, 2, 3]]),
+                ... )
+                >>> salinity = MeshVariable(
+                ...     name="salinity", location="face", mesh_name="mesh2d", shape=(4, 2),
+                ...     dimensions=("nmesh2d_layer", "mesh2d_nFaces"),
+                ... ).with_data(np.arange(8.0).reshape(4, 2))
+                >>> md = MeshDataset(
+                ...     mesh, {"salinity": salinity}, {},
+                ...     layer_coordinate=LayerCoordinate(
+                ...         values=[-0.875, -0.625, -0.375, -0.125],
+                ...         standard_name="ocean_sigma_coordinate", units="1", positive="up",
+                ...     ),
+                ... )
+                >>> md.spatial.set_crs(epsg=4326)
+                >>> moved = md.spatial.to_crs("EPSG:3857")
+                >>> round(float(moved.mesh.node_x[1]), 2)
+                111319.49
+                >>> moved.layer_coordinate.values.tolist()
+                [-0.875, -0.625, -0.375, -0.125]
+                >>> moved.layer_coordinate.units, moved.layer_coordinate.positive
+                ('1', 'up')
 
                 ```
         """
@@ -334,7 +381,56 @@ class _MeshSpatial(_MeshEngine):
             crs_wkt=new_crs_wkt,
             file_name=self._ds._file_name,
             volume_topology=self._ds._volume_topology,
+            # Reprojection moves nodes, not layers, so the vertical coordinate still describes
+            # the result (issue #1743). `volume_topology` is carried for the same reason: a
+            # reprojection renumbers nothing, so its face->volume map stays valid.
+            layer_coordinate=self._ds._layer_coordinate,
+            network=self._reproject_network(
+                self._ds._network, transformer, new_crs_wkt
+            ),
         )
+        return result
+
+    @staticmethod
+    def _reproject_network(
+        network: Any,
+        transformer: Transformer,
+        new_crs_wkt: str | None,
+    ) -> Any:
+        """Reproject a carried branch network's vertex geometry, or pass ``None`` through.
+
+        Carrying the network untouched would be worse than dropping it: ``Network._crs``
+        describes its vertex coordinates, so an unreprojected branch layer would sit in the old
+        CRS inside a dataset that claims the new one. ``branch_ids`` and ``vertices_per_branch``
+        are topology and ``edge_length`` is a *declared* per-branch length rather than a
+        coordinate, so all three travel unchanged (issue #1752).
+
+        Args:
+            network: The carried :class:`Network`, or ``None`` when the dataset carries none.
+            transformer: The same ``pyproj`` transformer used for the mesh nodes.
+            new_crs_wkt: WKT of the target CRS, recorded on the rebuilt network.
+
+        Returns:
+            Network | None: The reprojected network, or ``None`` if there was none.
+        """
+        # Local import: `branches` reaches `ugrid.dataset`, so a module-scope import here would
+        # close the dataset -> spatial engine -> branches -> dataset cycle, as `_reproject_mesh`
+        # does for `mesh1d`.
+        from pyramids.netcdf.ugrid.branches import Network
+
+        result = None
+        if network is not None:
+            new_geom_x, new_geom_y = transformer.transform(
+                network.geom_x, network.geom_y
+            )
+            result = Network(
+                branch_ids=network.branch_ids,
+                geom_x=np.asarray(new_geom_x),
+                geom_y=np.asarray(new_geom_y),
+                vertices_per_branch=network.vertices_per_branch,
+                edge_length=network.edge_length,
+                crs=new_crs_wkt,
+            )
         return result
 
     @staticmethod

@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-import json
-import os
+from tkv.route_spec import model_config
 
 #: The ``config.json`` fields that declare a block-sparse (QSA) indexer on the main attention
 #: path: a model that sets one selects pooled key blocks per step through the sparse top-k
@@ -15,13 +14,8 @@ INDEXER_FIELDS = ("indexer_budget", "indexer_n_heads")
 
 def declares_sparse_indexer(model_path: str) -> bool:
     "Whether the model's config declares a sparse-attention indexer (text config or top level)."
-    cfg_path = os.path.join(model_path, "config.json")
-    if not os.path.isfile(cfg_path):
-        return False
-    with open(cfg_path) as fh:
-        cfg = json.load(fh)
-    text = cfg.get("text_config", cfg)
-    return any(text.get(f) or cfg.get(f) for f in INDEXER_FIELDS)
+    cfg = model_config(model_path) or {}
+    return any(cfg.get(f) for f in INDEXER_FIELDS)
 
 
 def sparse_indexer_entry():

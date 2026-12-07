@@ -25,6 +25,20 @@ from ..ua import object_ids as o_ids
 from .ua_utils import get_base_data_type
 from .utils import fields_with_resolved_types
 
+_ABSTRACT_DATATYPES = {
+    ua.NodeId(ua.ObjectIds.BaseDataType),
+    ua.NodeId(ua.ObjectIds.Structure),
+    ua.NodeId(ua.ObjectIds.Number),
+    ua.NodeId(ua.ObjectIds.Integer),
+    ua.NodeId(ua.ObjectIds.UInteger),
+}
+
+
+def _structure_datatype(value: Any) -> ua.NodeId:
+    if type(value) in ua.datatype_by_extension_object:
+        return ua.datatype_by_extension_object[type(value)]
+    return ua.NodeId(getattr(ua.ObjectIds, type(value).__name__))
+
 
 class XmlExporter:
     """
@@ -92,7 +106,7 @@ class XmlExporter:
 
         await self._add_namespaces(node_list, add_all_namespaces)
         # add all nodes in the list to the XML etree
-        for i, chunk in enumerate(self._chunked_iterable(list, chunk_size)):
+        for i, chunk in enumerate(self._chunked_iterable(node_list, chunk_size)):
             await self.server.disconnect()
             await self.server.connect()
             # add all nodes in the list to the XML etree
@@ -171,7 +185,7 @@ class XmlExporter:
         # try to write the XML etree to a file
         self.logger.info("Exporting XML file to %s", xmlpath)
         if pretty:
-            indent(self.etree.getroot())
+            Et.indent(self.etree.getroot())
         func = functools.partial(self.etree.write, xmlpath, encoding="utf-8", xml_declaration=True)
         await asyncio.get_running_loop().run_in_executor(None, func)
 
@@ -424,6 +438,9 @@ class XmlExporter:
         member_el = Et.SubElement(el, "uax:" + name)
         if isinstance(val, list | tuple):
             for v in val:
+                if dtype.NamespaceIndex != 0 and is_dataclass(v):
+                    await self._all_fields_to_etree(Et.SubElement(member_el, "uax:" + type(v).__name__), v)
+                    continue
                 try:
                     type_name = ua.ObjectIdNames[dtype.Identifier]
                 except KeyError:
@@ -438,6 +455,8 @@ class XmlExporter:
             await self._val_to_etree(member_el, dtype, val)
 
     async def _val_to_etree(self, el, dtype, val):
+        if val is None:
+            return
         if dtype == ua.NodeId(ua.ObjectIds.NodeId) or dtype == ua.NodeId(ua.ObjectIds.ExpandedNodeId):
             id_el = Et.SubElement(el, "uax:Identifier")
             if val.NamespaceIndex in self._addr_idx_to_xml_idx:
@@ -453,8 +472,6 @@ class XmlExporter:
                 val = ""
             el.text = val.Value
         elif dtype == ua.NodeId(ua.ObjectIds.ByteString):
-            if val is None:
-                val = b""
             data = base64.b64encode(val)
             el.text = data.decode("utf-8")
         elif dtype == ua.NodeId(ua.ObjectIds.QualifiedName):
@@ -474,14 +491,16 @@ class XmlExporter:
             elif isinstance(val, Enum):
                 el.text = str(val.value)
             else:
-                if val is not None:
-                    el.text = str(val)
+                el.text = str(val)
         else:
             await self._all_fields_to_etree(el, val)
 
     async def value_to_etree(self, el, dtype_name, dtype, node):
         var = await node.read_data_value(raise_on_bad_status=False)
         if var.Value.Value is not None:
+            if dtype in _ABSTRACT_DATATYPES and var.Value.VariantType != ua.VariantType.ExtensionObject:
+                dtype = ua.NodeId(var.Value.VariantType.value)
+                dtype_name = o_ids.ObjectIdNames[dtype.Identifier]
             val_el = Et.SubElement(el, "Value")
             await self._value_to_etree(val_el, dtype_name, dtype, var.Value.Value)
 
@@ -501,6 +520,12 @@ class XmlExporter:
             for nval in val:
                 await self._value_to_etree(list_el, type_name, dtype, nval)
         else:
+            if dtype in _ABSTRACT_DATATYPES:
+                dtype = _structure_datatype(val)
+                if dtype.NamespaceIndex == 0:
+                    type_name = o_ids.ObjectIdNames[int(dtype.Identifier)]
+                else:
+                    type_name = self._node_to_string(dtype)
             dtype_base = await get_base_data_type(self.server.get_node(dtype))
             dtype_base = dtype_base.nodeid
 
@@ -563,24 +588,3 @@ class XmlExporter:
                     self.logger.debug("could not find field type %s in registered types", field.type)
                     return
             await self.member_to_etree(struct_el, field.name, dtype, getattr(val, field.name))
-
-
-def indent(elem, level=0):
-    """
-    copy and paste from http://effbot.org/zone/element-lib.htm#prettyprint
-    it basically walks your tree and adds spaces and newlines so the tree is
-    printed in a nice way
-    """
-    i = "\n" + level * "  "
-    if elem:
-        if not elem.text or not elem.text.strip():
-            elem.text = i + "  "
-        if not elem.tail or not elem.tail.strip():
-            elem.tail = i
-        for elem in elem:
-            indent(elem, level + 1)
-        if not elem.tail or not elem.tail.strip():
-            elem.tail = i
-    else:
-        if level and (not elem.tail or not elem.tail.strip()):
-            elem.tail = i

@@ -45,9 +45,13 @@ from .base import PATH_AHEAD_STEP_M, BaseAction, TickTiming
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+    from collections.abc import Callable
+
+    from carla_driver_interface.geometry import Pose as _Pose
     from carla_driver_interface.geometry import Trajectory as _Plan
 
     from ..driver.control import ControlConfig, TrajectoryFollower
+    from ._path_crossing import _SmoothPath
     from ..entity.pedestrian_entity import PedestrianEntity
     from ..traffic.driven import BackendDriven
 
@@ -72,6 +76,13 @@ HIDDEN_DEPTH_M: float = 500.0
 #: lookahead the controller never looks, and a window keeps a path that passes
 #: the same place twice from being steered towards its other pass.
 _PLAN_HORIZON_M = 60.0
+#: The least lookahead (m) pure pursuit steers a FOLLOW-mode vehicle by (the
+#: driver interface's is 4 m, for a policy's plans).  A path is to be kept
+#: to: pursued 4 m ahead, a car cut into and out of a junction's 8 m corner
+#: by 0.1-0.16 m, which moved a turning Euro NCAP impact by 5 % of its width;
+#: at 2.5 m it keeps within a few centimetres.  Above 4.2 m/s the speed-scaled
+#: lookahead (0.6 s) takes over.
+FOLLOW_MIN_LOOKAHEAD_M: float = 2.5
 #: How far behind the entity (m) the plan starts, so the controller's own
 #: projection onto it has a segment to land on.
 _PLAN_BEHIND_M = 2.0
@@ -232,6 +243,11 @@ class TrajectoryRun(BaseAction):
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
+        stop_for_walkers: In ``FOLLOW`` mode, brake a vehicle for a walker
+            in its way, as the TrafficManager would (default).  ``False``
+            drives it on along the trajectory whatever is in its way: a
+            test's driving robot, which a synchronisation check runs into
+            its target on purpose.
         initial_speed: With *acceleration*, the speed (m/s) the run starts
             the ramp from; ``None`` (default) takes the speed the entity has
             when the run starts.
@@ -283,6 +299,7 @@ class TrajectoryRun(BaseAction):
     _control_config: Optional[ControlConfig]
     _hidden_outside: bool
     _stop_at_end: bool
+    _stop_for_walkers: bool
     _given_speed: Optional[float]
     _given_initial: Optional[float]
     _acceleration: Optional[float]
@@ -308,6 +325,9 @@ class TrajectoryRun(BaseAction):
     _distance: float
     _speed: float
     _follower: Optional[TrajectoryFollower]
+    _rig_offset: float
+    # The rear axle's track along the resolved path, once worked out (_rig_pose).
+    _rear_track: Optional[_SmoothPath]
     _released: bool
     _hidden: bool
     _begun: bool
@@ -332,6 +352,7 @@ class TrajectoryRun(BaseAction):
         stop_at_end: bool = True,
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
+        stop_for_walkers: bool = True,
     ) -> None:
         if hidden_outside_trajectory and (
             time_reference is None
@@ -403,6 +424,7 @@ class TrajectoryRun(BaseAction):
         self._control_config = control_config
         self._hidden_outside = hidden_outside_trajectory
         self._stop_at_end = stop_at_end
+        self._stop_for_walkers = bool(stop_for_walkers)
         self._given_speed = None if speed is None else float(speed)
         self._given_initial = None if initial_speed is None else float(initial_speed)
         self._acceleration = None if acceleration is None else float(acceleration)
@@ -432,6 +454,8 @@ class TrajectoryRun(BaseAction):
         self._distance = 0.0
         self._speed = 0.0
         self._follower = None
+        self._rig_offset = 0.0
+        self._rear_track = None
         self._released = False
         self._hidden = False
         self._begun = False
@@ -865,13 +889,36 @@ class TrajectoryRun(BaseAction):
             )
             from ..utils.powertrain import ChaosPowertrain  # noqa: PLC0415
 
+            from ..driver.observation import (  # noqa: PLC0415
+                rear_axle_offset,
+                wheelbase,
+            )
+
+            # Pure pursuit steers from the rear axle, with the vehicle's own
+            # wheelbase, and the speed is tracked at its origin: from the
+            # origin, with a wheelbase not its own, a car cut a junction's
+            # 8 m corners by half a metre.
+            self._rig_offset = rear_axle_offset(actor)
             config = self._control_config
             if config is None:
                 # A timed trajectory is a clock to keep, not a plan's speeds.
                 # Its crawling pull-aways need the MKZ's 0.25 throttle floor.
-                config = ControlConfig(
-                    longitudinal_controller="time_indexed", throttle_deadband=0.25
-                )
+                # A path to keep to, not a plan to smooth: pursued at least
+                # FOLLOW_MIN_LOOKAHEAD_M ahead, not the driver's 4 m.
+                base = wheelbase(actor)
+                if base is None:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
+                    )
+                else:
+                    config = ControlConfig(
+                        longitudinal_controller="time_indexed",
+                        throttle_deadband=0.25,
+                        wheelbase_m=base,
+                        min_lookahead_m=FOLLOW_MIN_LOOKAHEAD_M,
+                    )
             elif config.longitudinal_controller != "time_indexed":
                 logger.warning(
                     "%s: '%s' follows %r with the %s longitudinal "
@@ -889,6 +936,7 @@ class TrajectoryRun(BaseAction):
                     as_vehicle(actor).get_physics_control()
                 ),
             )
+            self._rear_track = None
 
     def _absent(self) -> bool:
         """Whether the trajectory's clock is outside its vertices' times."""
@@ -1035,11 +1083,16 @@ class TrajectoryRun(BaseAction):
             self._finished = True
             return
         ramp = self._ramp
+        # Tracked on every tick, ramp or not: a closed path's laps are
+        # counted from where the vehicle is, so a later retime (a
+        # FollowSpeedAction, an ArriveTogetherAction) unwraps its first
+        # distance from the vehicle's last one, not from the run's start.
+        tracked = self._track(here)
         along = here
         if ramp is not None:
             # Unwrapped across the laps of a closed path, as the profile's
             # distance is.
-            along = self._track(here)
+            along = tracked
             if self._ramp_origin is None:
                 # The profile starts where the vehicle is when it is first
                 # driven on it (the run's start, or a retime's).
@@ -1069,7 +1122,9 @@ class TrajectoryRun(BaseAction):
             gear = control.gear
         except AttributeError:
             gear = 0
-        if _walker_in_way(actor, transform, math.hypot(velocity.x, velocity.y)):
+        if self._stop_for_walkers and _walker_in_way(
+            actor, transform, math.hypot(velocity.x, velocity.y)
+        ):
             # A walker in its way: stopped for, as the TrafficManager would.
             import typesafe_carla.carla as carla  # noqa: PLC0415
 
@@ -1082,7 +1137,7 @@ class TrajectoryRun(BaseAction):
             plan,
             # The plan's frame is CARLA's with y flipped: right-handed, as the
             # controller expects.
-            to_local_pose(transform),
+            to_local_pose(transform, self._rig_offset),
             math.hypot(velocity.x, velocity.y),
             tick_seconds(world),
             yaw_rate_rps=-math.radians(angular.z),
@@ -1091,9 +1146,42 @@ class TrajectoryRun(BaseAction):
         )
         as_vehicle(actor).apply_control(command.to_carla_control())
 
+    def _rig_pose(self, distance: float, sample: TrajectorySample) -> "_Pose":
+        """The controller's pose of the vehicle whose origin is *distance* m
+        along the path, at *sample*: its rig's, the rear axle
+        :attr:`_rig_offset` behind, which trails the origin along the path as
+        a trailer does its hitch (:class:`~._path_crossing._SmoothPath`): the
+        rear axle's own track, which pure pursuit then steers the rear axle
+        along, so that the origin keeps to the path -- steering the rear axle
+        along the origin's path put the origin 0.1-0.17 m outside a junction's
+        8 m corner."""
+        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+
+        if self._rig_offset == 0.0:
+            return Pose.from_xyz_yaw(
+                sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
+            )
+        from ._path_crossing import _SmoothPath  # noqa: PLC0415
+
+        if self._rear_track is None:
+            resolved = self._resolved
+            assert resolved is not None
+            self._rear_track = _SmoothPath(
+                [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
+                -self._rig_offset,
+            )
+        track: _SmoothPath = self._rear_track
+        if track.length <= 0.0 or len(track.points) < 3:
+            yaw = math.radians(sample.yaw)
+            hx, hy = math.cos(yaw), math.sin(yaw)
+        else:
+            _x, _y, hx, hy = track.body_pose(min(max(distance, 0.0), track.length))
+        x = sample.x + self._rig_offset * hx
+        y = sample.y + self._rig_offset * hy
+        return Pose.from_xyz_yaw(x, -y, sample.z, -math.atan2(hy, hx))
+
     def _plan(self, here: float) -> "_Plan":
         """The path ahead of *here*, timed on the scenario clock, for the controller."""
-        from carla_driver_interface.geometry import Pose  # noqa: PLC0415
         from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
 
         ramp = self._ramp
@@ -1123,9 +1211,7 @@ class TrajectoryRun(BaseAction):
                 stamp_us = previous_us + 1
             plan.append(
                 stamp_us,
-                Pose.from_xyz_yaw(
-                    sample.x, -sample.y, sample.z, -math.radians(sample.yaw)
-                ),
+                self._rig_pose(distance, sample),
             )
             previous_us = stamp_us
             distance += step
@@ -1184,7 +1270,7 @@ class TrajectoryRun(BaseAction):
             else:
                 seconds: float = took
                 stamps.append(min(ramp.start + seconds, now + _PLAN_FAR_S))
-        return _stamped_plan(resolved, distances, stamps)
+        return _stamped_plan(resolved, distances, stamps, self._rig_pose)
 
     def _pace(self) -> float:
         """The speed (m/s) an untimed run goes at now: its speed profile's,
@@ -1337,6 +1423,10 @@ class TrajectoryRun(BaseAction):
             profile: SpeedRamp = ramp
             pace = profile.speed_at(at)
         return (left, pace, off)
+
+    def _places_its_entity(self) -> bool:
+        """``POSITION`` mode places the entity on the path every tick."""
+        return self._following_mode is TrajectoryFollowingMode.POSITION
 
     def _path_ahead(self, at: float) -> list[tuple[float, float]]:
         """The run's path from where the entity is on it at scenario time
@@ -1689,7 +1779,7 @@ class TrajectoryRun(BaseAction):
         ]
         if stop is not None:
             stamps = _brake_to(stop, distances, stamps)
-        return _stamped_plan(resolved, distances, stamps)
+        return _stamped_plan(resolved, distances, stamps, self._rig_pose)
 
     def _walk_timeline(
         self, world: "carla.World", actor: "carla.Actor", here: float
@@ -1903,12 +1993,14 @@ def _spread(distances: list[float]) -> list[float]:
 
 
 def _stamped_plan(
-    resolved: ResolvedTrajectory, distances: list[float], stamps: list[float]
+    resolved: ResolvedTrajectory,
+    distances: list[float],
+    stamps: list[float],
+    rig_pose: "Callable[[float, TrajectorySample], _Pose]",
 ) -> "_Plan":
     """The controller's plan: the point *distances* along *resolved*, each at
     its scenario-time stamp (s) in *stamps*, one microsecond after the one
-    before where they would not run forward."""
-    from carla_driver_interface.geometry import Pose  # noqa: PLC0415
+    before where they would not run forward, posed by *rig_pose*."""
     from carla_driver_interface.geometry import Trajectory as Plan  # noqa: PLC0415
 
     plan = Plan.empty()
@@ -1918,10 +2010,7 @@ def _stamped_plan(
         stamp_us = int(round(stamp * 1e6))
         if previous_us is not None and stamp_us <= previous_us:
             stamp_us = previous_us + 1
-        plan.append(
-            stamp_us,
-            Pose.from_xyz_yaw(sample.x, -sample.y, sample.z, -math.radians(sample.yaw)),
-        )
+        plan.append(stamp_us, rig_pose(distance, sample))
         previous_us = stamp_us
     return plan
 

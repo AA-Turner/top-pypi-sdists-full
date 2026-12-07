@@ -1,0 +1,651 @@
+"""Complete local Session host for AgentConfig-driven Runtime execution."""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import timedelta
+
+from pydantic import JsonValue
+
+from ....app_server.session.models.configuration import AgentConfig, KeyedInstructions
+from ....core import protocol as core_protocol
+from ...agents.execution import AgentRuntimeBinding
+from ...capabilities import (
+    CapabilityCallbackPort,
+    DirectCapabilityCallableAdapter,
+    McpCapabilityHost,
+    MistralConnectorHost,
+)
+from ...capabilities.binding import DEFAULT_CALLBACK_TIMEOUT, RuntimeCapabilityBinder
+from ...capabilities.manager import CapabilityManager
+from ...capabilities.plugin_mount import PluginCatalog, PluginMount
+from ...capabilities.registrations import (
+    CallableRegistration,
+    CapabilityRegistrationRegistry,
+)
+from ...capabilities.skills import SkillHost
+from ...completion.budget import CompletionBudget
+from ...completion.config import (
+    CompletionConfig,
+    build_completion_provider,
+    completion_config_type,
+    completion_response_format,
+    parse_completion_config,
+    response_format_mapper,
+)
+from ...completion.credentials import ProviderCredentialProvider
+from ...completion.metadata import CompletionMetadata
+from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
+from ...completion.profile import CompletionWarning, RuntimeWarningSink
+from ...completion.provider import CompletionProvider
+from ...completion.route_catalogue import (
+    CatalogueFetcherFactory,
+    lookup_completion_catalogue,
+    resolve_completion_catalogues,
+    reusable_snapshot,
+)
+from ...completion.route_profile import log_completion_warning
+from ...completion.state import CompletionCatalogueSnapshot
+from ...configuration import (
+    agent_program_policy,
+    build_capability_configuration_from_agent_config,
+    build_harness_config_from_agent_config,
+    check_stream_idle_refresh,
+    resolve_session_id,
+    resolve_stream_idle_seconds,
+    restored_stream_idle_seconds,
+    validate_permission_policy_tools,
+    validate_session_input_declarations,
+    validate_session_input_schema_isolation,
+)
+from ...http_pool import HttpTransportPool
+from ...logging import session_log_ids
+from ...observability import (
+    CompletionObservationContext,
+    ObservabilitySink,
+    emit_session_start,
+    fan_out,
+    observe_session_start,
+)
+from ...process_transport import validate_background_process_configuration
+from ...sandbox import SandboxCoordinator, SandboxResource
+from ...session.callbacks import SessionEventCapabilityCallbackPort, public_callback_id
+from ...session.continuation import SessionContinuation
+from ...session.definition import SessionDefinition
+from ...session.determinism import DeterminismSource
+from ...session.events.production import SessionRelocation
+from ...session.events.publisher import SessionEventPublisher
+from ...session.instructions import start_instructions_changes
+from ...session.intake import DEFAULT_SESSION_INTAKE_LIMITS, SessionIntakeLimits
+from ...session.journal import SessionJournal
+from ...session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
+from ...session.processes import (
+    DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+    BackgroundNotificationPolicy,
+)
+from ...session.program_sleep import SleepToolHandler
+from ...session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
+from ...session.runtime import SessionRuntime
+from ...session.state import RuntimeSessionState
+from ...session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from ...telemetry_metrics_sink import HarnessMetricsSink
+from ...tools.handler import BuiltinToolHandler, FilesystemHandler
+from ...tools.policy import (
+    BuiltinToolPolicy,
+    apply_builtin_tool_policy,
+    resolve_builtin_tool_policy,
+    validate_large_output_configuration,
+)
+from ...tools.processes import BackgroundProcessToolHandler
+from ..completion_notices import CompletionNoticePolicy, public_completion_warnings
+from ..mcp_http import McpHttpCapabilityHost
+from .action_executor import CompactionProvider, DirectActionExecutor
+from .conditions import AsyncioSessionConditionWaiter
+
+
+class LocalSessionHost:
+    """Open local Harness Sessions from serializable AgentConfig and live bindings.
+
+    `completion_observation_context` gives the `model_attempt.*` events that `sink` receives
+    safe attributes: one context for every Turn, or a factory keyed by Turn id.
+    """
+
+    def __init__(
+        self,
+        *,
+        completion_provider_factory: Callable[
+            [CompletionConfig], CompletionProvider
+        ] = build_completion_provider,
+        journal: SessionJournal,
+        event_publisher: SessionEventPublisher,
+        determinism: DeterminismSource,
+        runtime_builtin_tools: Mapping[
+            core_protocol.RuntimeBuiltinToolName,
+            BuiltinToolHandler,
+        ]
+        | None = None,
+        callback_port: CapabilityCallbackPort | None = None,
+        callback_timeout: timedelta = DEFAULT_CALLBACK_TIMEOUT,
+        mcp_host: McpCapabilityHost | None = None,
+        connector_host: MistralConnectorHost | None = None,
+        skill_host: SkillHost | None = None,
+        plugin_mount: PluginMount | None = None,
+        plugin_catalog: PluginCatalog | None = None,
+        command_environment: core_protocol.CommandEnvironment | None = None,
+        large_output: core_protocol.LargeOutputPolicy | None = None,
+        filesystem: FilesystemHandler | None = None,
+        sink: ObservabilitySink | None = None,
+        completion_observation_context: CompletionObservationContext | None = None,
+        background_process_handler: BackgroundProcessToolHandler | None = None,
+        intake_limits: SessionIntakeLimits = DEFAULT_SESSION_INTAKE_LIMITS,
+        program_policy: ProgramExecutionPolicy = DEFAULT_PROGRAM_EXECUTION_POLICY,
+        wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
+        turn_policy: TurnExecutionPolicy = DEFAULT_TURN_EXECUTION_POLICY,
+        notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
+        completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
+        completion_notice_policy: CompletionNoticePolicy = CompletionNoticePolicy.ALL,
+        agents: AgentRuntimeBinding | None = None,
+        announce_own_turn: Callable[[str], Awaitable[None]] | None = None,
+        catalogue_fetcher_factory: CatalogueFetcherFactory | None = None,
+        completion_metadata: CompletionMetadata | None = None,
+        provider_credentials: ProviderCredentialProvider | None = None,
+        completion_budget: CompletionBudget | None = None,
+        sandbox: SandboxResource | None = None,
+        http_transport_pool: HttpTransportPool | None = None,
+    ) -> None:
+        self._completion_budget = completion_budget
+        self._sandbox = sandbox
+        self._http_transport_pool = http_transport_pool
+        self._completion_provider_factory = completion_provider_factory
+        self._completion_metadata = completion_metadata
+        # None asks the provider's catalogue when the route has one.
+        self._catalogue_fetcher_factory = catalogue_fetcher_factory
+        # The Session's own provider credential; without one the provider reads the
+        # environment key.
+        self._provider_credentials = provider_credentials
+        self._journal = journal
+        # One journal is one Session, so this sink shows each profile warning once.
+        self._warnings = RuntimeWarningSink(log_completion_warning)
+        # Each warning waits here until the Session shows it to clients as a notice.
+        self._pending_warnings: list[CompletionWarning] = []
+        self._warnings.subscribe(self._pending_warnings.append)
+        self._completion_notice_policy = completion_notice_policy
+        self._event_publisher = event_publisher
+        self._determinism = determinism
+        self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
+        self._callback_port = callback_port
+        self._callback_timeout = callback_timeout
+        self._mcp_host = (
+            mcp_host
+            if mcp_host is not None
+            else McpHttpCapabilityHost(http_transport_pool=http_transport_pool)
+        )
+        self._connector_host = connector_host
+        self._skill_host = skill_host
+        self._plugin_mount = plugin_mount
+        self._plugin_catalog = plugin_catalog
+        self._command_environment = (
+            command_environment or core_protocol.DisabledCommandEnvironment()
+        )
+        self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
+        self._filesystem = filesystem
+        # The Harness always records its API metrics next to the Host's own sink.
+        self._sink = fan_out(sink, HarnessMetricsSink(harness_host="local"))
+        self._completion_observation_context = completion_observation_context
+        self._background_process_handler = background_process_handler
+        self._intake_limits = intake_limits
+        self._program_policy = program_policy
+        self._wait_policy = wait_policy
+        self._turn_policy = turn_policy
+        self._notification_policy = notification_policy
+        self._completion_policy = completion_policy
+        self._agents = agents
+        # Told the id of each Turn the Runtime starts with no command from its controller,
+        # such as on a background process end under `builtins.wake_idle_on_commands`.
+        self._announce_own_turn = announce_own_turn
+        _validate_command_handler_configuration(
+            self._command_environment,
+            self._runtime_builtin_tools,
+        )
+        validate_background_process_configuration(
+            self._runtime_builtin_tools,
+            self._background_process_handler,
+            self._command_environment,
+        )
+        validate_large_output_configuration(self._runtime_builtin_tools, self._large_output)
+
+    @property
+    def _opens_subagent_sessions(self) -> bool:
+        return self._agents is not None and self._agents.topology.parent_session_id is not None
+
+    async def open(
+        self,
+        *,
+        agent_config: AgentConfig,
+        registrations: CapabilityRegistrationRegistry | None = None,
+        initial_history: list[core_protocol.Message] | None = None,
+        initial_history_entry_count: int = 0,
+        conversation: core_protocol.ConversationSeed | None = None,
+        session_id: str | None = None,
+        session_inputs: dict[str, JsonValue] | None = None,
+        keyed_instructions: Sequence[KeyedInstructions] = (),
+        start_new_actions: bool = True,
+        continuation: SessionContinuation | None = None,
+    ) -> SessionRuntime:
+        """Prepare capabilities privately and open the local Session Runtime.
+
+        ``keyed_instructions`` are the Session start's. A Session restored from the journal ignores
+        them: its live instructions are in its checkpoint.
+
+        With ``start_new_actions=False``, a restored Runtime starts none of its saved Actions
+        until a later command or ``serve()`` does.
+
+        ``continuation`` gives a new Session the id epoch of one that continues history an
+        earlier Session published, such as a fork; a restore ignores it.
+        """
+
+        with session_log_ids(resolve_session_id(agent_config, session_id)):
+            started_at_unix_ms = self._determinism.time_unix_ms()
+            try:
+                restored_state = await self._journal.load()
+            except asyncio.CancelledError:
+                emit_session_start(
+                    self._sink,
+                    ("cancelled", "none"),
+                    started_at_unix_ms,
+                    time_unix_ms=self._determinism.time_unix_ms,
+                )
+                raise
+            except Exception:
+                # The Session may be new, and an outage of the journal's store must show as
+                # failed Session starts.
+                emit_session_start(
+                    self._sink,
+                    ("failure", "runtime_error"),
+                    started_at_unix_ms,
+                    time_unix_ms=self._determinism.time_unix_ms,
+                )
+                raise
+
+            async def open_session() -> SessionRuntime:
+                return await self._open_runtime(
+                    restored_state,
+                    agent_config=agent_config,
+                    registrations=registrations,
+                    initial_history=initial_history,
+                    initial_history_entry_count=initial_history_entry_count,
+                    conversation=conversation,
+                    session_id=session_id,
+                    session_inputs=session_inputs,
+                    keyed_instructions=keyed_instructions,
+                    start_new_actions=start_new_actions,
+                    continuation=continuation,
+                )
+
+            if restored_state is not None:
+                return await open_session()
+            return await observe_session_start(
+                self._sink,
+                open_session,
+                time_unix_ms=self._determinism.time_unix_ms,
+                started_at_unix_ms=started_at_unix_ms,
+            )
+
+    async def _open_runtime(
+        self,
+        restored_state: RuntimeSessionState | None,
+        *,
+        agent_config: AgentConfig,
+        registrations: CapabilityRegistrationRegistry | None,
+        initial_history: list[core_protocol.Message] | None,
+        initial_history_entry_count: int,
+        conversation: core_protocol.ConversationSeed | None,
+        session_id: str | None,
+        session_inputs: dict[str, JsonValue] | None,
+        keyed_instructions: Sequence[KeyedInstructions],
+        start_new_actions: bool,
+        continuation: SessionContinuation | None,
+    ) -> SessionRuntime:
+        registry = registrations or CapabilityRegistrationRegistry()
+        selected_session_inputs = dict(session_inputs) if session_inputs is not None else {}
+        # On restore the journaled Session inputs are authoritative and the
+        # caller-supplied values are discarded, so the declarations are checked
+        # against the journal: restored code may declare an input the Session
+        # never received, and that must fail the open, not the first call.
+        validate_session_input_declarations(
+            agent_config,
+            restored_state.session_inputs
+            if restored_state is not None
+            else selected_session_inputs,
+        )
+        validate_session_input_schema_isolation(agent_config)
+        validate_permission_policy_tools(agent_config, is_subagent=self._opens_subagent_sessions)
+        builtin_tool_policy = self._resolve_builtin_tool_policy(agent_config)
+        stream_idle_seconds = (
+            resolve_stream_idle_seconds(agent_config, self._completion_policy)
+            if restored_state is None
+            else restored_stream_idle_seconds(
+                restored_state.stream_idle_timeout_seconds, self._completion_policy
+            )
+        )
+        completion_config = parse_completion_config(agent_config.completion)
+        catalogue, compaction_route = await resolve_completion_catalogues(
+            completion_config,
+            restored_state.completion_catalogue if restored_state is not None else None,
+            agent_config.compaction_completion,
+            self._catalogue_snapshot,
+        )
+        harness_config = build_harness_config_from_agent_config(
+            agent_config,
+            session_id=session_id,
+            command_environment=self._command_environment,
+            large_output=self._large_output,
+            builtin_policy=builtin_tool_policy,
+            warnings=self._warnings,
+            catalogue=catalogue.entry() if catalogue is not None else None,
+            compaction_catalogue=(
+                compaction_route.catalogue_entry() if compaction_route is not None else None
+            ),
+        )
+        callback_port = self._build_callback_port(harness_config.task_id)
+        capability_binder = self._build_capability_binder(
+            registry,
+            callback_port=callback_port,
+        )
+        completion = self._build_completion(completion_config, catalogue)
+        condition_waiter = AsyncioSessionConditionWaiter()
+        runtime_builtin_tools = apply_builtin_tool_policy(
+            {
+                "self.sleep": SleepToolHandler(
+                    condition_waiter, max_sleep_ms=self._program_policy.max_sleep_ms
+                ),
+                **self._runtime_builtin_tools,
+            },
+            builtin_tool_policy,
+        )
+        runtime = await SessionRuntime._open_from_host(
+            condition_waiter=condition_waiter,
+            intake_limits=self._intake_limits,
+            program_policy=agent_program_policy(agent_config, self._program_policy),
+            wait_policy=self._wait_policy,
+            turn_policy=self._turn_policy,
+            notification_policy=self._notification_policy,
+            config=harness_config,
+            initial_history=initial_history or [],
+            initial_history_entry_count=initial_history_entry_count,
+            conversation=conversation,
+            journal=self._journal,
+            executor=DirectActionExecutor(
+                completion=completion,
+                runtime_builtin_tools=runtime_builtin_tools,
+                filesystem=self._filesystem,
+                completion_provider_name=completion_config_type(completion_config),
+                completion_model=completion_config.model,
+                sink=self._sink,
+                first_output_timeout_seconds=agent_config.first_output_timeout_seconds,
+                stream_idle_timeout_seconds=stream_idle_seconds,
+                response_format=completion_response_format(completion_config),
+                output_type_mapper=response_format_mapper(completion_config),
+                structured_outputs=(catalogue.structured_output if catalogue is not None else None),
+                completion_policy=self._completion_policy,
+                completion_factory=self._build_completion,
+                compaction=(
+                    None
+                    if compaction_route is None
+                    else CompactionProvider(
+                        provider=self._build_completion(
+                            compaction_route.config, compaction_route.catalogue
+                        ),
+                        provider_name=completion_config_type(compaction_route.config),
+                        model=compaction_route.config.model,
+                        config=compaction_route.config,
+                    )
+                ),
+                completion_observation_context=self._completion_observation_context,
+                completion_metadata=self._completion_metadata,
+                completion_config=completion_config,
+                completion_budget=self._completion_budget,
+            ),
+            event_publisher=self._event_publisher,
+            determinism=self._determinism,
+            callback_port=callback_port,
+            callback_timeout=self._callback_timeout,
+            capability_configuration=build_capability_configuration_from_agent_config(agent_config),
+            capability_manager=CapabilityManager(
+                capability_binder=capability_binder,
+                mcp_host=self._mcp_host,
+                connector_host=self._connector_host,
+                skill_host=self._skill_host,
+                plugin_mount=self._plugin_mount,
+                plugin_catalog=self._plugin_catalog,
+            ),
+            sink=self._sink,
+            background_process_handler=(
+                self._background_process_handler
+                if builtin_tool_policy.allows_background_processes()
+                else None
+            ),
+            session_inputs=selected_session_inputs,
+            start_instructions=start_instructions_changes(keyed_instructions),
+            agents=self._agents,
+            wake_idle_on_commands=builtin_tool_policy.wake_idle_on_commands,
+            announce_own_turn=self._announce_own_turn,
+            completion_catalogue=catalogue,
+            completion_warnings=self._take_completion_warnings(),
+            completion_config=completion_config,
+            compaction_route=compaction_route,
+            # Nothing records whether a saved call started, so a call the journal holds
+            # from an earlier process may have run.
+            interrupt_restored_tool_calls=True,
+            stream_idle_timeout_seconds=stream_idle_seconds,
+            start_new_actions=start_new_actions,
+            continuation=continuation,
+        )
+        if self._sandbox is not None and self._sandbox.durability is not None:
+            try:
+                runtime.bind_sandbox_coordinator(
+                    SandboxCoordinator(
+                        runtime,
+                        condition_waiter,
+                        self._sandbox.durability,
+                        sandbox=self._sandbox,
+                        session_id=runtime.state.session_id,
+                    )
+                )
+            except BaseException as error:
+                # The caller never gets the Runtime, so nothing else would close it.
+                try:
+                    await runtime.close()
+                except Exception as close_error:
+                    error.add_note(f"Closing the opened Runtime also failed: {close_error!r}")
+                raise
+        return runtime
+
+    async def refresh(
+        self,
+        runtime: SessionRuntime,
+        *,
+        agent_config: AgentConfig,
+        registrations: CapabilityRegistrationRegistry | None = None,
+        agent_definition: SessionDefinition | None = None,
+        relocation: SessionRelocation | None = None,
+    ) -> None:
+        """Refresh a local Session from AgentConfig through the Host boundary.
+
+        With `relocation`, the refresh also records the move in history.
+        """
+
+        with session_log_ids(runtime.state.session_id):
+            await self._refresh_session(
+                runtime,
+                agent_config=agent_config,
+                registrations=registrations,
+                agent_definition=agent_definition,
+                relocation=relocation,
+            )
+
+    async def _refresh_session(
+        self,
+        runtime: SessionRuntime,
+        *,
+        agent_config: AgentConfig,
+        registrations: CapabilityRegistrationRegistry | None,
+        agent_definition: SessionDefinition | None,
+        relocation: SessionRelocation | None,
+    ) -> None:
+        # Session inputs are immutable for the Session lifetime, so a refresh
+        # that introduces a declaration this Session never received can never
+        # satisfy it: reject it before it can go live, naming the consumer —
+        # the same start-time gate as open().
+        validate_session_input_declarations(
+            agent_config,
+            runtime.state.session_inputs,
+        )
+        validate_session_input_schema_isolation(agent_config)
+        state = runtime.state
+        check_stream_idle_refresh(
+            agent_config,
+            self._completion_policy,
+            session_seconds=restored_stream_idle_seconds(
+                state.stream_idle_timeout_seconds, self._completion_policy
+            ),
+        )
+        completion_config = parse_completion_config(agent_config.completion)
+        registry = registrations or CapabilityRegistrationRegistry()
+        callback_port = self._build_callback_port(state.session_id)
+        capability_binder = self._build_capability_binder(
+            registry,
+            callback_port=callback_port,
+        )
+        catalogue, compaction_route = await resolve_completion_catalogues(
+            completion_config,
+            state.completion_catalogue,
+            agent_config.compaction_completion,
+            self._catalogue_snapshot,
+        )
+        replaced = await runtime._refresh_from_host(
+            build_capability_configuration_from_agent_config(agent_config),
+            base_config=build_harness_config_from_agent_config(
+                agent_config,
+                session_id=state.base_config.task_id,
+                command_environment=self._command_environment,
+                large_output=self._large_output,
+                builtin_policy=self._resolve_builtin_tool_policy(agent_config),
+                warnings=self._warnings,
+                catalogue=catalogue.entry() if catalogue is not None else None,
+                compaction_catalogue=(
+                    compaction_route.catalogue_entry() if compaction_route is not None else None
+                ),
+            ),
+            capability_manager=CapabilityManager(
+                capability_binder=capability_binder,
+                mcp_host=self._mcp_host,
+                connector_host=self._connector_host,
+                skill_host=self._skill_host,
+                plugin_mount=self._plugin_mount,
+                plugin_catalog=self._plugin_catalog,
+            ),
+            agent_definition=agent_definition,
+            completion_catalogue=catalogue,
+            completion_warnings=self._take_completion_warnings(),
+            completion_config=completion_config,
+            compaction_route=compaction_route,
+            relocation=relocation,
+        )
+        await runtime._stop_stdio_mcp_sources(replaced)
+
+    def _build_completion(
+        self, config: CompletionConfig, catalogue: CompletionCatalogueSnapshot | None
+    ) -> CompletionProvider:
+        # The built-in factory also takes the catalogue entry, so the request fits
+        # the model the same way the Session's facts do.
+        if self._completion_provider_factory is build_completion_provider:
+            return build_completion_provider(
+                config,
+                catalogue=catalogue.entry() if catalogue is not None else None,
+                credentials=self._provider_credentials,
+                http_transport_pool=self._http_transport_pool,
+            )
+        return self._completion_provider_factory(config)
+
+    def _take_completion_warnings(self) -> tuple[CompletionWarning, ...]:
+        """Take the warnings emitted since the last call; the Session shows them as notices."""
+        warnings = tuple(self._pending_warnings)
+        self._pending_warnings.clear()
+        return public_completion_warnings(warnings, self._completion_notice_policy)
+
+    async def _catalogue_snapshot(
+        self, config: CompletionConfig, saved: CompletionCatalogueSnapshot | None
+    ) -> CompletionCatalogueSnapshot | None:
+        """Reuse the Session's saved snapshot for the same model, else ask once."""
+        reused = reusable_snapshot(config, saved)
+        if reused is not None:
+            return reused
+        result = await lookup_completion_catalogue(
+            config,
+            fetcher_factory=self._catalogue_fetcher_factory,
+            http_transport_pool=self._http_transport_pool,
+        )
+        self._warnings.emit_all(result.warnings)
+        return result.snapshot
+
+    def _resolve_builtin_tool_policy(self, agent_config: AgentConfig) -> BuiltinToolPolicy:
+        return resolve_builtin_tool_policy(
+            agent_config,
+            runtime_builtin_tools=self._runtime_builtin_tools,
+            command_environment=self._command_environment,
+            background_process_handler=self._background_process_handler,
+        )
+
+    def _build_capability_binder(
+        self,
+        registry: CapabilityRegistrationRegistry,
+        *,
+        callback_port: CapabilityCallbackPort | None,
+    ) -> RuntimeCapabilityBinder:
+        return RuntimeCapabilityBinder(
+            registry=registry,
+            callable_adapter_factory=self._build_callable_adapter,
+            callback_port=callback_port,
+            callback_timeout=self._callback_timeout,
+        )
+
+    def _build_callback_port(
+        self,
+        session_id: str,
+    ) -> CapabilityCallbackPort | None:
+        if self._callback_port is None:
+            return None
+        return SessionEventCapabilityCallbackPort(
+            self._callback_port,
+            session_id=session_id,
+            event_publisher=self._event_publisher,
+            time_unix_ms=self._determinism.time_unix_ms,
+            public_callback_id=public_callback_id,
+        )
+
+    def _build_callable_adapter(
+        self,
+        registration: CallableRegistration,
+    ) -> DirectCapabilityCallableAdapter:
+        return DirectCapabilityCallableAdapter(registration.callable)
+
+
+def _validate_command_handler_configuration(
+    command_environment: core_protocol.CommandEnvironment,
+    runtime_builtin_tools: Mapping[
+        core_protocol.RuntimeBuiltinToolName,
+        BuiltinToolHandler,
+    ],
+) -> None:
+    has_bash_handler = "file_system.bash" in runtime_builtin_tools
+    commands_disabled = isinstance(
+        command_environment,
+        core_protocol.DisabledCommandEnvironment,
+    )
+    if commands_disabled and has_bash_handler:
+        raise ValueError("disabled command environment cannot install a file_system.bash handler")
+    if not commands_disabled and not has_bash_handler:
+        raise ValueError("enabled command environment requires a file_system.bash handler")
+
+
+__all__ = ["LocalSessionHost"]

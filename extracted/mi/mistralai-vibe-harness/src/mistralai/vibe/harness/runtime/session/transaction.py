@@ -1,0 +1,2268 @@
+"""Atomic Core transition and Runtime-state commit boundary.
+
+`SessionTransaction` owns the mutable native Core handle and the last committed
+`RuntimeSessionState`. It promotes a candidate only after `SessionJournal.save()`
+succeeds; otherwise it reconstructs Core from the previous checkpoint.
+"""
+
+import asyncio
+import hashlib
+import json
+from collections import deque
+from collections.abc import Coroutine, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from itertools import chain
+from typing import Literal
+from uuid import NAMESPACE_OID, UUID, uuid5
+
+from pydantic import JsonValue, TypeAdapter
+
+from ...agent_messages import AgentResultInput, AgentSessionEndedInput
+from ...core import protocol as core_protocol
+from ...core._native import HarnessSession
+from ...session_values import CancelledCause, ForkedContext, SubagentContext
+from ..agents.child_operations.state import (
+    ChildOperationPreparation,
+    record_agent_mutation,
+    record_child_result,
+    record_child_session_end,
+    retain_child_preparation,
+    settle_child_operation_abandonment,
+    stage_child_operation_result,
+)
+from ..agents.models import (
+    AgentMutationPhase,
+    AgentResultDeliveryOutcome,
+    FailedChild,
+    IdleChild,
+    RunningChild,
+)
+from ..capabilities.models import SessionMaterialization
+from ..capabilities.plugins.mistral_connectors import REQUEST_SIGN_IN_TOOL
+from ..completion.profile import CompletionWarning
+from ..completion.state import CompletionCatalogueSnapshot, CompletionHistoryMode
+from ..errors import HarnessCommandRejectedError, RuntimeCommitError
+from ..genai import (
+    GenAIAgentOperation,
+    GenAICoreToolOperation,
+    GenAIToolOperation,
+    GenAITraceParent,
+    ToolApprovalResolution,
+    derive_span_id,
+)
+from ..logging import get_logger
+from ..processes import (
+    DELIVERED_PROCESS_RECORD_LIMIT,
+    ProcessStateUpdate,
+    apply_process_state_update,
+    build_abandoned_process_start,
+)
+from .actions.materialization import (
+    build_pending_action,
+    build_pending_actions,
+    publish_completion_failure,
+)
+from .actions.models import ActionAbandonmentResult, ActionExecutionResult
+from .agent_results import enqueue_terminal_result, prune_terminal_outcomes, settle_terminal_result
+from .background_processes import (
+    append_background_processes_update,
+    public_background_processes,
+)
+from .commands import SessionCommandRejected, SessionCommandResult
+from .continuation import SessionContinuation
+from .definition import SessionDefinition
+from .events.production import (
+    SessionRelocation,
+    append_event_batch,
+    build_app_tool_call_checkpoint_event,
+    build_model_change_checkpoint_event,
+    build_plugins_change_checkpoint_event,
+    build_relocation_checkpoint_event,
+    build_rewind_events,
+    project_held_input,
+    project_transition,
+    publish_usage_change,
+)
+from .events.state import CompletionEventState, PublicAgentMessage, PublicInputMessage
+from .intake import PendingSessionCommand, SessionCommandQueueFullError, SessionIntakeLimits
+from .journal import SessionJournal
+from .notices import (
+    IDLE_START_HELD_NOTICE,
+    append_completion_warning_notices,
+    append_error_notices_once,
+    capability_context_to_deliver,
+    holds_images,
+    notice_held_idle_start,
+    record_capability_context_delivered,
+    replace_capability_notices,
+    requeue_capability_notices,
+    warn_when_history_images_are_replaced,
+    warn_when_images_are_replaced,
+)
+from .rewind import RewindPlan, locate_cut, not_in_model_context
+from .state import (
+    ChildHold,
+    CompletedRuntimeTurn,
+    EventProducerState,
+    FailedRuntimeTurn,
+    FailedSourceProbeBackoff,
+    InterruptedRuntimeTurn,
+    PendingAction,
+    PendingActionAbandonment,
+    PendingCoreCommand,
+    PendingHostAction,
+    PendingInput,
+    PendingLLMAction,
+    PendingNotificationInput,
+    RuntimeSessionState,
+    pending_input_events,
+)
+from .warning_log import log_core_warnings
+
+_SUBAGENT_CONTEXT: TypeAdapter[SubagentContext] = TypeAdapter(SubagentContext)
+
+logger = get_logger(__name__)
+
+type IdleStartKind = Literal["automatic", "controller"]
+"""Who starts a Turn: the Runtime on its own, or a controller (the client, or the parent)."""
+
+
+class CommandReceiptRetention(StrEnum):
+    """Define when a committed command receipt can be removed."""
+
+    RECENT = "recent"
+    SOURCE_ACKNOWLEDGED = "source_acknowledged"
+    INTAKE_ACKNOWLEDGED = "intake_acknowledged"
+
+
+@dataclass(frozen=True, slots=True)
+class CommandReceiptCommit:
+    key: str
+    result: SessionCommandResult
+    retention: CommandReceiptRetention = CommandReceiptRetention.RECENT
+
+
+class SessionTransaction:
+    """Apply Core commands and atomically promote their recoverable state."""
+
+    def __init__(
+        self,
+        *,
+        state: RuntimeSessionState,
+        core: HarnessSession,
+        journal: SessionJournal,
+        intake_limits: SessionIntakeLimits,
+        deliver_agent_results: bool = False,
+        report_processes: bool = False,
+    ) -> None:
+        self._state = state
+        self._core = core
+        self._has_pending_model_input = core_protocol.SessionInspection.model_validate_json(
+            core.inspect()
+        ).has_pending_model_input
+        self._journal = journal
+        self._intake_limits = intake_limits
+        self._deliver_agent_results = deliver_agent_results
+        # Whether process records get a start time and changes queue the public list event.
+        self._report_processes = report_processes
+        self._completion_history_mode = CompletionHistoryMode.OFF
+        # Carried pre-restore LLM actions hold pre-restore message revisions, so their results
+        # cannot promote a completion history head after Core resets its revision to 0 on restore.
+        self._pre_restore_llm_action_ids: set[str] = set()
+        self._next_core_input_id = 1
+        self._ended_turn_times: dict[str, tuple[int, int]] = {}
+        self._pending_commands_revision = 0
+        # The commands each recent revision added and removed, oldest first.
+        self._pending_command_changes: deque[
+            tuple[int, tuple[PendingSessionCommand, ...], tuple[PendingSessionCommand, ...]]
+        ] = deque(maxlen=_PENDING_COMMAND_CHANGES_KEPT)
+        self._closed = False
+        # Whether the saved state still holds a batch published since: dropping one is not saved.
+        self._published_unsaved = False
+
+    @classmethod
+    async def open(
+        cls,
+        *,
+        base_config: core_protocol.HarnessConfig,
+        effective_config: core_protocol.HarnessConfig,
+        initial_history: list[core_protocol.Message],
+        initial_history_entry_count: int,
+        conversation: core_protocol.ConversationSeed | None = None,
+        journal: SessionJournal,
+        created_at_unix_ms: int,
+        restored_state: RuntimeSessionState | None,
+        capability_materializations: dict[int, SessionMaterialization],
+        process_limit: int,
+        report_processes: bool = False,
+        session_inputs: dict[str, JsonValue] | None = None,
+        intake_limits: SessionIntakeLimits,
+        root_session_id: str,
+        parent_session_id: str | None = None,
+        agent_definition: SessionDefinition | None = None,
+        deliver_agent_results: bool = False,
+        completion_catalogue: CompletionCatalogueSnapshot | None = None,
+        completion_warnings: tuple[CompletionWarning, ...] = (),
+        checkpoint_config: core_protocol.HarnessConfig | None = None,
+        stream_idle_timeout_seconds: float | None = None,
+        continuation: SessionContinuation | None = None,
+        start_instructions: Sequence[
+            tuple[core_protocol.InstructionsUpsertEvent, core_protocol.DeterminismContext]
+        ] = (),
+    ) -> "SessionTransaction":
+        """Create or restore one complete Session aggregate.
+
+        A new Session applies `start_instructions` before its first save, in one commit, so
+        a refused one leaves no Session in the journal. A restore ignores them: Core's
+        checkpoint holds the live instructions.
+
+        A restore keeps the saved catalogue snapshot unless a new one is given, and
+        shows no completion warnings: the created Session already showed them. It
+        does warn again when a model without image input meets images in the
+        context. Core moves a restored Session from `checkpoint_config`, the
+        configuration its checkpoint was taken under, by the rule a reconfiguration
+        applies: new model facts reset the estimate correction, and are refused when
+        the saved context cannot continue under them; a move that clears Core's context
+        measurement publishes the changed usage. A new Session records
+        `stream_idle_timeout_seconds`, the limit its Host resolved; a restore keeps the
+        saved one.
+
+        A new Session that continues one an earlier Runtime already published events
+        for takes a `continuation`. Its id epoch sets the batch and history ids it counts
+        from zero apart from the earlier ones; `effective_config` carries the same value as
+        its `action_id_namespace`. Its shown notices are not added to history again.
+        A restore ignores it.
+        """
+
+        state = restored_state
+        if state is None:
+            core = HarnessSession.create(
+                effective_config.model_dump_json(exclude_none=True),
+                json.dumps(
+                    [
+                        message.model_dump(by_alias=True, exclude_none=True)
+                        for message in initial_history
+                    ]
+                ),
+                conversation.model_dump_json(by_alias=True) if conversation is not None else None,
+            )
+            state = RuntimeSessionState(
+                session_id=effective_config.task_id,
+                root_session_id=root_session_id,
+                parent_session_id=parent_session_id,
+                base_config=base_config,
+                config=effective_config,
+                core_checkpoint=core.checkpoint(),
+                session_inputs=dict(session_inputs) if session_inputs is not None else {},
+                event_producer=EventProducerState(
+                    session_created_at=created_at_unix_ms,
+                    id_epoch=continuation.id_epoch if continuation is not None else None,
+                    next_history_index=initial_history_entry_count,
+                ),
+                capability_materializations=capability_materializations,
+                had_stdio_mcp_source=any(
+                    materialization.stdio_sources()
+                    for materialization in capability_materializations.values()
+                ),
+                process_limit=process_limit,
+                agent_definitions={0: agent_definition} if agent_definition is not None else {},
+                completion_catalogue=completion_catalogue,
+                stream_idle_timeout_seconds=stream_idle_timeout_seconds,
+                # A continuation starts with no hold, with new `idle_starts`, so it shows its
+                # own held notice.
+                shown_notices=[
+                    key
+                    for key in (continuation.shown_notices if continuation is not None else ())
+                    if key != IDLE_START_HELD_NOTICE
+                ],
+            )
+            replace_capability_notices(
+                state,
+                capability_materializations.get(state.active_capability_revision),
+                emitted_at=created_at_unix_ms,
+            )
+            append_completion_warning_notices(
+                state, completion_warnings, emitted_at=created_at_unix_ms
+            )
+            warn_when_history_images_are_replaced(state, core, emitted_at=created_at_unix_ms)
+            if start_instructions:
+                transaction = cls(
+                    state=state,
+                    core=core,
+                    journal=journal,
+                    intake_limits=intake_limits,
+                    deliver_agent_results=deliver_agent_results,
+                    report_processes=report_processes,
+                )
+                try:
+                    await transaction.apply_many(list(start_instructions))
+                except BaseException:
+                    transaction.close()
+                    raise
+                return transaction
+            try:
+                await journal.save(state)
+            except Exception as error:
+                core.close()
+                raise RuntimeCommitError(str(error)) from error
+        else:
+            if state.session_id != effective_config.task_id:
+                raise ValueError("journal Session identity does not match requested Harness config")
+            if (
+                state.root_session_id != root_session_id
+                or state.parent_session_id != parent_session_id
+            ):
+                raise ValueError("journal Session lineage does not match requested Host topology")
+            core = HarnessSession.restore(
+                effective_config.model_dump_json(exclude_none=True),
+                state.core_checkpoint,
+                moved_from_json=_moved_from_context_json(checkpoint_config),
+            )
+        transaction = cls(
+            state=state,
+            core=core,
+            journal=journal,
+            intake_limits=intake_limits,
+            deliver_agent_results=deliver_agent_results,
+            report_processes=report_processes,
+        )
+        restored = state.copy_for_commit()
+        restored.base_config = base_config
+        restored.config = effective_config
+        if restored_state is not None:
+            # Core resets its model-context message revision to 0 on restore, so pre-restore
+            # history heads and carried pre-restore LLM action results cannot match later calls.
+            restored.completion_history = None
+            if (
+                restored.pending_command is not None
+                and restored.pending_command.completion_history is not None
+            ):
+                restored.pending_command = restored.pending_command.model_copy(
+                    update={"completion_history": None}
+                )
+            transaction._pre_restore_llm_action_ids = {
+                pending.action.action_id
+                for pending in restored.pending_actions
+                if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
+            }
+            transaction._next_core_input_id = _rebuild_model_call_requests(
+                restored, core, time_unix_ms=created_at_unix_ms
+            )
+        restored.core_checkpoint = core.checkpoint()
+        if completion_catalogue is not None:
+            restored.completion_catalogue = completion_catalogue
+        if restored_state is not None:
+            # A new Session already warned above.
+            warn_when_history_images_are_replaced(restored, core, emitted_at=created_at_unix_ms)
+            publish_usage_change(
+                restored,
+                core_protocol.SessionInspection.model_validate_json(core.inspect()),
+                created_at_unix_ms,
+            )
+        _prune_command_receipts(restored, recent_limit=intake_limits.recent_results)
+
+        if restored.sign_in_refusals:
+            active_turn_id = transaction.inspection.active_turn_id
+            restored.sign_in_refusals = {
+                turn_id: sources
+                for turn_id, sources in restored.sign_in_refusals.items()
+                if turn_id == active_turn_id
+            }
+
+        if restored != state:
+            try:
+                await transaction._save(restored)
+            except BaseException:
+                transaction.close()
+                raise
+        return transaction
+
+    @property
+    def committed_state(self) -> RuntimeSessionState:
+        """Return transaction-owned state for trusted read-only orchestration."""
+
+        return self._state
+
+    @property
+    def pending_commands_revision(self) -> int:
+        """Changes with each commit that adds or removes a pending command, and only then."""
+
+        return self._pending_commands_revision
+
+    def pending_command_changes_since(
+        self, revision: int
+    ) -> list[tuple[tuple[PendingSessionCommand, ...], tuple[PendingSessionCommand, ...]]] | None:
+        """The commands added and removed since `revision`, in order; None once forgotten."""
+        if revision == self._pending_commands_revision:
+            return []
+        changes = [
+            (added, removed)
+            for changed, added, removed in self._pending_command_changes
+            if changed > revision
+        ]
+        if len(changes) != self._pending_commands_revision - revision:
+            return None
+        return changes
+
+    def _record_pending_command_change(
+        self,
+        added: tuple[PendingSessionCommand, ...],
+        removed: tuple[PendingSessionCommand, ...],
+    ) -> None:
+        self._pending_commands_revision += 1
+        self._pending_command_changes.append((self._pending_commands_revision, added, removed))
+
+    def build_state_snapshot(self) -> RuntimeSessionState:
+        """Copy committed state with `copy_for_snapshot`, within one Workflow task's time budget."""
+
+        return self._state.copy_for_snapshot()
+
+    def export_conversation(self, context: SubagentContext) -> core_protocol.ConversationSeed:
+        return core_protocol.ConversationSeed.model_validate_json(
+            self._core.export_conversation(_SUBAGENT_CONTEXT.dump_json(context).decode())
+        )
+
+    @property
+    def inspection(self) -> core_protocol.SessionInspection:
+        self._ensure_open()
+        # Automatic model-context compaction remains part of an active Turn, so Core reports
+        # it as running. A manual compaction runs between Turns and reports `compacting`.
+        return core_protocol.SessionInspection.model_validate_json(self._core.inspect())
+
+    @property
+    def ended_turn_times(self) -> Mapping[str, tuple[int, int]]:
+        """Each Turn the latest commit ended, with its start and end Unix milliseconds."""
+        return self._ended_turn_times
+
+    @property
+    def has_pending_model_input(self) -> bool:
+        """Read committed input only; Core may be ahead while journal.save awaits.
+
+        Input the Runtime holds for the next Turn is not here: no running Turn reads it.
+        """
+        return self._has_pending_model_input
+
+    async def apply(
+        self,
+        command: core_protocol.Event,
+        determinism: core_protocol.DeterminismContext,
+        *,
+        consumed_action_id: str | None = None,
+        command_receipt: CommandReceiptCommit | None = None,
+        consume_capability_context_messages: bool = False,
+        public_user_message: PublicInputMessage | None = None,
+    ) -> core_protocol.SessionTransition:
+        """Apply one command and commit its checkpoint, Actions, and events together."""
+
+        transitions = await self.apply_many(
+            [(command, determinism)],
+            consumed_action_id=consumed_action_id,
+            command_receipt=command_receipt,
+            consume_capability_context_messages=consume_capability_context_messages,
+            public_user_message=public_user_message,
+        )
+        return transitions[-1]
+
+    async def apply_many(
+        self,
+        inputs: list[tuple[core_protocol.Event, core_protocol.DeterminismContext]],
+        *,
+        consumed_action_id: str | None = None,
+        command_receipt: CommandReceiptCommit | None = None,
+        consume_capability_context_messages: bool = False,
+        public_user_message: PublicInputMessage | None = None,
+        admitted_turn_id: str | None = None,
+        admitted_turn_genai_parent: GenAITraceParent | None = None,
+        parent_interruption_id: UUID | None = None,
+        interruption_cause: CancelledCause | None = None,
+        received_child_result: AgentResultInput | None = None,
+        received_parent_interruption_id: UUID | None = None,
+        ended_child_session: AgentSessionEndedInput | None = None,
+        live_completions: Mapping[str, CompletionEventState] | None = None,
+        consume_pending_inputs: bool = False,
+        idle_start: IdleStartKind | None = None,
+        hold_after_stop: str | None = None,
+    ) -> list[core_protocol.SessionTransition]:
+        """Apply related Core commands and commit their aggregate state once.
+
+        With `consume_pending_inputs`, `inputs` start a Turn and begin with
+        `pending_input_events` of the committed pending inputs, which this commit removes.
+        A held input Core refuses now,
+        such as a notification over limits lowered since it was held, is dropped with a log,
+        and the Turn starts without it: kept, it would fail every Turn start.
+
+        `idle_start` names who starts or steers a Turn in this commit: the Runtime on its own,
+        or a controller, whose Turn or steer lifts a stop's hold. `hold_after_stop` names a
+        controller's stop under `SubagentPolicy.hold_after_stop`: the Runtime starts no Turn
+        on its own until a controller's next one, and tells each child to hold too.
+
+        `admitted_turn_genai_parent` binds the admitted Turn to its GenAI trace. The Turn's
+        agent operation identity is derived from durable ids, so it survives retries,
+        restore, and Continue-As-New with the rest of state.
+
+        `parent_interruption_id` marks this Session's own interrupted Turn as caused by its
+        parent. `received_parent_interruption_id` marks a received child result as caused by
+        this Session's interruption of that child. `interruption_cause` names why the Session's
+        end interrupted this Session's own Turn: a cancel or a Session limit.
+        `ended_child_session` marks that child unavailable. `live_completions` is the live state
+        of the model calls the Host streams, for an interrupt to close their entries as shown.
+        """
+
+        self._ensure_open()
+        if not inputs:
+            raise ValueError("at least one Core command is required")
+        previous_state = self._state
+        draft = previous_state.copy_for_commit()
+        held_inputs = previous_state.pending_inputs if consume_pending_inputs else []
+        if [command for command, _ in inputs[: len(held_inputs)]] != pending_input_events(
+            held_inputs
+        ):
+            raise ValueError("a Turn start must begin with the held inputs it consumes")
+        dropped_inputs: list[tuple[PendingInput, core_protocol.CommandRejection]] = []
+        applied = 0
+        held_notification_ids: frozenset[str] = frozenset()
+        if consume_pending_inputs:
+            held_notification_ids = frozenset(
+                pending.notification.id
+                for pending in draft.pending_inputs
+                if isinstance(pending, PendingNotificationInput)
+            )
+            draft.pending_inputs = []
+        if consume_capability_context_messages and public_user_message is not None:
+            # Public history shows what the model was told, after the input it came with.
+            public_user_message = public_user_message.model_copy(
+                update={
+                    "capability_context": capability_context_to_deliver(draft),
+                }
+            )
+        transitions: list[core_protocol.SessionTransition] = []
+        settled_core_tools: set[str] = set()
+        ended_turn_times: dict[str, tuple[int, int]] = {}
+        try:
+            if admitted_turn_id is not None:
+                # A `pre_agent_turn` Hook delays Core's TurnStarted until it resolves: the
+                # Turn's latency and agent span count from this commit, so the Hook's wait does too.
+                draft.turn_started_at_unix_ms.setdefault(
+                    admitted_turn_id, inputs[0][1].time_unix_ms
+                )
+            if admitted_turn_id is not None and admitted_turn_genai_parent is not None:
+                draft.genai_agent_operations[admitted_turn_id] = GenAIAgentOperation(
+                    parent=admitted_turn_genai_parent,
+                    span_id=derive_span_id("agent", draft.session_id, admitted_turn_id),
+                    started_at_unix_ms=inputs[0][1].time_unix_ms,
+                )
+            for index, (command, determinism) in enumerate(inputs):
+                payload = core_protocol.HarnessInput(
+                    input_id=self._next_core_input_id + applied,
+                    determinism=determinism,
+                    command=command,
+                )
+                result = core_protocol.parse_apply_result(
+                    self._core.apply(payload.model_dump_json(exclude_none=False, by_alias=True))
+                )
+                if isinstance(result, core_protocol.RejectedApplyResult):
+                    if index >= len(held_inputs):
+                        raise HarnessCommandRejectedError(result)
+                    # Core left its state as it was; the Turn starts without this input.
+                    dropped_inputs.append((held_inputs[index], result.rejection))
+                    continue
+                applied += 1
+                if not isinstance(result, core_protocol.AcceptedApplyResult):
+                    raise TypeError(f"unsupported apply result: {result!r}")
+                _publish_completion_failures(result.transition)
+
+                previous_actions = draft.pending_actions
+                action_annotations: dict[str, JsonValue] = {}
+                consumed_approval: ToolApprovalResolution | None = None
+                command_cause = interruption_cause
+                if consumed_action_id is not None and index == len(inputs) - 1:
+                    pending_command = draft.pending_command
+                    if pending_command is None or pending_command.action_id != consumed_action_id:
+                        raise RuntimeError(
+                            "consumed action does not match the pending Core command"
+                        )
+                    if pending_command.completion_events is not None:
+                        draft.event_producer.completion_events[consumed_action_id] = (
+                            pending_command.completion_events.model_copy(deep=True)
+                        )
+                    action_annotations[consumed_action_id] = pending_command.annotations
+                    consumed_approval = pending_command.approval
+                    command_cause = command_cause or pending_command.interruption_cause
+                    if (
+                        pending_command.completion_history is not None
+                        and consumed_action_id not in self._pre_restore_llm_action_ids
+                    ):
+                        draft.completion_history = pending_command.completion_history
+                    draft.pending_command = None
+                    session_grant_key = pending_command.session_grant_key
+                    if (
+                        isinstance(command, core_protocol.ApprovalCompletedEvent)
+                        and command.outcome == "approve"
+                        and session_grant_key is not None
+                        and session_grant_key not in draft.session_grants
+                    ):
+                        draft.session_grants.append(session_grant_key)
+                _record_genai_agent_timing(
+                    draft,
+                    result.transition,
+                    time_unix_ms=determinism.time_unix_ms,
+                )
+                _record_turn_timing(
+                    draft,
+                    result.transition,
+                    time_unix_ms=determinism.time_unix_ms,
+                    ended_turn_times=ended_turn_times,
+                )
+                _record_genai_core_tool_starts(
+                    draft,
+                    command,
+                    result.transition,
+                    pending_actions=previous_actions,
+                    time_unix_ms=determinism.time_unix_ms,
+                )
+                _record_genai_agent_iteration(draft, result.transition)
+                # After starts: Core can start and finish a call in one transition.
+                settled_core_tools |= _record_genai_core_tool_ends(
+                    draft,
+                    result.transition,
+                    time_unix_ms=determinism.time_unix_ms,
+                )
+                draft.pending_actions = build_pending_actions(
+                    draft,
+                    result.transition,
+                    time_unix_ms=determinism.time_unix_ms,
+                    plan_history=self._completion_history_mode is CompletionHistoryMode.ON,
+                )
+                if consumed_approval is not None and consumed_action_id is not None:
+                    draft.pending_actions = _record_tool_approval(
+                        draft.pending_actions,
+                        previous_actions=previous_actions,
+                        approval_action_id=consumed_action_id,
+                        approval=consumed_approval,
+                    )
+                _record_action_abandonments(
+                    draft,
+                    previous_actions=previous_actions,
+                    consumed_action_id=(consumed_action_id if index == len(inputs) - 1 else None),
+                )
+                _record_background_process_notification(draft, command)
+                _record_delivered_background_processes(
+                    draft,
+                    result.transition,
+                    emitted_at=determinism.time_unix_ms,
+                    report=self._report_processes,
+                )
+                _record_terminal_outcomes(
+                    draft,
+                    result.transition,
+                    result_delivery_limits=self._intake_limits
+                    if self._deliver_agent_results
+                    else None,
+                    parent_interruption_id=parent_interruption_id,
+                    interruption_cause=command_cause,
+                )
+                project_transition(
+                    draft,
+                    result.transition,
+                    determinism.time_unix_ms,
+                    action_annotations=action_annotations,
+                    public_user_message=public_user_message,
+                    settled_call_revisions=_tool_call_revisions(previous_actions),
+                    live_completions=live_completions,
+                    held_notification_ids=held_notification_ids,
+                    inspection=self.inspection,
+                )
+                draft.core_checkpoint = self._core.checkpoint()
+                transitions.append(result.transition)
+                if isinstance(command, core_protocol.UserMessageEvent) and holds_images(
+                    command.content
+                ):
+                    warn_when_images_are_replaced(draft, emitted_at=determinism.time_unix_ms)
+            _prune_genai_agent_operations(
+                draft,
+                _ended_turn_ids(transitions),
+                active_turn_id=self.inspection.active_turn_id,
+            )
+            _prune_genai_core_tool_operations(draft, settled_core_tools)
+            if command_receipt is not None:
+                self._commit_command_receipt(draft, command_receipt)
+            if consume_capability_context_messages:
+                record_capability_context_delivered(draft)
+            if admitted_turn_id is not None and admitted_turn_id not in draft.turns_to_drive:
+                draft.turns_to_drive.append(admitted_turn_id)
+            _record_idle_start(draft, idle_start, hold_after_stop=hold_after_stop)
+            if received_child_result is not None:
+                record_child_result(
+                    draft,
+                    received_child_result,
+                    parent_interruption_id=received_parent_interruption_id,
+                )
+            if ended_child_session is not None:
+                record_child_session_end(draft, ended_child_session)
+            has_pending_model_input = self.inspection.has_pending_model_input
+            await self._save(draft)
+        except BaseException:
+            self._restore_core(previous_state)
+            raise
+        self._has_pending_model_input = has_pending_model_input
+        self._ended_turn_times = ended_turn_times
+        self._next_core_input_id += applied
+        if self._pre_restore_llm_action_ids:
+            self._pre_restore_llm_action_ids &= {
+                pending.action.action_id for pending in self._state.pending_actions
+            }
+        log_core_warnings(transitions, session_id=self._state.session_id)
+        for dropped, rejection in dropped_inputs:
+            _log_dropped_held_input(self._state, dropped, rejection)
+        return transitions
+
+    async def hold_pending_inputs(
+        self,
+        inputs: list[PendingInput],
+        *,
+        emitted_at: int,
+        command_receipt: CommandReceiptCommit | None = None,
+        public_message: PublicAgentMessage | None = None,
+        received_child_result: AgentResultInput | None = None,
+        received_parent_interruption_id: UUID | None = None,
+        ended_child_session: AgentSessionEndedInput | None = None,
+        held_after_stop: bool = False,
+        idle_start: IdleStartKind | None = None,
+    ) -> None:
+        """Keep input for the next Turn, which takes it when it starts; nothing enters Core.
+
+        Public history shows a notification now, as when Core received it, and `public_message`
+        names the agent input it carries; context stays private. A background process's end is
+        marked submitted, so it is held once. Raises `SessionCommandQueueFullError` when the
+        held input would exceed the Session's pending command limits, and
+        `HarnessCommandRejectedError` when Core would refuse the held notifications, so the
+        next Turn's start never fails on them.
+
+        `held_after_stop` says that a stop holds the Turn this input would start on its own:
+        public history tells the user, once per hold. `idle_start` "controller" says the input
+        is the controller's, which lifts this agent's hold even though it starts no Turn.
+        """
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        _check_pending_input_capacity(draft.pending_inputs, inputs, self._intake_limits)
+        if any(isinstance(item, PendingNotificationInput) for item in inputs):
+            self._check_core_takes_notifications([*draft.pending_inputs, *inputs], emitted_at)
+        draft.pending_inputs.extend(inputs)
+        for pending in inputs:
+            if not isinstance(pending, PendingNotificationInput):
+                continue
+            project_held_input(
+                draft, pending.notification, emitted_at, public_message=public_message
+            )
+            _record_background_process_notification(
+                draft, core_protocol.NotificationEvent(notification=pending.notification)
+            )
+        if command_receipt is not None:
+            self._commit_command_receipt(draft, command_receipt)
+        if received_child_result is not None:
+            record_child_result(
+                draft,
+                received_child_result,
+                parent_interruption_id=received_parent_interruption_id,
+            )
+        if ended_child_session is not None:
+            record_child_session_end(draft, ended_child_session)
+        _record_idle_start(draft, idle_start, hold_after_stop=None)
+        if held_after_stop:
+            notice_held_idle_start(draft, emitted_at=emitted_at)
+        await self._save(draft)
+        if held_after_stop:
+            _log_held_idle_start(draft)
+
+    def _check_core_takes_notifications(self, inputs: list[PendingInput], emitted_at: int) -> None:
+        """Apply the held notifications to a scratch copy of Core; raise if it refuses one.
+
+        Core checks each notification and its own notification limits; the live Core and
+        the committed state are left as they are.
+
+        Each hold costs one restore of the checkpoint and one apply per held notification, so
+        holding n notifications one by one costs n restores and about n²/2 applies. The intake
+        bounds n by `SessionIntakeLimits.pending_commands` (1000 by default) and
+        `pending_bytes`, and a Turn start drains the held list. Keeping the scratch Core
+        between holds would make it linear, but every commit that changes the checkpoint or
+        the held list would then have to drop it.
+        """
+
+        notifications = pending_input_events(
+            [pending for pending in inputs if isinstance(pending, PendingNotificationInput)]
+        )
+        if not notifications:
+            return
+        scratch = HarnessSession.restore(
+            self._state.config.model_dump_json(exclude_none=True), self._state.core_checkpoint
+        )
+        try:
+            for index, command in enumerate(notifications):
+                payload = core_protocol.HarnessInput(
+                    input_id=index + 1,
+                    determinism=core_protocol.DeterminismContext(
+                        time_unix_ms=emitted_at, random_seed=0
+                    ),
+                    command=command,
+                )
+                result = core_protocol.parse_apply_result(
+                    scratch.apply(payload.model_dump_json(exclude_none=False, by_alias=True))
+                )
+                if isinstance(result, core_protocol.RejectedApplyResult):
+                    raise HarnessCommandRejectedError(result)
+        finally:
+            scratch.close()
+
+    async def record_child_session_end(
+        self, ended: AgentSessionEndedInput, *, command_receipt: CommandReceiptCommit
+    ) -> None:
+        """Commit the end of a child Session that fails no Turn; nothing enters Core."""
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        record_child_session_end(draft, ended)
+        _record_command_receipt(
+            draft, command_receipt.key, command_receipt.result.model_copy(deep=True)
+        )
+        if command_receipt.retention == CommandReceiptRetention.SOURCE_ACKNOWLEDGED:
+            _protect_source_receipt(draft, command_receipt.key, self._intake_limits)
+        await self._save(draft)
+
+    async def append_error_notices_once(
+        self,
+        notices: Sequence[tuple[str, str, JsonValue]],
+        *,
+        emitted_at: int,
+    ) -> None:
+        """Commit each error notice, by key, the first time only (`append_error_notices_once`)."""
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        append_error_notices_once(draft, notices, emitted_at=emitted_at)
+        if draft != self._state:
+            await self._save(draft)
+
+    async def install_capability_materialization(
+        self,
+        materialization: SessionMaterialization,
+        *,
+        base_config: core_protocol.HarnessConfig,
+        emitted_at: int,
+        agent_definition: SessionDefinition | None = None,
+        completion_catalogue: CompletionCatalogueSnapshot | None = None,
+        completion_warnings: tuple[CompletionWarning, ...] = (),
+        replaces_completion_catalogue: bool = False,
+        model_change: str | None = None,
+        relocation: SessionRelocation | None = None,
+    ) -> None:
+        """Restore the same Core checkpoint under a newly prepared capability catalog.
+
+        The saved catalogue snapshot is kept unless a new one is given. A refresh
+        that looked up its completion route replaces it, with `None` when the
+        route's provider has no catalogue. A `relocation` checkpoint, when given, is
+        saved with the new catalog.
+        """
+
+        self._ensure_open()
+        if materialization.revision != self._state.next_capability_revision:
+            raise ValueError("capability materialization revision is not the next revision")
+        if base_config.task_id != self._state.base_config.task_id:
+            raise ValueError("capability refresh cannot change the session id")
+        if (
+            base_config.settings.tools.permissions
+            != self._state.base_config.settings.tools.permissions
+        ):
+            raise ValueError("refresh cannot change permission policy")
+        # As the open's: the refreshed plugins reach Core with the refreshed capabilities.
+        effective_config = base_config.model_copy(
+            update={
+                "capabilities": materialization.core_capabilities,
+                "plugins": [*base_config.plugins, *materialization.core_plugins],
+                "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
+            }
+        )
+        # A refresh restores rather than reconfigures, so Core applies the
+        # reconfiguration's rule here: new model facts reset the estimate
+        # correction and are refused when the carried context cannot continue.
+        candidate_core = HarnessSession.restore(
+            effective_config.model_dump_json(exclude_none=True),
+            self._state.core_checkpoint,
+            moved_from_json=_moved_from_context_json(self._state.config),
+        )
+        try:
+            candidate_checkpoint = candidate_core.checkpoint()
+        except BaseException:
+            candidate_core.close()
+            raise
+        draft = self._state.copy_for_commit()
+        draft.core_checkpoint = candidate_checkpoint
+        draft.base_config = base_config
+        draft.config = effective_config
+        draft.active_capability_revision = materialization.revision
+        draft.next_capability_revision = materialization.revision + 1
+        draft.capability_materializations[materialization.revision] = materialization
+        if materialization.stdio_sources():
+            draft.had_stdio_mcp_source = True
+        if agent_definition is not None:
+            draft.agent_definitions[materialization.revision] = agent_definition
+        if completion_catalogue is not None or replaces_completion_catalogue:
+            draft.completion_catalogue = completion_catalogue
+        # Before the refresh's notices: a warning about the new model follows the change.
+        if relocation is not None:
+            append_event_batch(
+                draft,
+                [
+                    build_relocation_checkpoint_event(
+                        draft, relocation=relocation, emitted_at=emitted_at
+                    )
+                ],
+                emitted_at=emitted_at,
+            )
+        if model_change is not None:
+            append_event_batch(
+                draft,
+                [
+                    build_model_change_checkpoint_event(
+                        draft, model=model_change, emitted_at=emitted_at
+                    )
+                ],
+                emitted_at=emitted_at,
+            )
+        previous = self._state.capability_materializations.get(
+            self._state.active_capability_revision
+        )
+        plugins_before = _plugin_versions(previous) if previous is not None else []
+        plugins_after = _plugin_versions(materialization)
+        if previous is not None and plugins_before != plugins_after:
+            append_event_batch(
+                draft,
+                [
+                    build_plugins_change_checkpoint_event(
+                        draft, before=plugins_before, after=plugins_after, emitted_at=emitted_at
+                    )
+                ],
+                emitted_at=emitted_at,
+            )
+        replace_capability_notices(draft, materialization, emitted_at=emitted_at)
+        append_completion_warning_notices(draft, completion_warnings, emitted_at=emitted_at)
+        warn_when_history_images_are_replaced(draft, candidate_core, emitted_at=emitted_at)
+        publish_usage_change(
+            draft,
+            core_protocol.SessionInspection.model_validate_json(candidate_core.inspect()),
+            emitted_at,
+        )
+        # Restoring Core resets its model-context message revision to 0, so a pre-restore
+        # completion history head cannot match later calls.
+        draft.completion_history = None
+        if (
+            draft.pending_command is not None
+            and draft.pending_command.completion_history is not None
+        ):
+            draft.pending_command = draft.pending_command.model_copy(
+                update={"completion_history": None}
+            )
+        try:
+            await self._save(draft)
+        except BaseException:
+            candidate_core.close()
+            raise
+        previous_core = self._core
+        self._core = candidate_core
+        self._next_core_input_id = 1
+        self._pre_restore_llm_action_ids.update(
+            pending.action.action_id
+            for pending in draft.pending_actions
+            if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
+        )
+        previous_core.close()
+
+    async def rewind_context(self, plan: RewindPlan, *, emitted_at: int) -> bool:
+        """Cut Core's conversation in place to just before the plan's anchor, and record it.
+
+        Core cuts a restored copy of itself, which keeps everything else it holds: imported
+        system messages, instructions notes and their keys, and its counters. The copy runs
+        under a new id epoch, so its completion and compaction Action IDs, and the batch and
+        history IDs counted after it, are never those of the removed part. The swap, the epoch
+        and the public events are saved together: a refused or failed rewind leaves the Session
+        as it was.
+
+        Raises `RewindRefusedError` when the conversation does not hold the anchor where the
+        plan says.
+
+        Returns whether the caller was cancelled while the journal saved the rewind: the save
+        still ends and the rewind still commits, so the caller publishes it before passing the
+        cancellation on.
+        """
+
+        self._ensure_open()
+        seed = self.export_conversation(ForkedContext(mode="forked", turns="all"))
+        # Pure, and long for a long conversation: off the event loop, which other Sessions share.
+        cut = await asyncio.to_thread(locate_cut, seed, plan)
+        draft = self._state.copy_for_commit()
+        producer = draft.event_producer
+        # The batch count only grows within an epoch, so the pair names each rewind once. Hashed
+        # to a fixed size, as a continuation's epoch is, so repeated rewinds do not lengthen ids.
+        epoch = hashlib.sha256(
+            f"{producer.id_epoch or ''}:rewind:{producer.next_batch_sequence}".encode()
+        ).hexdigest()[:12]
+        draft.base_config = draft.base_config.model_copy(update={"action_id_namespace": epoch})
+        draft.config = draft.config.model_copy(update={"action_id_namespace": epoch})
+        candidate_core = HarnessSession.restore(
+            draft.config.model_dump_json(exclude_none=True), self._state.core_checkpoint
+        )
+        try:
+            candidate_core.rewind_conversation(
+                json.dumps(
+                    {"user_messages": cut.user_messages, "context_messages": cut.context_messages}
+                )
+            )
+        except ValueError as error:
+            candidate_core.close()
+            raise not_in_model_context(plan, reason=str(error)) from error
+        try:
+            draft.core_checkpoint = candidate_core.checkpoint()
+            # The rewind's own batch and checkpoint entry already count under the new epoch.
+            producer.id_epoch = epoch
+            # The model no longer holds a source notice the rewind removes: the next Turn gives
+            # the source's current notice again.
+            requeue_capability_notices(draft, plan.removed_capability_sources)
+            append_event_batch(
+                draft,
+                build_rewind_events(
+                    draft,
+                    from_entry_id=plan.anchor.id,
+                    from_index=plan.anchor.index,
+                    removed_turn_ids=plan.removed_turn_ids,
+                    preview=plan.kept_preview,
+                    inspection=core_protocol.SessionInspection.model_validate_json(
+                        candidate_core.inspect()
+                    ),
+                    emitted_at=emitted_at,
+                ),
+                emitted_at=emitted_at,
+            )
+            # Restoring Core resets its model-context message revision to 0, so a pre-restore
+            # completion history head cannot match later calls.
+            draft.completion_history = None
+            if (
+                draft.pending_command is not None
+                and draft.pending_command.completion_history is not None
+            ):
+                draft.pending_command = draft.pending_command.model_copy(
+                    update={"completion_history": None}
+                )
+            cancelled = await _save_through_cancellation(self._save(draft))
+        except BaseException:
+            candidate_core.close()
+            raise
+        previous_core = self._core
+        self._core = candidate_core
+        self._next_core_input_id = 1
+        self._pre_restore_llm_action_ids.update(
+            pending.action.action_id
+            for pending in draft.pending_actions
+            if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
+        )
+        previous_core.close()
+        return cancelled
+
+    async def record_app_tool_call(
+        self,
+        *,
+        tool: str,
+        call_id: str,
+        arguments: Mapping[str, JsonValue],
+        is_error: bool,
+        emitted_at: int,
+    ) -> None:
+        """Record in the history that an app called one of the Session's tools."""
+        # Display-only, as a model change: the model never sees an app's call.
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        append_event_batch(
+            draft,
+            [
+                build_app_tool_call_checkpoint_event(
+                    draft,
+                    tool=tool,
+                    call_id=call_id,
+                    arguments=arguments,
+                    is_error=is_error,
+                    emitted_at=emitted_at,
+                )
+            ],
+            emitted_at=emitted_at,
+        )
+        await self._save(draft)
+
+    async def prune_capability_materializations(self) -> list[int]:
+        """Forget inactive revisions after no pending work can refer to them."""
+
+        referenced = {self._state.active_capability_revision}
+        referenced.update(
+            pending.capability_revision
+            for pending in self._state.pending_actions
+            if isinstance(pending, PendingHostAction)
+        )
+        referenced.update(
+            entry.pending.capability_revision
+            for entry in self._state.abandonment_outbox
+            if isinstance(entry.pending, PendingHostAction)
+        )
+        retired = sorted(set(self._state.capability_materializations) - referenced)
+        if not retired:
+            return []
+        draft = self._state.copy_for_commit()
+        for revision in retired:
+            del draft.capability_materializations[revision]
+            draft.agent_definitions.pop(revision, None)
+        await self._save(draft)
+        return retired
+
+    def sign_in_refusals(self, turn_id: str) -> frozenset[str]:
+        return frozenset(self._state.sign_in_refusals.get(turn_id, ()))
+
+    async def stage_action_result(
+        self,
+        result: ActionExecutionResult,
+        determinism: core_protocol.DeterminismContext,
+    ) -> None:
+        """Commit completed external work before Core is allowed to consume it."""
+
+        draft = self._state.copy_for_commit()
+        draft.pending_command = PendingCoreCommand(
+            action_id=result.action_id,
+            command=result.command,
+            determinism=determinism,
+            completion_events=result.completion_events,
+            annotations=result.annotations,
+            session_grant_key=result.session_grant_key,
+            approval=result.approval,
+            refresh_capabilities_requested=result.refresh_capabilities_requested,
+            interruption_cause=result.interruption_cause,
+            completion_history=(
+                None
+                if result.action_id in self._pre_restore_llm_action_ids
+                else result.completion_history
+            ),
+        )
+        if (refusals := result.sign_in_refusals) is not None:
+            draft.sign_in_refusals[refusals.turn_id] = sorted(
+                set(draft.sign_in_refusals.get(refusals.turn_id, ())) | refusals.source_ids
+            )
+        if result.process_state_update is not None:
+            _apply_process_state_update(
+                draft,
+                result.process_state_update,
+                recorded_at_unix_ms=determinism.time_unix_ms,
+                report=self._report_processes,
+            )
+        stage_child_operation_result(draft, result)
+        await self._save(draft)
+        if result.completion_history_mode is not None:
+            self._completion_history_mode = result.completion_history_mode
+
+    async def settle_agent_result(self, turn_id: str, outcome: AgentResultDeliveryOutcome) -> None:
+        draft = self._state.copy_for_commit()
+        settle_terminal_result(draft, turn_id, outcome, self._intake_limits)
+        await self._save(draft)
+
+    async def prepare_child_operation(self, preparation: ChildOperationPreparation) -> None:
+        """Save exact child-operation inputs before the controller dispatches effects."""
+        draft = self._state.copy_for_commit()
+        retain_child_preparation(draft, preparation)
+        await self._save(draft)
+
+    async def mark_agent_mutation(self, action_id: str, phase: AgentMutationPhase | None) -> None:
+        draft = self._state.copy_for_commit()
+        record_agent_mutation(draft, action_id, phase)
+        await self._save(draft)
+
+    async def update_process_state(
+        self,
+        update: ProcessStateUpdate,
+        *,
+        emitted_at: int,
+    ) -> None:
+        """Commit supervisor or lifecycle process facts without advancing Core."""
+
+        draft = self._state.copy_for_commit()
+        _apply_process_state_update(
+            draft, update, recorded_at_unix_ms=emitted_at, report=self._report_processes
+        )
+        await self._save(draft)
+
+    async def fail_rejected_staged_result(self, rejection: HarnessCommandRejectedError) -> None:
+        """Replace a staged result that Core refused with the failure of its Turn.
+
+        The result stays staged, so it could never commit: failing its Turn lets the Session go
+        on. A result outside any Turn, as a manual compaction's, has no Turn to fail.
+        """
+
+        pending_command = self._state.pending_command
+        if pending_command is None:
+            raise RuntimeError("no staged result is pending")
+        action = self._staged_action(pending_command).action
+        # Only an invalid result fails its Turn: any other rejection means this Runtime and Core
+        # disagree on the Session's state, which failing a Turn would not settle.
+        invalid = rejection.rejection
+        if not isinstance(invalid, core_protocol.InvalidCommandRejection) or action.turn_id is None:
+            raise rejection
+        completion = isinstance(action, core_protocol.LLMCallAction)
+        rejected = (
+            "The model's reply could not be used"
+            if completion
+            else "The capability's result could not be used"
+        )
+        await self.fail_staged_result_turn(
+            action.turn_id,
+            core_protocol.ProtocolError(
+                # Retrying the same model call gets the same refusal.
+                code="completion_failed_permanently" if completion else "capability_contract_error",
+                message=f"{rejected}: {invalid.error.message}",
+                retryable=False,
+                details=None,
+            ),
+        )
+
+    async def fail_staged_result_turn(
+        self, turn_id: str, error: core_protocol.ProtocolError
+    ) -> bool:
+        """Replace the staged result of an Action of `turn_id` with that Turn's failure.
+
+        Returns False, and changes nothing, when no result of an Action of `turn_id` is staged.
+        """
+
+        pending_command = self._state.pending_command
+        if (
+            pending_command is None
+            or self._staged_action(pending_command).action.turn_id != turn_id
+        ):
+            return False
+        draft = self._state.copy_for_commit()
+        assert draft.pending_command is not None
+        draft.pending_command.command = core_protocol.FailTurnEvent(
+            expected_turn_id=turn_id, action_id=pending_command.action_id, error=error
+        )
+        draft.pending_command.refresh_capabilities_requested = False
+        await self._save(draft)
+        return True
+
+    def _staged_action(self, pending_command: PendingCoreCommand) -> PendingAction:
+        pending_action = next(
+            (
+                pending
+                for pending in self._state.pending_actions
+                if pending.action.action_id == pending_command.action_id
+            ),
+            None,
+        )
+        if pending_action is None:
+            raise RuntimeError("the staged result has no pending Action")
+        return pending_action
+
+    async def fail_pending_capability_refresh(
+        self, message: str
+    ) -> core_protocol.ToolFailedEvent | core_protocol.HookFailedEvent:
+        """Replace a staged success when its required catalog refresh cannot commit, and
+        return the failure staged instead."""
+
+        pending_command = self._state.pending_command
+        if pending_command is None or not pending_command.refresh_capabilities_requested:
+            raise RuntimeError("no staged capability refresh is pending")
+        pending_action = self._staged_action(pending_command)
+        error = core_protocol.ProtocolError(
+            code="capability_refresh_failed",
+            message=message,
+            retryable=False,
+            details=None,
+        )
+        action = pending_action.action
+        if isinstance(action, core_protocol.ProvidedToolCallAction):
+            command: core_protocol.ToolFailedEvent | core_protocol.HookFailedEvent = (
+                core_protocol.ToolFailedEvent(
+                    action_id=action.action_id,
+                    call_id=action.call_id,
+                    result=core_protocol.ToolFailureResult(error=error),
+                )
+            )
+        elif isinstance(
+            action,
+            core_protocol.PreAgentTurnHookAction
+            | core_protocol.PreLlmCallHookAction
+            | core_protocol.PostLlmCallHookAction
+            | core_protocol.PostAgentTurnHookAction
+            | core_protocol.PreToolCallHookAction
+            | core_protocol.PostToolCallHookAction,
+        ):
+            command = core_protocol.HookFailedEvent(
+                action_id=action.action_id,
+                error=error,
+            )
+        elif (
+            isinstance(action, core_protocol.RuntimeBuiltinToolCallAction)
+            and action.call.name == REQUEST_SIGN_IN_TOOL
+        ):
+            # The user signed in; only what it connected could not load.
+            command = core_protocol.ToolFailedEvent(
+                action_id=action.action_id,
+                call_id=action.call_id,
+                result=core_protocol.ToolFailureResult(
+                    error=error.model_copy(
+                        update={
+                            "message": (
+                                "The sign-in completed, but the tools it gives could not be "
+                                f"loaded ({message}). Signing in again will not help."
+                            )
+                        }
+                    )
+                ),
+            )
+        else:
+            raise RuntimeError("only capability Actions can request a refresh")
+        draft = self._state.copy_for_commit()
+        assert draft.pending_command is not None
+        draft.pending_command.command = command
+        draft.pending_command.refresh_capabilities_requested = False
+        await self._save(draft)
+        return command
+
+    def discard_published_batch(self) -> None:
+        """Forget the first outbox batch after its best-effort publication succeeds."""
+
+        if self._state.event_outbox:
+            self._state.event_outbox.pop(0)
+            self._published_unsaved = True
+
+    async def save_published_outbox(self) -> None:
+        """Save the state once every outbox batch is published, so the saved outbox is empty
+        too. Batches still waiting, or a saved outbox already empty, keep the saved state as it
+        is."""
+
+        if self._state.event_outbox or not self._published_unsaved:
+            return
+        await self._save(self._state.copy_for_commit())
+
+    async def acknowledge_source_command(self, receipt_key: str) -> None:
+        """Release pending delivery protection into the bounded replay window."""
+
+        if receipt_key not in self._state.pending_source_receipt_keys:
+            return
+        draft = self._state.copy_for_commit()
+        draft.pending_source_receipt_keys.remove(receipt_key)
+        draft.command_receipt_order.remove(receipt_key)
+        draft.command_receipt_order.append(receipt_key)
+        await self._save(draft)
+
+    async def hold_idle_starts(
+        self, stop_id: str | None, *, command_receipt: CommandReceiptCommit | None = None
+    ) -> None:
+        """Start no Turn on the Session's own until a controller's next Turn or steer.
+
+        For a controller's stop that commits nothing in Core, under
+        `SubagentPolicy.hold_after_stop`: the agent is idle, or the stop names a Turn that
+        does not run. `stop_id` names the stop, from which the stops its children get derive;
+        None holds nothing and only records `command_receipt`. A stop of an agent already held
+        holds its children again, since their own controller, this agent, may have lifted
+        their holds since.
+        """
+
+        draft = self._state.copy_for_commit()
+        _record_idle_start(draft, None, hold_after_stop=stop_id)
+        if command_receipt is not None:
+            self._commit_command_receipt(draft, command_receipt)
+        elif draft.idle_starts == self._state.idle_starts:
+            return
+        await self._save(draft)
+
+    def _commit_command_receipt(
+        self, draft: RuntimeSessionState, command_receipt: CommandReceiptCommit
+    ) -> None:
+        _record_command_receipt(
+            draft, command_receipt.key, command_receipt.result.model_copy(deep=True)
+        )
+        if command_receipt.retention == CommandReceiptRetention.SOURCE_ACKNOWLEDGED:
+            _protect_source_receipt(draft, command_receipt.key, self._intake_limits)
+
+    async def settle_child_hold(self, command_id: UUID) -> None:
+        """Forget a child that this Session's hold reached, or could not reach."""
+
+        holds = self._state.idle_starts.children_to_hold
+        if all(hold.command_id != command_id for hold in holds):
+            return
+        draft = self._state.copy_for_commit()
+        draft.idle_starts = draft.idle_starts.model_copy(
+            update={"children_to_hold": [hold for hold in holds if hold.command_id != command_id]}
+        )
+        await self._save(draft)
+
+    async def finish_driving_turn(self, turn_id: str) -> None:
+        if turn_id not in self._state.turns_to_drive:
+            return
+        draft = self._state.copy_for_commit()
+        draft.turns_to_drive.remove(turn_id)
+        await self._save(draft)
+
+    async def record_failed_source_probe_backoff(self, backoff: FailedSourceProbeBackoff) -> None:
+        """Commit the failed-source probe backoff alone, when it changed; nothing enters Core."""
+        if backoff == self._state.failed_source_probe_backoff:
+            return
+        draft = self._state.copy_for_commit()
+        draft.failed_source_probe_backoff = backoff
+        await self._save(draft)
+
+    async def buffer_session_command(self, entry: PendingSessionCommand) -> None:
+        draft = self._state.copy_for_commit()
+        draft.pending_session_commands.append(entry)
+        await self._save(draft)
+        self._record_pending_command_change((entry,), ())
+
+    async def record_command_results(
+        self, results: Sequence[tuple[str, SessionCommandResult]]
+    ) -> None:
+        """Record each result under its receipt key, in order, with one commit."""
+        draft = self._state.copy_for_commit()
+        for key, result in results:
+            _record_command_receipt(draft, key, result)
+        await self._save(draft)
+
+    async def acknowledge_buffered_commands(self, command_ids: Iterable[str]) -> None:
+        """Remove each buffered command from the intake with one commit.
+
+        A queue-full refusal is not kept, so the same id can be sent again.
+        """
+        acknowledged = set(command_ids)
+        draft = self._state.copy_for_commit()
+        removed: list[PendingSessionCommand] = []
+        kept: list[PendingSessionCommand] = []
+        for entry in draft.pending_session_commands:
+            (removed if entry.command_id in acknowledged else kept).append(entry)
+        draft.pending_session_commands = kept
+        for command_id in acknowledged:
+            key = f"buffered:{command_id}"
+            result = draft.command_receipts.get(key)
+            if isinstance(result, SessionCommandRejected) and isinstance(
+                result.rejection, core_protocol.QueueFullRejection
+            ):
+                del draft.command_receipts[key]
+                draft.command_receipt_order.remove(key)
+        await self._save(draft)
+        if removed:
+            self._record_pending_command_change((), tuple(removed))
+
+    async def forget_command_result(self, key: str) -> None:
+        """Drop one retained command result, so its id is new to the Session again."""
+        if key not in self._state.command_receipts:
+            return
+        draft = self._state.copy_for_commit()
+        del draft.command_receipts[key]
+        draft.command_receipt_order.remove(key)
+        await self._save(draft)
+
+    async def acknowledge_action_abandonment(
+        self, action_id: str, result: ActionAbandonmentResult | None = None
+    ) -> None:
+        """Persist removal of one successfully delivered cleanup entry."""
+
+        if not self._state.abandonment_outbox:
+            raise RuntimeError("no pending Action abandonment to acknowledge")
+        if self._state.abandonment_outbox[0].action_id != action_id:
+            raise RuntimeError("Action abandonments must be acknowledged in order")
+        draft = self._state.copy_for_commit()
+        draft.abandonment_outbox.pop(0)
+        settle_child_operation_abandonment(draft, action_id, result)
+        await self._save(draft)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._core.close()
+        self._closed = True
+
+    async def _save(self, draft: RuntimeSessionState) -> None:
+        _prune_command_receipts(draft, recent_limit=self._intake_limits.recent_results)
+        try:
+            await self._journal.save(draft)
+        except Exception as error:
+            raise RuntimeCommitError(str(error)) from error
+        self._state = draft
+        self._published_unsaved = False
+
+    def _restore_core(self, state: RuntimeSessionState) -> None:
+        self._core.close()
+        self._core = HarnessSession.restore(
+            state.config.model_dump_json(exclude_none=True),
+            state.core_checkpoint,
+        )
+        self._next_core_input_id = 1
+        # Restoring Core resets its model-context message revision to 0, so a pre-restore
+        # completion history head cannot match later calls even after a failed save rollback.
+        pending_command = (
+            state.pending_command.model_copy(update={"completion_history": None})
+            if state.pending_command is not None
+            and state.pending_command.completion_history is not None
+            else state.pending_command
+        )
+        self._state = state.model_copy(
+            update={"completion_history": None, "pending_command": pending_command}
+        )
+        self._pre_restore_llm_action_ids.update(
+            pending.action.action_id
+            for pending in state.pending_actions
+            if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
+        )
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("Session transaction is closed")
+
+
+async def _save_through_cancellation(save: Coroutine[object, object, None]) -> bool:
+    """Run `save` to its end even when the caller is cancelled; whether it was.
+
+    The journal writes in a thread that a cancellation does not stop: once it lands, the live
+    state must take the saved one too, or the Session shows a rewind it lost on reopen.
+    """
+    task = asyncio.ensure_future(save)
+    cancelled = False
+    while True:
+        try:
+            await asyncio.shield(task)
+            return cancelled
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            if task.done():
+                task.result()
+            cancelled = True
+
+
+def _protect_source_receipt(
+    state: RuntimeSessionState, key: str, limits: SessionIntakeLimits
+) -> None:
+    if key in state.pending_source_receipt_keys:
+        return
+    pending_keys = [*state.pending_source_receipt_keys, key]
+    pending_bytes = sum(
+        len(receipt_key.encode())
+        + len(state.command_receipts[receipt_key].model_dump_json().encode())
+        for receipt_key in pending_keys
+    )
+    if len(pending_keys) > limits.pending_commands or pending_bytes > limits.pending_bytes:
+        raise SessionCommandQueueFullError("Session source acknowledgement capacity is full")
+    state.pending_source_receipt_keys.append(key)
+
+
+def _check_pending_input_capacity(
+    held: list[PendingInput], inputs: list[PendingInput], limits: SessionIntakeLimits
+) -> None:
+    """Refuse input to hold beyond the Session's pending command limits."""
+
+    if len(held) + len(inputs) > limits.pending_commands:
+        raise SessionCommandQueueFullError("Session pending input capacity is full")
+    held_bytes = sum(len(entry.model_dump_json().encode()) for entry in chain(held, inputs))
+    if held_bytes > limits.pending_bytes:
+        raise SessionCommandQueueFullError("Session pending input capacity is full")
+
+
+def _record_command_receipt(
+    state: RuntimeSessionState, key: str, result: SessionCommandResult
+) -> None:
+    if key not in state.command_receipts:
+        state.command_receipt_order.append(key)
+    if isinstance(result, SessionCommandRejected) and result.active_turn_id is not None:
+        # A kept refusal is answered again later, when the Turn it named may have ended.
+        result = result.model_copy(update={"active_turn_id": None})
+    state.command_receipts[key] = result
+
+
+def _prune_command_receipts(state: RuntimeSessionState, *, recent_limit: int) -> None:
+    if len(state.command_receipt_order) <= recent_limit:
+        return
+    pending_keys = set(state.pending_source_receipt_keys) | {
+        f"buffered:{entry.command_id}" for entry in state.pending_session_commands
+    }
+    recent_keys = [key for key in state.command_receipt_order if key not in pending_keys]
+    evicted = set(recent_keys[:-recent_limit])
+    for key in evicted:
+        del state.command_receipts[key]
+    state.command_receipt_order = [key for key in state.command_receipt_order if key not in evicted]
+
+
+# Enough for the commits of one Workflow task between two intake reads; older ones rebuild.
+_PENDING_COMMAND_CHANGES_KEPT = 64
+
+_TURN_ENDED_OBSERVATIONS = (
+    core_protocol.TurnCompletedObservation,
+    core_protocol.TurnFailedObservation,
+    core_protocol.TurnInterruptedObservation,
+)
+
+
+def _ended_turn_ids(transitions: list[core_protocol.SessionTransition]) -> set[str]:
+    return {
+        observation.turn_id
+        for transition in transitions
+        for observation in transition.observations
+        if isinstance(observation, _TURN_ENDED_OBSERVATIONS)
+    }
+
+
+def _record_genai_agent_timing(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    time_unix_ms: int,
+) -> None:
+    if not state.genai_agent_operations:
+        return
+    for observation in transition.observations:
+        if not isinstance(
+            observation, (core_protocol.TurnStartedObservation, *_TURN_ENDED_OBSERVATIONS)
+        ):
+            continue
+        operation = state.genai_agent_operations.get(observation.turn_id)
+        if operation is None:
+            continue
+        if isinstance(observation, core_protocol.TurnStartedObservation):
+            if operation.started_at_unix_ms is None:
+                operation.started_at_unix_ms = time_unix_ms
+        else:
+            operation.finished_at_unix_ms = time_unix_ms
+
+
+def _record_turn_timing(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    time_unix_ms: int,
+    ended_turn_times: dict[str, tuple[int, int]],
+) -> None:
+    """Start a Turn's clock when it starts, unless its admission did; at its end, move it to
+    `ended_turn_times`."""
+    for observation in transition.observations:
+        if isinstance(observation, core_protocol.TurnStartedObservation):
+            state.turn_started_at_unix_ms.setdefault(observation.turn_id, time_unix_ms)
+        elif isinstance(observation, _TURN_ENDED_OBSERVATIONS):
+            started_at_unix_ms = state.turn_started_at_unix_ms.pop(observation.turn_id, None)
+            state.sign_in_refusals.pop(observation.turn_id, None)
+            if started_at_unix_ms is not None:
+                ended_turn_times[observation.turn_id] = (started_at_unix_ms, time_unix_ms)
+
+
+def _record_genai_agent_iteration(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+) -> None:
+    """Record the iteration of each Turn's latest dispatched agent model call.
+
+    Core tool Actions carry no iteration, and Core derives their action id from
+    the call id, which a later iteration of the Turn may reuse. A tool Action
+    takes the iteration recorded here, which assumes Core dispatches a Turn's
+    tool calls only after the model call that produced them and before the
+    Turn's next one. Core-executed tools break that: Core can finish one and
+    dispatch the next model call in the same transition, so
+    `_record_genai_core_tool_starts` must run before this. Run this before the
+    transition's Actions are materialized.
+    """
+    if not state.genai_agent_operations or not isinstance(
+        transition.next, core_protocol.ActionsNextAction
+    ):
+        return
+    for directive in transition.next.directives:
+        if not isinstance(
+            directive,
+            core_protocol.DispatchActionDirective | core_protocol.RefreshActionDirective,
+        ) or not isinstance(directive.action, core_protocol.AgentLLMCallAction):
+            continue
+        operation = state.genai_agent_operations.get(directive.action.turn_id)
+        if operation is not None:
+            operation.iteration = directive.action.iteration
+
+
+def _record_genai_core_tool_starts(
+    state: RuntimeSessionState,
+    command: core_protocol.Event,
+    transition: core_protocol.SessionTransition,
+    *,
+    pending_actions: list[PendingAction],
+    time_unix_ms: int,
+) -> None:
+    """Record a traced operation for each model tool call that Core executes itself.
+
+    Core reports every model tool call with `ToolExecutionStarted`. Only the
+    calls Core flags as `executed_by_core` are recorded here; every other call
+    reaches the host as an Action, possibly after an approval or a pre-tool
+    Hook, and the host executor traces it. Name and arguments come from the
+    tool calls Core accepted in this transition.
+    `pending_actions` are the Actions before this transition, which hold a
+    post-LLM Hook's candidate.
+    Run before `_record_genai_agent_iteration`, so a call keeps the iteration of
+    the model call that produced it, and before Actions are materialized, so
+    programmatic Actions find the `run_typescript` operation that issued them.
+    """
+    if not state.genai_agent_operations:
+        return
+    started = [
+        observation
+        for observation in transition.observations
+        if isinstance(observation, core_protocol.ToolExecutionStartedObservation)
+    ]
+    if not started:
+        return
+    model_calls = _accepted_tool_calls(command, pending_actions)
+    for observation in started:
+        agent = state.genai_agent_operations.get(observation.turn_id)
+        call = model_calls.get(observation.call_id)
+        if not observation.executed_by_core or agent is None or call is None:
+            continue
+        state.genai_core_tool_operations[
+            _core_tool_key(observation.turn_id, observation.call_id)
+        ] = GenAICoreToolOperation(
+            turn_id=observation.turn_id,
+            call_id=observation.call_id,
+            tool_name=call.name,
+            operation=GenAIToolOperation(
+                parent=agent.span_parent(),
+                span_id=derive_span_id(
+                    "tool",
+                    state.session_id,
+                    observation.turn_id,
+                    str(agent.iteration),
+                    observation.call_id,
+                ),
+                arguments=_tool_call_arguments(call.arguments_json),
+                started_at_unix_ms=time_unix_ms,
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _AcceptedToolCall:
+    name: str
+    arguments_json: str
+
+
+def _accepted_tool_calls(
+    command: core_protocol.Event,
+    pending_actions: list[PendingAction],
+) -> dict[str, _AcceptedToolCall]:
+    """Return the model tool calls Core accepted with this command, by call id.
+
+    Core starts a batch when it accepts a completion: directly on the completion
+    result, or on the completed post-LLM Hook that reviewed it. A Hook replaces
+    only content blocks, so the reviewed candidate holds the calls Core runs.
+    """
+    if isinstance(command, core_protocol.CompletionSucceededEvent):
+        return {
+            part.id: _AcceptedToolCall(name=part.name, arguments_json=part.arguments_json)
+            for part in command.result.parts
+            if isinstance(part, core_protocol.CompletionResultToolCallPart)
+        }
+    if not isinstance(command, core_protocol.HookCompletedEvent):
+        return {}
+    hook = next(
+        (
+            pending.action
+            for pending in pending_actions
+            if pending.action.action_id == command.action_id
+            and isinstance(pending.action, core_protocol.PostLlmCallHookAction)
+        ),
+        None,
+    )
+    if hook is None:
+        return {}
+    return {
+        part.id: _AcceptedToolCall(name=part.name, arguments_json=part.arguments.raw)
+        for part in hook.input.candidate.message.content
+        if isinstance(part, core_protocol.ModelToolCallPart)
+    }
+
+
+def _tool_call_arguments(arguments_json: str) -> core_protocol.JsonObject:
+    try:
+        arguments = json.loads(arguments_json)
+    except json.JSONDecodeError:
+        return {"raw": arguments_json}
+    return arguments if isinstance(arguments, dict) else {"value": arguments}
+
+
+def _record_genai_core_tool_ends(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    time_unix_ms: int,
+) -> set[str]:
+    """Time Core-executed tool calls that finished, or whose Turn ended first.
+
+    Returns the keys of the operations that ended in this transition. They stay
+    in state for the emission after the commit, as agent operations do.
+    """
+    if not state.genai_core_tool_operations:
+        return set()
+    settled: set[str] = set()
+    for observation in transition.observations:
+        if isinstance(observation, core_protocol.ToolExecutionFinishedObservation):
+            key = _core_tool_key(observation.turn_id, observation.call_id)
+            operation = state.genai_core_tool_operations.get(key)
+            if operation is not None and operation.finished_at_unix_ms is None:
+                operation.finished_at_unix_ms = time_unix_ms
+                settled.add(key)
+        elif isinstance(observation, _TURN_ENDED_OBSERVATIONS):
+            for key, operation in state.genai_core_tool_operations.items():
+                if (
+                    operation.turn_id == observation.turn_id
+                    and operation.finished_at_unix_ms is None
+                ):
+                    operation.finished_at_unix_ms = time_unix_ms
+                    settled.add(key)
+    return settled
+
+
+def _prune_genai_core_tool_operations(state: RuntimeSessionState, settled: set[str]) -> None:
+    """Drop operations that ended before these transitions; their span was emitted."""
+    if not state.genai_core_tool_operations:
+        return
+    state.genai_core_tool_operations = {
+        key: operation
+        for key, operation in state.genai_core_tool_operations.items()
+        if operation.finished_at_unix_ms is None or key in settled
+    }
+
+
+def _core_tool_key(turn_id: str, call_id: str) -> str:
+    return f"{turn_id}:{call_id}"
+
+
+def _prune_genai_agent_operations(
+    state: RuntimeSessionState,
+    ended_turn_ids: set[str],
+    *,
+    active_turn_id: str | None,
+) -> None:
+    """Keep the active Turn's operation and newly ended operations for span emission."""
+    if not state.genai_agent_operations:
+        return
+
+    state.genai_agent_operations = {
+        turn_id: operation
+        for turn_id, operation in state.genai_agent_operations.items()
+        if turn_id in ended_turn_ids or turn_id == active_turn_id
+    }
+
+
+def _publish_completion_failures(transition: core_protocol.SessionTransition) -> None:
+    """Give each failed model completion leaving Core the code the Runtime publishes it with."""
+
+    for observation in transition.observations:
+        if isinstance(
+            observation,
+            core_protocol.TurnFailedObservation | core_protocol.ContextCompactionFailedObservation,
+        ):
+            observation.error = publish_completion_failure(observation.error)
+
+
+def _record_idle_start(
+    state: RuntimeSessionState, kind: IdleStartKind | None, *, hold_after_stop: str | None
+) -> None:
+    if kind == "automatic":
+        state.idle_starts = state.idle_starts.model_copy(update={"last_turn_automatic": True})
+    elif kind == "controller":
+        # The controller's input lifts this agent's own hold only. The holds its stop still
+        # has to send stay: each child keeps its hold until this agent writes to it.
+        state.idle_starts = state.idle_starts.model_copy(
+            update={"last_turn_automatic": False, "held_by_interrupt": False}
+        )
+        # The next hold shows its own notice.
+        if IDLE_START_HELD_NOTICE in state.shown_notices:
+            state.shown_notices.remove(IDLE_START_HELD_NOTICE)
+    if hold_after_stop is None:
+        return
+    # A child already waiting for a hold gets no second one: the first holds it.
+    waiting = {hold.session_id for hold in state.idle_starts.children_to_hold}
+    state.idle_starts = state.idle_starts.model_copy(
+        update={
+            "held_by_interrupt": True,
+            "children_to_hold": [
+                *state.idle_starts.children_to_hold,
+                *(
+                    hold
+                    for hold in _children_to_hold(state, hold_after_stop)
+                    if hold.session_id not in waiting
+                ),
+            ],
+        }
+    )
+
+
+def session_uuid_namespace(session_id: str) -> UUID:
+    """Stable UUID namespace for deriving replay-identical ids within `session_id`."""
+    try:
+        return UUID(session_id)
+    except ValueError:
+        return uuid5(NAMESPACE_OID, session_id)
+
+
+def _children_to_hold(state: RuntimeSessionState, stop_id: str) -> list[ChildHold]:
+    """Each child whose Session may still start a Turn, with the stop that holds it, whose id
+    every replay derives the same."""
+
+    namespace = session_uuid_namespace(state.session_id)
+    sessions = sorted(
+        {
+            child.session_id
+            for child in state.children.values()
+            if isinstance(child, RunningChild | IdleChild | FailedChild)
+        },
+        key=lambda session_id: session_id.int,
+    )
+    return [
+        ChildHold(
+            session_id=session_id, command_id=uuid5(namespace, f"hold:{stop_id}:{session_id}")
+        )
+        for session_id in sessions
+    ]
+
+
+def _log_dropped_held_input(
+    state: RuntimeSessionState, dropped: PendingInput, rejection: core_protocol.CommandRejection
+) -> None:
+    logger.warning(
+        "Held input dropped: Core refuses it at the Turn start",
+        session_id=state.session_id,
+        input_type=dropped.type,
+        notification_id=(
+            dropped.notification.id if isinstance(dropped, PendingNotificationInput) else None
+        ),
+        rejection_code=rejection.code,
+    )
+
+
+def _log_held_idle_start(state: RuntimeSessionState) -> None:
+    logger.warning("Idle start held after a stop", session_id=state.session_id)
+
+
+def _record_terminal_outcomes(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    result_delivery_limits: SessionIntakeLimits | None,
+    parent_interruption_id: UUID | None = None,
+    interruption_cause: CancelledCause | None = None,
+) -> None:
+    for observation in transition.observations:
+        if isinstance(observation, core_protocol.TurnCompletedObservation):
+            terminal = CompletedRuntimeTurn(
+                output=[
+                    block.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    for block in observation.output
+                ],
+                stop_reason=observation.stop_reason,
+            )
+        elif isinstance(observation, core_protocol.TurnFailedObservation):
+            terminal = FailedRuntimeTurn(error=observation.error)
+        elif isinstance(observation, core_protocol.TurnInterruptedObservation):
+            terminal = InterruptedRuntimeTurn(
+                reason=observation.reason,
+                output=[
+                    block.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    for block in observation.output
+                ],
+                parent_interruption_id=parent_interruption_id,
+                cause=interruption_cause,
+            )
+        else:
+            continue
+        # Low-level advance() callers need no driver acknowledgement. Keep only
+        # the terminal identity whose outcome remains available to a later driver.
+        superseded_turn_ids = state.terminal_turns.keys() - {observation.turn_id}
+        state.turns_to_drive = [
+            turn_id for turn_id in state.turns_to_drive if turn_id not in superseded_turn_ids
+        ]
+        state.terminal_turns[observation.turn_id] = terminal
+        state.latest_terminal_turn_id = observation.turn_id
+        if result_delivery_limits is not None:
+            enqueue_terminal_result(state, observation.turn_id, result_delivery_limits)
+        prune_terminal_outcomes(state)
+
+
+def moved_checkpoint(
+    config: core_protocol.HarnessConfig,
+    checkpoint: str,
+    *,
+    moved_from: core_protocol.HarnessConfig | None,
+) -> str:
+    """Return `checkpoint` restored under `config` and moved there from `moved_from`.
+
+    Raises when Core refuses the move: the saved context cannot continue under
+    the new model facts.
+    """
+    core = HarnessSession.restore(
+        config.model_dump_json(exclude_none=True),
+        checkpoint,
+        moved_from_json=_moved_from_context_json(moved_from),
+    )
+    try:
+        return core.checkpoint()
+    finally:
+        core.close()
+
+
+def _rebuild_model_call_requests(
+    state: RuntimeSessionState, core: HarnessSession, *, time_unix_ms: int
+) -> int:
+    """Give back each pending model call the request the continue-as-new payload left out.
+
+    Core renders the call's whole model input again from its restored checkpoint (a model-input
+    resync), and the request is materialized from it as at its dispatch: the restored model-input
+    cache is empty, so the resync's full replacement is what fills it. The Action keeps its ID
+    and its place among the pending Actions. Returns the next Core input ID.
+
+    Under the same configuration, the rebuilt request is the dispatched one. Core renders it from
+    its context and tool catalogue only: its resync reads no clock, so `time_unix_ms` changes
+    nothing. And Core changes neither while the call is pending: a steer or other input waits for
+    the Turn's next call, and a change to the input of a pending call would have come as a
+    `refresh` directive that the Runtime committed with the call.
+
+    When the new run changed the context settings, restore moved the checkpoint first
+    (`_moved_from_context_json`), and the request is rendered under the new settings. It can then
+    differ from the dispatched one. The call has not run yet: the new run dispatches it, so it
+    gets the input Core holds under the configuration it now runs with.
+    """
+
+    input_id = 1
+    for index, pending in enumerate(state.pending_actions):
+        if not isinstance(pending, PendingLLMAction) or pending.completion_request is not None:
+            continue
+        payload = core_protocol.HarnessInput(
+            input_id=input_id,
+            determinism=core_protocol.DeterminismContext(time_unix_ms=time_unix_ms, random_seed=0),
+            command=core_protocol.CompletionModelInputResyncRequestedEvent(
+                action_id=pending.action.action_id
+            ),
+        )
+        result = core_protocol.parse_apply_result(
+            core.apply(payload.model_dump_json(exclude_none=False, by_alias=True))
+        )
+        if not isinstance(result, core_protocol.AcceptedApplyResult):
+            raise RuntimeError(
+                f"Core refused to render the model input of carried call "
+                f"{pending.action.action_id!r} again: {result!r}"
+            )
+        input_id += 1
+        refreshed = _refreshed_action(result.transition, pending.action.action_id)
+        rebuilt = build_pending_action(state, refreshed, time_unix_ms=time_unix_ms)
+        if not isinstance(rebuilt, PendingLLMAction):
+            raise RuntimeError(
+                f"carried model call {pending.action.action_id!r} could not be rebuilt: {rebuilt!r}"
+            )
+        state.pending_actions[index] = rebuilt.model_copy(
+            update={"genai_parent": pending.genai_parent}
+        )
+    return input_id
+
+
+def _refreshed_action(
+    transition: core_protocol.SessionTransition, action_id: str
+) -> core_protocol.LLMCallActionVariant:
+    if isinstance(transition.next, core_protocol.ActionsNextAction):
+        for directive in transition.next.directives:
+            if (
+                isinstance(directive, core_protocol.RefreshActionDirective)
+                and directive.action.action_id == action_id
+            ):
+                return directive.action
+    raise RuntimeError(f"Core's model-input resync did not refresh model call {action_id!r}")
+
+
+def _plugin_versions(materialization: SessionMaterialization) -> list[tuple[str, str]]:
+    """The `(name, version)` of each plugin `materialization` has on, sorted."""
+
+    return sorted(
+        (plugin.target.name, plugin.target.version)
+        for plugin in materialization.configuration.plugins
+    )
+
+
+def _moved_from_context_json(config: core_protocol.HarnessConfig | None) -> str | None:
+    """Return the context settings Core moves a restored checkpoint from, as JSON.
+
+    A move reads only `settings.context` of the configuration the checkpoint was taken
+    under. Restore already sends Core the whole new configuration, so sending the old one
+    too would serialize and parse a second copy of every tool definition for nothing.
+    Unset fields are left out: Core reads a missing field as its default, where a `null`
+    would be refused by a field that is not optional.
+    """
+    if config is None:
+        return None
+    return config.settings.context.model_dump_json(exclude_none=True)
+
+
+def _tool_call_revisions(pending_actions: list[PendingAction]) -> dict[str, int]:
+    """Return the capability revision each Action holding one tool call was created under.
+
+    Core can settle such a call without dispatching it, when it consumes the Action (an
+    approval is denied, a pre-tool Hook skips the call) or cancels it. The call keeps the
+    owner of the revision it was reviewed under, not the one active when it settles.
+    """
+    revisions: dict[str, int] = {}
+    for pending in pending_actions:
+        if not isinstance(pending, PendingHostAction):
+            continue
+        action = pending.action
+        if isinstance(action, core_protocol.ApprovalAction | core_protocol.ProvidedToolCallAction):
+            revisions[action.call_id] = pending.capability_revision
+        elif isinstance(action, core_protocol.PreToolCallHookAction):
+            revisions[action.input.tool_call.call_id] = pending.capability_revision
+    return revisions
+
+
+def _record_tool_approval(
+    pending_actions: list[PendingAction],
+    *,
+    previous_actions: list[PendingAction],
+    approval_action_id: str,
+    approval: ToolApprovalResolution,
+) -> list[PendingAction]:
+    """Copy how an approval was resolved onto the tool call Action it let Core dispatch."""
+
+    if approval in ("denied", "timed_out"):
+        # Core completes a refused approval without dispatching the call: no Action to mark.
+        return pending_actions
+
+    approval_action = next(
+        (
+            pending.action
+            for pending in previous_actions
+            if isinstance(pending, PendingHostAction)
+            and isinstance(pending.action, core_protocol.ApprovalAction)
+            and pending.action.action_id == approval_action_id
+        ),
+        None,
+    )
+    if approval_action is None:
+        return pending_actions
+    return [
+        pending.model_copy(update={"tool_approval": approval})
+        if isinstance(pending, PendingHostAction)
+        and isinstance(
+            pending.action,
+            core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
+        )
+        and pending.action.turn_id == approval_action.turn_id
+        and pending.action.call_id == approval_action.call_id
+        and pending.tool_approval is None
+        else pending
+        for pending in pending_actions
+    ]
+
+
+def _record_action_abandonments(
+    state: RuntimeSessionState,
+    *,
+    previous_actions: list[PendingAction],
+    consumed_action_id: str | None,
+) -> None:
+    retained_ids = {pending.action.action_id for pending in state.pending_actions}
+    queued_ids = {entry.action_id for entry in state.abandonment_outbox}
+    for pending in previous_actions:
+        action_id = pending.action.action_id
+        if action_id == consumed_action_id or action_id in retained_ids or action_id in queued_ids:
+            continue
+        if (
+            isinstance(pending, PendingHostAction)
+            and isinstance(pending.action, core_protocol.RuntimeBuiltinToolCallAction)
+            and pending.action.call.name == "process.start"
+        ):
+            marker = build_abandoned_process_start(
+                pending.action,
+                session_id=state.session_id,
+                command_environment=state.config.settings.tools.command_environment,
+                limit=state.process_limit,
+            )
+            if marker is not None:
+                state.abandoned_process_starts.setdefault(action_id, marker)
+            continue
+        state.abandonment_outbox.append(
+            PendingActionAbandonment(
+                pending=pending,
+            )
+        )
+
+
+def _record_background_process_notification(
+    state: RuntimeSessionState,
+    command: core_protocol.Event,
+) -> None:
+    if not isinstance(command, core_protocol.NotificationEvent):
+        return
+    source = command.notification.source
+    if not isinstance(source, core_protocol.BackgroundProcessNotificationSource):
+        return
+    record = state.process_records.get(source.process_id)
+    if record is None or record.status != source.status or record.exit_code != source.exit_code:
+        return
+    state.process_records[source.process_id] = record.model_copy(
+        update={"notification_submitted": True}
+    )
+
+
+def _record_delivered_background_processes(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    emitted_at: int,
+    report: bool,
+) -> None:
+    for observation in transition.observations:
+        if not isinstance(observation, core_protocol.NotificationDeliveredObservation):
+            continue
+        source = observation.notification.source
+        if not isinstance(source, core_protocol.BackgroundProcessNotificationSource):
+            continue
+        record = state.process_records.get(source.process_id)
+        if (
+            record is None
+            or not record.notification_submitted
+            or record.status != source.status
+            or record.exit_code != source.exit_code
+            or source.process_id in state.delivered_process_ids
+        ):
+            continue
+        state.delivered_process_ids.append(source.process_id)
+    # The record, not a receipt or Core, keeps a delivered notification from being
+    # submitted again, so only records whose delivery is confirmed are removed.
+    if len(state.delivered_process_ids) <= DELIVERED_PROCESS_RECORD_LIMIT:
+        return
+    previous = public_background_processes(state)
+    while len(state.delivered_process_ids) > DELIVERED_PROCESS_RECORD_LIMIT:
+        del state.process_records[state.delivered_process_ids.pop(0)]
+    if report:
+        append_background_processes_update(state, previous=previous, emitted_at=emitted_at)
+
+
+def _apply_process_state_update(
+    state: RuntimeSessionState,
+    update: ProcessStateUpdate,
+    *,
+    recorded_at_unix_ms: int,
+    report: bool,
+) -> None:
+    """Apply ``update``; with ``report``, stamp new records and queue the public list event."""
+    previous = public_background_processes(state)
+    state.process_records, state.abandoned_process_starts = apply_process_state_update(
+        state.process_records,
+        state.abandoned_process_starts,
+        update,
+        recorded_at_unix_ms=recorded_at_unix_ms if report else None,
+    )
+    if update.change_cursor is not None:
+        state.process_change_cursor = update.change_cursor
+    if report:
+        append_background_processes_update(state, previous=previous, emitted_at=recorded_at_unix_ms)
+
+
+__all__ = ["SessionTransaction"]

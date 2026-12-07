@@ -768,6 +768,10 @@ def seed_set_ups(store, f):
     from .ingest import INVITE_JOB
     def say(tid, mins, actor, typ, body):
         cid = store.add_comment(tid, actor, typ, body); store._exec('UPDATE comment SET CreatedAt=? WHERE CommentId=?', (_at(mins), cid)); return cid
+    # A TURN WHOSE CARD WAITS HAS SAID NOTHING YET, as a real one stands (agenttools end_turn: its summary kept `held`, its words off the chat) -
+    # the screen rules' first run, 2026-12-06: two seeded turns stood with their words beside a card that waited, which no agent's turn does
+    def held(tid, mins, summ):
+        cid = say(tid, mins, 'assistant', general.ASSISTANT_TYPE, ''); say(tid, mins - .01, 'assistant', general.SUMMARY_TYPE, json.dumps({**summ, 'held': True})); return cid
     if (iv := SET_UPS.pop('invite', None)):
         t, mid, c, (who, email) = iv['task'], iv['mid'], iv['cal'], iv['who']
         free = calwrite.free_slots(store, 60, date.fromisoformat(c['start'][:10]), None, avoid=(c['start'], c['end']), events=agenda())[0]
@@ -786,18 +790,22 @@ def seed_set_ups(store, f):
         summ = {'about': f"{who} invited you to the {c['subject']}, {iv['at']}.",
                 'did': f"Checked your calendar: it {iv['clash']}. The first free hour after it is **{at}**, so I set up a new time with a short note - "
                        'or accept or decline it instead.', 'drafted': [{'review': rv}]}
-        cid = say(t, came - 2, 'assistant', general.ASSISTANT_TYPE, summ['did']); say(t, came - 2.01, 'assistant', general.SUMMARY_TYPE, json.dumps(summ))
+        cid = held(t, came - 2, summ)
         store.snap_draft(rv, cid)
     if (sh := SET_UPS.pop('share', None)):
         t = sh['task']; gail = store.list_messages(t)[0]
+        # ...his word after the dashboard was built, and the turn it started: its card, nothing said yet
+        say(t, 285.2, 'owner', general.USER_TYPE, 'Share it with Gail on Teams.')
+        summ = {'about': 'Gail asked for vendor spend as a dashboard; you asked to share it with her on Teams.', 'did': 'Set up the dashboard to share with Gail on Teams.'}
+        cid = held(t, 285.1, summ)
         rv = f.review(t, gail['MessageId'], kind='draft_reply', reason='the dashboard Gail asked for, to share with her',
                       Deliver=json.dumps({'share': {'report': sh['report'], 'title': sh['title'], 'to': 'Gail Moreno'}}),
                       draft=f"Hi Gail - vendor spend is a dashboard now, refreshed every Monday at 7:00. The last 7 days came to ${sh['last']:,.0f}; "
                             f"Alvarez Supply is the biggest vendor at {sh['alvarez']:.0%} of all spend. Top vendors and categories are on it too.")
-        store._exec('UPDATE review SET CreatedAt=? WHERE ReviewId=?', (_at(285.7), rv))
+        store._exec('UPDATE review SET CreatedAt=? WHERE ReviewId=?', (_at(285.0), rv))
         turn = next(x for x in reversed(store.list_comments(t, internal=True)) if x.get('ActorType') == general.SUMMARY_TYPE)
         store._exec('UPDATE comment SET Body=? WHERE CommentId=?', (json.dumps({**json.loads(turn['Body']), 'drafted': [{'review': rv}]}), turn['CommentId']))
-        store.snap_draft(rv, next(x for x in reversed(store.list_comments(t, internal=True)) if x.get('ActorType') == general.ASSISTANT_TYPE)['CommentId'])
+        store.snap_draft(rv, cid)
 
 
 def seed(store) -> int:
@@ -1254,7 +1262,7 @@ def seed_agent_day(store, f) -> int:
          {'about': 'Gail would rather see vendor spend weekly, on a dashboard, than in the monthly PDF.',
           'did': f'Built **[Vendor spend, weekly](#report={sid})** on six months of AP payments, beside your reports. It refreshes Mondays at 7:00. '
                  f'The last 7 days came to **${last:,.0f}**; Alvarez Supply is the biggest vendor, **{alvarez:.0%}** of all spend. '
-                 'She asked on Teams, so it is set up to share with her there.'})
+                 'She asked on Teams.'})
 
     # 4. A RESEARCH ANSWER with its sources, and the decision it leaves with the owner
     t = tids['research']
@@ -1788,7 +1796,9 @@ def _play_scene(store, tid: int):
             rest(.9); chatlog.feed(store, tid, SCENE_SID, 'trace', {'type': 'prompt'}); chatlog.at_work(store, tid, SCENE_SID); told()
             rest(.9); show(i + 1)
             if i == len(SCENE) - 1:
-                rest(2.2)                   # ...the view as it now stands has its beat before the invite and the last words come under it
+                # ...the view as it now stands has its beat, then the invite: no words of the agent stand beside a card that waits - its last
+                # words, filed after it, are kept under it until he settles it (chatlog.waits_from)
+                rest(2.2)
                 d, a, b = SCENE_SLOT
                 calwrite.meeting(store, tid, [_scene_addr(w) for w, *_ in SCENE], SCENE_ABOUT, 60, start=f'{days[d]} {a}', end=f'{days[d]} {b}',
                                  note='One hour on the new product ideas - bring one each.')

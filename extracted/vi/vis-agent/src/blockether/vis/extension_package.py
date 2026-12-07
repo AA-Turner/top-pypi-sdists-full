@@ -26,7 +26,7 @@ from functools import cache
 from http.client import HTTPException
 from os import PathLike
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
+from typing import IO, TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -70,9 +70,9 @@ _activation: contextvars.ContextVar[dict[str, str | None] | None] = (
 
 @cache
 def _name_pattern() -> re.Pattern[str]:
-    from blockether.vis._contracts import schema
+    from blockether.vis._contracts import definition
 
-    return re.compile(schema("extension")["properties"]["name"]["pattern"])
+    return re.compile(definition("extension", "package_name")["pattern"])
 
 
 @cache
@@ -301,7 +301,11 @@ def github_source(value: object, subdirectory: object = None) -> tuple[str, str]
 
 
 def manifest_metadata(
-    text: str, vis_version: str | None = None, python_version: str | None = None
+    text: str,
+    vis_version: str | None = None,
+    python_version: str | None = None,
+    *,
+    descriptor: Mapping[str, Any] | None = None,
 ) -> _SourceMetadata:
     """Parse and validate manifest metadata without importing publisher code.
 
@@ -310,6 +314,7 @@ def manifest_metadata(
         vis_version: If supplied, require the declared `vis-agent` dependency to
             accept this version.
         python_version: If supplied, check the `requires-python` constraint.
+        descriptor: The validated version 2 descriptor, if present.
 
     Returns:
         A metadata dictionary containing normalized name and version, description,
@@ -325,16 +330,23 @@ def manifest_metadata(
     try:
         data = tomllib.loads(text)
         project = data["project"]
-        vis = data["tool"]["vis"]
+        vis = data.get("tool", {}).get("vis", {})
         name = project["name"]
         version = project["version"]
-        description = project["description"]
+        description = (descriptor if descriptor is not None else project)["description"]
         dependencies = project["dependencies"]
         requires_python = project["requires-python"]
-        category = vis["category"]
+        category = (descriptor if descriptor is not None else vis)["category"]
         if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?", name):
             raise ValueError("Invalid package name")
+        name = canonicalize_name(name)
         version = str(Version(version))
+        if descriptor is not None:
+            for key, value in (("name", name), ("version", version)):
+                if descriptor[key] != value:
+                    raise ValueError(
+                        f"vis-extension.json {key} must match project.{key}"
+                    )
         if len(version) > 80:
             raise ValueError("Package version is too long")
         if not isinstance(description, str) or not 1 <= len(description) <= 240:
@@ -362,14 +374,14 @@ def manifest_metadata(
         if not isinstance(paths, list) or len(paths) > 16:
             raise ValueError("source_paths must be a list of at most 16 directories")
         paths = [_relative(p) for p in paths]
-        skills = vis.get("skills", [])
+        skills = (descriptor if descriptor is not None else vis).get("skills", [])
         if not isinstance(skills, list) or len(skills) > 64:
             raise ValueError("skills must be a list of at most 64 skill directories")
         skills = [_skill(entry) for entry in skills]
         if len({skill["path"] for skill in skills}) != len(skills):
             raise ValueError("skills must not repeat a directory")
         return {
-            "name": canonicalize_name(name),
+            "name": name,
             "version": version,
             "description": description,
             "category": category,
@@ -379,9 +391,52 @@ def manifest_metadata(
             "skills": skills,
         }
     except (KeyError, TypeError, AttributeError) as exc:
-        raise ValueError(
-            "Declare project name, version, description, requires-python, dependencies and tool.vis.category"
-        ) from exc
+        fields = "name, version, requires-python and dependencies"
+        if descriptor is None:
+            fields += ", with description and tool.vis.category"
+        raise ValueError(f"Declare project {fields}") from exc
+
+
+def _descriptor_problems(data: dict[str, Any]) -> list[str]:
+    # The embedded installer has no validator package. The gateway checks the descriptor.
+    check = globals().get("_vis_contract_problems")
+    if check is None:
+        from blockether.vis._contracts import problems
+
+        return problems("extension", None, data)
+    try:
+        payload = json.dumps(data, allow_nan=False)
+    except ValueError:
+        return ["the value is not JSON data."]
+    return list(check("extension", None, payload))
+
+
+def _python_descriptor(directory: Path) -> dict[str, Any] | None:
+    """Read package metadata without importing the project or choosing a runtime."""
+    path = directory / "vis-extension.json"
+    if path.is_symlink():
+        raise ValueError("vis-extension.json must be a regular file")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise ValueError("vis-extension.json must be a regular file")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_METADATA + 1)
+    if len(raw) > MAX_METADATA:
+        raise ValueError("vis-extension.json exceeds 128 KiB")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise ValueError("vis-extension.json is not valid UTF-8 JSON") from error
+    if not isinstance(data, dict):
+        raise ValueError("vis-extension.json must contain a package object")
+    if "runtime" in data:
+        raise ValueError("vis-extension.json cannot select its active runtime")
+    if faults := _descriptor_problems(data):
+        raise ValueError(f"Invalid vis-extension.json: {' '.join(faults)}")
+    if data["implementations"].get("python") != "extension.py":
+        raise ValueError("vis-extension.json does not declare a Python entry")
+    return data if data["contract_version"] == 2 else None
 
 
 def inspect_source(
@@ -415,6 +470,7 @@ def inspect_source(
         (directory / "pyproject.toml").read_text(encoding="utf-8"),
         vis_version,
         python_version,
+        descriptor=_python_descriptor(directory),
     )
     for path in metadata["source_paths"]:
         resolved = (directory / path).resolve(strict=True)
@@ -870,6 +926,11 @@ def _managed(directory: Path, name: str) -> tuple[Path, _Receipt]:
 
 
 def _prepare_directory(directory: Path) -> None:
+    # The embedded installer uses the same store as the other gateway runtimes.
+    prepare = globals().get("_vis_prepare_package_directory")
+    if prepare is not None:
+        prepare(str(directory))
+        return
     directory.mkdir(parents=True, exist_ok=True)
     ignore = directory / ".gitignore"
     if ignore.is_symlink():

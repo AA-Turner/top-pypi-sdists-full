@@ -254,6 +254,15 @@ class RuleHttpMatchPathFilterPathFilterType(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class ScalewayLbBackendConfigHealthCheckMode(str, Enum, metaclass=StrEnumMeta):
+    UNKNOWN_HEALTHCHECK = "unknown_healthcheck"
+    TCP = "tcp"
+    HTTP = "http"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class SearchBackendStagesRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
     CREATED_AT_ASC = "created_at_asc"
     CREATED_AT_DESC = "created_at_desc"
@@ -358,6 +367,11 @@ class ScalewayLbBackendConfig:
     Load Balancer information.
     """
 
+    health_check_mode: ScalewayLbBackendConfigHealthCheckMode
+    """
+    Health check mode used to probe the Load Balancer to determine whether it is reachable (`tcp` or `http`). By default (`tcp`), health checks establish a TCP connection to the Load Balancer. In `http` mode, health checks send an HTTP request to the Load Balancer.
+    """
+
 
 @dataclass
 class ScalewayS3BackendConfig:
@@ -417,6 +431,11 @@ class TLSSecret:
     """
     Region of the Secret.
     """
+
+
+@dataclass
+class WafExclusionRule:
+    rule_id: int
 
 
 @dataclass
@@ -530,13 +549,13 @@ class DNSStage:
 
     default_fqdn: str
     """
-    Default Fully Qualified Domain Name attached to the stage.
+    Default Fully Qualified Domain Name provided for the Pipeline.
     """
 
     default_private_fqdn: str
     fqdns: list[str]
     """
-    List of additional (custom) Fully Qualified Domain Names attached to the stage.
+    Custom Fully Qualified Domain Names configured (only the first one is valid).
     """
 
     type_: DNSStageType
@@ -556,7 +575,7 @@ class DNSStage:
 
     wildcard_domain: bool
     """
-    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work).
+    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work). Requires a Professional plan or above.
     """
 
     full_private: bool
@@ -740,6 +759,11 @@ class WafStage:
     Current status of the stage.
     """
 
+    exclusion_rules: list[WafExclusionRule]
+    """
+    List of OWASP® CRS rule IDs excluded from WAF.
+    """
+
     created_at: Optional[datetime] = None
     """
     Date the WAF stage was created.
@@ -785,6 +809,11 @@ class RouteRule:
 class CheckPEMChainRequestSecretChain:
     secret_id: str
     secret_region: str
+
+
+@dataclass
+class WafExclusionRules:
+    rules: list[WafExclusionRule]
 
 
 @dataclass
@@ -836,6 +865,11 @@ class HeadStageResponseHeadStage:
 @dataclass
 class ListHeadStagesResponseHeadStage:
     dns_stage_id: Optional[str] = None
+
+
+@dataclass
+class Node:
+    ip: str
 
 
 @dataclass
@@ -1055,12 +1089,12 @@ class CreateDNSStageRequest:
 
     fqdns: Optional[list[str]] = field(default_factory=list)
     """
-    Fully Qualified Domain Name (in the format subdomain.example.com) to attach to the stage.
+    Custom Fully Qualified Domain Name to be configured (only 1 FQDN can be setup for now).
     """
 
     wildcard_domain: Optional[bool] = False
     """
-    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work).
+    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work). Requires a Professional plan or above.
     """
 
     full_private: Optional[bool] = False
@@ -1176,6 +1210,11 @@ class CreateWafStageRequest:
     mode: Optional[WafStageMode] = WafStageMode.UNKNOWN_MODE
     """
     Mode defining WAF behavior (`disable`/`log_only`/`enable`).
+    """
+
+    exclusion_rules: Optional[WafExclusionRules] = None
+    """
+    List of OWASP® CRS rule IDs excluded from WAF.
     """
 
     backend_stage_id: Optional[str] = None
@@ -1571,6 +1610,12 @@ class ListHeadStagesResponse:
     """
     Count of all head stages matching the requested pipeline_id.
     """
+
+
+@dataclass
+class ListNodesResponse:
+    nodes: list[Node]
+    total_count: int
 
 
 @dataclass
@@ -2049,12 +2094,12 @@ class UpdateDNSStageRequest:
 
     fqdns: Optional[list[str]] = field(default_factory=list)
     """
-    Fully Qualified Domain Name (in the format subdomain.example.com) attached to the stage.
+    Custom Fully Qualified Domain Name to be configured (only 1 FQDN can be setup for now).
     """
 
     wildcard_domain: Optional[bool] = False
     """
-    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work).
+    Support of wildcard (subdomains) for the given domain (a wildcard certificate is required to make it work). Requires a Professional plan or above.
     """
 
     full_private: Optional[bool] = False
@@ -2140,6 +2185,11 @@ class UpdateWafStageRequest:
     paranoia_level: Optional[int] = 0
     """
     Sensitivity level (`1`,`2`,`3`,`4`) to use when classifying requests as malicious. With a high level, requests are more likely to be classed as malicious, and false positives are expected. With a lower level, requests are more likely to be classed as benign.
+    """
+
+    exclusion_rules: Optional[WafExclusionRules] = None
+    """
+    List of OWASP® CRS rule IDs excluded from WAF.
     """
 
     backend_stage_id: Optional[str] = None

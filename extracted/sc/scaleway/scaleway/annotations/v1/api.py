@@ -13,9 +13,6 @@ from .types import (
     CreateBindingRequest,
     CreateKeyRequest,
     CreateValueRequest,
-    DeleteAllBindingsMatchingSRNResponse,
-    DeleteAllBindingsMatchingValueResponse,
-    DeleteAllValuesMatchingKeyResponse,
     Key,
     ListAllKeysAndValuesResponse,
     ListBindingsResponse,
@@ -29,9 +26,6 @@ from .marshalling import (
     unmarshal_Binding,
     unmarshal_Key,
     unmarshal_Value,
-    unmarshal_DeleteAllBindingsMatchingSRNResponse,
-    unmarshal_DeleteAllBindingsMatchingValueResponse,
-    unmarshal_DeleteAllValuesMatchingKeyResponse,
     unmarshal_ListAllKeysAndValuesResponse,
     unmarshal_ListBindingsResponse,
     unmarshal_ListKeysResponse,
@@ -56,8 +50,8 @@ class AnnotationsV1API(API):
     ) -> Key:
         """
         Create an annotation key.
-        :param name: Name of the annotation key.
-        :param description: Description of the annotation key.
+        :param name: Name of the annotation key. Never use a secret as a name, as it is shown in the audit trail.
+        :param description: Description of the annotation key. Never put a secret in the description, as it is shown in the audit trail.
         :param organization_id: ID of the organization.
         :return: :class:`Key <Key>`
 
@@ -189,8 +183,8 @@ class AnnotationsV1API(API):
         """
         Update name or description. All associated resources will immediately display the new name.
         :param key_id: ID of the key to update.
-        :param name: New name of the key.
-        :param description: New description of the key.
+        :param name: New name of the key. Never use a secret as a name, as it is shown in the audit trail.
+        :param description: New description of the key. Never put a secret in the description, as it is shown in the audit trail.
         :return: :class:`Key <Key>`
 
         Usage:
@@ -255,8 +249,8 @@ class AnnotationsV1API(API):
         """
         Add a value definition to a key.
         :param key_id: ID of the key the value will be bound to.
-        :param name: Name of the value.
-        :param description: Description of the value.
+        :param name: Name of the value. Never use a secret as a name, as it is shown in the audit trail.
+        :param description: Description of the value. Never put a secret in the description, as it is shown in the audit trail.
         :return: :class:`Value <Value>`
 
         Usage:
@@ -394,8 +388,8 @@ class AnnotationsV1API(API):
         """
         Update name or description.
         :param value_id: ID of the value to update.
-        :param name: New name of the value.
-        :param description: New description of the value.
+        :param name: New name of the value. Never use a secret as a name, as it is shown in the audit trail.
+        :param description: New description of the value. Never put a secret in the description, as it is shown in the audit trail.
         :return: :class:`Value <Value>`
 
         Usage:
@@ -450,35 +444,6 @@ class AnnotationsV1API(API):
 
         self._throw_on_error(res)
 
-    def delete_all_values_matching_key(
-        self,
-        *,
-        key_id: str,
-    ) -> DeleteAllValuesMatchingKeyResponse:
-        """
-        Delete ALL values associated with a key. Fails if any of these values are currently bound to any resource.
-        :param key_id: ID of the key for which to delete all values.
-        :return: :class:`DeleteAllValuesMatchingKeyResponse <DeleteAllValuesMatchingKeyResponse>`
-
-        Usage:
-        ::
-
-            result = api.delete_all_values_matching_key(
-                key_id="example",
-            )
-        """
-
-        res = self._request(
-            "DELETE",
-            "/annotations/v1/values/delete-all-matching-key",
-            params={
-                "key_id": key_id,
-            },
-        )
-
-        self._throw_on_error(res)
-        return unmarshal_DeleteAllValuesMatchingKeyResponse(res.json())
-
     def list_all_keys_and_values(
         self,
         *,
@@ -510,12 +475,12 @@ class AnnotationsV1API(API):
     def create_binding(
         self,
         *,
-        srn: str,
+        target_srn: str,
         value_id: str,
     ) -> Binding:
         """
         Attach a value to a resource. Fails if the resource already has a value for this key.
-        :param srn: Scaleway Resource Name to associate.
+        :param target_srn: SRN of the resource to attach the value to.
         :param value_id: ID of the value to associate.
         :return: :class:`Binding <Binding>`
 
@@ -523,7 +488,7 @@ class AnnotationsV1API(API):
         ::
 
             result = api.create_binding(
-                srn="example",
+                target_srn="example",
                 value_id="example",
             )
         """
@@ -533,7 +498,7 @@ class AnnotationsV1API(API):
             "/annotations/v1/bindings",
             body=marshal_CreateBindingRequest(
                 CreateBindingRequest(
-                    srn=srn,
+                    target_srn=target_srn,
                     value_id=value_id,
                 ),
                 self.client,
@@ -549,7 +514,7 @@ class AnnotationsV1API(API):
         page: Optional[int] = None,
         page_size: Optional[int] = None,
         organization_id: Optional[str] = None,
-        srn: Optional[str] = None,
+        target_srn: Optional[str] = None,
         value_id: Optional[str] = None,
     ) -> ListBindingsResponse:
         """
@@ -557,7 +522,7 @@ class AnnotationsV1API(API):
         :param page: Page number.
         :param page_size: Maximum number of bindings on the page.
         :param organization_id: ID of the organization.
-        :param srn: Scaleway Resource Name for which to list all bindings.
+        :param target_srn: SRN of the resource for which to list all bindings.
         :param value_id: Value ID for which to list all bindings.
         :return: :class:`ListBindingsResponse <ListBindingsResponse>`
 
@@ -575,7 +540,7 @@ class AnnotationsV1API(API):
                 or self.client.default_organization_id,
                 "page": page,
                 "page_size": page_size or self.client.default_page_size,
-                "srn": srn,
+                "target_srn": target_srn,
                 "value_id": value_id,
             },
         )
@@ -589,7 +554,7 @@ class AnnotationsV1API(API):
         page: Optional[int] = None,
         page_size: Optional[int] = None,
         organization_id: Optional[str] = None,
-        srn: Optional[str] = None,
+        target_srn: Optional[str] = None,
         value_id: Optional[str] = None,
     ) -> list[Binding]:
         """
@@ -597,7 +562,7 @@ class AnnotationsV1API(API):
         :param page: Page number.
         :param page_size: Maximum number of bindings on the page.
         :param organization_id: ID of the organization.
-        :param srn: Scaleway Resource Name for which to list all bindings.
+        :param target_srn: SRN of the resource for which to list all bindings.
         :param value_id: Value ID for which to list all bindings.
         :return: :class:`list[Binding] <list[Binding]>`
 
@@ -615,7 +580,7 @@ class AnnotationsV1API(API):
                 "page": page,
                 "page_size": page_size,
                 "organization_id": organization_id,
-                "srn": srn,
+                "target_srn": target_srn,
                 "value_id": value_id,
             },
         )
@@ -645,65 +610,3 @@ class AnnotationsV1API(API):
         )
 
         self._throw_on_error(res)
-
-    def delete_all_bindings_matching_value(
-        self,
-        *,
-        value_id: str,
-    ) -> DeleteAllBindingsMatchingValueResponse:
-        """
-        Delete ALL bindings associated with a value.
-        :param value_id: ID of the value for which all bindings should be deleted.
-        :return: :class:`DeleteAllBindingsMatchingValueResponse <DeleteAllBindingsMatchingValueResponse>`
-
-        Usage:
-        ::
-
-            result = api.delete_all_bindings_matching_value(
-                value_id="example",
-            )
-        """
-
-        res = self._request(
-            "DELETE",
-            "/annotations/v1/bindings/delete-all-matching-value",
-            params={
-                "value_id": value_id,
-            },
-        )
-
-        self._throw_on_error(res)
-        return unmarshal_DeleteAllBindingsMatchingValueResponse(res.json())
-
-    def delete_all_bindings_matching_srn(
-        self,
-        *,
-        srn: str,
-        organization_id: Optional[str] = None,
-    ) -> DeleteAllBindingsMatchingSRNResponse:
-        """
-        Delete ALL bindings associated with a Scaleway Resource Name.
-        :param srn: Scaleway Resource Name for which all bindings should be deleted.
-        :param organization_id: ID of the organization.
-        :return: :class:`DeleteAllBindingsMatchingSRNResponse <DeleteAllBindingsMatchingSRNResponse>`
-
-        Usage:
-        ::
-
-            result = api.delete_all_bindings_matching_srn(
-                srn="example",
-            )
-        """
-
-        res = self._request(
-            "DELETE",
-            "/annotations/v1/bindings/delete-all-matching-srn",
-            params={
-                "organization_id": organization_id
-                or self.client.default_organization_id,
-                "srn": srn,
-            },
-        )
-
-        self._throw_on_error(res)
-        return unmarshal_DeleteAllBindingsMatchingSRNResponse(res.json())

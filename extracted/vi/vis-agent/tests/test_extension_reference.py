@@ -5,15 +5,15 @@ import re
 import socket
 import subprocess
 import sys
-from pathlib import Path
 from types import ModuleType
 
 import pytest
 from blockether.vis import activity, extension_package
+from sdk_paths import VIS
 
 
 def test_reference_examples_execute_without_host_or_network(monkeypatch, tmp_path):
-    manual = Path(__file__).resolve().parents[3] / "resources/vis-docs"
+    manual = VIS / "resources/vis-docs"
     source = (manual / "extension-design.md").read_text(encoding="utf-8")
     (example,) = re.findall(r"```python\n# counter.py\n(.*?)\n```", source, re.S)
 
@@ -37,7 +37,7 @@ def test_reference_examples_execute_without_host_or_network(monkeypatch, tmp_pat
 @pytest.mark.parametrize("module", [activity, extension_package])
 def test_module_introductions_link_to_pages_of_the_manual(module):
     source = inspect.getdoc(module)
-    manual = Path(__file__).resolve().parents[3] / "resources/vis-docs"
+    manual = VIS / "resources/vis-docs"
     links = re.findall(r"https://vis\.blockether\.com/([a-z-]+)\.html", source)
     assert links
     for page in links:

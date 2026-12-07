@@ -17,8 +17,10 @@
 
 #include <algorithm>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +29,36 @@ namespace mw {
 namespace bspline {
 
 using cdouble = std::complex<double>;
+
+// An allocator whose value-less `construct` leaves the element as the
+// allocation left it (momwire#2256): a `std::vector` of it sizes without
+// writing, where `std::vector<cdouble>(n)` writes every element to zero on
+// the calling thread. Only for a buffer every element of which is written
+// before it is read; any other construct is the ordinary one.
+template <class T>
+struct UninitAlloc {
+    using value_type = T;
+    UninitAlloc() = default;
+    template <class U>
+    UninitAlloc(const UninitAlloc<U> &) noexcept {}
+    T *allocate(std::size_t n) { return std::allocator<T>().allocate(n); }
+    void deallocate(T *p, std::size_t n) noexcept { std::allocator<T>().deallocate(p, n); }
+    template <class U>
+    void construct(U *) noexcept {}
+    template <class U, class... A>
+    void construct(U *p, A &&...a) {
+        ::new (static_cast<void *>(p)) U(std::forward<A>(a)...);
+    }
+    template <class U>
+    bool operator==(const UninitAlloc<U> &) const noexcept { return true; }
+    template <class U>
+    bool operator!=(const UninitAlloc<U> &) const noexcept { return false; }
+};
+
+// The reuse plan's class values, (classes, d + 1, d + 1) (`reuse_values`):
+// every element written by exactly one group or same-edge window before any
+// reader sees it, so the buffer is not zeroed first.
+using ClassValues = std::vector<cdouble, UninitAlloc<cdouble>>;
 
 // complex128 storage, C order, for the moment tensors: allocated through
 // the nd host (large ones on huge pages, `_mw_nd.h`) or a kernel's own
@@ -90,11 +122,16 @@ struct FillParams {
     // a deck the buried fill takes.
     bool image = false;
     double image_gz = 0.0;
+    // `swept_mem_mb`: the tensor route's budget (`dense_tensor_fits`), which
+    // THE COST RULE reads to know the route (momwire#2249).
+    int64_t swept_mem_mb = 256;
     // The class values the direct fill evaluated, held for the image fill
     // of the same k (`_held_reuse_values`); null holds nothing.
+    // Shared with the direct fill, never copied (momwire#2256): neither
+    // writes it after `reuse_values` returns it.
     struct HeldValues {
         const reuse::Plan *plan = nullptr;
-        std::vector<cdouble> values;
+        std::shared_ptr<const ClassValues> values;
     };
     std::shared_ptr<HeldValues> held;
 };
@@ -126,6 +163,21 @@ struct SameEdgeArc {
 };
 int64_t same_edge_class_values(const reuse::Plan &plan, const std::vector<SameEdgeArc> &edges, int64_t N,
                                int degree, double k, int64_t n_qp_same_edge, bool ek, cdouble *values);
+
+// One window of the same-edge routine (momwire#2256): rows [lo, hi) against
+// columns [c0, c1) of `edges[edge]`, edge-local, for the apart classes at
+// positions `at` of the plan's `apart_cls` / `apart_rep`. `same_edge_windows`
+// lists them in the order the routine used to run them, each edge's shared
+// classes' windows then its near singles'; every apart position is in
+// exactly one window, which is what lets `same_edge_class_values` run them
+// side by side. Throws FrontNotPorted on a non-uniform edge, as the routine.
+struct SameEdgeWindow {
+    size_t edge = 0;
+    int64_t lo = 0, hi = 0, c0 = 0, c1 = 0;
+    std::vector<size_t> at;
+};
+std::vector<SameEdgeWindow> same_edge_windows(const reuse::Plan &plan, const std::vector<SameEdgeArc> &edges,
+                                              int64_t N);
 
 // `_build_J_blocks(geom, k)`: (d+1, d+1, N, N) C order. `radius_per_wire`:
 // the conductor radius of each wire.

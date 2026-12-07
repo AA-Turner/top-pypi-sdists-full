@@ -649,3 +649,121 @@ alter table t alter column b drop expression;
 alter table t alter column b set default 1;
 "), @"no diagnostics");
 }
+
+#[test]
+fn sequence_has_no_row_type() {
+    assert_snapshot!(check("
+create sequence s;
+create domain s as int;
+create domain d as int;
+create sequence s2;
+alter sequence s2 rename to d;
+create type c as (a int);
+alter sequence d rename to c;
+"), @"
+    error: type `c` already exists
+      ╭▸ 
+    8 │ alter sequence d rename to c;
+      ╰╴                           ━
+    ");
+}
+
+#[test]
+fn drop_sequence_repeated() {
+    assert_snapshot!(check("
+create sequence s;
+drop sequence s, s;
+"), @"no diagnostics");
+}
+
+#[test]
+fn set_logged_on_sequence() {
+    assert_snapshot!(check("
+create sequence s;
+alter table s set unlogged;
+alter table s set logged;
+create view v as
+  select 1 a;
+alter table v set unlogged;
+"), @"
+    error: `v` is not a table or sequence
+      ╭▸ 
+    7 │ alter table v set unlogged;
+      ╰╴            ━
+    ");
+}
+
+#[test]
+fn alter_sequence_owned_by() {
+    assert_snapshot!(check("
+create table t (a int);
+create sequence s;
+alter sequence s owned by t.a;
+drop table t;
+create sequence s;
+
+create schema z;
+create table u (a int);
+create sequence s2;
+alter sequence s2 owned by u.a;
+alter table u set schema z;
+select nextval('z.s2');
+"), @"no diagnostics");
+}
+
+#[test]
+fn alter_sequence_owned_by_none() {
+    assert_snapshot!(check("
+create table t (a int);
+create sequence s owned by t.a;
+alter sequence s owned by none;
+drop table t;
+select nextval('s');
+"), @"no diagnostics");
+}
+
+#[test]
+fn create_sequence_if_not_exists_skips_owned_by() {
+    assert_snapshot!(check("
+create sequence s;
+create sequence if not exists s owned by t.c;
+"), @"no diagnostics");
+}
+
+#[test]
+fn identity_column_not_null_constraint() {
+    assert_snapshot!(check("
+create table t (a int, c int generated always as identity);
+comment on constraint t_c_not_null on t is 'x';
+
+create table u (a int);
+alter table u add column c int generated always as identity;
+comment on constraint u_c_not_null on u is 'x';
+"), @"no diagnostics");
+}
+
+#[test]
+fn sequence_owned_by_view() {
+    assert_snapshot!(check("
+create view v as
+  select 1 as a;
+create sequence q1 owned by v.a;
+create sequence q2;
+alter sequence q2 owned by v.a;
+drop view v cascade;
+select nextval('q1');
+
+create materialized view m as
+  select 1 as a;
+create sequence q3 owned by m.a;
+"), @"
+    error: relation `q1` does not exist
+      ╭▸ 
+    8 │ select nextval('q1');
+      ╰╴                ━━
+    error: `m` is not a table, view, or foreign table
+       ╭▸ 
+    12 │ create sequence q3 owned by m.a;
+       ╰╴                            ━
+    ");
+}

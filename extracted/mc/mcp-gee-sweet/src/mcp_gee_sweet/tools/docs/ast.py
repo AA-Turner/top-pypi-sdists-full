@@ -52,6 +52,19 @@ class Image:
     # The image element's own textStyle.link: read by doc_to_ast.py, and written
     # by emitter.py as an updateTextStyle over the image's one-character range (#977).
     link_url: str | None = None
+    # The character style of the span the image sits in (`**![a](b)**`, `<mark>`,
+    # `<sup>`, a code span), recorded by html_parser.py the way it styles a Run. The
+    # emitter sets these explicitly on the embedded image and on its fallback text,
+    # since an insert otherwise takes the styles of the character before it
+    # (emitter._image_text_style).
+    bold: bool | None = None
+    italic: bool | None = None
+    underline: bool | None = None
+    strikethrough: bool | None = None
+    background_color: RGBColor | None = None
+    baseline_offset: str | None = None  # SUPERSCRIPT, SUBSCRIPT
+    small_caps: bool | None = None
+    font_family: str | None = None
 
 
 # image_source_kind's values.
@@ -63,14 +76,14 @@ IMAGE_SOURCE_LOCAL = "local"
 
 def _is_host_relative(src: str) -> bool:
     """A protocol-relative "//host/..." whose host starts with a letter or digit,
-    the same test emitter._storable_link_url applies to a link (#1180)."""
+    the same test links.storable_link_url applies to a link (#1180)."""
     return src.startswith("//") and len(src) > 2 and src[2].isascii() and src[2].isalnum()
 
 
 def image_source_kind(src: str) -> str:
     """What an Image.src names: an http(s) URL (a protocol-relative "//host/..."
     included, fetched over https by image_url), a "drive:<file_id>", a "data:" URI
-    (inline bytes, which markdown-it's validateLink lets through for images), or,
+    (inline bytes), or,
     for anything else, a local path. The one classification every image path uses
     (#1232 QA round 1): resolving it, deciding whether a doc edit needs an upload
     folder, and naming it in fallback text. Schemes are case-insensitive (RFC 3986).

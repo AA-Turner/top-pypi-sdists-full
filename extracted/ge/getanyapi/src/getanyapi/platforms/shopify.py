@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -530,7 +531,7 @@ class ShopifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.product", dict(input), options
         )
-        return RunResult[ShopifyProductData].model_validate(raw)
+        return parse_run_result(raw, ShopifyProductData)
 
     def products(
         self,
@@ -552,7 +553,7 @@ class ShopifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.products", dict(input), options
         )
-        return RunResult[ShopifyProductsData].model_validate(raw)
+        return parse_run_result(raw, ShopifyProductsData)
 
     def search(
         self,
@@ -573,7 +574,7 @@ class ShopifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.search", dict(input), options
         )
-        return RunResult[ShopifySearchData].model_validate(raw)
+        return parse_run_result(raw, ShopifySearchData)
 
     def store(
         self,
@@ -595,7 +596,7 @@ class ShopifyNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.store", dict(input), options
         )
-        return RunResult[ShopifyStoreData].model_validate(raw)
+        return parse_run_result(raw, ShopifyStoreData)
 
 
 class AsyncShopifyNamespace:
@@ -623,7 +624,7 @@ class AsyncShopifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.product", dict(input), options
         )
-        return RunResult[ShopifyProductData].model_validate(raw)
+        return parse_run_result(raw, ShopifyProductData)
 
     async def products(
         self,
@@ -645,7 +646,7 @@ class AsyncShopifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.products", dict(input), options
         )
-        return RunResult[ShopifyProductsData].model_validate(raw)
+        return parse_run_result(raw, ShopifyProductsData)
 
     async def search(
         self,
@@ -666,7 +667,7 @@ class AsyncShopifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.search", dict(input), options
         )
-        return RunResult[ShopifySearchData].model_validate(raw)
+        return parse_run_result(raw, ShopifySearchData)
 
     async def store(
         self,
@@ -688,4 +689,4 @@ class AsyncShopifyNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "shopify.store", dict(input), options
         )
-        return RunResult[ShopifyStoreData].model_validate(raw)
+        return parse_run_result(raw, ShopifyStoreData)

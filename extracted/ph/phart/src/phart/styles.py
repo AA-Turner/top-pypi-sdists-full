@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field, fields
 from enum import Enum
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .style_rules import CompiledStyleRule, compile_style_rules
 
@@ -54,6 +54,67 @@ class EdgeChar:
         self.unicode_char = value
 
 
+EDGE_GLYPH_PRESETS = ("default", "thick", "double")
+
+_UNICODE_PRESET_GLYPHS: Dict[str, Dict[str, str]] = {
+    "thick": {
+        "line_horizontal": "━",
+        "line_vertical": "┃",
+        "corner_ul": "┏",
+        "corner_ur": "┓",
+        "corner_ll": "┗",
+        "corner_lr": "┛",
+        "tee_up": "┻",
+        "tee_down": "┳",
+        "tee_left": "┫",
+        "tee_right": "┣",
+        "cross": "╋",
+    },
+    "double": {
+        "line_horizontal": "═",
+        "line_vertical": "║",
+        "corner_ul": "╔",
+        "corner_ur": "╗",
+        "corner_ll": "╚",
+        "corner_lr": "╝",
+        "tee_up": "╩",
+        "tee_down": "╦",
+        "tee_left": "╣",
+        "tee_right": "╠",
+        "cross": "╬",
+    },
+}
+
+# Plain ASCII has a single heavy level: '=' across, '#' everywhere else.
+# '#' joins in every direction, the way '+' already does for light lines.
+_ASCII_HEAVY_GLYPHS: Dict[str, str] = {
+    "line_horizontal": "=",
+    "line_vertical": "#",
+    "corner_ul": "#",
+    "corner_ur": "#",
+    "corner_ll": "#",
+    "corner_lr": "#",
+    "tee_up": "#",
+    "tee_down": "#",
+    "tee_left": "#",
+    "tee_right": "#",
+    "cross": "#",
+}
+
+
+def edge_glyph_preset_table(preset: str, use_ascii: bool) -> Dict[str, str]:
+    """Line, corner, tee and cross glyphs for an edge glyph preset.
+
+    "default" returns an empty table (the charset's normal light lines).
+    In ASCII, "thick" and "double" share the one heavy set.
+    """
+    if preset == "default":
+        return {}
+    if use_ascii:
+        return _ASCII_HEAVY_GLYPHS
+    return _UNICODE_PRESET_GLYPHS[preset]
+
+
 class FlowDirection(Enum):
     """Layout flow direction for graph rendering.
 
@@ -81,13 +142,18 @@ class LayoutOptions:
 
     Core Spacing Parameters:
         node_spacing: Horizontal space between nodes (minimum 1)
-        layer_spacing: Vertical space between layers (minimum 0)
+        layer_spacing: Space between layers (minimum 2)
         margin: General margin around the entire diagram
 
     Layout Control:
         node_style: Style for node representation (square, round, etc.)
         show_arrows: Whether to show direction arrows on edges
         use_ascii: Force ASCII output instead of Unicode
+
+    Label Control:
+        node_label_max_width: Total rendered node width to wrap labels into,
+            counting box borders, hpad, and node decorators. Requires bboxes
+            and bbox_multiline_labels; None (default) disables wrapping.
 
     Advanced Layout Control:
         left_padding: Extra space on left side of diagram (default 4)
@@ -102,7 +168,7 @@ class LayoutOptions:
     # Core parameters (existing)
     node_spacing: int = field(default=4)
     margin: int = field(default=1)
-    layer_spacing: int = field(default=2)
+    layer_spacing: int = field(default=3)
     node_style: Union[NodeStyle, str, None] = None
     show_arrows: bool = True
     use_ascii: Optional[bool] = None
@@ -135,6 +201,9 @@ class LayoutOptions:
     )  # layout_default, preserve, alpha, natural, numeric
     node_order_attr: Optional[str] = field(default=None)
     node_order_reverse: bool = field(default=False)
+    # Edge attribute force-directed layouts (spring, kamada_kawai) use as
+    # edge weight. None (default): weights never affect placement.
+    layout_weight_attr: Optional[str] = field(default=None)
     flow_direction: FlowDirection = field(default=FlowDirection.DOWN)
     bboxes: bool = field(default=False)  # Draw line-art boxes around nodes
     hpad: int = field(default=1)  # Horizontal inner padding for boxed nodes
@@ -159,6 +228,9 @@ class LayoutOptions:
     node_label_max_lines: Optional[int] = field(
         default=None
     )  # Optional cap for synthesized label lines
+    node_label_max_width: Optional[int] = field(
+        default=None
+    )  # Total rendered node width to wrap labels into (borders + hpad + decorators)
     bbox_multiline_labels: bool = field(
         default=True
     )  # Expand bbox height and paint multiline labels when enabled
@@ -198,6 +270,15 @@ class LayoutOptions:
     )  # attr mode rules: {"attr_name": {"attr_value": "color_spec"}}
     style_rules: List[Dict[str, Any]] = field(default_factory=list)
     edge_glyph_preset: str = field(default="default")  # default, thick, or double
+    # Notes phart adds to the diagram so it doesn't mislead (see annotations.py):
+    # auto (only when information would otherwise be lost), always, or none.
+    annotations: str = field(default="auto")
+    # Draw edges heavier by an edge attribute's value (see edge_weights.py).
+    # None (default): off. Separate from layout_weight_attr (placement).
+    edge_weight_attr: Optional[str] = field(default=None)
+    edge_weight_scale: str = field(default="rank")  # rank, log, or linear
+    edge_weight_thresholds: Optional[Tuple[float, ...]] = field(default=None)
+    hidden_annotations: Tuple[str, ...] = field(default_factory=tuple)
     edge_arrow_style: str = field(default="ascii")  # ascii or unicode
     color_nodes: bool = field(default=True)
     whitespace_mode: str = field(
@@ -282,10 +363,13 @@ class LayoutOptions:
         # Validate core spacing parameters
         if self.node_spacing < 1:
             raise ValueError("node_spacing must be at least 1")
-        if self.layer_spacing < 0:
-            raise ValueError("layer_spacing must be non-negative")
-        if self.layer_spacing <= 1:
-            self.layer_spacing = 1
+        if self.layer_spacing < 2:
+            # Below 2 there is no room between layers for an edge, so every
+            # edge used to be dropped without a trace (issue #42).
+            raise ValueError(
+                f"layer_spacing must be at least 2 (got {self.layer_spacing}); "
+                f"below that there is no room to draw edges between layers"
+            )
         if self.margin < 1:
             raise ValueError("margin must be >= 1")
 
@@ -393,6 +477,8 @@ class LayoutOptions:
                 "node_order_mode must be one of: layout_default, preserve, alpha, natural, numeric"
             )
 
+        if self.layout_weight_attr is not None:
+            self.layout_weight_attr = str(self.layout_weight_attr).strip() or None
         if self.node_order_attr is not None:
             self.node_order_attr = str(self.node_order_attr).strip()
             if not self.node_order_attr:
@@ -404,9 +490,41 @@ class LayoutOptions:
             raise ValueError(
                 "edge_color_mode must be one of: target, source, path, attr"
             )
+        from .annotations import ANNOTATION_MODES, normalize_hidden_kinds
+
+        self.annotations = str(self.annotations).strip().lower()
+        if self.annotations not in ANNOTATION_MODES:
+            raise ValueError(
+                f"annotations must be one of: {', '.join(ANNOTATION_MODES)} "
+                f"(got '{self.annotations}')"
+            )
+        self.hidden_annotations = normalize_hidden_kinds(self.hidden_annotations)
+
+        from .edge_weights import EDGE_WEIGHT_SCALES
+
+        if self.edge_weight_attr is not None:
+            self.edge_weight_attr = str(self.edge_weight_attr).strip() or None
+        self.edge_weight_scale = str(self.edge_weight_scale).strip().lower()
+        if self.edge_weight_scale not in EDGE_WEIGHT_SCALES:
+            raise ValueError(
+                f"edge_weight_scale must be one of: {', '.join(EDGE_WEIGHT_SCALES)} "
+                f"(got '{self.edge_weight_scale}')"
+            )
+        if self.edge_weight_thresholds is not None:
+            raw: Any = self.edge_weight_thresholds
+            if isinstance(raw, str):
+                raw = [part for part in raw.split(",") if part.strip()]
+            try:
+                self.edge_weight_thresholds = tuple(sorted(float(t) for t in raw))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "edge_weight_thresholds must be numbers, e.g. (10, 100) or '10,100'"
+                ) from exc
+            if not self.edge_weight_thresholds:
+                self.edge_weight_thresholds = None
         if isinstance(self.edge_glyph_preset, str):
             self.edge_glyph_preset = self.edge_glyph_preset.strip().lower()
-        if self.edge_glyph_preset not in {"default", "thick", "double"}:
+        if self.edge_glyph_preset not in EDGE_GLYPH_PRESETS:
             raise ValueError("edge_glyph_preset must be one of: default, thick, double")
         if isinstance(self.edge_arrow_style, str):
             self.edge_arrow_style = self.edge_arrow_style.strip().lower()
@@ -559,40 +677,9 @@ class LayoutOptions:
 
     def get_edge_glyph_defaults(self) -> Dict[str, str]:
         """Return global edge glyph defaults after preset + arrow style."""
-        defaults: Dict[str, str] = {}
-        if not self.use_ascii:
-            if self.edge_glyph_preset == "thick":
-                defaults.update(
-                    {
-                        "line_horizontal": "━",
-                        "line_vertical": "┃",
-                        "corner_ul": "┏",
-                        "corner_ur": "┓",
-                        "corner_ll": "┗",
-                        "corner_lr": "┛",
-                        "tee_up": "┻",
-                        "tee_down": "┳",
-                        "tee_left": "┫",
-                        "tee_right": "┣",
-                        "cross": "╋",
-                    }
-                )
-            elif self.edge_glyph_preset == "double":
-                defaults.update(
-                    {
-                        "line_horizontal": "═",
-                        "line_vertical": "║",
-                        "corner_ul": "╔",
-                        "corner_ur": "╗",
-                        "corner_ll": "╚",
-                        "corner_lr": "╝",
-                        "tee_up": "╩",
-                        "tee_down": "╦",
-                        "tee_left": "╣",
-                        "tee_right": "╠",
-                        "cross": "╬",
-                    }
-                )
+        defaults: Dict[str, str] = dict(
+            edge_glyph_preset_table(self.edge_glyph_preset, bool(self.use_ascii))
+        )
         if self.edge_arrow_style == "unicode" and not self.use_ascii:
             defaults.update(
                 {
@@ -681,12 +768,98 @@ class LayoutOptions:
         # top border + bottom border + content rows + optional vertical padding rows
         return (2 * self.vpad) + 2 + max(1, content_lines)
 
+    def resolve_label_text_budget(self) -> Optional[int]:
+        """Get inner text columns available for wrapped node labels.
+
+        ``node_label_max_width`` is a *total* rendered width, so the border
+        columns and ``hpad`` on both sides come off the top. Returns None when
+        label wrapping is not in effect, since wrapped lines can only be
+        painted inside a multiline bbox.
+        """
+        if self.node_label_max_width is None:
+            return None
+        if not (self.bboxes and self.bbox_multiline_labels):
+            return None
+        return max(1, int(self.node_label_max_width) - (2 * self.hpad) - 2)
+
+    def _split_word_to_display_width(self, word: str, limit: int) -> List[str]:
+        """Hard-break a single over-long word into display-width chunks."""
+        if self.get_text_display_width(word) <= limit:
+            return [word]
+
+        pieces: List[str] = []
+        current = ""
+        current_width = 0
+        for char in word:
+            char_width = self.get_char_display_width(char)
+            if current and current_width + char_width > limit:
+                pieces.append(current)
+                current = ""
+                current_width = 0
+            current += char
+            current_width += char_width
+        if current:
+            pieces.append(current)
+        return pieces
+
+    def wrap_text_to_display_width(self, text: str, width: int) -> List[str]:
+        """Greedily wrap text to a monospace column budget.
+
+        Width is measured with :meth:`get_text_display_width` so wide (CJK)
+        glyphs cost the two columns they actually occupy. A word longer than
+        the budget is hard-broken rather than allowed to overflow the box.
+        """
+        limit = max(1, int(width))
+        lines: List[str] = []
+        current = ""
+        for word in text.split():
+            for piece in self._split_word_to_display_width(word, limit):
+                if not current:
+                    current = piece
+                    continue
+                joined_width = (
+                    self.get_text_display_width(current)
+                    + 1
+                    + self.get_text_display_width(piece)
+                )
+                if joined_width <= limit:
+                    current = f"{current} {piece}"
+                else:
+                    lines.append(current)
+                    current = piece
+        if current:
+            lines.append(current)
+        return lines or [""]
+
+    def wrap_label_lines(
+        self, lines: List[str], decorate: Callable[[str], str]
+    ) -> List[str]:
+        """Wrap label lines to ``node_label_max_width``, decorators included.
+
+        ``decorate`` renders one logical line with its node decorators; the
+        columns those add are charged against the same total-width budget as
+        the borders and padding. Explicit newlines still break lines first, so
+        hand-authored breaks survive wrapping.
+        """
+        budget = self.resolve_label_text_budget()
+        if budget is None:
+            return list(lines)
+
+        wrapped: List[str] = []
+        for line in lines:
+            overhead = self.get_text_display_width(
+                decorate(line)
+            ) - self.get_text_display_width(line)
+            wrapped.extend(self.wrap_text_to_display_width(line, budget - overhead))
+        return wrapped
+
     def get_node_dimensions(
         self, node_str: str, widest_text_width: Optional[int] = None
     ) -> Tuple[int, int]:
         """Get rendered node width/height for a given node text."""
         multiline = self.bboxes and self.bbox_multiline_labels
         raw_lines = node_str.split("\n") if multiline else [node_str]
+        raw_lines = self.wrap_label_lines(raw_lines, self.get_node_text)
         rendered_lines = [self.get_node_text(line) for line in raw_lines]
         text_width = max(
             (self.get_text_display_width(line) for line in rendered_lines),

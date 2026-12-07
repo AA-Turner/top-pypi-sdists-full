@@ -91,7 +91,7 @@ def pick(options: list, allow: bool) -> dict:
 class ACPClient:
     """One connection to one agent process: one session, one task's. A kept conversation holds it between turns (clipool)."""
 
-    def __init__(self, cmd, args=None, cwd=None, env=None, timeout=1200, on_update=None, permit=None):
+    def __init__(self, cmd, args=None, cwd=None, env=None, timeout=1200, on_update=None, permit=None, task=None):
         self.timeout, self.on_update, self.session_id, self.permit = timeout, on_update, None, permit
         # ...a reply goes to ITS caller by id: a steer (steer) waits beside the turn's own session/prompt, and one shared queue handed
         # each caller the other's reply to drop
@@ -100,8 +100,10 @@ class ACPClient:
         self.unnamed_own = False         # a chunk with no message id is the adapter's own line, not the model's (clis.ADAPTERS `unnamed_own`)
         self.state = {}                  # the session's own state as it says it: commands, mode, usage (SESSION_STATE)
         self.cancels = 0                 # turns cancelled - a permission waiting for his press ends with its turn (Later)
+        self.after = []                  # what its session put in place that its end takes away (agenttools.own_file)
         try:
-            self.p = spawn.popen([cmd] + list(args or []), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            # ...always inside the wall (spawn.agent); `task` the one it works, None for a connector started ahead of any
+            self.p = spawn.agent([cmd] + list(args or []), task=task, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
                                  cwd=cwd, env=env, shell=False)
         except PermissionError: raise
@@ -349,6 +351,9 @@ class ACPClient:
 
     def close(self):
         self._alive = False
+        while self.after:
+            try: self.after.pop()()
+            except Exception as e: logger.warning(f'acp: what its session put in place was not taken away - {e}')
         try:
             if self.p.poll() is not None: return
             # an adapter is node under npx under cmd.exe, and the CLI's commands run under it: all of it ends (spawn.end) - and the process we

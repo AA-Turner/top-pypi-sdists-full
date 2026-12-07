@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -31,7 +32,7 @@ class AliexpressProductInput(TypedDict, total=False):
     productId: Required[str]
     """AliExpress product id, the number in the product URL (https://www.aliexpress.com/item/<id>.html), e.g. 3256807039224587. The AliExpress Search SKU returns it as productId."""
     requireFields: NotRequired[
-        list[Literal["freeShipping", "returnPolicy", "video", "wishlistCount"]]
+        list[Literal["freeShipping", "returnPolicy", "video", "wishlistCount"] | str]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `video`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -60,6 +61,7 @@ class AliexpressReviewsInput(TypedDict, total=False):
                 "helpfulVotes",
                 "unhelpfulVotes",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `helpfulVotes`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -99,6 +101,7 @@ class AliexpressSearchInput(TypedDict, total=False):
                 "storeName",
                 "totalResults",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `shipFrom`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -570,7 +573,7 @@ class AliexpressNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.product", dict(input), options
         )
-        return RunResult[AliexpressProductData].model_validate(raw)
+        return parse_run_result(raw, AliexpressProductData)
 
     def reviews(
         self,
@@ -591,7 +594,7 @@ class AliexpressNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.reviews", dict(input), options
         )
-        return RunResult[AliexpressReviewsData].model_validate(raw)
+        return parse_run_result(raw, AliexpressReviewsData)
 
     def search(
         self,
@@ -611,7 +614,7 @@ class AliexpressNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.search", dict(input), options
         )
-        return RunResult[AliexpressSearchData].model_validate(raw)
+        return parse_run_result(raw, AliexpressSearchData)
 
 
 class AsyncAliexpressNamespace:
@@ -638,7 +641,7 @@ class AsyncAliexpressNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.product", dict(input), options
         )
-        return RunResult[AliexpressProductData].model_validate(raw)
+        return parse_run_result(raw, AliexpressProductData)
 
     async def reviews(
         self,
@@ -659,7 +662,7 @@ class AsyncAliexpressNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.reviews", dict(input), options
         )
-        return RunResult[AliexpressReviewsData].model_validate(raw)
+        return parse_run_result(raw, AliexpressReviewsData)
 
     async def search(
         self,
@@ -679,4 +682,4 @@ class AsyncAliexpressNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "aliexpress.search", dict(input), options
         )
-        return RunResult[AliexpressSearchData].model_validate(raw)
+        return parse_run_result(raw, AliexpressSearchData)

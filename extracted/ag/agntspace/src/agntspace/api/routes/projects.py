@@ -87,6 +87,8 @@ class ProjectUpdateRequest(BaseModel):
     linked_kbs: list[str] | None = None
     # None leaves the sub-project link alone. "" clears it.
     parent: str | None = None
+    # A card slug in Contacts. None leaves it alone; "" clears it.
+    client: str | None = None
 
 
 def _parent_failure(exc: ValueError) -> HTTPException:
@@ -613,6 +615,26 @@ async def update_project(request: Request, slug: str, body: ProjectUpdateRequest
         except ValueError as exc:
             raise _parent_failure(exc) from exc
 
+    new_client = body.client.strip() if body.client is not None else None
+    old_client = str(existing.get("client") or "")
+    client_changes = new_client is not None and new_client != old_client
+    client_title = ""
+    if client_changes and new_client:
+        people = getattr(request.app.state, "people", None)
+        if people is None:
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "project_client_unavailable",
+                        "message": "Contacts are not available, so a client cannot be checked."},
+            )
+        client_title = await asyncio.to_thread(people.card_title, new_client) or ""
+        if not client_title:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "project_client_missing",
+                        "message": f"No card {new_client!r} in Contacts. Choose a card or create one first."},
+            )
+
     association_updates = {
         field: value
         for field, value in (
@@ -642,7 +664,7 @@ async def update_project(request: Request, slug: str, body: ProjectUpdateRequest
             body.title, body.description, body.target_date,
             body.related_goals, body.assigned_agents, body.linked_kbs,
         )
-    )
+    ) or client_changes
     if fields_set:
         await run_sync_service(svc.update_project,
             slug=slug,
@@ -652,6 +674,7 @@ async def update_project(request: Request, slug: str, body: ProjectUpdateRequest
             related_goals=association_updates.get("related_goals"),
             assigned_agents=association_updates.get("assigned_agents"),
             linked_kbs=association_updates.get("linked_kbs"),
+            client=new_client if client_changes else None,
         )
     if parent_changes:
         await run_sync_service(svc.set_parent, slug, new_parent or "")
@@ -673,6 +696,20 @@ async def update_project(request: Request, slug: str, body: ProjectUpdateRequest
             )
         except Exception:  # noqa: BLE001
             log.debug("project_parent_changed event failed", exc_info=True)
+    if activity and client_changes:
+        try:
+            activity.log(
+                category="user",
+                action="project_client_changed",
+                summary=(
+                    f"User set the client of project '{slug}' to '{client_title}'"
+                    if new_client else f"User cleared the client of project '{slug}'"
+                ),
+                details={"slug": slug, "client": new_client or "", "previous": old_client},
+                importance="medium",
+            )
+        except Exception:  # noqa: BLE001
+            log.debug("project_client_changed event failed", exc_info=True)
     for field, new_val in (
         ("related_goals", association_updates.get("related_goals")),
         ("assigned_agents", association_updates.get("assigned_agents")),

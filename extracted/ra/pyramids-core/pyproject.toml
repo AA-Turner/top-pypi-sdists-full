@@ -1,6 +1,6 @@
 [project]
 name = "pyramids-core"
-version = "0.85.0"
+version = "0.87.0"
 description = "GIS utility package"
 readme = {file = "README.md", content-type = "text/markdown"}
 authors = [{ name = "Mostafa Farrag", email = "moah.farag@gmail.com" }]
@@ -110,8 +110,10 @@ dev = [
     "pytest-timeout>=2.3.0",
     "pytest-benchmark>=5.1.0",
     "pytest-xdist>=3.6.1",
-    # Security floor (transitive via pytest-xdist): CVE-2026-112913 affects filelock <4.2.1.
-    "filelock>=4.2.1",
+    # Security floor (transitive via pytest-xdist): the Dec-2026 filelock advisory batch
+    # (30 CVEs, CVE-2026-144333 et al.) affects filelock <4.3.0; supersedes the earlier
+    # CVE-2026-112913 / <4.2.1 floor. Drop once pytest-xdist pulls >=4.3.0 on its own.
+    "filelock>=4.3.0",
     # Dev/CI only: keeps scipy 2.0 from floating in on a lock regen. The published
     # [project.dependencies] floor stays uncapped so users are not held back.
     "scipy>=1.17.1,<2"
@@ -132,7 +134,10 @@ docs = [
     "notebook<7.0",
     # For the mkdocs-deploy notebook-execution step (imports them + registers the python3 kernel).
     "jupyter",
-    "nbconvert",
+    # Security floor: CVE-2026-114140 (path traversal writing cell-output files on
+    # markdown export) affects nbconvert <7.17.2. Also arrives transitively via
+    # jupyter_server/notebook, neither of which caps it.
+    "nbconvert>=7.17.2",
     "ipykernel",
 ]
 
@@ -287,6 +292,29 @@ style = [
 env = ["MPLBACKEND=Agg"]
 pythonpath = ["src"]
 testpaths = ["tests"]
+# A `DeprecationWarning` attributed to a module inside `pyramids` is an error.
+#
+# The library deprecates its own members, so when pyramids' own `src/` calls one the warning
+# fires from inside the installed package. Downstream that reads as
+# `site-packages/pyramids/...: DeprecationWarning`, which no consumer can act on or silence --
+# the whole cost of the defect lands on them. This turns such a leak into a failure here (#1698).
+#
+# The `module` field is matched against the module that *issues* the warning, which for a
+# `stacklevel=2` deprecation is the caller. So a leak from `src/` matches `pyramids.…` and
+# errors, while a test calling a deprecated member on purpose is attributed to its own test
+# module and still just warns -- no marks needed on the hundreds of tests that exercise the
+# deprecated surface deliberately. A test that *does* legitimately drive pyramids code into its
+# own deprecation opts out with `@pytest.mark.filterwarnings("default::DeprecationWarning")`,
+# which pytest applies after these config filters and so takes precedence.
+#
+# This governs the test suite, and it now also governs the two `--doctest-modules src` sweeps
+# (the `static` CI job and the `doctest` pre-commit hook). Config filters reach doctest items --
+# `doctest` sets each example's `__name__` to the module under test, so an example's warning is
+# attributed to `pyramids.…` just as library code is. #1757 migrated the 133 shipped `>>>`
+# examples that used to demonstrate deprecated members, so the `-o filterwarnings=` overrides that
+# once exempted those sweeps are gone and a docstring example reaching for a deprecated member now
+# fails the sweep.
+filterwarnings = ['error::DeprecationWarning:pyramids\..*']
 timeout = 300
 faulthandler_timeout = 120
 markers = [

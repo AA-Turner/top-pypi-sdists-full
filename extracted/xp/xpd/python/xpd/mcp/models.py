@@ -1,8 +1,18 @@
 """The JSON that the xpd binary prints, parsed at the boundary where the server reads it."""
 
+from enum import StrEnum, auto
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+
+class ToolName(StrEnum):
+    """Public MCP tool names shared by registration and workflow instructions."""
+
+    DISCOVERY_GATE = auto()
+    FIX_PLAN = auto()
+    FIX_APPLY_PLAN = auto()
+
 
 Severity = Literal["error", "warning", "info", "hint"]
 FixSafety = Literal["safe", "unsafe"]
@@ -15,7 +25,7 @@ class Output(BaseModel):
 
 
 class RuleSummary(Output):
-    """One rule or package check of `xpd rules`, without its documentation."""
+    """One rule or package check of `xpd catalog`, without its documentation."""
 
     package: str = Field(description="Module name of the pack, such as pandas or sklearn.")
     rule: str
@@ -54,7 +64,7 @@ class PlanHole(Output):
 
 
 class PlanEntry(Output):
-    """One parameterized fix plan extracted by `xpd fix --plan`."""
+    """One parameterized fix plan extracted by `xpd check --plan`."""
 
     plan_id: str
     kind: str
@@ -70,7 +80,7 @@ class PlanEntry(Output):
 
 
 class PlanBundle(Output):
-    """Output of `xpd fix --plan --format json`."""
+    """Output of `xpd check --plan --format json`."""
 
     root: str
     total_plans: int
@@ -88,7 +98,7 @@ class PlanAnswer(BaseModel):
 
 
 class ApplyPlanReport(Output):
-    """Output of `xpd fix --apply-plan - --format json`."""
+    """Output of `xpd check --apply-plan - --format json`."""
 
     applied: int
     files_changed: int
@@ -141,7 +151,7 @@ class DiscoveryEntry(Output):
 
 
 class DiscoveryMatches(Output):
-    """Candidates ranked separately within each kind, including entries read through api."""
+    """Candidates ranked within each kind, including entries read via `xpd find --exact`."""
 
     symbols: list[DiscoveryEntry] = Field(default_factory=list)
     rules: list[DiscoveryEntry] = Field(default_factory=list)

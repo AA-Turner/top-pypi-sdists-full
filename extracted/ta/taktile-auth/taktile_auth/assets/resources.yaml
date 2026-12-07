@@ -184,6 +184,12 @@ workspace_connection_execution:
   org_id: wildcard
   ws_id: wildcard
   env: wildcard
+workspace_trigger:
+  # read: can view the workspace's Triggers and their trigger events
+  # write: can create and change Triggers, including their signing keys and schedules
+  # delete: can delete Triggers
+  org_id: wildcard
+  ws_id: wildcard
 workspace_integration_builder:
   # write: can author and promote integrations in the integration builder
   org_id: wildcard
@@ -414,3 +420,8 @@ admin_panel:
   # read: can read the admin panel lists: an organization's users, sessions and API keys, and a
   # workspace's category. Only the admin panel endpoints check it, next to internal_resources.
   org_id: wildcard
+workspace_staff_only:
+  # read: can see what only Taktile staff see in a workspace
+  # write: can use the staff-only tools of a workspace
+  org_id: wildcard
+  ws_id: wildcard

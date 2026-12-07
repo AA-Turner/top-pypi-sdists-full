@@ -74,7 +74,7 @@ from .http_router import (
 from .provider_workroom import prepare_provider_workroom_turn
 from .remote_browser import RemoteBrowserService
 from .replay import MemoryReplayStore, SignatureReplayStore
-from .revocation import stop_turn_when_revoked
+from .revocation import current_trust_level, stop_turn_when_revoked
 from .inbox import create_inbox_lifespan
 from .schedule import create_schedule_lifespan
 from .session import ActiveSessionRegistry, SessionStorage, SessionViewers, start_cleanup_job
@@ -128,8 +128,11 @@ def _make_ws_exec(create_agent, exec_permissions, trust_agent, record_dir=None):
             return {"status": "error",
                     "error": "forbidden: exec requires an authenticated caller"}
 
-        level = ('admin' if trust_agent.is_admin(requester_address)
-                 else trust_agent.get_level(requester_address))
+        # Blocked first, then admin: one function says a caller's level for the
+        # three gates in this file and for revocation. Each used to ask
+        # is_admin before the level, so an address in admins.txt that was also
+        # blocked ran as admin here while revocation called it blocked (#3563).
+        level = current_trust_level(trust_agent, requester_address)
         if level not in EXEC_REQUIRES:
             return {"status": "error",
                     "error": f"forbidden: exec requires a contact or admin, "
@@ -173,11 +176,7 @@ def _make_remote_browser(remote_browser_service, trust_agent, record_dir=None):
                 "warnings": [],
                 "next_actions": [],
             }
-        level = (
-            "admin"
-            if trust_agent.is_admin(requester_address)
-            else trust_agent.get_level(requester_address)
-        )
+        level = current_trust_level(trust_agent, requester_address)
         if level not in EXEC_REQUIRES:
             return {
                 "schema_version": "1",
@@ -255,6 +254,18 @@ def _parse_trust_config(trust: Union[str, "Agent"]) -> dict | None:
     return None
 
 
+def _trust_label(trust) -> str:
+    """Published trust label: preserve TrustAgent's level instead of calling it 'custom'."""
+    value = trust.trust if isinstance(trust, TrustAgent) else trust
+    return value if isinstance(value, str) else "custom"
+
+
+def _model_name(llm) -> str:
+    """provider/model, as host.yaml writes it; OpenOnionLLM keeps co/ off the name it sends."""
+    from ...core.llm import OpenOnionLLM
+    return f"co/{llm.model}" if isinstance(llm, OpenOnionLLM) else llm.model
+
+
 def _extract_agent_metadata(create_agent: Callable,
                             name: Optional[str] = None) -> tuple[dict, object]:
     """Extract metadata from a sample agent instance.
@@ -273,10 +284,16 @@ def _extract_agent_metadata(create_agent: Callable,
         # deploy already uses for the directory, the unit and the hostname.
         "name": name or sample.name,
         "tools": sample.tools.names(),
-        "model": sample.llm.model,
+        "model": _model_name(sample.llm),
         "skills": [{"name": s.name, "description": s.description, "location": s.location}
                    for s in raw_skills],
     }
+    # A `restricted:` Host publishes no skill, and its Home said "None published"
+    # beside the skills host.yaml lets it run (#3263).
+    from ...useful_tools.claude_code import ClaudeRestriction
+    restriction = getattr(sample, "restriction", None)
+    if isinstance(restriction, ClaudeRestriction) and restriction.skills:
+        metadata["restricted_skills"] = list(restriction.skills)
     # Managed-key (co/*) agents have an OpenOnion account balance; publish it so
     # chat clients can show the agent's balance. Clients can't fetch it themselves
     # — it's gated by the agent's private key — so the agent is the only party that
@@ -289,6 +306,25 @@ def _extract_agent_metadata(create_agent: Callable,
         if balance is not None:
             metadata["balance_usd"] = balance
     return metadata, sample
+
+
+def _refuse_silent_outer_model(configured, reported: str) -> None:
+    """host.yaml naming codex or claude-code must not mean another model sees every message first.
+
+    An agent.py whose Agent kept the co/ default, served under `model:
+    claude-code/<model>`, answered through co/gemini on every message and
+    reported it in /info. Its own model cannot become Claude Code, so say so.
+    """
+    from ...cli.co_ai.native_host import NATIVE_MODELS
+    provider = configured.partition("/")[0] if isinstance(configured, str) else ""
+    if provider not in NATIVE_MODELS or reported.split("/")[0].split(" ")[0] in NATIVE_MODELS:
+        return
+    raise SystemExit(
+        f"host.yaml says model: {configured}, but this agent runs on {reported}: every message "
+        f"would go through {reported} before {provider}. Next: serve host.yaml alone with "
+        "`co host --serve` (a restricted: block limits what it may do), or give the agent "
+        "the model you want and remove model: from host.yaml."
+    )
 
 
 DIRECTORY_SETTINGS = ("listed", "unlisted")
@@ -314,7 +350,7 @@ def _build_agent_profile(agent_metadata: dict, directory: str | None = None) -> 
     # and a listing shows the card (alias, bio, address), never the skills.
     if directory == "listed":
         profile["listed"] = True
-    from .ws_router.dashboard import first_sentence
+    from .ws_router.control_center import first_sentence
     bio = first_sentence(agent_metadata.get("tagline"), limit=140)
     if bio:
         profile["bio"] = bio
@@ -331,8 +367,8 @@ def _build_agent_profile(agent_metadata: dict, directory: str | None = None) -> 
     # claude-project (.claude/skills). user (~/.co/skills), claude-user (~/.claude/skills)
     # are the operator's personal toolboxes and builtin is framework noise; none may leak
     # into the public directory. Allowlist, so an unknown future category stays private.
-    # Every client-facing skill list (this profile, the starter dashboard) draws from it,
-    # so a dashboard button can't name a skill the client will refuse to run.
+    # Every client-facing skill list (this profile, the starter Control Center) draws from it,
+    # so a Control Center button can't name a skill the client will refuse to run.
     from ...useful_plugins.skills import PUBLISHED_SKILL_LOCATIONS
     profile["skills"] = [
         {"name": s["name"], "description": s.get("description", "")}
@@ -411,10 +447,7 @@ def _create_route_handlers(
     def requester_for(requester_address):
         if not requester_address:
             return None
-        level = (
-            "admin" if trust_agent.is_admin(requester_address)
-            else trust_agent.get_level(requester_address)
-        )
+        level = current_trust_level(trust_agent, requester_address)
         requester = {'address': requester_address, 'level': level}
         return requester
 
@@ -444,7 +477,10 @@ def _create_route_handlers(
                              mode_policy=mode_policy,
                              is_admin=bool(requester and requester["level"] == "admin")), prompt)
 
-    record_dir = Path(project_dir) / ".co" if project_dir else project_co_dir()
+    record_dir = (
+        getattr(trust_agent, "_co_dir", None)
+        or (Path(project_dir) / ".co" if project_dir else project_co_dir())
+    )
     handle_ws_exec = _make_ws_exec(create_agent, exec_permissions, trust_agent, record_dir)
     handle_remote_browser = _make_remote_browser(remote_browser_service, trust_agent, record_dir)
 
@@ -523,6 +559,14 @@ def _create_route_handlers(
         "result_ttl": result_ttl,
         "session_modes": mode_policy,
     }
+
+
+def _configure_admin_home(trust_agent, sample) -> None:
+    """Give the Control Center's admin section its trust agent and log (#3263)."""
+    from .ws_router import admin_home
+    logger = getattr(sample, "logger", None)
+    log_path = logger.log_file_path if getattr(logger, "enable_file", False) else None
+    admin_home.configure(trust_agent, log_path)
 
 
 def _host_mode_policy(sample) -> HostPermissionPolicy:
@@ -778,7 +822,8 @@ def _print_host_banner(
     console.print()
 
     # Trust/Invite (belongs to host layer)
-    if trust_config and isinstance(trust, str) and trust.lower() in TRUST_LEVELS:
+    trust_label = _trust_label(trust)
+    if trust_config and trust_label.lower() in TRUST_LEVELS:
         line = _invite_line(trust_config)
         if line:
             console.print(f"{indent}[bold yellow]{line}[/bold yellow]")
@@ -1044,7 +1089,6 @@ def _create_relay_lifespan(relay_url: str, addr_data: dict, summary: str, port: 
 
     async def on_startup():
         nonlocal relay_task
-        endpoints = announce.get_endpoints(port)
 
         async def relay_loop():
             # Long-lived supervisor: keep the agent registered on the relay across ANY
@@ -1066,6 +1110,7 @@ def _create_relay_lifespan(relay_url: str, addr_data: dict, summary: str, port: 
                     # CLOSE-WAIT per reconnect (#548). The announce message is
                     # built by callback, after the connection, because it is
                     # signed and has to be fresh for the socket it announces on.
+                    endpoints = await asyncio.to_thread(announce.get_endpoints, port)
                     await relay.serve_once(
                         relay_url,
                         lambda: announce.create_announce_message(
@@ -1299,6 +1344,7 @@ def host(
 
     # Extract metadata once at startup
     agent_metadata, sample = _extract_agent_metadata(create_agent, config.get("name"))
+    _refuse_silent_outer_model(config.get("model"), agent_metadata["model"])
 
     # Auto-generate summary from system_prompt if not set
     # An operator-written summary is the only thing worth putting on the Home page
@@ -1329,15 +1375,15 @@ def host(
         raise SystemExit(f"[host] {collision}")
 
     agent_metadata["address"] = addr_data['address']
-    agent_metadata["trust"] = trust if isinstance(trust, str) else "custom"
+    agent_metadata["trust"] = _trust_label(trust)
     if provider_station is not None:
         agent_metadata["provider_station"] = "claude_code"
 
     # Rendered here and not earlier: the Home shows the address and the trust
     # level, and neither exists until this point. Called above, it rendered a
     # page missing both and nothing said so.
-    from .ws_router.dashboard import ensure_dashboard
-    ensure_dashboard(agent_metadata)
+    from .ws_router.control_center import ensure_control_center
+    ensure_control_center(agent_metadata)
 
     # co_dir, not the default: host(co_dir=...) must put the sessions there too.
     storage = provider_station.storage if provider_station is not None else SessionStorage(co_dir / "session_results.jsonl")
@@ -1349,7 +1395,7 @@ def host(
         storage.reconcile_interrupted()
     # And drop what no reader can see: superseded records, and sessions past
     # their TTL that are not running. The file is append-only otherwise, and a
-    # live agent was at 17 MB for 222 sessions — every dashboard open reparses
+    # live agent was at 17 MB for 222 sessions — every Control Center open reparses
     # all of it.
     storage.compact()
 
@@ -1389,6 +1435,7 @@ def host(
         project_dir=co_dir.parent,
         provider_station=provider_station,
     )
+    _configure_admin_home(trust_agent, sample)
     route_handlers["rem_root"] = _rem_root(rem_root, config)
     # Where the local reader's token lives (rem_http.py): beside this Host's key.
     route_handlers["identity_dir"] = co_dir
@@ -1532,11 +1579,11 @@ def create_app(create_agent: Callable, storage=None, trust="careful", result_ttl
     # Agent's own name stands as before.
     agent_metadata, sample = _extract_agent_metadata(create_agent, name)
     agent_metadata["address"] = get_agent_address(sample)
-    agent_metadata["trust"] = trust if isinstance(trust, str) else "custom"
+    agent_metadata["trust"] = _trust_label(trust)
 
-    # Give the agent a polished Home on day zero (no-op if dashboard.html exists).
-    from .ws_router.dashboard import ensure_dashboard
-    ensure_dashboard(agent_metadata)
+    # Give the agent a polished Home on day zero (no-op if control_center.html exists).
+    from .ws_router.control_center import ensure_control_center
+    ensure_control_center(agent_metadata)
 
     # The storage directory is the project boundary available to create_app().
     # Resolve it before trust construction so authorization and replay state
@@ -1566,6 +1613,7 @@ def create_app(create_agent: Callable, storage=None, trust="careful", result_ttl
         remote_browser_service=remote_browser_service,
         project_dir=replay_dir.parent,
     )
+    _configure_admin_home(trust_agent, sample)
     balance_startup, balance_shutdown = _create_balance_lifespan(
         sample, agent_metadata
     )

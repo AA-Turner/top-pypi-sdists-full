@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xpd
-Version: 8.0.0
+Version: 9.2.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
@@ -59,16 +59,16 @@ Project-URL: Repository, https://git.cafe/dynd/xpd
 
 # xpd
 
-`xpd` is a fast static analyzer, API search engine, and recorded review workbench for Python codebases, data pipelines, and coding agents. Run `uvx xpd check .` to catch slow or wrong library calls without running Python, or run `uvx xpd audit .` for a unified read-only health report across linter rules, static review workflows, `--since` regression deltas, and recorded ledger debt.
+`xpd` is a fast static analyzer, API search engine, and recorded review workbench for Python codebases, data pipelines, and coding agents. Run `uvx xpd check .` to catch slow or wrong library calls without running Python, or run `uvx xpd check . --audit` for a unified read-only health report across linter rules, static review workflows, `--since` regression deltas, and recorded ledger debt.
 
 Read the full documentation at <https://xpd-docs.aagaardbs.workers.dev/>.
 
 ```mermaid
 flowchart LR
-    Code["Python, TSX, and Rust files"] --> Lint["Lint and audit (xpd check, audit, lsp)"]
-    Code --> Search["Search bundled APIs (xpd find, api)"]
-    Code --> Ledgers["Recorded workflows (quest, enhance, optimize, data, ML, charts)"]
-    Code --> Proof["Data profiling and proof (xpd profile, equiv)"]
+    Code["Python, TSX, and Rust files"] --> Lint["Lint, fix, and audit (xpd check, lsp)"]
+    Code --> Search["Search bundled APIs (xpd find)"]
+    Code --> Ledgers["Recorded workflows (quest, data, ML, optimization, charts, tables, views, dspy)"]
+    Code --> Proof["Equivalence proof (xpd equiv)"]
     Code --> Agent["Agent tools (xpd mcp, plugin)"]
 ```
 
@@ -138,10 +138,10 @@ Set `style = "strict"` in `[tool.xpd]` of `pyproject.toml` or in `~/.config/xpd/
 
 ## Audit a repository in one command
 
-Run `xpd audit` for a read-only rollup of `xpd check`, static ledger workflows (`untangle`, `harden`, `optimize`, `discover`, or `--workflows all`), `--since` regression counts, and recorded ledger debt. Add `--fail-on-regression` in CI or local gates to exit `1` when new issues appear.
+Run `xpd check --audit` for a read-only rollup of `xpd check`, static ledger workflows (`--workflows all`), `--since` regression counts, and recorded ledger debt. Add `--fail-on-regression` in CI or local gates to exit `1` when new issues appear.
 
 ```sh
-xpd audit src/ --since HEAD~1 --fail-on-regression
+xpd check src/ --since HEAD~1 --fail-on-regression
 ```
 
 ## Commands at a glance
@@ -151,16 +151,15 @@ Run `xpd <command> -h` or read the [command reference](https://xpd-docs.aagaardb
 | Area | Commands | What they do |
 | --- | --- | --- |
 | Guided meta-workflow | `quest` | Clarify an open-ended goal and sequence workflows step by step |
-| Lint, audit, and editors | `check`, `audit`, `rules`, `lsp` | Lint files (including built-in `optimize`, `harden`, and `untangle` packs), aggregate read-only audits with `--since` regression gating, and serve editor diagnostics plus workspace structural hints |
-| Data, ML, and visual workflows | `data-prep`, `time-series`, `feature-engineering`, `modeling`, `math-opt`, `charts` | Guide and verify ingestion and scaling, time series diagnostics, feature engineering lift, model selection and calibration, numerical solvers, and charts or tables across ten visualization and table books |
-| Library lookup | `find`, `api` | Search bundled library symbols, rules, and playbooks with semantic and keyword ranking |
-| Data profiling and proof | `profile`, `equiv` | Profile data files and prove refactors preserve `result` |
-| Authoring | `rules new`, `rules test`, `rules run`, `rules outline` | Author custom ast-grep rules and map modules |
-| Integrations | `hook`, `mcp`, `doctor`, `skill`, `completions` | Run the 3-tool MCP server, strict-core and overlay Duroxide `doctor`, bundled agent skills, and shell completions |
+| Lint, fix, audit, and editors | `check`, `lsp` | Lint files (including built-in `optimize`, `harden`, and `untangle` packs), apply `--fix`, `--fix --unsafe-fixes`, or `--plan` / `--apply-plan`, run read-only audits with `--audit` / `--strict-clean` / `--since`, and serve editor diagnostics |
+| Data, ML, and visual workflows | `present`, `charts`, `tables`, `views`, `data-prep`, `time-series`, `feature-engineering`, `modeling`, `math-opt`, `dspy` | Guide and verify ingestion and scaling, time series diagnostics, feature engineering lift, model selection and calibration, numerical solvers, DSPy modules, and charts, tables, and views |
+| Library and rule lookup | `find` | Search bundled library symbols, rules, and playbooks, or inspect exact signatures and rule docs |
+| Equivalence proof | `equiv` | Prove refactors preserve `result` across isolated Python runs |
+| Integrations | `mcp`, `skill`, `completions` | Run the 3-tool MCP server, print bundled agent skills, and generate shell completions |
 
 ## Connect agents and editors
 
-Install the xpd plugin in Claude Code or Codex to check Python edits automatically and enable the 3-tool MCP server and all 3 bundled skills (`xpd`, `xpd-look`, `xpd-quest`) in one step.
+Install the xpd plugin in Claude Code or Codex to enable the 3-tool MCP server and all 3 bundled skills (`xpd`, `xpd-look`, `xpd-quest`) in one step.
 
 ```sh
 claude plugin marketplace add https://git.cafe/dynd/xpd.git
@@ -172,7 +171,7 @@ claude plugin install xpd@xpd
 | Connect agents with MCP and bundled skills | Install the Claude Code or Codex plugin | [Claude Code and other agents](https://xpd-docs.aagaardbs.workers.dev/guides/claude-code/) |
 | Install only the agent skills | `npx skills add https://git.cafe/dynd/xpd.git` | [Agent skills](https://xpd-docs.aagaardbs.workers.dev/guides/claude-code/#agent-skill) |
 | Add the discovery gate and fix plan MCP tools | `claude mcp add xpd -- uvx xpd mcp` | [Connect an agent with MCP](https://xpd-docs.aagaardbs.workers.dev/guides/mcp/) |
-| Run a unified read-only repository audit | `xpd audit src/ --since main` | [Audit a repository](https://xpd-docs.aagaardbs.workers.dev/guides/audit/) |
+| Run a unified read-only repository audit | `xpd check src/ --since main` | [Audit a repository](https://xpd-docs.aagaardbs.workers.dev/guides/audit/) |
 | Lint, quick-fix, and view workspace hints in an editor | Configure `xpd lsp` | [Use xpd in an editor](https://xpd-docs.aagaardbs.workers.dev/guides/editors/) |
 | Check performance, reliability, and coupling rules | `xpd check src/` | [Optimize](https://xpd-docs.aagaardbs.workers.dev/rules/optimize/), [Harden](https://xpd-docs.aagaardbs.workers.dev/rules/harden/), and [Untangle](https://xpd-docs.aagaardbs.workers.dev/rules/untangle/) |
 
@@ -183,8 +182,7 @@ You may use `xpd` under MIT or Apache-2.0. Bundled recipes and dependencies keep
 | Component | License | Location |
 | --- | --- | --- |
 | `xpd` source and playbooks | MIT or Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` |
-| Library recipes | Library license (MIT, BSD-3-Clause, Apache-2.0, or NCSA) | `licenses/` (`xpd api <recipe>` prints license and source) |
-| `option-ext` | MPL-2.0 | `licenses/option-ext-LICENSE.txt`, `licenses/option-ext-0.2.0-source.tar.gz` |
+| Library recipes | Library license (MIT, BSD-3-Clause, Apache-2.0, or NCSA) | `licenses/` (`xpd find <recipe>` prints license and source) |
 | `libcst` | MIT and PSF-2.0 | `licenses/libcst-LICENSE` |
 | EmbeddingGemma (`xpd find` download) | Gemma Terms of Use (<https://ai.google.dev/gemma/terms>) | Downloaded on first `xpd find`, not shipped |
 

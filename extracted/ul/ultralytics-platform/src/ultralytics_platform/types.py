@@ -3460,6 +3460,7 @@ ModelsRetrieveResponseVariant2Analysis = TypedDict(
         "scatterSample": ModelsRetrieveResponseVariant2AnalysisScatterSample,
         "cohorts": ModelsRetrieveResponseVariant2AnalysisCohorts,
         "comparisons": ModelsRetrieveResponseVariant2AnalysisComparisons | None,
+        "confusion": None,
     },
 )
 
@@ -4162,6 +4163,29 @@ TrainingStartResponse = TypedDict(
         "gpuType": str,
         "estimatedCost": TrainingStartResponseEstimatedCost,
         "billing": TrainingStartResponseBilling,
+    },
+)
+
+
+TrainingEstimateResponseEstimatedCost = TypedDict(
+    "TrainingEstimateResponseEstimatedCost", {"pricePerHour": float, "gpuMemoryGb": float}
+)
+
+
+TrainingEstimateResponseBilling = TypedDict(
+    "TrainingEstimateResponseBilling", {"estimatedCostCents": float, "estimatedCostDisplay": str, "balanceCents": float}
+)
+
+
+TrainingEstimateResponse = TypedDict(
+    "TrainingEstimateResponse",
+    {
+        "gpuType": str,
+        "estimatedCost": TrainingEstimateResponseEstimatedCost,
+        "billing": TrainingEstimateResponseBilling,
+        "payer": str,
+        "gpuDisplayName": str,
+        "replacesResults": bool,
     },
 )
 

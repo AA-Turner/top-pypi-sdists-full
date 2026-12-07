@@ -27,8 +27,8 @@ class AiProxySettingsAllOfPricing(BaseModel):
     """
     AiProxySettingsAllOfPricing
     """ # noqa: E501
-    daily_dollars: Union[StrictFloat, StrictInt] = Field(description="Charged to the account for each UTC day the proxy is on.", alias="dailyDollars")
-    dollars_per1000_requests: Union[StrictFloat, StrictInt] = Field(description="Charged per 1,000 proxied requests.", alias="dollarsPer1000Requests")
+    daily_dollars: Union[StrictFloat, StrictInt] = Field(description="Always 0. The proxy is free. Kept for released clients.", alias="dailyDollars")
+    dollars_per1000_requests: Union[StrictFloat, StrictInt] = Field(description="Always 0. The proxy is free. Kept for released clients.", alias="dollarsPer1000Requests")
     __properties: ClassVar[List[str]] = ["dailyDollars", "dollarsPer1000Requests"]
 
     model_config = ConfigDict(

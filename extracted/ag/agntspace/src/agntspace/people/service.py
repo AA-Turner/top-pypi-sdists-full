@@ -306,6 +306,14 @@ class PeopleService:
 
     # ── reads ──────────────────────────────────────────────────────────
 
+    def card_title(self, slug: str) -> str | None:
+        """The name on one card, or None when no card has that slug."""
+        try:
+            item = self._collections.get_item(self.collection_slug, slug)
+        except KeyError:
+            return None
+        return str(item.get("title") or slug)
+
     def find_contact(self, query: str = "", *, limit: int = 0) -> dict[str, Any]:
         """Look up cards. Empty query = the whole address book (paged) —
         which also answers the aggregate "how many contacts do I have"

@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ class PlaystoreAppInput(TypedDict, total=False):
                 "text",
                 "version",
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `reviewCount` or `developerEmail`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an app that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -90,7 +92,7 @@ class PlaystoreReviewsInput(TypedDict, total=False):
     """Only return reviews with this exact star rating from 1 to 5 (e.g. 1); omit for all ratings."""
     recentDays: NotRequired[int]
     """Only return reviews from the last N days (e.g. 30); omit for no time limit. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["appId", "title"]]]
+    requireFields: NotRequired[list[Literal["appId", "title"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `title` or `appId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sortBy: NotRequired[str]
     """Review ordering: mostRelevant, newest, or rating (e.g. newest)."""
@@ -540,7 +542,7 @@ class PlaystoreNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.app", dict(input), options
         )
-        return RunResult[PlaystoreAppData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreAppData)
 
     def reviews(
         self,
@@ -559,7 +561,7 @@ class PlaystoreNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.reviews", dict(input), options
         )
-        return RunResult[PlaystoreReviewsData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreReviewsData)
 
     def search(
         self,
@@ -579,7 +581,7 @@ class PlaystoreNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.search", dict(input), options
         )
-        return RunResult[PlaystoreSearchData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreSearchData)
 
 
 class AsyncPlaystoreNamespace:
@@ -606,7 +608,7 @@ class AsyncPlaystoreNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.app", dict(input), options
         )
-        return RunResult[PlaystoreAppData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreAppData)
 
     async def reviews(
         self,
@@ -625,7 +627,7 @@ class AsyncPlaystoreNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.reviews", dict(input), options
         )
-        return RunResult[PlaystoreReviewsData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreReviewsData)
 
     async def search(
         self,
@@ -645,4 +647,4 @@ class AsyncPlaystoreNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "playstore.search", dict(input), options
         )
-        return RunResult[PlaystoreSearchData].model_validate(raw)
+        return parse_run_result(raw, PlaystoreSearchData)

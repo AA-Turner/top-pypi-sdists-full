@@ -34,8 +34,9 @@ create_exception!(
 /// Autosar data model. It contains all elements.
 struct AutosarModel(autosar_data_rs::AutosarModel);
 
-#[pyclass(frozen, module = "autosar_data._autosar_data")]
+#[pyclass(from_py_object, frozen, module = "autosar_data._autosar_data")]
 /// Represents a file that is part of an AutosarModel
+#[derive(Clone)]
 struct ArxmlFile(autosar_data_rs::ArxmlFile);
 
 #[pyclass(from_py_object, frozen, module = "autosar_data._autosar_data")]
@@ -82,7 +83,7 @@ struct IncompatibleAttributeValueError {
     target_version: AutosarVersion,
 }
 
-#[pyclass(skip_from_py_object, eq, frozen, module = "autosar_data._autosar_data")]
+#[pyclass(eq, frozen, module = "autosar_data._autosar_data")]
 #[derive(Clone, PartialEq, Eq)]
 /// Type of an Element in the specification
 struct ElementType(autosar_data_specification::ElementType);
@@ -108,7 +109,7 @@ struct ValidSubElementInfo {
     is_allowed: bool,
 }
 
-#[pyclass(skip_from_py_object, eq, eq_int, module = "autosar_data._autosar_data")]
+#[pyclass(eq, eq_int, module = "autosar_data._autosar_data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// The content type of an element
 enum ContentType {
@@ -149,7 +150,7 @@ struct SubElementSpec {
     allowed_versions: Vec<AutosarVersion>,
 }
 
-#[pyclass(skip_from_py_object, eq, eq_int, module = "autosar_data._autosar_data")]
+#[pyclass(eq, eq_int, module = "autosar_data._autosar_data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// The content mode of an element type
 enum ContentMode {

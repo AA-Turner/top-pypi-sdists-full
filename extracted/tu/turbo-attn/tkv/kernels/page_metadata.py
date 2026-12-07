@@ -41,13 +41,13 @@ _FUNCTIONS = ["compute_page_metadata", "compute_decode_plan"]
 def _device_fatbin() -> str:
     """The device-only module's fatbin path (planned, guarded, fetched or built)."""
     from tkv.kernels import _devmod
-    from tkv.kernels._jit_common import BINDING_CFLAGS, gencode_flags
+    from tkv.kernels._jit_common import BINDING_CFLAGS, NVCC_DIAGNOSTIC_FLAGS, gencode_flags
 
     # The extension's flags (no fast math).
     return _devmod.compile_device_unit(
         f"{_NAME}_dev",
         cu_path=_CU_PATH,
-        cflags=["-O3", *gencode_flags(), "-std=c++17", *BINDING_CFLAGS],
+        cflags=["-O3", *NVCC_DIAGNOSTIC_FLAGS, *gencode_flags(), "-std=c++17", *BINDING_CFLAGS],
         kernel_label="page-metadata kernel",
         params_repr="(no variant axes)",
     )
@@ -59,6 +59,7 @@ def _in_process_module():
     from tkv.kernels._jit_baton import install_bounded_jit_baton
     from tkv.kernels._jit_common import (
         BINDING_CFLAGS,
+        NVCC_DIAGNOSTIC_FLAGS,
         build_lock,
         commit_build,
         gencode_flags,
@@ -70,7 +71,7 @@ def _in_process_module():
     with open(_CU_PATH, encoding="utf-8") as fh:
         source = fh.read()
     src_dirs = [os.path.dirname(_CU_PATH)]
-    _cflags = ["-O3", *gencode_flags(), *BINDING_CFLAGS]
+    _cflags = ["-O3", *NVCC_DIAGNOSTIC_FLAGS, *gencode_flags(), *BINDING_CFLAGS]
     _sources = {"cuda.cu": source, "main.cpp": _CPP_SRC, "functions": repr(_FUNCTIONS)}
     _dir, includes = plan_build(_NAME, src_dirs=src_dirs, sources=_sources, cflags=_cflags)
     require_jit_or_precompiled(_NAME, "page-metadata kernel", "(no variant axes)", directory=_dir)

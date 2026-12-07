@@ -14,7 +14,7 @@ import types
 import uuid
 import typing
 import typing_extensions
-from collections import defaultdict, deque, Counter
+from collections import defaultdict, deque, Counter, OrderedDict
 from collections.abc import Callable, Hashable, Iterator, Sequence, MutableSequence
 from collections.abc import Mapping, MutableMapping, Set, MutableSet
 from dataclasses import is_dataclass
@@ -333,13 +333,19 @@ def dataclass_fields(cls: type[Any]) -> Iterator[dataclasses.Field]:  # type: ig
 TypeLike = type[Any] | typing.Any
 
 
-def iter_types(cls: type[Any]) -> list[type[Any]]:
+def iter_types(cls: type[Any], skip_metadata_key: str | None = None) -> list[type[Any]]:
     """
     Iterate field types recursively.
+
+    Dataclass fields that have `skip_metadata_key` in their metadata are not traversed.
     """
     lst: set[type[Any] | Any] = set()
 
     def recursive(cls: type[Any] | Any) -> None:
+        if typing.get_origin(cls) is typing.Annotated:
+            recursive(typing.get_args(cls)[0])
+            return
+
         if cls in lst:
             return
 
@@ -347,8 +353,11 @@ def iter_types(cls: type[Any]) -> list[type[Any]]:
             lst.add(cls)
             if isinstance(cls, type):
                 for f in dataclass_fields(cls):
-                    if not f.metadata.get("serde_skip"):
-                        recursive(f.type)
+                    if f.metadata.get("serde_skip"):
+                        continue
+                    if skip_metadata_key and f.metadata.get(skip_metadata_key):
+                        continue
+                    recursive(f.type)
         elif isinstance(cls, str):
             lst.add(cls)
         elif is_opt(cls):
@@ -392,6 +401,13 @@ def iter_types(cls: type[Any]) -> list[type[Any]]:
                 recursive(args[1])
         elif is_pep695_type_alias(cls):
             recursive(get_pep695_type_alias_value(cls))
+        elif is_new_type_container(cls):
+            recursive(cls.__supertype__)
+        elif is_generic(cls):
+            lst.add(cls)
+            origin = get_dataclass_type(cls)
+            if origin is not None:
+                recursive(origin)
         else:
             lst.add(cls)
 
@@ -411,6 +427,10 @@ def iter_unions(cls: TypeLike, skip_metadata_key: str | None = None) -> list[Typ
     stack: list[TypeLike] = []  # To prevent infinite recursion
 
     def recursive(cls: TypeLike) -> None:
+        if typing.get_origin(cls) is typing.Annotated:
+            recursive(typing.get_args(cls)[0])
+            return
+
         if cls in stack:
             return
 
@@ -420,7 +440,9 @@ def iter_unions(cls: TypeLike, skip_metadata_key: str | None = None) -> list[Typ
                 recursive(arg)
         elif is_pep695_type_alias(cls):
             recursive(get_pep695_type_alias_value(cls))
-        if is_dataclass(cls):
+        elif is_new_type_container(cls):
+            recursive(cls.__supertype__)
+        elif is_dataclass(cls):
             stack.append(cls)
             if isinstance(cls, type):
                 for f in dataclass_fields(cls):
@@ -446,35 +468,50 @@ def iter_unions(cls: TypeLike, skip_metadata_key: str | None = None) -> list[Typ
             if args and len(args) >= 2:
                 recursive(args[0])
                 recursive(args[1])
+        elif is_generic(cls):
+            origin = get_dataclass_type(cls)
+            if origin is not None:
+                recursive(origin)
 
     recursive(cls)
     return lst
 
 
-def iter_literals(cls: type[Any]) -> list[TypeLike]:
+def iter_literals(cls: type[Any], skip_metadata_key: str | None = None) -> list[TypeLike]:
     """
-    Iterate over all literals that are used in the dataclass
+    Iterate over all literals that are used in the dataclass.
+
+    Dataclass fields that have `skip_metadata_key` in their metadata are not traversed.
     """
     lst: set[type[Any] | Any] = set()
     stack: list[TypeLike] = []  # To prevent infinite recursion
 
     def recursive(cls: type[Any] | Any) -> None:
+        if typing.get_origin(cls) is typing.Annotated:
+            recursive(typing.get_args(cls)[0])
+            return
+
         if cls in stack:
             return
 
         if is_literal(cls):
             lst.add(cls)
-        if is_union(cls):
+        elif is_union(cls):
             for arg in type_args(cls):
                 recursive(arg)
         elif is_pep695_type_alias(cls):
             recursive(get_pep695_type_alias_value(cls))
-        if is_dataclass(cls):
+        elif is_new_type_container(cls):
+            recursive(cls.__supertype__)
+        elif is_dataclass(cls):
             stack.append(cls)
             if isinstance(cls, type):
                 for f in dataclass_fields(cls):
-                    if not f.metadata.get("serde_skip"):
-                        recursive(f.type)
+                    if f.metadata.get("serde_skip"):
+                        continue
+                    if skip_metadata_key and f.metadata.get(skip_metadata_key):
+                        continue
+                    recursive(f.type)
             stack.pop()
         elif is_opt(cls):
             args = type_args(cls)
@@ -492,6 +529,10 @@ def iter_literals(cls: type[Any]) -> list[TypeLike]:
             if args and len(args) >= 2:
                 recursive(args[0])
                 recursive(args[1])
+        elif is_generic(cls):
+            origin = get_dataclass_type(cls)
+            if origin is not None:
+                recursive(origin)
 
     recursive(cls)
     return list(lst)
@@ -560,6 +601,20 @@ def is_bare_opt(typ: Any) -> bool:
     return not type_args(typ) and typ is Optional
 
 
+def get_dataclass_type(typ: Any) -> type[Any] | None:
+    """
+    Return the underlying dataclass type for ``typ`` if it is a dataclass
+    class or a subscripted generic dataclass (e.g. ``Foo[T]``), else ``None``.
+    """
+    if isinstance(typ, type) and is_dataclass(typ):
+        return typ
+    if is_generic(typ):
+        origin = get_origin(typ)
+        if isinstance(origin, type) and is_dataclass(origin):
+            return origin
+    return None
+
+
 # Not memoized: like ``is_opt``, the result depends on the order of union
 # arguments even though ``Optional[T]`` and ``Union[None, T]`` compare equal.
 def is_opt_dataclass(typ: Any) -> bool:
@@ -577,7 +632,7 @@ def is_opt_dataclass(typ: Any) -> bool:
     True
     """
     args = get_args(typ)
-    return is_opt(typ) and len(args) > 0 and is_dataclass(args[0])
+    return is_opt(typ) and len(args) > 0 and get_dataclass_type(args[0]) is not None
 
 
 @cache
@@ -829,6 +884,24 @@ def is_default_dict(typ: type[Any]) -> bool:
 
 
 @cache
+def is_ordered_dict(typ: type[Any]) -> bool:
+    """
+    Test if the type is `collections.OrderedDict`.
+
+    >>> is_ordered_dict(OrderedDict[int, int])
+    True
+    >>> is_ordered_dict(OrderedDict)
+    True
+    >>> is_ordered_dict(dict[int, int])
+    False
+    """
+    try:
+        return issubclass(get_origin(typ), OrderedDict)  # type: ignore
+    except TypeError:
+        return typ is OrderedDict
+
+
+@cache
 def is_deque(typ: type[Any]) -> bool:
     """
     Test if the type is `collections.deque`.
@@ -1066,6 +1139,18 @@ def is_pep695_type_alias(typ: Any) -> bool:
     return isinstance(typ, _PEP695_TYPES) or isinstance(get_origin(typ), _PEP695_TYPES)
 
 
+def is_new_type_container(typ: Any) -> bool:
+    """
+    Test if the type is a NewType of a non-primitive type e.g. ``NewType("Ids", list[int])``.
+
+    >>> is_new_type_container(typing.NewType("Ids", list[int]))
+    True
+    >>> is_new_type_container(typing.NewType("Id", int))
+    False
+    """
+    return isinstance(typ, NewType) and not is_new_type_primitive(typ)
+
+
 def get_pep695_type_alias_value(typ: Any) -> Any:
     """
     Get the aliased type of PEP695 type alias, with type arguments applied for a generic alias.
@@ -1079,6 +1164,15 @@ def get_pep695_type_alias_value(typ: Any) -> Any:
         return value
     args = dict(zip(origin.__type_params__, get_args(typ), strict=True))
     return value[tuple(args[p] for p in params)]
+
+
+def unwrap_type_alias(typ: Any) -> Any:
+    """
+    Get the aliased type of a PEP695 type alias, or the supertype of a NewType of a container.
+    """
+    if is_new_type_container(typ):
+        return typ.__supertype__
+    return get_pep695_type_alias_value(typ)
 
 
 @cache

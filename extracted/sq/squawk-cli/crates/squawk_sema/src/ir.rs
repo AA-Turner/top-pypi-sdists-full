@@ -85,6 +85,23 @@ impl TableKind {
             TableKind::PropertyGraph => "property graph",
         }
     }
+
+    pub fn row_type(self) -> RowType {
+        match self {
+            TableKind::Table
+            | TableKind::ForeignTable
+            | TableKind::View
+            | TableKind::MaterializedView
+            | TableKind::PropertyGraph => RowType::Present,
+            TableKind::Sequence => RowType::Absent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowType {
+    Present,
+    Absent,
 }
 
 impl std::fmt::Display for TableKind {
@@ -137,6 +154,8 @@ pub struct Index {
     pub table: Option<TableId>,
     pub(crate) key: Option<IdxRange<Name>>,
     pub(crate) columns: IdxRange<Name>,
+    pub(crate) parent: Option<IndexId>,
+    pub(crate) generated_name_part: Option<Name>,
     pub(crate) unique: bool,
     pub(crate) partial: bool,
     pub(crate) deferrable: bool,
@@ -168,6 +187,7 @@ pub struct Constraint {
     pub owner: ConstraintOwner,
     pub(crate) index: Option<IndexId>,
     pub(crate) no_inherit: bool,
+    pub(crate) created_triggers: bool,
     pub(crate) ptr: InIrFile<SyntaxNodePtr>,
     pub name_ptr: InIrFile<SyntaxNodePtr>,
 }
@@ -178,6 +198,7 @@ pub struct Trigger {
     pub table: TableId,
     pub constraint: bool,
     pub(crate) instead_of_insert: bool,
+    pub(crate) for_each_row: bool,
     #[expect(dead_code)]
     pub(crate) ptr: InIrFile<SyntaxNodePtr>,
     pub name_ptr: InIrFile<SyntaxNodePtr>,
@@ -347,6 +368,7 @@ pub struct Statistics {
     pub schema: Name,
     pub name: Name,
     pub table: Option<TableId>,
+    pub(crate) generated_name_part: Name,
     pub(crate) ptr: InIrFile<SyntaxNodePtr>,
     pub name_ptr: InIrFile<SyntaxNodePtr>,
 }
@@ -637,7 +659,7 @@ pub enum Ty {
     Array(ElementTy),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Substitution {
     pub param: Ty,
     pub ty: Ty,
@@ -708,7 +730,73 @@ impl From<ElementTy> for Ty {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Typmod {
+    Unknown,
+    Unspecified,
     Numeric(NumericTypmod),
+    Length(i32),
+    Precision(i32),
+    Interval(IntervalTypmod),
+}
+
+impl Typmod {
+    pub(crate) fn numeric(self) -> Option<NumericTypmod> {
+        match self {
+            Typmod::Numeric(typmod) => Some(typmod),
+            Typmod::Unknown
+            | Typmod::Unspecified
+            | Typmod::Length(_)
+            | Typmod::Precision(_)
+            | Typmod::Interval(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IntervalTypmod {
+    pub(crate) fields: Option<ast::IntervalFields>,
+    pub(crate) precision: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ColumnCollation {
+    Unknown,
+    NotCollatable,
+    Known(CollationId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ColumnType {
+    pub(crate) ty: Option<Ty>,
+    pub(crate) typmod: Typmod,
+    pub(crate) collation: ColumnCollation,
+}
+
+impl ColumnType {
+    pub(crate) fn common(ty: Option<Ty>, left: ColumnType, right: ColumnType) -> ColumnType {
+        let typmod = match ty {
+            Some(ty)
+                if left.ty.is_some_and(|left| left != ty)
+                    || right.ty.is_some_and(|right| right != ty) =>
+            {
+                Typmod::Unspecified
+            }
+            Some(_) if left.typmod == right.typmod => left.typmod,
+            Some(_) if left.typmod != Typmod::Unknown && right.typmod != Typmod::Unknown => {
+                Typmod::Unspecified
+            }
+            Some(_) | None => Typmod::Unknown,
+        };
+        let collation = if left.ty == ty && right.ty == ty && left.collation == right.collation {
+            left.collation
+        } else {
+            ColumnCollation::Unknown
+        };
+        ColumnType {
+            ty,
+            typmod,
+            collation,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -721,7 +809,8 @@ pub struct Type {
     pub shell_name_ptr: Option<InIrFile<SyntaxNodePtr>>,
     pub columns: Option<Columns>,
     pub base: Option<Ty>,
-    pub(crate) typmod: Option<Typmod>,
+    pub(crate) typmod: Typmod,
+    pub(crate) collation: ColumnCollation,
     pub(crate) element: Option<Ty>,
     pub subtype: Option<Ty>,
     pub(crate) range: Option<TypeId>,
@@ -786,7 +875,7 @@ pub(crate) enum RoutineKind {
 impl RoutineKind {
     pub(crate) fn matches(self, kind: FunctionKind) -> bool {
         match self {
-            RoutineKind::Function => kind == FunctionKind::Function,
+            RoutineKind::Function => kind != FunctionKind::Procedure,
             RoutineKind::Aggregate => kind == FunctionKind::Aggregate,
             RoutineKind::Procedure => kind == FunctionKind::Procedure,
             RoutineKind::Routine => true,
@@ -843,6 +932,7 @@ pub struct Param {
     pub mode: ParamMode,
     pub ty: Option<Ty>,
     pub has_default: bool,
+    pub default_ty: Option<Ty>,
     pub ptr: InIrFile<SyntaxNodePtr>,
     pub name_ptr: Option<InIrFile<AstPtr<ast::ParamName>>>,
 }
@@ -857,8 +947,8 @@ pub struct Body {
 pub struct Cte {
     pub name: Name,
     #[expect(dead_code)]
-    pub(crate) ptr: InIrFile<AstPtr<ast::WithTable>>,
-    pub name_ptr: InIrFile<AstPtr<ast::CteName>>,
+    pub(crate) ptr: InIrFile<SyntaxNodePtr>,
+    pub name_ptr: InIrFile<SyntaxNodePtr>,
     pub(crate) query: Option<QueryId>,
     pub columns: Columns,
 }
@@ -952,8 +1042,32 @@ pub struct Column {
     pub name: Option<Name>,
     pub ptr: InIrFile<SyntaxNodePtr>,
     pub ty: Option<Ty>,
-    pub(crate) typmod: Option<Typmod>,
+    pub(crate) typmod: Typmod,
+    pub(crate) collation: ColumnCollation,
     pub(crate) merge: Option<MergeId>,
+}
+
+impl Column {
+    pub(crate) fn column_type(&self) -> ColumnType {
+        ColumnType {
+            ty: self.ty,
+            typmod: self.typmod,
+            collation: self.collation,
+        }
+    }
+
+    pub(crate) fn set_type(
+        &mut self,
+        ColumnType {
+            ty,
+            typmod,
+            collation,
+        }: ColumnType,
+    ) {
+        self.ty = ty;
+        self.typmod = typmod;
+        self.collation = collation;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1003,7 +1117,14 @@ pub struct Query {
     #[expect(dead_code)]
     pub(crate) parent: Option<QueryId>,
     pub sources: SmallVec<[SourceId; 2]>,
+    pub(crate) aliased: Vec<Range<usize>>,
     pub(crate) columns: Columns,
+}
+
+impl Query {
+    pub(crate) fn is_aliased(&self, index: usize) -> bool {
+        self.aliased.iter().any(|range| range.contains(&index))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1040,19 +1161,34 @@ pub struct Scope {
     pub parent: Option<ScopeId>,
     pub(crate) visible: Range<usize>,
     pub(crate) hidden: Vec<Range<usize>>,
+    pub(crate) aliased: usize,
 }
 
 impl Scope {
-    pub fn visible_indices(&self) -> impl Iterator<Item = usize> + Clone + '_ {
-        self.visible
-            .into_iter()
-            .filter(|index| !self.hidden.iter().any(|range| range.contains(index)))
+    pub fn visible_indices<'a>(
+        &'a self,
+        query: &'a Query,
+    ) -> impl Iterator<Item = usize> + Clone + 'a {
+        self.visible.into_iter().filter(move |&index| {
+            !self.is_aliased(query, index)
+                && !self.hidden.iter().any(|range| range.contains(&index))
+        })
     }
 
-    pub(crate) fn hidden_indices(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn hidden_indices<'a>(
+        &'a self,
+        query: &'a Query,
+    ) -> impl Iterator<Item = usize> + 'a {
         self.hidden
             .iter()
             .flat_map(|range| range.start.max(self.visible.start)..range.end.min(self.visible.end))
+            .filter(move |&index| !self.is_aliased(query, index))
+    }
+
+    pub(crate) fn is_aliased(&self, query: &Query, index: usize) -> bool {
+        query.aliased[..self.aliased]
+            .iter()
+            .any(|range| range.contains(&index))
     }
 }
 
@@ -1066,10 +1202,47 @@ pub struct Source {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemColumn {
+    TableOid,
+    Ctid,
+    Xmin,
+    Xmax,
+    Cmin,
+    Cmax,
+}
+
+impl SystemColumn {
+    pub(crate) fn from_name(name: &str) -> Option<SystemColumn> {
+        Some(match name {
+            "tableoid" => SystemColumn::TableOid,
+            "ctid" => SystemColumn::Ctid,
+            "xmin" => SystemColumn::Xmin,
+            "xmax" => SystemColumn::Xmax,
+            "cmin" => SystemColumn::Cmin,
+            "cmax" => SystemColumn::Cmax,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn type_name(self) -> &'static str {
+        match self {
+            SystemColumn::TableOid => "oid",
+            SystemColumn::Ctid => "tid",
+            SystemColumn::Xmin | SystemColumn::Xmax => "xid",
+            SystemColumn::Cmin | SystemColumn::Cmax => "cid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution {
     Column {
         source: Option<SourceId>,
         column: ColumnId,
+    },
+    SystemColumn {
+        source: SourceId,
+        column: SystemColumn,
     },
     Source(SourceId),
     Cte(CteId),
@@ -1162,7 +1335,10 @@ impl Resolution {
             Resolution::PreparedTransaction(prepared) => Item::PreparedTransaction(prepared),
             Resolution::PreparedStatement(prepared) => Item::PreparedStatement(prepared),
             Resolution::Channel(channel) => Item::Channel(channel),
-            Resolution::Unknown | Resolution::Unresolved | Resolution::Ambiguous => return None,
+            Resolution::SystemColumn { .. }
+            | Resolution::Unknown
+            | Resolution::Unresolved
+            | Resolution::Ambiguous => return None,
         })
     }
 }

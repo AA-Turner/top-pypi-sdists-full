@@ -1,5 +1,16 @@
+import copy
+import logging
+
 from ..pillow import PILImageMixin
 from .native import IndirectObject, IndirectReference, Stream, Dictionary, Array
+
+_log = logging.getLogger(__name__)
+
+_INTERNALS = frozenset(('doc', '_cache', 'dictionary', 'stream', 'declared_length'))
+_NOT_PICKLABLE = (
+    "{} objects belong to an open PDFDocument and cannot be pickled; "
+    "copy.copy() and copy.deepcopy() work and share the document"
+)
 
 
 def _retain_resolved_children(doc, source=None, resolved=None):
@@ -50,7 +61,11 @@ class StartXRef(object):
         return "<StartXRef: {}>".format(self.offset)
 
     def __eq__(self, other):
+        if not isinstance(other, StartXRef):
+            return NotImplemented
         return self.offset == other.offset
+
+    __hash__ = None
 
 
 class Trailer(object):
@@ -67,7 +82,11 @@ class Trailer(object):
         return "<Trailer: {}>".format(self.params)
 
     def __eq__(self, other):
+        if not isinstance(other, Trailer):
+            return NotImplemented
         return self.params == other.params
+
+    __hash__ = None
 
 
 class StreamBasedObject(Stream):
@@ -84,7 +103,23 @@ class StreamBasedObject(Stream):
     def from_stream(cls, other):
         return cls(other.doc, other)
 
+    def __copy__(self):
+        return type(self)(self.doc, Stream(
+            dict(self.dictionary), self.stream, self.declared_length))
+
+    def __deepcopy__(self, memo):
+        clone = type(self)(self.doc, Stream(
+            {"Length": 0}, self.stream, self.declared_length))
+        memo[id(self)] = clone  # before the dictionary: it may refer to the stream itself
+        clone.dictionary = copy.deepcopy(self.dictionary, memo)
+        return clone
+
+    def __reduce__(self):
+        raise TypeError(_NOT_PICKLABLE.format(type(self).__name__))
+
     def __getattr__(self, item):
+        if item.startswith('__') or item in _INTERNALS:
+            raise AttributeError(item)
         if item in self._cache:
             return self._cache[item]
         source = super(StreamBasedObject, self).__getattr__(item)
@@ -92,6 +127,10 @@ class StreamBasedObject(Stream):
         if _retain_resolved_children(self.doc, source, obj):
             self._cache[item] = obj
         return obj
+
+    def _filter_entries(self):
+        # /Filter, /DecodeParms and the names and values inside them may be indirect references
+        return self.Filter, self.DecodeParms
 
 
 class ArrayBasedObject(Array):
@@ -136,6 +175,19 @@ class ArrayBasedObject(Array):
 
     def _resolved(self):
         return list(self)
+
+    def __copy__(self):
+        return type(self)(self.doc, list.__iter__(self))
+
+    def __deepcopy__(self, memo):
+        clone = type(self)(self.doc, ())
+        memo[id(self)] = clone
+        for item in list.__iter__(self):
+            list.append(clone, copy.deepcopy(item, memo))
+        return clone
+
+    def __reduce__(self):
+        raise TypeError(_NOT_PICKLABLE.format(type(self).__name__))
 
     def __reversed__(self):
         return self._reverse_iterator(len(self) - 1)
@@ -245,7 +297,22 @@ class DictBasedObject(Dictionary):
         self._cache = {}
 
     def __getattr__(self, item):
+        if item.startswith('__') or item in _INTERNALS:
+            raise AttributeError(item)
         return self.get(item)
+
+    def __copy__(self):
+        return type(self)(self.doc, dict.items(self))
+
+    def __deepcopy__(self, memo):
+        clone = type(self)(self.doc)
+        memo[id(self)] = clone
+        for key, value in dict.items(self):
+            dict.__setitem__(clone, copy.deepcopy(key, memo), copy.deepcopy(value, memo))
+        return clone
+
+    def __reduce__(self):
+        raise TypeError(_NOT_PICKLABLE.format(type(self).__name__))
 
     def __getitem__(self, item):
         if item in self._cache:
@@ -277,6 +344,16 @@ class DictBasedObject(Dictionary):
         return val
 
     # override defaults to build Dictionary values before returning
+
+    def __iter__(self):
+        # Defining __iter__ makes dict(obj), {**obj} and dict.update(obj) use
+        # keys() and obj[key], i.e. resolved values, instead of copying the
+        # raw stored values (indirect references) of the underlying dict.
+        return dict.__iter__(self)
+
+    def copy(self):
+        """ :return: dict, shallow copy with resolved values (as ``items()``) """
+        return dict(self.items())
 
     def keys(self):
         return [k for k in super(DictBasedObject, self).keys()]
@@ -323,15 +400,20 @@ def obj_factory(doc, obj):
         return obj
 
     klass = None
-    if isinstance(obj, Stream):
-        if obj.Type == 'XObject':
-            klass = XOBJECTS.get(obj.Subtype, XObject)
-        else:
-            klass = STREAM_BASED_OBJECTS.get(obj.Type, StreamBasedObject)
-    elif isinstance(obj, Dictionary):
-        klass = DICT_OBJECTS.get(obj.get('Type'), DictBasedObject)
-    elif isinstance(obj, list):
-        klass = ArrayBasedObject
+    try:
+        if isinstance(obj, Stream):
+            if obj.Type == 'XObject':
+                klass = XOBJECTS.get(obj.Subtype, XObject)
+            else:
+                klass = STREAM_BASED_OBJECTS.get(obj.Type, StreamBasedObject)
+        elif isinstance(obj, Dictionary):
+            klass = DICT_OBJECTS.get(obj.get('Type'), DictBasedObject)
+        elif isinstance(obj, list):
+            klass = ArrayBasedObject
+    except TypeError:
+        # /Type or /Subtype is a dictionary or an array (unhashable): not a name
+        klass = XObject if isinstance(obj, Stream) and obj.Type == 'XObject' else \
+            StreamBasedObject if isinstance(obj, Stream) else DictBasedObject
 
     return klass(doc, obj) if klass else obj
         
@@ -360,16 +442,56 @@ class PageTreeNode(DictBasedObject):
         """
         Yields tree node pages one by one.
 
+        A node reachable twice is visited once, so a ``/Kids`` cycle ends
+        instead of looping. Entries that are not dictionaries, and nodes
+        whose ``/Kids`` is not an array, are skipped with a logged warning.
+        A dictionary with no ``/Type`` is a node when it has ``/Kids`` and a
+        page otherwise.
+
         :return:  :class:`~pdfreader.types.objects.Page` generator.
         """
         if node is None:
             node = self
-        for child in node.Kids:
-            if isinstance(child, Page):
+        seen = {id(node)}
+        stack = [self._kids_of(node, seen)]
+        while stack:
+            try:
+                child = next(stack[-1])
+            except StopIteration:
+                stack.pop()
+                continue
+            if isinstance(child, Page) or (
+                    not isinstance(child, PageTreeNode)
+                    and child.get('Kids') is None):
                 yield child
             else:
-                for page in self.pages(child):
-                    yield page
+                stack.append(self._kids_of(child, seen))
+        return
+
+    @staticmethod
+    def _kids_of(node, seen=None):
+        """ Generator of the distinct dictionary entries of ``node``'s /Kids """
+        kids = node.Kids
+        if not isinstance(kids, list):
+            if kids is not None:
+                _log.warning("Skipping a page tree node whose /Kids is not an array")
+            return
+        if seen is None:
+            seen = set()
+        for index in range(len(kids)):
+            raw = list.__getitem__(kids, index)
+            child = kids[index]
+            if not isinstance(child, DictBasedObject):
+                _log.warning("Skipping a page tree entry that is not a dictionary")
+                continue
+            if not isinstance(raw, IndirectReference):
+                # an entry resolved earlier remembers the reference it came from
+                raw = child.__dict__.get('_array_source_reference')
+            key = (raw.num, raw.gen) if isinstance(raw, IndirectReference) else id(child)
+            if key in seen:
+                continue
+            seen.add(key)
+            yield child
 
 
 class Page(DictBasedObject):
@@ -447,7 +569,7 @@ class CIDFont(DictBasedObject):
 
 
 class FontDescriptior(DictBasedObject):
-    """ Type = FontDescriptior
+    """ Type = FontDescriptor
     """
 
 
@@ -653,7 +775,7 @@ class OBJR(DictBasedObject):
 
 
 STREAM_BASED_OBJECTS = {
-    'ObjectStream': ObjectStream,
+    'ObjStm': ObjectStream,
     'XObject': XObject,
     'CMap': CMap,
     'Metadata': Metadata
@@ -672,7 +794,7 @@ DICT_OBJECTS = {
     'Font': Font,
     'Encoding': Encoding,
     'CIDFont': CIDFont,
-    'FontDescriptior': FontDescriptior,
+    'FontDescriptor': FontDescriptior,
     'Halftone': Halftone,
     'Outlines': Outlines,
     'Collection': Collection,

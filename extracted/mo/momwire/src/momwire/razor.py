@@ -2073,6 +2073,7 @@ class RazorSolver(
         crossing_anchors=None,
         mixed_lu=None,
         cancel=None,
+        wire_labels=None,
         **unsupported,
     ):
         wires = list(wires) if wires is not None else []
@@ -2128,6 +2129,8 @@ class RazorSolver(
             },
             junctions=junctions,
             junction_refs=(),
+            wire_labels=wire_labels,
+            tag_refusals=False,
         )
         wire_radius = _per_wire["wire_radius"]
         wire_conductivity = _per_wire["wire_conductivity"]
@@ -2506,7 +2509,9 @@ class RazorSolver(
             )
 
         self.node_gaps = _wire_spec.normalize_node_gaps(
-            node_gaps, [list(g["ends"]) for g in groups], len(self.wires_polylines)
+            node_gaps,
+            [list(g["ends"]) for g in groups],
+            len(self.wires_polylines),
         )
         grounded_members = {end for g in groups if g["grounded"] for end in g["ends"]}
         crossing = self._node_gap_crossing_groups(groups, grounded_members)
@@ -5023,6 +5028,9 @@ class RazorSolver(
             None if image is None else source_set(image["t2_chunks"]),
             q,
             float(self.ground_z) if q else 0.0,
+            # THE COST RULE (momwire#2047, `_razor_pair_reuse_core.h`): a
+            # free-space plan, `verify` excepted.
+            self._pair_reuse != 2 and image is None,
         )
         _PAIR_REUSE_STATS[0] = plan.stats()
         self._fill_report_plan(

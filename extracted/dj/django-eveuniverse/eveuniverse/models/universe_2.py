@@ -1,15 +1,15 @@
 """Eve universe models Part 2/2, containing location related models."""
 
-# pylint: disable = too-few-public-methods
-
 import logging
 import math
 import re
 from collections import namedtuple
+from collections.abc import Iterable
 from http import HTTPStatus
-from typing import Iterable, List, Optional, Set
 
 from bitfield import BitField
+from typing_extensions import override
+
 from django.db import models
 from django.utils.functional import cached_property
 from esi.exceptions import HTTPClientError
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 class EveAsteroidBelt(EveUniverseEntityModel):
-    """An asteroid belt in Eve Online"""
+    """An asteroid belt in EVE Online"""
 
     eve_planet = models.ForeignKey(
         "EvePlanet", on_delete=models.CASCADE, related_name="eve_asteroid_belts"
@@ -62,7 +62,7 @@ class EveAsteroidBelt(EveUniverseEntityModel):
 
 
 class EveConstellation(EveUniverseEntityModel):
-    """A star constellation in Eve Online"""
+    """A star constellation in EVE Online"""
 
     eve_region = models.ForeignKey(
         "EveRegion", on_delete=models.CASCADE, related_name="eve_constellations"
@@ -91,12 +91,13 @@ class EveConstellation(EveUniverseEntityModel):
         load_order = 192
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         return EveEntity.CATEGORY_CONSTELLATION
 
 
 class EveMoon(EveUniverseEntityModel):
-    """A moon in Eve Online"""
+    """A moon in EVE Online"""
 
     eve_planet = models.ForeignKey(
         "EvePlanet", on_delete=models.CASCADE, related_name="eve_moons"
@@ -126,7 +127,7 @@ class EveMoon(EveUniverseEntityModel):
 
 
 class EvePlanet(EveUniverseEntityModel):
-    """A planet in Eve Online"""
+    """A planet in EVE Online"""
 
     class Section(_SectionBase):
         """Sections that can be optionally loaded with each instance"""
@@ -180,7 +181,7 @@ class EvePlanet(EveUniverseEntityModel):
         return matches[0] if matches else ""
 
     @classmethod
-    def _children(cls, enabled_sections: Optional[Set[str]] = None) -> dict:
+    def _children(cls, enabled_sections: set[str] | None = None) -> dict:
         enabled_sections = determine_effective_sections(enabled_sections)
         children = {}
         if cls.Section.ASTEROID_BELTS in enabled_sections:
@@ -191,7 +192,7 @@ class EvePlanet(EveUniverseEntityModel):
 
 
 class EveRegion(EveUniverseEntityModel):
-    """A star region in Eve Online"""
+    """A star region in EVE Online"""
 
     description = models.TextField(default="")
 
@@ -208,12 +209,19 @@ class EveRegion(EveUniverseEntityModel):
         return dotlan.region_url(self.name)
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         return EveEntity.CATEGORY_REGION
 
 
 class EveSolarSystem(EveUniverseEntityModel):
-    """A solar system in Eve Online"""
+    """A solar system in EVE Online"""
+
+    _HIGH_SEC_THRESHOLD = 0.45
+    _W_SPACE_ID_BEGIN = 31_000_000
+    _W_SPACE_ID_END = 32_000_000
+    _ABYSSAL_ID_BEGIN = 32_000_000
+    _ABYSSAL_ID_END = 33_000_000
 
     class Section(_SectionBase):
         """Sections that can be optionally loaded with each instance"""
@@ -279,12 +287,12 @@ class EveSolarSystem(EveUniverseEntityModel):
     @property
     def is_high_sec(self) -> bool:
         """Return True when this solar system is in high sec, else False."""
-        return self.security_status >= 0.45
+        return self.security_status >= self._HIGH_SEC_THRESHOLD
 
     @property
     def is_low_sec(self) -> bool:
         """Return True when this solar system is in low sec, else False."""
-        return 0.0 < self.security_status < 0.45
+        return 0.0 < self.security_status < self._HIGH_SEC_THRESHOLD
 
     @property
     def is_null_sec(self) -> bool:
@@ -300,7 +308,7 @@ class EveSolarSystem(EveUniverseEntityModel):
     @property
     def is_w_space(self) -> bool:
         """Return True when this solar system is in wormhole space, else False."""
-        return 31_000_000 <= self.id < 32_000_000
+        return self._W_SPACE_ID_BEGIN <= self.id < self._W_SPACE_ID_END
 
     @cached_property
     def is_trig_space(self) -> bool:
@@ -310,14 +318,15 @@ class EveSolarSystem(EveUniverseEntityModel):
     @property
     def is_abyssal_deadspace(self) -> bool:
         """Return True when this solar system is in abyssal deadspace, else False."""
-        return 32_000_000 <= self.id < 33_000_000
+        return self._ABYSSAL_ID_BEGIN <= self.id < self._ABYSSAL_ID_END
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         """Return related EveEntity category."""
         return EveEntity.CATEGORY_SOLAR_SYSTEM
 
-    def distance_to(self, destination: "EveSolarSystem") -> Optional[float]:
+    def distance_to(self, destination: "EveSolarSystem") -> float | None:
         """Calculates the distance in meters between the current and the given solar system
 
         Args:
@@ -350,9 +359,7 @@ class EveSolarSystem(EveUniverseEntityModel):
             + (destination.position_z - self.position_z) ** 2
         )
 
-    def route_to(
-        self, destination: "EveSolarSystem"
-    ) -> Optional[List["EveSolarSystem"]]:
+    def route_to(self, destination: "EveSolarSystem") -> list["EveSolarSystem"] | None:
         """Calculates the shortest route between the current and the given solar system
 
         Args:
@@ -379,7 +386,7 @@ class EveSolarSystem(EveUniverseEntityModel):
             for solar_system_id in path_ids
         ]
 
-    def jumps_to(self, destination: "EveSolarSystem") -> Optional[int]:
+    def jumps_to(self, destination: "EveSolarSystem") -> int | None:
         """Calculates the shortest route between the current and the given solar system
 
         Args:
@@ -404,7 +411,7 @@ class EveSolarSystem(EveUniverseEntityModel):
         return len(path_ids) - 1
 
     @staticmethod
-    def _calc_route_esi(origin_id: int, destination_id: int) -> Optional[List[int]]:
+    def _calc_route_esi(origin_id: int, destination_id: int) -> list[int] | None:
         """returns the shortest route between two given solar systems.
 
         Route is calculated by ESI
@@ -429,8 +436,8 @@ class EveSolarSystem(EveUniverseEntityModel):
             raise ex
 
     def nearest_celestial(
-        self, x: int, y: int, z: int, group_id: Optional[int] = None
-    ) -> Optional[NearestCelestial]:
+        self, x: int, y: int, z: int, group_id: int | None = None
+    ) -> NearestCelestial | None:
         """Determine nearest celestial to given coordinates as eveuniverse object.
 
         Args:
@@ -473,7 +480,7 @@ class EveSolarSystem(EveUniverseEntityModel):
         return result
 
     @classmethod
-    def _children(cls, enabled_sections: Optional[Set[str]] = None) -> dict:
+    def _children(cls, enabled_sections: set[str] | None = None) -> dict:
         enabled_sections = determine_effective_sections(enabled_sections)
         children = {}
         if cls.Section.PLANETS in enabled_sections:
@@ -485,21 +492,21 @@ class EveSolarSystem(EveUniverseEntityModel):
         return children
 
     @classmethod
-    def _disabled_fields(cls, enabled_sections: Optional[Set[str]] = None) -> set:
+    def _disabled_fields(cls, enabled_sections: set[str] | None = None) -> set:
         enabled_sections = determine_effective_sections(enabled_sections)
         if cls.Section.STARS not in enabled_sections:
             return {"eve_star"}
         return set()
 
     @classmethod
-    def _inline_objects(cls, enabled_sections: Optional[Set[str]] = None) -> dict:
+    def _inline_objects(cls, enabled_sections: set[str] | None = None) -> dict:
         if not enabled_sections or cls.Section.PLANETS not in enabled_sections:
             return {}
         return super()._inline_objects()
 
 
 class EveStar(EveUniverseEntityModel):
-    """A star in Eve Online"""
+    """A star in EVE Online"""
 
     age = models.BigIntegerField()
     eve_type = models.ForeignKey(
@@ -518,7 +525,7 @@ class EveStar(EveUniverseEntityModel):
 
 
 class EveStargate(EveUniverseEntityModel):
-    """A stargate in Eve Online"""
+    """A stargate in EVE Online"""
 
     destination_eve_stargate = models.OneToOneField(
         "EveStargate", on_delete=models.SET_DEFAULT, null=True, default=None, blank=True
@@ -569,7 +576,7 @@ class EveStargate(EveUniverseEntityModel):
 
 
 class EveStation(EveUniverseEntityModel):
-    """A space station in Eve Online"""
+    """A space station in EVE Online"""
 
     eve_race = models.ForeignKey(
         "EveRace",
@@ -620,6 +627,7 @@ class EveStation(EveUniverseEntityModel):
         load_order = 207
 
     @classmethod
+    @override
     def eve_entity_category(cls) -> str:
         return EveEntity.CATEGORY_STATION
 
@@ -629,9 +637,9 @@ class EveStation(EveUniverseEntityModel):
         *,
         parent_eve_data_obj: dict,
         parent_obj,
-        wait_for_children: bool,
-        enabled_sections: Iterable[str],
-        task_priority: Optional[int] = None,
+        wait_for_children: bool,  # noqa: ARG003
+        enabled_sections: Iterable[str],  # noqa: ARG003
+        task_priority: int | None = None,  # noqa: ARG003
     ) -> None:
         """updates_or_creates station service objects for EveStations"""
 

@@ -28,12 +28,10 @@ from ...transcript import (
     InputEntry,
     ToolResultEntry,
     TranscriptEntry,
-    entries_to_messages,
     entry_from_dict,
 )
 from ...types import JsonObject
 from ..errors import WebError, task_chat_read_only
-from ..followups import FollowupRequest
 from ..sse import (
     SessionCreatedData,
     SessionDeletedData,
@@ -43,7 +41,6 @@ from ..sse import (
 )
 from ..schemas import (
     ChatSessionInfo,
-    FollowupsResponse,
     ForkRequest,
     ForkResponse,
     GrantInfo,
@@ -73,6 +70,7 @@ from .routing import GuardedRoute
 from .serialization import (
     Run,
     export_md,
+    export_messages,
     export_txt,
     message_to_json_dict,
     origin_kind,
@@ -125,7 +123,9 @@ def _in_flight(snapshot: RunSnapshot) -> Run:
 # in the result's ``raw`` (plugins/subagents.py leg_started); a command (the
 # shell tool, workspace/tools.py) in its text, which tests/web pins.
 # By what the result names, not by call id: some providers reuse those.
-_COMMAND_STARTED = re.compile(r"started background process (\S+) ")
+_COMMAND_STARTED = re.compile(
+    r"(?:started background process|moved to background as process) (\S+) "
+)
 # The head of what such work sends the chat: a task's report or message, a
 # command's exit notice (plugins/subagents.py, web/processes.py).
 _WORK_SAYS = re.compile(r"\[(?:subagent (t\d+)|process (\S+)): ")
@@ -944,35 +944,13 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             ]
         )
 
-    @router.post(
-        "/api/sessions/{session_id}/followups", response_model=FollowupsResponse
-    )
-    async def suggest_followups(session_id: str) -> FollowupsResponse:
-        """Questions the user might ask next, for the UI's follow-up chips.
-
-        POST rather than GET like the sibling read-only routes: this spends
-        model tokens, so it must not look safe to prefetch or auto-retry.
-        Empty whenever the feature is off, no turn has been answered yet, or
-        the suggester declined — the UI then renders nothing.
-        """
-        meta = await store.get(session_id)
-        if meta is None:
-            raise WebError(404, "session_not_found", f"unknown session {session_id}")
-        request = FollowupRequest(
-            session_id=session_id,
-            agent=deps.agent_of(meta) or "",
-            messages=entries_to_messages(await session.load(session_id)),
-        )
-        return FollowupsResponse(followups=await deps.suggest_followups(request))
-
     @router.get("/api/sessions/{session_id}/export")
     async def export_session(
         session_id: str, format: str = Query("md", pattern="^(md|json|txt)$")
     ) -> Any:
         """Export a session as markdown, JSON, or plain text."""
         meta = await store.get(session_id)
-        entries = await session.load(session_id)
-        msgs = entries_to_messages(entries)
+        entries, msgs, answers = export_messages(await session.segments(session_id))
 
         if format == "json":
             # One per tool message, in order (see tool_result_flags).
@@ -984,9 +962,11 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
                     "agent": meta.agent if meta else None,
                     "messages": [
                         message_to_json_dict(
-                            m, flags=next(flags, None) if m.role == "tool" else None
+                            m,
+                            flags=next(flags, None) if m.role == "tool" else None,
+                            direct=i in answers,
                         )
-                        for m in msgs
+                        for i, m in enumerate(msgs)
                     ],
                 }
             )
@@ -994,7 +974,7 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
         filename = f"lovia-{session_id[:8]}.{format}"
         if format == "txt":
             return PlainTextResponse(
-                export_txt(msgs),
+                export_txt(msgs, answers=answers),
                 headers={"Content-Disposition": f"attachment; filename={filename}"},
             )
 
@@ -1003,6 +983,7 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
                 msgs,
                 title=(meta.title if meta else None) or "Chat",
                 session_id=session_id,
+                answers=answers,
             ),
             media_type="text/markdown",
             headers={"Content-Disposition": f"attachment; filename={filename}"},

@@ -43,6 +43,16 @@ class CreateVolumeRequestVolumeType(str, Enum, metaclass=StrEnumMeta):
         return str(self.value)
 
 
+class ListDedicatedPoolsRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
+    CREATED_AT_DESC = "created_at_desc"
+    CREATED_AT_ASC = "created_at_asc"
+    UPDATED_AT_DESC = "updated_at_desc"
+    UPDATED_AT_ASC = "updated_at_asc"
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
 class ListPlacementGroupsRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
     CREATED_AT_DESC = "created_at_desc"
     CREATED_AT_ASC = "created_at_asc"
@@ -128,6 +138,9 @@ class PrivateNetworkInterfaceStatus(str, Enum, metaclass=StrEnumMeta):
     ATTACHING = "attaching"
     DETACHING = "detaching"
     SYNCING = "syncing"
+    DELETING = "deleting"
+    DETACH_ERROR = "detach_error"
+    DELETE_ERROR = "delete_error"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -208,6 +221,9 @@ class ServerPrivateNetworkInterfaceStatus(str, Enum, metaclass=StrEnumMeta):
     ATTACHING = "attaching"
     DETACHING = "detaching"
     SYNCING = "syncing"
+    DELETING = "deleting"
+    DETACH_ERROR = "detach_error"
+    DELETE_ERROR = "delete_error"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -251,6 +267,7 @@ class ServerTypeAvailability(str, Enum, metaclass=StrEnumMeta):
     AVAILABLE = "available"
     LOW_STOCK = "low_stock"
     OUT_OF_STOCK = "out_of_stock"
+    UNAVAILABLE = "unavailable"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -489,11 +506,17 @@ class ServerTypeLimits:
 
 
 @dataclass
+class ServerTypeSpotInfo:
+    availability: ServerTypeAvailability
+
+
+@dataclass
 class ServerIP:
     id: str
     dynamic: bool
     status: ServerIPStatus
     default: bool
+    provisioned_address: str
 
 
 @dataclass
@@ -501,6 +524,11 @@ class CreateTemplateRequestPrivateNetworkTemplate:
     private_network_id: str
     """
     ID of the private network.
+    """
+
+    security_group_id: Optional[str] = None
+    """
+    ID of the security group for the private network.
     """
 
 
@@ -565,7 +593,7 @@ class SecurityGroupRuleConfig:
 
     position: int
     """
-    Position of the rule in the list.
+    Position of this rule in the rule list, starting at 1.
     """
 
     source_ports: Optional[SecurityGroupRulePortRange] = None
@@ -584,6 +612,11 @@ class SecurityGroup:
     id: str
     """
     Unique ID of the security group.
+    """
+
+    srn: str
+    """
+    The SRN of the security group.
     """
 
     name: str
@@ -683,10 +716,124 @@ class CreateServerRequestServerVolume:
 
 
 @dataclass
+class DedicatedPoolPhysicalHost:
+    id: str
+    """
+    The unique identifier of this physical host.
+    """
+
+
+@dataclass
+class DedicatedPoolServerType:
+    name: str
+    """
+    Name of the server type.
+    """
+
+    vcpu_count: int
+    """
+    Number of vCPUs.
+    """
+
+    gpu_count: int
+    """
+    Number of GPUs.
+    """
+
+    memory: int
+    """
+    Amount of memory.
+    """
+
+    architecture: ServerTypeArchitecture
+    """
+    Architecture of the server type.
+    """
+
+    availability: ServerTypeAvailability
+    """
+    Availability status of the server type.
+    """
+
+    end_of_service: bool
+    """
+    Whether the server type has reached end of service.
+    """
+
+    slots_available: int
+    """
+    Number of additional Instances of this type that can currently be started in this Dedicated Pool.
+    """
+
+    sku: str
+    """
+    The billing SKU for this server type.
+    """
+
+    limits: Optional[ServerTypeLimits] = None
+    """
+    Limits for the server type.
+    """
+
+    gpu_info: Optional[ServerTypeGpuInfo] = None
+    """
+    GPU information for the server type.
+    """
+
+
+@dataclass
+class DedicatedPoolSummary:
+    id: str
+    """
+    Unique ID of the Dedicated Pool.
+    """
+
+    srn: str
+    """
+    SRN of the Dedicated Pool.
+    """
+
+    organization_id: str
+    """
+    Organization ID the Dedicated Pool belongs to.
+    """
+
+    name: str
+    """
+    Name of the Dedicated Pool.
+    """
+
+    tags: list[str]
+    """
+    Tags associated with the Dedicated Pool.
+    """
+
+    zone: ScwZone
+    """
+    Zone of the Dedicated Pool.
+    """
+
+    created_at: Optional[datetime] = None
+    """
+    Creation timestamp of the Dedicated Pool.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Last update timestamp of the Dedicated Pool.
+    """
+
+
+@dataclass
 class PlacementGroup:
     id: str
     """
     Placement group unique ID.
+    """
+
+    srn: str
+    """
+    The SRN of the placement group.
     """
 
     project_id: str
@@ -701,7 +848,16 @@ class PlacementGroup:
 
     policy_type: PlacementGroupPolicyType
     """
-    Select the behavior of the placement group, either low_latency (group) or max_availability (spread).
+    The type determines how servers within the Placement Group (members) will be allocated, by constraining their location.
+
+With `low_latency`, the members are allocated as close to each other as possible.
+
+With `max_availability`, the members are spread across different physical hosts to maximize availability.
+    """
+
+    policy_respected: bool
+    """
+    Indicates if the constraints of the Placement Group are respected by all its members.
     """
 
     tags: list[str]
@@ -732,6 +888,11 @@ class PrivateNetworkInterfaceSummary:
     Unique ID of the private network interface.
     """
 
+    srn: str
+    """
+    The SRN of the private network interface.
+    """
+
     private_network_id: str
     """
     ID of the Private Network this interface is attached to.
@@ -745,6 +906,11 @@ class PrivateNetworkInterfaceSummary:
     server_id: str
     """
     ID of the Instance this interface is attached to.
+    """
+
+    security_group_id: str
+    """
+    ID of the security group associated with this interface.
     """
 
     mac_address: str
@@ -767,6 +933,11 @@ class PrivateNetworkInterfaceSummary:
     Tags associated with the private network interface.
     """
 
+    zone: ScwZone
+    """
+    Zone in which the network interface is located.
+    """
+
     created_at: Optional[datetime] = None
     """
     Creation timestamp of the private network interface.
@@ -783,6 +954,11 @@ class SecurityGroupSummary:
     id: str
     """
     Unique ID of the security group.
+    """
+
+    srn: str
+    """
+    The SRN of the security group.
     """
 
     name: str
@@ -828,6 +1004,11 @@ class SecurityGroupSummary:
     stateless: bool
     """
     True if the security group is stateless.
+    """
+
+    zone: ScwZone
+    """
+    Zone in which the security group is located.
     """
 
     created_at: Optional[datetime] = None
@@ -878,6 +1059,11 @@ class ServerType:
     Whether the server type has reached end of service.
     """
 
+    sku: str
+    """
+    The billing SKU for this server type.
+    """
+
     limits: Optional[ServerTypeLimits] = None
     """
     Limits for the server type.
@@ -888,12 +1074,22 @@ class ServerType:
     GPU information for the server type.
     """
 
+    spot_info: Optional[ServerTypeSpotInfo] = None
+    """
+    Availability status of the server type as a spot instance.
+    """
+
 
 @dataclass
 class ServerSummary:
     id: str
     """
     Unique ID of the server.
+    """
+
+    srn: str
+    """
+    The SRN of the server.
     """
 
     name: str
@@ -931,6 +1127,11 @@ class ServerSummary:
     Whether the server is in rescue mode.
     """
 
+    zone: ScwZone
+    """
+    Zone in which the server is located.
+    """
+
     placement_group_id: Optional[str] = None
     """
     ID of the placement group the server belongs to.
@@ -952,6 +1153,11 @@ class Snapshot:
     id: str
     """
     Unique ID of the snapshot.
+    """
+
+    srn: str
+    """
+    The SRN of the snapshot.
     """
 
     project_id: str
@@ -1020,6 +1226,11 @@ class TemplateSummary:
     id: str
     """
     Unique ID of the template.
+    """
+
+    srn: str
+    """
+    The SRN of the template.
     """
 
     name: str
@@ -1108,6 +1319,11 @@ class Volume:
     Unique ID of the volume.
     """
 
+    srn: str
+    """
+    The SRN of the volume.
+    """
+
     project_id: str
     """
     Project ID to which the volume belongs.
@@ -1171,6 +1387,12 @@ class ServerFilesystem:
 
 
 @dataclass
+class ServerMaintenanceInfo:
+    description: str
+    planned_start_at: Optional[datetime] = None
+
+
+@dataclass
 class ServerPrivateNetworkInterface:
     id: str
     private_network_id: str
@@ -1193,6 +1415,19 @@ class ServerPublicNetworkInterface:
 class ServerRDPPassword:
     encrypted_password: str
     rdp_ssh_key_id: str
+
+
+@dataclass
+class ServerRuntimeInfo:
+    spot: bool
+    """
+    True if the Instance is running as Spot.
+    """
+
+    physical_host_id: str
+    """
+    The unique identifier of the physical server hosting this Instance.
+    """
 
 
 @dataclass
@@ -1295,7 +1530,7 @@ class AttachServerIPRequest:
 
     move_allowed: bool
     """
-    Whether moving the IP is allowed.
+    When enabled, allows attaching the IP even if it is already attached to another server.
     """
 
     zone: Optional[ScwZone] = None
@@ -1417,6 +1652,11 @@ class CreatePrivateNetworkInterfaceRequest:
     ID of the Instance to attach the interface to.
     """
 
+    security_group_id: Optional[str] = None
+    """
+    ID of the security group to associate with the interface.
+    """
+
     ip_ids: Optional[list[str]] = field(default_factory=list)
     """
     List of IP IDs to attach to the interface.
@@ -1535,6 +1775,11 @@ class CreateServerRequest:
     ID of the placement group the server belongs to.
     """
 
+    dedicated_pool_id: Optional[str] = None
+    """
+    ID of the Dedicated Pool this server belongs to.
+    """
+
     volumes: Optional[list[CreateServerRequestServerVolume]] = field(
         default_factory=list
     )
@@ -1627,6 +1872,54 @@ class CreateTemplateRequest:
     windows_rdp_ssh_key_id: Optional[str] = None
     """
     IAM ID of the SSH key used to encrypt the Windows `Administrator` password for RDP use.
+    """
+
+
+@dataclass
+class DedicatedPool:
+    id: str
+    """
+    Unique ID of the Dedicated Pool.
+    """
+
+    srn: str
+    """
+    The SRN of the Dedicated Pool.
+    """
+
+    organization_id: str
+    """
+    Organization ID the Dedicated Pool belongs to.
+    """
+
+    name: str
+    """
+    The name of the Dedicated Pool.
+    """
+
+    tags: list[str]
+    """
+    Tags associated with the Dedicated Pool.
+    """
+
+    physical_hosts: list[DedicatedPoolPhysicalHost]
+    """
+    Physical hosts associated with the Dedicated Pool.
+    """
+
+    zone: ScwZone
+    """
+    Zone of the Dedicated Pool.
+    """
+
+    created_at: Optional[datetime] = None
+    """
+    Creation timestamp of the Dedicated Pool.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Last update timestamp of the Dedicated Pool.
     """
 
 
@@ -1757,6 +2050,19 @@ class DeleteUserDataRequest:
 
 
 @dataclass
+class DetachAndDeletePrivateNetworkInterfaceRequest:
+    private_network_interface_id: str
+    """
+    ID of the private network interface to detach and delete.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
 class DetachServerFileSystemRequest:
     server_id: str
     """
@@ -1820,6 +2126,19 @@ class DetachServerVolumeRequest:
     volume_id: str
     """
     ID of the volume to detach.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
+class GetDedicatedPoolRequest:
+    dedicated_pool_id: str
+    """
+    ID of the Dedicated Pool to retrieve.
     """
 
     zone: Optional[ScwZone] = None
@@ -1968,6 +2287,95 @@ class GetUserDataRequest:
 
 
 @dataclass
+class ListDedicatedPoolServerTypesRequest:
+    dedicated_pool_id: str
+    """
+    ID of the Dedicated Pool to list Instance types for.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    page_token: Optional[str] = None
+    """
+    Token for pagination.
+    """
+
+    page_size: Optional[int] = 0
+    """
+    Number of Instance types to return per page.
+    """
+
+
+@dataclass
+class ListDedicatedPoolServerTypesResponse:
+    server_types: list[DedicatedPoolServerType]
+    """
+    List of Instance types.
+    """
+
+    total_count: int
+    """
+    Total number of Instance types.
+    """
+
+    next_page_token: Optional[str] = None
+    """
+    Token for the next page.
+    """
+
+
+@dataclass
+class ListDedicatedPoolsRequest:
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    page_token: Optional[str] = None
+    """
+    Token for pagination.
+    """
+
+    page_size: Optional[int] = 0
+    """
+    Number of Dedicated Pools to return per page.
+    """
+
+    order_by: Optional[ListDedicatedPoolsRequestOrderBy] = (
+        ListDedicatedPoolsRequestOrderBy.CREATED_AT_DESC
+    )
+    """
+    Order in which to return Dedicated Pools.
+    """
+
+    organization_id: Optional[str] = None
+    """
+    Organization ID to filter Dedicated Pools by.
+    """
+
+
+@dataclass
+class ListDedicatedPoolsResponse:
+    dedicated_pools: list[DedicatedPoolSummary]
+    """
+    List of Dedicated Pools.
+    """
+
+    total_count: int
+    """
+    Total number of Dedicated Pools.
+    """
+
+    next_page_token: Optional[str] = None
+    """
+    Token for the next page.
+    """
+
+
+@dataclass
 class ListPlacementGroupsRequest:
     zone: Optional[ScwZone] = None
     """
@@ -2064,6 +2472,11 @@ class ListPrivateNetworkInterfacesRequest:
     Filter by server IDs.
     """
 
+    security_group_ids: Optional[list[str]] = field(default_factory=list)
+    """
+    Filter by security group IDs.
+    """
+
     private_network_ids: Optional[list[str]] = field(default_factory=list)
     """
     Filter by Private Network IDs.
@@ -2154,6 +2567,36 @@ class ListSecurityGroupsResponse:
     """
     Token for the next page.
     """
+
+
+@dataclass
+class ListServerCompatibleTypesRequest:
+    server_id: str
+    """
+    ID of the server.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    page_token: Optional[str] = None
+    """
+    Token for pagination.
+    """
+
+    page_size: Optional[int] = 0
+    """
+    Number of server types to return per page.
+    """
+
+
+@dataclass
+class ListServerCompatibleTypesResponse:
+    server_types: list[ServerType]
+    total_count: int
+    next_page_token: Optional[str] = None
 
 
 @dataclass
@@ -2249,6 +2692,11 @@ class ListServersRequest:
     placement_group_ids: Optional[list[str]] = field(default_factory=list)
     """
     Placement group IDs to filter servers.
+    """
+
+    dedicated_pool_ids: Optional[list[str]] = field(default_factory=list)
+    """
+    Filter servers associated with these Dedicated Pools.
     """
 
     private_network_ids: Optional[list[str]] = field(default_factory=list)
@@ -2514,6 +2962,11 @@ class PrivateNetworkInterface:
     Unique ID of the private network interface.
     """
 
+    srn: str
+    """
+    The SRN of the private network interface.
+    """
+
     private_network_id: str
     """
     ID of the Private Network this interface is attached to.
@@ -2527,6 +2980,11 @@ class PrivateNetworkInterface:
     server_id: str
     """
     ID of the Instance this interface is attached to.
+    """
+
+    security_group_id: str
+    """
+    ID of the security group associated with this interface.
     """
 
     mac_address: str
@@ -2547,6 +3005,11 @@ class PrivateNetworkInterface:
     tags: list[str]
     """
     Tags associated with the private network interface.
+    """
+
+    zone: ScwZone
+    """
+    Zone in which the network interface is located.
     """
 
     created_at: Optional[datetime] = None
@@ -2658,6 +3121,11 @@ class Server:
     Unique ID of the server.
     """
 
+    srn: str
+    """
+    The SRN of the server.
+    """
+
     name: str
     """
     Name of the server.
@@ -2723,6 +3191,11 @@ class Server:
     ID of the placement group the server belongs to.
     """
 
+    dedicated_pool_id: Optional[str] = None
+    """
+    ID of the Dedicated Pool the server belongs to.
+    """
+
     created_at: Optional[datetime] = None
     """
     Creation timestamp of the server.
@@ -2746,6 +3219,16 @@ class Server:
     public_network_interface: Optional[ServerPublicNetworkInterface] = None
     """
     Public network interface of the server.
+    """
+
+    runtime_info: Optional[ServerRuntimeInfo] = None
+    """
+    Runtime information of this server, only available only when it is running.
+    """
+
+    maintenance_info: Optional[ServerMaintenanceInfo] = None
+    """
+    Maintenance information of this server, only available when there is a planned maintenance on this server.
     """
 
 
@@ -2883,6 +3366,19 @@ class StartServerRequest:
 
 
 @dataclass
+class StartSpotServerRequest:
+    server_id: str
+    """
+    ID of the server to start as spot instance.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+
+@dataclass
 class StopAndDeleteServerRequest:
     server_id: str
     """
@@ -2930,6 +3426,11 @@ class Template:
     id: str
     """
     Unique ID of the template.
+    """
+
+    srn: str
+    """
+    The SRN of the template.
     """
 
     name: str
@@ -3009,6 +3510,29 @@ class Template:
 
 
 @dataclass
+class UpdateDedicatedPoolRequest:
+    dedicated_pool_id: str
+    """
+    ID of the Dedicated Pool to update.
+    """
+
+    zone: Optional[ScwZone] = None
+    """
+    Zone to target. If none is passed will use default zone from the config.
+    """
+
+    name: Optional[str] = None
+    """
+    New name for the Dedicated Pool.
+    """
+
+    tags: Optional[list[str]] = field(default_factory=list)
+    """
+    New tags for the Dedicated Pool.
+    """
+
+
+@dataclass
 class UpdatePlacementGroupRequest:
     placement_group_id: str
     """
@@ -3048,6 +3572,11 @@ class UpdatePrivateNetworkInterfaceRequest:
     zone: Optional[ScwZone] = None
     """
     Zone to target. If none is passed will use default zone from the config.
+    """
+
+    security_group_id: Optional[str] = None
+    """
+    New security group ID to associate with the interface.
     """
 
     tags: Optional[list[str]] = field(default_factory=list)
@@ -3200,6 +3729,11 @@ class UpdateServerRequest:
     placement_group_id: Optional[str] = None
     """
     New placement group ID.
+    """
+
+    dedicated_pool_id: Optional[str] = None
+    """
+    New Dedicated Pool ID.
     """
 
     rescue_mode: Optional[bool] = False

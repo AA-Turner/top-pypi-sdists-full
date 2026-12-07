@@ -1,0 +1,527 @@
+"""Client and concurrency-safe startup for the Session process server."""
+
+import errno
+import os
+import secrets
+import socket
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import cast
+
+from .backend import ProcessBackend, helper_python_command
+
+if os.name == "nt":
+    from .windows import WindowsProcessBackend
+
+    _PROCESS_BACKEND: ProcessBackend = WindowsProcessBackend()
+else:
+    from .posix import PosixProcessBackend
+
+    _PROCESS_BACKEND = PosixProcessBackend()
+
+from .protocol import (
+    MAX_FRAME_BYTES,
+    PROCESS_CLIENT_CONNECT_TIMEOUT_SECONDS,
+    PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
+    PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS,
+    PROCESS_FINALIZE_SECONDS,
+    PROCESS_SERVER_MARKER,
+    PROCESS_SERVER_TOKEN_ENV,
+    PROCESS_STOP_GRACE_SECONDS,
+    PROTOCOL_VERSION,
+    BackgroundProcessOperation,
+    Endpoint,
+    Handshake,
+    JsonObject,
+    JsonValue,
+    ProcessProtocolError,
+    decode_frame,
+    encode_frame,
+    operation_for_server,
+    process_lifecycle_lock_timeout_seconds,
+    process_shutdown_response_timeout_seconds,
+    require_object,
+    require_str,
+    speaks_protocol_version,
+)
+from .store import ProcessStore, read_json, resolve_state_directory
+
+# The directory that holds this helper's `mistralai` package: in a sandbox, where the host
+# installed the helper.
+_PACKAGE_ROOT = Path(__file__).absolute().parents[__name__.count(".")]
+
+
+class ProcessServerError(ProcessProtocolError):
+    """A typed failure returned by the process server."""
+
+
+class _ConnectionRefusedDuringConnectError(ConnectionRefusedError):
+    pass
+
+
+class ProcessClient:
+    """Connect to one Session server, starting it only when no live server exists."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        bundle_digest: str,
+        state_root: str | Path | None = None,
+        protocol_version: int = PROTOCOL_VERSION,
+        startup_timeout_seconds: float = PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS,
+        connect_timeout_seconds: float = PROCESS_CLIENT_CONNECT_TIMEOUT_SECONDS,
+        response_timeout_seconds: float = PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
+        process_limit: int = 8,
+    ) -> None:
+        if process_limit < 1:
+            raise ValueError("process_limit must be positive")
+        self.session_id = session_id
+        self.bundle_digest = bundle_digest
+        self.state_root = Path(state_root) if state_root is not None else None
+        self.protocol_version = protocol_version
+        self.startup_timeout_seconds = startup_timeout_seconds
+        self.connect_timeout_seconds = connect_timeout_seconds
+        self.response_timeout_seconds = response_timeout_seconds
+        self.process_limit = process_limit
+        self.state_directory = resolve_state_directory(session_id, state_root)
+        self.endpoint_path = self.state_directory.path / "endpoint.json"
+
+    def handshake(self) -> Handshake:
+        result = self._send_after_ready(
+            lambda _endpoint: {
+                "type": "handshake",
+                "sessionId": self.session_id,
+                "protocolVersion": self.protocol_version,
+            },
+        )
+        return Handshake.from_json(result)
+
+    def request(self, operation: BackgroundProcessOperation, payload: JsonObject) -> JsonObject:
+        result = self._send_after_ready(
+            lambda endpoint: self._operation_frame(endpoint, operation, payload),
+            response_timeout=self._operation_timeout(operation, payload),
+        )
+        return require_object(result, f"{operation} response")
+
+    def _operation_frame(
+        self,
+        endpoint: Endpoint,
+        operation: BackgroundProcessOperation,
+        payload: JsonObject,
+    ) -> JsonObject:
+        protocol_version = self.protocol_version
+        if protocol_version == PROTOCOL_VERSION:
+            protocol_version, payload = operation_for_server(
+                endpoint.protocol_version, operation, payload
+            )
+        return {
+            "type": "operation",
+            "sessionId": self.session_id,
+            "protocolVersion": protocol_version,
+            "operation": operation,
+            "payload": payload,
+        }
+
+    def _send_after_ready(
+        self,
+        build_frame: Callable[[Endpoint], JsonObject],
+        *,
+        response_timeout: float | None = None,
+    ) -> JsonValue:
+        can_retry = True
+        while True:
+            endpoint = self._connect_or_start()
+            request = {**build_frame(endpoint), "token": endpoint.token}
+            try:
+                return self._send(
+                    endpoint,
+                    request,
+                    response_timeout=response_timeout,
+                )
+            except _ConnectionRefusedDuringConnectError:
+                self._remove_endpoint_if_matches(endpoint)
+                if not can_retry:
+                    raise
+                can_retry = False
+
+    def shutdown(self, start_nonce: str | None = None) -> JsonObject:
+        with self._startup_lock():
+            try:
+                endpoint = self._read_endpoint()
+            except ProcessProtocolError:
+                if not self._remove_endpoint_if_server_unowned(None):
+                    raise
+                return self._shutdown_without_live_server(start_nonce)
+            if endpoint is None:
+                return self._shutdown_without_live_server(start_nonce)
+            try:
+                handshake = self._frozen_handshake_endpoint(endpoint)
+                expected_nonce = start_nonce or handshake.start_nonce
+                result = self._send(
+                    endpoint,
+                    {
+                        "type": "shutdown",
+                        "token": endpoint.token,
+                        "sessionId": self.session_id,
+                        "protocolVersion": self.protocol_version,
+                        "startNonce": expected_nonce,
+                    },
+                    response_timeout=process_shutdown_response_timeout_seconds(
+                        endpoint.process_limit,
+                        self.response_timeout_seconds,
+                    ),
+                )
+                response = require_object(result, "shutdown response")
+            except _ConnectionRefusedDuringConnectError:
+                self._remove_endpoint_if_matches(endpoint)
+                return self._shutdown_without_live_server(start_nonce)
+            except ProcessProtocolError as error:
+                if isinstance(error, ProcessServerError):
+                    raise
+                raise ProcessServerError(
+                    "process_server_shutdown_unconfirmed",
+                    "process server returned an invalid shutdown response",
+                    details={"causeCode": error.code},
+                ) from error
+            deadline = time.monotonic() + self.startup_timeout_seconds
+            while self.endpoint_path.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return response
+
+    def _connect_or_start(self) -> Endpoint:
+        try:
+            endpoint = self._read_endpoint()
+        except ProcessProtocolError:
+            endpoint = None
+        if endpoint is not None:
+            try:
+                self._handshake_endpoint(endpoint)
+                return endpoint
+            except (OSError, ProcessProtocolError) as error:
+                if _is_incompatible_server(error):
+                    raise
+                if not self._remove_endpoint_if_server_absent(endpoint, error):
+                    raise
+
+        with self._startup_lock():
+            try:
+                endpoint = self._read_endpoint()
+            except ProcessProtocolError:
+                self.endpoint_path.unlink(missing_ok=True)
+                endpoint = None
+            if endpoint is not None:
+                try:
+                    self._handshake_endpoint(endpoint)
+                    return endpoint
+                except (OSError, ProcessProtocolError) as error:
+                    if _is_incompatible_server(error):
+                        raise
+                    if not self._remove_endpoint_if_server_absent(endpoint, error):
+                        raise
+            process = self._spawn_server()
+            try:
+                deadline = time.monotonic() + self.startup_timeout_seconds
+                last_error: OSError | ProcessProtocolError | None = None
+                while time.monotonic() < deadline:
+                    try:
+                        endpoint = self._read_endpoint()
+                    except ProcessProtocolError as error:
+                        last_error = error
+                        endpoint = None
+                    if endpoint is not None:
+                        try:
+                            self._handshake_endpoint(endpoint)
+                            return endpoint
+                        except (OSError, ProcessProtocolError) as error:
+                            if _is_incompatible_server(error):
+                                raise
+                            last_error = error
+                    if process.poll() is not None:
+                        break
+                    time.sleep(0.02)
+                details: JsonObject = {"serverLog": self._server_log_tail()}
+                if last_error is not None:
+                    details["lastError"] = str(last_error)
+                raise ProcessServerError(
+                    "process_server_start_failed",
+                    "process server did not become ready",
+                    details=details,
+                )
+            except BaseException:
+                self._terminate_startup_candidate(process)
+                self._remove_candidate_endpoint(process.pid)
+                raise
+
+    @contextmanager
+    def _startup_lock(self) -> Iterator[None]:
+        try:
+            endpoint_hint = self._read_endpoint()
+        except ProcessProtocolError:
+            endpoint_hint = None
+        process_limit = self.process_limit
+        if endpoint_hint is not None:
+            process_limit = max(process_limit, endpoint_hint.process_limit)
+
+        startup_lock = self.state_directory.path / "startup.lock"
+        descriptor = os.open(startup_lock, os.O_RDWR | os.O_CREAT, 0o600)
+        timeout_seconds = process_lifecycle_lock_timeout_seconds(
+            process_limit,
+            self.connect_timeout_seconds,
+            self.response_timeout_seconds,
+            self.startup_timeout_seconds,
+        )
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            while True:
+                try:
+                    _PROCESS_BACKEND.lock_file(descriptor, blocking=False)
+                    break
+                except BlockingIOError as error:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ProcessServerError(
+                            "process_server_startup_lock_timeout",
+                            "timed out waiting for the process-server startup lock",
+                            details={"timeoutSeconds": timeout_seconds},
+                        ) from error
+                    time.sleep(min(0.01, remaining))
+            yield
+        finally:
+            os.close(descriptor)
+
+    def _shutdown_without_live_server(self, start_nonce: str | None) -> JsonObject:
+        store = ProcessStore(self.state_directory.path, self.session_id)
+        confirmed_nonce = store.confirmed_shutdown_nonce
+        if start_nonce is not None and start_nonce != confirmed_nonce:
+            confirmed_nonce = None
+        if confirmed_nonce is None:
+            store.recover()
+        return {"shutdown": True, "startNonce": confirmed_nonce or ""}
+
+    def _remove_endpoint_if_matches(self, endpoint: Endpoint) -> None:
+        try:
+            current_endpoint = self._read_endpoint()
+        except ProcessProtocolError:
+            return
+        if current_endpoint == endpoint:
+            self.endpoint_path.unlink(missing_ok=True)
+
+    def _remove_endpoint_if_server_absent(
+        self,
+        endpoint: Endpoint,
+        error: OSError | ProcessProtocolError,
+    ) -> bool:
+        if isinstance(error, _ConnectionRefusedDuringConnectError):
+            self._remove_endpoint_if_matches(endpoint)
+            return True
+
+        return self._remove_endpoint_if_server_unowned(endpoint)
+
+    def _remove_endpoint_if_server_unowned(self, endpoint: Endpoint | None) -> bool:
+        lifetime_lock = self.state_directory.path / "server.lock"
+        try:
+            descriptor = os.open(lifetime_lock, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            return False
+        try:
+            try:
+                _PROCESS_BACKEND.lock_file(descriptor, blocking=False)
+            except OSError:
+                return False
+            if endpoint is None:
+                self.endpoint_path.unlink(missing_ok=True)
+            else:
+                self._remove_endpoint_if_matches(endpoint)
+            return True
+        finally:
+            os.close(descriptor)
+
+    def _spawn_server(self) -> subprocess.Popen[bytes]:
+        token = secrets.token_urlsafe(32)
+        server_arguments = [
+            PROCESS_SERVER_MARKER,
+            "--session-id",
+            self.session_id,
+            "--bundle-digest",
+            self.bundle_digest,
+            "--process-limit",
+            str(self.process_limit),
+        ]
+        if self.state_root is not None:
+            server_arguments.extend(("--state-root", str(self.state_root)))
+        # The server imports the same helper copy as this client: an isolated interpreter
+        # (`-I`) does not see the directory a sandbox installed the helper in. Where the root is
+        # already on the path, as site-packages is for an installed wheel, it keeps its place
+        # after the standard library.
+        bootstrap = (
+            "import sys\n"
+            f"root = {str(_PACKAGE_ROOT)!r}\n"
+            "if root not in sys.path:\n"
+            "    sys.path.insert(0, root)\n"
+            "from mistralai.vibe.harness.sandbox_helpers.processes import server\n"
+            "raise SystemExit(server.main())"
+        )
+        command = helper_python_command("-c", bootstrap, *server_arguments)
+        environment = os.environ.copy()
+        environment[PROCESS_SERVER_TOKEN_ENV] = token
+        log_path = self.state_directory.path / "server.log"
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        creation_flags = 0
+        if os.name == "nt":
+            creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+                subprocess, "DETACHED_PROCESS", 0
+            )
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=descriptor,
+                stderr=subprocess.STDOUT,
+                env=environment,
+                close_fds=True,
+                start_new_session=os.name != "nt",
+                creationflags=creation_flags,
+            )
+        finally:
+            os.close(descriptor)
+        return process
+
+    def _handshake_endpoint(self, endpoint: Endpoint) -> Handshake:
+        handshake = self._frozen_handshake_endpoint(endpoint)
+        # The client talks to a server of any version it speaks, so their limits must match.
+        speaks_server_version = handshake.protocol_version == self.protocol_version or (
+            self.protocol_version == PROTOCOL_VERSION
+            and speaks_protocol_version(handshake.protocol_version)
+        )
+        if speaks_server_version and endpoint.process_limit != self.process_limit:
+            raise ProcessServerError(
+                "incompatible_process_server",
+                "running process server uses a different process limit",
+                details={
+                    "clientProcessLimit": self.process_limit,
+                    "serverProcessLimit": endpoint.process_limit,
+                    "startNonce": handshake.start_nonce,
+                },
+            )
+        return handshake
+
+    def _frozen_handshake_endpoint(self, endpoint: Endpoint) -> Handshake:
+        result = self._send(
+            endpoint,
+            {
+                "type": "handshake",
+                "token": endpoint.token,
+                "sessionId": self.session_id,
+                "protocolVersion": self.protocol_version,
+            },
+        )
+        return Handshake.from_json(result)
+
+    def _send(
+        self,
+        endpoint: Endpoint,
+        frame: JsonObject,
+        *,
+        response_timeout: float | None = None,
+    ) -> JsonValue:
+        try:
+            connection = socket.create_connection(
+                (endpoint.host, endpoint.port),
+                timeout=self.connect_timeout_seconds,
+            )
+        except TimeoutError as error:
+            raise ProcessServerError(
+                "process_server_connect_timeout",
+                "timed out connecting to the process server",
+            ) from error
+        except OSError as error:
+            if isinstance(error, ConnectionRefusedError) or error.errno == errno.ECONNREFUSED:
+                raise _ConnectionRefusedDuringConnectError(error.errno, str(error)) from error
+            raise
+        with connection:
+            connection.settimeout(response_timeout or self.response_timeout_seconds)
+            connection.sendall(encode_frame(frame))
+            response_file = connection.makefile("rb")
+            try:
+                raw = response_file.readline(MAX_FRAME_BYTES + 2)
+            except TimeoutError as error:
+                raise ProcessServerError(
+                    "process_server_response_timeout",
+                    "timed out waiting for the process server",
+                ) from error
+        if not raw or not raw.endswith(b"\n") or len(raw) > MAX_FRAME_BYTES + 1:
+            raise ProcessProtocolError(
+                "invalid_process_server_response",
+                "process-server response is missing or exceeds the frame limit",
+            )
+        response = decode_frame(raw[:-1])
+        if response.get("ok") is True:
+            return cast(JsonValue, response.get("result"))
+        error = require_object(response.get("error"), "process-server error")
+        details_value = error.get("details")
+        details = cast(JsonObject, details_value) if isinstance(details_value, dict) else {}
+        raise ProcessServerError(
+            require_str(error, "code"),
+            require_str(error, "message"),
+            details=details,
+        )
+
+    def _read_endpoint(self) -> Endpoint | None:
+        try:
+            return Endpoint.from_json(read_json(self.endpoint_path))
+        except FileNotFoundError:
+            return None
+        except ProcessProtocolError as error:
+            if not self.endpoint_path.exists():
+                return None
+            raise error
+
+    def _server_log_tail(self) -> str:
+        try:
+            return (self.state_directory.path / "server.log").read_text(
+                encoding="utf-8", errors="replace"
+            )[-4_000:]
+        except OSError:
+            return ""
+
+    def _operation_timeout(
+        self,
+        operation: BackgroundProcessOperation,
+        payload: JsonObject,
+    ) -> float:
+        if operation in {"process_output", "process_wait"}:
+            wait_ms = payload.get("waitMs", 0)
+            if isinstance(wait_ms, int) and not isinstance(wait_ms, bool):
+                return max(self.response_timeout_seconds, wait_ms / 1000 + 1)
+        if operation == "process_stop":
+            return max(
+                self.response_timeout_seconds,
+                2 * PROCESS_STOP_GRACE_SECONDS + PROCESS_FINALIZE_SECONDS + 1,
+            )
+        return self.response_timeout_seconds
+
+    def _terminate_startup_candidate(self, process: subprocess.Popen[bytes]) -> None:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=1)
+
+    def _remove_candidate_endpoint(self, process_id: int) -> None:
+        try:
+            endpoint = self._read_endpoint()
+        except ProcessProtocolError:
+            self.endpoint_path.unlink(missing_ok=True)
+            return
+        if endpoint is not None and endpoint.server_pid == process_id:
+            self.endpoint_path.unlink(missing_ok=True)
+
+
+def _is_incompatible_server(error: BaseException) -> bool:
+    return isinstance(error, ProcessProtocolError) and error.code == "incompatible_process_server"

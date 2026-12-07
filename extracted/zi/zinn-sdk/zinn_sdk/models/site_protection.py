@@ -48,6 +48,9 @@ class SiteProtection:
             password_protection_permitted (bool): Whether the package type includes password-protected directories.
             malware_scan_permitted (bool): Whether the package type includes the vendor's malware scan — the capability
                 behind `scanSite` on this deploy target.
+            apply_pending (bool): `true` while a save of the address list, the country rule or the hotlink rules is still
+                being written to the server. The fields above already show what was asked for; poll this read until it clears.
+            apply_error (str): The last save the server refused, in its own sentence; empty when none.
     """
 
     countries: list[str]
@@ -63,6 +66,8 @@ class SiteProtection:
     directories: list[SiteProtectedDirectory]
     password_protection_permitted: bool
     malware_scan_permitted: bool
+    apply_pending: bool
+    apply_error: str
 
     def to_dict(self) -> dict[str, Any]:
         countries = self.countries
@@ -95,6 +100,10 @@ class SiteProtection:
 
         malware_scan_permitted = self.malware_scan_permitted
 
+        apply_pending = self.apply_pending
+
+        apply_error = self.apply_error
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -112,6 +121,8 @@ class SiteProtection:
                 "directories": directories,
                 "password_protection_permitted": password_protection_permitted,
                 "malware_scan_permitted": malware_scan_permitted,
+                "apply_pending": apply_pending,
+                "apply_error": apply_error,
             }
         )
 
@@ -158,6 +169,10 @@ class SiteProtection:
 
         malware_scan_permitted = d.pop("malware_scan_permitted")
 
+        apply_pending = d.pop("apply_pending")
+
+        apply_error = d.pop("apply_error")
+
         site_protection = cls(
             countries=countries,
             countries_allow_only=countries_allow_only,
@@ -172,6 +187,8 @@ class SiteProtection:
             directories=directories,
             password_protection_permitted=password_protection_permitted,
             malware_scan_permitted=malware_scan_permitted,
+            apply_pending=apply_pending,
+            apply_error=apply_error,
         )
 
         return site_protection

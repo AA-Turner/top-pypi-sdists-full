@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-import json
-import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+
+from tkv.route_spec import model_config, text_config
 
 #: Lanes a latent is split across in the decode kernel — the axis
 #: ``TQ_VEC_SIZE`` counts channels per lane over.
@@ -47,6 +47,7 @@ class MlaBakeEntry:
 
 def mla_geometry(cfg: Mapping[str, Any], *, tensor_parallel_size: int) -> MlaGeometry | None:
     "Return MLA geometry from an HF config, or None if unsupported."
+    cfg = text_config(cfg)
     lora = cfg.get("kv_lora_rank")
     rope = cfg.get("qk_rope_head_dim")
     num_heads = cfg.get("num_attention_heads")
@@ -69,12 +70,8 @@ def mla_geometry(cfg: Mapping[str, Any], *, tensor_parallel_size: int) -> MlaGeo
 
 def mla_geometry_from_model(model_path: str, *, tensor_parallel_size: int) -> MlaGeometry | None:
     """:func:`mla_geometry` over the ``config.json`` at ``model_path``."""
-    cfg_path = os.path.join(model_path, "config.json")
-    if not os.path.isfile(cfg_path):
-        return None
-    with open(cfg_path) as fh:
-        cfg = json.load(fh)
-    return mla_geometry(cfg, tensor_parallel_size=tensor_parallel_size)
+    cfg = model_config(model_path)
+    return None if cfg is None else mla_geometry(cfg, tensor_parallel_size=tensor_parallel_size)
 
 
 def mla_bake_entries(

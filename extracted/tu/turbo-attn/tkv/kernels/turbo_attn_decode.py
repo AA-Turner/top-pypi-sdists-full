@@ -56,6 +56,7 @@ from tkv.kernels.loaders.registry import (
 )
 from tkv.kernels.reduce_epilogue import ReduceEpilogue, epilogue_operands, finish_epilogue
 from tkv.rel_bias import RelBias, prepare_rel_bias, rel_bias_form, require_rel_bias_alone
+from tkv.route_spec import LayerRouteSpec
 
 ensure_cuda_home()
 _unified_splitk_cache: dict = {}
@@ -587,15 +588,14 @@ def mma_precision_defines(wide: bool = False, bypass: bool = False) -> dict:
     return {"TQ_MMA_FAST": int(mma_fast(wide, bypass))}
 
 
-#: The stream-K GQA verify partitions the whole batch, so adding a sequence
-#: can move another sequence's reduction boundaries. Keep production on the
-#: split body until the ragged and accept-invariant contracts hold (#2548).
-#: Benchmarks can request either body or use None for the measured crossover.
-_VERIFY_STREAMK_GQA: bool | None = False
+#: Pins the stream-K GQA verify (``_turbo_attn_verify_packed.cuh``) on or off for a
+#: bench or test that times or checks one body; None lets :func:`verify_streamk_gqa`
+#: decide from the card's measured wins (:data:`_VERIFY_STREAMK_K_BY_CARD`).
+_VERIFY_STREAMK_GQA: bool | None = None
 
 
 @lru_cache(maxsize=1)
-def _build_capabilities() -> tuple[tuple[int, int], ...]:
+def build_capabilities() -> tuple[tuple[int, int], ...]:
     "The (major, minor) of every architecture this process's kernels are built for."
     from tkv.kernels._jit_common import resolve_archs
 
@@ -606,19 +606,125 @@ def _build_capabilities() -> tuple[tuple[int, int], ...]:
     return tuple((int(a[:-1]), int(a[-1])) for a in archs)
 
 
-def verify_streamk_gqa(vec_size: int) -> bool:
-    """Whether a narrow tensor-core verify build at this head dim is the stream-K GQA
-    body: every architecture of the build has a stream-K crossover timed for the head
-    dim (:data:`_VERIFY_STREAMK_MAX_K_BY_ARCH`), which it has only where that body beat
-    the split body in every timed cell."""
-    if _VERIFY_STREAMK_GQA is not None:
-        return bool(_VERIFY_STREAMK_GQA)
-    head_dim = 32 * int(vec_size)
-    caps = _build_capabilities()
+def _device_name_cached(device: torch.device) -> str:
+    "``torch.cuda.get_device_name(device)``, once per device index."
+    if torch.compiler.is_compiling():
+        return str(torch.cuda.get_device_name(device))
+    idx = device.index if device.index is not None else torch.cuda.current_device()
+    name = _DEVICE_NAME_CACHE.get(idx)
+    if name is None:
+        name = _DEVICE_NAME_CACHE[idx] = str(torch.cuda.get_device_name(idx))
+    return name
+
+
+_DEVICE_NAME_CACHE: dict[int, str] = {}
+
+
+def device_card(device=None) -> tuple[tuple[int, int], str] | None:
+    """``(compute capability, device name)`` of ``device`` (default: the current CUDA
+    device), the key of the per-card verify tables (as :class:`LayerRouteSpec`
+    carries it); None off CUDA."""
+    if not torch.cuda.is_available():
+        return None
+    dev = (
+        torch.device("cuda", torch.cuda.current_device())
+        if device is None
+        else torch.device(device)
+    )
+    if dev.type != "cuda":
+        return None
+    if dev.index is None:
+        dev = torch.device("cuda", torch.cuda.current_device())
+    return _capability_cached(dev), _device_name_cached(dev)
+
+
+def verify_streamk_ks(
+    capability: tuple[int, int] | None, device_name: str | None, head_dim: int, ring: int
+) -> frozenset[int]:
+    """The speculative-token counts at which the stream-K GQA verify serves on this
+    card (:data:`_VERIFY_STREAMK_K_BY_CARD`). A card of a timed architecture that was
+    not timed itself gets only what every timed card of the architecture won."""
+    if capability is None:
+        return frozenset()
+    rows = _VERIFY_STREAMK_K_BY_CARD.get((int(capability[0]), int(capability[1])), {})
+    key = (int(head_dim), bool(ring))
+    if device_name in rows:
+        return rows[device_name].get(key, frozenset())
+    sets = [row.get(key, frozenset()) for row in rows.values()]
+    return frozenset.intersection(*sets) if sets else frozenset()
+
+
+def _streamk_shape_ok(vec_size: int, block_m: int) -> bool:
+    # Invariance modes are bit contracts (a verify row equal to its decode, to its
+    # uniform launch); the stream-K walk partitions the whole batch, so it holds
+    # them only to rounding.
+    f = tkv_flags()
     return (
         int(vec_size) < _WIDE_MMA_VEC
-        and bool(caps)
-        and all(_VERIFY_STREAMK_MAX_K_BY_ARCH.get(c, {}).get(head_dim, 0) > 0 for c in caps)
+        and int(block_m) > 1
+        and not (f.accept_invariant or f.tile_width_invariant)
+    )
+
+
+def verify_streamk_on(
+    vec_size: int,
+    block_m: int,
+    *,
+    ring: int,
+    capability: tuple[int, int] | None,
+    device_name: str | None,
+) -> bool:
+    """Whether a verify of ``block_m`` rows at this head dim is the stream-K GQA body
+    on the card ``(capability, device_name)``: ``k = block_m - 1`` is one it won there."""
+    if _VERIFY_STREAMK_GQA is not None:
+        return bool(_VERIFY_STREAMK_GQA)
+    return _streamk_shape_ok(vec_size, block_m) and (int(block_m) - 1) in verify_streamk_ks(
+        capability, device_name, 32 * int(vec_size), ring
+    )
+
+
+def verify_streamk_gqa(vec_size: int, block_m: int, *, ring: int = 0, device=None) -> bool:
+    """:func:`verify_streamk_on` for ``device`` (default: the current CUDA device)."""
+    card = device_card(device)
+    cap, name = card if card is not None else (None, None)
+    return verify_streamk_on(vec_size, block_m, ring=ring, capability=cap, device_name=name)
+
+
+def timed_devices(capability: tuple[int, int] | None) -> tuple[str | None, ...]:
+    """The names of this architecture's timed cards, then None for any other card of
+    it: every card a bake for the architecture serves (:data:`_VERIFY_STREAMK_K_BY_CARD`)."""
+    if capability is None:
+        return (None,)
+    return (*_VERIFY_STREAMK_K_BY_CARD.get((int(capability[0]), int(capability[1])), {}), None)
+
+
+def verify_streamk_builds(
+    vec_size: int, block_m: int, *, ring: int, capability: tuple[int, int] | None
+) -> tuple[bool, ...]:
+    """Every stream-K choice (:func:`verify_streamk_on`) a card of this architecture
+    makes for the verify, timed or not: what a bake for the architecture builds."""
+    if _VERIFY_STREAMK_GQA is not None:
+        return (bool(_VERIFY_STREAMK_GQA),)
+    if capability is None or not _streamk_shape_ok(vec_size, block_m):
+        return (False,)
+    choices = {
+        verify_streamk_on(vec_size, block_m, ring=ring, capability=capability, device_name=name)
+        for name in timed_devices(capability)
+    }
+    return tuple(sorted(choices))
+
+
+def verify_streamk_spec(spec: LayerRouteSpec, block_m: int) -> bool:
+    """Whether some card and ring the layer's spec leaves open (a bake's) takes the
+    stream-K verify of ``block_m`` rows; a boot's spec names both, so this is its route."""
+    rings = (0, 1) if spec.ring_w is None else (int(bool(spec.ring_w)),)
+    names = timed_devices(spec.capability) if spec.device_name is None else (spec.device_name,)
+    return any(
+        verify_streamk_on(
+            spec.vec_size, block_m, ring=rg, capability=spec.capability, device_name=name
+        )
+        for rg in rings
+        for name in names
     )
 
 
@@ -644,16 +750,38 @@ _VERIFY_MMA_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
     (8, 0): {64: 1, 128: 2, 256: 3, 512: 0},
     (8, 9): {64: 0, 128: 3, 256: 0, 512: 3},
 }
-#: The same crossover where the verify build is the stream-K GQA body (the
-#: packed body at head_dim <= 256; :func:`verify_streamk_gqa`), as the widest
-#: ``k`` it wins in every cell rather than on the mean: a single served shape
-#: must never get slower. An entry above 0 also makes that body the build's
-#: verify at the head dim, so one is set only where the body beat the split
-#: body in every timed cell too (sm_89, RTX 4090, benchmarks/gqa_gate: at
-#: head_dim 64 it loses at batch 1, k1 and k3). An architecture not listed
-#: keeps the split body and :data:`_VERIFY_MMA_MAX_K_BY_ARCH`.
-_VERIFY_STREAMK_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
-    (8, 9): {64: 0, 128: 3, 256: 3, 512: 3},
+#: Where the stream-K GQA verify (the packed body at head_dim <= 256) serves, per
+#: card: GPU architecture -> device name -> ``(head_dim, ring) -> k``. A ``k`` is
+#: listed only where that body beat BOTH the split tensor-core body and the int8
+#: prefill route in every timed cell, in two no-JIT passes: a single served shape
+#: must never get slower, and the route is a function of the launch shape (k,
+#: head dim, ring), never of the live context or batch a captured graph cannot
+#: follow. Timed with ``benchmarks/bench_verify_routes.py`` (the
+#: ``benchmarks/gqa_gate`` verify matrix: Qwen3.8 24/4/256, Flash-Next 24/2/256,
+#: Inkling 24/8/128, gpt-oss 64/8/64; k 1/3/7; 1x4096, 1x32768, 1x131072, 8x8192,
+#: 64x2048; L2-cold columns; ring off and ``--ring 128`` as served). Everywhere
+#: else a verify keeps the split body and :data:`_VERIFY_MMA_MAX_K_BY_ARCH`, so
+#: the body is chosen per launch shape and both builds coexist (``streamk`` is
+#: a build key). A card of a listed architecture not listed itself
+#: takes only what every listed card of it won (:func:`verify_streamk_ks`).
+_VERIFY_STREAMK_K_BY_CARD: dict[tuple[int, int], dict[str, dict[tuple[int, bool], frozenset]]] = {
+    (8, 9): {
+        # RTX 4090: the split body or int8 wins a batch-1 4K cell at every (head dim,
+        # ring, k), and int8 most k7 cells at head dim 256.
+        "NVIDIA GeForce RTX 4090": {},
+        # RTX 4000 Ada: Inkling's head dim 128 (k7 by 6-26% over int8 at ring 128).
+        "NVIDIA RTX 4000 Ada Generation": {
+            (128, False): frozenset({1, 7}),
+            (128, True): frozenset({7}),
+        },
+    },
+    (8, 6): {
+        # RTX A5000: int8 or the split body wins a cell at every (head dim, ring, k);
+        # Inkling's ring-128 k1 ties int8 at batch-1 4K.
+        "NVIDIA RTX A5000": {},
+        # RTX A5500: Inkling's head dim 128 at ring 128, k1 only (3-57% over the faster arm).
+        "NVIDIA RTX A5500": {(128, True): frozenset({1})},
+    },
 }
 
 
@@ -673,12 +801,7 @@ def verify_mma_max_k(capability: tuple[int, int] | None, head_dim: int) -> int:
     if capability is None:
         return 0
     cap = (int(capability[0]), int(capability[1]))
-    by_arch = (
-        _VERIFY_STREAMK_MAX_K_BY_ARCH
-        if cap in _VERIFY_STREAMK_MAX_K_BY_ARCH and verify_streamk_gqa(int(head_dim) // 32)
-        else _VERIFY_MMA_MAX_K_BY_ARCH
-    )
-    return int(by_arch.get(cap, {}).get(int(head_dim), 0))
+    return int(_VERIFY_MMA_MAX_K_BY_ARCH.get(cap, {}).get(int(head_dim), 0))
 
 
 def verify_mma_body_decline(
@@ -725,17 +848,8 @@ def verify_mma_body_decline(
     )
 
 
-def verify_mma_keep_decision(
-    block_m: int,
-    gqa_ratio: int,
-    *,
-    vec_size: int,
-    k_bit_width: int,
-    v_bit_width: int,
-    capability: tuple[int, int] | None,
-    ring: int = 0,
-) -> tuple[bool, str]:
-    "Decide whether an MTP verify uses tensor cores, and explain the decision."
+def verify_mma_keep_decision(spec: LayerRouteSpec, block_m: int) -> tuple[bool, str]:
+    "Decide whether an MTP verify of ``block_m`` rows uses tensor cores, and explain the decision."
     f = tkv_flags()
     if int(f.mtp_prefill_split) == 0:
         return False, "TKV_MTP_PREFILL_SPLIT=0 (the split-K kernel keeps the whole band)"
@@ -743,9 +857,14 @@ def verify_mma_keep_decision(
         return False, "a decode/verify invariance mode pins the verify's route"
     if int(block_m) < 2:
         return False, "not a verify block"
-    k, head_dim = int(block_m) - 1, 32 * int(vec_size)
+    vec_size = spec.vec_size
+    k, head_dim = int(block_m) - 1, 32 * vec_size
     why_not = verify_mma_body_decline(
-        gqa_ratio, vec_size=vec_size, k_bit_width=k_bit_width, v_bit_width=v_bit_width, ring=ring
+        spec.gqa,
+        vec_size=vec_size,
+        k_bit_width=spec.k_bits,
+        v_bit_width=spec.v_bits,
+        ring=int(bool(spec.ring_w)),
     )
     route = f.verify_route
     if route == "prefill":
@@ -754,42 +873,25 @@ def verify_mma_keep_decision(
         if why_not is not None:
             raise VerifyRouteError(
                 f"TKV_VERIFY_ROUTE=mma, but the tensor-core verify cannot run this layer "
-                f"(head_dim {head_dim}, gqa {int(gqa_ratio)}, k={k}): {why_not}"
+                f"(head_dim {head_dim}, gqa {spec.gqa}, k={k}): {why_not}"
             )
         return True, "TKV_VERIFY_ROUTE=mma"
     if why_not is not None:
         return False, f"the tensor-core verify cannot run it: {why_not}"
-    max_k = verify_mma_max_k(capability, head_dim)
+    if f.verify_mma_max_k is None and verify_streamk_spec(spec, block_m):
+        return True, (
+            f"k={k} is a stream-K verify win timed for head_dim {head_dim} on "
+            f"{spec.device_name or 'a card of ' + _arch_name(spec.capability)}"
+        )
+    max_k = verify_mma_max_k(spec.capability, head_dim)
     source = (
         "TKV_VERIFY_MMA_MAX_K"
         if f.verify_mma_max_k is not None
-        else f"timed for head_dim {head_dim} on {_arch_name(capability)}"
+        else f"timed for head_dim {head_dim} on {_arch_name(spec.capability)}"
     )
     if k > max_k:
         return False, f"k={k} is past the tensor-core crossover k<={max_k} ({source})"
     return True, f"k={k} is within the tensor-core crossover k<={max_k} ({source})"
-
-
-def verify_mma_keep_band(
-    block_m: int,
-    gqa_ratio: int,
-    *,
-    vec_size: int,
-    k_bit_width: int,
-    v_bit_width: int,
-    capability: tuple[int, int] | None,
-    ring: int = 0,
-) -> bool:
-    """:func:`verify_mma_keep_decision` without its reason."""
-    return verify_mma_keep_decision(
-        block_m,
-        gqa_ratio,
-        vec_size=vec_size,
-        k_bit_width=k_bit_width,
-        v_bit_width=v_bit_width,
-        capability=capability,
-        ring=ring,
-    )[0]
 
 
 #: The shapes the narrow tensor-core verify body covers: head_dim 64, 128 and
@@ -945,7 +1047,9 @@ def verify_mma_row_tile(
 
 
 def verify_packed_smem_bytes(block_m: int, gqa_ratio: int, vec_size: int) -> int:
-    "Return the packed stream-K verify CTA's shared memory (TqSkvShape at its defaults)."
+    """Return the packed stream-K verify CTA's dynamic shared memory (TqSkvShape at its
+    defaults). Every build of the body static_asserts this value against its own
+    ``TqSkvShapeFor::kSmem`` (``TQ_SKV_SMEM_HOST``), so it cannot drift from the kernel."""
     d = 32 * int(vec_size)
     slice_ = d if d <= 128 else 128
     dw, nj = d // slice_, slice_ // 16
@@ -967,16 +1071,18 @@ def verify_packed_block(
     k_bit_width: int,
     v_bit_width: int,
     *,
+    streamk: bool,
     logical_head_dim: int,
     score_mod: bool,
     oscar_out: bool,
 ) -> bool:
     """Whether the packed stream-K verify (_turbo_attn_verify_packed.cuh) takes
-    a whole block of this codec shape: it keys rows by its own shared memory,
-    not the split body's per-row tile."""
+    a whole block of this codec shape, on a launch whose verify is the stream-K
+    body (:func:`verify_streamk_on`): it keys rows by its own shared memory, not
+    the split body's per-row tile."""
     d = 32 * int(vec_size)
     return (
-        verify_streamk_gqa(vec_size)
+        bool(streamk)
         and int(block_m) > 1
         and int(k_bit_width) == 4
         and int(v_bit_width) == 4
@@ -988,6 +1094,54 @@ def verify_packed_block(
         and not oscar_out
         and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size) <= verify_mma_smem_budget()
     )
+
+
+def verify_bake_builds(
+    row_tile: int,
+    block_m: int,
+    gqa_ratio: int,
+    vec_size: int,
+    k_bit_width: int,
+    v_bit_width: int,
+    *,
+    ring: int,
+    capabilities: tuple[tuple[int, int] | None, ...],
+    logical_head_dim: int,
+    score_mod: bool,
+    oscar_out: bool,
+) -> list[tuple[bool, int]]:
+    """``(streamk, row_tile)`` of every codec verify build a card of the bake's
+    architectures launches for the shape (:func:`verify_streamk_builds`), the packed
+    body's whole block where :func:`tq_splitk_batch_mtp_decode` takes it."""
+    choices = sorted(
+        {
+            sk
+            for cap in capabilities or (None,)
+            for sk in verify_streamk_builds(vec_size, block_m, ring=ring, capability=cap)
+        }
+    )
+    builds = []
+    for streamk in choices:
+        rt = int(row_tile)
+        if (
+            streamk
+            and rt < int(block_m)
+            and _verify_mma_shape(gqa_ratio, vec_size)
+            and verify_packed_block(
+                block_m,
+                gqa_ratio,
+                vec_size,
+                k_bit_width,
+                v_bit_width,
+                streamk=True,
+                logical_head_dim=logical_head_dim,
+                score_mod=score_mod,
+                oscar_out=oscar_out,
+            )
+        ):
+            rt = int(block_m)
+        builds.append((streamk, rt))
+    return builds
 
 
 def verify_mma_tile_decline(
@@ -2760,10 +2914,12 @@ def _compile_unified_splitk_mtp(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: int = 0,
+    streamk: bool | None = None,
     device_only: bool = False,
     in_process: bool = False,
 ):
-    "Compile or retrieve a unified MTP split-K kernel variant."
+    """Compile or retrieve a unified MTP split-K kernel variant. ``streamk`` is the
+    launch's :func:`verify_streamk_on` (None: the current device's)."""
     # Not a build axis: from meta ABI 5 every build carries each split-K reduce both with and
     # without the LSE write, and the launch takes the form the caller's lse_out asks for
     # (tq_host::reduce_role). One module serves both, so one name and one key.
@@ -2851,8 +3007,10 @@ def _compile_unified_splitk_mtp(
         # would cap that and spill.
         _mtp_mb = 0
     # The stream-K verify: the narrow tensor-core verify, a whole block a piece.
+    if streamk is None:
+        streamk = verify_streamk_gqa(vec_size, block_m, ring=ring)
     streamk = (
-        verify_streamk_gqa(vec_size)
+        bool(streamk)
         and bool(mma)
         and not wide_mma
         and loader_kind == "codec"
@@ -2981,6 +3139,13 @@ def _compile_unified_splitk_mtp(
             **({"TQ_VERIFY_PACK": 1} if pack else {}),
             **({"TQ_VERIFY_STAGE_WARPS": stage} if stage else {}),
             "TQ_DECODE_STREAMK": int(streamk),
+            # The routing's packed-body SMEM, which the build static_asserts against
+            # the kernel's own layout (TqSkvShapeFor::kSmem).
+            **(
+                {"TQ_SKV_SMEM_HOST": verify_packed_smem_bytes(block_m, gqa_ratio, vec_size)}
+                if streamk
+                else {}
+            ),
             **({"TQ_DECODE_MMA": 1, **mma_precision_defines(wide=True)} if wide_mma else {}),
             **score_mod_defines(softcap, alibi, relbias),
         },
@@ -3028,6 +3193,7 @@ def _get_unified_splitk_mtp_module(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: int = 0,
+    streamk: bool | None = None,
 ):
     """MTP unified split-K module accessor — block_m in [2, mtp_block_m_ceiling()]."""
     return _compile_unified_splitk_mtp(
@@ -3055,6 +3221,7 @@ def _get_unified_splitk_mtp_module(
         softcap=softcap,
         alibi=alibi,
         relbias=relbias,
+        streamk=streamk,
     )
 
 
@@ -3881,6 +4048,13 @@ def tq_splitk_batch_mtp_decode(
         )
     )
     mma_rows = mma_rows and layout_ok
+    # The body is the launch card's (verify_streamk_on): keyed per block_m, so a
+    # card's stream-K and split verify builds coexist.
+    streamk = (
+        None
+        if is_bypass
+        else verify_streamk_gqa(vec_size, block_m, ring=ring_build(loader), device=q.device)
+    )
     if mma_rows:
         row_tile = verify_mma_row_tile(
             block_m, gqa_ratio, vec_size, tile_tokens, loader.k_bw, loader.v_bw
@@ -3891,6 +4065,7 @@ def tq_splitk_batch_mtp_decode(
             vec_size,
             loader.k_bw,
             loader.v_bw,
+            streamk=bool(streamk),
             logical_head_dim=head_dim,
             score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
             oscar_out=oscar_out is not None,
@@ -4024,6 +4199,7 @@ def tq_splitk_batch_mtp_decode(
         softcap=softcap,
         alibi=alibi_t is not None,
         relbias=rel_bias_form(rb_t),
+        streamk=streamk,
     )
     mod = _get_unified_splitk_mtp_module(
         *compile_args.positional(), **compile_args.as_get_module_kwargs()

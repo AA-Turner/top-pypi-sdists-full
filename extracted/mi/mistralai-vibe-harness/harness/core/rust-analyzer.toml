@@ -1,0 +1,8 @@
+# Analyze both native adapters without the benchmark and test targets.
+[cargo]
+allTargets = false
+features = ["node-binding", "extension-module"]
+
+[check]
+allTargets = false
+features = ["node-binding", "extension-module"]

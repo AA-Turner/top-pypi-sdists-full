@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .files import Notebook, read_json, state_path, write_json
+from .files import Notebook, read_json, split_handles, state_path, write_json
 from .investigate import project_paths
 
 MAX_LEADS = 15
@@ -60,12 +60,7 @@ def page_leads(notebook: Notebook, items: list[dict]) -> list[str]:
             if depth:
                 deepest = max(depth.values())
                 leads += [(10_000, record) for record, size in depth.items() if size == deepest]
-    for person in notebook.people():
-        if person["path"] in skip:
-            continue
-        hits = sum(_named(name, text) for name in {person.get("title", ""), *person.get("aliases", [])})
-        if hits:
-            leads.append((hits, person["path"]))
+    leads += _people_named(notebook, text, skip, items)
     for record in notebook.list("projects"):
         page = notebook.read(record)
         if project_paths(page):
@@ -79,7 +74,74 @@ def page_leads(notebook: Notebook, items: list[dict]) -> list[str]:
         if hits and all(record != lead for _, lead in leads):
             leads.append((hits, record))
     leads.sort(key=lambda lead: (-lead[0], lead[1]))
-    return [record for _, record in leads[:MAX_LEADS]]
+    return _with_agendas(notebook, [record for _, record in leads[:MAX_LEADS]])
+
+
+def _own_ids(page: str) -> set[str]:
+    """The addresses, handles and phone a page lists: what only that person's own material carries."""
+    ids = set()
+    for line in page.splitlines()[:40]:
+        label, _, value = line.strip().lstrip("-").strip().partition(":")
+        if label.casefold() in ("email", "emails", "handles", "phone"):
+            ids |= {part.casefold() for part in split_handles(re.sub(r"\([^()]*\)", "", value)) if len(part) > 4}
+    return ids
+
+
+def _people_named(notebook: Notebook, text: str, skip: set, items: list[dict]) -> list[tuple[int, str]]:
+    """(hits, record) for each person page the text names by its title or an alias.
+
+    A never-investigated page is left out when every name it was found by is also a name of an
+    investigated page the text names, unless the batch carries the stub's own address, handle or
+    phone: then it is the stub's own chat, about someone else who shares a first name (review of
+    #3537). #3537: mail about "Mia" went to her investigated page and to a chat stub titled "Mia";
+    the stub's turn copied her facts onto it and People showed her twice. Whether the stub is her
+    as well is the same-person pass's question, not a maintenance turn's.
+    """
+    import json
+    from .merge import mapped_only
+    carried = json.dumps(items, ensure_ascii=False, default=str).casefold()
+    found = []
+    for person in notebook.people():
+        if person["path"] in skip:
+            continue
+        names = {name for name in {person.get("title", ""), *person.get("aliases", [])} if _named(name, text)}
+        if names:
+            found.append((sum(_named(name, text) for name in names), person["path"], names,
+                          mapped_only(notebook.read(person["path"]))))
+    known = {name.casefold() for _, _, names, stub in found if not stub for name in names}
+    return [(hits, record) for hits, record, names, stub in found
+            if not stub or any(name.casefold() not in known for name in names)
+            or any(own in carried for own in _own_ids(notebook.read(record)))]
+
+
+def _with_agendas(notebook: Notebook, leads: list[str]) -> list[str]:
+    """The leads, then each project lead's agenda pages after all of them.
+
+    An agenda page keeps one dated line per item of one project. It names the
+    project, never the item, so a batch about the item never names it: a moved
+    due date reached the project page and left the agenda on the old date
+    (2026-11-14). An agenda page belongs to a project when it shares the
+    project page's file name or links to it (any link the reader follows:
+    a relative Markdown link or a [[projects/name]] wikilink), whatever source
+    wrote it.
+
+    Agendas come after every page the material named, never between them: a
+    batch reads only its first PAGES_PER_BATCH leads, and an agenda placed
+    after its project pushed a named project out of the batch. They fill only
+    the room left under MAX_LEADS, and each is added once.
+    """
+    from .reader_model import notebook_links
+    projects = [lead for lead in leads if lead.startswith("projects/")]
+    if not projects:
+        return leads
+    agendas = {record: notebook_links(record, notebook.read(record)) for record in notebook.list("agenda")}
+    added = []
+    for lead in projects:
+        name = lead.removeprefix("projects/")
+        added += [record for record, links in sorted(agendas.items())
+                  if record not in leads and record not in added
+                  and (record.removeprefix("agenda/") == name or lead in links)]
+    return leads + added[:max(0, MAX_LEADS - len(leads))]
 
 
 def project_writer_pages(notebook: Notebook, leads: list[str]) -> list[str]:

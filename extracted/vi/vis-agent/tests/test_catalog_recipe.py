@@ -8,18 +8,19 @@ from types import ModuleType
 
 import pytest
 from blockether.vis import activity, testing
+from sdk_paths import VIS
 
 
 @pytest.fixture
 def recipe(monkeypatch):
-    document = Path(__file__).parents[3] / "resources/vis-docs/extension-design.md"
+    document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
         r"```python\n# counter.py\n(.*?)\n```", document.read_text(), re.S
     )[1]
     module = ModuleType("counter_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, module.ext.to_declaration()
+    return module, module.ext._compile()._spec()
 
 
 def test_registered_recipe_uses_one_catalog_and_typed_methods(recipe, tmp_path):

@@ -1,13 +1,6 @@
-"""Make the package importable from the checkout, and give every test a clean host."""
+"""Give every test a clean host and use the built distribution."""
 
-import os
-import sys
-from pathlib import Path
-
-if not os.environ.get("VIS_TEST_INSTALLED"):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import pytest  # noqa: E402
+import pytest
 
 
 @pytest.fixture(autouse=True)

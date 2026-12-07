@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -489,7 +490,7 @@ class CardsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.graded_cert", dict(input), options
         )
-        return RunResult[CardsGradedCertData].model_validate(raw)
+        return parse_run_result(raw, CardsGradedCertData)
 
     def population(
         self,
@@ -512,7 +513,7 @@ class CardsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.population", dict(input), options
         )
-        return RunResult[CardsPopulationData].model_validate(raw)
+        return parse_run_result(raw, CardsPopulationData)
 
     def population_search(
         self,
@@ -534,7 +535,7 @@ class CardsNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.population_search", dict(input), options
         )
-        return RunResult[CardsPopulationSearchData].model_validate(raw)
+        return parse_run_result(raw, CardsPopulationSearchData)
 
 
 class AsyncCardsNamespace:
@@ -566,7 +567,7 @@ class AsyncCardsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.graded_cert", dict(input), options
         )
-        return RunResult[CardsGradedCertData].model_validate(raw)
+        return parse_run_result(raw, CardsGradedCertData)
 
     async def population(
         self,
@@ -589,7 +590,7 @@ class AsyncCardsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.population", dict(input), options
         )
-        return RunResult[CardsPopulationData].model_validate(raw)
+        return parse_run_result(raw, CardsPopulationData)
 
     async def population_search(
         self,
@@ -611,4 +612,4 @@ class AsyncCardsNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "cards.population_search", dict(input), options
         )
-        return RunResult[CardsPopulationSearchData].model_validate(raw)
+        return parse_run_result(raw, CardsPopulationSearchData)

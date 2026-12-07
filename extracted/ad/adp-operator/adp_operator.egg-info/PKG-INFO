@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: adp-operator
-Version: 1.3.7
+Version: 1.3.13
 Summary: ADP operator management and C2C runtime tools
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
@@ -264,13 +264,13 @@ TCP C2C 当前支持28种顶层 JSON 指令：
 | 节点身份与生命周期 | `identify`、`info`、`visible`、`hidden`、`shutdown`、`kill` |
 | 算子执行与事件 | `run`、`call`、`event` |
 | 文件与会话控制 | `receive_file`、`file_manifest`、`sync_files`、`close_session` |
-| 流和自定义通道控制 | `file_stream`、`http_stream`、`channel`、`data`、`reverse_stream_attach` |
+| 流和自定义通道控制 | `file_stream`、`http_stream`、`channel`、`data`、`bridge_lane_attach` |
 
-这里的 `file_stream`、`http_stream`、`channel` 和 `reverse_stream_attach` 只描述建立或切换数据通道的 JSON 控制阶段，不包含其后的二进制流。JSON `handshake` 是节点业务握手指令，不是连接建立时交换的512 bit 二进制首包。
+这里的 `file_stream`、`http_stream`、`channel` 和 `bridge_lane_attach` 只描述建立或切换数据通道的 JSON 控制阶段，不包含其后的二进制流。JSON `handshake` 是节点业务握手指令，不是连接建立时交换的512 bit 二进制首包。
 
 WebSocket 支持 `scan`、`info`、`visible`、`hidden` 和独有的 `subscribe`，因此 TCP 与 WebSocket 合并后共有29种对外唯一指令。
 
-UDP 使用 `announce`、`heartbeat`、`leave` 和 `renamed` 进行节点发现和状态通知。反向连接内部使用 `reverse_request`、`reverse_response`、`reverse_error` 和 `reverse_stream_open`。Bridge 启动直连探测与短连接目录同步使用 `bridge_direct_probe` 和 `bridge_sync`。它们都不是算子应该直接发送的业务指令。
+UDP 使用 `announce`、`heartbeat`、`leave` 和 `renamed` 进行节点发现和状态通知。反向控制连接内部使用 `reverse_request`、`reverse_response` 和 `reverse_error`。Bridge 使用 `bridge_lane_attach` 把长期 mTLS 数据 lane 绑定到对应控制 transport，lane 内部再按 `stream_id` 传输二进制帧。`bridge_sync` 用于短连接目录同步。它们都不是算子应该直接发送的业务指令。
 
 ### 命名空间边界
 
@@ -294,7 +294,7 @@ Operator channel
     算子自定义协议
 ```
 
-当前共有29种对外指令、4种 UDP 发现消息、4种反向连接内部帧和2种 Bridge 内部消息，共39种固定协议消息类型；EventBus 业务事件数量不受限制。
+固定协议由对外指令、UDP 发现消息、反向控制消息和 Bridge 数据 lane 帧组成；EventBus 业务事件数量不受限制。增加内部传输帧时必须保持其不进入算子业务命名空间。
 
 ## 本机调试网络
 
@@ -311,6 +311,20 @@ export C2C_DEBUG_LOCAL_ONLY=1
 TCP 和 WebSocket 行为保持不变。需要按指定地址主动回连时，启动 `operators_lib.c2c_bridge_node` 并传入 `--target IP[:PORT]`。
 
 未设置该变量，或变量值不是 `1`、`true`、`yes`、`on` 时，保持原有局域网发现和监听行为。
+
+## C2C HTTP 代理
+
+远端运行 `adp serve ProxyServer`，本机运行 `adp serve ProxyClient` 后，
+`127.0.0.1:8430` 提供标准 HTTP/CONNECT 代理。每条代理连接通过
+`registry.open_stream()` 沿现有 C2C 多跳路径到达 `ProxyServer`，并由远端节点
+建立真实 TCP 出站。Clash/Mihomo 使用普通 HTTP 节点即可：
+
+```yaml
+- {name: C2C-HTTP, type: http, server: 127.0.0.1, port: 8430, tls: false}
+```
+
+VMess 的 `uuid`、`alterId`、`cipher`、`network` 和 `ws-opts` 均不再需要。
+完整说明见 [ProxyClient 与 ProxyServer](docs/14-c2c-http-proxy.md)。
 
 ## 聚合启动节点
 
@@ -352,9 +366,10 @@ Bridge 已提供 TLS 1.3 mTLS 跨网加密；动态传输选择和按链路质�
 
 Bridge 在公网 `8388` 直接建立 TLS 1.3 双向认证连接，不再依赖外部 Shadowsocks
 进程或本地 tunnel 端口。服务端验证客户端证书，客户端验证服务端证书及固定 Bridge
-身份；认证通过后，连接直接承载原有 C2C 握手、join、心跳和 Multiplexer。主连接之外
-的文件、Stream 和 Channel 会建立独立 mTLS 连接。内置证书表示同一安装包信任域，
-不等于逐节点独立 PKI。
+身份；认证通过后，控制连接承载 C2C 握手、join、心跳和请求 Multiplexer。主动端
+另外维持默认 4 条长期 mTLS 数据 lane；文件、Stream 和 Channel 只在 lane 内按
+`stream_id` 多路复用，不再为每个业务流重新建立公网 TCP/TLS。每台 Bridge 从本地目录加载
+独立私钥、证书和信任根，安装包不包含 TLS 凭据。见 [Bridge 证书配置](docs/05-c2c-bridge.md#依赖)。
 
 跨机器 UDP 广播不会随 TLS 连接传输；各机器仍在本地发现节点，再由 C2C 的节点同步
 与多跳路由扩散可达信息。Bridge 两侧必须使用相同 TLS 信任域的版本，旧 Shadowsocks

@@ -130,6 +130,15 @@ class TestLimitsFields(unittest.TestCase):
                         available = True, 
                         reason = '', )
                     ],
+                features = [
+                    boat_sdk.models.limits_fields_features_inner.LimitsFields_features_inner(
+                        key = '', 
+                        label = '', 
+                        min_plan_dollars = 56, 
+                        new_account_min_plan_dollars = 56, 
+                        available = True, 
+                        kept = True, )
+                    ],
                 gift_limit = boat_sdk.models.limits_fields_gift_limit.LimitsFields_giftLimit(
                     max_active_sandboxes = 56, 
                     max_ttl_seconds = 56, 

@@ -51,7 +51,7 @@ from ..transcript import (
     entry_to_dict,
     input_to_entries,
 )
-from ..workspace import ProcessOutput, ProcessStart
+from ..workspace import CommandResult, ProcessOutput, ProcessStart, workspace_of
 from .attachments import attachments_for_run
 from .api.serialization import (
     Run,
@@ -68,6 +68,8 @@ from .schemas import MessageOut
 from .sse import (
     ApprovalAsked,
     ApprovalResolved,
+    FinishedStatus,
+    LiveStatus,
     RunFinishedData,
     RunStartedData,
     RunStatusData,
@@ -139,6 +141,20 @@ def _described(arguments: str | None) -> str:
     return " ".join(title.split())[:200] if isinstance(title, str) else ""
 
 
+def _told_of_commands(result: object) -> tuple[str, float] | None:
+    """What a tool result says of the session's background commands: the one
+    it put there (``""``: none) and how long that had run. None when it says
+    nothing of them."""
+    if isinstance(result, ProcessStart):
+        return result.process_id, 0.0
+    if isinstance(result, ProcessOutput):
+        return "", 0.0
+    if isinstance(result, CommandResult) and result.process_id:
+        # Moved there at its timeout, which is how long it had run.
+        return result.process_id, result.timeout or 0.0
+    return None
+
+
 def _queued_entry(item: Injected) -> JsonObject:
     """A message a suspended run has not read yet, as its record keeps it:
     an input entry, plus the token its sender knows it by."""
@@ -152,7 +168,7 @@ def agent_grant_context(name: str, agent: "Agent[Any]") -> str:
     """The :func:`~lovia.web.store.grant_context` of an agent as served: its
     name and where its workspace is — a local root, or a remote host and the
     root on it (neither without one of those two)."""
-    ws = agent.workspace
+    ws = workspace_of(agent)
     if isinstance(ws, WorkspaceSessionBinding):
         ws = ws.workspace
     if isinstance(ws, RemoteWorkspace):
@@ -318,7 +334,7 @@ class _Attachment:
     snapshot: list[MessageOut]
     buffered: list[events.Event | LegFrame]
     subscription: _Subscription
-    status: str
+    status: LiveStatus
 
 
 class RunController:
@@ -389,10 +405,11 @@ class RunController:
         # resume: its durable record, lifecycle events and GET /api/runs.
         # start()/start_resume() settle it before anyone can see the run.
         self.record_id = self.run_id or uuid.uuid4().hex
-        self.status = "running"
+        self.status: LiveStatus = "running"
         self.turns = 0
         self.succeeded = False
         self.final_output: Any = None
+        self.final_direct = False
         # Terminal outcome, set exactly once in the task's finally — lets a
         # programmatic owner (e.g. the subagent runner) await ``task`` and
         # read what happened without re-querying the run-record store.
@@ -583,7 +600,7 @@ class RunController:
             self.session_id, call_id, Approval(allowed, reason)
         )
 
-    def _set_status(self, status: str) -> None:
+    def _set_status(self, status: LiveStatus) -> None:
         """Change the live status and say so on ``/api/events``: a chat's page
         shows its tasks' pending approvals (``RunInfo.pending_approval``) and
         must learn when one starts or stops waiting."""
@@ -942,14 +959,14 @@ class RunController:
         return started[-1] if started else None
 
     def _publish(self, ev: events.Event) -> None:
-        if isinstance(ev, events.ToolCallCompleted) and isinstance(
-            ev.result, (ProcessStart, ProcessOutput)
+        if isinstance(ev, events.ToolCallCompleted) and (
+            told := _told_of_commands(ev.result)
         ):
-            started = (
-                ev.result.process_id if isinstance(ev.result, ProcessStart) else ""
-            )
             self.deps.processes.mark(
-                self.session_id, started=started, title=_described(ev.call.arguments)
+                self.session_id,
+                started=told[0],
+                title=_described(ev.call.arguments),
+                age=told[1],
             )
         self._ingest(ev)
         self.hub.publish(ev)
@@ -1215,6 +1232,7 @@ class RunController:
                         succeeded = True
                         self.succeeded = True
                         self.final_output = ev.result.output
+                        self.final_direct = ev.result.direct
                         self.usage.add(ev.result.usage)
                         if ev.result.last_input_tokens is not None:
                             self.last_input_tokens = ev.result.last_input_tokens
@@ -1416,6 +1434,7 @@ class RunController:
                 # reaches here with no exception at all — both must read
                 # "cancelled", not whatever the exception said.
                 final_error = "cancelled"
+            status: FinishedStatus
             if self._user_cancelled:
                 # Even if the run finished in the background (a stop during its
                 # final model turn): the chat keeps what was frozen, not that.
@@ -1852,8 +1871,10 @@ class RunSupervisor:
                 )
             else:
                 seed = as_new_input(input_to_entries(input)) if input else []
-            if is_fork_run(source):
+            fork = is_fork_run(source)
+            if fork:
                 agent = as_fork(agent)
+            agent = self.deps.chat_agent(agent, meta, fork=fork)
             ctrl = RunController(
                 deps=self.deps,
                 supervisor=self,
@@ -1990,8 +2011,10 @@ class RunSupervisor:
             self._check_slot(session_id, cap=cap)  # those awaits, as above
             # A fork's by what started the run, not by who resumes it: every
             # resume path hands in the agent without the fork's guardrail.
-            if is_fork_run(records[0].source if records else source):
+            fork = is_fork_run(records[0].source if records else source)
+            if fork:
                 agent = as_fork(agent)
+            agent = self.deps.chat_agent(agent, meta, fork=fork)
             ctrl = RunController(
                 deps=self.deps,
                 supervisor=self,
@@ -2060,9 +2083,9 @@ class RunSupervisor:
                 # From the agent as the run was handed it, not the bound one:
                 # a remote chat's bound workspace is no local config to
                 # rebuild, and the same build gives the session's own type.
-                workspace = self.deps.effective_agent(
-                    ctrl.source_agent, binding, hooks=False
-                ).workspace
+                workspace = workspace_of(
+                    self.deps.effective_agent(ctrl.source_agent, binding, hooks=False)
+                )
             except Exception as exc:  # noqa: BLE001 — the switch is stored; it lands next run
                 log.warning(
                     "mode switch for %s waits for its next run: %s", session_id, exc

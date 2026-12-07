@@ -43,6 +43,8 @@ from mcp_gee_sweet.tools.docs.content import (
     _to_doc_requests,
 )
 from mcp_gee_sweet.tools.docs.emitter import (
+    _IMAGE_TEXT_STYLE_FIELDS,
+    _LINKED_IMAGE_TEXT_STYLE_FIELDS,
     ImageFallbacks,
     ast_to_requests,
     extract_images,
@@ -52,9 +54,8 @@ from mcp_gee_sweet.tools.docs.emitter import (
 )
 from mcp_gee_sweet.tools.docs.html_parser import html_to_ast
 from mcp_gee_sweet.tools.drive import _USER_QUOTA_ERROR
-from tests.conftest import IS_ROOT
 
-from .fakes import as_service_account
+from .fakes import as_service_account, permissions_enforced
 
 
 def _make_png_bytes(width: int, height: int) -> bytes:
@@ -69,7 +70,7 @@ def _make_png_bytes(width: int, height: int) -> bytes:
 def _make_tool_registry():
     captured = {}
 
-    def tool(annotations=None, local_only=False):
+    def tool(annotations=None, local_only=False, **_):
         def decorator(func):
             captured[func.__name__] = func
             return func
@@ -155,12 +156,25 @@ class TestCreateDoc:
         await _docs_tools["create_doc"](title="Doc", content=None, ctx=ctx)
         assert not docs_svc.documents.return_value.batchUpdate.called
 
-    async def test_inline_only_html_skips_batchupdate(self):
-        """Tags with no block-level elements produce no requests; batchUpdate should not fire."""
+    async def test_empty_inline_html_skips_batchupdate(self):
+        """An inline tag with no text draws nothing, so batchUpdate should not fire."""
+        drive_svc, docs_svc = self._make_services()
+        ctx = self._ctx(drive_svc, docs_svc)
+        await _docs_tools["create_doc"](title="Doc", content="<span> </span>", ctx=ctx)
+        assert not docs_svc.documents.return_value.batchUpdate.called
+
+    async def test_inline_only_html_writes_content(self):
+        """#1795: text inside only an inline tag, with no block around it, is
+        written, as a browser draws it: it was dropped, leaving an empty doc."""
         drive_svc, docs_svc = self._make_services()
         ctx = self._ctx(drive_svc, docs_svc)
         await _docs_tools["create_doc"](title="Doc", content="<span>no blocks</span>", ctx=ctx)
-        assert not docs_svc.documents.return_value.batchUpdate.called
+        inserts = [
+            r["insertText"]["text"]
+            for r in self._batchupdate_requests(docs_svc)
+            if "insertText" in r
+        ]
+        assert any("no blocks" in text for text in inserts)
 
     async def test_bare_text_with_no_wrapping_tag_still_writes_content(self):
         """#343: plain text with no wrapping tag must not silently produce an
@@ -736,9 +750,8 @@ class TestMismatchedListTags:
 
 class TestBareTopLevelText:
     """#343: text with no wrapping block tag at all must not be silently
-    dropped, while text merely wrapped in a non-block tag (e.g. <span>) with
-    no block ancestor keeps its existing intentional drop behavior — see
-    test_inline_only_html_skips_batchupdate."""
+    dropped, and neither must text inside only inline tags with no block
+    around it (#1795): a browser draws both."""
 
     async def test_bare_text_gets_implicit_paragraph(self):
         nodes = html_to_ast("hello world")
@@ -746,11 +759,117 @@ class TestBareTopLevelText:
         assert isinstance(nodes[0], Paragraph)
         assert "".join(r.text for r in nodes[0].runs) == "hello world"
 
-    async def test_span_wrapped_text_still_dropped(self):
-        # Regression guard: an inline tag with no block ancestor is a
-        # deliberate choice by the caller and stays dropped, unlike
-        # genuinely bare text.
-        assert html_to_ast("<span>no blocks</span>") == []
+    async def test_span_wrapped_text_gets_implicit_paragraph(self):
+        nodes = html_to_ast("<span>no blocks</span>")
+        assert len(nodes) == 1
+        assert isinstance(nodes[0], Paragraph)
+        assert "".join(r.text for r in nodes[0].runs) == "no blocks"
+
+    async def test_empty_or_hidden_inline_tag_draws_nothing(self):
+        # The paragraph opens at the text, not at the tag: an inline tag with
+        # no visible text has nothing a browser draws.
+        assert html_to_ast("<span></span>") == []
+        assert html_to_ast("<b>  \n </b>") == []
+        assert html_to_ast("<span hidden>x</span>") == []
+
+    async def test_leading_inline_tag_keeps_its_text_and_style(self):
+        # #1795's cases: each lost the text inside the leading inline tag.
+        def texts(html):
+            return [[(r.text, r.bold) for r in n.runs] for n in html_to_ast(html)]
+
+        assert texts("<b>Note:</b> the rest") == [[("Note:", True), (" the rest", None)]]
+        assert texts("<b>bold</b>") == [[("bold", True)]]
+        assert texts("<b>bold</b> <div>after</div>") == [
+            [("bold", True), (" ", None)],
+            [("after", None)],
+        ]
+        assert texts("<span>x</span><p>y</p>") == [[("x", None)], [("y", None)]]
+        assert texts("<span><b>x</b></span>") == [[("x", True)]]
+
+    async def test_leading_link_keeps_its_url(self):
+        nodes = html_to_ast('<a href="https://x.test">link</a> after')
+        assert [(r.text, r.link_url) for r in nodes[0].runs] == [
+            ("link", "https://x.test"),
+            (" after", None),
+        ]
+
+    async def test_text_in_a_leading_inline_tag_reads_as_html(self):
+        # PR #1802 QA round 1: text inside a top-level inline tag is HTML, not plain
+        # lines, so it opens the anonymous paragraph a container's text opens: a
+        # source line break is a space and the formatting whitespace at its edges
+        # goes, as a browser draws it. Only text with no tag around it keeps its
+        # lines (the implicit paragraph). A list after it still ends it.
+        def texts(html):
+            return ["".join(r.text for r in n.runs) for n in html_to_ast(html)]
+
+        assert texts("<i>a\nb</i>") == ["a b"]
+        assert texts("a\nb") == ["a\nb"]
+        assert texts("<b>\n  Note:\n</b>\nthe rest") == ["Note: the rest"]
+        assert texts('<a href="https://e.test">\n  Click here\n</a>') == ["Click here"]
+        assert texts("<span>Hello\n  world</span>") == ["Hello world"]
+        assert texts("<b>a</b><ul><li>i</li></ul>tail") == ["a", "i", "tail"]
+
+    async def test_a_resumed_top_level_segment_takes_its_kind_from_its_own_text(self):
+        # PR #1802 QA round 2: the resumed segment kept the kind the paragraph's
+        # first segment opened with, so tagless lines after a block collapsed once
+        # an inline tag or an image had opened the document's first paragraph.
+        def texts(html):
+            return ["".join(getattr(r, "text", "") for r in n.runs) for n in html_to_ast(html)]
+
+        tagless = "<p>p</p>\nbare after\nline"
+        for opener in ("", "x", "<i>i</i>", '<span><img src="https://e.test/i.png"></span>\n'):
+            assert texts(opener + tagless)[-1] == "bare after\nline", opener
+        # Tagged text there is HTML, whatever opened the paragraph before it.
+        for opener in ("x", "<i>i</i>"):
+            assert texts(opener + "<p>p</p><b>\n  a\nb\n</b>")[-1] == "a b", opener
+        # A dropped box alone there adds nothing either way, as where no paragraph
+        # was open before the block (PR #1802 QA round 3).
+        for opener in ("", "x", "<b>x</b>", "<i>i</i>"):
+            for box in (
+                "<svg></svg>",
+                "<canvas></canvas>",
+                "<select><option>A</option></select>",
+            ):
+                assert texts(opener + "<p>p</p>" + box + "<p>q</p>")[-2:] == ["p", "q"], (
+                    opener,
+                    box,
+                )
+        assert texts("<svg></svg><p>q</p>") == ["q"]
+        assert texts("<b>x</b><svg></svg><p>q</p>") == ["x", "q"]
+        # An inline tag still open across the block keeps its style in the resumed text.
+        nodes = html_to_ast("<b>a<p>p</p>b\nc</b>")
+        assert [(r.text, r.bold) for r in nodes[-1].runs] == [("b c", True)]
+
+    async def test_nbsp_in_a_top_level_inline_tag_is_text(self):
+        # PR #1802 QA round 1: an "&nbsp;" is authored content, as a container's
+        # own text tests it, where `str.strip()` read it as nothing.
+        assert [_node_text(n) for n in html_to_ast("<span>&nbsp;</span>")] == ["\xa0"]
+        assert [_node_text(n) for n in html_to_ast("&nbsp;<span>a</span>")] == ["\xa0a"]
+        assert html_to_ast("<span> \n </span>") == []
+
+    async def test_a_top_level_br_draws_its_line(self):
+        # PR #1802 QA round 1: "<span><br><br>x" is two empty lines, then x, in a
+        # browser; the paragraph opened only at text, so the <br>s were dropped.
+        assert [_node_text(n) for n in html_to_ast("<span><br><br>x</span>")] == ["\v\vx"]
+        nodes = html_to_ast("<p>a</p><br><p>b</p>")
+        assert [_node_text(n) for n in nodes] == ["a", "", "b"]
+
+    async def test_text_after_a_top_level_image_joins_its_line(self):
+        # PR #1802 QA round 1: "<b><img> caption</b>" is one line in a browser.
+        for html, field, value in (
+            ('<b><img src="https://e.test/i.png"> caption</b>', "bold", True),
+            ('<a href="https://e.test"><img src="https://e.test/i.png"></a> caption', None, None),
+        ):
+            nodes = html_to_ast(html)
+            assert len(nodes) == 1
+            image, text = nodes[0].runs
+            assert isinstance(image, Image)
+            assert text.text == " caption"
+            if field:
+                assert getattr(image, field) is value and getattr(text, field) is value
+        linked = html_to_ast('<a href="https://e.test"><img src="https://e.test/i.png"></a> x')
+        assert linked[0].runs[0].link_url == "https://e.test"
+        assert linked[0].runs[1].link_url is None
 
     async def test_bare_text_with_inline_formatting_preserves_it(self):
         nodes = html_to_ast("hello <b>world</b> foo")
@@ -817,17 +936,17 @@ class TestBareTopLevelText:
     async def test_bare_img_before_trailing_text_preserves_boundary(self):
         # #333: a bare top-level <img> (no wrapping <p> — only reachable via
         # raw HTML, since markdown's own "![]()" always renders wrapped in a
-        # <p>) now gets the same boundary-preserving treatment <hr> already
-        # has (sibling test below): its own Paragraph node, with the trailing
-        # text becoming a second node rather than folding into one.
+        # <p>) is kept, and so is the text after it: an <img> is void, so it
+        # never holds _tag_depth up (#343). Since PR #1802 QA round 1 the image
+        # opens the paragraph top-level text opens, and the text joins its line,
+        # as a browser draws an inline image; it was a node of its own, which
+        # split the two onto separate lines.
         nodes = html_to_ast('<img src="x.png">hello world')
-        assert len(nodes) == 2
+        assert len(nodes) == 1
         assert isinstance(nodes[0], Paragraph)
-        assert len(nodes[0].runs) == 1
         assert isinstance(nodes[0].runs[0], Image)
         assert nodes[0].runs[0].src == "x.png"
-        assert isinstance(nodes[1], Paragraph)
-        assert "".join(r.text for r in nodes[1].runs) == "hello world"
+        assert "".join(r.text for r in nodes[0].runs[1:]) == "hello world"
 
     async def test_bare_hr_before_trailing_text_preserves_boundary_and_tag_depth(self):
         # Same #343 tag_depth regression guard as above, but for bare <hr>: since
@@ -932,6 +1051,174 @@ class TestContainerText:
         assert nodes[0].runs[0].text == "quoted"
         assert nodes[0].blockquote_depth == 1
 
+    def test_bold_wrapping_a_container_keeps_the_style(self):
+        # #1404: an inline tag opened with no block around it records no style,
+        # so <b><div>x</div></b> wrote plain text.
+        nodes = html_to_ast("<b><div>x</div></b>")
+        assert [(r.text, r.bold) for r in nodes[0].runs] == [("x", True)]
+
+    def test_a_link_wrapping_a_container_keeps_the_link(self):
+        # #1404's <a> twin: the href was pushed as a bare link (see the bare
+        # top-level <img>, #977) but a run never read it back.
+        nodes = html_to_ast('<a href="https://x.test"><div>card</div></a>')
+        assert [(r.text, r.link_url) for r in nodes[0].runs] == [("card", "https://x.test")]
+
+    def test_a_link_wrapping_a_paragraph_keeps_the_link(self):
+        nodes = html_to_ast('<a href="https://x.test"><p>para</p></a>')
+        assert [(r.text, r.link_url) for r in nodes[0].runs] == [("para", "https://x.test")]
+
+    def test_a_link_wrapping_two_containers_links_both_paragraphs(self):
+        nodes = html_to_ast('<a href="https://x.test"><div>l1</div><div>l2</div></a>')
+        assert [r.link_url for n in nodes for r in n.runs] == [
+            "https://x.test",
+            "https://x.test",
+        ]
+
+    def test_italic_wrapping_a_list_keeps_the_style_on_items(self):
+        nodes = html_to_ast("<i><ul><li>y</li></ul></i>")
+        assert [(r.text, r.italic) for r in nodes[0].runs] == [("y", True)]
+
+    def test_a_style_ended_after_the_container_does_not_leak(self):
+        # The bare-side close takes its element, and the style it recorded, off the
+        # stack (#1404), and a closed link stops at its container.
+        nodes = html_to_ast("<b><div>b</div></b><div>plain</div>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("b", True),
+            ("plain", None),
+        ]
+
+    def test_a_nested_tag_of_the_same_style_keeps_one_run(self):
+        # #1714: the end-tag pre-flush split the text at the inner </b> although
+        # the outer <b> still held bold, so "x" and "y" came out as two runs.
+        nodes = html_to_ast("<div><b><b>x</b>y</b></div>")
+        assert [(r.text, r.bold) for r in nodes[0].runs] == [("xy", True)]
+        nodes = html_to_ast("<div><sup><sup>x</sup>y</sup></div>")
+        assert [(r.text, r.baseline_offset) for r in nodes[0].runs] == [("xy", "SUPERSCRIPT")]
+
+    def test_a_close_that_changes_the_style_still_splits_the_run(self):
+        nodes = html_to_ast("<div><b><i>x</i>y</b></div>")
+        assert [(r.text, r.bold, r.italic) for r in nodes[0].runs] == [
+            ("x", True, True),
+            ("y", True, None),
+        ]
+        # The innermost baseline wins, so closing it changes the run's baseline.
+        nodes = html_to_ast("<div><sub><sup>x</sup>y</sub></div>")
+        assert [(r.text, r.baseline_offset) for r in nodes[0].runs] == [
+            ("x", "SUPERSCRIPT"),
+            ("y", "SUBSCRIPT"),
+        ]
+
+    def test_a_closed_link_does_not_reach_a_later_container(self):
+        nodes = html_to_ast('<a href="https://x.test"><div>l</div></a><div>y</div>')
+        assert [r.link_url for n in nodes for r in n.runs] == ["https://x.test", None]
+
+    def test_bold_wrapping_two_containers_styles_both(self):
+        # #1404 review: with the style on the live depth counters, the block boundary
+        # at the first </div> reset it, so only l1 came out bold (the <a href> twin
+        # above kept both, since a bare link isn't per-segment state).
+        nodes = html_to_ast("<b><div>l1</div><div>l2</div></b>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("l1", True),
+            ("l2", True),
+        ]
+
+    def test_bold_wrapping_a_containers_inner_paragraph_styles_all_segments(self):
+        # The same reset, one container: the <p> inside the div is a second boundary,
+        # and the resumed trailing segment after it a third.
+        nodes = html_to_ast("<b><div>a<p>b</p>c</div></b>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("a", True),
+            ("b", True),
+            ("c", True),
+        ]
+
+    def test_italic_around_a_list_with_a_nested_list_styles_all_items(self):
+        # The nested <ul> interrupts the outer <li> mid-segment, another boundary
+        # that used to end the style: with the counters, l1 was italic and l2 plain.
+        nodes = html_to_ast("<i><ul><li>l1<ul><li>l2</li></ul></li></ul></i>")
+        assert [(r.text, r.italic) for n in nodes for r in n.runs] == [
+            ("l1", True),
+            ("l2", True),
+        ]
+
+    def test_intro_text_before_a_bold_wrapped_container_keeps_them_apart(self):
+        # #1404's own symptom from the review: the bare text opens the implicit
+        # paragraph first, and the container boundary under the tag used to reset
+        # the style, so x came out plain. The intro keeps its own plain style: it
+        # flushes before the tag records its formatting.
+        nodes = html_to_ast("Intro <b><div>x</div></b>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("Intro ", None),
+            ("x", True),
+        ]
+
+    def test_bold_opened_in_a_table_row_leaves_the_cells_plain(self):
+        # The table-cell quirk from the #1404 review: a browser's active formatting
+        # stops at the table's structure, so <table><tr><b><td>x</td>... renders
+        # both cells plain — verified against develop, which leaves them plain too —
+        # and the element-recorded style must not cross a cell boundary either.
+        nodes = html_to_ast("<table><tr><b><td>x</td><td>y</td></b></tr></table>")
+        assert [[(r.text, r.bold) for r in cell.children] for cell in nodes[0].rows[0].cells] == [
+            [("x", None)],
+            [("y", None)],
+        ]
+
+    def test_link_wrapping_a_container_inside_a_container_keeps_the_link(self):
+        # The #1404 review round 2: one level down, the parser opens its anonymous
+        # paragraph (_ANONYMOUS_BLOCK) for the <a> before the tag records anything,
+        # and bare_side didn't count that paragraph as "no block around it", so the
+        # href went on the per-segment _link_url and the inner container's start tag
+        # reset it — the #1404 card lost its link whenever it was wrapped.
+        nodes = html_to_ast('<div><a href="https://x.test"><div>title</div></a></div>')
+        assert [(r.text, r.link_url) for n in nodes for r in n.runs] == [
+            ("title", "https://x.test")
+        ]
+        # The same markup in a full page's <body>, the wrapper the review called
+        # out: also the parser's own paragraph, also bare.
+        nodes = html_to_ast('<body><a href="https://x.test"><div>title</div></a></body>')
+        assert [(r.text, r.link_url) for n in nodes for r in n.runs] == [
+            ("title", "https://x.test")
+        ]
+
+    def test_bold_wrapping_a_paragraph_inside_a_container_styles_it(self):
+        # The <b> twin of the case above: <p> is a real block, but the <b> is
+        # inside the container's anonymous paragraph, not inside the <p>.
+        nodes = html_to_ast("<div><b><p>x</p></b></div>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [("x", True)]
+
+    def test_bold_wrapping_containers_inside_a_blockquote_styles_both(self):
+        # Both segments: the quote's own anonymous paragraph hosts the <b>, and the
+        # two container boundaries under it used to end the style at the first.
+        nodes = html_to_ast("<blockquote><b><div>a</div><div>b</div></b></blockquote>")
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("a", True),
+            ("b", True),
+        ]
+
+    def test_google_docs_clipboard_wrapper_does_not_bold_its_paragraphs(self):
+        # #1404 review: Google Docs wraps its whole clipboard in a <b> whose own
+        # style resets the weight, so recording bold on its element made every
+        # pasted paragraph bold.
+        nodes = html_to_ast(
+            '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-abc">'
+            "<p><span>Hello</span></p><p>World</p></b>"
+        )
+        assert [(r.text, r.bold) for n in nodes for r in n.runs] == [
+            ("Hello", None),
+            ("World", None),
+        ]
+
+    def test_hidden_close_inside_bare_bold_keeps_the_interrupt_trim(self):
+        # #1404 review: the end-tag pre-flush ran for every end tag while a bare
+        # <b> was open, so the hidden <span>'s close moved "Title\n" out of the run
+        # buffer before the <ul> interrupt could trim its "\n", leaving an extra
+        # empty paragraph. The <b> must change no paragraph.
+        def paragraphs(html):
+            return [(type(n).__name__, "".join(r.text for r in n.runs)) for n in html_to_ast(html)]
+
+        body = "<div>Title\n<span hidden></span>\n<ul><li>x</li></ul></div>"
+        assert paragraphs(f"<b>{body}</b>") == paragraphs(body)
+
     def test_inline_only_content_in_a_quote(self):
         nodes = html_to_ast("<blockquote><b>quoted</b></blockquote>")
         assert [(r.text, r.bold) for r in nodes[0].runs] == [("quoted", True)]
@@ -1022,10 +1309,19 @@ class TestContainerText:
     def test_stray_container_end_tag_is_ignored(self):
         assert _para_texts("</div>stray") == ["stray"]
 
-    def test_container_inside_an_open_block_stays_in_that_block(self):
-        assert _para_texts("<p>x<div>y</div>z</p>") == ["xyz"]
+    def test_container_inside_an_open_block_breaks_the_blocks_text(self):
+        # #1403: the container drew no line of its own there, running the block's
+        # text together with its ("xyz"); it breaks the block's text beside its
+        # own and stays a part of the block — not a paragraph boundary. A
+        # heading keeps that behavior; a <p> now ends outright at the container
+        # (#1551, in the next test).
+        assert _para_texts("<h2>x<div>y</div>z</h2>") == ["x\vy\vz"]
         nodes = html_to_ast("<div><p>x<div>y</div>z</p>after</div>")
-        assert ["".join(r.text for r in n.runs) for n in nodes] == ["xyz", "after"]
+        # A browser's parser closes the <p> at the inner <div>'s start tag, and
+        # the stray </p> that follows "z" is an empty <p> there: a block
+        # boundary between "z" and "after", so they sit on separate lines, as
+        # they do on develop and in a browser (#1551 review, item 7).
+        assert ["".join(r.text for r in n.runs) for n in nodes] == ["x", "y", "z", "after"]
 
     def test_div_wrapping_a_list_items_text_is_still_the_bullet(self):
         nodes = html_to_ast("<ul><li><div>x</div></li></ul>")
@@ -1037,9 +1333,14 @@ class TestContainerText:
         table = html_to_ast("<table><tr><td><div>c</div></td></tr></table>")[0]
         assert table.rows[0].cells[0].children[0].text == "c"
 
-    def test_span_with_no_block_around_it_is_still_dropped(self):
-        # The containers are an allowlist: #343's policy for inline tags is unchanged.
-        assert html_to_ast("<span>no blocks</span>") == []
+    def test_span_with_no_block_around_it_keeps_its_text(self):
+        # The containers are an allowlist, but a <span> with no block around it keeps
+        # its text too (#1795): the parser's anonymous paragraph, as a <div>'s text
+        # gets, where the <span> is still no boundary of its own.
+        assert _para_texts("<span>a\nb</span>") == ["a b"]
+        assert _para_texts("<div>a\nb</div>") == ["a b"]
+        assert _para_texts("<span>a</span><span>b</span>") == ["ab"]
+        assert _para_texts("<div>a</div><div>b</div>") == ["a", "b"]
 
     @pytest.mark.parametrize("tag", sorted(html_parser._HIDDEN_TAGS))
     def test_hidden_text_stays_hidden_in_a_container(self, tag):
@@ -1223,6 +1524,592 @@ class TestContainerText:
         await _docs_tools["create_doc"](title="Doc", content="<div>kept</div>", ctx=ctx)
         body = docs_svc.documents.return_value.batchUpdate.call_args.kwargs["body"]
         assert "kept" in json.dumps(body)
+
+
+class TestContainerInOpenBlockBreaksItsText:
+    """#1403: a block container inside an open <p> or <li> ran its text into the
+    block's own text — `<li>a<div>b</div>c</li>` read "abc" — where a browser draws
+    each on its own line. The container breaks the block's text around its own,
+    wherever the block has text beside it, and PR #1400's transparency holds where it
+    doesn't: a container holding the block's only text keeps the block whole."""
+
+    def test_issue_example_breaks_the_text_around_the_container(self):
+        nodes = html_to_ast("<li>a<div>b</div>c</li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_issue_example_in_a_paragraph(self):
+        # #1551: a browser's parser closes a <p> at any block-level start tag, a
+        # container included, so the paragraph ends there — its named style with
+        # it — and the container's text and what follows read as their own
+        # paragraphs instead of breaks inside the <p>.
+        nodes = html_to_ast("<p>x<div>y</div>z</p>")
+        assert [type(n) for n in nodes] == [Paragraph, Paragraph, Paragraph]
+        assert [_node_text(n) for n in nodes] == ["x", "y", "z"]
+        nodes = html_to_ast('<p data-style="title">x<div>y</div>z</p>')
+        assert [type(n).__name__ for n in nodes] == ["NamedBlock", "Paragraph", "Paragraph"]
+        assert nodes[0].style_type == "TITLE"
+        assert [_node_text(n) for n in nodes] == ["x", "y", "z"]
+
+    def test_only_text_container_stays_transparent(self):
+        assert _node_text(html_to_ast("<li><div>x</div></li>")[0]) == "x"
+        assert _node_text(html_to_ast("<h1><div>x</div></h1>")[0]) == "x"
+
+    def test_text_on_one_side_only_breaks_once(self):
+        assert _node_text(html_to_ast("<li>a<div>b</div></li>")[0]) == "a\vb"
+        assert _node_text(html_to_ast("<li><div>x</div>y</li>")[0]) == "x\vy"
+
+    def test_empty_container_draws_no_line_of_its_own(self):
+        assert _node_text(html_to_ast("<li>a<div></div>c</li>")[0]) == "a\vc"
+        assert _node_text(html_to_ast("<li><div></div>c</li>")[0]) == "c"
+        assert _node_text(html_to_ast("<li>a<div></div></li>")[0]) == "a"
+
+    def test_adjacent_containers_do_not_double_the_break(self):
+        assert _node_text(html_to_ast("<li>a<div>b</div><div>c</div>d</li>")[0]) == ("a\vb\vc\vd")
+        assert _node_text(html_to_ast("<li>a<div>b<div>c</div>d</div>e</li>")[0]) == (
+            "a\vb\vc\vd\ve"
+        )
+
+    def test_a_br_at_the_boundary_is_the_boundary(self):
+        # A <br> right before or after the container's own boundary draws no line of
+        # its own, the same rule a <br> at a block's edge already follows.
+        assert _node_text(html_to_ast("<li>a<br><div>b</div></li>")[0]) == "a\vb"
+        assert _node_text(html_to_ast("<li>a<div>b<br></div>c</li>")[0]) == "a\vb\vc"
+
+    def test_container_in_a_heading_breaks_like_a_br(self):
+        nodes = html_to_ast("<h2>a<div>b</div>c</h2>")
+        assert [type(n) for n in nodes] == [Heading]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_a_nested_block_inside_the_container_already_broke_the_line(self):
+        # #1551: a <p> inside a container that is itself inside an open block
+        # stays local to the container's stretch — the container never became a
+        # node of its own, so the block can't become one either. Its boundaries
+        # read as the breaks a browser's box draws, and the item keeps all its
+        # lines instead of splitting: `<li>a<div>b</div>c</li>` and
+        # `<li>a<div><p>b</p></div>c</li>` produce the same structure now.
+        nodes = html_to_ast("<li>a<div><p>b</p></div>c</li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+        nodes = html_to_ast("<li>a<div><h3>b</h3></div>c</li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_text_after_a_nested_block_inside_the_container_breaks_again(self):
+        nodes = html_to_ast("<li>a<div>b<p>c</p>d</div>e</li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc\vd\ve"
+
+    def test_empty_container_after_a_nested_block_adds_no_break(self):
+        # The whitespace between </p> and </div> is the container's own content
+        # in a fresh segment; whitespace alone doesn't draw a line (#1470
+        # review), and the <p> stays local to the container's stretch (#1551).
+        nodes = html_to_ast("<li>a<div><p>b</p> </div>c</li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_whitespace_only_container_draws_no_line(self):
+        # A container holding only whitespace renders empty, so no break goes in
+        # beside it, pretty-printed or not; the item keeps reading just "c" and
+        # the leading source whitespace it always kept on develop (#1470 review).
+        assert _node_text(html_to_ast("<li><div> </div>c</li>")[0]) == " c"
+        text = _node_text(html_to_ast("<li>\n  <div>\n  </div>\n  text\n</li>")[0])
+        assert "\v" not in text
+
+    def test_task_list_marker_before_a_container_keeps_the_checkbox_item(self):
+        # "- [ ] <div>details</div>": the marker is the item's only text before the
+        # container, so no break goes in beside it — _make_bullet_item strips the
+        # marker and the checkbox item reads "details", as on develop (#1470 review).
+        nodes = html_to_ast("<li>[ ] <div>details</div></li>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert nodes[0].checked is False
+        assert _node_text(nodes[0]) == "details"
+        nodes = html_to_ast("<li>[x] <div>details</div></li>")
+        assert nodes[0].checked is True
+        assert _node_text(nodes[0]) == "details"
+
+    def test_unclosed_container_breaks_like_a_closed_one(self):
+        # The </li> closes the <div> implicitly, with the block still open.
+        assert _node_text(html_to_ast("<li>a<div>b</li>")[0]) == "a\vb"
+
+    def test_container_in_a_cell_stays_cell_text(self):
+        table = html_to_ast("<table><tr><td>a<div>b</div>c</td></tr></table>")[0]
+        assert "".join(r.text for r in table.rows[0].cells[0].children) == "abc"
+
+    def test_inline_formatting_inside_the_container_keeps_its_style(self):
+        nodes = html_to_ast("<li>a<div><b>b</b></div>c</li>")
+        assert [(r.text, r.bold) for r in nodes[0].runs] == [
+            ("a\v", None),
+            ("b", True),
+            ("\v", None),
+            ("c", None),
+        ]
+
+    def test_a_marker_with_no_space_breaks_like_text(self):
+        # #1551: the guard and _make_bullet_item share one marker definition now:
+        # "[x]" with no following space is the item's own text — the checkbox
+        # isn't set, and the break beside the container belongs.
+        nodes = html_to_ast("<li>[x]<div>t</div></li>")
+        assert nodes[0].checked is None
+        assert _node_text(nodes[0]) == "[x]\vt"
+
+    def test_a_marker_behind_leading_whitespace_breaks_like_text(self):
+        # Same shared definition: leading whitespace means the stripper keeps
+        # the marker as text, so the container's break goes in beside it.
+        nodes = html_to_ast("<li>  [ ] <div>t</div></li>")
+        assert nodes[0].checked is None
+        assert _node_text(nodes[0]) == "  [ ]\vt"
+
+    def test_a_marker_in_a_resumed_segment_breaks_like_text(self):
+        # A resumed segment is a Paragraph, not a fresh item: nothing strips
+        # the marker there, so the break belongs beside it (#1551).
+        nodes = html_to_ast("<li>a<ul><li>n</li></ul>[ ] <div>t</div></li>")
+        assert _node_text(nodes[-1]) == "[ ]\vt"
+
+    def test_a_br_right_after_the_marker_draws_no_line(self):
+        # develop bug from the issue: `<li>[ ] <br>x</li>` read as a checkbox
+        # item whose text began with an empty line. The marker goes, and the
+        # <br> after it goes with it: the item reads "x" (#1551).
+        nodes = html_to_ast("<li>[ ] <br>x</li>")
+        assert nodes[0].checked is False
+        assert _node_text(nodes[0]) == "x"
+        nodes = html_to_ast("<li>[x] <br></li>")
+        assert nodes[0].checked is True
+        assert _node_text(nodes[0]) == ""
+
+    def test_whitespace_beside_a_break_collapses(self):
+        # #1551: a browser collapses the spaces beside a line break, so "a <br> b"
+        # reads a / b — the trailing space before the break and the leading one
+        # after it are gone, the same for a <br> and a container's boundary.
+        assert _para_texts("<p>a <br> b</p>") == ["a\vb"]
+        assert _node_text(html_to_ast("<li>a <div> b</div> c</li>")[0]) == "a\vb\vc"
+        # An authored "&nbsp;" is not ASCII whitespace and stays (#444).
+        assert _para_texts("<p>a&nbsp;<br> b</p>") == ["a\xa0\vb"]
+
+    def test_the_break_beside_a_marker_only_segment_stays_suppressed(self):
+        # The plain case keeps its #1470 fix: the marker is the item's only
+        # text before the container, so no break goes in beside it.
+        nodes = html_to_ast("<li>[ ] <div>details</div></li>")
+        assert nodes[0].checked is False
+        assert _node_text(nodes[0]) == "details"
+
+    def test_container_boundaries_are_linear_in_one_block(self):
+        # #1551: _segment_visible_size is a running count and the marker check
+        # is O(1), so a block holding many containers parses in linear time —
+        # each container's start and close used to rescan the whole segment.
+        import time
+
+        def elapsed(html):
+            start = time.perf_counter()
+            html_to_ast(html)
+            return time.perf_counter() - start
+
+        small = elapsed("<li>" + "<div>x</div>" * 200 + "</li>")
+        big = elapsed("<li>" + "<div>x</div>" * 1600 + "</li>")
+        # 8x the containers, well under 8x the time (the old rescan was ~64x).
+        assert big < small * 20
+
+    def test_running_count_and_marker_state_track_the_segment(self):
+        # White-box property check (#1551): at every step of a random walk the
+        # running count matches a fresh recomputation of what it summarizes, and
+        # the marker state machine matches the guard's own definition — the
+        # invariants that keep the O(1) queries exact.
+        import random
+
+        from mcp_gee_sweet.tools.docs.ast import Image
+        from mcp_gee_sweet.tools.docs.html_parser import (
+            _ASCII_FORMATTING_WHITESPACE,
+            _AstParser,
+            _LineBreak,
+            _strips_task_list_marker,
+        )
+
+        def naive_visible(parser):
+            total = 0
+            for r in parser._pending_runs:
+                total += (
+                    1
+                    if isinstance(r, Image)
+                    else len(r.text.strip(_ASCII_FORMATTING_WHITESPACE).replace("\v", ""))
+                )
+            return total + sum(
+                len(p.strip(_ASCII_FORMATTING_WHITESPACE).replace("\v", ""))
+                for p in parser._run_buf
+                if not isinstance(p, _LineBreak)
+            )
+
+        def naive_marker(parser):
+            if parser._block_tag != "li" or parser._block_resumed:
+                return False
+            text = "".join(r.text for r in parser._pending_runs) + "".join(
+                str(p) for p in parser._run_buf
+            )
+            marker = _strips_task_list_marker(text)
+            return marker is not None and not text[len(marker) :].strip(
+                _ASCII_FORMATTING_WHITESPACE
+            )
+
+        tokens = [
+            "a",
+            " ",
+            "[",
+            "]",
+            "x",
+            " ",
+            "[ ] ",
+            "[x] ",
+            "[X] ",
+            "\n",
+            "\v",
+            "&nbsp;",
+            "<b>",
+            "</b>",
+            "<br>",
+            "<li>",
+            "</li>",
+            "<div>",
+            "</div>",
+            "<ul>",
+            "</ul>",
+        ]
+        rng = random.Random(1551)
+        for _ in range(300):
+            parser = _AstParser()
+            for _ in range(rng.randint(1, 30)):
+                parser.feed(rng.choice(tokens))
+                if parser._block_tag is None:
+                    # Between segments the count and the state may hold the last
+                    # segment's residue until the next _open_block resets them;
+                    # they are only read while a segment is open.
+                    continue
+                assert parser._segment_visible_size() == naive_visible(parser)
+                assert parser._segment_is_only_a_task_list_marker() == naive_marker(parser)
+
+    def test_text_after_the_container_keeps_the_ps_inline_span(self):
+        # #1551 review, item 1: the <p> a container closes keeps its inline
+        # tags open — their span formats the container's text and what follows
+        # it, as a browser reconstructs its formatting elements past the
+        # boundary — where the text after the container used to be dropped
+        # (the still-open inline tag kept _tag_depth above 0, so no block took
+        # it) and the container's text lost the style.
+        nodes = html_to_ast("<p><b>a<div>b</div>c</b></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert all(r.bold for n in nodes for r in n.runs)
+        # <span> and <a href> lose the text the same way; both keep it too, the
+        # link riding on every run as the span does.
+        nodes = html_to_ast("<p><span>a<div>b</div>c</span></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        nodes = html_to_ast('<p><a href="u">a<div>b</div>c</a></p>')
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert all(r.link_url == "u" for n in nodes for r in n.runs)
+
+    def test_a_list_inside_the_container_keeps_its_items(self):
+        # #1551 review, item 2: a nested list inside the container interrupts
+        # the item, so the container's stretch ends there — the nested <li>
+        # opens its block and its item appears, as on develop, where
+        # _in_block_container() staying true made it vanish.
+        nodes = html_to_ast("<ul><li>a<div><ul><li>c</li></ul></div></li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem", "BulletItem"]
+        assert [_node_text(n) for n in nodes] == ["a", "c"]
+        assert [n.depth for n in nodes] == [0, 1]
+
+    def test_an_inline_tag_after_the_container_keeps_its_style_or_link(self):
+        # #1587 review: the continuation of the split <p> opened only when
+        # its text arrived, so an inline tag starting there skipped its own
+        # bookkeeping — <strong> lost the bold, <a href> the link, and an
+        # <img> landed as its own paragraph. The continuation block now opens
+        # at the tag too, and the tag's span covers the text after it, as on
+        # develop.
+        nodes = html_to_ast("<p>Intro<div>box</div><strong>Note:</strong> rest</p>")
+        assert [_node_text(n) for n in nodes] == ["Intro", "box", "Note: rest"]
+        assert [r.bold for r in nodes[2].runs] == [True, None]
+        nodes = html_to_ast('<p>a<div>b</div><a href="u">c</a></p>')
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert all(r.link_url == "u" for r in nodes[2].runs)
+        nodes = html_to_ast('<p>a<div>b</div><img src="x.png"> t</p>')
+        assert [_node_text(n) for n in nodes] == ["a", "b", " t"]
+        assert [type(r).__name__ for r in nodes[2].runs] == ["Image", "Run"]
+
+    def test_an_inline_end_tag_after_the_container_lowers_its_style(self):
+        # #1587 review: the inline tags the split <p> holds stay live across
+        # the container, so their end tags must count in the continuation
+        # too, where the text-only gate left the depth raised — "c" after
+        # the </b> read bold, as no other paragraph's text does. Every inline
+        # style lowers the same way, as on develop.
+        nodes = html_to_ast("<p><b>a<div>b</div></b>c</p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert all(r.bold for r in nodes[0].runs)
+        assert all(r.bold for r in nodes[1].runs)
+        assert all(not r.bold for r in nodes[2].runs)
+        for html, attr in (
+            ("<p><i>a<div>b</div></i>c</p>", "italic"),
+            ("<p><u>a<div>b</div></u>c</p>", "underline"),
+            ("<p><s>a<div>b</div></s>c</p>", "strikethrough"),
+        ):
+            nodes = html_to_ast(html)
+            assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+            assert all(getattr(r, attr) for r in nodes[1].runs)
+            assert all(not getattr(r, attr) for r in nodes[2].runs)
+        nodes = html_to_ast("<p><code>a<div>b</div></code>c</p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert all(r.font_family == "Courier New" for r in nodes[1].runs)
+        assert all(r.font_family is None for r in nodes[2].runs)
+
+    def test_an_only_content_heading_or_styled_p_in_a_container_keeps_its_own_shape(self):
+        # #1587 review: the container's keep-local return ran before the
+        # list-item heading and named-style branches, so a heading or a
+        # styled <p> that was the item's only content, wrapped in a container,
+        # lost its level or style and read as a plain bullet. With no text in
+        # the segment yet the local return stands aside, and those branches
+        # apply as they did without the container — a bulleted heading keeps
+        # its level and a `data-style` paragraph its NamedBlock identity, as
+        # on develop.
+        nodes = html_to_ast("<ul><li><div><h3>T</h3></div></li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem"]
+        assert nodes[0].heading_level == 3
+        assert _node_text(nodes[0]) == "T"
+        nodes = html_to_ast('<ul><li><div><p data-style="title">S</p></div></li></ul>')
+        assert [type(n).__name__ for n in nodes] == ["BulletItem", "NamedBlock"]
+        assert _node_text(nodes[0]) == ""
+        assert nodes[1].style_type == "TITLE"
+        assert _node_text(nodes[1]) == "S"
+        # With text before it the container still keeps the block local —
+        # the break it draws is the boundary, as the pinned tests above read.
+        nodes = html_to_ast("<ul><li>a<div><h3>T</h3></div>c</li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem"]
+        assert _node_text(nodes[0]) == "a\vT\vc"
+
+    def test_a_styled_p_whose_only_content_is_a_container_keeps_its_style(self):
+        # #1587 review: the <p> closed empty at the container and its text
+        # came out a plain paragraph — the same shape as the list-item case
+        # above, outside a list. With no text of its own the <p> stays open
+        # and the container's text lands in it, as on develop.
+        nodes = html_to_ast('<p data-style="title"><div>My Title</div></p>')
+        assert [type(n).__name__ for n in nodes] == ["NamedBlock"]
+        assert nodes[0].style_type == "TITLE"
+        assert _node_text(nodes[0]) == "My Title"
+        # Once kept open it stays open: text after the container joins the
+        # same styled paragraph, and a second container splits nothing.
+        nodes = html_to_ast('<p data-style="title"><div>a</div>x<div>b</div></p>')
+        assert [type(n).__name__ for n in nodes] == ["NamedBlock"]
+        assert _node_text(nodes[0]) == "a\vx\vb"
+        # With text of its own before the container, the <p> still closes at
+        # it, as the pinned tests above read.
+        nodes = html_to_ast('<p data-style="title">pre<div>T</div>after</p>')
+        assert [type(n).__name__ for n in nodes] == ["NamedBlock", "Paragraph", "Paragraph"]
+        assert _node_text(nodes[0]) == "pre"
+
+    def test_blocks_inside_a_construct_nested_in_the_container_keep_their_shape(self):
+        # #1587 review: the container element outlives the construct that
+        # interrupted the outer block, but its keep-local rule died with its
+        # stretch — a block opened inside the nested construct sat in a later
+        # segment, so a nested item's <h3> lost its heading level, its second
+        # <p> joined the first as one bullet, and a quote's <p>s ran together.
+        # Tying _in_block_container() to the container's own segment — its
+        # stored epoch — leaves those blocks their own shape, as on develop.
+        nodes = html_to_ast("<ul><li>a<div><ul><li><h3>T</h3></li></ul></div></li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem", "BulletItem"]
+        assert [_node_text(n) for n in nodes] == ["a", "T"]
+        assert [n.depth for n in nodes] == [0, 1]
+        assert nodes[1].heading_level == 3
+        nodes = html_to_ast("<ul><li>a<div><ul><li><p>b</p><p>c</p></li></ul></div></li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem", "BulletItem", "Paragraph"]
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        assert [n.depth for n in nodes[:2]] == [0, 1]
+        assert nodes[2].list_depth == 1
+        nodes = html_to_ast("<ul><li>a<div><blockquote>q<p>r</p></blockquote></div></li></ul>")
+        assert [_node_text(n) for n in nodes] == ["a", "q", "r"]
+        assert [n.blockquote_depth for n in nodes[1:]] == [1, 1]
+
+    def test_the_ps_text_after_the_container_collapses_its_soft_breaks(self):
+        # #1551 review, item 3: the text after the container is the <p>'s
+        # continuation — a real paragraph whose source line breaks collapse,
+        # as the <p>'s own text's do, where the implicit top-level paragraph
+        # kept them and gave "c" and "d" separate paragraphs (and empty ones
+        # in pretty-printed HTML).
+        nodes = html_to_ast("<p>a<div>b</div>c\nd</p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c d"]
+
+    def test_a_p_that_interrupted_a_list_item_leaves_no_frame_behind(self):
+        # #1551 review, item 4: the <p> that interrupted the item ends at the
+        # container, and its </p> still resumes the item — the frame doesn't
+        # outlive it to be resumed by a later </p>, which made "two" parse as
+        # a list-item segment instead of the paragraph it is on develop.
+        nodes = html_to_ast("<ul><li>x<p>a<div>b</div></p>y</li></ul><p>one</p>two")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem"] + ["Paragraph"] * 5
+        assert [_node_text(n) for n in nodes] == ["x", "a", "b", "y", "one", "two"]
+        assert [tuple(n.list_path) for n in nodes] == [(1,), (1,), (1,), (1,), (), ()]
+
+    def test_the_close_side_break_stays_out_of_table_cells(self):
+        # #1551 review, item 5: the end-tag branch has the same table and <pre>
+        # guards the start-tag side has, so a </p> inside a cell draws no
+        # line — "x\vy" in the cell reads "xy" again, as on develop.
+        nodes = html_to_ast("<li>a<div><table><tr><td><p>x</p>y</td></tr></table></div></li>")
+        cell = nodes[1].rows[0].cells[0]
+        assert "".join(r.text for r in cell.children if isinstance(r, Run)) == "xy"
+
+    def test_a_task_marker_followed_by_a_line_break(self):
+        # #1551 review, item 6: a marker whose following space is a line break
+        # is the same marker — the stripper, the container guard and the
+        # segment state machine share the definition — so both spellings read
+        # as a checkbox item "task", as develop did and as a Markdown "- [ ]"
+        # with its text on the next line arrives.
+        nodes = html_to_ast("<li>[ ] \n  task</li>")
+        assert nodes[0].checked is False
+        assert _node_text(nodes[0]) == "task"
+        nodes = html_to_ast("<li>[ ]\ntask</li>")
+        assert nodes[0].checked is False
+        assert _node_text(nodes[0]) == "task"
+
+    def test_the_soft_break_collapse_is_linear_in_breaks(self):
+        # #1551 review, item 8: the whitespace pass beside a "\v" no longer
+        # scans all of `edits` per stretch (K breaks cost O(K²) there); the
+        # spans it builds can never overlap a "\n" stretch, so the check was
+        # dead. K <br>s parse in linear time again.
+        import time
+
+        def elapsed(html):
+            start = time.perf_counter()
+            html_to_ast(html)
+            return time.perf_counter() - start
+
+        small = elapsed("<p>" + "a <br> b" * 100 + "</p>")
+        big = elapsed("<p>" + "a <br> b" * 800 + "</p>")
+        # 8x the breaks, well under 8x the time (the old scan was ~64x).
+        assert big < small * 20
+
+
+class TestContainerInBlockRegressions:
+    """#1699: inputs PR #1587 broke, each of which develop parsed with every piece of
+    text kept, in its own item, before it."""
+
+    def test_a_same_tag_p_in_the_container_keeps_the_text_after_it(self):
+        # The inner <p> stays local to the container's stretch, so its </p> does
+        # too: the outer <p>'s block used to read it as its own end tag, close,
+        # and drop "c".
+        nodes = html_to_ast("<p><div>a<p>b</p>c</div></p>")
+        assert [type(n) for n in nodes] == [Paragraph]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_a_same_tag_heading_in_the_container_keeps_the_heading(self):
+        # "more" read as a plain paragraph once the inner </h2> closed the outer
+        # heading.
+        nodes = html_to_ast("<h2>Title<div><h2>Sub</h2></div>more</h2>")
+        assert [type(n) for n in nodes] == [Heading]
+        assert nodes[0].level == 2
+        assert _node_text(nodes[0]) == "Title\vSub\vmore"
+
+    def test_a_different_tag_block_in_the_container_still_stays_local(self):
+        # #1551's rule, unchanged: the end tag of a local block never closes the
+        # item it sits in.
+        nodes = html_to_ast("<ul><li>a<div><p>b</p></div>c</li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem]
+        assert _node_text(nodes[0]) == "a\vb\vc"
+
+    def test_an_li_in_the_items_container_opens_the_next_item(self):
+        # A browser's <li> start tag closes the open item through a <div>, and the
+        # <div> with it, so the nested <li> is the next item and the stray </div>
+        # closes nothing: "c" is text in the list after item "b", as in
+        # `<ul><li>a</li><li>b</li>c</ul>`. #1587 joined "b" into the first item.
+        nodes = html_to_ast("<ul><li>a<div><li>b</li></div>c</li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem, Paragraph]
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c"]
+        reference = html_to_ast("<ul><li>a</li><li>b</li>c</ul>")
+        assert nodes[2].list_depth == reference[2].list_depth
+
+    def test_an_li_in_the_items_container_closes_the_container_too(self):
+        # PR #1715 QA round 1: with only the item closed, the container stayed
+        # open above the new item, and the text after its end tag resumed the
+        # first item's frame as a loose paragraph. A browser shows "cd" as item c.
+        nodes = html_to_ast("<ol><li>a<div>b<li>c</div>d</li></ol>")
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem]
+        assert [_node_text(n) for n in nodes] == ["a\vb", "cd"]
+        nodes = html_to_ast("<ul><li>a<section>b<li>c</section>d</li><li>e</li></ul>")
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem, BulletItem]
+        assert [_node_text(n) for n in nodes] == ["a\vb", "cd", "e"]
+
+    def test_a_local_p_inside_a_kept_open_p_never_takes_the_split(self):
+        # PR #1715 QA round 1: the split mark went to the innermost open <p>, a
+        # local one inside the kept-open outer <p>'s container. Its end tag never
+        # uncounted it, so the split state stayed on for the rest of the input
+        # (inline-only "yy" and "zz" became split continuations), and the outer
+        # <p>'s </p> missed the split path. The outer <p>, kept open, takes every
+        # later container's text, as #1587 keeps it. Since #1795 inline-only text
+        # is kept either way, so the signal is tagless text: the implicit paragraph
+        # keeps "y\ny"'s line, where a stuck split's continuation collapsed it to
+        # "y y". Text in an inline tag is HTML either way ("z z", PR #1802).
+        nodes = html_to_ast(
+            "<p><div>a<p>b<div>c</div>d</div>e</p><p>x</p>y\ny<h2>h</h2><b>z\nz</b>"
+        )
+        assert [type(n) for n in nodes] == [Paragraph, Paragraph, Paragraph, Heading, Paragraph]
+        assert [_node_text(n) for n in nodes] == ["a\vb\vc\vd\ve", "x", "y\ny", "h", "z z"]
+
+    def test_an_unclosed_div_doesnt_join_two_items(self):
+        nodes = html_to_ast("<ul><li>a<div>desc<li>b</ul>")
+        assert [type(n) for n in nodes] == [BulletItem, BulletItem]
+        assert [_node_text(n) for n in nodes] == ["a\vdesc", "b"]
+
+    def test_nested_split_ps_keep_the_outer_continuation(self):
+        # The inner split <p>'s </p> cleared the one split flag while the outer
+        # <p> was still split, so "g", its continuation, was dropped.
+        nodes = html_to_ast("<p><b>a<div>b<p>c<div>d</div>e</p>f</div>g</b></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "d", "e", "f", "g"]
+        assert all(type(n) is Paragraph for n in nodes)
+
+    def test_a_p_in_a_split_ps_container_leaves_the_items_frame_alone(self):
+        # The inner <p> opened with no block open, so it pushed no frame, and its
+        # </p> resumed the frame the split <p> pushed when it interrupted the
+        # item: "y" fell out of the item.
+        nodes = html_to_ast("<ul><li>x<p>a<div><p>b</p></div></p>y</li></ul>")
+        assert [type(n).__name__ for n in nodes] == ["BulletItem"] + ["Paragraph"] * 3
+        assert [_node_text(n) for n in nodes] == ["x", "a", "b", "y"]
+        assert [tuple(n.list_path) for n in nodes] == [(1,)] * 4
+        assert [n.list_depth for n in nodes[1:]] == [0, 0, 0]
+
+    def test_an_inner_split_p_with_its_end_tag_omitted_leaves_the_outer_split(self):
+        # The inner split <p> has no </p>: its container's end tag closes it, and
+        # that cleared the one split flag the outer <p> still needed, so the outer
+        # continuation after the container ("f", "fg") was dropped. Each split <p>
+        # is uncounted when it pops, whichever end tag pops it.
+        nodes = html_to_ast("<p><b>a<div>b<p>c<div>d</div>e</div>f</b></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "d", "e", "f"]
+        nodes = html_to_ast("<p><b>a<section>b<p>c<div>d</div>e</section>f<i>g</i></b></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "d", "e", "fg"]
+        nodes = html_to_ast("<p>a<div>b<p>c<div>d</div>e</div><i>f</i></p>")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "d", "e", "f"]
+
+    def test_an_outer_split_p_with_its_end_tag_omitted_keeps_what_follows(self):
+        # With no </p> the split <p> stays open to the end, as an unclosed <p>
+        # always held the rest of the document: the text after a block that
+        # interrupted its continuation is kept, inline-wrapped or not.
+        nodes = html_to_ast("<p>a<div>b</div>c<h2>T</h2><span>z</span>")
+        assert [type(n) for n in nodes] == [Paragraph, Paragraph, Paragraph, Heading, Paragraph]
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "T", "z"]
+        nodes = html_to_ast("<p>a<div>b</div>c<h2>T</h2>d</p>e")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "T", "d", "e"]
+
+    def test_a_block_inside_the_splitting_container_keeps_the_p_open(self):
+        # The container that split the <p> is still open, so a <p> inside it opens
+        # there and the split <p> waits for its own end tag.
+        nodes = html_to_ast("<p>a<div>b<p>c</p>d</div>e</p>f")
+        assert [_node_text(n) for n in nodes] == ["a", "b", "c", "d", "e", "f"]
+
+    def test_a_base_marker_with_only_a_line_break_after_it_is_text(self):
+        # "[x]" plus its line break reads as the marker only when the item's text
+        # follows it; alone it's the literal text, not an empty checked item.
+        for html in ("<li>[x]\n</li>", "<li>[ ]\n</li>", "<li>[x]\n<br></li>"):
+            node = html_to_ast(html)[0]
+            assert node.checked is None, html
+            assert _node_text(node).startswith(html[4:7]), html
+
+    def test_a_base_marker_with_text_after_its_line_break_is_still_a_marker(self):
+        # #1587's spelling, unchanged, including text that arrives in a later run.
+        node = html_to_ast("<li>[x]\n<b>task</b></li>")[0]
+        assert node.checked is True
+        assert _node_text(node) == "task"
+        node = html_to_ast("<li>[ ]\ntask</li>")[0]
+        assert node.checked is False
+        assert _node_text(node) == "task"
 
 
 class TestMdToHtml:
@@ -1592,7 +2479,7 @@ class TestResolveImageSource:
         assert "error" in result
         assert "No file found" in result["error"]
 
-    @pytest.mark.skipif(IS_ROOT, reason="root ignores file permissions")
+    @permissions_enforced
     async def test_local_path_unreadable_is_clean_read_error_without_upload(self, tmp_path):
         # PR #801 QA round 1: a permission-denied file must fail at the size gate
         # with a clean read error, not reach the upload.
@@ -2823,8 +3710,9 @@ class TestCreateDocImages:
                 or "insertTable" in r
                 or ("deleteContentRange" in r and "insertTable" in attempt[i - 1])
                 or r.get("insertText", {}).get("text") in fallback_texts
+                or (r.get("updateTextStyle") is not None and "insertInlineImage" in attempt[i - 1])
                 or (
-                    r.get("updateTextStyle", {}).get("fields") == "link"
+                    r.get("updateTextStyle") is not None
                     and attempt[i - 1].get("insertText", {}).get("text") in fallback_texts
                 )
                 for i, r in enumerate(attempt)
@@ -2845,8 +3733,11 @@ class TestCreateDocImages:
         return [
             r["updateTextStyle"]["range"]
             for r in requests
-            if r.get("updateTextStyle", {}).get("fields") == "link"
-            and r["updateTextStyle"]["textStyle"]["link"]["url"].startswith("https://link/")
+            if r.get("updateTextStyle", {})
+            .get("textStyle", {})
+            .get("link", {})
+            .get("url", "")
+            .startswith("https://link/")
         ]
 
     async def test_bad_linked_image_link_moves_to_its_fallback_text(self):
@@ -2889,7 +3780,7 @@ class TestCreateDocImages:
                 "updateTextStyle": {
                     "range": {"startIndex": bad_position, "endIndex": bad_position + 3},
                     "textStyle": {"link": {"url": "https://link/bad"}},
-                    "fields": "link",
+                    "fields": _LINKED_IMAGE_TEXT_STYLE_FIELDS,
                 }
             },
         ]
@@ -2903,6 +3794,46 @@ class TestCreateDocImages:
             ],
             key=lambda r: r["startIndex"],
         )
+
+    async def test_bad_bold_list_item_image_moves_its_guarded_style_to_the_fallback(self):
+        # #1475: a bold image that is a list item's whole text is styled behind a
+        # marker guard. When Google can't fetch it, the guard and the style request go
+        # with the insert, and the fallback text brings its own guarded style request.
+        drive_svc, docs_svc = self._make_services()
+        bad_uri = "https://example.com/bad.png"
+        content = f"- **![Bad]({bad_uri})**\n- two"
+        sent: list[list[dict]] = []
+        fail = self._fail_first_matching({bad_uri})
+
+        def side_effect(documentId, body):
+            sent.append(list(body["requests"]))
+            return fail(documentId, body)
+
+        docs_svc.documents.return_value.batchUpdate.side_effect = side_effect
+        ctx = self._ctx(drive_svc, docs_svc)
+
+        result = await _docs_tools["create_doc"](
+            title="Doc", content=content, content_format="markdown", ctx=ctx
+        )
+
+        assert result["images"][0]["fallback_text"] == "Bad"
+        full, retry = sent
+        bad_index = next(i for i, r in enumerate(full) if "insertInlineImage" in r)
+        p = full[bad_index]["insertInlineImage"]["location"]["index"]
+        assert full[bad_index + 1] == {"insertText": {"location": {"index": p + 1}, "text": "​"}}
+        fallback = [
+            {"insertText": {"location": {"index": p}, "text": "Bad"}},
+            {"insertText": {"location": {"index": p + 3}, "text": "​"}},
+            {
+                "updateTextStyle": {
+                    "range": {"startIndex": p, "endIndex": p + 3},
+                    "textStyle": {"bold": True},
+                    "fields": _IMAGE_TEXT_STYLE_FIELDS,
+                }
+            },
+            {"deleteContentRange": {"range": {"startIndex": p + 3, "endIndex": p + 4}}},
+        ]
+        assert retry == full[:bad_index] + fallback + full[bad_index + 4 :]
 
     async def test_multiple_bad_linked_images_still_retry_only_the_insert_tail(self):
         # #977 + #510: link requests ride inside the positional-insert tail, so
@@ -3711,6 +4642,64 @@ class TestGetDocStructureCodeBlockSoftBreak:
         cell_result = result["elements"][0]["cells"][0]
         assert "\v" not in cell_result["text"]
         assert cell_result["text"] == "a\nb"
+
+
+class TestGetDocStructureInlineObject:
+    """#1070: an inline image is reported as a run with its own index."""
+
+    async def test_inline_image_reported_as_run_with_own_index(self):
+        docs_svc = MagicMock()
+        docs_svc.documents.return_value.get.return_value.execute.return_value = {
+            "documentId": "doc1",
+            "title": "Doc",
+            "body": {
+                "content": [
+                    {
+                        "startIndex": 1,
+                        "endIndex": 4,
+                        "paragraph": {
+                            "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                            "elements": [
+                                {
+                                    "startIndex": 1,
+                                    "endIndex": 2,
+                                    "textRun": {"content": "\t", "textStyle": {}},
+                                },
+                                {
+                                    "startIndex": 2,
+                                    "endIndex": 3,
+                                    "inlineObjectElement": {"inlineObjectId": "kix.img1"},
+                                },
+                                {
+                                    "startIndex": 3,
+                                    "endIndex": 4,
+                                    "textRun": {"content": "\n", "textStyle": {}},
+                                },
+                            ],
+                        },
+                    }
+                ]
+            },
+        }
+        result = await _docs_tools["get_doc_structure"](
+            doc_id="doc1", ctx=_make_ctx(docs_service=docs_svc)
+        )
+        image_runs = [r for r in result["elements"][0]["runs"] if r.get("type") == "inlineObject"]
+        assert image_runs == [
+            {
+                "type": "inlineObject",
+                "inlineObjectId": "kix.img1",
+                "startIndex": 2,
+                "endIndex": 3,
+                "text": "",
+                "bold": None,
+                "italic": None,
+                "underline": None,
+                "strikethrough": None,
+                "font_size": None,
+                "link_url": None,
+            }
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -5473,9 +6462,9 @@ class TestConvertBeforeTouchingDoc:
     async def test_unresolved_images_requests_match_their_fallback_text(self, tmp_path):
         # Requests are built before the images resolve, with a placeholder for every
         # image; an unresolved one's request is replaced by its fallback text, which
-        # carries its link, and its own link request is dropped (#1099). The result
-        # must be what ast_to_requests builds with every image, with exactly that
-        # swap made at each unresolved image's position.
+        # carries its own style request, and the image's style request is dropped
+        # (#1099). The result must be what ast_to_requests builds with every image,
+        # with exactly that swap made at each unresolved image's position.
         drive_svc, docs_svc = self._make_services()
         ctx = self._ctx(drive_svc, docs_svc)
         missing = str(tmp_path / "missing.png")
@@ -5493,13 +6482,14 @@ class TestConvertBeforeTouchingDoc:
         nodes = html_to_ast(_md_to_html(content))
         images = extract_images(nodes)
         uris = {id(img): f"urn:test:{i}" for i, img in enumerate(images)}
-        links: dict[int, dict] = {}
-        built, _ = ast_to_requests(nodes, 1, uris, image_links=links)
+        styles: dict[int, list[dict]] = {}
+        built, _ = ast_to_requests(nodes, 1, uris, image_styles=styles)
         bad = {uris[id(images[0])]: images[0], uris[id(images[2])]: images[2]}
         bad_links = {
-            id(links[id(r)])
+            id(style)
             for r in built
-            if r.get("insertInlineImage", {}).get("uri") in bad and id(r) in links
+            if r.get("insertInlineImage", {}).get("uri") in bad
+            for style in styles[id(r)]
         }
         expected = []
         for r in built:
@@ -5833,8 +6823,11 @@ class TestPositionalInsertTailStart:
         )
         nodes = html_to_ast(_md_to_html(md))
         uris = {id(img): img.src for img in extract_images(nodes)}
-        requests, _ = ast_to_requests(nodes, start_index=1, image_uris=uris)
-        tail_start = _positional_insert_tail_start(requests)
+        image_styles: dict[int, list[dict]] = {}
+        requests, _ = ast_to_requests(
+            nodes, start_index=1, image_uris=uris, image_styles=image_styles
+        )
+        tail_start = _positional_insert_tail_start(requests, image_styles)
         positional = [
             i for i, r in enumerate(requests) if "insertTable" in r or "insertInlineImage" in r
         ]
@@ -5862,7 +6855,7 @@ class TestPositionalInsertTailStart:
         }
 
     def test_image_link_request_stays_in_the_tail(self):
-        # #977: a linked image's own link request, recorded in image_links,
+        # #977: a linked image's own style request, recorded in image_styles,
         # counts as part of the tail.
         insert = {"insertInlineImage": {"location": {"index": 5}}}
         link = self._link(5)
@@ -5874,7 +6867,7 @@ class TestPositionalInsertTailStart:
             link,
             {"insertInlineImage": {"location": {"index": 2}}},
         ]
-        assert _positional_insert_tail_start(requests, {id(insert): link}) == 2
+        assert _positional_insert_tail_start(requests, {id(insert): [link]}) == 2
 
     def test_unrecorded_link_request_ends_the_tail(self):
         # Matched by identity, not shape: an identical-looking link request
@@ -5882,22 +6875,44 @@ class TestPositionalInsertTailStart:
         insert = {"insertInlineImage": {"location": {"index": 5}}}
         recorded = self._link(5)
         requests = [{"insertText": {}}, insert, self._link(5)]
-        assert _positional_insert_tail_start(requests, {id(insert): recorded}) == 3
+        assert _positional_insert_tail_start(requests, {id(insert): [recorded]}) == 3
         assert _positional_insert_tail_start(requests) == 3
 
     def test_ast_to_requests_records_each_image_link(self):
         md = "[![A](https://x/a.png)](https://t) ![B](https://x/b.png)"
         nodes = html_to_ast(_md_to_html(md))
         uris = {id(img): img.src for img in extract_images(nodes)}
-        image_links: dict[int, dict] = {}
-        requests, _ = ast_to_requests(nodes, image_uris=uris, image_links=image_links)
+        image_styles: dict[int, list[dict]] = {}
+        requests, _ = ast_to_requests(nodes, image_uris=uris, image_styles=image_styles)
         inserts = {r["insertInlineImage"]["uri"]: r for r in requests if "insertInlineImage" in r}
-        assert list(image_links) == [id(inserts["https://x/a.png"])]
-        link = image_links[id(inserts["https://x/a.png"])]
-        assert any(r is link for r in requests)
-        assert _positional_insert_tail_start(requests, image_links) == requests.index(
+        # Both images' style requests are recorded (#1334): each one must be dropped
+        # with its insert when Google can't fetch the image.
+        assert list(image_styles) == [
+            id(inserts["https://x/a.png"]),
+            id(inserts["https://x/b.png"]),
+        ]
+        for insert in inserts.values():
+            [style] = image_styles[id(insert)]
+            assert requests[requests.index(insert) + 1] is style
+        assert _positional_insert_tail_start(requests, image_styles) == requests.index(
             min(inserts.values(), key=requests.index)
         )
+
+    def test_list_item_marker_guard_stays_in_the_tail(self):
+        # #1475: a styled image in a list item is styled behind a marker guard, whose
+        # insert and delete are recorded with its style request, so they count as
+        # part of the tail and go with the image when Google can't fetch it.
+        md = "- **![A](https://x/a.png)**\n- two"
+        nodes = html_to_ast(_md_to_html(md))
+        uris = {id(img): img.src for img in extract_images(nodes)}
+        image_styles: dict[int, list[dict]] = {}
+        requests, _ = ast_to_requests(nodes, image_uris=uris, image_styles=image_styles)
+        [insert] = [r for r in requests if "insertInlineImage" in r]
+        guard_in, style, guard_out = image_styles[id(insert)]
+        at = requests.index(insert)
+        assert requests[at + 1 : at + 4] == [guard_in, style, guard_out]
+        assert "insertText" in guard_in and "deleteContentRange" in guard_out
+        assert _positional_insert_tail_start(requests, image_styles) == at
 
     def test_table_placeholder_delete_stays_in_the_tail(self):
         # #1097: the delete right after an insertTable removes that table's
@@ -6181,14 +7196,14 @@ class TestImageFallbackText:
         assert style["updateTextStyle"] == {
             "range": {"startIndex": 5, "endIndex": 10},
             "textStyle": {"link": {"url": "https://ci"}},
-            "fields": "link",
+            "fields": _LINKED_IMAGE_TEXT_STYLE_FIELDS,
         }
 
     def test_unlinked_fallback_clears_an_inherited_link(self):
         # Inserted text takes the style of the character before it, a link included.
         [_insert, style] = image_fallback_requests(Image(src="https://x/a.svg", alt="A"), 5)
         assert style["updateTextStyle"]["textStyle"] == {}
-        assert style["updateTextStyle"]["fields"] == "link"
+        assert style["updateTextStyle"]["fields"] == _IMAGE_TEXT_STYLE_FIELDS
 
     def test_unstorable_link_is_cleared_not_stored(self):
         # The same rule as a text link (#1120): a relative target goes nowhere.

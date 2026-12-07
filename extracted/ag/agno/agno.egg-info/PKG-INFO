@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agno
-Version: 3.3.0
+Version: 3.3.1
 Summary: The programming language for agentic software.
 Author-email: Agno Team <hello@agno.com>
 License:                                  Apache License
@@ -252,12 +252,13 @@ Requires-Dist: uvicorn; extra == "dev"
 Requires-Dist: websockets; extra == "dev"
 Requires-Dist: PyJWT; extra == "dev"
 Requires-Dist: agno[mcp]; extra == "dev"
+Requires-Dist: agno[mcp-tasks]; extra == "dev"
 Requires-Dist: openai; extra == "dev"
 Requires-Dist: ddgs; extra == "dev"
 Requires-Dist: fakeredis; extra == "dev"
 Requires-Dist: xlwt; extra == "dev"
 Requires-Dist: types-greenlet; extra == "dev"
-Requires-Dist: opentelemetry-sdk; extra == "dev"
+Requires-Dist: opentelemetry-sdk<1.46; extra == "dev"
 Requires-Dist: sqlalchemy; extra == "dev"
 Requires-Dist: aiosqlite; extra == "dev"
 Requires-Dist: greenlet; extra == "dev"
@@ -274,19 +275,22 @@ Requires-Dist: uvicorn; extra == "os"
 Requires-Dist: websockets; extra == "os"
 Requires-Dist: sqlalchemy[asyncio]; extra == "os"
 Requires-Dist: PyJWT; extra == "os"
-Requires-Dist: opentelemetry-sdk; extra == "os"
+Requires-Dist: opentelemetry-sdk<1.46; extra == "os"
 Requires-Dist: openinference-instrumentation-agno; extra == "os"
 Requires-Dist: agno[scheduler]; extra == "os"
 Provides-Extra: mcp
 Requires-Dist: mcp<3.0.0,>=2.1.0; extra == "mcp"
 Requires-Dist: fastmcp<5,>=4.0.0; extra == "mcp"
+Provides-Extra: mcp-tasks
+Requires-Dist: agno[mcp]; extra == "mcp-tasks"
+Requires-Dist: fastmcp-tasks<4.3,>=4.0.2; extra == "mcp-tasks"
 Provides-Extra: fga
 Requires-Dist: openfga-sdk>=0.9; extra == "fga"
 Provides-Extra: scheduler
 Requires-Dist: croniter>=1.3; extra == "scheduler"
 Requires-Dist: pytz>=2023.3; extra == "scheduler"
 Provides-Extra: opentelemetry
-Requires-Dist: opentelemetry-sdk; extra == "opentelemetry"
+Requires-Dist: opentelemetry-sdk<1.46; extra == "opentelemetry"
 Requires-Dist: opentelemetry-exporter-otlp; extra == "opentelemetry"
 Provides-Extra: weave
 Requires-Dist: weave; extra == "weave"
@@ -766,8 +770,8 @@ Requires-Dist: agno[mcp]; extra == "demo"
 Requires-Dist: nest_asyncio; extra == "demo"
 Requires-Dist: openai; extra == "demo"
 Requires-Dist: openinference-instrumentation-agno; extra == "demo"
-Requires-Dist: opentelemetry-api; extra == "demo"
-Requires-Dist: opentelemetry-sdk; extra == "demo"
+Requires-Dist: opentelemetry-api<1.46; extra == "demo"
+Requires-Dist: opentelemetry-sdk<1.46; extra == "demo"
 Requires-Dist: pandas; extra == "demo"
 Requires-Dist: parallel-web>=1.0; extra == "demo"
 Requires-Dist: pgvector; extra == "demo"

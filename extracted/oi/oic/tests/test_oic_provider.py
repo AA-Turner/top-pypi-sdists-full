@@ -1,8 +1,10 @@
 import base64
 import datetime
+import hashlib
 import json
 import logging
 import os
+import warnings
 from http.cookies import SimpleCookie
 from time import time
 from typing import Any
@@ -12,12 +14,13 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import responses
 from freezegun import freeze_time
+from jwkest import b64e
 from jwkest.jwe import JWEException, JWEnc
 from requests import ConnectionError
 from requests.exceptions import MissingSchema
 from testfixtures import LogCapture
 
-from oic import rndstr
+from oic import rndstr, unreserved
 from oic.exception import FailedAuthentication, InvalidRequest, RedirectURIError
 from oic.oauth2.message import ErrorResponse
 from oic.oic import DEF_SIGN_ALG, make_openid_request
@@ -169,6 +172,10 @@ BASIC_A1B2C3 = "Basic " + base64.b64encode(b"a1b2c3:very_secret").decode("ascii"
 BASIC_CLIENT0 = "Basic " + base64.b64encode(b"client0:very_secret").decode("ascii")
 
 
+def _s256(verifier):
+    return b64e(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii")
+
+
 def _eq(l1, l2):
     return set(l1) == set(l2)
 
@@ -249,6 +256,10 @@ class TestProvider:
         features = self.provider.provider_features()
         assert "claim_1" in features["claims_supported"]
         assert "claim_2" in features["claims_supported"]
+
+    def test_providerinfo_code_challenge_methods(self):
+        resp = self.provider.create_providerinfo()
+        assert resp["code_challenge_methods_supported"] == ["S256", "S384", "S512"]
 
     def test_provider_features_extra_scopes(self):
         self.provider.extra_scope_dict = {"my_scope": ["claim_1", "claim_2"]}
@@ -1685,7 +1696,7 @@ class TestProvider:
         class CustomSettings(PyoidcSettings):
             native_redirect_schemes: list[str] = ["myapp"]
 
-        self.provider.settings = CustomSettings()
+        self.provider.settings = CustomSettings()  # type: ignore[assignment]
 
         assert self.provider.verify_redirect_uris(self._native_request("myapp:/cb")) == [("myapp:/cb", None)]
 
@@ -2258,7 +2269,7 @@ class TestProvider:
 
     # --- grants must be bound to the client they were issued to (RFC 6749, sections 4.1.3 and 6) ---
 
-    def _grant_for_a1b2c3(self):
+    def _grant_for_a1b2c3(self, **authzreq_extra):
         authreq = AuthorizationRequest(
             state="state",
             redirect_uri="http://localhost:8087/authz",
@@ -2266,6 +2277,7 @@ class TestProvider:
             response_type="code",
             scope=["openid", "offline_access"],
             nonce="nonce",
+            **authzreq_extra,
         )
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -2355,6 +2367,70 @@ class TestProvider:
 
         assert resp.status_code == 400
         assert json.loads(resp.message)["error"] == "invalid_grant"
+
+    # --- PKCE (RFC 7636) ---
+
+    def test_token_endpoint_pkce_correct_verifier(self):
+        cv = unreserved(64)
+        _, access_grant = self._grant_for_a1b2c3(code_challenge=_s256(cv), code_challenge_method="S256")
+
+        resp = self.provider.token_endpoint(
+            request=self._code_request(access_grant, code_verifier=cv), authn=BASIC_A1B2C3
+        )
+
+        assert resp.status_code == 200
+        body = json.loads(resp.message)
+        assert "access_token" in body
+        assert "id_token" in body
+
+    @pytest.mark.parametrize("verifier", [None, "wrong", "malformed"])
+    def test_token_endpoint_pkce_challenge_without_matching_verifier(self, verifier):
+        sid, access_grant = self._grant_for_a1b2c3(code_challenge=_s256(unreserved(64)), code_challenge_method="S256")
+        extra = {
+            None: {},
+            "wrong": {"code_verifier": unreserved(64)},
+            "malformed": {"code_verifier": "äöü" * 15},
+        }[verifier]
+
+        resp = self.provider.token_endpoint(request=self._code_request(access_grant, **extra), authn=BASIC_A1B2C3)
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_token_endpoint_pkce_verifier_without_challenge(self):
+        # RFC 9700, section 2.1.1: PKCE downgrade
+        sid, access_grant = self._grant_for_a1b2c3()
+
+        resp = self.provider.token_endpoint(
+            request=self._code_request(access_grant, code_verifier=unreserved(64)), authn=BASIC_A1B2C3
+        )
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    @pytest.mark.parametrize("method", ["plain", "unknown", "s256"])
+    def test_authorization_endpoint_pkce_unsupported_challenge_method(self, method):
+        bib = {
+            "scope": ["openid"],
+            "state": "state",
+            "redirect_uri": "http://localhost:8087/authz",
+            "response_type": ["code"],
+            "client_id": "a1b2c3",
+            "code_challenge": _s256(unreserved(64)),
+            "code_challenge_method": method,
+        }
+
+        resp = self.provider.authorization_endpoint(request=AuthorizationRequest(**bib).to_urlencoded())
+
+        assert resp.status_code == 303
+        location = urlparse(resp.message)
+        assert location.netloc == "localhost:8087"
+        params = parse_qs(location.query)
+        assert "code" not in params
+        assert params["error"] == ["invalid_request"]
+        assert params["state"] == ["state"]
 
     def test_authorization_endpoint_faulty_request_uri(self):
         bib = {
@@ -2551,3 +2627,65 @@ class TestProvider:
         assert self.provider.get_by_sub_and_(sub, "client_id", "unknown") is None
         assert self.provider.get_by_sub_and_("who", "client_id", CLIENT_ID) is None
         assert self.provider.get_by_sub_and_(sub, "foo", "bar") is None
+
+    def test_init_capabilities_via_settings(self, session_db_factory):
+        caps = {
+            "response_types_supported": ["code"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            provider = Provider(
+                SERVER_INFO["issuer"],
+                session_db_factory(SERVER_INFO["issuer"]),
+                CDB,
+                AUTHN_BROKER,
+                USERINFO,
+                AUTHZ,
+                verify_client,
+                SYMKEY,
+                settings=OicProviderSettings(capabilities=caps),
+            )
+        assert not [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        assert provider.capabilities["response_types_supported"] == ["code"]
+        assert provider.jwx_def["signing_alg"]["id_token"] == "RS256"
+
+    def test_init_capabilities_kwarg_deprecated(self, session_db_factory):
+        caps = {
+            "response_types_supported": ["code"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+        with pytest.warns(DeprecationWarning, match="capabilities"):
+            provider = Provider(
+                SERVER_INFO["issuer"],
+                session_db_factory(SERVER_INFO["issuer"]),
+                CDB,
+                AUTHN_BROKER,
+                USERINFO,
+                AUTHZ,
+                verify_client,
+                SYMKEY,
+                capabilities=caps,
+            )
+        assert provider.capabilities["response_types_supported"] == ["code"]
+        assert isinstance(provider.settings, OicProviderSettings)
+        assert provider.settings.capabilities == caps
+
+    def test_init_jwks_uri_forwarded(self, session_db_factory):
+        jwks_uri = "https://example.com/custom-jwks.json"
+        provider = Provider(
+            SERVER_INFO["issuer"],
+            session_db_factory(SERVER_INFO["issuer"]),
+            CDB,
+            AUTHN_BROKER,
+            USERINFO,
+            AUTHZ,
+            verify_client,
+            SYMKEY,
+            keyjar=KEYJAR,
+            jwks_uri=jwks_uri,
+            baseurl=SERVER_INFO["issuer"],
+        )
+        assert provider.jwks_uri == jwks_uri
+        info = provider.create_providerinfo().to_dict()
+        assert info["jwks_uri"] == jwks_uri

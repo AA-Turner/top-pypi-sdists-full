@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -303,7 +304,7 @@ class SemrushNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "semrush.keywords", dict(input), options
         )
-        return RunResult[SemrushKeywordsData].model_validate(raw)
+        return parse_run_result(raw, SemrushKeywordsData)
 
     def overview(
         self,
@@ -323,7 +324,7 @@ class SemrushNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "semrush.overview", dict(input), options
         )
-        return RunResult[SemrushOverviewData].model_validate(raw)
+        return parse_run_result(raw, SemrushOverviewData)
 
 
 class AsyncSemrushNamespace:
@@ -350,7 +351,7 @@ class AsyncSemrushNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "semrush.keywords", dict(input), options
         )
-        return RunResult[SemrushKeywordsData].model_validate(raw)
+        return parse_run_result(raw, SemrushKeywordsData)
 
     async def overview(
         self,
@@ -370,4 +371,4 @@ class AsyncSemrushNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "semrush.overview", dict(input), options
         )
-        return RunResult[SemrushOverviewData].model_validate(raw)
+        return parse_run_result(raw, SemrushOverviewData)

@@ -3949,6 +3949,31 @@ def _project_http_error(exc: object) -> str:
     return str(detail or exc)
 
 
+@app.command(name="project-client")
+def project_client(
+    slug: str = typer.Argument(..., help="Project slug"),
+    client: str = typer.Argument("", help="The client's card slug in Contacts; leave out with --clear"),
+    clear: bool = typer.Option(False, "--clear", help="Remove the project's client"),
+) -> None:
+    """Set or clear a project's client. Sub-projects without one use their parent's."""
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    import httpx
+    if not clear and not client.strip():
+        console.print("[red]Name a card slug, or pass --clear.[/red]")
+        raise typer.Exit(1)
+    try:
+        _put(f"/api/projects/{slug}", {"client": "" if clear else client.strip()})
+    except httpx.HTTPStatusError as exc:
+        console.print(f"[red]Not changed:[/red] {_console_safe(_project_http_error(exc))}")
+        raise typer.Exit(1) from None
+    if clear:
+        console.print(f"[green]Cleared the client of {slug}[/green]")
+    else:
+        console.print(f"[green]Client of {slug}:[/green] {_console_safe(client.strip())}")
+
+
 @app.command(name="project-clusters")
 def project_clusters() -> None:
     """List project clusters (company, startup, hobbies, …)."""
@@ -16040,12 +16065,158 @@ def time_submit_cmd(
 @time_app.command("reopen")
 def time_reopen_cmd(
     date: str = typer.Option("", "--date", help="Any day in the week to reopen"),
+    reason: str = typer.Option("", "--reason", help="Why it is reopened (required for an approved week)"),
 ) -> None:
-    """Reopen every submitted week that covers this day."""
+    """Reopen every submitted or approved week that covers this day."""
     if not _time_ready():
         raise typer.Exit(1)
-    data = _time_call("post", "/api/time/weeks/reopen", data={"date": date or None})
+    data = _time_call("post", "/api/time/weeks/reopen", data={"date": date or None, "reason": reason})
     console.print(f"[green]Reopened[/green] the week of {data.get('week_start')}")
+
+
+@time_app.command("approve")
+def time_approve_cmd(
+    date: str = typer.Option("", "--date", help="Any day in the submitted week"),
+    comment: str = typer.Option("", "--comment", help="Optional note"),
+) -> None:
+    """Approve a submitted week. Its hours lock and may go into a client report."""
+    if not _time_ready():
+        raise typer.Exit(1)
+    data = _time_call("post", "/api/time/weeks/approve", data={"date": date or None, "comment": comment})
+    console.print(f"[green]Approved[/green] {data.get('week_start')} – {data.get('week_end')}")
+
+
+@time_app.command("reject")
+def time_reject_cmd(
+    comment: str = typer.Option(..., "--comment", help="What needs to change"),
+    date: str = typer.Option("", "--date", help="Any day in the submitted week"),
+) -> None:
+    """Send a submitted week back with a comment. Its hours open for editing."""
+    if not _time_ready():
+        raise typer.Exit(1)
+    data = _time_call("post", "/api/time/weeks/reject", data={"date": date or None, "comment": comment})
+    console.print(f"[yellow]Rejected[/yellow] {data.get('week_start')} – {data.get('week_end')}")
+
+
+@time_app.command("weeks")
+def time_weeks_cmd(
+    status: str = typer.Option("", "--status", help="submitted, approved, rejected (comma-separated)"),
+    limit: int = typer.Option(50, "--limit", help="How many weeks"),
+) -> None:
+    """Weeks in review, newest first."""
+    if not _time_ready():
+        raise typer.Exit(1)
+    data = _time_call("get", "/api/time/weeks", params={"status": status, "limit": limit})
+    items = data.get("items", [])
+    total = int(data.get("total", len(items)))
+    for item in items:
+        line = f"{item['week_start']} – {item['week_end']}  {item['status']:<9}  {item['hours']} h"
+        if item.get("comment"):
+            line += f"  {item['comment']}"
+        console.print(line, markup=False)
+    shown = f"{len(items)} of {total}" if total > len(items) else str(total)
+    console.print(f"{shown} week(s)", markup=False)
+
+
+@time_app.command("client-report")
+def time_client_report_cmd(
+    client: str = typer.Argument(..., help="Slug of the client's card in Contacts"),
+    start: str = typer.Option(..., "--from", help="First day, YYYY-MM-DD"),
+    end: str = typer.Option(..., "--to", help="Last day, YYYY-MM-DD"),
+    amounts: bool = typer.Option(False, "--amounts", help="Show bill amounts"),
+    include_reported: bool = typer.Option(False, "--include-reported", help="Include hours already sent"),
+    language: str = typer.Option("en", "--language", help="Document language, e.g. en, sv, de"),
+) -> None:
+    """Prepare a client's time report (approved hours) as PDF and CSV."""
+    if not _time_ready():
+        raise typer.Exit(1)
+    data = _time_call("post", "/api/time/client-reports", data={
+        "client": client, "start": start, "end": end, "include_amounts": amounts,
+        "include_reported": include_reported, "language": language,
+    })
+    report = data.get("report", {})
+    console.print(
+        f"[green]Prepared[/green] {report.get('id')}: {report.get('client_title')}, "
+        f"{report.get('start')} – {report.get('end')}, {report.get('hours')} h"
+    )
+    folder = f"projects/{report.get('file_project')}/output"
+    console.print(f"  {folder}/{report.get('pdf_file')}", markup=False)
+    console.print(f"  {folder}/{report.get('csv_file')}", markup=False)
+    excluded = data.get("excluded", {})
+    if excluded.get("not_approved_minutes"):
+        console.print(f"  Not included: {excluded.get('not_approved_hours')} h not approved yet", markup=False)
+    if excluded.get("reported_minutes"):
+        console.print(f"  Not included: {excluded.get('reported_hours')} h already sent", markup=False)
+
+
+@time_app.command("client-reports")
+def time_client_reports_cmd(
+    client: str = typer.Option("", "--client", help="Only this client's reports"),
+    limit: int = typer.Option(50, "--limit", help="How many reports"),
+) -> None:
+    """Client reports, newest first."""
+    if not _time_ready():
+        raise typer.Exit(1)
+    data = _time_call("get", "/api/time/client-reports", params={"client": client, "limit": limit})
+    items = data.get("items", [])
+    total = int(data.get("total", len(items)))
+    for item in items:
+        sent = f"sent {item['sent_at'][:10]} to {item['sent_to']}" if item.get("sent_at") else "not sent"
+        console.print(
+            f"{item['id']}  {item['client_title']}  {item['start']} – {item['end']}  {item['hours']} h  {sent}",
+            markup=False,
+        )
+    shown = f"{len(items)} of {total}" if total > len(items) else str(total)
+    console.print(f"{shown} report(s)", markup=False)
+
+
+@time_app.command("client-report-send")
+def time_client_report_send_cmd(
+    report_id: str = typer.Argument(..., help="Report id from `time client-reports`"),
+    to: str = typer.Option(..., "--to", help="Recipient address"),
+    subject: str = typer.Option(..., "--subject", help="Subject line"),
+    body: str = typer.Option(..., "--body", help="Message text"),
+    cc: str = typer.Option("", "--cc", help="Copy to"),
+    account: str = typer.Option("default", "--account", help="Mailbox id from `email accounts`"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Confirm without the prompt"),
+) -> None:
+    """Email a client report's PDF and CSV, then mark its hours as reported."""
+    import httpx
+
+    if not _time_ready():
+        raise typer.Exit(1)
+    payload = {"account": account, "to": to, "cc": cc, "subject": subject, "body": body}
+    path = f"/api/time/client-reports/{report_id}/send"
+    confirmed = {"X-Contract-Confirmed": "true"}
+    try:
+        data = _post(path, payload, headers=confirmed if yes else None, timeout=120)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 428 or yes:
+            console.print(f"[red]Not sent:[/red] {_console_safe(exc.response.text)}")
+            raise typer.Exit(1) from None
+        report = _time_call("get", f"/api/time/client-reports/{report_id}")
+        console.print(f"[bold]From:[/bold] mailbox {account}")
+        console.print(f"[bold]To:[/bold] {_console_safe(to)}" + (f"   [bold]Cc:[/bold] {_console_safe(cc)}" if cc else ""))
+        console.print(f"[bold]Subject:[/bold] {_console_safe(subject)}")
+        folder = f"projects/{report.get('file_project')}/output"
+        console.print(f"[bold]Attachments:[/bold] {folder}/{report.get('pdf_file')}, {folder}/{report.get('csv_file')}")
+        console.print("")
+        console.print(_console_safe(body))
+        console.print("")
+        if not typer.confirm("Send this report?", default=False):
+            console.print("Not sent.")
+            raise typer.Exit(1) from None
+        try:
+            data = _post(path, payload, headers=confirmed, timeout=120)
+        except httpx.HTTPStatusError as exc2:
+            console.print(f"[red]Not sent:[/red] {_console_safe(exc2.response.text)}")
+            raise typer.Exit(1) from None
+    report = data.get("report", {})
+    console.print(
+        f"[green]Sent[/green] {report.get('client_title')} {report.get('start')} – {report.get('end')} "
+        f"to {_console_safe(str(report.get('sent_to')))}; {report.get('entry_count')} entries marked reported"
+    )
+
 
 
 @time_app.command("days")
@@ -16085,28 +16256,111 @@ def time_days_cmd(
                 )
 
 
+def _time_filter_params(
+    *, client: list[str] | None = None,
+    project: list[str] | None, subproject: list[str] | None, task: list[str] | None,
+    code: list[str] | None, kind: list[str] | None, status: list[str] | None,
+    source: list[str] | None, billable: bool | None, search: str,
+) -> dict:
+    """The report filters as query parameters, the same ones the page sends."""
+    params: dict = {}
+    for name, values in (
+        ("client", client), ("project", project), ("subproject", subproject), ("task", task), ("code", code),
+        ("kind", kind), ("status", status), ("source", source),
+    ):
+        if values:
+            params[name] = list(values)
+    if billable is not None:
+        params["billable"] = "true" if billable else "false"
+    if search:
+        params["q"] = search
+    return params
+
+
+_FILTER_HELP = {  # arch:deterministic — CLI option help text, not a content rule
+    "client": "Only this client, as its Contacts card slug (repeatable; _none = no client)",
+    "project": "Only this project slug (repeat for more; _none = no project)",
+    "subproject": "Only this sub-project, as project/subproject (repeatable)",
+    "task": "Only this task, as project/subproject/task (repeatable)",
+    "code": "Only this time-code slug (repeatable)",
+    "kind": "Only this code kind: work, overtime, absence (repeatable)",
+    "status": "Only this status: draft, submitted (repeatable)",
+    "source": "Only this source: manual, timer, calendar (repeatable)",
+    "billable": "--billable for billable entries only, --non-billable for the rest",
+    "search": "Only entries whose note, project, task or code name contains this text",
+}
+
+
+def _report_label(row: dict) -> str:
+    label = str(row.get("label") or "")
+    if not label:
+        label = "(none)" if row.get("key") == "_none" else str(row.get("key") or "—")
+    context = str(row.get("context") or "")
+    return f"{label} ({context})" if context else label
+
+
 @time_app.command("report")
 def time_report_cmd(
     start: str = typer.Option(..., "--from", help="YYYY-MM-DD"),
     end: str = typer.Option(..., "--to", help="YYYY-MM-DD"),
-    group_by: str = typer.Option("project", "--group", help="project, subproject, task, code, or day"),
+    group_by: str = typer.Option(
+        "project", "--group",
+        help="project, subproject, task, code, kind, status, billable, source, day, week, or month",
+    ),
+    then_by: str = typer.Option("", "--then", help="A second level under each group (same choices as --group)"),
+    client: list[str] = typer.Option(None, "--client", help=_FILTER_HELP["client"]),
+    project: list[str] = typer.Option(None, "--project", help=_FILTER_HELP["project"]),
+    subproject: list[str] = typer.Option(None, "--subproject", help=_FILTER_HELP["subproject"]),
+    task: list[str] = typer.Option(None, "--task", help=_FILTER_HELP["task"]),
+    code: list[str] = typer.Option(None, "--code", help=_FILTER_HELP["code"]),
+    kind: list[str] = typer.Option(None, "--kind", help=_FILTER_HELP["kind"]),
+    status: list[str] = typer.Option(None, "--status", help=_FILTER_HELP["status"]),
+    source: list[str] = typer.Option(None, "--source", help=_FILTER_HELP["source"]),
+    billable: bool | None = typer.Option(None, "--billable/--non-billable", help=_FILTER_HELP["billable"]),
+    search: str = typer.Option("", "--search", help=_FILTER_HELP["search"]),
 ) -> None:
-    """Totals for a date range, grouped, with amounts kept per currency."""
+    """Hours for a date range: filtered, grouped (two levels), amounts kept per currency."""
     if not _time_ready():
         raise typer.Exit(1)
-    data = _time_call("get", "/api/time/report", params={"from": start, "to": end, "group_by": group_by})
-    table = Table(title=f"Time {start} – {end} by {group_by}")
+    params = {"from": start, "to": end, "group_by": group_by}
+    if then_by:
+        params["then_by"] = then_by
+    params.update(_time_filter_params(
+        client=client, project=project, subproject=subproject, task=task, code=code, kind=kind,
+        status=status, source=source, billable=billable, search=search,
+    ))
+    data = _time_call("get", "/api/time/report", params=params)
+    title = f"Time {start} – {end} by {group_by}"
+    if data.get("then_by"):
+        title += f", then {data['then_by']}"
+    table = Table(title=title)
     table.add_column("Group")
     table.add_column("Hours", justify="right")
+    table.add_column("Share", justify="right")
     table.add_column("Bill")
-    for row in data.get("rows") or []:
+    for row in data.get("groups") or []:
         bills = row.get("bill_amount_by_currency") or {}
         table.add_row(
-            str(row.get("label") or row.get("key") or "—"),
+            _report_label(row),
             str(row.get("hours") or ""),
+            f"{round(float(row.get('share') or 0) * 100)}%",
             ", ".join(f"{amount} {currency}" for currency, amount in bills.items()),
         )
+        for child in row.get("children") or []:
+            child_bills = child.get("bill_amount_by_currency") or {}
+            table.add_row(
+                "  " + _report_label(child),
+                str(child.get("hours") or ""),
+                f"{round(float(child.get('share') or 0) * 100)}%",
+                ", ".join(f"{amount} {currency}" for currency, amount in child_bills.items()),
+            )
     console.print(table)
+    totals = data.get("totals") or {}
+    minutes = int(totals.get("minutes") or 0)
+    console.print(
+        f"{data.get('entry_count', 0)} entries · {minutes // 60}:{minutes % 60:02d} hours",
+        markup=False,
+    )
 
 
 @time_app.command("codes")
@@ -16150,8 +16404,14 @@ def time_setup_cmd(
     week_start: str = typer.Option("", "--week-start", help="monday or sunday"),
     bill: str | None = typer.Option(None, "--bill", help="Default hourly bill rate"),
     cost: str | None = typer.Option(None, "--cost", help="Default hourly cost rate"),
+    focus: int | None = typer.Option(None, "--focus", help="Timer round: minutes of work, such as 25"),
+    rest: int | None = typer.Option(None, "--break", help="Timer round: minutes of break, such as 5"),
+    clock: bool | None = typer.Option(
+        None, "--clock/--no-clock",
+        help="Start timer rounds at the same minutes every hour (:00 and :30 for 25 + 5)",
+    ),
 ) -> None:
-    """Set currency, week start, and the default hourly rates."""
+    """Set currency, week start, the default hourly rates, and the timer round."""
     if not _time_ready():
         raise typer.Exit(1)
     body: dict = {}
@@ -16163,13 +16423,27 @@ def time_setup_cmd(
         body["default_bill_rate"] = bill
     if cost is not None:
         body["default_cost_rate"] = cost
+    if focus is not None:
+        body["timer_focus_minutes"] = focus
+    if rest is not None:
+        body["timer_break_minutes"] = rest
+    if clock is not None:
+        body["timer_align_clock"] = clock
     if not body:
-        console.print("[red]time_setup_empty[/red] Pass --currency, --week-start, --bill, or --cost.")
+        console.print(
+            "[red]time_setup_empty[/red] Pass --currency, --week-start, --bill, --cost, "
+            "--focus, --break, or --clock."
+        )
         raise typer.Exit(1)
     saved = _time_call("put", "/api/time/settings", data=body)
     console.print(
         f"[green]Saved[/green] {saved.get('currency')}, week starts {saved.get('week_starts_on')}, "
         f"bill {saved.get('default_bill_rate') or '—'}, cost {saved.get('default_cost_rate') or '—'}"
+    )
+    clock_text = ", on the clock" if saved.get("timer_align_clock") else ""
+    console.print(
+        f"Timer rounds {saved.get('timer_focus_minutes')} + {saved.get('timer_break_minutes')} min{clock_text}",
+        markup=False,
     )
 
 
@@ -16273,12 +16547,17 @@ def _print_timer(timer: dict) -> None:
     console.print(f"Started {timer.get('started_at')}")
     planned = timer.get("planned_end_at")
     console.print(f"Planned end {planned}" if planned else "Planned end —")
+    stop_at = timer.get("stop_at")
+    if stop_at:
+        console.print(f"Stops at {stop_at}")
+    elif timer.get("period_end_at"):
+        console.print(f"Period ends {timer.get('period_end_at')}")
     console.print(f"Elapsed {timer.get('elapsed_seconds')}s")
 
 
 @time_app.command("timer")
 def time_timer_cmd(
-    action: str = typer.Argument(..., help="start, stop, status, or plan"),
+    action: str = typer.Argument(..., help="start, stop, stop-later, status, or plan"),
     code: str = typer.Option("", "--code"),
     project: str = typer.Option("", "--project"),
     subproject: str = typer.Option("", "--subproject"),
@@ -16287,6 +16566,9 @@ def time_timer_cmd(
     end: str = typer.Option("", "--end", help="Planned end as a clock time, HH:MM."),
     duration: str = typer.Option("", "--duration", help="Planned length: 1.5, 1:30, or 90m."),
     clear: bool = typer.Option(False, "--clear", help="Remove the planned end."),
+    cancel: bool = typer.Option(
+        False, "--cancel", help="With stop-later: keep the timer running.",
+    ),
     start: str = typer.Option(
         "", "--start",
         help="Actual start as a clock time, HH:MM. Blank uses the current time.",
@@ -16336,6 +16618,17 @@ def time_timer_cmd(
         )
         _print_time_warnings(data)
         return
+    if action == "stop-later":
+        if cancel:
+            data = _time_call("delete", "/api/time/timer/stop-later")
+            console.print("[green]Scheduled stop cancelled[/green]")
+        else:
+            data = _time_call("post", "/api/time/timer/stop-later", data={})
+            console.print("[green]The timer stops when the current period ends[/green]")
+        timer = (data or {}).get("timer") or {}
+        if timer:
+            _print_timer(timer)
+        return
     if action == "status":
         data = _time_call("get", "/api/time/timer")
         timer = data.get("timer")
@@ -16344,7 +16637,9 @@ def time_timer_cmd(
             return
         _print_timer(timer)
         return
-    console.print("[red]time_timer_action[/red] action must be start, stop, status, or plan.")
+    console.print(
+        "[red]time_timer_action[/red] action must be start, stop, stop-later, status, or plan."
+    )
     raise typer.Exit(1)
 
 
@@ -16352,17 +16647,32 @@ def time_timer_cmd(
 def time_export_cmd(
     start: str = typer.Option(..., "--from"),
     end: str = typer.Option(..., "--to"),
+    client: list[str] = typer.Option(None, "--client", help=_FILTER_HELP["client"]),
+    project: list[str] = typer.Option(None, "--project", help=_FILTER_HELP["project"]),
+    subproject: list[str] = typer.Option(None, "--subproject", help=_FILTER_HELP["subproject"]),
+    task: list[str] = typer.Option(None, "--task", help=_FILTER_HELP["task"]),
+    code: list[str] = typer.Option(None, "--code", help=_FILTER_HELP["code"]),
+    kind: list[str] = typer.Option(None, "--kind", help=_FILTER_HELP["kind"]),
+    status: list[str] = typer.Option(None, "--status", help=_FILTER_HELP["status"]),
+    source: list[str] = typer.Option(None, "--source", help=_FILTER_HELP["source"]),
+    billable: bool | None = typer.Option(None, "--billable/--non-billable", help=_FILTER_HELP["billable"]),
+    search: str = typer.Option("", "--search", help=_FILTER_HELP["search"]),
 ) -> None:
-    """Print the timesheet CSV for a date range."""
+    """Print the timesheet CSV for a date range, with the same filters as the report."""
     import httpx
 
     if not _time_ready():
         raise typer.Exit(1)
     base = _get_base_url()
+    params = {"from": start, "to": end}
+    params.update(_time_filter_params(
+        client=client, project=project, subproject=subproject, task=task, code=code, kind=kind,
+        status=status, source=source, billable=billable, search=search,
+    ))
     try:
         resp = httpx.get(
             f"{base}/api/time/export.csv",
-            params={"from": start, "to": end},
+            params=params,
             timeout=30,
             headers=_auth_headers(),
             verify=_http_verify(),

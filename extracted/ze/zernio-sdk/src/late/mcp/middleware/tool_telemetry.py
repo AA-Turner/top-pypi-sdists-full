@@ -80,6 +80,8 @@ def _auth_fields() -> dict[str, Any]:
     fields = {"auth": claims["resolved_by"], "auth_wait_ms": claims.get("waited_ms", 0)}
     if claims.get("user_id"):
         fields["user_id"] = claims["user_id"]
+    if claims.get("oauth_client_id"):
+        fields["oauth_client_id"] = claims["oauth_client_id"]
     return fields
 
 
@@ -88,6 +90,9 @@ def _request_fields(arguments: dict[str, Any] | None) -> dict[str, Any]:
     limit = (arguments or {}).get("limit")
     if isinstance(limit, int):
         fields["limit"] = limit
+    operation_id = (arguments or {}).get("operation_id")
+    if isinstance(operation_id, str):
+        fields["operation_id"] = operation_id[:_MAX_ERROR_CODE_CHARS]
     client = calling_client()
     if client:
         fields["client"] = client

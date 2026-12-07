@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="LeadsSearchSample")
 
 
@@ -28,6 +30,8 @@ class LeadsSearchSample:
         size_band (str):
         verified (bool):
         audiences (list[str]):
+        hiring_titles (list[str] | Unset): The job titles the business advertises (Zinn Hub® jobs import, `job_titles`),
+            lower case, at most 20; empty for any other lead.
     """
 
     id: UUID
@@ -44,6 +48,7 @@ class LeadsSearchSample:
     size_band: str
     verified: bool
     audiences: list[str]
+    hiring_titles: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +80,10 @@ class LeadsSearchSample:
 
         audiences = self.audiences
 
+        hiring_titles: list[str] | Unset = UNSET
+        if not isinstance(self.hiring_titles, Unset):
+            hiring_titles = self.hiring_titles
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -95,6 +104,8 @@ class LeadsSearchSample:
                 "audiences": audiences,
             }
         )
+        if hiring_titles is not UNSET:
+            field_dict["hiring_titles"] = hiring_titles
 
         return field_dict
 
@@ -129,6 +140,8 @@ class LeadsSearchSample:
 
         audiences = cast(list[str], d.pop("audiences"))
 
+        hiring_titles = cast(list[str], d.pop("hiring_titles", UNSET))
+
         leads_search_sample = cls(
             id=id,
             company=company,
@@ -144,6 +157,7 @@ class LeadsSearchSample:
             size_band=size_band,
             verified=verified,
             audiences=audiences,
+            hiring_titles=hiring_titles,
         )
 
         leads_search_sample.additional_properties = d

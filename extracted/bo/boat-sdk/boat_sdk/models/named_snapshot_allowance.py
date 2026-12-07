@@ -25,7 +25,7 @@ from pydantic_core import to_jsonable_python
 
 class NamedSnapshotAllowance(BaseModel):
     """
-    What the request's wallet (your active organization, `?org=`, or personal) pays for named snapshots. The plan includes some; each one above costs $0.056 a day from the wallet. An organization's count includes every member's names billed to it.
+    What the request's wallet (your active organization, `?org=`, or personal) pays for named snapshots. The plan includes some; each one above costs $0.0448 a day from the wallet. An organization's count includes every member's names billed to it.
     """ # noqa: E501
     org: Optional[StrictStr] = Field(default=None, description="Organization the numbers are for. null = personal.")
     org_name: Optional[StrictStr] = Field(default=None, description="That organization's name.", alias="orgName")
@@ -34,8 +34,8 @@ class NamedSnapshotAllowance(BaseModel):
     extra: Optional[StrictInt] = Field(default=None, description="Named snapshots above the free ones.")
     extra_monthly_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="What the extra ones cost per month.", alias="extraMonthlyDollars")
     extra_daily_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="What the wallet pays per day for the extra ones, in dollars.", alias="extraDailyDollars")
-    price_per_extra_monthly_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="Price of one extra named snapshot for 30 days (1.68).", alias="pricePerExtraMonthlyDollars")
-    price_per_extra_daily_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="Daily price of one extra named snapshot (0.056).", alias="pricePerExtraDailyDollars")
+    price_per_extra_monthly_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="Price of one extra named snapshot for 30 days (1.34).", alias="pricePerExtraMonthlyDollars")
+    price_per_extra_daily_dollars: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="Daily price of one extra named snapshot (0.0448).", alias="pricePerExtraDailyDollars")
     __properties: ClassVar[List[str]] = ["org", "orgName", "free", "used", "extra", "extraMonthlyDollars", "extraDailyDollars", "pricePerExtraMonthlyDollars", "pricePerExtraDailyDollars"]
 
     model_config = ConfigDict(

@@ -8,11 +8,13 @@
 //
 // No DOM access at import time (the pure helpers are unit-tested under node).
 
+import { glyphKind, icon } from '../ui/icons.js';
 import { t } from './i18n.js';
 import { Registry, frozenCopy } from './registry.js';
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
-const VIEW_FIELDS = new Set(['title', 'render']);
+const VIEW_FIELDS = new Set(['title', 'nav', 'render']);
+const NAV_FIELDS = new Set(['icon', 'label']);
 
 /** @type {Registry<LoviaView>} */
 const views = new Registry();
@@ -25,6 +27,8 @@ let announced = null;
 let gen = 0;
 /** @type {(() => void) | null} */
 let cleanup = null;
+/** The sidebar links drawn for views with `nav`. @type {HTMLElement[]} */
+let navLinks = [];
 
 const host = {
   /** @param {string | null} _view */
@@ -100,7 +104,29 @@ export function registerView(id, view) {
   if (typeof copy.render !== 'function') {
     throw new TypeError('lovia.registerView: expected a view with render(el, ctx)');
   }
-  return add(id, copy);
+  if (copy.nav === undefined) return add(id, copy);
+  // The copy is shallow: `nav` gets its own, so it can't change afterwards either.
+  const nav = navCopy(copy.nav);
+  const props = { ...Object.getOwnPropertyDescriptors(copy), nav: { value: nav, enumerable: true } };
+  return add(id, Object.freeze(Object.defineProperties(/** @type {LoviaView} */ ({}), props)));
+}
+
+/** @param {NonNullable<LoviaView['nav']>} nav */
+function navCopy(nav) {
+  if (!nav || typeof nav !== 'object') {
+    throw new TypeError('lovia.registerView: `nav` must be an object ({ icon, label })');
+  }
+  const copy = frozenCopy('registerView', nav, NAV_FIELDS);
+  if (copy.label !== undefined && (typeof copy.label !== 'string' || !copy.label.trim())) {
+    throw new TypeError('lovia.registerView: `nav.label` must be a non-empty string');
+  }
+  if (copy.icon !== undefined) {
+    if (typeof copy.icon !== 'string') {
+      throw new TypeError('lovia.registerView: `nav.icon` must be a string');
+    }
+    glyphKind(copy.icon, 'lovia.registerView: `nav.icon`');
+  }
+  return copy;
 }
 
 /**
@@ -116,6 +142,7 @@ export function registerBuiltinView(id, view) {
 /** @param {string} id @param {LoviaView} view */
 function add(id, view) {
   const redraw = () => {
+    drawNav();
     if (open?.id !== id) return;
     if (views.has(id)) show(open);
     else closeView();
@@ -194,7 +221,9 @@ function show(next) {
     if (mine !== gen) return;
     const note = document.createElement('p');
     note.className = 'lv-view-failed';
-    note.textContent = t('view.failed');
+    // The reason too, as a command's or a message action's error is shown.
+    const reason = err instanceof Error ? err.message : '';
+    note.textContent = reason ? `${t('view.failed')} ${reason}` : t('view.failed');
     el.replaceChildren(note);
   };
   const adopt = (/** @type {unknown} */ fn) => {
@@ -253,12 +282,52 @@ function apply() {
     title.textContent = open ? (views.get(open.id)?.title ?? '') : '';
   }
   syncURL(view);
+  markCurrent();
+}
+
+function markCurrent() {
   for (const a of document.querySelectorAll('[data-part="sidebar-nav"] a[href]')) {
     const target = linkTarget(a, location);
     if (target === null) continue;
     if (open && target && parseTarget(target).id === open.id) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
+}
+
+// The sidebar's links to the views that asked for one (`nav`): after the
+// page's own items and the template's, in the order the ids were registered.
+function drawNav() {
+  for (const a of navLinks) a.remove();
+  navLinks = [];
+  const nav = document.querySelector('[data-part="sidebar-nav"]');
+  if (!nav) return;
+  for (const [id, view] of views.entries()) {
+    if (!view.nav) continue;
+    const label = view.nav.label ?? view.title ?? id;
+    const a = document.createElement('a');
+    a.href = `?view=${id}`;
+    a.title = label;
+    const glyph = view.nav.icon;
+    if (glyph) {
+      const kind = glyphKind(glyph, 'lovia.registerView');
+      // SVG markup comes from the deployer's own script, as a message action's does.
+      if (kind === 'svg') a.innerHTML = glyph;
+      else if (kind === 'icon') a.innerHTML = icon(glyph, { size: 16 });
+      else {
+        const mark = document.createElement('span');
+        mark.className = 'lv-nav-glyph';
+        mark.ariaHidden = 'true';
+        mark.textContent = glyph;
+        a.append(mark);
+      }
+    }
+    const text = document.createElement('span');
+    text.textContent = label;
+    a.append(text);
+    nav.append(a);
+    navLinks.push(a);
+  }
+  markCurrent();
 }
 
 function announce() {

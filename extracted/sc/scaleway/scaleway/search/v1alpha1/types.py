@@ -62,6 +62,9 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     LB_SERVER = "lb_server"
     SERVERLESS_FUNCTIONS_FUNCTION = "serverless_functions_function"
     SERVERLESS_CONTAINERS_CONTAINER = "serverless_containers_container"
+    SERVERLESS_CONTAINERS_NAMESPACE = "serverless_containers_namespace"
+    SERVERLESS_CONTAINERS_DOMAIN = "serverless_containers_domain"
+    SERVERLESS_CONTAINERS_TRIGGER = "serverless_containers_trigger"
     WBH_HOSTING = "wbh_hosting"
     REDIS_CLUSTER = "redis_cluster"
     SM_SECRET = "sm_secret"
@@ -73,7 +76,7 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     SERVERLESS_JOB_DEFINITION = "serverless_job_definition"
     SERVERLESS_SQLDB_DATABASE = "serverless_sqldb_database"
     SERVERLESS_SQLDB_BACKUP = "serverless_sqldb_backup"
-    DDL_DATALAB = "ddl_datalab"
+    DATALAB = "datalab"
     MGDB_INSTANCE = "mgdb_instance"
     MGDB_SNAPSHOT = "mgdb_snapshot"
     IFR_DEPLOYMENT = "ifr_deployment"
@@ -89,6 +92,10 @@ class ResourceType(str, Enum, metaclass=StrEnumMeta):
     KAFK_CLUSTER = "kafk_cluster"
     SEDB_CLUSTER = "sedb_cluster"
     AUTOSCALING_GROUP = "autoscaling_group"
+    WOFL_DEFINITION = "wofl_definition"
+    WOFL_RUN = "wofl_run"
+    KVDB_INSTANCE = "kvdb_instance"
+    KVDB_SNAPSHOT = "kvdb_snapshot"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -112,16 +119,25 @@ class SearchResourcesRequestOrderBy(str, Enum, metaclass=StrEnumMeta):
 @dataclass
 class BrmServerInfo:
     ip: str
+    """
+    IP address of the Baremetal server.
+    """
 
 
 @dataclass
 class ObsDatasourceInfo:
     type_: ObsDatasourceInfoDataType
+    """
+    Type of data handled by the OBS datasource.
+    """
 
 
 @dataclass
 class ObsExporterInfo:
     destination_type: ObsExporterInfoDestinationType
+    """
+    Destination type of the OBS exporter.
+    """
 
 
 @dataclass
@@ -143,6 +159,9 @@ class ServerlessFunctionsFunctionInfo:
 @dataclass
 class ServerlessSqldbBackupInfo:
     database_id: str
+    """
+    ID of the Serverless SQL Database the backup belongs to.
+    """
 
 
 @dataclass
@@ -151,6 +170,16 @@ class VpcPrivateNetworkInfo:
     """
     ID of the VPC the Private Network belongs to.
     """
+
+
+@dataclass
+class WoflDefinitionInfo:
+    workflow_id: str
+
+
+@dataclass
+class WoflRunInfo:
+    workflow_id: str
 
 
 @dataclass
@@ -204,13 +233,17 @@ class Resource:
         ServerlessContainersContainerInfo
     ] = None
 
-    baremetal_server_info: Optional[BrmServerInfo] = None
-
     serverless_sqldb_backup_info: Optional[ServerlessSqldbBackupInfo] = None
+
+    baremetal_server_info: Optional[BrmServerInfo] = None
 
     obs_datasource_info: Optional[ObsDatasourceInfo] = None
 
     obs_exporter_info: Optional[ObsExporterInfo] = None
+
+    wofl_definition_info: Optional[WoflDefinitionInfo] = None
+
+    wofl_run_info: Optional[WoflRunInfo] = None
 
 
 @dataclass

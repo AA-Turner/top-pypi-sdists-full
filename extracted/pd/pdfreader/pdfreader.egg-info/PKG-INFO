@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pdfreader
-Version: 0.3.0
+Version: 0.3.1
 Summary: Read PDF structure and extract text, images, forms, annotations, metadata, and other PDF objects
 Home-page: https://github.com/maxpmaxp/pdfreader
 Author: Maksym Polshcha

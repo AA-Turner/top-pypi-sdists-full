@@ -44,10 +44,12 @@ extra:
 
 nav:
   - Home: index.md
+  - Getting started with Claude Desktop: getting-started.md
   - Reference:
     - Tools: tools.md
     - Authentication: auth.md
     - Configuration: configuration.md
+    - sync_folder: sync-folder.md
     - Client Setup: client-setup.md
   - Design:
     - Principles: design.md

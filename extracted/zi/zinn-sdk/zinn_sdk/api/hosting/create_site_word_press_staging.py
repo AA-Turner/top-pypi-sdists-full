@@ -93,7 +93,10 @@ def sync_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
+     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
     field a caller could set to make it publish over the live site — that is
     `publishSiteWordPressStaging`, a different path with its own refusal. the platform itself
     distinguishes the two directions with one string in one field, which is precisely why they must not
@@ -154,7 +157,10 @@ def sync(
 ) -> Error | SiteWordPressStaging | None:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
+     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
     field a caller could set to make it publish over the live site — that is
     `publishSiteWordPressStaging`, a different path with its own refusal. the platform itself
     distinguishes the two directions with one string in one field, which is precisely why they must not
@@ -210,7 +216,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteWordPressStaging]:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
+     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
     field a caller could set to make it publish over the live site — that is
     `publishSiteWordPressStaging`, a different path with its own refusal. the platform itself
     distinguishes the two directions with one string in one field, which is precisely why they must not
@@ -269,7 +278,10 @@ async def asyncio(
 ) -> Error | SiteWordPressStaging | None:
     """Copy a live site onto its staging copy (any stageable hosting type).
 
-     ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
+     P3-078: on a WordPress multisite network a staging copy is refused with `422` and the refusal key
+    `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **This copies live onto staging and can do nothing else.** It takes **no body**, so there is no
     field a caller could set to make it publish over the live site — that is
     `publishSiteWordPressStaging`, a different path with its own refusal. the platform itself
     distinguishes the two directions with one string in one field, which is precisely why they must not

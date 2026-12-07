@@ -5,10 +5,11 @@ format is the one from opc-ua specification
 
 from __future__ import annotations
 
+import base64
 import logging
 import uuid
 from dataclasses import fields, is_dataclass
-from typing import get_type_hints
+from typing import Any, get_type_hints
 
 import asyncua
 from asyncua import Node, ua
@@ -17,6 +18,8 @@ from asyncua.common.structures104 import (
     load_custom_struct_xml_import,
     load_enum_xml_import,
 )
+from asyncua.common.utils import Buffer
+from asyncua.ua.ua_binary import struct_from_binary
 from asyncua.ua.uatypes import (
     type_from_list,
     type_from_optional,
@@ -27,7 +30,7 @@ from asyncua.ua.uatypes import (
 )
 
 from ..ua.uaerrors import UaError
-from .xmlparser import XMLParser, ua_type_to_python
+from .xmlparser import ExtObj, XMLParser, ua_type_to_python
 
 _logger = logging.getLogger(__name__)
 
@@ -477,6 +480,8 @@ class XmlImporter:
         raise Exception("Error no alias found for extension class", name)
 
     async def _make_ext_obj(self, obj):
+        if obj.objname == "ByteString":
+            return await self._make_binary_ext_obj(obj)
         try:
             extclass = self._get_ext_class(obj.objname)
         except Exception as exp:
@@ -504,6 +509,17 @@ class XmlImporter:
                     self._set_attr(atttype, args, attname, v)
         return extclass(**args)
 
+    async def _make_binary_ext_obj(self, obj: ExtObj) -> Any:
+        typeid = self._to_migrated_nodeid(obj.typeid)
+        data = base64.b64decode(dict(obj.body).get("ByteString", ""))
+        extclass = ua.get_extensionobject_class_type(typeid)
+        if extclass is None and self.auto_load_definitions:
+            await self.session.load_data_type_definitions()
+            extclass = ua.get_extensionobject_class_type(typeid)
+        if extclass is None:
+            return ua.ExtensionObject(TypeId=typeid, Body=data)
+        return struct_from_binary(extclass, Buffer(data))
+
     def _get_val_type(self, objclass, attname: str):
         for field in fields(objclass):
             if field.name == attname:
@@ -530,8 +546,12 @@ class XmlImporter:
             for vtype, v2 in val:
                 if isinstance(v2, str):
                     my_list.append(ua_type_to_python(v2, vtype))
-                else:
+                elif vtype == "ExtensionObject":
                     my_list.append(v2)
+                else:
+                    item: dict[str, Any] = {}
+                    self._set_attr(atttype, item, vtype, v2)
+                    my_list.append(item[vtype])
             fargs[attname] = my_list
 
         elif issubclass(atttype, ua.NodeId):  # NodeId representation does not follow common rules!!
@@ -543,6 +563,14 @@ class XmlImporter:
                         obj2 = ua.NodeId.from_string(v2)
                     fargs[attname] = self._migrate_ns(obj2)
                     break
+        elif issubclass(atttype, uuid.UUID):  # a Guid is encoded as <String>...</String> inside the field
+            if val[0][0] != "String":
+                raise ValueError(f"Expected a String element in Guid field {attname}, got {val}")
+            fargs[attname] = uuid.UUID(val[0][1])
+        elif issubclass(atttype, ua.StatusCode):  # a StatusCode is encoded as <Code>...</Code> inside the field
+            if val[0][0] != "Code":
+                raise ValueError(f"Expected a Code element in StatusCode field {attname}, got {val}")
+            fargs[attname] = ua.StatusCode(ua_type_to_python(val[0][1], "UInt32"))
         elif is_dataclass(atttype):
             subargs = {}
             for attname2, v2 in val:
@@ -651,8 +679,7 @@ class XmlImporter:
             attrs.IsAbstract = obj.abstract
         else:
             attrs.IsAbstract = False
-        if obj.symmetric:
-            attrs.Symmetric = obj.symmetric
+        attrs.Symmetric = obj.symmetric
         node.NodeAttributes = attrs
         res = await self._get_server().add_nodes([node])
         await self._add_refs(obj)
@@ -663,6 +690,7 @@ class XmlImporter:
         is_enum = False
         is_struct = False
         is_option_set = False
+        option_set_encoding = None
         is_alias = False
         node = self._get_add_node_item(obj, no_namespace_migration)
         attrs = ua.DataTypeAttributes()
@@ -693,6 +721,12 @@ class XmlImporter:
                 elif self.session.nodes.base_structure_type in path:
                     attrs.DataTypeDefinition = self._get_sdef(obj)
                     is_struct = True
+                elif (uinteger := self.session.get_node(ua.ObjectIds.UInteger)) in path:
+                    attrs.DataTypeDefinition = self._get_edef(obj)
+                    is_enum = True
+                    is_option_set = True
+                    base_type = path[path.index(uinteger) + 1]
+                    option_set_encoding = (await base_type.read_browse_name()).Name
                 else:
                     _logger.warning(
                         "%s has datatypedefinition and path %s but we could not find out if this is a struct",
@@ -707,7 +741,7 @@ class XmlImporter:
             if is_struct:
                 await load_custom_struct_xml_import(node.RequestedNewNodeId, attrs)
             if is_enum:
-                await load_enum_xml_import(node.RequestedNewNodeId, attrs, is_option_set)
+                await load_enum_xml_import(node.RequestedNewNodeId, attrs, is_option_set, option_set_encoding)
             if is_alias:
                 if node.ParentNodeId != ua.NodeId(ua.ObjectIds.Structure):
                     await load_basetype_alias_xml_import(
@@ -821,11 +855,7 @@ class XmlImporter:
                 if ndata.datatype is not None and ndata.datatype in all_nodes:
                     if ndata.datatype not in sorted_nodes:
                         continue
-                if (
-                    ndata.typedef is not None
-                    and ndata.typedef in all_nodes
-                    and ndata.nodetype not in type_node_kinds
-                ):
+                if ndata.typedef is not None and ndata.typedef in all_nodes and ndata.nodetype not in type_node_kinds:
                     if ndata.typedef not in sorted_nodes:
                         continue
                 if ndata.parent is None or ndata.parent not in all_nodes:

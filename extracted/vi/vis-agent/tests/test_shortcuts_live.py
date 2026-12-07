@@ -11,14 +11,14 @@ import shutil
 import subprocess
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 from threading import Thread
 
 import pytest
 from local_http import LocalHTTPServer
+from sdk_paths import CONTRACT, VIS
 from test_engine import PROVIDER_EXTENSION, real_client
 
-CORE = Path(__file__).resolve().parents[3] / "apps/vis-companion/native/shortcuts"
+CORE = VIS / "apps/vis-companion/native/shortcuts"
 
 
 def _text(message):
@@ -94,8 +94,7 @@ def test_swift_shortcut_actions_against_a_real_gateway(tmp_path, monkeypatch):
     monkeypatch.delenv("VIS_GATEWAY_URL", raising=False)
     protocol = json.loads(
         (
-            Path(__file__).resolve().parents[3]
-            / "packages/vis-contract/resources/vis-contract/schema/gateway.json"
+            CONTRACT / "schema/gateway.json"
         ).read_text()
     )["$defs"]["handshake"]["properties"]["protocol"]["const"]
     with scripted_model() as model_url:

@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -73,7 +74,7 @@ class GoogleFlightsSearchInput(TypedDict, total=False):
     """Departure airport as a three-letter IATA code in capitals (e.g. JFK)."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["typicalCo2Kg"]]]
+    requireFields: NotRequired[list[Literal["typicalCo2Kg"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `typicalCo2Kg`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an itinerary that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     returnDate: NotRequired[str]
     """Return date in YYYY-MM-DD format for a round trip (e.g. 2027-01-19). Omit it for one way. With it, each result is an outbound option priced at the cheapest round trip that starts with it, and the return flights are not included."""
@@ -136,7 +137,7 @@ class GoogleFlightsCalendarData(BaseModel):
         alias="tripLengthDays",
         description="Days between departure and return on a round trip; null on one way.",
     )
-    trip_type: Literal["one_way", "round_trip"] = Field(
+    trip_type: Literal["one_way", "round_trip"] | str = Field(
         alias="tripType",
         description="one_way, or round_trip when a trip length was given.",
     )
@@ -202,7 +203,7 @@ class GoogleFlightsSearchItinerarie(BaseModel):
         default=None,
         description="Price for all passengers together, in currency, or null when Google shows no price. What it covers is in priceType. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    price_type: Literal["total", "round_trip_starting"] = Field(
+    price_type: Literal["total", "round_trip_starting"] | str = Field(
         alias="priceType",
         description="total: the one-way fare for all passengers. round_trip_starting: the cheapest round-trip fare that starts with this outbound option; the return flights are not included.",
     )
@@ -290,12 +291,12 @@ class GoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-05", departureDateTo="2027-02-03", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-06", departureDateTo="2027-02-04", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
         )
-        return RunResult[GoogleFlightsCalendarData].model_validate(raw)
+        return parse_run_result(raw, GoogleFlightsCalendarData)
 
     def search(
         self,
@@ -316,12 +317,12 @@ class GoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-05", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-06", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options
         )
-        return RunResult[GoogleFlightsSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleFlightsSearchData)
 
 
 class AsyncGoogleFlightsNamespace:
@@ -346,12 +347,12 @@ class AsyncGoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-05", departureDateTo="2027-02-03", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-06", departureDateTo="2027-02-04", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
         )
-        return RunResult[GoogleFlightsCalendarData].model_validate(raw)
+        return parse_run_result(raw, GoogleFlightsCalendarData)
 
     async def search(
         self,
@@ -372,9 +373,9 @@ class AsyncGoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-05", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-06", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options
         )
-        return RunResult[GoogleFlightsSearchData].model_validate(raw)
+        return parse_run_result(raw, GoogleFlightsSearchData)

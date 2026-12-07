@@ -27,14 +27,10 @@ from ...session import Session
 from ...tracing import Tracer
 from ...exceptions import UserError
 from ...workspace import WorkspaceError, WorkspaceMode
+from ...workspace.workspace import with_workspace
 from ..approvals import ApprovalRegistry
 from ..errors import WebError
-from ..followups import (
-    FollowupFn,
-    FollowupRequest,
-    coerce_suggestions,
-    generate_followups,
-)
+from ..followups import with_ask_links
 from ..processes import ProcessWatcher
 from ..sse import (
     RunStatusData,
@@ -57,6 +53,7 @@ from ..workspaces import (
 
 if TYPE_CHECKING:
     from ..config import ConfigRuntime
+    from ..config.models import ModelRuntime
     from ..questions import QuestionRegistry
     from ..run_deps import RunDepsFn
     from ..supervisor import EventHub, RunSupervisor
@@ -89,12 +86,10 @@ class RouterDeps:
     context_policy: ContextPolicy | None = None
     title_model: str | Provider | None = None
     titles: bool = True
-    # Suggested follow-up questions after a turn. ``False`` (default) is off,
-    # ``True`` uses the built-in LLM suggester, or pass your own ``FollowupFn``.
-    # Unlike titles this costs a call per *run*, so the serving layer doesn't
-    # presume it — the bundled ``lovia web`` CLI opts in on its own behalf.
-    followups: bool | FollowupFn = False
-    followup_model: str | Provider | None = None
+    # A chat's agent may end an answer with next questions as ``#ask`` links
+    # (see :meth:`chat_agent`). An app configured in Settings asks its
+    # configuration instead.
+    followups: bool = False
     # Voice input's speech-to-text (``POST /api/transcribe``); None: off.
     # ``default_app`` leaves it unset — see :meth:`transcriber`.
     transcribe: TranscribeFn | None = None
@@ -131,13 +126,17 @@ class RouterDeps:
     # runs on its agent's own workspace.
     workspace_switch: WorkspaceSwitch | None = None
     # ``default_app``'s runtime-reconfiguration surface, set by ``create_app``
-    # when it received one. ``None`` — an app from ``create_app`` alone —
-    # means no ``/api/config`` routes and no ``settings`` feature flag.
+    # when it received one, in its two halves: ``models`` is the configured
+    # models (the file, the registry swap, each chat's own model), and
+    # ``config_runtime`` the lovia assistant's settings. ``None`` — an app
+    # from ``create_app`` alone — means no ``/api/config`` routes and
+    # neither the ``chat_model`` nor the ``settings`` feature flag.
+    models: "ModelRuntime | None" = None
     config_runtime: "ConfigRuntime | None" = None
     # Serve "show in Finder" / "open in editor" (desktop.py): they act on this
-    # machine, so only for a browser on it — ``create_app`` sets it when the
-    # API has no auth guard (a loopback server). Each request is still checked
-    # for a local Host and Origin.
+    # machine, so only for a browser on it — ``create_app(desktop=)``, by
+    # default when the API has no auth guard (a loopback server). Each request
+    # is still checked for a local Host and Origin.
     desktop: bool = False
     # Builds each run's ``RunContext.deps`` from a RunTrigger (see
     # run_deps.py); ``None`` runs everything without deps, like core.
@@ -548,8 +547,8 @@ class RouterDeps:
         base = workspace_config(agent)
         workspace: Any
         if base is None:
-            workspace = agent.workspace
-        elif ref is not None and ref.remote:
+            return agent
+        if ref is not None and ref.remote:
             if hooks and switch.agent_for_remote is not None:
                 agent = switch.agent_for_remote(agent, ref)
             workspace = switch.remote_workspace(source, ref, mode)
@@ -558,7 +557,7 @@ class RouterDeps:
             if hooks and switch.agent_for is not None:
                 agent = switch.agent_for(agent, where)
             workspace = switch.workspace(source, where, mode)
-        return agent.clone(workspace=workspace)
+        return with_workspace(agent, workspace)
 
     def at_root(self, agent: Agent[Any], binding: ChatBinding) -> Agent[Any]:
         """``agent`` with its workspace moved to the chat's directory, and
@@ -570,11 +569,11 @@ class RouterDeps:
             return agent
         ref = WorkspaceRef.parse(binding.root)
         if not ref.remote:
-            return agent.clone(workspace=replace(base, root=binding.root))
+            return with_workspace(agent, replace(base, root=binding.root))
         switch = self.workspace_switch
         if switch is None or switch.remote_refusal(ref) is not None:
             return agent  # not a place this server opens; the run says so
-        return agent.clone(workspace=switch.remote_workspace(agent, ref, None))
+        return with_workspace(agent, switch.remote_workspace(agent, ref, None))
 
     def run_snapshot(self, session_id: str | None) -> ChatBinding | None:
         """The binding of the run live in ``session_id``, read now; None when
@@ -741,7 +740,7 @@ class RouterDeps:
         """Refuse a model a chat asks for that this server can't put it on:
         only ``default_app`` — which has models to pick from — lets a chat
         pick one."""
-        runtime = self.config_runtime
+        runtime = self.models
         if runtime is None:
             raise WebError(
                 404,
@@ -762,7 +761,7 @@ class RouterDeps:
         default's for a chat that picked none (None on a server with no
         models to pick from). What a fork is pinned to: the default may
         change while it works."""
-        runtime = self.config_runtime
+        runtime = self.models
         if runtime is None:
             return model
         # A pick that is gone runs on the default too (``on_chat_model``).
@@ -773,7 +772,7 @@ class RouterDeps:
         """``agent`` on the model a chat picked; unchanged for a chat that
         picked none, or whose pick is gone or is the default. A pick that
         can't be run on (its key cleared since) is refused, saying why."""
-        runtime = self.config_runtime
+        runtime = self.models
         if runtime is None or model is None:
             return agent
         try:
@@ -864,30 +863,16 @@ class RouterDeps:
             return self.config_runtime.take_seconds()
         return None
 
-    async def suggest_followups(self, request: FollowupRequest) -> list[str]:
-        """Run the configured suggester; ``[]`` when off or on any failure.
-
-        Awaited inline rather than fire-and-forget like titles: the client
-        asked for these and is waiting to render them. A suggester that raises
-        degrades to no chips, never to a failed request.
-        """
-        fn = self.followups
-        if not fn:
-            return []
-        try:
-            if callable(fn):
-                # Arbitrary user code: coerce before the response model sees it,
-                # or a stray non-string turns "no chips" into a 500.
-                return coerce_suggestions(await fn(request))
-            model = self.followup_model or self.agents[request.agent].model
-            if model is None:  # pragma: no cover - a served agent has a model
-                log.warning(
-                    "follow-ups for %s skipped: agent %r has no model",
-                    request.session_id,
-                    request.agent,
-                )
-                return []
-            return await generate_followups(request, model=model)
-        except Exception as exc:  # pragma: no cover - defensive
-            log.warning("follow-ups for %s failed: %s", request.session_id, exc)
-            return []
+    def chat_agent(
+        self, agent: Agent[Any], meta: ChatMeta | None, *, fork: bool = False
+    ) -> Agent[Any]:
+        """``agent`` as a run of the chat ``meta`` uses it: told it may end
+        an answer with ``#ask`` links while follow-ups are on, unless the
+        chat is a task's, whose answer is a report to its parent. A fork is
+        told all the same: its prompt must stay its parent's, byte for byte,
+        to read the parent's provider cache."""
+        if meta is not None and meta.parent_id and not fork:
+            return agent
+        runtime = self.config_runtime
+        on = runtime.config.assistant.followups if runtime else self.followups
+        return with_ask_links(agent) if on else agent

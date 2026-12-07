@@ -11,6 +11,7 @@ import torch
 from tkv.kernels._jit_baton import install_bounded_jit_baton
 from tkv.kernels._jit_common import (
     BINDING_CFLAGS,
+    NVCC_DIAGNOSTIC_FLAGS,
     TORCH_CUDA_CXX_FLAG,
     build_lock,
     commit_build,
@@ -95,7 +96,7 @@ def rope_hadamard_fp4_cache_name(*, head_dim: int, rope: int, fp4_group: int, bf
 
 def _flags(defines: dict, standard: str) -> list[str]:
     numeric = [standard if f == TORCH_CUDA_CXX_FLAG else f for f in NVCC_NUMERIC_FLAGS]
-    flags = [*numeric, *gencode_flags(), *BINDING_CFLAGS]
+    flags = [*numeric, *NVCC_DIAGNOSTIC_FLAGS, *gencode_flags(), *BINDING_CFLAGS]
     return flags + [f"-D{k}={v}" for k, v in sorted(defines.items())]
 
 

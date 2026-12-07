@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
 
@@ -11,6 +12,11 @@ class ListAllKeysAndValuesResponseValue:
     id: str
     """
     ID of the value.
+    """
+
+    srn: str
+    """
+    SRN of the value.
     """
 
     name: str
@@ -31,6 +37,11 @@ class BindingKey:
     ID of the key.
     """
 
+    srn: str
+    """
+    SRN of the key.
+    """
+
     name: str
     """
     Name of the key.
@@ -44,6 +55,11 @@ class BindingValue:
     ID of the value.
     """
 
+    srn: str
+    """
+    SRN of the value.
+    """
+
     name: str
     """
     Name of the value.
@@ -55,6 +71,11 @@ class ListAllKeysAndValuesResponseKey:
     id: str
     """
     ID of the key.
+    """
+
+    srn: str
+    """
+    SRN of the key.
     """
 
     name: str
@@ -82,7 +103,12 @@ class Binding:
 
     srn: str
     """
-    Scaleway Resource Name associated to the binding.
+    SRN of the binding.
+    """
+
+    target_srn: str
+    """
+    SRN of the resource the binding is attached to.
     """
 
     key: Optional[BindingKey] = None
@@ -95,12 +121,27 @@ class Binding:
     Value associated to the binding.
     """
 
+    created_at: Optional[datetime] = None
+    """
+    Timestamp of creation of the binding.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Timestamp of the last update of the binding.
+    """
+
 
 @dataclass
 class Key:
     id: str
     """
     ID of the annotation key.
+    """
+
+    srn: str
+    """
+    SRN of the annotation key.
     """
 
     name: str
@@ -113,12 +154,27 @@ class Key:
     Description of the annotation key.
     """
 
+    created_at: Optional[datetime] = None
+    """
+    Timestamp of creation of the annotation key.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Timestamp of the last update of the annotation key.
+    """
+
 
 @dataclass
 class Value:
     id: str
     """
     ID of the value.
+    """
+
+    srn: str
+    """
+    SRN of the annotation value.
     """
 
     key_id: str
@@ -136,12 +192,22 @@ class Value:
     Description of the value.
     """
 
+    created_at: Optional[datetime] = None
+    """
+    Timestamp of creation of the value.
+    """
+
+    updated_at: Optional[datetime] = None
+    """
+    Timestamp of the last update of the value.
+    """
+
 
 @dataclass
 class CreateBindingRequest:
-    srn: str
+    target_srn: str
     """
-    Scaleway Resource Name to associate.
+    SRN of the resource to attach the value to.
     """
 
     value_id: str
@@ -154,12 +220,12 @@ class CreateBindingRequest:
 class CreateKeyRequest:
     name: str
     """
-    Name of the annotation key.
+    Name of the annotation key. Never use a secret as a name, as it is shown in the audit trail.
     """
 
     description: str
     """
-    Description of the annotation key.
+    Description of the annotation key. Never put a secret in the description, as it is shown in the audit trail.
     """
 
     organization_id: Optional[str] = None
@@ -177,65 +243,12 @@ class CreateValueRequest:
 
     name: str
     """
-    Name of the value.
+    Name of the value. Never use a secret as a name, as it is shown in the audit trail.
     """
 
     description: str
     """
-    Description of the value.
-    """
-
-
-@dataclass
-class DeleteAllBindingsMatchingSRNRequest:
-    srn: str
-    """
-    Scaleway Resource Name for which all bindings should be deleted.
-    """
-
-    organization_id: Optional[str] = None
-    """
-    ID of the organization.
-    """
-
-
-@dataclass
-class DeleteAllBindingsMatchingSRNResponse:
-    total_deleted: int
-    """
-    Total number of bindings deleted.
-    """
-
-
-@dataclass
-class DeleteAllBindingsMatchingValueRequest:
-    value_id: str
-    """
-    ID of the value for which all bindings should be deleted.
-    """
-
-
-@dataclass
-class DeleteAllBindingsMatchingValueResponse:
-    total_deleted: int
-    """
-    Total number of bindings deleted.
-    """
-
-
-@dataclass
-class DeleteAllValuesMatchingKeyRequest:
-    key_id: str
-    """
-    ID of the key for which to delete all values.
-    """
-
-
-@dataclass
-class DeleteAllValuesMatchingKeyResponse:
-    total_deleted: int
-    """
-    Total number of values deleted.
+    Description of the value. Never put a secret in the description, as it is shown in the audit trail.
     """
 
 
@@ -312,9 +325,9 @@ class ListBindingsRequest:
     ID of the organization.
     """
 
-    srn: Optional[str] = None
+    target_srn: Optional[str] = None
     """
-    Scaleway Resource Name for which to list all bindings.
+    SRN of the resource for which to list all bindings.
     """
 
     value_id: Optional[str] = None
@@ -412,12 +425,12 @@ class UpdateKeyRequest:
 
     name: Optional[str] = None
     """
-    New name of the key.
+    New name of the key. Never use a secret as a name, as it is shown in the audit trail.
     """
 
     description: Optional[str] = None
     """
-    New description of the key.
+    New description of the key. Never put a secret in the description, as it is shown in the audit trail.
     """
 
 
@@ -430,10 +443,10 @@ class UpdateValueRequest:
 
     name: Optional[str] = None
     """
-    New name of the value.
+    New name of the value. Never use a secret as a name, as it is shown in the audit trail.
     """
 
     description: Optional[str] = None
     """
-    New description of the value.
+    New description of the value. Never put a secret in the description, as it is shown in the audit trail.
     """

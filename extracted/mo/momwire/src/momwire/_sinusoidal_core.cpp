@@ -48,6 +48,82 @@ namespace py = mw::nd;
 #include "_stable_inline.h"
 #include "_sinusoidal_series_inline.h"
 
+// ---------------------------------------------------------------------------
+// The sources' per-segment tables (momwire#2122), ONE out-of-line definition
+// per kernel family, called by every route that claims another's bits.
+//
+// WHY OUT OF LINE. A loop of std::sin / std::cos is the vectorizer's to take:
+// this TU's flags (-fno-math-errno, -fopenmp-simd, `_mw_core.h`'s `omp declare
+// simd` set) let GCC call libmvec's vector sin / cos on whole vectors and
+// libm's scalar ones on the last (N mod VF), and the two differ in the last
+// bit. Whether a loop vectorizes, and how, is decided per INLINED COPY, from
+// what the caller around it lets the optimizer prove. The same loop inlined
+// into two callers can therefore compile two ways, and a pair of routes
+// whose bits are claimed equal (the two-pass tensors and the fused fill,
+// momwire#2069; the two-pass and fused `nec2_far_approx` routes, momwire#2082)
+// then rests on an optimizer decision that no test names. #2082 measured it
+// happening: its fused route's cos(kH) moved one ulp on a stepped-length deck
+// until the far core took its table from one function. Here each table is
+// one function, compiled once (noinline; external, so another TU cannot
+// inline it either), and every caller's sin(kH_n) is then the same double.
+//
+// WHAT EACH COPY IS, read off the avx2 object before this change (GCC 13,
+// objdump at c8a874fc): the reduced kernel's loop was vectorized in all
+// three of its inlined copies (`sinusoidal_field_tensor`,
+// `_refl` and the fused fill's reduced branch: one _ZGVdN4v_sin / cos each),
+// and the extended kernel's, which also loads the source radius and the end
+// codes, was scalar in all three (`_ek`, `_ek_refl`, the fused fill's EK
+// branch). These two functions keep exactly that: the reduced loop is the
+// same loop, and the EK loop calls scalar libm through `ek_sin` / `ek_cos`,
+// which no vectorizer can turn into a vector clone. So no caller moves a bit;
+// the change is that the agreement no longer depends on the optimizer.
+//
+// The two families do NOT share one table: that would move one of them by
+// the libmvec/libm difference (the EK decks, were the shared loop the
+// vectorized one), which is a numerical change, not this refactor.
+#if defined(_MSC_VER)
+#define MW_SIN_TABLES_NOINLINE __declspec(noinline)
+#else
+#define MW_SIN_TABLES_NOINLINE __attribute__((noinline))
+#endif
+
+namespace {
+MW_SIN_TABLES_NOINLINE double ek_sin(double x) { return std::sin(x); }
+MW_SIN_TABLES_NOINLINE double ek_cos(double x) { return std::cos(x); }
+}  // namespace
+
+namespace mw {
+namespace sinusoidal {
+
+MW_SIN_TABLES_NOINLINE void sin_source_tables(size_t N, const double *seg_h, double k,
+                                              double *H_n, double *sin_kH,
+                                              double *cos_kH) {
+    for (size_t n = 0; n < N; n++) {
+        H_n[n] = 0.5 * seg_h[n];
+        sin_kH[n] = std::sin(k * H_n[n]);
+        cos_kH[n] = std::cos(k * H_n[n]);
+    }
+}
+
+// NEC's SS/CS at f.3183-3184, with EKSCX's per-source radius and end gates.
+MW_SIN_TABLES_NOINLINE void ek_source_tables(size_t N, const double *seg_h,
+                                             const double *src_a, const int8_t *ind1,
+                                             const int8_t *ind2, double k, double *H_n,
+                                             double *sin_kH, double *cos_kH, double *sa,
+                                             unsigned char *ext1, unsigned char *ext2) {
+    for (size_t n = 0; n < N; n++) {
+        H_n[n] = 0.5 * seg_h[n];
+        sin_kH[n] = ek_sin(k * H_n[n]);
+        cos_kH[n] = ek_cos(k * H_n[n]);
+        sa[n] = src_a[n];
+        ext1[n] = (ind1[n] != 2) ? 1 : 0;
+        ext2[n] = (ind2[n] != 2) ? 1 : 0;
+    }
+}
+
+}  // namespace sinusoidal
+}  // namespace mw
+
 
 // ---------------------------------------------------------------------------
 // Fresnel field-dyad projection tail — the reflection-coefficient finite
@@ -535,7 +611,8 @@ sinusoidal_field_tensor_impl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     auto oc = obs_centers.unchecked<2>();
     auto ot = obs_tangents.unchecked<2>();
@@ -591,13 +668,11 @@ sinusoidal_field_tensor_impl(
     // Phase 0: release the GIL for the heavy compute region below.
     py::gil_scoped_release release;
 
-    // Per-source-segment precompute: H_n = h_n/2, sin(kH_n), cos(kH_n).
+    // Per-source-segment precompute: H_n = h_n/2, sin(kH_n), cos(kH_n), the
+    // one compiled table every reduced-kernel route takes (momwire#2122).
     std::vector<double> H_n(N), sin_kH(N), cos_kH(N);
-    for (size_t n = 0; n < N; n++) {
-        H_n[n] = 0.5 * sh(n);
-        sin_kH[n] = std::sin(k * H_n[n]);
-        cos_kH[n] = std::cos(k * H_n[n]);
-    }
+    mw::sinusoidal::sin_source_tables(N, seg_h.data(), k, H_n.data(), sin_kH.data(),
+                                      cos_kH.data());
 
     // Cache GL nodes/weights in std::vector so the per-pair loops avoid
     // bouncing through the pybind11 unchecked accessor in the inner loop.
@@ -644,9 +719,12 @@ sinusoidal_field_tensor_impl(
             const double cmx = oc(m, 0), cmy = oc(m, 1), cmz = oc(m, 2);
             const double tmx = ot(m, 0), tmy = ot(m, 1), tmz = ot(m, 2);
             const size_t mN = m * N;
+            // The observer's radius: one scalar for every row, or row m's own
+            // (`a_rows`, momwire#1905 item 2), squared as the scalar is.
+            const double a_sq_m = a_rows ? a_rows[m] * a_rows[m] : a_sq;
             for (size_t n0 = 0; n0 < N; n0 += T) {
                 const size_t n1 = std::min(N, n0 + T);
-                sin_row_tile<REFL>(K, a_sq, cmx, cmy, cmz, tmx, tmy, tmz, R, n0, n1, s,
+                sin_row_tile<REFL>(K, a_sq_m, cmx, cmy, cmz, tmx, tmy, tmz, R, n0, n1, s,
                                    pc + mN + n0, ps + mN + n0, pco + mN + n0);
             }
         }
@@ -670,7 +748,8 @@ sinusoidal_field_tensor(
     double a, double k, double eta,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_t,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_w,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     // Declared with the parameters' own flags (c_style | forcecast): pybind11
     // converted the extension's plain `array_t<double>` at the call, mw::nd
@@ -681,7 +760,7 @@ sinusoidal_field_tensor(
         obs_centers, obs_tangents, src_centers, src_tangents, seg_h,
         a, k, eta, gl_t, gl_w,
         empty, empty, empty, empty, empty,
-        std::complex<double>(0.0, 0.0), cancel_flag);
+        std::complex<double>(0.0, 0.0), cancel_flag, a_rows);
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -702,12 +781,13 @@ sinusoidal_field_tensor_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     return sinusoidal_field_tensor_impl<true>(
         obs_centers, obs_tangents, src_centers, src_tangents, seg_h,
         a, k, eta, gl_t, gl_w,
-        cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag);
+        cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag, a_rows);
 }
 
 
@@ -1135,7 +1215,8 @@ sinusoidal_field_tensor_ek_impl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     auto oc = obs_centers.unchecked<2>();
     auto ot = obs_tangents.unchecked<2>();
@@ -1200,16 +1281,13 @@ sinusoidal_field_tensor_ek_impl(
 
     // Per-source-segment precompute: H_n = h_n/2, sin(kH_n), cos(kH_n) — NEC's
     // SS/CS at f.3183-3184.
+    // The extended kernel's one compiled table (momwire#2122).
     std::vector<double> H_n(N), sin_kH(N), cos_kH(N), sa_v(N);
     std::vector<unsigned char> ext1_v(N), ext2_v(N);
-    for (size_t n = 0; n < N; n++) {
-        H_n[n] = 0.5 * sh(n);
-        sin_kH[n] = std::sin(k * H_n[n]);
-        cos_kH[n] = std::cos(k * H_n[n]);
-        sa_v[n] = sa(n);
-        ext1_v[n] = (i1(n) != 2) ? 1 : 0;
-        ext2_v[n] = (i2(n) != 2) ? 1 : 0;
-    }
+    mw::sinusoidal::ek_source_tables(N, seg_h.data(), src_a.data(), ind1.data(),
+                                     ind2.data(), k, H_n.data(), sin_kH.data(),
+                                     cos_kH.data(), sa_v.data(), ext1_v.data(),
+                                     ext2_v.data());
 
     std::vector<double> glt_v(n_qp), glw_v(n_qp);
     for (size_t q = 0; q < n_qp; q++) {
@@ -1248,9 +1326,12 @@ sinusoidal_field_tensor_ek_impl(
             const double cmx = oc(m, 0), cmy = oc(m, 1), cmz = oc(m, 2);
             const double tmx = ot(m, 0), tmy = ot(m, 1), tmz = ot(m, 2);
             const size_t mN = m * N;
+            // The observer's radius: one scalar for every row, or row m's own
+            // (`a_rows`, momwire#1905 item 2), squared as the scalar is.
+            const double a_sq_m = a_rows ? a_rows[m] * a_rows[m] : a_sq;
             for (size_t n0 = 0; n0 < N; n0 += T) {
                 const size_t n1 = std::min(N, n0 + T);
-                ek_row_tile<REFL>(K, a_sq, cmx, cmy, cmz, tmx, tmy, tmz, R, n0, n1, s,
+                ek_row_tile<REFL>(K, a_sq_m, cmx, cmy, cmz, tmx, tmy, tmz, R, n0, n1, s,
                                   pc + mN + n0, ps + mN + n0, pco + mN + n0);
             }
         }
@@ -1279,7 +1360,8 @@ sinusoidal_field_tensor_ek(
     py::array_t<double, py::array::c_style | py::array::forcecast> src_a,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind1,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind2,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     // Declared with the parameters' own flags (c_style | forcecast): pybind11
     // converted the extension's plain `array_t<double>` at the call, mw::nd
@@ -1290,7 +1372,7 @@ sinusoidal_field_tensor_ek(
         obs_centers, obs_tangents, src_centers, src_tangents, seg_h,
         a, k, eta, gl_t, gl_w, src_a, ind1, ind2,
         empty, empty, empty, empty, empty,
-        std::complex<double>(0.0, 0.0), cancel_flag);
+        std::complex<double>(0.0, 0.0), cancel_flag, a_rows);
 }
 
 static std::tuple<py::array_t<std::complex<double>>,
@@ -1314,12 +1396,13 @@ sinusoidal_field_tensor_ek_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag = 0
+    uintptr_t cancel_flag = 0,
+    const double *a_rows = nullptr
 ) {
     return sinusoidal_field_tensor_ek_impl<true>(
         obs_centers, obs_tangents, src_centers, src_tangents, seg_h,
         a, k, eta, gl_t, gl_w, src_a, ind1, ind2,
-        cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag);
+        cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag, a_rows);
 }
 
 // `cexp_i`: the point-matched complex twin's exp(j z), in its scalar
@@ -1609,8 +1692,9 @@ sinusoidal_field_tensor(
     double eta,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_t,
     py::array_t<double, py::array::c_style | py::array::forcecast> gl_w,
-    uintptr_t cancel_flag) {
-    return ::sinusoidal_field_tensor(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows) {
+    return ::sinusoidal_field_tensor(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, cancel_flag, a_rows);
 }
 
 std::tuple<py::array_t<std::complex<double>>, py::array_t<std::complex<double>>, py::array_t<std::complex<double>>>
@@ -1631,8 +1715,9 @@ sinusoidal_field_tensor_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag) {
-    return ::sinusoidal_field_tensor_refl(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows) {
+    return ::sinusoidal_field_tensor_refl(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag, a_rows);
 }
 
 std::tuple<py::array_t<std::complex<double>>, py::array_t<std::complex<double>>, py::array_t<std::complex<double>>>
@@ -1650,8 +1735,9 @@ sinusoidal_field_tensor_ek(
     py::array_t<double, py::array::c_style | py::array::forcecast> src_a,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind1,
     py::array_t<int8_t, py::array::c_style | py::array::forcecast> ind2,
-    uintptr_t cancel_flag) {
-    return ::sinusoidal_field_tensor_ek(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, src_a, ind1, ind2, cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows) {
+    return ::sinusoidal_field_tensor_ek(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, src_a, ind1, ind2, cancel_flag, a_rows);
 }
 
 std::tuple<py::array_t<std::complex<double>>, py::array_t<std::complex<double>>, py::array_t<std::complex<double>>>
@@ -1675,8 +1761,9 @@ sinusoidal_field_tensor_ek_refl(
     py::array_t<double, py::array::c_style | py::array::forcecast> tm_p,
     py::array_t<double, py::array::c_style | py::array::forcecast> tn_p,
     std::complex<double> eps_t,
-    uintptr_t cancel_flag) {
-    return ::sinusoidal_field_tensor_ek_refl(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, src_a, ind1, ind2, cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag);
+    uintptr_t cancel_flag,
+    const double *a_rows) {
+    return ::sinusoidal_field_tensor_ek_refl(obs_centers, obs_tangents, src_centers, src_tangents, seg_h, a, k, eta, gl_t, gl_w, src_a, ind1, ind2, cos_th, px, py_, tm_p, tn_p, eps_t, cancel_flag, a_rows);
 }
 
 std::tuple<py::array_t<std::complex<double>>, py::array_t<std::complex<double>>, py::array_t<std::complex<double>>>
@@ -1730,25 +1817,16 @@ void sinusoidal_fill_rows(const FillRowsArgs &A) {
     const double k = A.k, eta = A.eta;
     const bool image = A.img_c != nullptr;
 
-    // Per-source-segment precompute, the tensor entry points' loops verbatim.
+    // Per-source-segment precompute: the tensor entry points' own tables, the
+    // same compiled functions (momwire#2122), so the bits cannot part.
     std::vector<double> H_n(N), sin_kH(N), cos_kH(N), sa_v(A.ek ? N : 0);
     std::vector<unsigned char> ext1_v(A.ek ? N : 0), ext2_v(A.ek ? N : 0);
-    if (A.ek) {
-        for (size_t n = 0; n < N; n++) {
-            H_n[n] = 0.5 * A.seg_h[n];
-            sin_kH[n] = std::sin(k * H_n[n]);
-            cos_kH[n] = std::cos(k * H_n[n]);
-            sa_v[n] = A.src_a[n];
-            ext1_v[n] = (A.ind1[n] != 2) ? 1 : 0;
-            ext2_v[n] = (A.ind2[n] != 2) ? 1 : 0;
-        }
-    } else {
-        for (size_t n = 0; n < N; n++) {
-            H_n[n] = 0.5 * A.seg_h[n];
-            sin_kH[n] = std::sin(k * H_n[n]);
-            cos_kH[n] = std::cos(k * H_n[n]);
-        }
-    }
+    if (A.ek)
+        ek_source_tables(N, A.seg_h, A.src_a, A.ind1, A.ind2, k, H_n.data(),
+                         sin_kH.data(), cos_kH.data(), sa_v.data(), ext1_v.data(),
+                         ext2_v.data());
+    else
+        sin_source_tables(N, A.seg_h, k, H_n.data(), sin_kH.data(), cos_kH.data());
     std::vector<double> glt_v(n_qp), glw_v(n_qp);
     for (size_t q = 0; q < n_qp; q++) {
         glt_v[q] = A.gl_t[q];

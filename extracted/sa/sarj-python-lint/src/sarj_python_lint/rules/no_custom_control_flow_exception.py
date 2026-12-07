@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, final, override
 
@@ -9,13 +10,18 @@ from sarj_python_lint.rule_base import (
     Diagnostic,
     ExampleFile,
     ExampleOutcome,
-    Rule,
+    ProjectRule,
     RuleCategory,
     RuleDocumentation,
     RuleExample,
     Severity,
 )
 from sarj_python_lint.rules._ast_index import has_own_yield
+from sarj_python_lint.rules._imperative_validation import (
+    constructor_argument_rejections,
+    translated_outcome_classes,
+    unhandled_exception_classes,
+)
 from sarj_python_lint.rules._paths import is_test_path
 
 
@@ -88,7 +94,7 @@ def decode_result(data: str) -> Result[str, Denied]:
 
 
 @final
-class NoCustomControlFlowException(Rule):
+class NoCustomControlFlowException(ProjectRule):
     id = "no-custom-control-flow-exception"
     code = "SARJ542"
     documentation = RuleDocumentation(
@@ -115,7 +121,10 @@ class NoCustomControlFlowException(Rule):
         category=RuleCategory.ARCHITECTURE,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Also reviews builtin ValueError in simple ordinary-function guards over established local Literal/NewType/Enum values or Pydantic model fields. Constructors, import-proven model validators, decorated callbacks and guards requiring resource unwinding preserve their exception protocols. An unrelated ValueError name is not assumed to be the builtin. Arbitrary parser failures or untyped values do not prove a construction invariant.",
+            "Also reviews builtin ValueError in simple ordinary-function guards over established local Literal/NewType/Enum values or Pydantic model fields. Import-proven model validators, decorated callbacks and guards requiring resource unwinding preserve their exception protocols. An unrelated ValueError name is not assumed to be the builtin. Arbitrary parser failures or untyped values do not prove a construction invariant.",
+            "Constructor guards: a builtin ValueError or TypeError raised by a top-level `if` in an undecorated `__init__` or `__post_init__` whose test reads only arguments, dataclass fields, locals and attributes assigned earlier from them, module names, literals, pure builtins (len, set, any, ...) and methods of those values. isinstance checks (SARJ080 and the type checker own them), calls to other functions, awaits, variadic signatures and values rebound or mutated before the guard abstain; a parsed-input boundary keeps its check with an exact-code suppression. A walrus test counts when its name is used only in that guard. A local built from several `self` fields counts each field, so a relation between fields abstains, while a local built from arguments counts once. A list comprehension selecting elements of one input whose key is `not in` another input is reported as a missing pairing. The message may format a plain list comprehension over those values.",
+            "Exception classes no handler names: with the project index, a first-party exception class (first-party or builtin ancestry only, one definition) is reported when no non-test source names it outside raising, constructing, subclassing or annotating it: an except clause, isinstance or match check, mapping key, retry predicate or any other value use counts. A plain-body subclass whose handlers name only a first-party base is reported against that base. Classes with subclasses, ValueError-style classes raised in Pydantic validators, test-only handlers and single-file checks without the project abstain. Names are matched without module resolution, so a same-named class elsewhere only hides findings.",
+            "Sibling translations: two or more except clauses on one try, each naming one first-party exception class and only raising a FastAPI or Starlette HTTPException with a literal status and a literal or enum-member detail (optionally from the caught error), that produce distinct responses. Extra handler statements, dynamic details, other keywords and other causes abstain; the RuntimeError-marker form above reports first. Modules below a `services` directory abstain: SARJ610 reports their HTTPException raises.",
             "This blocking review policy checks stable module-level Exception/ValueError markers and fixed-message subclasses with a source-visible direct raise. It also reviews typed payload constructors limited to assignments and super().__init__ argument formatting, when raised by a simple rejection guard in an explicitly annotated function. Constructor parameters must be typed and nonvariadic, with at least one used; calls must supply their required arguments. Base ancestry must be source-proven; an opaque external base is not inferred from its name or message.",
             "Payload guards can prepare one literal or simple formatted message before raising. Guards under try/except/finally, with, loops and match are excluded, as are generators, decorated or special-method functions, quoted return annotations and import-proven NoReturn/Never functions, including simple nongeneric module aliases. Constructor calls, arbitrary computations, extra methods or behavior, decorated/generic constructors and unknown argument expansion abstain. Source-visible formatting is not a purity proof and never authorizes an automatic rewrite.",
             "Direct module-level from-imports, including renamed and relative imports, are followed to stable first-party exception definitions using the existing bounded local-source resolver. An imported raise must be a simple guard in an explicitly annotated ordinary function, with source-proven Exception/ValueError ancestry and compatible constructor arguments. Import-proven typing.final/typing_extensions.final class decorators preserve this proof. The rule reports once per function and originating exception, at an unsuppressed raise. Source-definition suppressions are also respected.",
@@ -123,7 +132,7 @@ class NoCustomControlFlowException(Rule):
             "Raising a ValueError-derived marker from an import-proven Pydantic field/model validator or legacy validator preserves that rejection protocol. Direct synchronous module callbacks used only as Annotated validator metadata on plain direct BaseModel fields, and stable nonescaping direct nested helpers, also preserve rejection; lexical helper ownership is bounded to 32 levels. Unknown external bases and visible mutations or escapes of the class or a local base to registrations, callbacks or other value consumers abstain; HTTPException and other framework-required exception types remain valid.",
             "Distinct locally raised first-party RuntimeError markers translated by sibling handlers into distinct fixed FastAPI or Starlette error statuses expose an outcome contract. A single operational error, dynamic translations and handlers with cleanup abstain.",
             "Expectedness is not inferred from a name, message or prefix. Genuine exceptional markers may also match and require review rather than conversion. Cross-module callers and registrations, indirect raises, dynamically mutated namespaces and class aliases are not inferred. Only simple stable module assignment aliases and nongeneric annotation aliases consumed directly by model fields are followed. Explicit string annotations, custom model hooks, async/generator callbacks, escaped helpers and broader call graphs are not followed. Generic lexical resolution can miss a module marker shadowed only in a method's class namespace.",
-            "Tests, generated and vendor code are excluded. Resolve the blocking review with a typed outcome or an exact-code suppression explaining the required exception protocol. No automatic rewrite is safe: a result return must preserve failure handling and transaction/resource unwinding. SARJ435 separately reviews joined-string reason identities.",
+            "Tests, generated and vendor code are excluded. Resolve the blocking review with a typed outcome or an exact-code suppression explaining the required exception protocol. No automatic rewrite is safe: a result return must preserve failure handling and transaction/resource unwinding.",
             "The examples illustrate an existing project Result abstraction; do not introduce another Result library or require these class/tag names. SARJ510 owns explicit data discriminators and SARJ548 reviews discarded tagged outcomes; the native type checker owns exhaustive handling. A tag alone cannot guarantee JSON support for arbitrary T/E: qualify the concrete payloads with their codec. Keep established wire discriminators, legitimate absence and independent outcomes. This policy does not mechanically ban scalar unions or require every function to return Result.",
         ),
         examples=(
@@ -451,6 +460,124 @@ class NoCustomControlFlowException(Rule):
                 expected_count=1,
                 public=True,
             ),
+            RuleExample(
+                example_id="constructor-unique-names",
+                scenario="constructor-invariants",
+                title="A constructor rejects duplicate names its sequence parameter admits",
+                outcome=ExampleOutcome.MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/targets.py",
+                        "from collections.abc import Sequence\nfrom dataclasses import dataclass\n"
+                        "@dataclass(frozen=True)\nclass Target:\n    name: str\n"
+                        "class Targets:\n    def __init__(self, default: Target, extras: Sequence[Target]) -> None:\n"
+                        "        targets = (default, *extras)\n        names = [target.name for target in targets]\n"
+                        "        if len(set(names)) != len(names):\n"
+                        "            msg = f'Target names must be unique: {names}'\n            raise ValueError(msg)\n"
+                        "        self.default = default\n        self._by_name = {target.name: target for target in targets}\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/targets.py"),
+                expected_count=1,
+                public=True,
+            ),
+            RuleExample(
+                example_id="constructor-keyed-targets",
+                scenario="constructor-invariants",
+                title="A mapping keyed by name cannot hold duplicates",
+                outcome=ExampleOutcome.NO_MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/targets.py",
+                        "from collections.abc import Mapping\nfrom dataclasses import dataclass\n"
+                        "@dataclass(frozen=True)\nclass Endpoint:\n    url: str\n"
+                        "class Targets:\n    def __init__(self, default: tuple[str, Endpoint], extras: Mapping[str, Endpoint]) -> None:\n"
+                        "        self.default = default\n        self._by_name = {default[0]: default[1], **extras}\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/targets.py"),
+                expected_count=0,
+                public=True,
+            ),
+            RuleExample(
+                example_id="probe-outcomes-translated",
+                scenario="translated-first-party-outcomes",
+                title="Each probe outcome is its own exception class translated at the router",
+                outcome=ExampleOutcome.MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/router.py",
+                        "from enum import StrEnum\nfrom fastapi import HTTPException\n"
+                        "class ModelNotFoundAtProviderError(Exception): pass\nclass ModelProviderRateLimitedError(Exception): pass\n"
+                        "class Code(StrEnum):\n    NOT_FOUND = 'not_found'\n    RATE_LIMITED = 'rate_limited'\n"
+                        "async def check(model_id: str) -> None: ...\n"
+                        "async def create(model_id: str) -> None:\n    try:\n        await check(model_id)\n"
+                        "    except ModelNotFoundAtProviderError as exc:\n        raise HTTPException(status_code=422, detail=Code.NOT_FOUND) from exc\n"
+                        "    except ModelProviderRateLimitedError as exc:\n        raise HTTPException(status_code=502, detail=Code.RATE_LIMITED) from exc\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/router.py"),
+                expected_count=1,
+                public=True,
+            ),
+            RuleExample(
+                example_id="probe-outcome-reason",
+                scenario="translated-first-party-outcomes",
+                title="The probe returns one failure variant with a closed reason the router maps",
+                outcome=ExampleOutcome.NO_MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/router.py",
+                        "from dataclasses import dataclass\nfrom enum import StrEnum\nfrom typing import assert_never\n"
+                        "from fastapi import HTTPException\n"
+                        "class ProbeRejection(StrEnum):\n    NOT_FOUND = 'not_found'\n    RATE_LIMITED = 'rate_limited'\n"
+                        "@dataclass(frozen=True)\nclass Accepted:\n    model_id: str\n"
+                        "@dataclass(frozen=True)\nclass Rejected:\n    reason: ProbeRejection\n"
+                        "async def check(model_id: str) -> Accepted | Rejected: ...\n"
+                        "_STATUS = {ProbeRejection.NOT_FOUND: 422, ProbeRejection.RATE_LIMITED: 502}\n"
+                        "async def create(model_id: str) -> str:\n    match await check(model_id):\n"
+                        "        case Accepted(model_id=accepted):\n            return accepted\n"
+                        "        case Rejected(reason=reason):\n            raise HTTPException(status_code=_STATUS[reason], detail=reason)\n"
+                        "        case other:\n            assert_never(other)\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/router.py"),
+                expected_count=0,
+                public=True,
+            ),
+            RuleExample(
+                example_id="exception-class-nobody-catches",
+                scenario="unnamed-exception-class",
+                title="No handler anywhere names the class",
+                outcome=ExampleOutcome.MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/flags.py",
+                        "class UnknownFlagError(LookupError):\n    def __init__(self, key: str) -> None:\n"
+                        "        self.key = key\n        super().__init__(f'feature flag {key} is not in this catalog')\n"
+                        "def entry(entries: dict[str, bool], key: str) -> bool:\n    try:\n        return entries[key]\n"
+                        "    except KeyError:\n        raise UnknownFlagError(key) from None\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/flags.py"),
+                expected_count=1,
+                public=True,
+            ),
+            RuleExample(
+                example_id="exception-propagates",
+                scenario="unnamed-exception-class",
+                title="The lookup error propagates unchanged",
+                outcome=ExampleOutcome.NO_MATCH,
+                files=(
+                    ExampleFile.python(
+                        "app/flags.py",
+                        "def entry(entries: dict[str, bool], key: str) -> bool:\n    return entries[key]\n",
+                    ),
+                ),
+                focus_path=PurePosixPath("app/flags.py"),
+                expected_count=0,
+                public=True,
+            ),
         ),
     )
     description = documentation.summary
@@ -504,7 +631,15 @@ class NoCustomControlFlowException(Rule):
                     severity=Severity.ERROR,
                 )
             )
-        return [*findings, *_builtin_domain_rejections(context), *_http_rejections(context, contexts)]
+        http = _http_rejections(context, contexts)
+        return [
+            *findings,
+            *_builtin_domain_rejections(context),
+            *http,
+            *translated_outcome_classes(context, {finding.line for finding in http}),
+            *constructor_argument_rejections(context, partial(_rejection_branch, comprehensions=True)),
+            *unhandled_exception_classes(context, {finding.line for finding in findings}),
+        ]
 
 
 def _owned_source(context: PythonFileContext) -> bool:
@@ -1050,7 +1185,9 @@ def _guard_function(raised: ast.Raise, context: PythonFileContext) -> ast.Functi
     return owner
 
 
-def _rejection_branch(branch: list[ast.stmt], raised: ast.Raise, context: PythonFileContext) -> bool:
+def _rejection_branch(
+    branch: list[ast.stmt], raised: ast.Raise, context: PythonFileContext, *, comprehensions: bool = False
+) -> bool:
     if branch == [raised]:
         return True
     match branch:
@@ -1061,7 +1198,7 @@ def _rejection_branch(branch: list[ast.stmt], raised: ast.Raise, context: Python
     if not (
         target.id not in context.static_resource_provenance.external_bindings
         and isinstance(value, ast.JoinedStr | ast.Constant)
-        and _guard_message(value)
+        and _guard_message(value, comprehensions=comprehensions)
         and raised.exc is not None
     ):
         return False
@@ -1073,21 +1210,28 @@ def _rejection_branch(branch: list[ast.stmt], raised: ast.Raise, context: Python
     )
 
 
-def _guard_message(value: ast.expr, depth: int = 0) -> bool:
+def _guard_message(value: ast.expr, depth: int = 0, *, comprehensions: bool = False) -> bool:
     if depth >= _MAX_MESSAGE_DEPTH:
         return False
     match value:
         case ast.Constant(value=str()) | ast.Name():
             return True
         case ast.Attribute(value=owner):
-            return _guard_message(owner, depth + 1)
+            return _guard_message(owner, depth + 1, comprehensions=comprehensions)
+        case ast.ListComp(elt=element, generators=[ast.comprehension(iter=source, ifs=[], is_async=0)]) if (
+            comprehensions
+        ):
+            return _guard_message(element, depth + 1) and _guard_message(source, depth + 1)
         case ast.JoinedStr(values=parts):
             return all(
                 isinstance(part, ast.Constant)
                 or (
                     isinstance(part, ast.FormattedValue)
-                    and _guard_message(part.value, depth + 1)
-                    and (part.format_spec is None or _guard_message(part.format_spec, depth + 1))
+                    and _guard_message(part.value, depth + 1, comprehensions=comprehensions)
+                    and (
+                        part.format_spec is None
+                        or _guard_message(part.format_spec, depth + 1, comprehensions=comprehensions)
+                    )
                 )
                 for part in parts
             )

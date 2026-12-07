@@ -12,11 +12,9 @@ import types
 import uuid
 from base64 import b64decode, b64encode
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Union, get_args, get_origin
-
-from typing_extensions import Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self, Union, get_args, get_origin
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -33,9 +31,9 @@ _logger = logging.getLogger(__name__)
 EPOCH_AS_FILETIME = 116444736000000000  # January 1, 1970 as MS file time
 HUNDREDS_OF_NANOSECONDS = 10000000
 FILETIME_EPOCH_AS_DATETIME = datetime(1601, 1, 1)
-FILETIME_EPOCH_AS_UTC_DATETIME = FILETIME_EPOCH_AS_DATETIME.replace(tzinfo=timezone.utc)
+FILETIME_EPOCH_AS_UTC_DATETIME = FILETIME_EPOCH_AS_DATETIME.replace(tzinfo=UTC)
 MAX_FILETIME_EPOCH_DATETIME = datetime(9999, 12, 31, 23, 59, 59)
-MAX_FILETIME_EPOCH_AS_UTC_DATETIME = MAX_FILETIME_EPOCH_DATETIME.replace(tzinfo=timezone.utc)
+MAX_FILETIME_EPOCH_AS_UTC_DATETIME = MAX_FILETIME_EPOCH_DATETIME.replace(tzinfo=UTC)
 MAX_OPC_FILETIME = (
     int((MAX_FILETIME_EPOCH_DATETIME - FILETIME_EPOCH_AS_DATETIME).total_seconds()) * HUNDREDS_OF_NANOSECONDS
 )
@@ -137,10 +135,6 @@ def type_string_from_type(uatype: Any) -> str:
 @dataclass
 class UaUnion:
     _union_types: ClassVar[list[Any]] = []
-
-
-class Number(float):
-    pass
 
 
 class SByte(int):
@@ -251,6 +245,24 @@ def win_epoch_to_datetime(epch: int) -> datetime:
     if epch < 0:
         return FILETIME_EPOCH_AS_UTC_DATETIME
     return FILETIME_EPOCH_AS_UTC_DATETIME + timedelta(microseconds=epch // 10)
+
+
+def _keep_slots_pickle_state(cls: type) -> type:
+    """
+    Frozen dataclasses pickle their fields as a list; keep the (None, {field: value}) state of the
+    former non-frozen classes so that pickles are exchangeable with older versions.
+    """
+
+    def getstate(self: Any) -> tuple[None, dict[str, Any]]:
+        return None, {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+    def setstate(self: Any, state: tuple[None, dict[str, Any]]) -> None:
+        for name, value in state[1].items():
+            object.__setattr__(self, name, value)
+
+    setattr(cls, "__getstate__", getstate)
+    setattr(cls, "__setstate__", setstate)
+    return cls
 
 
 class ValueRank(IntEnum):
@@ -369,8 +381,14 @@ class EventNotifier(_MaskEnum):
     HistoryWrite = 3
 
 
-@dataclass(slots=True)
-class StatusCode:
+_STATUS_CODE_VALUES = {
+    name: value for name, value in vars(status_codes.StatusCodes).items() if not name.startswith("_")
+}
+
+
+@_keep_slots_pickle_state
+@dataclass(slots=True, frozen=True, init=False)
+class StatusCode(status_codes.StatusCodeConstants):
     """
     :ivar value:
     :vartype value: int
@@ -382,9 +400,16 @@ class StatusCode:
 
     value: "ua.UInt32" = status_codes.StatusCodes.Good
 
-    def __post_init__(self) -> None:
-        if isinstance(self.value, str):
-            object.__setattr__(self, "value", getattr(status_codes.StatusCodes, self.value))
+    def __init__(self, value: "ua.UInt32 | str" = status_codes.StatusCodes.Good) -> None:
+        if isinstance(value, str):
+            value = getattr(status_codes.StatusCodes, value)
+        _set_status_code_value(self, value)
+
+    @classmethod
+    def from_name(cls, name: str) -> StatusCode:
+        if name not in _STATUS_CODE_VALUES:
+            raise ValueError(f"Unknown StatusCode name: {name}")
+        return getattr(cls, name)
 
     def check(self) -> None:
         """
@@ -434,6 +459,12 @@ class StatusCode:
         return doc
 
 
+_set_status_code_value = StatusCode.__dict__["value"].__set__
+
+for _name, _value in _STATUS_CODE_VALUES.items():
+    setattr(StatusCode, _name, StatusCode(_value))
+
+
 class NodeIdType(IntEnum):
     TwoByte = 0
     FourByte = 1
@@ -443,7 +474,11 @@ class NodeIdType(IntEnum):
     ByteString = 5
 
 
-@dataclass(eq=False, order=False, slots=True)
+_TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
+
+
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
     """
     NodeId Object
@@ -469,25 +504,32 @@ class NodeId:
     NamespaceIndex: "ua.Int16" = 0
     NodeIdType: "ua.NodeIdType" = None
 
-    def __post_init__(self) -> None:
-        if self.NodeIdType is None:
-            if isinstance(self.Identifier, int):
-                if self.Identifier <= 255 and self.NamespaceIndex == 0:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.TwoByte)
-                elif self.Identifier <= 65535 and self.NamespaceIndex <= 255:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.FourByte)
-                else:
-                    object.__setattr__(self, "NodeIdType", NodeIdType.Numeric)
-            elif isinstance(self.Identifier, str):
-                object.__setattr__(self, "NodeIdType", NodeIdType.String)
-            elif isinstance(self.Identifier, bytes):
-                object.__setattr__(self, "NodeIdType", NodeIdType.ByteString)
-            elif isinstance(self.Identifier, uuid.UUID):
-                object.__setattr__(self, "NodeIdType", NodeIdType.Guid)
-            else:
-                raise UaError("NodeId: Could not guess type of NodeId, set NodeIdType")
-        else:
+    def __init__(
+        self,
+        Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0,
+        NamespaceIndex: "ua.Int16" = 0,
+        NodeIdType: "ua.NodeIdType | None" = None,
+    ) -> None:
+        _set_identifier(self, Identifier)
+        _set_namespace_index(self, NamespaceIndex)
+        if NodeIdType is not None:
+            _set_node_id_type(self, NodeIdType)
             self.check_identifier_type_compatibility()
+        elif isinstance(Identifier, int):
+            if Identifier <= 255 and NamespaceIndex == 0:
+                _set_node_id_type(self, _TWO_BYTE)
+            elif Identifier <= 65535 and NamespaceIndex <= 255:
+                _set_node_id_type(self, _FOUR_BYTE)
+            else:
+                _set_node_id_type(self, _NUMERIC)
+        elif isinstance(Identifier, str):
+            _set_node_id_type(self, _STRING)
+        elif isinstance(Identifier, bytes):
+            _set_node_id_type(self, _BYTESTRING)
+        elif isinstance(Identifier, uuid.UUID):
+            _set_node_id_type(self, _GUID)
+        else:
+            raise UaError("NodeId: Could not guess type of NodeId, set NodeIdType")
 
     def check_identifier_type_compatibility(self) -> None:
         """
@@ -541,6 +583,28 @@ class NodeId:
                 raise ValueError(f"Expected Guid, got {type(self.Identifier)}")
             return self.Identifier.int == 0
         return False
+
+    @classmethod
+    def numeric(cls, identifier: int, ns: int = 0) -> Self:
+        if not isinstance(identifier, int):
+            raise UaError(f"NodeId.numeric needs an int identifier, got {identifier!r}")
+        return cls(identifier, ns)
+
+    @classmethod
+    def string(cls, identifier: str, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.String)
+
+    @classmethod
+    def guid(cls, identifier: uuid.UUID, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.Guid)
+
+    @classmethod
+    def bytestring(cls, identifier: bytes, ns: int = 0) -> Self:
+        return cls(identifier, ns, NodeIdType.ByteString)
+
+    @classmethod
+    def null(cls) -> Self:
+        return cls()
 
     @staticmethod
     def from_string(string: str) -> NodeId:
@@ -628,7 +692,13 @@ class NodeId:
         return asyncua.ua.ua_binary.nodeid_to_binary(self)
 
 
-@dataclass(eq=False, order=False, slots=True)
+_set_identifier = NodeId.__dict__["Identifier"].__set__
+_set_namespace_index = NodeId.__dict__["NamespaceIndex"].__set__
+_set_node_id_type = NodeId.__dict__["NodeIdType"].__set__
+
+
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class TwoByteNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.TwoByte)
@@ -640,7 +710,8 @@ class TwoByteNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__}  cannot have NamespaceIndex != 0")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class FourByteNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.FourByte)
@@ -652,7 +723,8 @@ class FourByteNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} cannot have NamespaceIndex != 0")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class NumericNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.Numeric)
@@ -660,7 +732,8 @@ class NumericNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be int")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class ByteStringNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.ByteString)
@@ -668,7 +741,8 @@ class ByteStringNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be bytes")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class GuidNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.Guid)
@@ -676,7 +750,8 @@ class GuidNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be uuid")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True)
 class StringNodeId(NodeId):
     def __post_init__(self) -> None:
         object.__setattr__(self, "NodeIdType", NodeIdType.String)
@@ -684,10 +759,23 @@ class StringNodeId(NodeId):
             raise ValueError(f"{self.__class__.__name__} Identifier must be string")
 
 
-@dataclass(eq=False, order=False, slots=True)
+@_keep_slots_pickle_state
+@dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class ExpandedNodeId(NodeId):
     NamespaceUri: String | None = field(default=None, compare=True)
     ServerIndex: Int32 = field(default=0, compare=True)
+
+    def __init__(
+        self,
+        Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0,
+        NamespaceIndex: "ua.Int16" = 0,
+        NodeIdType: "ua.NodeIdType | None" = None,
+        NamespaceUri: String | None = None,
+        ServerIndex: Int32 = 0,
+    ) -> None:
+        NodeId.__init__(self, Identifier, NamespaceIndex, NodeIdType)
+        _set_namespace_uri(self, NamespaceUri)
+        _set_server_index(self, ServerIndex)
 
     def to_string(self) -> str:
         nid_string = NodeId.to_string(self)
@@ -697,6 +785,10 @@ class ExpandedNodeId(NodeId):
         if self.NamespaceUri:
             string.append(f"nsu={self.NamespaceUri}")
         return ";".join(string)
+
+
+_set_namespace_uri = ExpandedNodeId.__dict__["NamespaceUri"].__set__
+_set_server_index = ExpandedNodeId.__dict__["ServerIndex"].__set__
 
 
 @dataclass(init=False, order=True, slots=True)
@@ -714,8 +806,10 @@ class QualifiedName:
         if isinstance(self.NamespaceIndex, str) and isinstance(self.Name, int):
             # originally the order or argument was inversed, try to support it
             _logger.warning("QualifiedName are str, int, while int, str is expected, switching")
+            object.__setattr__(self, "Name", NamespaceIndex)
+            object.__setattr__(self, "NamespaceIndex", Name)
 
-        if not isinstance(self.NamespaceIndex, int) or not isinstance(self.Name, str | type(None)):
+        if not isinstance(self.NamespaceIndex, int) or not isinstance(self.Name, (str, type(None))):
             raise ValueError(f"QualifiedName constructor args have wrong types, {self}")
 
     def to_string(self) -> str:
@@ -818,10 +912,9 @@ class LocalizedText:
 
     @staticmethod
     def from_string(string: str) -> LocalizedText:
-        m = re.match(r"^LocalizedText\(Locale='(.*)', Text='(.*)'\)$", string)
+        m = re.match(r"""^LocalizedText\(Locale=(None|'.*'|".*"), Text=(None|'.*'|".*")\)$""", string)
         if m:
-            text = m.group(2) if m.group(2) != str(None) else None
-            locale = m.group(1) if m.group(1) != str(None) else None
+            locale, text = (None if group.strip("'\"") == str(None) else group[1:-1] for group in m.groups())
             return LocalizedText(Text=text, Locale=locale)
         return LocalizedText(string)
 
@@ -960,7 +1053,7 @@ class Variant:
 
     def __post_init__(self) -> None:
         if self.is_array is None:
-            if isinstance(self.Value, list | tuple) or self.Dimensions:
+            if isinstance(self.Value, (list, tuple)) or self.Dimensions:
                 object.__setattr__(self, "is_array", True)
             else:
                 object.__setattr__(self, "is_array", False)
@@ -969,7 +1062,7 @@ class Variant:
             object.__setattr__(self, "VariantType", self.Value.VariantType)
             object.__setattr__(self, "Value", self.Value.Value)
 
-        if not isinstance(self.VariantType, VariantType | VariantTypeCustom):
+        if not isinstance(self.VariantType, (VariantType, VariantTypeCustom)):
             if self.VariantType is None:
                 object.__setattr__(self, "VariantType", self._guess_type(self.Value))
             else:
@@ -992,7 +1085,7 @@ class Variant:
             ):
                 raise UaError(f"Non array Variant of type {self.VariantType} cannot have value None")
 
-        if self.Dimensions is None and isinstance(self.Value, list | tuple):
+        if self.Dimensions is None and isinstance(self.Value, (list, tuple)):
             dims = get_shape(self.Value)
             if len(dims) > 1:
                 object.__setattr__(self, "Dimensions", dims)
@@ -1005,11 +1098,110 @@ class Variant:
     def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
 
+    def to_python(self) -> Any:
+        return self.Value
+
+    @classmethod
+    def boolean(cls, value: bool) -> Self:
+        return cls(value, VariantType.Boolean)
+
+    @classmethod
+    def sbyte(cls, value: int) -> Self:
+        return cls(value, VariantType.SByte)
+
+    @classmethod
+    def byte(cls, value: int) -> Self:
+        return cls(value, VariantType.Byte)
+
+    @classmethod
+    def int16(cls, value: int) -> Self:
+        return cls(value, VariantType.Int16)
+
+    @classmethod
+    def uint16(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt16)
+
+    @classmethod
+    def int32(cls, value: int) -> Self:
+        return cls(value, VariantType.Int32)
+
+    @classmethod
+    def uint32(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt32)
+
+    @classmethod
+    def int64(cls, value: int) -> Self:
+        return cls(value, VariantType.Int64)
+
+    @classmethod
+    def uint64(cls, value: int) -> Self:
+        return cls(value, VariantType.UInt64)
+
+    @classmethod
+    def float32(cls, value: float) -> Self:
+        return cls(value, VariantType.Float)
+
+    @classmethod
+    def double(cls, value: float) -> Self:
+        return cls(value, VariantType.Double)
+
+    @classmethod
+    def string(cls, value: str) -> Self:
+        return cls(value, VariantType.String)
+
+    @classmethod
+    def date_time(cls, value: datetime) -> Self:
+        return cls(value, VariantType.DateTime)
+
+    @classmethod
+    def guid(cls, value: uuid.UUID) -> Self:
+        return cls(value, VariantType.Guid)
+
+    @classmethod
+    def bytestring(cls, value: bytes) -> Self:
+        return cls(value, VariantType.ByteString)
+
+    @classmethod
+    def xml_element(cls, value: ua.XmlElement) -> Self:
+        return cls(value, VariantType.XmlElement)
+
+    @classmethod
+    def nodeid(cls, value: NodeId) -> Self:
+        return cls(value, VariantType.NodeId)
+
+    @classmethod
+    def expanded_nodeid(cls, value: ExpandedNodeId) -> Self:
+        return cls(value, VariantType.ExpandedNodeId)
+
+    @classmethod
+    def status_code(cls, value: StatusCode) -> Self:
+        return cls(value, VariantType.StatusCode)
+
+    @classmethod
+    def qualified_name(cls, value: QualifiedName) -> Self:
+        return cls(value, VariantType.QualifiedName)
+
+    @classmethod
+    def localized_text(cls, value: LocalizedText) -> Self:
+        return cls(value, VariantType.LocalizedText)
+
+    @classmethod
+    def extension_object(cls, value: Any) -> Self:
+        return cls(value, VariantType.ExtensionObject)
+
+    @classmethod
+    def data_value(cls, value: DataValue) -> Self:
+        return cls(value, VariantType.DataValue)
+
+    @classmethod
+    def null(cls) -> Self:
+        return cls(None, VariantType.Null)
+
     def _guess_type(self, val: Any) -> _VariantTypeUnion:
         error_val = None
-        if isinstance(val, list | tuple):
+        if isinstance(val, (list, tuple)):
             error_val = val
-        while isinstance(val, list | tuple):
+        while isinstance(val, (list, tuple)):
             if len(val) == 0:
                 raise UaError(f"could not guess UA type of variable {error_val}")
             val = val[0]
@@ -1036,6 +1228,10 @@ class Variant:
             return VariantType.DateTime
         if isinstance(val, uuid.UUID):
             return VariantType.Guid
+        if isinstance(val, ExpandedNodeId):
+            return VariantType.ExpandedNodeId
+        if isinstance(val, NodeId):
+            return VariantType.NodeId
         if isinstance(val, object):
             try:
                 return getattr(VariantType, val.__class__.__name__)
@@ -1046,7 +1242,7 @@ class Variant:
 
 def flatten_and_get_shape(mylist: list[Any]) -> tuple[list[Any], list[int]]:
     dims = [len(mylist)]
-    while isinstance(mylist[0], list | tuple):
+    while isinstance(mylist[0], (list, tuple)):
         dims.append(len(mylist[0]))
         mylist = [item for sublist in mylist for item in sublist]
         if len(mylist) == 0:
@@ -1059,7 +1255,7 @@ def flatten(mylist: list[Any] | None) -> list[Any] | None:
         return None
     if len(mylist) == 0:
         return mylist
-    while isinstance(mylist[0], list | tuple):
+    while isinstance(mylist[0], (list, tuple)):
         mylist = [item for sublist in mylist for item in sublist]
         if len(mylist) == 0:
             break
@@ -1068,7 +1264,7 @@ def flatten(mylist: list[Any] | None) -> list[Any] | None:
 
 def get_shape(mylist: Any) -> list[int]:
     dims: list[int] = []
-    while isinstance(mylist, list | tuple):
+    while isinstance(mylist, (list, tuple)):
         dims.append(len(mylist))
         if len(mylist) == 0:
             break
@@ -1079,6 +1275,7 @@ def get_shape(mylist: Any) -> list[int]:
 # For completeness, these datatypes are abstract!
 # If they are used in structs, abstract types are either Variant or ExtensionObjects.
 # If they only contain basic types (int16, float, double..) they are Variants
+Number = Variant
 UInteger = Variant
 Integer = Variant
 
@@ -1119,6 +1316,9 @@ class DataValue:
         if not isinstance(self.Value, Variant):
             object.__setattr__(self, "Value", Variant(self.Value))
 
+    def to_python(self) -> Any:
+        return None if self.Value is None else self.Value.Value
+
 
 @dataclass(slots=True)
 class DiagnosticInfo:
@@ -1153,7 +1353,7 @@ class DiagnosticInfo:
     LocalizedText: "ua.Int32 | None" = None
     AdditionalInfo: "ua.String | None" = None
     InnerStatusCode: "ua.StatusCode | None" = None
-    InnerDiagnosticInfo: "ua.ExtensionObject | None" = None
+    InnerDiagnosticInfo: "ua.DiagnosticInfo | None" = None
 
 
 def datatype_to_varianttype(int_type: int | NodeId) -> VariantType | VariantTypeCustom:
@@ -1192,7 +1392,7 @@ def get_default_value(vtype: VariantType) -> Any:
     if vtype == VariantType.String:
         return None  # a string can be null
     if vtype == VariantType.DateTime:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
     if vtype == VariantType.Guid:
         return uuid.uuid4()
     if vtype == VariantType.XmlElement:

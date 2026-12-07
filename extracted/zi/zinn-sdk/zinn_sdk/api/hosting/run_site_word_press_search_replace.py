@@ -97,7 +97,10 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Rewrite a string throughout a site's WordPress database.
 
-     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
+     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
     before. the platform returns no body, so a refusal cannot be detected after the fact — every
     protection is in **front** of the call: the package must carry `wp_search_replace`, WordPress must
@@ -155,7 +158,10 @@ def sync(
 ) -> Any | Error | None:
     """Rewrite a string throughout a site's WordPress database.
 
-     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
+     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
     before. the platform returns no body, so a refusal cannot be detected after the fact — every
     protection is in **front** of the call: the package must carry `wp_search_replace`, WordPress must
@@ -208,7 +214,10 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Rewrite a string throughout a site's WordPress database.
 
-     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
+     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
     before. the platform returns no body, so a refusal cannot be detected after the fact — every
     protection is in **front** of the call: the package must carry `wp_search_replace`, WordPress must
@@ -264,7 +273,10 @@ async def asyncio(
 ) -> Any | Error | None:
     """Rewrite a string throughout a site's WordPress database.
 
-     ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
+     P3-078: on a WordPress multisite network search and replace is refused with `422` and the refusal
+    key `refusal.wordpress.multisiteUnsafe`, because it would leave the sub-sites pointing at the wrong
+    address; nothing is changed.
+    ⛔ **Destructive and irreversible from this platform.** It rewrites every occurrence in the site's
     database, including inside serialised values, and this platform holds no copy of what was there
     before. the platform returns no body, so a refusal cannot be detected after the fact — every
     protection is in **front** of the call: the package must carry `wp_search_replace`, WordPress must

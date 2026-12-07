@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: kedro
-Version: 1.8.0
+Version: 1.9.0
 Summary: Kedro helps you build production-ready data and analytics pipelines
 Author: Kedro
 License: Apache Software License (Apache 2.0)
@@ -10,12 +10,12 @@ Project-URL: Documentation, https://docs.kedro.org
 Project-URL: Tracker, https://github.com/kedro-org/kedro/issues
 Keywords: pipelines,machine learning,data pipelines,data science,data engineering
 Classifier: Development Status :: 5 - Production/Stable
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
 Requires-Dist: attrs>=21.3
@@ -32,10 +32,10 @@ Requires-Dist: parse>=1.19.0
 Requires-Dist: pluggy>=1.0
 Requires-Dist: PyYAML<7.0,>=4.2
 Requires-Dist: rich<16.0,>=12.0
-Requires-Dist: tomli>=1.1.0; python_version < "3.11"
 Requires-Dist: tomli-w
 Requires-Dist: typing_extensions>=4.0
 Provides-Extra: test
+Requires-Dist: beautifulsoup4>=4.13.0; extra == "test"
 Requires-Dist: behave<2.0,>=1.2.6; extra == "test"
 Requires-Dist: coverage[toml]; extra == "test"
 Requires-Dist: detect-secrets~=1.5.0; extra == "test"
@@ -47,6 +47,7 @@ Requires-Dist: jupyterlab_server>=2.11.1; extra == "test"
 Requires-Dist: jupyterlab<5,>=3; extra == "test"
 Requires-Dist: jupyter~=1.0; extra == "test"
 Requires-Dist: kedro-datasets; extra == "test"
+Requires-Dist: markdownify>=1.2.0; extra == "test"
 Requires-Dist: mypy<3,>=1; extra == "test"
 Requires-Dist: pandas<4.0,>=2.0; extra == "test"
 Requires-Dist: pandera[pandas]>=0.24; extra == "test"
@@ -69,6 +70,8 @@ Requires-Dist: mkdocstrings>=0.29.1; extra == "docs"
 Requires-Dist: mkdocstrings-python>=1.0.2; extra == "docs"
 Requires-Dist: mkdocs-click; extra == "docs"
 Requires-Dist: griffe; extra == "docs"
+Requires-Dist: beautifulsoup4>=4.13.0; extra == "docs"
+Requires-Dist: markdownify>=1.2.0; extra == "docs"
 Provides-Extra: jupyter
 Requires-Dist: ipylab>=1.0.0; extra == "jupyter"
 Requires-Dist: notebook>=7.0.0; extra == "jupyter"
@@ -97,7 +100,7 @@ Dynamic: license-file
   </picture>
 </p>
 
-[![Python version](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg)](https://pypi.org/project/kedro/)
+[![Python version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue.svg)](https://pypi.org/project/kedro/)
 [![PyPI version](https://badge.fury.io/py/kedro.svg)](https://pypi.org/project/kedro/)
 [![Conda version](https://img.shields.io/conda/vn/conda-forge/kedro.svg)](https://anaconda.org/conda-forge/kedro)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/kedro-org/kedro/blob/main/LICENSE.md)
@@ -161,11 +164,21 @@ You can then review the [spaceflights tutorial](https://docs.kedro.org/en/stable
 For new and intermediate Kedro users, there's a comprehensive section on [how to visualise Kedro projects using Kedro-Viz](https://docs.kedro.org/projects/kedro-viz/).
 
 <p align="center">
-    <img src="https://raw.githubusercontent.com/kedro-org/kedro-viz/main/.github/img/banner.png" alt>
+    <img src="https://raw.githubusercontent.com/kedro-org/kedro-viz/main/.github/img/banner.gif" alt>
     <em>A pipeline visualisation generated using Kedro-Viz</em>
 </p>
 
 Additional documentation explains [how to work with Kedro and Jupyter notebooks](https://docs.kedro.org/en/stable/integrations-and-plugins/notebooks_and_ipython/), and there are a set of advanced user guides for advanced for key Kedro features. We also recommend the [API reference documentation](/kedro) for further information.
+
+## For AI agents and LLMs
+
+If you are an AI agent or LLM working with Kedro, start with the [Kedro for LLMs cheatsheet](https://docs.kedro.org/en/stable/getting-started/kedro_for_llms/) and use [llms.txt](https://docs.kedro.org/en/stable/llms.txt) as the machine-readable index of the documentation.
+
+Detailed documentation is available in these forms:
+
+- **Markdown copy of a page:** remove the trailing `/` from any documentation URL and append `.md`. No request header is needed.
+- **Content negotiation:** send `Accept: text/markdown, text/html;q=0.9`. Keep the HTML fallback: pages over 2 MB return HTTP 406 instead of Markdown when it is missing.
+- **Everything in one file:** fetch [llms-full.txt](https://docs.kedro.org/en/stable/llms-full.txt) for all narrative documentation in one request, without the API reference.
 
 ## Why does Kedro exist?
 

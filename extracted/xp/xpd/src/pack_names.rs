@@ -1,3 +1,5 @@
+//! Generic token and rule-pack naming helpers shared between `build.rs` and runtime search.
+
 pub(crate) const OWN_PACK: &str = "xpd";
 
 pub(crate) type RuleSymbol<'a> = (&'a str, &'a str, &'a str, TransformerMethods);
@@ -45,4 +47,42 @@ pub(crate) fn transformer_methods<'a>(
     } else {
         TransformerMethods::Absent
     }
+}
+
+/// Whether a token occurs in nearly every Python file, so a group of only it filters nothing.
+pub(crate) fn is_generic_token(token: &str) -> bool {
+    matches!(
+        token,
+        "in" | "is"
+            | "or"
+            | "as"
+            | "if"
+            | "for"
+            | "not"
+            | "and"
+            | "def"
+            | "from"
+            | "import"
+            | "return"
+            | "with"
+            | "True"
+            | "False"
+            | "None"
+            | "self"
+            | "df"
+            | "np"
+            | "pd"
+            | "plt"
+            | "fig"
+            | "ax"
+            | "fit"
+            | "get"
+            | "set"
+            | "len"
+            | "str"
+            | "int"
+            | "list"
+            | "dict"
+            | "range"
+    )
 }

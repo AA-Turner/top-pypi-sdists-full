@@ -8,6 +8,7 @@ from typing import Any, Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 
 if TYPE_CHECKING:
@@ -2509,7 +2510,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoData)
 
     def aviato_financials(
         self,
@@ -2529,7 +2530,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_financials", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFinancialsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFinancialsData)
 
     def aviato_founders(
         self,
@@ -2549,7 +2550,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_founders", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFoundersData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFoundersData)
 
     def aviato_funding_rounds(
         self,
@@ -2569,7 +2570,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_funding_rounds", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFundingRoundsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFundingRoundsData)
 
     def aviato_social_metrics(
         self,
@@ -2589,7 +2590,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_social_metrics", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoSocialMetricsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoSocialMetricsData)
 
     def aviato_web_traffic(
         self,
@@ -2609,7 +2610,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_web_traffic", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoWebTrafficData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoWebTrafficData)
 
     def crustdata(
         self,
@@ -2627,7 +2628,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.crustdata", dict(input), options
         )
-        return RunResult[CompanyEnrichmentCrustdataData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentCrustdataData)
 
     def datalegion(
         self,
@@ -2649,7 +2650,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.datalegion", dict(input), options
         )
-        return RunResult[CompanyEnrichmentDatalegionData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentDatalegionData)
 
     def lusha(
         self,
@@ -2669,7 +2670,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.lusha", dict(input), options
         )
-        return RunResult[CompanyEnrichmentLushaData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentLushaData)
 
     def peopledatalabs(
         self,
@@ -2689,7 +2690,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.peopledatalabs", dict(input), options
         )
-        return RunResult[CompanyEnrichmentPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentPeopledatalabsData)
 
     def prospeo(
         self,
@@ -2709,7 +2710,7 @@ class CompanyEnrichmentNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.prospeo", dict(input), options
         )
-        return RunResult[CompanyEnrichmentProspeoData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentProspeoData)
 
 
 class AsyncCompanyEnrichmentNamespace:
@@ -2736,7 +2737,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoData)
 
     async def aviato_financials(
         self,
@@ -2756,7 +2757,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_financials", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFinancialsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFinancialsData)
 
     async def aviato_founders(
         self,
@@ -2776,7 +2777,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_founders", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFoundersData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFoundersData)
 
     async def aviato_funding_rounds(
         self,
@@ -2796,7 +2797,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_funding_rounds", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoFundingRoundsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoFundingRoundsData)
 
     async def aviato_social_metrics(
         self,
@@ -2816,7 +2817,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_social_metrics", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoSocialMetricsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoSocialMetricsData)
 
     async def aviato_web_traffic(
         self,
@@ -2836,7 +2837,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.aviato_web_traffic", dict(input), options
         )
-        return RunResult[CompanyEnrichmentAviatoWebTrafficData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentAviatoWebTrafficData)
 
     async def crustdata(
         self,
@@ -2854,7 +2855,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.crustdata", dict(input), options
         )
-        return RunResult[CompanyEnrichmentCrustdataData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentCrustdataData)
 
     async def datalegion(
         self,
@@ -2876,7 +2877,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.datalegion", dict(input), options
         )
-        return RunResult[CompanyEnrichmentDatalegionData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentDatalegionData)
 
     async def lusha(
         self,
@@ -2896,7 +2897,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.lusha", dict(input), options
         )
-        return RunResult[CompanyEnrichmentLushaData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentLushaData)
 
     async def peopledatalabs(
         self,
@@ -2916,7 +2917,7 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.peopledatalabs", dict(input), options
         )
-        return RunResult[CompanyEnrichmentPeopledatalabsData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentPeopledatalabsData)
 
     async def prospeo(
         self,
@@ -2936,4 +2937,4 @@ class AsyncCompanyEnrichmentNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "company_enrichment.prospeo", dict(input), options
         )
-        return RunResult[CompanyEnrichmentProspeoData].model_validate(raw)
+        return parse_run_result(raw, CompanyEnrichmentProspeoData)

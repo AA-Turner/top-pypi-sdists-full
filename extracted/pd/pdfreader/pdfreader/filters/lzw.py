@@ -8,6 +8,8 @@
 import struct, logging
 from itertools import takewhile
 
+from ..exceptions import FilterException
+from . import limits
 from .predictors import _remove_predictors
 
 log = logging.getLogger(__name__)
@@ -30,19 +32,6 @@ def _early_change(params):
     return 1
 
 
-def _trim_to_predictor_rows(data, params):
-    """Drop the trailing incomplete row of damaged, PNG-predicted data."""
-    predictor = params.get("Predictor")
-    columns = params.get("Columns") or 1
-    colors = params.get("Colors", 1)
-    bits = params.get("BitsPerComponent", 8)
-    if (isinstance(predictor, int) and 10 <= predictor <= 15 and
-            all(isinstance(v, int) and v > 0 for v in (columns, colors, bits))):
-        row_size = (columns * colors * bits + 7) // 8 + 1
-        return data[:len(data) - len(data) % row_size]
-    return data
-
-
 def decode(data, params):
     """
     >>> data = b'9\\x98M\\xa7\\x03a\\x94@t2\\x9e\\x0e\\x90\\x00'
@@ -51,17 +40,13 @@ def decode(data, params):
 
     """
     early_change = _early_change(params)
-    damaged = False
     try:
         data = decompress(data, early_change)
     except LZWDataError as error:
         log.warning("Damaged LZW stream, returning the %d bytes decoded before the error: %s",
                     len(error.partial), error)
         data = error.partial
-        damaged = True
     try:
-        if damaged:
-            data = _trim_to_predictor_rows(data, params)
         data = _remove_predictors(
             data,
             params.get("Predictor"),
@@ -69,6 +54,8 @@ def decode(data, params):
             params.get("Colors", 1),
             params.get("BitsPerComponent", 8),
         )
+    except FilterException:
+        raise
     except ValueError:
         log.exception("Skipping broken stream")
         data = b''
@@ -123,7 +110,7 @@ class ByteDecoder(object):
         example of use.
         """
         codepoints = takewhile(
-            lambda codepoint: codepoint != END_OF_INFO_CODE,
+            END_OF_INFO_CODE.__ne__,
             self._unpacker.unpack(bytesource))
         clearbytes = self._decoder.decode(codepoints)
 
@@ -167,9 +154,11 @@ class BitUnpacker(object):
         >>> [ i for i in unpk.unpack([0x00, 0xC0, 0x40]) ]
         [1, 257]
         """
-        bits = []
-        offset = 0
-        ignore = 0
+        data = bytes(bytesource)
+        total_bits = len(data) * 8
+        # a code is cut out of the three bytes that hold it
+        data += b'\0\0'
+        position = 0
 
         codesize = self._initial_code_size
         minwidth = 8
@@ -178,33 +167,27 @@ class BitUnpacker(object):
 
         pointwidth = minwidth
 
-        for nextbit in bytestobits(bytesource):
+        while position + pointwidth <= total_bits:
+            index = position >> 3
+            window = (data[index] << 16) | (data[index + 1] << 8) | data[index + 2]
+            codepoint = (window >> (24 - pointwidth - (position & 7))) & ((1 << pointwidth) - 1)
+            position += pointwidth
 
-            offset = (offset + 1) % 8
-            if ignore > 0:
-                ignore = ignore - 1
-                continue
+            yield codepoint
 
-            bits.append(nextbit)
+            codesize = codesize + 1
 
-            if len(bits) == pointwidth:
-                codepoint = intfrombits(bits)
-                bits = []
+            if codepoint in [CLEAR_CODE, END_OF_INFO_CODE]:
+                codesize = self._initial_code_size
+                pointwidth = minwidth
+            else:
+                while (pointwidth < DEFAULT_MAX_BITS and
+                       codesize + self._early_change > (2 ** pointwidth)):
+                    pointwidth = pointwidth + 1
 
-                yield codepoint
-
-                codesize = codesize + 1
-
-                if codepoint in [CLEAR_CODE, END_OF_INFO_CODE]:
-                    codesize = self._initial_code_size
-                    pointwidth = minwidth
-                else:
-                    while (pointwidth < DEFAULT_MAX_BITS and
-                           codesize + self._early_change > (2 ** pointwidth)):
-                        pointwidth = pointwidth + 1
-
-                if codepoint == END_OF_INFO_CODE:
-                    ignore = (8 - offset) % 8
+            if codepoint == END_OF_INFO_CODE:
+                # the bits after the code up to the next byte boundary are ignored
+                position = (position + 7) & ~7
 
 
 class Decoder(object):
@@ -251,14 +234,46 @@ class Decoder(object):
         b'gabba gabba yo gabba'
 
         """
-        codepoints = [cp for cp in codepoints]
-
+        max_size = limits.MAX_DECODED_SIZE
         decoded = []
-        for cp in codepoints:
-            try:
-                decoded.append(self._decode_codepoint(cp))
-            except ValueError as error:
-                raise LZWDataError(str(error), b''.join(decoded)) from error
+        total = 0
+        # _decode_codepoint() inlined: the table and the prefix are kept in locals
+        table = self._codepoints
+        prefix = self._prefix
+        size = len(table)
+        full = 1 << DEFAULT_MAX_BITS
+        try:
+            for codepoint in codepoints:
+                if codepoint == CLEAR_CODE:
+                    self._clear_codes()
+                    table = self._codepoints
+                    prefix = None
+                    size = len(table)
+                    piece = b""
+                elif codepoint == END_OF_INFO_CODE:
+                    raise LZWDataError(
+                        "End of information code not supported directly by this Decoder",
+                        b''.join(decoded))
+                else:
+                    if codepoint in table:
+                        piece = table[codepoint]
+                        if prefix is not None and size < full:
+                            table[size] = prefix + piece[0:1]
+                            size += 1
+                    elif codepoint == size and prefix is not None and size < full:
+                        piece = prefix + prefix[0:1]
+                        table[size] = piece
+                        size += 1
+                    else:
+                        raise LZWDataError(
+                            "Invalid LZW codepoint: {}".format(codepoint), b''.join(decoded))
+                    prefix = piece
+                decoded.append(piece)
+                total += len(piece)
+                if max_size is not None and total > max_size:
+                    raise limits.exceeded('LZWDecode')
+        finally:
+            self._prefix = prefix
         return b''.join(decoded)
 
     def _decode_codepoint(self, codepoint):

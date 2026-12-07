@@ -15,9 +15,23 @@ from .internal_server import InternalServer, InternalSession
 
 _logger = logging.getLogger(__name__)
 
+_SESSIONLESS_REQUESTS = frozenset(
+    {
+        ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.FindServersRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.RegisterServerRequest_Encoding_DefaultBinary,
+        ua.ObjectIds.RegisterServer2Request_Encoding_DefaultBinary,
+    }
+)
+
+MIN_HELLO_BUFFER_SIZE = 8192
+
 
 class PublishRequestData:
-    def __init__(self, requesthdr=None, seqhdr=None, results: list[ua.StatusCode] | None=None):
+    def __init__(self, requesthdr=None, seqhdr=None, results: list[ua.StatusCode] | None = None):
         self.requesthdr = requesthdr
         self.seqhdr = seqhdr
         self.results = results
@@ -47,6 +61,7 @@ class UaProcessor:
         self._limits = copy.deepcopy(limits)  # Copy limits because they get overriden
         self._connection = SecureConnection(SecurityPolicyNone(), self._limits)
         self._closing: bool = False
+        self._hello_received: bool = False
         self._session_watchdog_task: asyncio.Task | None = None
         self._watchdog_interval: float = 1.0
 
@@ -153,6 +168,27 @@ class UaProcessor:
             elif header.MessageType == ua.MessageType.SecureMessage:
                 return await self.process_message(msg.SequenceHeader(), msg.body())
         elif isinstance(msg, ua.Hello):
+            if self._hello_received:
+                _logger.warning("Received a repeated Hello message from %s", self.name)
+                err = ua.ErrorMessage(
+                    ua.StatusCode(ua.StatusCodes.BadTcpMessageTypeInvalid), "Hello was already received"
+                )
+                self._transport.write(uatcp_to_binary(ua.MessageType.Error, err))
+                return False
+            if min(msg.ReceiveBufferSize, msg.SendBufferSize) < MIN_HELLO_BUFFER_SIZE:
+                _logger.warning(
+                    "Received a Hello message from %s with buffer sizes %s/%s below the minimum",
+                    self.name,
+                    msg.ReceiveBufferSize,
+                    msg.SendBufferSize,
+                )
+                err = ua.ErrorMessage(
+                    ua.StatusCode(ua.StatusCodes.BadTcpInternalError),
+                    f"Hello buffer sizes are below {MIN_HELLO_BUFFER_SIZE} bytes",
+                )
+                self._transport.write(uatcp_to_binary(ua.MessageType.Error, err))
+                return False
+            self._hello_received = True
             ack = self._limits.create_acknowledge_and_set_limits(msg)
             data = uatcp_to_binary(ua.MessageType.Acknowledge, ack)
             self._transport.write(data)
@@ -198,15 +234,8 @@ class UaProcessor:
             return True
 
     async def _process_message(self, typeid, requesthdr, seqhdr, body):
-        if typeid in [
-            ua.NodeId(ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.FindServersRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.RegisterServerRequest_Encoding_DefaultBinary),
-            ua.NodeId(ua.ObjectIds.RegisterServer2Request_Encoding_DefaultBinary),
-        ]:
+        request_id = typeid.Identifier if typeid.NamespaceIndex == 0 else None
+        if request_id in _SESSIONLESS_REQUESTS:
             # The connection is first created without a user being attached, and then during activation the
             user = None
         elif self.session is None:
@@ -215,14 +244,14 @@ class UaProcessor:
         else:
             user = self.session.user
             if self._connection.security_policy.permissions is not None:
-                if self._connection.security_policy.permissions.check_validity(user, typeid, body) is False:
+                if not self._connection.security_policy.permissions.check_validity(user, typeid, body):
                     raise ua.uaerrors.BadUserAccessDenied
 
         self.session_last_activity = time.monotonic()
         if self.session is not None:
             self.session.touch()
 
-        if typeid == ua.NodeId(ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary):
+        if request_id == ua.ObjectIds.CreateSessionRequest_Encoding_DefaultBinary:
             _logger.info("Create session request (%s)", user)
             params = struct_from_binary(ua.CreateSessionParameters, body)
             # create the session on server
@@ -246,7 +275,7 @@ class UaProcessor:
             # _logger.info("sending create session response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-        elif typeid == ua.NodeId(ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.CloseSessionRequest_Encoding_DefaultBinary:
             _logger.info("Close session request (%s)", user)
             if self.session:
                 deletesubs = ua.ua_binary.Primitives.Boolean.unpack(body)
@@ -259,7 +288,7 @@ class UaProcessor:
             _logger.info("sending close session response (%s)", user)
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-        elif typeid == ua.NodeId(ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.ActivateSessionRequest_Encoding_DefaultBinary:
             _logger.info("Activate session request (%s)", user)
             params = struct_from_binary(ua.ActivateSessionParameters, body)
             if not self.session:
@@ -283,12 +312,12 @@ class UaProcessor:
             else:
                 data = self._connection.security_policy.host_certificate + self.session.nonce
             self._connection.security_policy.asymmetric_cryptography.verify(data, params.ClientSignature.Signature)
-            result = self.session.activate_session(params, self._connection.security_policy.peer_certificate)
+            result = await self.session.activate_session(params, self._connection.security_policy.peer_certificate)
             response = ua.ActivateSessionResponse()
             response.Parameters = result
             # _logger.info("sending read response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
-        elif typeid == ua.NodeId(ua.ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary:
             _logger.info("get endpoints request (%s)", user)
             params = struct_from_binary(ua.GetEndpointsParameters, body)
             endpoints = await self.iserver.get_endpoints(params, sockname=self.sockname)
@@ -297,7 +326,7 @@ class UaProcessor:
             # _logger.info("sending get endpoints response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-        elif typeid == ua.NodeId(ua.ObjectIds.FindServersRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.FindServersRequest_Encoding_DefaultBinary:
             _logger.info("find servers request (%s)", user)
             params = struct_from_binary(ua.FindServersParameters, body)
             servers = self.iserver.find_servers(params, sockname=self.sockname)
@@ -306,7 +335,7 @@ class UaProcessor:
             # _logger.info("sending find servers response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-        elif typeid == ua.NodeId(ua.ObjectIds.RegisterServerRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.RegisterServerRequest_Encoding_DefaultBinary:
             _logger.info("register server request %s", user)
             serv = struct_from_binary(ua.RegisteredServer, body)
             self.iserver.register_server(serv)
@@ -314,7 +343,7 @@ class UaProcessor:
             # _logger.info("sending register server response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-        elif typeid == ua.NodeId(ua.ObjectIds.RegisterServer2Request_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.RegisterServer2Request_Encoding_DefaultBinary:
             _logger.info("register server 2 request %s", user)
             params = struct_from_binary(ua.RegisterServer2Parameters, body)
             results = self.iserver.register_server2(params)
@@ -322,7 +351,7 @@ class UaProcessor:
             response.ConfigurationResults = results
             # _logger.info("sending register server 2 response")
             self.send_response(requesthdr.RequestHandle, seqhdr, response)
-        elif typeid == ua.NodeId(ua.ObjectIds.CloseSecureChannelRequest_Encoding_DefaultBinary):
+        elif request_id == ua.ObjectIds.CloseSecureChannelRequest_Encoding_DefaultBinary:
             _logger.info("close secure channel request (%s)", user)
             self._connection.close()
             response = ua.CloseSecureChannelResponse()
@@ -337,7 +366,7 @@ class UaProcessor:
                 _logger.info("Request service that needs a activated session (%s)", user)
                 raise ServiceError(ua.StatusCodes.BadSessionNotActivated)
 
-            if typeid == ua.NodeId(ua.ObjectIds.ReadRequest_Encoding_DefaultBinary):
+            if request_id == ua.ObjectIds.ReadRequest_Encoding_DefaultBinary:
                 _logger.info("Read request (%s)", user)
                 params = struct_from_binary(ua.ReadParameters, body)
                 results = await self.session.read(params)
@@ -346,7 +375,7 @@ class UaProcessor:
                 # _logger.info("sending read response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.WriteRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.WriteRequest_Encoding_DefaultBinary:
                 _logger.info("Write request (%s)", user)
                 params = struct_from_binary(ua.WriteParameters, body)
                 results = await self.session.write(params)
@@ -355,7 +384,7 @@ class UaProcessor:
                 # _logger.info("sending write response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.BrowseRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.BrowseRequest_Encoding_DefaultBinary:
                 _logger.info("Browse request (%s)", user)
                 params = struct_from_binary(ua.BrowseParameters, body)
                 results = await self.session.browse(params)
@@ -364,7 +393,15 @@ class UaProcessor:
                 # _logger.info("sending browse response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.TranslateBrowsePathsToNodeIdsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.BrowseNextRequest_Encoding_DefaultBinary:
+                _logger.info("Browse next request (%s)", user)
+                params = struct_from_binary(ua.BrowseNextParameters, body)
+                results = await self.session.browse_next(params)
+                response = ua.BrowseNextResponse()
+                response.Parameters.Results = results
+                self.send_response(requesthdr.RequestHandle, seqhdr, response)
+
+            elif request_id == ua.ObjectIds.TranslateBrowsePathsToNodeIdsRequest_Encoding_DefaultBinary:
                 _logger.info("translate browsepaths to nodeids request (%s)", user)
                 params = struct_from_binary(ua.TranslateBrowsePathsToNodeIdsParameters, body)
                 paths = await self.session.translate_browsepaths_to_nodeids(params.BrowsePaths)
@@ -373,7 +410,7 @@ class UaProcessor:
                 # _logger.info("sending translate browsepaths to nodeids response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.AddNodesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.AddNodesRequest_Encoding_DefaultBinary:
                 _logger.info("add nodes request (%s)", user)
                 params = struct_from_binary(ua.AddNodesParameters, body)
                 results = await self.session.add_nodes(params.NodesToAdd)
@@ -382,7 +419,7 @@ class UaProcessor:
                 # _logger.info("sending add node response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.DeleteNodesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.DeleteNodesRequest_Encoding_DefaultBinary:
                 _logger.info("delete nodes request (%s)", user)
                 params = struct_from_binary(ua.DeleteNodesParameters, body)
                 results = await self.session.delete_nodes(params)
@@ -391,7 +428,7 @@ class UaProcessor:
                 # _logger.info("sending delete node response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.AddReferencesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.AddReferencesRequest_Encoding_DefaultBinary:
                 _logger.info("add references request (%s)", user)
                 params = struct_from_binary(ua.AddReferencesParameters, body)
                 results = await self.session.add_references(params.ReferencesToAdd)
@@ -400,7 +437,7 @@ class UaProcessor:
                 # _logger.info("sending add references response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.DeleteReferencesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.DeleteReferencesRequest_Encoding_DefaultBinary:
                 _logger.info("delete references request (%s)", user)
                 params = struct_from_binary(ua.DeleteReferencesParameters, body)
                 results = await self.session.delete_references(params.ReferencesToDelete)
@@ -409,7 +446,7 @@ class UaProcessor:
                 # _logger.info("sending delete references response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.CreateSubscriptionRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.CreateSubscriptionRequest_Encoding_DefaultBinary:
                 _logger.info("create subscription request (%s)", user)
                 params = struct_from_binary(ua.CreateSubscriptionParameters, body)
                 result = await self.session.create_subscription(
@@ -420,7 +457,7 @@ class UaProcessor:
                 # _logger.info("sending create subscription response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.ModifySubscriptionRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.ModifySubscriptionRequest_Encoding_DefaultBinary:
                 _logger.info("modify subscription request")
                 params = struct_from_binary(ua.ModifySubscriptionParameters, body)
 
@@ -432,7 +469,7 @@ class UaProcessor:
                 # _logger.info("sending modify subscription response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.DeleteSubscriptionsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.DeleteSubscriptionsRequest_Encoding_DefaultBinary:
                 _logger.info("delete subscriptions request (%s)", user)
                 params = struct_from_binary(ua.DeleteSubscriptionsParameters, body)
                 results = await self.session.delete_subscriptions(params.SubscriptionIds)
@@ -441,7 +478,7 @@ class UaProcessor:
                 # _logger.info("sending delete subscription response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.CreateMonitoredItemsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.CreateMonitoredItemsRequest_Encoding_DefaultBinary:
                 _logger.info("create monitored items request (%s)", user)
                 params = struct_from_binary(ua.CreateMonitoredItemsParameters, body)
                 results = await self.session.create_monitored_items(params)
@@ -450,7 +487,7 @@ class UaProcessor:
                 # _logger.info("sending create monitored items response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.ModifyMonitoredItemsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.ModifyMonitoredItemsRequest_Encoding_DefaultBinary:
                 _logger.info("modify monitored items request (%s)", user)
                 params = struct_from_binary(ua.ModifyMonitoredItemsParameters, body)
                 results = await self.session.modify_monitored_items(params)
@@ -459,7 +496,7 @@ class UaProcessor:
                 # _logger.info("sending modify monitored items response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.DeleteMonitoredItemsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.DeleteMonitoredItemsRequest_Encoding_DefaultBinary:
                 _logger.info("delete monitored items request (%s)", user)
                 params = struct_from_binary(ua.DeleteMonitoredItemsParameters, body)
                 results = await self.session.delete_monitored_items(params)
@@ -468,7 +505,7 @@ class UaProcessor:
                 # _logger.info("sending delete monitored items response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.HistoryReadRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.HistoryReadRequest_Encoding_DefaultBinary:
                 _logger.info("history read request (%s)", user)
                 params = struct_from_binary(ua.HistoryReadParameters, body)
                 results = await self.session.history_read(params)
@@ -477,7 +514,7 @@ class UaProcessor:
                 # _logger.info("sending history read response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.RegisterNodesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.RegisterNodesRequest_Encoding_DefaultBinary:
                 _logger.info("register nodes request (%s)", user)
                 params = struct_from_binary(ua.RegisterNodesParameters, body)
                 _logger.info("Node registration not implemented")
@@ -486,14 +523,14 @@ class UaProcessor:
                 # _logger.info("sending register nodes response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.UnregisterNodesRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.UnregisterNodesRequest_Encoding_DefaultBinary:
                 _logger.info("unregister nodes request (%s)", user)
                 params = struct_from_binary(ua.UnregisterNodesParameters, body)
                 response = ua.UnregisterNodesResponse()
                 # _logger.info("sending unregister nodes response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.PublishRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.PublishRequest_Encoding_DefaultBinary:
                 _logger.debug("publish request (%s)", user)
                 if not self.session:
                     return False
@@ -517,7 +554,7 @@ class UaProcessor:
                     # Store the Publish Request (will be used to send publish answers from server)
                     self._publish_requests.append(data)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.RepublishRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.RepublishRequest_Encoding_DefaultBinary:
                 _logger.info("re-publish request (%s)", user)
                 params = struct_from_binary(ua.RepublishParameters, body)
                 msg = self.session.republish(params)
@@ -525,7 +562,7 @@ class UaProcessor:
                 response.NotificationMessage = msg
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.TransferSubscriptionsRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.TransferSubscriptionsRequest_Encoding_DefaultBinary:
                 _logger.info("transfer subscriptions request (%s)", user)
                 params = struct_from_binary(ua.TransferSubscriptionsParameters, body)
                 results = await self.session.transfer_subscriptions(params, self.forward_publish_response)
@@ -533,7 +570,7 @@ class UaProcessor:
                 response.Parameters.Results = results
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.CallRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.CallRequest_Encoding_DefaultBinary:
                 _logger.info("call request (%s)", user)
                 params = struct_from_binary(ua.CallParameters, body)
                 results = await self.session.call(params.MethodsToCall)
@@ -541,7 +578,7 @@ class UaProcessor:
                 response.Results = results
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.SetMonitoringModeRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.SetMonitoringModeRequest_Encoding_DefaultBinary:
                 _logger.info("set monitoring mode request (%s)", user)
                 params = struct_from_binary(ua.SetMonitoringModeParameters, body)
                 results = await self.session.set_monitoring_mode(params)
@@ -550,7 +587,7 @@ class UaProcessor:
                 _logger.info("sending set monitoring mode response")
                 self.send_response(requesthdr.RequestHandle, seqhdr, response)
 
-            elif typeid == ua.NodeId(ua.ObjectIds.SetPublishingModeRequest_Encoding_DefaultBinary):
+            elif request_id == ua.ObjectIds.SetPublishingModeRequest_Encoding_DefaultBinary:
                 _logger.info("set publishing mode request (%s)", user)
                 params = struct_from_binary(ua.SetPublishingModeParameters, body)
                 results = await self.session.set_publishing_mode(params)

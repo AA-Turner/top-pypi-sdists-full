@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: marin-levanter
-Version: 0.2.432.dev47662595949
+Version: 0.2.436.dev47864636549
 Summary: Scalable Training for Foundation Models with Named Tensors and JAX
 Author: David Hall, Jason Wang, Ahmed Ahmed, Ivan Zhou, Will Held, Virginia Adams
 Author-email: David Hall <dlwh@cs.stanford.edu>, Jason Wang <jsywang@cs.stanford.edu>, Ivan Zhou <ivanz@stanford.edu>
@@ -11,14 +11,14 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Requires-Dist: marin-finelog
-Requires-Dist: marin-finestore==0.2.432.dev47662595949
-Requires-Dist: marin-haliax==0.2.432.dev47662595949
-Requires-Dist: marin-iris==0.2.432.dev47662595949
+Requires-Dist: marin-finestore==0.2.436.dev47864636549
+Requires-Dist: marin-haliax==0.2.436.dev47864636549
+Requires-Dist: marin-iris==0.2.436.dev47864636549
 Requires-Dist: equinox>=0.11.7,!=0.12.0
 Requires-Dist: jax>=0.9.2,<0.13
-Requires-Dist: marin-fray==0.2.432.dev47662595949
-Requires-Dist: marin-rigging==0.2.432.dev47662595949
-Requires-Dist: marin-zephyr==0.2.432.dev47662595949
+Requires-Dist: marin-fray==0.2.436.dev47864636549
+Requires-Dist: marin-rigging==0.2.436.dev47864636549
+Requires-Dist: marin-zephyr==0.2.436.dev47864636549
 Requires-Dist: einops
 Requires-Dist: jaxtyping>=0.2.34
 Requires-Dist: tokenizers>=0.15.2

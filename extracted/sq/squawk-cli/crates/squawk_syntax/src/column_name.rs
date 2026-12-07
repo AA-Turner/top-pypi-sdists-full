@@ -313,6 +313,12 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
             if let Some(position_fn) = call_expr.position_fn() {
                 return Some((ColumnName::column("position"), position_fn.syntax().clone()));
             }
+            if let Some(normalize_fn) = call_expr.normalize_fn() {
+                return Some((
+                    ColumnName::column("normalize"),
+                    normalize_fn.syntax().clone(),
+                ));
+            }
             if let Some(overlay_fn) = call_expr.overlay_fn() {
                 return Some((ColumnName::column("overlay"), overlay_fn.syntax().clone()));
             }
@@ -325,40 +331,40 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
                 return Some((ColumnName::column(name), trim_fn.syntax().clone()));
             }
             if let Some(xml_root_fn) = call_expr.xml_root_fn() {
-                return Some((ColumnName::column("xml_root"), xml_root_fn.syntax().clone()));
+                return Some((ColumnName::column("xmlroot"), xml_root_fn.syntax().clone()));
             }
             if let Some(xml_serialize_fn) = call_expr.xml_serialize_fn() {
                 return Some((
-                    ColumnName::column("xml_serialize"),
+                    ColumnName::column("xmlserialize"),
                     xml_serialize_fn.syntax().clone(),
                 ));
             }
             if let Some(xml_element_fn) = call_expr.xml_element_fn() {
                 return Some((
-                    ColumnName::column("xml_element"),
+                    ColumnName::column("xmlelement"),
                     xml_element_fn.syntax().clone(),
                 ));
             }
             if let Some(xml_forest_fn) = call_expr.xml_forest_fn() {
                 return Some((
-                    ColumnName::column("xml_forest"),
+                    ColumnName::column("xmlforest"),
                     xml_forest_fn.syntax().clone(),
                 ));
             }
             if let Some(xml_exists_fn) = call_expr.xml_exists_fn() {
                 return Some((
-                    ColumnName::column("xml_exists"),
+                    ColumnName::column("xmlexists"),
                     xml_exists_fn.syntax().clone(),
                 ));
             }
             if let Some(xml_parse_fn) = call_expr.xml_parse_fn() {
                 return Some((
-                    ColumnName::column("xml_parse"),
+                    ColumnName::column("xmlparse"),
                     xml_parse_fn.syntax().clone(),
                 ));
             }
             if let Some(xml_pi_fn) = call_expr.xml_pi_fn() {
-                return Some((ColumnName::column("xml_pi"), xml_pi_fn.syntax().clone()));
+                return Some((ColumnName::column("xmlpi"), xml_pi_fn.syntax().clone()));
             }
             if let Some(collation_for_fn) = call_expr.collation_for_fn() {
                 return Some((
@@ -403,9 +409,15 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
             {
                 return Some((column, node));
             }
-            return Some((ColumnName::column("case"), node));
+            return Some((
+                ColumnName::UnknownColumn(Some(ColumnNameValue::Static("case"))),
+                node,
+            ));
         }
         ast::Expr::CastExpr(cast_expr) => {
+            if cast_expr.treat_token().is_some() {
+                return name_from_type(cast_expr.ty()?, false);
+            }
             let mut unknown_column = false;
             if let Some(expr) = cast_expr.expr()
                 && let Some((column, node)) = name_from_expr(expr, in_type)
@@ -413,7 +425,13 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
                 match column {
                     ColumnName::Column(_) => return Some((column, node)),
                     ColumnName::UnknownColumn(_) => unknown_column = true,
-                    ColumnName::Star => (),
+                    ColumnName::Star => {
+                        if let Some(field_expr) = ast::FieldExpr::cast(node)
+                            && let Some(base) = field_expr.base()
+                        {
+                            return name_from_expr(base, in_type);
+                        }
+                    }
                 }
             }
             if let Some(ty) = cast_expr.ty() {
@@ -424,6 +442,9 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
             return name_from_expr(collate.expr()?, in_type);
         }
         ast::Expr::FieldExpr(field_expr) => {
+            if field_expr.star_token().is_some() {
+                return Some((ColumnName::Star, node));
+            }
             if let Some(name_ref) = field_expr.field() {
                 return Some(name_from_name_ref(&name_ref, in_type, None));
             }
@@ -469,6 +490,8 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
         ast::Expr::ParenExpr(paren_expr) => {
             if let Some(expr) = paren_expr.expr() {
                 return name_from_expr(expr, in_type);
+            } else if paren_expr.values().is_some() {
+                return Some((ColumnName::column("column1"), node));
             } else if let Some(select) = paren_expr.select()
                 && let Some(mut targets) = select
                     .select_clause()
@@ -476,7 +499,13 @@ fn name_from_expr(expr: ast::Expr, in_type: bool) -> Option<(ColumnName, SyntaxN
                     .map(|x| x.targets())
                 && let Some(target) = targets.next()
             {
-                return ColumnName::from_target(&target);
+                let (column, node) = ColumnName::from_target(&target)?;
+                let column = match column {
+                    ColumnName::UnknownColumn(Some(name)) => ColumnName::Column(name),
+                    ColumnName::UnknownColumn(None) => ColumnName::column("?column?"),
+                    ColumnName::Column(_) | ColumnName::Star => column,
+                };
+                return Some((column, node));
             }
         }
         ast::Expr::TupleExpr(_) => {
@@ -520,6 +549,13 @@ fn examples() {
     // paren expr
     assert_snapshot!(name("(1 * 2)"), @"?column?");
     assert_snapshot!(name("(select 1 as a)"), @"a");
+    assert_snapshot!(name("(select 1)::text"), @"?column?");
+    assert_snapshot!(name("(select 1)::int::text"), @"?column?");
+    assert_snapshot!(name("(select 1 as a)::text"), @"a");
+    assert_snapshot!(name("(select 1::text)::int"), @"text");
+    assert_snapshot!(name("(select case when true then 1 end)::text"), @"case");
+    assert_snapshot!(name("(values (1))"), @"column1");
+    assert_snapshot!(name("(values (1))::text"), @"column1");
 
     // func
     assert_snapshot!(name("count(*)"), @"count");
@@ -546,13 +582,16 @@ fn examples() {
     assert_snapshot!(name("trim(leading ' ' from '  hi  ')"), @"ltrim");
     assert_snapshot!(name("trim(trailing ' ' from '  hi  ')"), @"rtrim");
     assert_snapshot!(name("trim(both ' ' from '  hi  ')"), @"btrim");
-    assert_snapshot!(name("xmlroot('<a/>', version '1.0')"), @"xml_root");
-    assert_snapshot!(name("xmlserialize(document '<a/>' as text)"), @"xml_serialize");
-    assert_snapshot!(name("xmlelement(name foo, 'bar')"), @"xml_element");
-    assert_snapshot!(name("xmlforest('bar' as foo)"), @"xml_forest");
-    assert_snapshot!(name("xmlexists('//a' passing '<a/>')"), @"xml_exists");
-    assert_snapshot!(name("xmlparse(document '<a/>')"), @"xml_parse");
-    assert_snapshot!(name("xmlpi(name foo, 'bar')"), @"xml_pi");
+    assert_snapshot!(name("xmlroot('<a/>', version '1.0')"), @"xmlroot");
+    assert_snapshot!(name("xmlserialize(document '<a/>' as text)"), @"xmlserialize");
+    assert_snapshot!(name("xmlelement(name foo, 'bar')"), @"xmlelement");
+    assert_snapshot!(name("xmlforest('bar' as foo)"), @"xmlforest");
+    assert_snapshot!(name("xmlexists('//a' passing '<a/>')"), @"xmlexists");
+    assert_snapshot!(name("xmlparse(document '<a/>')"), @"xmlparse");
+    assert_snapshot!(name("xmlpi(name foo, 'bar')"), @"xmlpi");
+    assert_snapshot!(name("treat(1 as text)"), @"text");
+    assert_snapshot!(name("treat(1 as int)"), @"int4");
+    assert_snapshot!(name("treat('a' as varchar)"), @"varchar");
 
     // index
     assert_snapshot!(name("foo[bar]"), @"foo");
@@ -566,6 +605,12 @@ fn examples() {
 
     // case
     assert_snapshot!(name("case when true then 'foo' end"), @"case");
+    assert_snapshot!(name("case when true then 1 end::text"), @"text");
+    assert_snapshot!(name("(case when true then 1 end)::int"), @"int4");
+    assert_snapshot!(
+        name("case when false then 'a' else now()::text end::text"),
+        @"now"
+    );
     assert_snapshot!(name("case when true then 'foo' else now()::text end"), @"now");
     assert_snapshot!(name("case when true then 'foo' else 'bar' end"), @"case");
     assert_snapshot!(name("case when true then 'foo' else '1'::bigint::text end"), @"case");
@@ -644,6 +689,12 @@ fn examples() {
     assert_snapshot!(name("cast('12:00:00' as time(6) with time zone)"), @"timetz");
     assert_snapshot!(name("cast('2024-01-01 12:00:00' as timestamp(6) with time zone)"), @"timestamptz");
     assert_snapshot!(name("cast('2024-01-01 12:00:00' as timestamp(6) without time zone)"), @"timestamp");
+
+    // star field under a cast
+    assert_snapshot!(name("t.*::text"), @"t");
+    assert_snapshot!(name("cast(t.* as text)"), @"t");
+    assert_snapshot!(name("(t.*)::varchar(3)"), @"t");
+    assert_snapshot!(name("s.t.*::text"), @"t");
 
     #[track_caller]
     fn name(sql: &str) -> String {

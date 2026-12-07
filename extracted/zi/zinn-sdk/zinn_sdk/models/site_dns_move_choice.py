@@ -22,6 +22,9 @@ class SiteDnsMoveChoice:
     """
     Attributes:
         vendor (str):  Example: route53.
+        own_source (bool): P6e-035: true when the site runs on the customer's own DNS account and this choice moves it
+            onto Zinn® DNS. Records are copied, the customer sets `nameservers` at their registrar, and their own zone is
+            never deleted.
         refused (None | SiteDnsMoveChoiceRefusedType1 | SiteDnsMoveChoiceRefusedType2Type1 |
             SiteDnsMoveChoiceRefusedType3Type1): Why the CDN in front of this site cannot work with this DNS provider, or
             null when it can. Shown disabled with the reason, never hidden (DAY-0900). `cdn_runs_dns`: the CDN is the
@@ -37,6 +40,7 @@ class SiteDnsMoveChoice:
     """
 
     vendor: str
+    own_source: bool
     refused: (
         None | SiteDnsMoveChoiceRefusedType1 | SiteDnsMoveChoiceRefusedType2Type1 | SiteDnsMoveChoiceRefusedType3Type1
     )
@@ -50,6 +54,8 @@ class SiteDnsMoveChoice:
         from ..models.extra import Extra  # noqa: PLC0415
 
         vendor = self.vendor
+
+        own_source = self.own_source
 
         refused: None | str
         if isinstance(self.refused, SiteDnsMoveChoiceRefusedType1):
@@ -79,6 +85,7 @@ class SiteDnsMoveChoice:
         field_dict.update(
             {
                 "vendor": vendor,
+                "own_source": own_source,
                 "refused": refused,
                 "cdn": cdn,
                 "paid": paid,
@@ -95,6 +102,8 @@ class SiteDnsMoveChoice:
 
         d = dict(src_dict)
         vendor = d.pop("vendor")
+
+        own_source = d.pop("own_source")
 
         def _parse_refused(
             data: object,
@@ -168,6 +177,7 @@ class SiteDnsMoveChoice:
 
         site_dns_move_choice = cls(
             vendor=vendor,
+            own_source=own_source,
             refused=refused,
             cdn=cdn,
             paid=paid,

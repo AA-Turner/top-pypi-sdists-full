@@ -90,6 +90,12 @@ impl LayerFields {
         direction: Option<bool>,
         results: &mut Vec<RuleFinding>,
     ) {
+        use crate::lpwan::LpwanDirection;
+        let direction = match self.lpwan_direction {
+            Some(LpwanDirection::Uplink) => Some(true),
+            Some(LpwanDirection::Downlink) => Some(false),
+            _ => direction,
+        };
         let ci_fields = self
             .outer_ci
             .into_iter()
@@ -107,6 +113,14 @@ impl LayerFields {
                 Some(listed),
                 "The CI field must appear in the OMS list.",
             ));
+            if self.lpwan_direction.is_some() && listed {
+                results.push(finding(
+                    "CI on OMS LPWAN",
+                    ("§2.2, Table 1 note f", crate::sources::ci_row(ci)),
+                    Some(!matches!(ci, 0x50..=0x52 | 0x54 | 0x70..=0x71 | 0xb8 | 0xbb | 0xbd..=0xbf | 0xcf)),
+                    "The CI field must be permitted on an OMS LPWAN link.",
+                ));
+            }
             if let Some(up) = specified_direction {
                 results.push(finding(
                     "CI transmission direction",
@@ -127,6 +141,7 @@ impl LayerFields {
                         | 0x61
                         | 0x62
                         | 0x65
+                        | 0x7a
                         | 0x82
                         | 0x87
                         | 0x88
@@ -140,7 +155,7 @@ impl LayerFields {
                 );
                 results.push(finding(
                     "CI on wired M-Bus",
-                    ("§2.2, Table 1 note e", primary!(25, 107)),
+                    ("Annex P, §P.2.4.4", "https://oms-group.org/wp-content/uploads/2024/05/OMS-Spec_Vol2_AnnexP_C113.pdf#page=15"),
                     Some(!wireless_only),
                     "This CI field must be permitted on the wired link.",
                 ));
@@ -311,6 +326,40 @@ impl LayerFields {
                     "Profile D requires an eight-byte authentication tag.",
                 ));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telegram::RuleStatus;
+
+    #[test]
+    fn wired_ci_rule_checks_outer_and_nested_short_response_headers() {
+        for (outer, inner) in [(0x7a, None), (0x90, Some(0x7a))] {
+            let fields = LayerFields {
+                outer_ci: Some(outer),
+                application_ci: inner,
+                ..LayerFields::default()
+            };
+            let mut findings = Vec::new();
+            fields.check_ci_fields(
+                Link::Wired(Function::RspUd {
+                    acd: false,
+                    dfc: false,
+                }),
+                None,
+                &mut findings,
+            );
+            let mut wired = findings
+                .iter()
+                .filter(|item| item.rule == "CI on wired M-Bus");
+            if inner.is_some() {
+                assert!(matches!(wired.next().unwrap().status, RuleStatus::Passed));
+            }
+            assert!(matches!(wired.next().unwrap().status, RuleStatus::Failed));
+            assert!(wired.next().is_none());
         }
     }
 }

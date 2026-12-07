@@ -7,6 +7,7 @@ import threading
 import uuid
 from typing import Iterator
 
+from adp_operator.c2c.bridge_stream import BridgeStreamPool
 from adp_operator.c2c.protocol import client_handshake, read_json_request, send_json
 from adp_operator.c2c.socket_channel import read_json_response_line, relay_sockets
 from adp_operator.c2c.capabilities import executor_has_capability
@@ -16,64 +17,49 @@ HEARTBEAT_TIMEOUT = 15
 
 
 class ReverseMultiplexer:
-    def __init__(self, connection: socket.socket, local_service_port: int, peer: dict, dial=None):
+    def __init__(self, connection: socket.socket, local_service_port: int, peer: dict):
         self.connection = connection
         self.local_service_port = local_service_port
         self.peer = peer
         self._closed = threading.Event()
         self._local_connections = set()
         self._local_lock = threading.Lock()
-        self._dial = dial
         self._write_lock = threading.Lock()
         self._pending = {}
         self._pending_lock = threading.Lock()
-        self._streams = {}
-        self._stream_lock = threading.Lock()
+        self._stream_pool = BridgeStreamPool(self._serve_lane_stream)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
+    @property
+    def lane_count(self) -> int:
+        return self._stream_pool.lane_count
 
     def open_socket(self) -> socket.socket:
         client, relay = socket.socketpair()
         threading.Thread(target=self._relay, args=(relay,), daemon=True).start()
         return client
 
-    def open_stream(self) -> socket.socket:
-        client, relay = socket.socketpair()
-        token = uuid.uuid4().hex
-        ready = threading.Event()
-        with self._stream_lock:
-            self._streams[token] = (relay, ready)
-        try:
-            self.send({
-                "type": "reverse_stream_open",
-                "token": token,
-                "instance_id": self.peer["instance_id"],
-            })
-            if not ready.wait(5):
-                raise TimeoutError("反向数据连接建立超时")
-            return client
-        except Exception:
-            client.close()
-            with self._stream_lock:
-                pending = self._streams.pop(token, None)
-            if pending is not None:
-                pending[0].close()
-            raise
+    def open_stream(self, *, lane_index=None) -> socket.socket:
+        return self._stream_pool.open_stream(timeout=5, lane_index=lane_index)
 
-    def has_stream(self, token: str) -> bool:
-        with self._stream_lock:
-            return token in self._streams
+    def add_lane(self, connection: socket.socket, name=None):
+        return self._stream_pool.add_lane(connection, name=name)
 
-    def accept_stream(self, token: str, connection: socket.socket) -> None:
-        with self._stream_lock:
-            pending = self._streams.pop(token, None)
-        if pending is None:
-            raise ConnectionError("反向数据连接令牌无效或已经过期")
-        relay, ready = pending
+    def _serve_lane_stream(self, stream: socket.socket) -> None:
+        local = None
         try:
-            send_json(connection, {"type": "reverse_stream_attached", "status": "ok"})
-            ready.set()
-            relay_sockets(connection, relay)
+            local = socket.create_connection(
+                ("127.0.0.1", self.local_service_port), timeout=5
+            )
+            client_handshake(local, self.peer["instance_id"], 5)
+            local.settimeout(None)
+            relay_sockets(stream, local)
         finally:
-            relay.close()
+            if local is not None:
+                local.close()
 
     def open_channel(self, message: dict) -> socket.socket:
         connection = self.open_stream()
@@ -153,13 +139,6 @@ class ReverseMultiplexer:
                 daemon=True,
             ).start()
             return True
-        if message_type == "reverse_stream_open":
-            threading.Thread(
-                target=self._handle_stream,
-                args=(message,),
-                daemon=True,
-            ).start()
-            return True
         if message_type not in ("reverse_response", "reverse_error"):
             return False
         with self._pending_lock:
@@ -167,48 +146,6 @@ class ReverseMultiplexer:
         if responses is not None:
             responses.put(message)
         return True
-
-    def _handle_stream(self, message: dict) -> None:
-        outbound = None
-        local = None
-        try:
-            gateway_host, gateway_port = self.connection.getpeername()[:2]
-            outbound = (
-                self._dial(5) if self._dial is not None
-                else socket.create_connection((gateway_host, gateway_port), timeout=5)
-            )
-            client_handshake(outbound, message["instance_id"], 5)
-            send_json(outbound, {
-                "type": "reverse_stream_attach",
-                "token": message["token"],
-            })
-            attached = read_json_response_line(outbound)
-            if attached.get("type") != "reverse_stream_attached":
-                raise ConnectionError(attached.get("error", "反向数据连接绑定失败"))
-            local = socket.create_connection(
-                ("127.0.0.1", self.local_service_port), timeout=5
-            )
-            client_handshake(local, self.peer["instance_id"], 5)
-            outbound.settimeout(None)
-            local.settimeout(None)
-            relay_sockets(outbound, local)
-        except Exception as error:
-            if not self._closed.is_set():
-                logging.error(
-                    "[反向连接] 数据连接建立失败: peer_node_id=%s "
-                    "peer_instance_id=%s stream_instance_id=%s "
-                    "local_port=%s error=%s",
-                    self.peer.get("node_id"),
-                    self.peer.get("instance_id"),
-                    message.get("instance_id"),
-                    self.local_service_port,
-                    error,
-                )
-        finally:
-            if outbound is not None:
-                outbound.close()
-            if local is not None:
-                local.close()
 
     def _handle_request(self, envelope: dict) -> None:
         request_id = envelope["request_id"]
@@ -293,6 +230,7 @@ class ReverseMultiplexer:
         if self._closed.is_set():
             return
         self._closed.set()
+        self._stream_pool.close()
         with self._local_lock:
             local_connections = tuple(self._local_connections)
         for local in local_connections:
@@ -306,12 +244,6 @@ class ReverseMultiplexer:
         except OSError:
             pass
         self.connection.close()
-        with self._stream_lock:
-            streams = list(self._streams.values())
-            self._streams.clear()
-        for relay, ready in streams:
-            relay.close()
-            ready.set()
         error = ConnectionError("反向连接已断开")
         with self._pending_lock:
             pending = list(self._pending.values())
@@ -325,25 +257,30 @@ class ReverseConnection:
         connection: socket.socket,
         service_port: int,
         peer: dict,
-        dial=None,
+        transport_id: str,
     ):
         self.connection = connection
+        self.transport_id = transport_id
         self.multiplexer = ReverseMultiplexer(
-            connection, service_port, peer, dial=dial
+            connection, service_port, peer
         )
         self._closed = threading.Event()
 
     def open_socket(self) -> socket.socket:
         return self.multiplexer.open_socket()
 
-    def open_stream(self) -> socket.socket:
-        return self.multiplexer.open_stream()
+    def open_stream(self, *, lane_index=None) -> socket.socket:
+        return self.multiplexer.open_stream(lane_index=lane_index)
 
-    def has_stream(self, token: str) -> bool:
-        return self.multiplexer.has_stream(token)
-
-    def accept_stream(self, token: str, connection: socket.socket) -> None:
-        self.multiplexer.accept_stream(token, connection)
+    def accept_lane(self, connection: socket.socket, lane_id: str) -> None:
+        send_json(connection, {
+            "type": "bridge_lane_attach_ack",
+            "status": "ok",
+            "transport_id": self.transport_id,
+            "lane_id": lane_id,
+        })
+        lane = self.multiplexer.add_lane(connection, name=lane_id)
+        lane.wait_closed()
 
     def open_channel(self, message: dict) -> socket.socket:
         return self.multiplexer.open_channel(message)
@@ -413,10 +350,14 @@ def handle_reverse_join(
     connection_mode = message.get("connection_mode", "reverse")
     if connection_mode not in {"direct", "reverse"}:
         raise ValueError("Bridge connection_mode 无效")
+    transport_id = message.get("transport_id")
+    if not isinstance(transport_id, str) or not transport_id:
+        raise ValueError("Bridge join 缺少 transport_id")
     reverse = ReverseConnection(
         connection,
         service_port,
         peer_handshake,
+        transport_id,
     )
     peer = {
         "node_id": message["node_id"],
@@ -452,6 +393,7 @@ def handle_reverse_join(
             "service_port": service_port,
             "services": registry.bridge_export_catalog(),
             "connection_mode": connection_mode,
+            "transport_id": transport_id,
             "parent_node_id": registry.state.parent_node_id,
             "parent_instance_id": registry.state.parent_instance_id,
             "parent_info": registry.get(

@@ -50,6 +50,9 @@ class CdnTarget:
                 pool and for passthrough — our pool's credential health is not something you can act on.
             pins_vendor (bool | Unset): DAY-0891. `true` on a `platform` row that names ONE pool network (`vendor`):
                 choosing it sends `to_vendor` on `CdnSwapRequest`. `false` everywhere else.
+            vendor_label (str | Unset): P6e-057. The network's customer-facing name from the platform's one name map (the
+                same names the create wizard and the CDN tab print; DNS networks by their real name). Empty when the row names
+                no vendor. A brand name, so not translated.
     """
 
     kind: CdnTargetKind
@@ -63,6 +66,7 @@ class CdnTarget:
     needs_footprint_ack: bool
     credential_status: str
     pins_vendor: bool | Unset = UNSET
+    vendor_label: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         kind = self.kind.value
@@ -91,6 +95,8 @@ class CdnTarget:
 
         pins_vendor = self.pins_vendor
 
+        vendor_label = self.vendor_label
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -109,6 +115,8 @@ class CdnTarget:
         )
         if pins_vendor is not UNSET:
             field_dict["pins_vendor"] = pins_vendor
+        if vendor_label is not UNSET:
+            field_dict["vendor_label"] = vendor_label
 
         return field_dict
 
@@ -150,6 +158,8 @@ class CdnTarget:
 
         pins_vendor = d.pop("pins_vendor", UNSET)
 
+        vendor_label = d.pop("vendor_label", UNSET)
+
         cdn_target = cls(
             kind=kind,
             account_id=account_id,
@@ -162,6 +172,7 @@ class CdnTarget:
             needs_footprint_ack=needs_footprint_ack,
             credential_status=credential_status,
             pins_vendor=pins_vendor,
+            vendor_label=vendor_label,
         )
 
         return cdn_target

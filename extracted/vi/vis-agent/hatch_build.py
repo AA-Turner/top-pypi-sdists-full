@@ -2,6 +2,7 @@
 
 import os
 import re
+import runpy
 import tempfile
 from pathlib import Path
 
@@ -16,14 +17,22 @@ class ContractResources(BuildHookInterface):
         root = Path(self.root)
         source = root / "contracts"
         if not source.is_dir():
-            source = root.parent / "vis-contract/resources/vis-contract"
-        if not source.is_dir():
-            raise FileNotFoundError("canonical Vis contract resources are missing")
+            checkout = runpy.run_path(str(root / "vis_source.py"))
+            self._contract_checkout = tempfile.TemporaryDirectory(prefix="vis-contract-")
+            tree = checkout["checkout"](
+                Path(self._contract_checkout.name), contracts_only=True
+            )
+            source = tree / checkout["CONTRACT"]
         destination = (
             "blockether/vis/_data" if self.target_name == "wheel" else "contracts"
         )
         build_data["force_include"][str(source)] = destination
         self._release_tag(root, build_data)
+
+    def finalize(self, version, build_data, artifact_path):
+        checkout = getattr(self, "_contract_checkout", None)
+        if checkout is not None:
+            checkout.cleanup()
 
     def _release_tag(self, root, build_data):
         """Record VIS_SDK_RELEASE_TAG, or the tag of the sdist this wheel comes from."""

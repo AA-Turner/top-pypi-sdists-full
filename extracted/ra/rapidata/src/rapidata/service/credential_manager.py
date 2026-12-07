@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 from colorama import Fore
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rapidata._agent_hint import detected_coding_agent
 from rapidata.rapidata_client.config import logger
 
@@ -21,7 +21,8 @@ from rapidata.rapidata_client.config import logger
 class ClientCredential(BaseModel):
     display_name: str
     client_id: str
-    client_secret: str
+    # Kept out of repr: DEBUG records are exported and reach the application's log handlers.
+    client_secret: str = Field(repr=False)
     endpoint: str
     created_at: datetime
     last_used: datetime
@@ -63,7 +64,7 @@ class CredentialManager:
         self.config_dir = Path.home() / ".config" / "rapidata"
         self.config_path = self.config_dir / "credentials.json"
 
-        # Ensure config directory exists and is only user-accessible.
+    def _ensure_config_dir(self) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.config_dir, 0o700)
@@ -74,7 +75,10 @@ class CredentialManager:
     def _read_credentials(self) -> Dict[str, List[ClientCredential]]:
         """Read all stored credentials from the config file."""
         logger.debug("Reading credentials from %s", self.config_path)
-        if not self.config_path.exists():
+        try:
+            if not self.config_path.exists():
+                return {}
+        except OSError:
             return {}
 
         try:
@@ -95,6 +99,7 @@ class CredentialManager:
             for env, creds in credentials.items()
         }
 
+        self._ensure_config_dir()
         # A fresh 0o600 temp file per write, then an atomic rename: clients built
         # concurrently in one process each rewrite this file, so a shared temp name races.
         fd, tmp_name = tempfile.mkstemp(
@@ -162,9 +167,12 @@ class CredentialManager:
     def get_client_credentials(self) -> Optional[ClientCredential]:
         """Gets stored client credentials or create new ones via browser auth."""
         credentials = self._read_credentials()
-        logger.debug("Stored credentials: %s", credentials)
         credential = self._select_credential(credentials.get(self.endpoint, []))
-        logger.debug("Selected credential: %s", credential)
+        logger.debug(
+            "Selected credential for %s: %s",
+            self.endpoint,
+            credential.get_display_string() if credential else None,
+        )
         if credential:
             credential.last_used = datetime.now(timezone.utc)
             self._write_credentials(credentials)

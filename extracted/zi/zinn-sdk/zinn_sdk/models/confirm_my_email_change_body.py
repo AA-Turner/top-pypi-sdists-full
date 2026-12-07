@@ -14,11 +14,14 @@ class ConfirmMyEmailChangeBody:
     """
     Attributes:
         ticket (str):
-        code (str):
+        code (str): The code mailed to the NEW address.
+        old_code (str): ANS-098. The code mailed to the CURRENT address; both are required, so a stolen session alone
+            cannot move the account.
     """
 
     ticket: str
     code: str
+    old_code: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,12 +29,15 @@ class ConfirmMyEmailChangeBody:
 
         code = self.code
 
+        old_code = self.old_code
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "ticket": ticket,
                 "code": code,
+                "old_code": old_code,
             }
         )
 
@@ -44,9 +50,12 @@ class ConfirmMyEmailChangeBody:
 
         code = d.pop("code")
 
+        old_code = d.pop("old_code")
+
         confirm_my_email_change_body = cls(
             ticket=ticket,
             code=code,
+            old_code=old_code,
         )
 
         confirm_my_email_change_body.additional_properties = d

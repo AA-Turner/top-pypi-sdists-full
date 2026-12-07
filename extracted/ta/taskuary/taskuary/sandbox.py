@@ -1,0 +1,124 @@
+"""The wall every agent runs inside, built by the operating system (docs/plans/agent-sandbox.md).
+
+The owner's answers (2026-12-05): an agent reads and writes everything of his it does today - the wall is around his SECRETS and
+TASKUARY'S HOME, not his files. And (2026-12-06): "i want everyone on sandbox and remove the option to work without it" - no agent ever runs
+unwalled. Where the wall cannot be built now (Windows before Set up) the start waits, queued, its why in one line with Set up (WallError);
+where no wall exists (Linux: "for now block linux") an agent start is refused in one line (NoWall), and the rest of the app runs on.
+
+One list, one policy, two walls:
+  - DENIED: Taskuary's home (config.home()) and every credential place on floor._CREDS, plus his keychain, browsers' profiles and mail
+    (SECRET_PLACES) - read and write.
+  - BACK: the parts of Taskuary's home an agent works in (AGENT_PARTS) - its task folders read+write, its tools and adapters read-only.
+  - the agent home (~/.taskuary-agent): its own CLI config, sign-ins, temp - read+write, outside the home so the deny stays one rule.
+macOS builds it as a Seatbelt profile (sandbox_mac), Windows as a low-privilege user with ACLs (sandbox_win).
+"""
+import os, sys
+from pathlib import Path
+
+class WallError(OSError):
+    "The wall cannot be built now (not set up yet, or broken): the start waits, queued, with why in one line."
+class NoWall(OSError):
+    "No wall exists on this system (Linux): an agent start is refused, said in one line."
+NO_WALL = "agents don't run on Linux yet: the sandbox Taskuary runs every agent in isn't available here"
+
+# his secrets outside floor._CREDS: what a walled agent never reads, written once here (home-relative; a missing one is skipped)
+SECRET_PLACES = {
+    'darwin': ('Library/Keychains', 'Library/Cookies', 'Library/Mail', 'Library/Messages', 'Library/Safari',
+               'Library/Application Support/Google/Chrome', 'Library/Application Support/Microsoft Edge',
+               'Library/Application Support/Firefox', 'Library/Application Support/BraveSoftware', 'Library/Group Containers'),
+    'win32': ('AppData/Local/Google/Chrome/User Data', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Roaming/Mozilla/Firefox',
+              'AppData/Local/BraveSoftware', 'AppData/Local/Microsoft/Outlook', 'AppData/Roaming/Microsoft/Credentials',
+              'AppData/Local/Microsoft/Credentials', 'AppData/Roaming/Microsoft/Protect'),
+}
+# the parts of Taskuary's home a walled agent still reaches: (name, writable) - each one a thing its process opens at run time:
+# scratch its task folders; harness a card's CODEX_HOME, where Codex keeps its sessions; connectors/node the adapters and the node they run on;
+# agent-tools its --mcp-config; bin the `taskuary` command and the gate's launchers; context, prompts, sessions the context file, the
+# system-prompt file and the --settings (hooks) file its argv names; hooks the token header files those hooks hand curl; attachments the
+# files that came on its task and those he dropped in the box. Never config.toml, taskuary.db, launch/, browser-profiles/, the card keys
+AGENT_PARTS = (('scratch', True), ('harness', True), ('connectors', False), ('agent-tools', False), ('node', False), ('bin', False),
+               ('packages', False), ('skills', False), ('context', False), ('prompts', False), ('sessions', False), ('hooks', False),
+               ('attachments', False))
+WALLED_ENV = 'TASKUARY_WALLED'       # set in a walled agent's environment: its `taskuary` command then reads nothing of the home (config._read)
+
+def inside() -> bool: return os.environ.get(WALLED_ENV) == '1'
+
+def platform() -> str:
+    "'mac', 'win' or '' - where a wall can be built at all."
+    return 'mac' if sys.platform == 'darwin' else 'win' if os.name == 'nt' else ''
+
+def agent_home() -> Path:
+    "The walled agents' own home: CLAUDE_CONFIG_DIR, CODEX_HOME, AGENT_BROWSER_HOME and temp live here (TASKUARY_AGENT_HOME in tests)."
+    return Path(os.environ.get('TASKUARY_AGENT_HOME') or Path.home() / '.taskuary-agent')
+
+def on() -> bool:
+    "Do agents here run walled? Wherever a wall exists - always: there is no switch, and no start without it (popen)."
+    return bool(platform())
+
+def nests() -> bool:
+    """Can a CLI's own sandbox run inside the wall? Not on macOS: Seatbelt refuses a second profile under one that denies anything
+    (phase 0: sandbox_apply "Operation not permitted" for every Codex command) - there ours is the wall, and the CLI's own goes off
+    (the owner, 2026-12-05: Codex on a Mac stays inside our wall)."""
+    return not (on() and platform() == 'mac')
+
+def denied() -> list:
+    "Every place a walled agent may not read or write, as absolute paths (existing or not - a place made later is walled too)."
+    from . import config
+    from .floor import _CREDS
+    h = Path.home()
+    return list(dict.fromkeys([str(config.home()), *(str(h / c) for c in _CREDS), *(str(h / c) for c in SECRET_PLACES.get(sys.platform, ()))]))
+
+def back() -> list:
+    "[(path, writable)] inside the denied places that a walled agent still reaches."
+    from . import config
+    return [(str(config.home() / n), w) for n, w in AGENT_PARTS]
+
+def policy() -> dict:
+    "The one policy both walls are built from."
+    return {'deny': denied(), 'back': back(), 'home': str(agent_home())}
+
+def why_not() -> str:
+    "'' where the wall can be built here now, else why not in one line (the card and the held start say it)."
+    p = platform()
+    if not p: return NO_WALL
+    if p == 'mac': from . import sandbox_mac as m
+    else: from . import sandbox_win as m
+    return m.why_not()
+
+def _under(p, root) -> bool:
+    try: return Path(p).resolve().is_relative_to(Path(root).resolve())
+    except (OSError, ValueError): return False
+
+_HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'))   # ...gh's own: his sign-in is his card's
+def walled_env(env=None) -> dict:
+    """A walled agent's environment: what Taskuary put there for it (its session's variables, a card's key, the CLI's switches) and, of his
+    own, only terminal.STRICT_ENV's names - a GITHUB_TOKEN he has set would otherwise ride along. TASKUARY_TOKEN only where it is the agent
+    token or a stranger's, never the owner's. Its CLI's config, the agent browser's home and temp in the agent home - a CLAUDE_CONFIG_DIR or
+    CODEX_HOME the caller set inside back() kept (an AI card's Codex home is harness/card-N)."""
+    from . import config, guard, launchkey
+    from .terminal import strict_ok
+    env, h = dict(os.environ if env is None else env), agent_home()
+    out = {k: v for k, v in env.items() if strict_ok(k) or os.environ.get(k) != v or k.upper().startswith('TASKUARY_') and 'SECRET' not in k.upper()}
+    tok = out.get(guard.AGENT_ENV)
+    if tok and not (launchkey.STRANGER_TOKEN.fullmatch(tok) or guard.token_matches(tok, config.load()['server'].get('agent_token'))):
+        out.pop(guard.AGENT_ENV)
+    for k, d in _HOMES:
+        if not (out.get(k) and any(_under(out[k], p) for p, _ in back())): out[k] = str(h / d)
+    # ...GIT IN HIS FOLDERS (the walled push test, 2026-12-06: "detected dubious ownership" - his repo is his, the agent another user): the wall
+    # decides what it reaches, so git's own owner check is let go, added to any it was handed
+    n = int(out.get('GIT_CONFIG_COUNT') or 0)
+    git = {'GIT_CONFIG_COUNT': str(n + 1), f'GIT_CONFIG_KEY_{n}': 'safe.directory', f'GIT_CONFIG_VALUE_{n}': '*'}
+    return {**out, **git, **dict.fromkeys(('TMP', 'TEMP', 'TMPDIR'), str(h / 'tmp')), WALLED_ENV: '1'}
+
+def popen(argv, task=None, **kw):
+    "Start `argv` inside the wall (kw as spawn.popen takes). WallError where it cannot be built now, NoWall where none exists."
+    if not platform(): raise NoWall(NO_WALL)
+    if (why := why_not()): raise WallError(why)
+    kw['env'] = walled_env(kw.get('env'))
+    for d in ('claude', 'codex', 'agent-browser', 'gh', 'tmp'): (agent_home() / d).mkdir(parents=True, exist_ok=True)
+    from . import sandboxsetup
+    sandboxsetup.sync()                  # ...his settings, skills and MCP servers there, where they changed since the last start
+    if platform() == 'mac':
+        from . import sandbox_mac
+        return sandbox_mac.popen(argv, policy(), task=task, **kw)
+    from . import sandbox_win
+    return sandbox_win.popen(argv, policy(), task=task, **kw)

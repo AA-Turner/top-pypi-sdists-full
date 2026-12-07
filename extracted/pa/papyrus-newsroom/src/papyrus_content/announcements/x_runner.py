@@ -113,7 +113,7 @@ class XRunner:
             old = self.deliveries.get(row["supersedes"])
             if old is not None:
                 self.withdrawals.delete_superseded(old, by=self.by, now=now)
-        worker = AccountWorker(self.deliveries, self.channel, CHANNEL, row["accountId"], spacing_minutes=spacing_minutes(self.control.settings.read(), CHANNEL, row["accountId"]))
+        worker = AccountWorker(self.deliveries, self.channel, CHANNEL, row["accountId"], spacing_minutes=spacing_minutes(self.control.settings.read(), CHANNEL, row["accountId"]), posts=self.control.ledger)
         return self._after(worker.send(delivery, by=self.by, now=now))
 
     def settle(self, delivery: str, *, now: str | None = None) -> dict[str, Any]:
@@ -122,7 +122,7 @@ class XRunner:
         row = self.deliveries.get(delivery)
         if row is None or row["channel"] != CHANNEL:
             raise RecordError(f"There is no X Delivery {delivery}.")
-        worker = AccountWorker(self.deliveries, self.channel, CHANNEL, row["accountId"], spacing_minutes=spacing_minutes(self.control.settings.read(), CHANNEL, row["accountId"]))
+        worker = AccountWorker(self.deliveries, self.channel, CHANNEL, row["accountId"], spacing_minutes=spacing_minutes(self.control.settings.read(), CHANNEL, row["accountId"]), posts=self.control.ledger)
         return self._after(worker.settle(delivery, by=self.by, now=now or now_iso()))
 
     def _after(self, written: dict[str, Any]) -> dict[str, Any]:
@@ -132,10 +132,12 @@ class XRunner:
         return written
 
     def send_due(self, now: str | None = None) -> list[dict[str, Any]]:
-        """Send every X Delivery whose time has come (one read of the sparse due index). One that may not go yet, or that X is not ready for, is left as it is."""
+        """Send every X Delivery whose time has come (one read of the sparse due index), the one released first going first: the index orders by due time only, and Deliveries
+        held by post spacing all wait for the same time, so without this a later one could take the place of an earlier one. One that may not go yet, or that X is not ready
+        for, is left as it is."""
         now = now or now_iso()
         sent = []
-        for row in self.deliveries.due(now):
+        for row in sorted(self.deliveries.due(now), key=_oldest_release_first):
             if row["channel"] != CHANNEL:
                 continue
             try:
@@ -143,6 +145,12 @@ class XRunner:
             except (NotReleasable, NotSendable):
                 continue
         return sent
+
+
+def _oldest_release_first(row: dict[str, Any]) -> tuple[str, str, str]:
+    """The order X Deliveries are sent in: when each was released, then when it is due, then its id. A missing time sorts last."""
+    last = "\U0010ffff"
+    return (str(row.get("releaseAt") or last), str(row.get("dueAt") or last), str(row.get("id") or last))
 
 
 def resume_blocked(deliveries: Deliveries, control: SpendControl, *, by: str, now: str | None = None) -> list[dict[str, Any]]:

@@ -3,72 +3,40 @@ from __future__ import annotations
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast, overload
 
 import numpy as np
 import numpy.typing as npt
 
 from supervision.config import (
     CLASS_NAME_DATA_FIELD,
+    HEADING_DATA_FIELD,
+    NATIVE_OBB_DATA_FIELD,
     ORIENTED_BOX_COORDINATES,
 )
-from supervision.detection._geometry_dispatch import detection_area
-from supervision.detection.compact_mask import CompactMask, _compact_mask_union
-from supervision.detection.tools.transformers import (
-    process_transformers_detection_result,
-    process_transformers_v4_segmentation_result,
-    process_transformers_v5_segmentation_result,
-)
-from supervision.detection.utils._typing import (
-    _DetectionDataType,
-    _DetectionDataValueType,
-    _MetadataType,
-)
-from supervision.detection.utils.boxes import (
-    _box_midpoint,
-    _oriented_box_anchors,
-    _sort_box_corners,
-    xyxyxyxy_to_xyxy,
-)
-from supervision.detection.utils.converters import (
-    MIN_POLYGON_POINT_COUNT,
-    mask_to_xyxy,
-    polygon_to_mask,
-    rle_to_mask,
-    xywh_to_xyxy,
-)
-from supervision.detection.utils.internal import (
-    extract_ultralytics_masks,
-    extract_ultralytics_semantic_masks,
+from supervision.detection._data import (
     get_data_item,
     is_data_equal,
     is_metadata_equal,
     merge_data,
     merge_metadata,
+    merge_metadata_lenient,
+)
+from supervision.detection.inference.adapters import (
+    extract_ultralytics_masks,
+    extract_ultralytics_semantic_masks,
     process_roboflow_result,
     process_semantic_segmentation,
     read_semantic_result,
 )
-from supervision.detection.utils.iou_and_nms import (
-    OverlapMetric,
-    _box_non_max_merge_from_arrays,
-    _box_non_max_suppression_from_arrays,
-    _box_soft_non_max_suppression_from_arrays,
-    box_non_max_merge,  # noqa: F401  (re-exported for existing imports from this module)
-    box_non_max_suppression,  # noqa: F401
-    box_soft_non_max_suppression,  # noqa: F401
-    mask_non_max_merge,
-    mask_non_max_suppression,
-    mask_soft_non_max_suppression,
-    oriented_box_non_max_merge,
-    oriented_box_non_max_suppression,
-    oriented_box_soft_non_max_suppression,
+from supervision.detection.inference.transformers import (
+    process_transformers_detection_result,
+    process_transformers_v4_segmentation_result,
+    process_transformers_v5_segmentation_result,
 )
-from supervision.detection.utils.masks import (
-    calculate_masks_centroids,
-)
-from supervision.detection.vlm import (
+from supervision.detection.inference.vlm import (
     VLM,
     _validate_vlm_parameters,
     from_deepseek_vl_2,
@@ -84,6 +52,62 @@ from supervision.detection.vlm import (
     from_qwen_2_5_vl,
     from_qwen_3_vl,
 )
+from supervision.detection.overlap._dispatch import (
+    detection_area,
+    resolve_overlap_strategy,
+)
+from supervision.detection.overlap._fusion import (
+    _prepare_fusion_sources,
+    _validate_can_seed,
+    _validate_num_models,
+)
+from supervision.detection.overlap._mask_fusion import _paint_fused_masks
+from supervision.detection.overlap.iou import (
+    OverlapMetric,
+    OverlapOn,
+    _validate_iou_threshold,
+)
+from supervision.detection.overlap.nms import (
+    FusionBoxWeights,
+    box_non_max_merge,  # noqa: F401  (re-exported for existing imports from this module)
+    box_non_max_suppression,  # noqa: F401
+    box_soft_non_max_suppression,  # noqa: F401
+    mask_non_max_merge,  # noqa: F401
+    mask_non_max_suppression,  # noqa: F401
+    mask_soft_non_max_suppression,  # noqa: F401
+    oriented_box_non_max_merge,  # noqa: F401
+    oriented_box_non_max_suppression,  # noqa: F401
+    oriented_box_soft_non_max_suppression,  # noqa: F401
+)
+from supervision.detection.shapes._obb_frame import (
+    corners_to_frame,
+    frame_to_corners,
+    seed_frame,
+)
+from supervision.detection.shapes._typing import (
+    _DetectionDataType,
+    _DetectionDataValueType,
+    _is_scalar_row_index,
+    _MetadataType,
+)
+from supervision.detection.shapes.boxes import (
+    _box_midpoint,
+    _oriented_box_anchors,
+    _sort_box_corners,
+    xyxyxyxy_to_xyxy,
+)
+from supervision.detection.shapes.compact_mask import CompactMask, _compact_mask_union
+from supervision.detection.shapes.converters import (
+    MIN_POLYGON_POINT_COUNT,
+    mask_to_xyxy,
+    polygon_to_mask,
+    rle_to_mask,
+    xywh_to_xyxy,
+)
+from supervision.detection.shapes.masks import (
+    calculate_masks_centroids,
+)
+from supervision.detection.shapes.native_obb import _try_parse_native_obb_result
 from supervision.geometry.core import Position
 from supervision.utils.internal import (
     SupervisionWarnings,
@@ -213,7 +237,7 @@ class Detections:
             the bounding boxes coordinates in format `[x1, y1, x2, y2]`
         mask: An array of shape `(n, H, W)` containing the segmentation masks
             (`bool` data type), or `None` when masks are not available, or as
-            :class:`~supervision.detection.compact_mask.CompactMask`.
+            :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
         confidence: An array of shape `(n,)` containing the confidence scores
             of the detections, or `None` when confidence values are not available.
         class_id: An array of shape `(n,)` containing the class ids of the
@@ -813,7 +837,7 @@ class Detections:
             roboflow_result: The result from the
                 Roboflow API or Inference package containing predictions.
             compact_masks: When `True`, return segmentation masks as
-                :class:`~supervision.detection.compact_mask.CompactMask`.
+                :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
                 The default `False` preserves the existing dense NumPy mask
                 representation.
 
@@ -822,17 +846,25 @@ class Detections:
                     each prediction encodes its mask:
 
                     - Native size-matched COCO-RLE (the RLE `size` equals the
-                      image size) is **cropped to the detector bounding box**
-                      (`xyxy`). For instance-segmentation models the detector
-                      box may not tightly bound the mask, so pixels beyond the
-                      box boundary are silently dropped.
+                      image size) with sides at most 32768 pixels is **cropped
+                      to the detector bounding box** (`xyxy`). For instance-
+                      segmentation models the detector box may not tightly bound
+                      the mask, so pixels beyond the box boundary are silently
+                      dropped. Larger grids are decoded densely and compacted
+                      full-frame without a box crop.
                     - Polygon-derived masks (`points`) are cropped to the
                       axis-aligned bounds of their rounded vertices, clipped
                       to the image. Every filled polygon pixel is retained.
-                    - Size-mismatched COCO-RLE masks are decoded, resized to
-                      the image, and retained full-frame.
+                    - Size-mismatched COCO-RLE masks are resized directly in
+                      RLE space and retained full-frame, without a box crop.
+                      When the RLE grid or the image has a side above 32768
+                      pixels, they are decoded and resized densely instead,
+                      then compacted full-frame.
 
-                    Because only the box-cropped path is lossy,
+                    Both settings resize size-mismatched COCO-RLE with
+                    nearest-neighbor sampling, so downsampling can drop
+                    foreground pixels either way. Because only the box crop
+                    drops pixels that the dense decode keeps,
                     `from_inference(r)` and
                     `from_inference(r, compact_masks=True)` can return masks
                     with different areas and IoU **only** for native
@@ -855,8 +887,28 @@ class Detections:
                 to preserve xyxy alignment.
                 When `compact_masks=True` and all predictions carry mask data,
                 `detections.mask` is a
-                :class:`~supervision.detection.compact_mask.CompactMask` rather
+                :class:`~supervision.detection.shapes.compact_mask.CompactMask` rather
                 than a dense boolean array.
+                Native `oriented-object-detection` responses retain float ordered
+                corners in `data["xyxyxyxy"]`, required class front capability in
+                `data["heading"]`, and stable `data["detection_id"]`. Each
+                prediction's `obb` is `[cx, cy, width, height, theta]` with
+                `theta` in radians; positive `theta` rotates the box clockwise on
+                screen because the image y axis points down. The positive first-edge
+                direction is the native front axis; ordered width and height are
+                never canonicalized. Frozen capabilities are retained in
+                `metadata["class_heading"]`. Native validation requires an
+                explicit direction capability. An `oriented-object-detection`
+                response without `class_heading` or with a native validation
+                error is parsed as ordinary detections, without ordered corners
+                or headings. Both fallbacks are deprecated in `0.33.0` and will
+                be removed in `0.36.0`.
+
+        Warns:
+            SupervisionWarnings: If an `oriented-object-detection` response lacks
+                `class_heading` or fails native oriented-box validation. For a
+                validation failure, the warning includes the original error and
+                the response will raise `ValueError` from `0.36.0`.
 
         Example:
             ```python
@@ -878,6 +930,28 @@ class Detections:
             roboflow_result = roboflow_result.dict(exclude_none=True, by_alias=True)
         elif hasattr(roboflow_result, "json"):
             roboflow_result = roboflow_result.json()
+        native_obb = (
+            _try_parse_native_obb_result(roboflow_result)
+            if isinstance(roboflow_result, dict)
+            else None
+        )
+        if native_obb is not None:
+            (
+                native_xyxy,
+                native_confidence,
+                native_class_id,
+                native_tracker_id,
+                native_data,
+                native_metadata,
+            ) = native_obb
+            return cls(
+                xyxy=native_xyxy,
+                confidence=native_confidence,
+                class_id=native_class_id,
+                tracker_id=native_tracker_id,
+                data=native_data,
+                metadata=native_metadata,
+            )
         semantic_predictions = (
             roboflow_result.get("predictions")
             if isinstance(roboflow_result, dict)
@@ -929,6 +1003,7 @@ class Detections:
         confidence_mask: Any = None,
         background_id: int | None = 0,
         compact_masks: bool = False,
+        split_components: bool = False,
     ) -> Detections:
         """
         Create a :class:`~supervision.detection.core.Detections` object from a
@@ -937,12 +1012,15 @@ class Detections:
         segmentation model returns.
 
         Each class id present in the map becomes one detection with a mask
-        covering every pixel of that class and the tight box around it.
+        covering every pixel of that class and the tight box around it. Pass
+        `split_components=True` to get one detection per separate patch of a class
+        instead, for example each flooded area of a `water` class.
 
         :meth:`~supervision.detection.core.Detections.from_inference` calls this
         method for a semantic result, so a whole Inference result loads either way.
         Call this one directly for a raw map, to override the result's `class_map`
-        or `confidence_mask`, or to keep the background.
+        or `confidence_mask`, to keep the background, or to split classes into
+        separate patches.
 
         For Hugging Face Transformers models, use
         :meth:`~supervision.detection.core.Detections.from_transformers`, which takes
@@ -962,17 +1040,26 @@ class Detections:
                 shape as the class ids, in the same formats except a one-bit PNG,
                 and in the range 0-255.
                 When available,
-                `confidence` is each class's mean over its pixels divided by
-                255; otherwise `confidence` is `None`. Overrides the one inside
+                `confidence` is each detection's mean over its mask pixels divided
+                by 255; otherwise `confidence` is `None`. Overrides the one inside
                 `segmentation_result`.
             background_id: Class id left out of the result. Pass `None` to keep
                 every class.
             compact_masks: When `True`, return
-                :class:`~supervision.detection.compact_mask.CompactMask`, built
-                one class at a time, instead of a dense `(N, H, W)` array.
+                :class:`~supervision.detection.shapes.compact_mask.CompactMask`, built
+                one detection at a time, instead of a dense `(N, H, W)` array.
+            split_components: When `True`, split each class into its 8-connected
+                patches, so pixels touching only at a corner belong to the same
+                patch. Each patch becomes its own detection with its own mask, box
+                and mean `confidence`, and the name of its class. Entries are ordered
+                by class id, then by the top-left corner of each patch's box, top
+                to bottom and then left to right. A dense `mask`
+                holds one full `(H, W)` plane per patch, so pass `compact_masks=True`
+                to keep memory low when a map has many patches.
 
         Returns:
-            A Detections object with one entry per remaining class id.
+            A Detections object with one entry per remaining class id, or per
+                patch with `split_components`.
                 `detections.data["class_name"]` is always present, empty when
                 no class remains. An empty result keeps a zero-length `mask` of
                 the requested kind, and `confidence` follows the rule above.
@@ -1006,6 +1093,7 @@ class Detections:
             confidence_mask=confidence_mask,
             background_id=background_id,
             compact_masks=compact_masks,
+            split_components=split_components,
         )
         return cls(
             xyxy=xyxy, confidence=confidence, class_id=class_id, mask=masks, data=data
@@ -1376,7 +1464,7 @@ class Detections:
         **kwargs: Any,
     ) -> Detections:
         """Creates a Detections object from the given result string based on the
-        specified Vision Language Model, :class:`~supervision.detection.vlm.VLM`.
+        specified Vision Language Model, :class:`~supervision.detection.inference.vlm.VLM`.
 
         | Name                | VLM member           | Tasks                   | Required parameters         | Optional parameters |
         |---------------------|----------------------|-------------------------|-----------------------------|---------------------|
@@ -2216,31 +2304,14 @@ class Detections:
             **Mask merge policy** — the output mask type follows these rules:
 
             * All inputs carry
-              :class:`~supervision.detection.compact_mask.CompactMask`
-              → result mask is :class:`~supervision.detection.compact_mask.CompactMask`.
+              :class:`~supervision.detection.shapes.compact_mask.CompactMask` → result
+              mask is :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
             * Mixed dense `ndarray` +
-              :class:`~supervision.detection.compact_mask.CompactMask` inputs →
-              dense masks are converted to
-              :class:`~supervision.detection.compact_mask.CompactMask` via
-              :meth:`~supervision.detection.compact_mask.CompactMask.from_dense`;
-              result is :class:`~supervision.detection.compact_mask.CompactMask`.
-              No full
+              :class:`~supervision.detection.shapes.compact_mask.CompactMask` inputs →
+              result is :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
+              Compact crops for dense masks follow each mask's foreground bounds and
+              preserve every true pixel, including those outside `xyxy`. No full
               `(N, H, W)` stack is allocated.
-
-              !!! warning "Lossy conversion"
-
-                  :meth:`~supervision.detection.compact_mask.CompactMask.from_dense`
-                  crops each dense mask to its detection bounding box
-                  (`xyxy`). **True pixels outside the bounding box are silently
-                  discarded.** This matches the behaviour of
-                  :meth:`~supervision.detection.core.Detections.from_inference`
-                  with `compact_masks=True`. If pixel-perfect
-                  preservation is required, ensure all inputs are already
-                  :class:`~supervision.detection.compact_mask.CompactMask` or use the
-                  all-dense path (no
-                  :class:`~supervision.detection.compact_mask.CompactMask`
-                  inputs).
-
             * All inputs carry dense `ndarray` → result is `ndarray` (backward
               compatible).
             * :meth:`~supervision.detection.core.Detections.with_nms` preserves
@@ -2257,10 +2328,11 @@ class Detections:
         Raises:
             ValueError: If some :class:`~supervision.detection.core.Detections`
                 have a `mask` and others do not.
-            ValueError: If :class:`~supervision.detection.compact_mask.CompactMask`
+            ValueError: If
+            :class:`~supervision.detection.shapes.compact_mask.CompactMask`
                 inputs have different `image_shape` values.
             ValueError: If a dense mask `(H, W)` shape differs from the
-                :class:`~supervision.detection.compact_mask.CompactMask`
+                :class:`~supervision.detection.shapes.compact_mask.CompactMask`
                 `image_shape` when mixing mask types.
 
         Example:
@@ -2294,7 +2366,7 @@ class Detections:
             ```python
             import numpy as np
             import supervision as sv
-            from supervision.detection.compact_mask import CompactMask
+            from supervision.detection.shapes.compact_mask import CompactMask
 
             H, W = 720, 1280
             masks_a = np.zeros((2, H, W), dtype=bool)
@@ -2337,6 +2409,7 @@ class Detections:
         xyxy = np.vstack([d.xyxy for d in detections_list])
 
         def stack_mask_or_none() -> npt.NDArray[np.generic] | CompactMask | None:
+            """Merge masks according to their input types, preserving foreground."""
             masks = [d.mask for d in detections_list]
             if all(m is None for m in masks):
                 return None
@@ -2361,7 +2434,7 @@ class Detections:
                 )
             image_shape: tuple[int, int] = next(iter(compact_image_shapes))
             compact_list: list[CompactMask] = []
-            for d, m in zip(detections_list, masks):
+            for m in masks:
                 if isinstance(m, CompactMask):
                     compact_list.append(m)
                 else:
@@ -2372,7 +2445,7 @@ class Detections:
                             f"CompactMask image_shape {image_shape}."
                         )
                     compact_list.append(
-                        CompactMask.from_dense(dense, d.xyxy, image_shape)
+                        CompactMask._from_dense_tight(dense, image_shape)
                     )
             return CompactMask.merge(compact_list)
 
@@ -2403,6 +2476,221 @@ class Detections:
             data=data,
             metadata=metadata,
         )
+
+    @overload
+    @classmethod
+    def fuse(
+        cls,
+        *detections: Detections,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: Sequence[float] | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        return_groups: Literal[False] = ...,
+    ) -> Detections: ...
+
+    @overload
+    @classmethod
+    def fuse(
+        cls,
+        *detections: Detections,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: Sequence[float] | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        return_groups: Literal[True],
+    ) -> tuple[Detections, list[list[int]]]: ...
+
+    @overload
+    @classmethod
+    def fuse(
+        cls,
+        *detections: Detections,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: Sequence[float] | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        return_groups: bool,
+    ) -> Detections | tuple[Detections, list[list[int]]]: ...
+
+    @classmethod
+    def fuse(
+        cls,
+        *detections: Detections,
+        threshold: float = 0.5,
+        class_agnostic: bool = False,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
+        box_weights: FusionBoxWeights | str = FusionBoxWeights.CONFIDENCE,
+        source_weights: Sequence[float] | None = None,
+        can_seed: npt.ArrayLike | None = None,
+        return_groups: bool = False,
+    ) -> Detections | tuple[Detections, list[list[int]]]:
+        """
+        Fuse the detections of several models or passes with Weighted Box Fusion.
+
+        Each positional argument is one source, such as one model or one test-time
+        augmentation pass. The inputs are concatenated, each detection is labelled
+        with the position of its input, and the result is
+        :meth:`~supervision.detection.core.Detections.with_fusion` with
+        `num_models` equal to the number of inputs. A cluster holds at most one
+        detection per input, and an input that found nothing, even an empty one,
+        still counts as a source that missed the object, which lowers the fused
+        confidence. To fuse a list, unpack it: `Detections.fuse(*detections_list)`.
+
+        Unlike :meth:`~supervision.detection.core.Detections.merge`, `fuse` keeps
+        only the fields that every nonempty input has and drops the others: if some
+        input has no mask, `tracker_id`, `class_id` or `confidence`, that field is
+        dropped from all of them. Only `data` keys present in every nonempty input
+        are kept. Compatible list and array values are combined as arrays, and
+        oriented corners use the first nonempty input's layout. When dense and
+        compact masks are mixed, the output uses compact masks without discarding
+        foreground. Collection metadata is retained only when every nonempty input
+        has the same value for the key. Fusion requires `confidence` and, unless
+        `class_agnostic=True`, `class_id`.
+
+        Args:
+            *detections: The detections of each source, at least one.
+            threshold: Overlap a detection must strictly exceed to join a cluster.
+                Keyword-only, like every argument after `*detections`.
+            class_agnostic: Whether to fuse detections of different classes together.
+            overlap_metric: Metric used to measure overlap in the selected geometry.
+            overlap_on: Geometry to measure overlap on; see
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+            box_weights: Member weighting, `"confidence"` or `"uniform"`.
+            source_weights: One positive finite weight per input, in the order of
+                the positional arguments, or `None`; see
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+            can_seed: One Boolean per detection across all inputs in argument
+                order, or `None` to let every detection seed. See
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+            return_groups: Whether to also return the input rows behind each fused
+                detection, numbered across all inputs in argument order. See
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+
+        Returns:
+            One fused detection per cluster, ordered by descending confidence. With
+                `return_groups=True`, a tuple of those detections and their groups.
+
+        Raises:
+            TypeError: If an argument is not a `Detections`, for example a list that
+                was not unpacked.
+            ValueError: If no detections are given, or in the cases that
+                :meth:`~supervision.detection.core.Detections.with_fusion` lists.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> model_a = sv.Detections(
+            ...     xyxy=np.array([[0, 0, 10, 10]], dtype=float),
+            ...     confidence=np.array([0.9]),
+            ...     class_id=np.array([0]),
+            ... )
+            >>> model_b = sv.Detections(
+            ...     xyxy=np.array([[1, 1, 11, 11], [50, 50, 60, 60]], dtype=float),
+            ...     confidence=np.array([0.8, 0.7]),
+            ...     class_id=np.array([0, 0]),
+            ... )
+            >>> fused = sv.Detections.fuse(model_a, model_b)
+            >>> fused.confidence.round(2).tolist()
+            [0.85, 0.35]
+            >>> fused = sv.Detections.fuse(*[model_a, model_b], threshold=0.6)
+            >>> fused.confidence.round(2).tolist()
+            [0.85, 0.35]
+            >>> fused, groups = sv.Detections.fuse(model_a, model_b, return_groups=True)
+            >>> groups
+            [[0, 1], [2]]
+
+            ```
+        """
+        if len(detections) == 0:
+            raise ValueError("fuse needs at least one Detections object.")
+        for position, item in enumerate(detections):
+            if not isinstance(item, Detections):
+                raise TypeError(
+                    "fuse takes Detections objects as positional arguments, got "
+                    f"{type(item).__name__} at position {position}. To fuse a list, "
+                    "unpack it with `Detections.fuse(*detections_list)`."
+                )
+        lengths = np.array([len(item) for item in detections])
+        sources = np.repeat(np.arange(len(detections)), lengths)
+
+        nonempty = [item for item in detections if len(item)]
+        keep_mask = all(item.mask is not None for item in nonempty)
+        keep_confidence = all(d.confidence is not None for d in nonempty)
+        keep_class_id = all(d.class_id is not None for d in nonempty)
+        keep_tracker_id = all(d.tracker_id is not None for d in nonempty)
+        shared_keys: set[str] = set()
+        if nonempty:
+            shared_keys = set.intersection(*(set(d.data) for d in nonempty))
+        array_keys = {
+            key
+            for key in shared_keys
+            if any(isinstance(d.data[key], np.ndarray) for d in nonempty)
+        }
+        oriented_shape = None
+        if ORIENTED_BOX_COORDINATES in shared_keys:
+            oriented_shape = np.asarray(
+                nonempty[0].data[ORIENTED_BOX_COORDINATES]
+            ).shape[1:]
+        metadata, _ = merge_metadata_lenient([d.metadata for d in nonempty])
+        aligned = []
+        for item in nonempty:
+            aligned_detections = copy(item)
+            if not keep_mask:
+                aligned_detections.mask = None
+            if not keep_confidence:
+                aligned_detections.confidence = None
+            if not keep_class_id:
+                aligned_detections.class_id = None
+            if not keep_tracker_id:
+                aligned_detections.tracker_id = None
+            aligned_detections.data = {
+                key: np.asarray(value) if key in array_keys else value
+                for key, value in item.data.items()
+                if key in shared_keys
+            }
+            if oriented_shape is not None:
+                corners = np.asarray(item.data[ORIENTED_BOX_COORDINATES])
+                if corners.shape[1:] not in ((8,), (4, 2)):
+                    raise ValueError(
+                        "Oriented box coordinates must have shape (N, 8) or (N, 4, 2)."
+                    )
+                aligned_detections.data[ORIENTED_BOX_COORDINATES] = corners.reshape(
+                    len(item), *oriented_shape
+                )
+            aligned_detections.metadata = metadata
+            aligned.append(aligned_detections)
+        # Keep the original call binding for subclasses with legacy overrides.
+        options: dict[str, Any] = {}
+        if can_seed is not None:
+            options["can_seed"] = can_seed
+        if return_groups:
+            options["return_groups"] = True
+        result: Detections | tuple[Detections, list[list[int]]] = cls.merge(
+            aligned
+        ).with_fusion(
+            threshold,
+            class_agnostic,
+            overlap_metric,
+            overlap_on,
+            len(detections),
+            sources,
+            box_weights,
+            source_weights,
+            **options,
+        )
+        return result
 
     def get_anchors_coordinates(self, anchor: Position) -> npt.NDArray[np.generic]:
         """Compute anchor-point coordinates for each detection.
@@ -2617,38 +2905,47 @@ class Detections:
             )
         # A 0-d integer array is a scalar index in NumPy, so it must keep the row
         # axis like an int; indexing with it directly would drop that axis.
-        if isinstance(index, (int, np.integer)) or (
-            isinstance(index, np.ndarray)
-            and index.ndim == 0
-            and np.issubdtype(index.dtype, np.integer)
-        ):
+        if _is_scalar_row_index(index):
             index = [int(index)]
         array_index = cast(
             slice | list[int] | npt.NDArray[np.integer | np.bool_], index
         )
+        # Slice indexing returns a view in NumPy and needs `.copy()` to guarantee
+        # independence from `self`; fancy/boolean indexing already returns a fresh
+        # owning array, so skipping the extra `.copy()` halves peak memory.
+        needs_copy = isinstance(array_index, slice)
+
+        def _own(arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
+            """Return an owning copy when slicing, viewing, or forwarding 0-D data."""
+            return (
+                arr.copy()
+                if (needs_copy or arr.ndim == 0 or arr.base is not None)
+                else arr
+            )
+
         data = {
-            key: value.copy() if isinstance(value, np.ndarray) else list(value)
+            key: _own(value) if isinstance(value, np.ndarray) else list(value)
             for key, value in get_data_item(self.data, array_index).items()
         }
         if isinstance(self.mask, CompactMask):
             mask = self.mask[cast(Any, array_index)]
         elif self.mask is not None:
-            mask = self.mask[cast(Any, array_index)].copy()
+            mask = _own(self.mask[cast(Any, array_index)])
         else:
             mask = None
         return Detections(
-            xyxy=self.xyxy[array_index].copy(),
+            xyxy=_own(self.xyxy[array_index]),
             mask=mask,
             confidence=(
-                self.confidence[array_index].copy()
+                _own(self.confidence[array_index])
                 if self.confidence is not None
                 else None
             ),
             class_id=(
-                self.class_id[array_index].copy() if self.class_id is not None else None
+                _own(self.class_id[array_index]) if self.class_id is not None else None
             ),
             tracker_id=(
-                self.tracker_id[array_index].copy()
+                _own(self.tracker_id[array_index])
                 if self.tracker_id is not None
                 else None
             ),
@@ -2911,26 +3208,20 @@ class Detections:
 
         The dense :attr:`~supervision.detection.core.Detections.mask` field
         (``NDArray[np.bool_]``) is converted to a
-        :class:`~supervision.detection.compact_mask.CompactMask` without changing
+        :class:`~supervision.detection.shapes.compact_mask.CompactMask` without changing
         mask pixels. When :attr:`~supervision.detection.core.Detections.mask` is
         already a
-        :class:`~supervision.detection.compact_mask.CompactMask` or is ``None``,
+        :class:`~supervision.detection.shapes.compact_mask.CompactMask` or is ``None``,
         the instance is returned unchanged.
 
-        Note:
-            The crop boundaries are set to the **full image dimensions**, not the
-            detector bounding box. No bbox-crop memory savings apply: the RLE
-            sparsity still reduces storage versus a dense array, but the
-            ``O(bbox_area)`` savings available from
-            ``from_inference(..., compact_masks=True)`` are absent here because
-            every crop spans the whole frame. Call
-            :meth:`~supervision.detection.compact_mask.CompactMask.repack` on the
-            resulting mask to tighten crops to their bounding boxes, at the cost
-            of potential pixel loss outside those boxes.
+        Each crop is bounded by the mask's foreground, preserving pixels
+        outside the detector box and retaining their original image coordinates.
+        Masks without foreground use a 1-by-1 background crop.
 
         Returns:
             A new :class:`~supervision.detection.core.Detections` instance with
-            ``mask`` set to a :class:`~supervision.detection.compact_mask.CompactMask`,
+            ``mask`` set to a
+            :class:`~supervision.detection.shapes.compact_mask.CompactMask`,
             or ``self``
             when conversion is not needed.
 
@@ -2952,22 +3243,15 @@ class Detections:
 
             ```
         """
-        from supervision.detection.compact_mask import CompactMask
+        from supervision.detection.shapes.compact_mask import CompactMask
 
         if self.mask is None or isinstance(self.mask, CompactMask):
             return self
         image_shape = (int(self.mask.shape[1]), int(self.mask.shape[2]))
-        full_image_xyxy = np.tile(
-            np.array(
-                [[0, 0, image_shape[1] - 1, image_shape[0] - 1]], dtype=np.float64
-            ),
-            (len(self), 1),
-        )
         new = self.__class__(
             xyxy=self.xyxy,
-            mask=CompactMask.from_dense(
+            mask=CompactMask._from_dense_tight(
                 masks=self.mask,
-                xyxy=full_image_xyxy,
                 image_shape=image_shape,
             ),
             confidence=self.confidence,
@@ -2997,7 +3281,9 @@ class Detections:
     ) -> npt.NDArray[np.floating]:
         """Stack xyxy + confidence (+ class_id) for NMS/NMM/Soft-NMS dispatch.
 
-        Callers must already have verified `self.confidence is not None`.
+        Integer class IDs are stacked as their dense ranks, which the kernels compare
+        exactly as they would the IDs, while the stacked dtype stays the one the IDs
+        give. Callers must already have verified `self.confidence is not None`.
         """
         categories = self._resolve_nms_categories(class_agnostic, operation_name)
         confidence = cast(np.ndarray, self.confidence).reshape(-1, 1)
@@ -3006,22 +3292,27 @@ class Detections:
                 npt.NDArray[np.floating],
                 np.hstack((self.xyxy, confidence)),
             )
-        return cast(
-            npt.NDArray[np.floating],
-            np.hstack((self.xyxy, confidence, categories.reshape(-1, 1))),
-        )
+        predictions = np.hstack((self.xyxy, confidence, categories.reshape(-1, 1)))
+        if np.issubdtype(categories.dtype, np.integer):
+            # Float64 rounds 64-bit IDs above 2**53, so distinct classes could
+            # compare equal. Ranks stay below the detection count and below the
+            # distinct values of the ID dtype, so the stacked float holds them.
+            predictions[:, -1] = np.unique(categories, return_inverse=True)[1]
+        return cast(npt.NDArray[np.floating], predictions)
 
     def with_nms(
         self,
         threshold: float = 0.5,
         class_agnostic: bool = False,
-        overlap_metric: OverlapMetric = OverlapMetric.IOU,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
     ) -> Detections:
         """Performs non-max suppression on detection set.
 
         Dispatch order: (1) if mask data present, IoU mask is used; (2) else if
         oriented-box coordinates (``data[ORIENTED_BOX_COORDINATES]``) present,
         oriented-box IoU is used; (3) otherwise, axis-aligned box IoU is used.
+        Pass `overlap_on` to choose the geometry explicitly.
 
         Args:
             threshold: The intersection-over-union threshold
@@ -3032,15 +3323,30 @@ class Detections:
                 will be ignored. Defaults to False.
             overlap_metric: Metric used to compute the degree of
                 overlap between pairs of masks or boxes (e.g., IoU, IoS).
+            overlap_on: Geometry to measure overlap on: `"box"` uses the
+                oriented box when `data["xyxyxyxy"]` is present and the
+                axis-aligned box otherwise, ignoring masks (they are carried
+                through); `"mask"` uses the masks. `None` (default) picks the
+                richest geometry present: mask, then oriented box, then box.
 
         Returns:
             A new Detections object containing the subset of detections
-                after non-maximum suppression.
+                after non-maximum suppression. Empty input is returned unchanged
+                after validating the `overlap_on` value.
 
         Raises:
-            ValueError: If `confidence` is None and class_agnostic is False.
+            ValueError: If `confidence` is None.
             ValueError: If `class_id` is None and class_agnostic is False.
+            ValueError: If `overlap_on` is not a valid value, or is `"mask"`
+                and nonempty detections have no mask.
+
+        Warns:
+            SupervisionWarnings: If any confidence score is NaN. Passing NaN
+                scores is deprecated in `0.33.0` and will raise `ValueError`
+                from `0.36.0`. Remove or replace NaN scores.
         """
+        overlap_on = None if overlap_on is None else OverlapOn.from_value(overlap_on)
+
         if len(self) == 0:
             return self
 
@@ -3049,31 +3355,10 @@ class Detections:
                 "Detections confidence must be given for NMS to be executed."
             )
 
-        if self.mask is not None:
-            predictions = self._build_nms_predictions(class_agnostic, "NMS")
-            indices = mask_non_max_suppression(
-                predictions=predictions,
-                masks=self.mask,
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
-        elif ORIENTED_BOX_COORDINATES in self.data:
-            predictions = self._build_nms_predictions(class_agnostic, "NMS")
-            indices = oriented_box_non_max_suppression(
-                predictions=predictions,
-                oriented_boxes=np.asarray(self.data[ORIENTED_BOX_COORDINATES]),
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
-        else:
-            categories = self._resolve_nms_categories(class_agnostic, "NMS")
-            indices = _box_non_max_suppression_from_arrays(
-                boxes=self.xyxy,
-                scores=self.confidence,
-                categories=categories,
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
+        strategy = resolve_overlap_strategy(self, overlap_on)
+        indices = strategy.nms_keep_mask(
+            self, class_agnostic, threshold, overlap_metric
+        )
 
         return self.select(indices)
 
@@ -3082,18 +3367,23 @@ class Detections:
         sigma: float = 0.5,
         class_agnostic: bool = False,
         score_threshold: float | None = None,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
     ) -> Detections:
         """Performs Gaussian Soft Non-Maximum Suppression on detection set.
 
-        Dispatch order: (1) if mask data present, IoU mask is used; (2) else if
-        oriented-box coordinates (``data[ORIENTED_BOX_COORDINATES]``) present,
-        oriented-box IoU is used; (3) otherwise, axis-aligned box IoU is used.
+        By default, overlap is measured on masks, then oriented boxes if present,
+        then axis-aligned boxes. Pass `overlap_on` to choose the geometry explicitly.
 
         Unlike :meth:`~supervision.detection.core.Detections.with_nms`, which
         discards overlapping detections outright,
         Soft-NMS keeps every detection and instead rescales its confidence by
-        `score *= exp(-iou**2 / sigma)` for each higher-scoring, same-category
-        overlap. By default (`score_threshold=None`) nothing is dropped — the
+        `score *= exp(-overlap**2 / sigma)` for each same-category detection with
+        positive overlap that is selected before it. Detections are selected one
+        at a time by highest current score, so of two equal scores the one
+        selected first decays the other. The selected `overlap_metric` supplies
+        the overlap value and
+        defaults to IoU. By default (`score_threshold=None`) nothing is dropped — the
         method only rescales confidence, despite the "suppression" name; pass
         `score_threshold` to additionally filter the decayed scores into a real
         subset, matching
@@ -3114,17 +3404,32 @@ class Detections:
                 `None` (default), all detections are
                 kept, with their confidence rescaled in place on the returned
                 copy.
+            overlap_metric: Metric used to compute the degree of
+                overlap between pairs of masks or boxes (e.g., IoU, IoS).
+            overlap_on: Geometry to measure overlap on: `"box"` uses the
+                oriented box when `data["xyxyxyxy"]` is present and the
+                axis-aligned box otherwise, ignoring masks (they are carried
+                through); `"mask"` uses the masks. `None` (default) picks the
+                richest geometry present: mask, then oriented box, then box.
 
         Returns:
             A new Detections object with decayed confidence scores and,
                 if `score_threshold` is given, filtered to a real subset.
                 The original :class:`~supervision.detection.core.Detections`
-                instance is never modified.
+                instance is never modified. Empty input is returned unchanged
+                after validating the `overlap_on` value.
 
         Raises:
             ValueError: If `confidence` is None.
             ValueError: If `class_id` is None and class_agnostic is False.
             ValueError: If `sigma` is not greater than `0`.
+            ValueError: If `overlap_on` is not a valid value, or is `"mask"`
+                and nonempty detections have no mask.
+
+        Warns:
+            SupervisionWarnings: If any confidence score is NaN. Passing NaN
+                scores is deprecated in `0.33.0` and will raise `ValueError`
+                from `0.36.0`. Remove or replace NaN scores.
 
         Example:
             Two identical boxes show that Soft-NMS decays the lower score but
@@ -3148,6 +3453,8 @@ class Detections:
 
             ```
         """
+        overlap_on = None if overlap_on is None else OverlapOn.from_value(overlap_on)
+
         if len(self) == 0:
             return self
 
@@ -3156,28 +3463,10 @@ class Detections:
                 "Detections confidence must be given for Soft-NMS to be executed."
             )
 
-        if self.mask is not None:
-            predictions = self._build_nms_predictions(class_agnostic, "Soft-NMS")
-            decayed_confidence = mask_soft_non_max_suppression(
-                predictions=predictions,
-                masks=self.mask,
-                sigma=sigma,
-            )
-        elif ORIENTED_BOX_COORDINATES in self.data:
-            predictions = self._build_nms_predictions(class_agnostic, "Soft-NMS")
-            decayed_confidence = oriented_box_soft_non_max_suppression(
-                predictions=predictions,
-                oriented_boxes=np.asarray(self.data[ORIENTED_BOX_COORDINATES]),
-                sigma=sigma,
-            )
-        else:
-            categories = self._resolve_nms_categories(class_agnostic, "Soft-NMS")
-            decayed_confidence = _box_soft_non_max_suppression_from_arrays(
-                boxes=self.xyxy,
-                scores=self.confidence,
-                categories=categories,
-                sigma=sigma,
-            )
+        strategy = resolve_overlap_strategy(self, overlap_on)
+        decayed_confidence = strategy.soft_nms_confidence(
+            self, class_agnostic, sigma, overlap_metric
+        )
 
         result = self.select(np.arange(len(self)))
         result.confidence = decayed_confidence
@@ -3190,13 +3479,15 @@ class Detections:
         self,
         threshold: float = 0.5,
         class_agnostic: bool = False,
-        overlap_metric: OverlapMetric = OverlapMetric.IOU,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
     ) -> Detections:
         """
         Perform non-maximum merging on the current set of object detections.
         Dispatch order: (1) if mask data present, IoU mask is used; (2) else if
         oriented-box coordinates (``data[ORIENTED_BOX_COORDINATES]``) present,
         oriented-box IoU is used; (3) otherwise, axis-aligned box IoU is used.
+        Pass `overlap_on` to choose the geometry explicitly.
 
         Merged axis-aligned boxes use the common dtype of their coordinates.
         Integer dtypes are retained and floating dtypes widen to at least
@@ -3204,8 +3495,9 @@ class Detections:
         unchanged before stacking; the final array follows NumPy's common dtype
         promotion, which can round integer coordinates when promoted to float.
 
-        Compact masks remain compressed while forming candidate and output unions;
-        no full-image mask stack is allocated for merging. Overlap evaluation still
+        Compact masks stay compact as inputs and outputs, and no full-image mask
+        stack is allocated for merging. A temporary bbox-local dense canvas of up
+        to 16 Mi pixels may be allocated for the union. Overlap evaluation still
         decodes overlapping mask crops.
 
         Args:
@@ -3216,28 +3508,61 @@ class Detections:
                 will be ignored. Defaults to False.
             overlap_metric: Metric used to compute the degree of
                 overlap between pairs of masks or boxes (e.g., IoU, IoS).
+            overlap_on: Geometry to measure overlap on: `"box"` uses the
+                oriented box when `data["xyxyxyxy"]` is present and the
+                axis-aligned box otherwise, ignoring masks for overlap (the
+                masks of a merge group are still unioned); `"mask"` uses the
+                masks. `None` (default) picks the richest geometry present:
+                mask, then oriented box, then box.
 
         Returns:
             A new Detections object containing the subset of detections
-                after non-maximum merging.
+                after non-maximum merging. Empty input is returned unchanged
+                after validating the `overlap_on` value.
 
         Note:
             For detections carrying oriented bounding box data
             (``data[ORIENTED_BOX_COORDINATES]``), each merge group's output OBB
             is the tightest rectangle at the winner's orientation enclosing all
             corners contributed by every detection in the group. The winner is
-            the highest-confidence detection in the group. The axis-aligned
-            ``xyxy`` field is updated to the tight bounding box of that rect.
+            the highest-confidence detection in the group. The output corners
+            keep the winner's layout: `(N, 4, 2)` or flat `(N, 8)`. The
+            axis-aligned ``xyxy`` field is updated to the tight bounding box of
+            that rect.
             For zero-rotation OBBs this equals the axis-aligned union exactly;
             for rotated OBBs the merged rect inherits the winner's rotation angle.
             Groups of size 1 keep the original OBB unchanged.
+            Native Inference OBBs (`data["native_obb"]`) instead retain the exact
+            highest-confidence contributor, including its ordered geometry,
+            front, confidence and identity. Equal-confidence ties keep one
+            tied contributor unchanged; which one is not guaranteed. Opposite
+            fronts can localize the same footprint; this policy
+            selects one observed front and does not assert directional agreement.
+            Conflicting class heading capabilities are rejected.
 
         Raises:
             ValueError: If `confidence` is None.
             ValueError: If `class_id` is None and class_agnostic is False.
+            ValueError: If `overlap_on` is not a valid value, or is `"mask"`
+                and nonempty detections have no mask.
+            ValueError: If oriented boxes have a shape other than `(N, 4, 2)`
+                or `(N, 8)` when used for overlap or merged in an ordinary group.
+            ValueError: If a merge group of two or more overlapping detections
+                contains native Inference OBB rows (`data["native_obb"]`) and
+                mixes them with ordinary rows, lacks `data["xyxyxyxy"]` or
+                `data["heading"]`, has no `class_id` (required for native groups
+                even when `class_agnostic=True`), or gives one `class_id`
+                conflicting heading capabilities.
+
+        Warns:
+            SupervisionWarnings: If any confidence score is NaN. Passing NaN
+                scores is deprecated in `0.33.0` and will raise `ValueError`
+                from `0.36.0`. Remove or replace NaN scores.
 
         ![non-max-merging](https://media.roboflow.com/supervision-docs/non-max-merging.png){ align=center width="800" }
         """  # noqa: E501 // docs
+        overlap_on = None if overlap_on is None else OverlapOn.from_value(overlap_on)
+
         if len(self) == 0:
             return self
 
@@ -3246,31 +3571,10 @@ class Detections:
                 "Detections confidence must be given for NMM to be executed."
             )
 
-        if self.mask is not None:
-            predictions = self._build_nms_predictions(class_agnostic, "NMM")
-            merge_groups = mask_non_max_merge(
-                predictions=predictions,
-                masks=self.mask,
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
-        elif ORIENTED_BOX_COORDINATES in self.data:
-            predictions = self._build_nms_predictions(class_agnostic, "NMM")
-            merge_groups = oriented_box_non_max_merge(
-                predictions=predictions,
-                oriented_boxes=np.asarray(self.data[ORIENTED_BOX_COORDINATES]),
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
-        else:
-            categories = self._resolve_nms_categories(class_agnostic, "NMM")
-            merge_groups = _box_non_max_merge_from_arrays(
-                boxes=self.xyxy,
-                scores=self.confidence,
-                categories=categories,
-                iou_threshold=threshold,
-                overlap_metric=overlap_metric,
-            )
+        strategy = resolve_overlap_strategy(self, overlap_on)
+        merge_groups = strategy.nmm_groups(
+            self, class_agnostic, threshold, overlap_metric
+        )
 
         result: list[Detections] = []
         for merge_group in merge_groups:
@@ -3278,6 +3582,711 @@ class Detections:
             result.append(_merge_detection_group(group))
 
         return Detections.merge(result)
+
+    @overload
+    def with_fusion(
+        self,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        num_models: int | None = ...,
+        sources: npt.ArrayLike | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: npt.ArrayLike | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        *,
+        return_groups: Literal[False] = ...,
+    ) -> Detections: ...
+
+    @overload
+    def with_fusion(
+        self,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        num_models: int | None = ...,
+        sources: npt.ArrayLike | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: npt.ArrayLike | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        *,
+        return_groups: Literal[True],
+    ) -> tuple[Detections, list[list[int]]]: ...
+
+    @overload
+    def with_fusion(
+        self,
+        threshold: float = ...,
+        class_agnostic: bool = ...,
+        overlap_metric: OverlapMetric | str = ...,
+        overlap_on: OverlapOn | str | None = ...,
+        num_models: int | None = ...,
+        sources: npt.ArrayLike | None = ...,
+        box_weights: FusionBoxWeights | str = ...,
+        source_weights: npt.ArrayLike | None = ...,
+        can_seed: npt.ArrayLike | None = ...,
+        *,
+        return_groups: bool,
+    ) -> Detections | tuple[Detections, list[list[int]]]: ...
+
+    def with_fusion(
+        self,
+        threshold: float = 0.5,
+        class_agnostic: bool = False,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
+        num_models: int | None = None,
+        sources: npt.ArrayLike | None = None,
+        box_weights: FusionBoxWeights | str = FusionBoxWeights.CONFIDENCE,
+        source_weights: npt.ArrayLike | None = None,
+        can_seed: npt.ArrayLike | None = None,
+        *,
+        return_groups: bool = False,
+    ) -> Detections | tuple[Detections, list[list[int]]]:
+        """
+        Fuse overlapping detections with Weighted Box Fusion (WBF).
+
+        Unlike :meth:`~supervision.detection.core.Detections.with_nms`, which
+        discards overlapping detections, and
+        :meth:`~supervision.detection.core.Detections.with_nmm`, which unions
+        their boxes (for native oriented boxes it keeps the highest-confidence
+        observed box instead), WBF replaces each cluster of
+        overlapping detections with one detection whose box is the
+        confidence-weighted average of the cluster and whose confidence is the
+        cluster's mean confidence. By default every detection contributes, which
+        typically improves box localization when combining several models or
+        test-time augmentations. Based on Solovyev et al., "Weighted Boxes
+        Fusion: Ensembling boxes from different object detection models" (2019).
+
+        Detections are clustered within their class (across all of them when
+        `class_agnostic=True`). They are visited in descending confidence order
+        and compared with each cluster's current fused geometry. A detection
+        joins the cluster with the highest overlap when that overlap is strictly
+        greater than `threshold`. Otherwise it starts a new cluster if eligible
+        to seed, or is omitted. As the fused geometry changes, a detection can
+        join a cluster even if its
+        overlap with the highest-confidence member alone is too low.
+
+        !!! warning
+
+            The fused confidence is the mean of the cluster, not its maximum, so it
+            can be lower than the best detection's confidence. For example, `0.95`
+            fused with an overlapping `0.15` gives `0.55`, where
+            :meth:`~supervision.detection.core.Detections.with_nms` would keep
+            `0.95`. Revisit a confidence filter tuned for NMS before switching.
+
+        Each fused detection takes its `class_id`, `tracker_id` and `data` from
+        the cluster's highest-confidence member (the first one on ties). Fused
+        detections come back ordered by descending confidence. Ties follow class
+        ID and then cluster creation order, or just cluster creation order with
+        `class_agnostic=True`.
+
+        Detections that carry masks are fused by mask overlap (`overlap_on=None` or
+        `"mask"`): each detection is compared with the current fused mask of every
+        cluster. A pixel is kept when its effective vote weight reaches half the
+        cluster's total. Ties keep the pixel, and members of all-zero clusters vote
+        equally. The winner's mask is used if no pixel survives. Under default
+        weighting, with no source weights, two members of unequal confidence give
+        the winner's mask, and equal confidence gives their union. The fused `xyxy`
+        averages the members' boxes using the same effective weights. A singleton
+        cluster keeps its seed's mask and `xyxy`. This extends published WBF,
+        which fuses boxes only. With `overlap_on="box"` clustering uses box overlap
+        and a fused detection carries
+        the union of its members' masks, as
+        :meth:`~supervision.detection.core.Detections.with_nmm` does.
+
+        Detections that carry oriented boxes (`data["xyxyxyxy"]`) are fused as
+        oriented boxes: overlap is measured between the rotated boxes, and each
+        cluster is fused in the frame of its highest-confidence member, whose first
+        edge gives the x axis. Every member's corners are projected onto that frame
+        and the fused box is the rectangle whose per-axis extremes are the
+        confidence-weighted means of the members' extremes, rotated back. The fused
+        corners go to `data["xyxyxyxy"]` in the input's layout (`(N, 4, 2)` or
+        `(N, 8)`) as float64, and `xyxy` is their envelope. A singleton cluster
+        keeps its seed's corners and `xyxy` to the precision of their
+        output dtypes. Its overlap is computed from the rotated polygons after
+        rounding their local corner coordinates to float32, so a detection
+        whose overlap sits
+        within rounding of `threshold` can cluster differently from the
+        axis-aligned path.
+
+        Fusion evaluates coordinates and scores as float64, and counts mask
+        votes exactly for those scores. The fused `xyxy` and `confidence` use the dtype
+        that stacking `xyxy`, `confidence` and, unless `class_agnostic=True`,
+        `class_id` into one array would give, widened to at least float32; a
+        float32 input with `class_agnostic=True` therefore stays float32 and
+        integer boxes become floating point.
+
+        To fuse the output of several models or test-time augmentation passes, use
+        :meth:`~supervision.detection.core.Detections.fuse`, which labels each
+        input as a source. To concatenate the inputs yourself, pass each row's
+        source as `sources` and the number of sources as `num_models`. With
+        `sources` a cluster holds at most one detection per source, so a source
+        that predicts several near-copies of one object counts once, and the fused
+        confidence is the sum of the members' confidences over `num_models`: a
+        source that missed the object counts as zero. Without `sources`, `T` counts
+        detections and the confidence of a cluster larger than `num_models` is the
+        plain mean.
+
+        Args:
+            threshold: Overlap a detection must strictly exceed to join a cluster,
+                measured against its current fused mask or box. Defaults to 0.5.
+            class_agnostic: Whether to fuse detections of different classes
+                together. If True, `class_id` is ignored. Defaults to False.
+            overlap_metric: Metric used to measure overlap in the selected
+                geometry (e.g., IoU or IoS).
+            overlap_on: Geometry to measure overlap on. `"box"` fuses the detections'
+                own boxes (oriented when oriented-box coordinates are present,
+                else axis-aligned) and ignores masks for overlap. `"mask"` fuses by
+                mask overlap. `None` (default) picks the richest geometry present.
+            num_models: Number of models (or test-time augmentations) whose
+                detections were concatenated. When set, each fused confidence is
+                multiplied by `min(T, num_models) / num_models`, where `T` is the
+                number of detections in the cluster, so a box predicted by only
+                some of the models is demoted. Without `sources`, `T` counts
+                detections, not distinct models. Defaults to `None`, which keeps
+                the plain mean. Required when `sources` is given.
+            sources: One integer id per detection naming the model or pass that
+                produced it, each in `[0, num_models)`. A detection can join a
+                cluster only if the cluster holds no detection of its source, which
+                is checked before the best overlap is picked. Defaults to `None`.
+            box_weights: How the members of a cluster are weighted in the fused
+                geometry and, for masks, in the vote: `"confidence"` by their
+                confidence (the Weighted Box Fusion paper's rule), or `"uniform"`
+                equally before any source weighting. The confidence formula for a
+                fixed cluster is the same either way, but moving the running
+                geometry can change which detections join. Accepts a
+                :class:`~supervision.detection.overlap.nms.FusionBoxWeights` member or
+                its string.
+            source_weights: One positive finite weight per source id, indexed by id,
+                with `len(source_weights) == num_models`; requires `sources`. A
+                member counts in the fused geometry and vote in proportion to its
+                confidence (or equally with `box_weights="uniform"`) times the
+                weight of its source, and the fused confidence is the weighted sum
+                of the members' confidences over the sum of all source weights, so
+                a source that missed the object still counts. The largest weight
+                can be at most `2**100` times the smallest. Equal weights give the
+                same result as none. Defaults to `None`.
+            can_seed: One value per detection indicating whether it may start a
+                cluster. For nonempty input, `np.asarray(can_seed)` must infer a
+                one-dimensional array with Boolean dtype. Detections are
+                visited in descending confidence order. A non-seed joins a cluster
+                if one qualifies at its turn and is otherwise left out. Use the
+                mask when only detections above a score cutoff can seed, such as
+                in test-time augmentation. Lower-confidence rows still contribute
+                to any clusters they join. For
+                axis-aligned boxes, this can speed up workloads where most late
+                rows match no cluster. A fused confidence is never above its
+                seed's, up to rounding, so a cluster that a row below a score
+                threshold would have started
+                could not have passed that threshold. Because the clusters
+                that low rows would have started are absent, a low row can join a
+                different cluster than without the mask, so results for two masks
+                need not agree on the clusters both keep. Defaults to `None`,
+                which lets every detection seed.
+            return_groups: Whether to also return the rows behind each fused
+                detection, as
+                :meth:`~supervision.detection.core.Detections.fusion_groups` does,
+                from the same clustering run. Keyword-only. Defaults to False.
+
+        Returns:
+            A new Detections object with one detection per cluster, so a
+                detection left out through `can_seed` is in none. Empty input is
+                returned unchanged after validating the arguments. With
+                `return_groups=True`, a tuple of those detections and a list whose
+                item `i` holds the input rows fused into row `i`, empty for empty
+                input.
+
+        Raises:
+            ValueError: If `confidence` is None.
+            ValueError: If `class_id` is None and `class_agnostic` is False.
+            ValueError: If boxes have unordered or nonfinite coordinates, scores
+                are negative or nonfinite, or class-aware IDs are nonfinite.
+            ValueError: If `threshold` is not within the closed range from 0 to 1.
+            ValueError: If `num_models` is not `None` and not a positive integer.
+            ValueError: If `overlap_on` or `box_weights` is not a valid value, or
+                `overlap_on` is `"mask"` and nonempty detections have no mask.
+            ValueError: If `sources` is not one integer id in `[0, num_models)` per
+                detection or is given without `num_models`, or `source_weights` is
+                given without `sources`, or is not one finite positive weight per
+                source within the allowed ratio.
+            ValueError: If `can_seed` does not have one value per detection in one
+                dimension, or its inferred dtype is not Boolean for nonempty input.
+            ValueError: If oriented-box coordinates do not have shape `(N, 4, 2)` or
+                `(N, 8)`, or have nonfinite values.
+            ValueError: If the detections carry both masks and oriented-box
+                coordinates.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array([[0, 0, 10, 10], [1, 1, 11, 11]], dtype=float),
+            ...     confidence=np.array([0.9, 0.8]),
+            ...     class_id=np.array([0, 0]),
+            ... )
+            >>> fused = detections.with_fusion(threshold=0.5)
+            >>> len(fused)
+            1
+            >>> fused.confidence.round(2).tolist()
+            [0.85]
+            >>> fused.xyxy.round(2).tolist()
+            [[0.47, 0.47, 10.47, 10.47]]
+
+            ```
+
+            Fuse two models. The second box was predicted by only one model, so
+            its confidence is halved:
+
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> model_a = sv.Detections(
+            ...     xyxy=np.array([[0, 0, 10, 10]], dtype=float),
+            ...     confidence=np.array([0.9]),
+            ...     class_id=np.array([0]),
+            ... )
+            >>> model_b = sv.Detections(
+            ...     xyxy=np.array([[1, 1, 11, 11], [50, 50, 60, 60]], dtype=float),
+            ...     confidence=np.array([0.8, 0.7]),
+            ...     class_id=np.array([0, 0]),
+            ... )
+            >>> ensemble = sv.Detections.merge([model_a, model_b])
+            >>> fused = ensemble.with_fusion(num_models=2)
+            >>> fused.confidence.round(2).tolist()
+            [0.85, 0.35]
+
+            ```
+
+            Label each detection with its model through `sources`. The first model
+            also predicted a near-copy at `0.05`, which cannot join the cluster that
+            already holds that model's box, so it stays apart and counts for one
+            model out of two:
+
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array(
+            ...         [[0, 0, 10, 10], [0, 0, 10, 10], [1, 1, 11, 11]], dtype=float
+            ...     ),
+            ...     confidence=np.array([0.9, 0.05, 0.8]),
+            ...     class_id=np.array([0, 0, 0]),
+            ... )
+            >>> fused = detections.with_fusion(sources=[0, 0, 1], num_models=2)
+            >>> fused.confidence.round(3).tolist()
+            [0.85, 0.025]
+
+            ```
+
+            Fuse masks. Two members of unequal confidence give the winner's mask:
+
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> masks = np.zeros((2, 8, 8), dtype=bool)
+            >>> masks[0, 0:4, 0:4] = True
+            >>> masks[1, 0:4, 1:5] = True
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array([[0, 0, 3, 3], [1, 0, 4, 3]], dtype=float),
+            ...     mask=masks,
+            ...     confidence=np.array([0.9, 0.6]),
+            ...     class_id=np.array([0, 0]),
+            ... )
+            >>> fused = detections.with_fusion()
+            >>> len(fused), bool((fused.mask[0] == masks[0]).all())
+            (1, True)
+
+            ```
+
+            Fuse oriented boxes. The fused corners go to `data["xyxyxyxy"]`:
+
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> corners = np.array(
+            ...     [
+            ...         [[0, 0], [10, 0], [10, 10], [0, 10]],
+            ...         [[1, 0], [11, 0], [11, 10], [1, 10]],
+            ...     ],
+            ...     dtype=float,
+            ... )
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array([[0, 0, 10, 10], [1, 0, 11, 10]], dtype=float),
+            ...     confidence=np.array([0.9, 0.6]),
+            ...     class_id=np.array([0, 0]),
+            ...     data={"xyxyxyxy": corners},
+            ... )
+            >>> fused = detections.with_fusion()
+            >>> fused.data["xyxyxyxy"].round(2).tolist()
+            [[[0.4, 0.0], [10.4, 0.0], [10.4, 10.0], [0.4, 10.0]]]
+
+            ```
+
+            Let only detections above a confidence start a cluster. The second
+            detection still counts in the first cluster, and the third, which
+            matches no cluster, is left out:
+
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array(
+            ...         [[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]], dtype=float
+            ...     ),
+            ...     confidence=np.array([0.9, 0.2, 0.3]),
+            ...     class_id=np.array([0, 0, 0]),
+            ... )
+            >>> can_seed = detections.confidence > 0.5
+            >>> detections.with_fusion(can_seed=can_seed).confidence.round(2).tolist()
+            [0.55]
+            >>> fused, groups = detections.with_fusion(
+            ...     can_seed=can_seed, return_groups=True
+            ... )
+            >>> groups
+            [[0, 1]]
+
+            ```
+        """
+        clusters = self._fusion_clusters(
+            threshold,
+            class_agnostic,
+            overlap_metric,
+            overlap_on,
+            num_models,
+            sources,
+            box_weights,
+            source_weights,
+            can_seed,
+        )
+        if clusters is None:
+            return (self, []) if return_groups else self
+        fused_geometry, fused_confidence, labels, cluster_masks = clusters
+
+        # The winner of a cluster is its first member in stable descending
+        # confidence order, which is also the member that seeds the cluster in the
+        # fusion kernel.
+        visit_order = self._fusion_visit_order()
+        visit_order = visit_order[labels[visit_order] >= 0]
+        _, first_visited = np.unique(labels[visit_order], return_index=True)
+        winner_rows = visit_order[first_visited]
+
+        if cluster_masks is not None:
+            if type(self) is Detections:
+                # The painter builds the mask result from the original source.
+                without_mask = copy(self)
+                without_mask.mask = None
+                result = without_mask.select(winner_rows)
+            else:
+                result = self.select(winner_rows)
+            result.mask = _paint_fused_masks(
+                cast(npt.NDArray[Any] | CompactMask, self.mask),
+                winner_rows,
+                cluster_masks,
+            )
+        else:
+            result = self._select_winners_with_united_masks(winner_rows, labels)
+        if fused_geometry.ndim == 3:
+            self._set_fused_oriented_boxes(
+                result, fused_geometry, winner_rows, labels, fused_confidence.dtype
+            )
+        else:
+            result.xyxy = fused_geometry
+        result.confidence = fused_confidence
+        if return_groups:
+            return result, self._fusion_member_rows(labels, len(fused_confidence))
+        return result
+
+    def _fusion_visit_order(self) -> npt.NDArray[np.intp]:
+        """Return the rows in the order fusion visits them: stable, best first.
+
+        Returns:
+            Row indices sorted by descending confidence, input order on ties.
+        """
+        confidence = cast(npt.NDArray[Any], self.confidence)
+        return np.argsort(-confidence.astype(np.float64), kind="stable")
+
+    def _fusion_clusters(
+        self,
+        threshold: float,
+        class_agnostic: bool,
+        overlap_metric: OverlapMetric | str,
+        overlap_on: OverlapOn | str | None,
+        num_models: int | None,
+        sources: npt.ArrayLike | None,
+        box_weights: FusionBoxWeights | str,
+        source_weights: npt.ArrayLike | None,
+        can_seed: npt.ArrayLike | None,
+    ) -> (
+        tuple[
+            npt.NDArray[Any], npt.NDArray[Any], npt.NDArray[np.int64], list[Any] | None
+        ]
+        | None
+    ):
+        """Validate the fusion arguments and cluster the detections.
+
+        Shared by :meth:`~supervision.detection.core.Detections.with_fusion` and
+        :meth:`~supervision.detection.core.Detections.fusion_groups`, so both see
+        the same validation and clusters.
+
+        Args:
+            threshold: Overlap a detection must strictly exceed to join a cluster.
+            class_agnostic: Whether class ids are ignored.
+            overlap_metric: Metric used to measure overlap.
+            overlap_on: Geometry to measure overlap on, or `None` for the richest.
+            num_models: Number of sources, or `None`.
+            sources: Source id of each detection, or `None`.
+            box_weights: Member weighting in the fused geometry.
+            source_weights: Weight of each source id, or `None`.
+            can_seed: Whether each detection may start a cluster, or `None`.
+
+        Returns:
+            `None` for empty detections, otherwise the fused geometry, the fused
+                confidence, the fused row of each detection and the fused masks.
+
+        Raises:
+            ValueError: If any argument or the detections are invalid for fusion.
+        """
+        overlap_on = None if overlap_on is None else OverlapOn.from_value(overlap_on)
+        _validate_iou_threshold(threshold)
+        _validate_num_models(num_models)
+        overlap_metric = OverlapMetric.from_value(overlap_metric)
+        box_weights = FusionBoxWeights.from_value(box_weights)
+        if sources is not None and num_models is None:
+            raise ValueError(
+                "num_models is required when sources is given: pass the number of "
+                "sources, which can exceed the number of distinct ids when a source "
+                "returned nothing."
+            )
+        source_ids, weights = _prepare_fusion_sources(
+            sources, source_weights, num_models, len(self)
+        )
+
+        seeds = _validate_can_seed(can_seed, len(self))
+
+        if len(self) == 0:
+            return None
+
+        if self.confidence is None:
+            raise ValueError(
+                "Detections confidence must be given for fusion to be executed."
+            )
+        if self.mask is not None and ORIENTED_BOX_COORDINATES in self.data:
+            raise ValueError(
+                "with_fusion cannot fuse detections that carry both masks and "
+                "oriented boxes; drop the masks or `data['xyxyxyxy']` first."
+            )
+
+        strategy = resolve_overlap_strategy(self, overlap_on)
+        return strategy.fusion_clusters(
+            self,
+            class_agnostic,
+            threshold,
+            overlap_metric,
+            num_models,
+            source_ids,
+            box_weights,
+            weights,
+            seeds,
+        )
+
+    def fusion_groups(
+        self,
+        threshold: float = 0.5,
+        class_agnostic: bool = False,
+        overlap_metric: OverlapMetric | str = OverlapMetric.IOU,
+        overlap_on: OverlapOn | str | None = None,
+        num_models: int | None = None,
+        sources: npt.ArrayLike | None = None,
+        box_weights: FusionBoxWeights | str = FusionBoxWeights.CONFIDENCE,
+        source_weights: npt.ArrayLike | None = None,
+        can_seed: npt.ArrayLike | None = None,
+    ) -> list[list[int]]:
+        """
+        Return the input row indexes grouped into each fused detection.
+
+        Takes the same clustering arguments as
+        :meth:`~supervision.detection.core.Detections.with_fusion` (excluding
+        `return_groups`) and clusters detections the same way, so `groups[i]` holds
+        the rows of this object that
+        became row `i` of the fused result. Use it to combine the members yourself,
+        for example to vote the masks of a cluster at another resolution. When you
+        also need the fused detections, call
+        :meth:`~supervision.detection.core.Detections.with_fusion` with
+        `return_groups=True` to cluster once for both.
+
+        Each group starts with the cluster's highest-confidence member, the one
+        whose `class_id`, `tracker_id` and `data` the fused detection takes, then
+        lists the other members in the order fusion visits them: descending
+        confidence, input order on ties. This differs from the groups of
+        :func:`~supervision.detection.overlap.nms.box_non_max_merge`, which orders by
+        class and seed confidence and does not specify an input order for ties.
+        Fusion groups follow the order of the fused rows by descending confidence.
+
+        Args:
+            threshold: Overlap a detection must strictly exceed to join a cluster.
+            class_agnostic: Whether to cluster detections of different classes
+                together. If True, `class_id` is ignored.
+            overlap_metric: Metric used to measure overlap in the selected geometry.
+            overlap_on: Geometry to measure overlap on; see
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+            num_models: Number of sources; required when `sources` is given.
+            sources: One integer id per detection naming the model or pass that
+                produced it; a cluster holds at most one detection per source.
+            box_weights: Member weighting, `"confidence"` or `"uniform"`.
+            source_weights: One positive weight per source id; requires `sources`.
+            can_seed: One Boolean per detection indicating whether it may start a
+                cluster, as in
+                :meth:`~supervision.detection.core.Detections.with_fusion`.
+                A row left out is in no group.
+
+        Returns:
+            One list of row indices per fused detection, in the order of the rows of
+                `with_fusion(...)`; an empty list for empty detections.
+
+        Raises:
+            ValueError: In the cases that
+                :meth:`~supervision.detection.core.Detections.with_fusion` lists.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> detections = sv.Detections(
+            ...     xyxy=np.array(
+            ...         [[0, 0, 10, 10], [50, 50, 60, 60], [1, 1, 11, 11]], dtype=float
+            ...     ),
+            ...     confidence=np.array([0.7, 0.9, 0.8]),
+            ...     class_id=np.array([0, 0, 0]),
+            ... )
+            >>> detections.fusion_groups()
+            [[1], [2, 0]]
+
+            ```
+        """
+        clusters = self._fusion_clusters(
+            threshold,
+            class_agnostic,
+            overlap_metric,
+            overlap_on,
+            num_models,
+            sources,
+            box_weights,
+            source_weights,
+            can_seed,
+        )
+        if clusters is None:
+            return []
+        return self._fusion_member_rows(clusters[2], len(clusters[0]))
+
+    def _fusion_member_rows(
+        self, labels: npt.NDArray[np.int64], fused_count: int
+    ) -> list[list[int]]:
+        """List the input rows behind each fused row.
+
+        Args:
+            labels: Fused row of each input row, `-1` for a row left out.
+            fused_count: Number of fused rows.
+
+        Returns:
+            One list per fused row, its members in the order fusion visits them.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> detections = sv.Detections(
+            ...     xyxy=np.zeros((3, 4)), confidence=np.array([0.8, 0.9, 0.7])
+            ... )
+            >>> detections._fusion_member_rows(np.array([0, 0, -1]), 1)
+            [[1, 0]]
+
+            ```
+        """
+        if fused_count == 0:
+            return []
+        # Members listed by fused row, each row's members in visit order. A stable
+        # sort by label keeps the visit order inside every label.
+        visit_order = self._fusion_visit_order()
+        visit_order = visit_order[labels[visit_order] >= 0]
+        by_row = visit_order[np.argsort(labels[visit_order], kind="stable")]
+        ends = np.cumsum(np.bincount(labels[visit_order], minlength=fused_count))
+        return [group.tolist() for group in np.split(by_row, ends[:-1])]
+
+    def _select_winners_with_united_masks(
+        self, winner_rows: npt.NDArray[np.intp], labels: npt.NDArray[np.int64]
+    ) -> Detections:
+        """Select the winners of fused clusters and unite each cluster's masks.
+
+        Args:
+            winner_rows: Input row of each cluster's winner.
+            labels: Fused row of each input row, `-1` for a row left out.
+
+        Returns:
+            The winners, with the union of its members' masks on each when masks
+                are present.
+        """
+        mask = self.mask
+        if type(self) is Detections and isinstance(mask, CompactMask):
+            # Compact unions are built separately, so skip copying winner masks.
+            without_mask = copy(self)
+            without_mask.mask = None
+            result = without_mask.select(winner_rows)
+        else:
+            result = self.select(winner_rows)
+        if (
+            type(self) is Detections
+            and isinstance(mask, np.ndarray)
+            and mask.dtype == np.bool_
+            and isinstance(result.mask, np.ndarray)
+        ):
+            # select owns the winner masks. Read the other masks one at a time
+            # to avoid copying a dense cluster stack.
+            members = np.flatnonzero(labels >= 0)
+            for row in members[members != winner_rows[labels[members]]]:
+                output_mask = result.mask[labels[row]]
+                np.logical_or(output_mask, mask[row], out=output_mask)
+        elif mask is not None:
+            # Keep the union independent of a subclass's selection behavior and
+            # preserve the output dtype rules for deprecated non-boolean masks.
+            result.mask = _union_cluster_masks(mask, labels, len(winner_rows))
+        return result
+
+    def _set_fused_oriented_boxes(
+        self,
+        result: Detections,
+        fused_corners: npt.NDArray[np.float64],
+        winner_rows: npt.NDArray[np.intp],
+        labels: npt.NDArray[np.int64],
+        output_dtype: npt.DTypeLike,
+    ) -> None:
+        """Write fused oriented boxes into the result of `with_fusion`.
+
+        The corners go to `data[ORIENTED_BOX_COORDINATES]` in the layout of the
+        input, `(N, 4, 2)` or flat `(N, 8)`, and `xyxy` is their envelope. A cluster
+        of one detection keeps its input `xyxy`, so an unfused detection comes back
+        unchanged to the precision of the respective output dtypes.
+
+        Args:
+            result: The selected winners, modified in place.
+            fused_corners: Fused corners `(m, 4, 2)` in float64, one per cluster.
+            winner_rows: Input row of each cluster's winner.
+            labels: Fused row of each input row, `-1` for a row left out.
+            output_dtype: Floating dtype of the result's `xyxy`.
+        """
+        input_corners = np.asarray(self.data[ORIENTED_BOX_COORDINATES])
+        envelope = np.concatenate(
+            [fused_corners.min(axis=1), fused_corners.max(axis=1)], axis=1
+        ).astype(output_dtype)
+        unfused = np.bincount(labels[labels >= 0], minlength=len(fused_corners)) == 1
+        envelope[unfused] = self.xyxy[winner_rows[unfused]]
+        result.xyxy = envelope
+        if input_corners.ndim == 2:
+            fused_corners = fused_corners.reshape(len(fused_corners), 8)
+        result.data[ORIENTED_BOX_COORDINATES] = fused_corners
 
     def remap_classes(
         self,
@@ -3398,6 +4407,42 @@ class Detections:
         return result
 
 
+def _union_cluster_masks(
+    mask: npt.NDArray[np.bool_] | CompactMask,
+    labels: npt.NDArray[np.int64],
+    cluster_count: int,
+) -> npt.NDArray[np.bool_] | CompactMask:
+    """Union compact masks or preserve promotion for legacy dense masks.
+
+    Args:
+        mask: Compact or legacy dense masks of all detections.
+        labels: Fused row of each detection, shape `(N,)`, `-1` for one in none.
+        cluster_count: Number of fused rows.
+
+    Returns:
+        Masks aligned with the fused rows, with compact inputs kept compact.
+    """
+    if cluster_count == 0:
+        return mask[np.empty(0, dtype=np.intp)]
+    kept = np.flatnonzero(labels >= 0)
+    members_by_cluster = np.split(
+        kept[np.argsort(labels[kept], kind="stable")],
+        np.cumsum(np.bincount(labels[kept], minlength=cluster_count))[:-1],
+    )
+    unions: list[Any] = []
+    for members in members_by_cluster:
+        group = mask[members]
+        if len(members) == 1:
+            unions.append(group)
+        elif isinstance(group, CompactMask):
+            unions.append(_compact_mask_union([group]))
+        else:
+            unions.append(np.logical_or.reduce(group)[np.newaxis])
+    if isinstance(mask, CompactMask):
+        return CompactMask.merge(unions)
+    return cast(npt.NDArray[np.bool_], np.concatenate(unions, axis=0))
+
+
 def _merge_obb_corners(
     corners_list: list[npt.NDArray[np.number]],
 ) -> npt.NDArray[np.floating]:
@@ -3421,43 +4466,27 @@ def _merge_obb_corners(
     )
     origin = corners_list[0][0]
     stacked = np.concatenate(corners_list, axis=0)
-    # Translate to the winner's first corner before any float math so large
-    # integer coordinates (e.g. geospatial or stitched frames) are reduced to
-    # local extents. Object arithmetic keeps those integer differences exact
-    # and avoids unsigned wrap-around for corners lying below the origin.
-    if np.issubdtype(input_dtype, np.integer):
-        all_corners = np.asarray(
-            stacked.astype(object) - origin.astype(object), dtype=np.float64
-        )
-    else:
-        all_corners = stacked.astype(np.float64, copy=False) - origin.astype(
-            np.float64, copy=False
-        )
-    # Use winner's first edge to derive orientation angle -- avoids
-    # cv2.minAreaRect surprises (e.g. 90-degree flip for wide rects). Read it
-    # off the translated corners so it inherits the same wrap-safety.
-    winner_edge = all_corners[1] - all_corners[0]
-    angle = float(np.arctan2(float(winner_edge[1]), float(winner_edge[0])))
-    cos, sin = float(np.cos(angle)), float(np.sin(angle))
-
-    # De-rotate all corners into the winner's local frame
-    to_local = np.array([[cos, -sin], [sin, cos]], dtype=np.float64)
-    local_corners = all_corners @ to_local
+    # The frame is read off the winner's first edge, and every corner is
+    # translated to the winner's first corner before any float math, so large
+    # integer coordinates stay exact (see `_obb_frame`).
+    cos, sin = seed_frame(corners_list[0])
+    local_corners = corners_to_frame(stacked, origin, cos, sin)
     x_min = float(local_corners[:, 0].min())
     x_max = float(local_corners[:, 0].max())
     y_min = float(local_corners[:, 1].min())
     y_max = float(local_corners[:, 1].max())
 
     # Rotate the enclosing AABB back to world frame
-    to_world = np.array([[cos, sin], [-sin, cos]], dtype=np.float64)
-    merged: npt.NDArray[np.floating] = (
+    merged = frame_to_corners(
         np.array(
             [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]],
             dtype=np.float64,
-        )
-        @ to_world
+        ),
+        origin,
+        cos,
+        sin,
     )
-    return cast(npt.NDArray[np.floating], (merged + origin).astype(output_dtype))
+    return cast(npt.NDArray[np.floating], merged.astype(output_dtype))
 
 
 def _merge_detection_group(detections: list[Detections]) -> Detections:
@@ -3466,9 +4495,12 @@ def _merge_detection_group(detections: list[Detections]) -> Detections:
     Used internally by :meth:`~supervision.detection.core.Detections.with_nmm`
     to combine each merge group into a single output detection. The
     highest-confidence detection is the
-    "winner" whose class_id, tracker_id, and data fields are preserved. Box
-    extents are widened before subtraction to keep confidence weights finite
-    and avoid integer wraparound. Multi-member axis-aligned unions retain the
+    "winner" whose class_id, tracker_id, and data fields are preserved. Native
+    OBB groups retain that exact observed winner, including its front and
+    confidence. Ordinary groups union their boxes and area-weight confidence.
+    Merged oriented corners keep the winner's `(1, 4, 2)` or `(1, 8)` layout.
+    Box extents are widened before subtraction to keep weights finite and
+    avoid integer wraparound. Multi-member axis-aligned unions retain the
     common integer dtype or the common floating dtype widened to at least
     float32. Other dtypes produce float32 unions. Singleton groups are unchanged.
 
@@ -3487,6 +4519,31 @@ def _merge_detection_group(detections: list[Detections]) -> Detections:
     )
     winner_idx = int(np.argmax(confidences))
     winner = detections[winner_idx]
+
+    native_flags = [
+        bool(d.data.get(NATIVE_OBB_DATA_FIELD, np.array([False]))[0])
+        for d in detections
+    ]
+    if any(native_flags):
+        if not all(native_flags):
+            raise ValueError("Native OBB NMM cannot mix ordinary detections")
+        if any(
+            ORIENTED_BOX_COORDINATES not in d.data or HEADING_DATA_FIELD not in d.data
+            for d in detections
+        ):
+            raise ValueError("Native OBB NMM requires ordered corners and heading")
+        capabilities: dict[int, bool] = {}
+        for detection in detections:
+            if detection.class_id is None:
+                raise ValueError("Native OBB NMM requires class identifiers")
+            category = int(detection.class_id[0])
+            heading = bool(detection.data[HEADING_DATA_FIELD][0])
+            if category in capabilities and capabilities[category] != heading:
+                raise ValueError("Conflicting native OBB class heading capabilities")
+            capabilities[category] = heading
+        # Native front belongs to its exact ordered footprint. A union/refit
+        # would need a new front policy, so retain the highest-confidence row.
+        return winner
 
     # Area-weighted confidence: each box contributes proportionally to its
     # footprint so large overlapping boxes dominate over small slivers.
@@ -3527,13 +4584,19 @@ def _merge_detection_group(detections: list[Detections]) -> Detections:
     if has_obb:
         corners_list = []
         for det in detections:
-            c = np.asarray(det.data[ORIENTED_BOX_COORDINATES])
-            if c.ndim != 3 or c.shape[1:] != (4, 2):
-                raise ValueError(f"corners must have shape (N, 4, 2); got {c.shape}")
-            corners_list.append(c[0].reshape(4, 2))
+            corners = np.asarray(det.data[ORIENTED_BOX_COORDINATES])
+            if corners.shape[1:] not in ((4, 2), (8,)):
+                raise ValueError(
+                    f"corners must have shape (N, 4, 2) or (N, 8); got {corners.shape}"
+                )
+            corners_list.append(corners[0].reshape(4, 2))
         merged_corners = _merge_obb_corners(corners_list)
         xyxy = xyxyxyxy_to_xyxy(merged_corners[np.newaxis])
-        data = {**winner.data, ORIENTED_BOX_COORDINATES: merged_corners[np.newaxis]}
+        winner_shape = np.asarray(winner.data[ORIENTED_BOX_COORDINATES]).shape
+        data = {
+            **winner.data,
+            ORIENTED_BOX_COORDINATES: merged_corners.reshape(winner_shape),
+        }
     else:
         # Preserve integer coordinates and widen low-precision floating unions.
         union_dtype = all_xyxy.dtype

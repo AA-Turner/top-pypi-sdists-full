@@ -395,3 +395,69 @@ alter foreign table ft rename to ft2;
 select b from ft2;
 "), @"no diagnostics");
 }
+
+#[test]
+fn drop_fdw_cascade_drops_servers() {
+    assert_snapshot!(check("
+create foreign data wrapper foo;
+create server s1 foreign data wrapper foo;
+drop foreign data wrapper foo cascade;
+create foreign data wrapper foo;
+create server s1 foreign data wrapper foo;
+alter foreign data wrapper foo rename to bar;
+alter server s1 rename to s2;
+drop foreign data wrapper bar cascade;
+create server s2 foreign data wrapper nope;
+"), @"
+    error: foreign-data wrapper `nope` does not exist
+       ╭▸ 
+    10 │ create server s2 foreign data wrapper nope;
+       ╰╴                                      ━━━━
+    ");
+}
+
+#[test]
+fn drop_server_and_wrapper_cascade_foreign_tables() {
+    assert_snapshot!(check("
+create foreign data wrapper w;
+create server s foreign data wrapper w;
+create foreign table ft (a int) server s;
+drop server s cascade;
+create table ft (a int);
+
+create server s2 foreign data wrapper w;
+create foreign table ft2 (a int) server s2;
+drop foreign data wrapper w cascade;
+create table ft2 (a int);
+"), @"no diagnostics");
+}
+
+#[test]
+fn alter_foreign_table_column_type_without_using() {
+    assert_snapshot!(check("
+create foreign data wrapper w;
+create server sv foreign data wrapper w;
+create foreign table ft (
+  c text,
+  d date,
+  e text
+)
+  server sv;
+alter foreign table ft alter column c set data type integer;
+alter foreign table ft alter column d type boolean;
+alter foreign table ft alter e type int[];
+
+create table t (c text);
+alter table t alter column c type integer;
+"), @"
+    error: column `c` cannot be cast automatically to type `int4`
+       ╭▸ 
+    15 │ alter table t alter column c type integer;
+       │                                   ━━━━━━━
+       ╰╴
+    help: convert the existing values with an explicit cast
+       ╭╴
+    15 │ alter table t alter column c type integer using c::int4;
+       ╰╴                                          +++++++++++++
+    ");
+}

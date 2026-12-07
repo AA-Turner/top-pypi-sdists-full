@@ -8,6 +8,7 @@ from typing import Literal, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
+from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
 from .._pagination import (
     AsyncPaginator,
@@ -39,6 +40,7 @@ class MercariProductInput(TypedDict, total=False):
             Literal[
                 "categories", "sellerJoinedUtc", "sellerOfficial", "sellerQuickShipper"
             ]
+            | str
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `sellerJoinedUtc`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
@@ -73,7 +75,9 @@ class MercariSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Search keyword (e.g. nike air jordan 1). Japanese terms return far more in Japan, though Latin brand and model names work."""
-    requireFields: NotRequired[list[Literal["categories", "nextCursor", "shopId"]]]
+    requireFields: NotRequired[
+        list[Literal["categories", "nextCursor", "shopId"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `categories`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sort: NotRequired[
         Literal["relevance", "newest", "price_asc", "price_desc", "most_liked"]
@@ -110,7 +114,9 @@ class MercariSoldListingsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Search keyword (e.g. nike air jordan 1). Japanese terms return far more in Japan, though Latin brand and model names work."""
-    requireFields: NotRequired[list[Literal["categories", "nextCursor", "shopId"]]]
+    requireFields: NotRequired[
+        list[Literal["categories", "nextCursor", "shopId"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `categories`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sort: NotRequired[
         Literal[
@@ -589,7 +595,7 @@ class MercariNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.product", dict(input), options
         )
-        return RunResult[MercariProductData].model_validate(raw)
+        return parse_run_result(raw, MercariProductData)
 
     def search(
         self,
@@ -612,7 +618,7 @@ class MercariNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.search", dict(input), options
         )
-        return RunResult[MercariSearchData].model_validate(raw)
+        return parse_run_result(raw, MercariSearchData)
 
     def iter_search(
         self,
@@ -658,7 +664,7 @@ class MercariNamespace:
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.sold_listings", dict(input), options
         )
-        return RunResult[MercariSoldListingsData].model_validate(raw)
+        return parse_run_result(raw, MercariSoldListingsData)
 
     def iter_sold_listings(
         self,
@@ -711,7 +717,7 @@ class AsyncMercariNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.product", dict(input), options
         )
-        return RunResult[MercariProductData].model_validate(raw)
+        return parse_run_result(raw, MercariProductData)
 
     async def search(
         self,
@@ -734,7 +740,7 @@ class AsyncMercariNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.search", dict(input), options
         )
-        return RunResult[MercariSearchData].model_validate(raw)
+        return parse_run_result(raw, MercariSearchData)
 
     def iter_search(
         self,
@@ -780,7 +786,7 @@ class AsyncMercariNamespace:
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.sold_listings", dict(input), options
         )
-        return RunResult[MercariSoldListingsData].model_validate(raw)
+        return parse_run_result(raw, MercariSoldListingsData)
 
     def iter_sold_listings(
         self,

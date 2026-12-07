@@ -17,6 +17,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "appstore": ("appstore", "AppstoreNamespace", "AsyncAppstoreNamespace"),
     "asos": ("asos", "AsosNamespace", "AsyncAsosNamespace"),
     "bestbuy": ("bestbuy", "BestbuyNamespace", "AsyncBestbuyNamespace"),
+    "bilibili": ("bilibili", "BilibiliNamespace", "AsyncBilibiliNamespace"),
     "bing": ("bing", "BingNamespace", "AsyncBingNamespace"),
     "bluesky": ("bluesky", "BlueskyNamespace", "AsyncBlueskyNamespace"),
     "booking": ("booking", "BookingNamespace", "AsyncBookingNamespace"),
@@ -165,6 +166,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "vrbo": ("vrbo", "VrboNamespace", "AsyncVrboNamespace"),
     "walmart": ("walmart", "WalmartNamespace", "AsyncWalmartNamespace"),
     "web": ("web", "WebNamespace", "AsyncWebNamespace"),
+    "wechat": ("wechat", "WechatNamespace", "AsyncWechatNamespace"),
     "weibo": ("weibo", "WeiboNamespace", "AsyncWeiboNamespace"),
     "yahoo_finance": (
         "yahoo_finance",

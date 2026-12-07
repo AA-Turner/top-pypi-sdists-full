@@ -329,3 +329,129 @@ create aggregate agg(int) (sfunc = array_append, stype = int[], initcond = '{}')
 create aggregate agg2(anycompatible) (sfunc = array_append, stype = anycompatiblearray);
 "), @"no diagnostics");
 }
+
+#[test]
+fn array_of_array_like_types() {
+    assert_snapshot!(check("
+select array_sort(array['1 4'::int2vector]);
+select array_fill('1 4'::oidvector, array[1]);
+select array_append(array['1 4'::int2vector], '1 2');
+create domain d as int[];
+select array_fill(null::d, array[1]);
+select array_fill(null::int[], array[1]);
+select array_append(array['1 4'::int2vector], '1 2'::int2vector);
+select array_append('1 4'::int2vector, 1::int2);
+select array_fill('{}'::d[], array[1]);
+"), @"
+    error: could not find array type for type `int4[]`
+      ╭▸ 
+    7 │ select array_fill(null::int[], array[1]);
+      ╰╴       ━━━━━━━━━━
+    error: could not find array type for type `d[]`
+       ╭▸ 
+    10 │ select array_fill('{}'::d[], array[1]);
+       ╰╴       ━━━━━━━━━━
+    ");
+}
+
+#[test]
+fn polymorphic_default_conflict() {
+    assert_snapshot!(check("
+create function f(a anyelement, b anyelement default 1) returns anyelement
+  as 'select a'
+  language sql;
+select f(2.5);
+select f('x'::text);
+select f(2);
+select f(2.5, 1.5);
+"), @"
+    error: mismatched types for `anyelement`
+      ╭▸ 
+    5 │ select f(2.5);
+      │        ━
+      │
+      ├ note: expected `numeric`, found `int4` from the default for `b`
+      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+    error: mismatched types for `anyelement`
+      ╭▸ 
+    6 │ select f('x'::text);
+      │        ━
+      │
+      ├ note: expected `text`, found `int4` from the default for `b`
+      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+    ");
+}
+
+#[test]
+fn polymorphic_default_conflict_unnamed_param() {
+    assert_snapshot!(check("
+create function f(anyelement, anyelement default 1) returns anyelement
+  as 'select $1'
+  language sql;
+select f(2.5);
+"), @"
+    error: mismatched types for `anyelement`
+      ╭▸ 
+    5 │ select f(2.5);
+      │        ━
+      │
+      ├ note: expected `numeric`, found `int4` from the default for `$2`
+      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+    ");
+}
+
+#[test]
+fn polymorphic_default_conflict_array_element() {
+    assert_snapshot!(check("
+create function f(a anyarray, b anyelement default 'x'::text) returns anyelement
+  as 'select b'
+  language sql;
+select f(array[1]);
+select f(array['y'::text]);
+"), @"
+    error: mismatched types for `anyelement`
+      ╭▸ 
+    5 │ select f(array[1]);
+      │        ━
+      │
+      ├ note: expected `int4`, found `text` from the default for `b`
+      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+    ");
+}
+
+#[test]
+fn polymorphic_default_conflict_anycompatible() {
+    assert_snapshot!(check("
+create function f(
+  a anycompatible,
+  b anycompatible default 1
+) returns anycompatible
+  as 'select a'
+  language sql;
+select f('x'::text);
+select f(2.5);
+"), @"
+    error: mismatched types for `anycompatible`
+      ╭▸ 
+    8 │ select f('x'::text);
+      │        ━
+      │
+      ├ note: expected `text`, found `int4` from the default for `b`
+      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+    ");
+}
+
+#[test]
+fn polymorphic_array_constructor() {
+    assert_snapshot!(check("
+create function f1(anycompatible, anycompatiblearray) returns anycompatiblearray
+  language sql
+  as 'select array[$1] || $2';
+create function f2(anycompatiblearray, anycompatible) returns anycompatiblearray
+  language sql
+  as 'select $1 || array[$2]';
+create function f3(anyelement, anyarray) returns anyarray
+  language sql
+  as 'select array[$1] || $2';
+"), @"no diagnostics");
+}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mlx-audio
-Version: 0.6.9
+Version: 0.6.10
 Summary: MLX-Audio is a package for inference of text-to-speech (TTS) and speech-to-speech (STS) models locally on your Mac using MLX
 Author-email: Prince Canuma <prince.gdt@gmail.com>
 License-Expression: MIT
@@ -37,6 +37,7 @@ Requires-Dist: av>=14.0.0; extra == "v2a"
 Requires-Dist: pillow>=13.0.0; extra == "v2a"
 Provides-Extra: server
 Requires-Dist: fastapi>=0.95.0; extra == "server"
+Requires-Dist: opentelemetry-api<1.46; extra == "server"
 Requires-Dist: uvicorn[standard]>=0.22.0; extra == "server"
 Requires-Dist: python-multipart>=0.0.31; extra == "server"
 Requires-Dist: webrtcvad-wheels>=2.0.14.post1; extra == "server"
@@ -50,6 +51,7 @@ Requires-Dist: pillow>=13.0.0; extra == "all"
 Requires-Dist: zstandard>=0.23.0; extra == "all"
 Requires-Dist: mlx-lm>=0.31.1; extra == "all"
 Requires-Dist: fastapi>=0.95.0; extra == "all"
+Requires-Dist: opentelemetry-api<1.46; extra == "all"
 Requires-Dist: python-multipart>=0.0.31; extra == "all"
 Requires-Dist: uvicorn[standard]>=0.22.0; extra == "all"
 Requires-Dist: webrtcvad-wheels>=2.0.14.post1; extra == "all"
@@ -249,6 +251,7 @@ for result in model.generate(
 | Model | Description | Languages | Repo |
 |-------|-------------|-----------|------|
 | **Whisper** | OpenAI's robust STT model | 99+ languages | [mlx-community/whisper-large-v3-turbo-asr-fp16](https://huggingface.co/mlx-community/whisper-large-v3-turbo-asr-fp16) |
+| **Cohere Transcribe 2 / Nano** | Verbatim or clean transcription with automatic language selection and word timestamps | 14 languages | [2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) · [README](mlx_audio/stt/models/cohere_asr_v2/README.md) |
 | **SOV-Transcribe-1** | Salesforce's Whisper + Gemma 4 MoE with transcription instructions and contextual vocabulary | EN, FR, DE, ES, IT, PT, NL | [4-bit](https://huggingface.co/nativ-community/SOV-Transcribe-1-4bit) · [8-bit](https://huggingface.co/nativ-community/SOV-Transcribe-1-8bit) · [README](mlx_audio/stt/models/sovereignai_transcribe/README.md) |
 | **Distil-Whisper** | Distilled fast Whisper variants | EN | [distil-whisper/distil-large-v3](https://huggingface.co/distil-whisper/distil-large-v3) |
 | **Qwen3-ASR** | Alibaba's multilingual ASR | ZH, EN, JA, KO, + more | [mlx-community/Qwen3-ASR-1.7B-8bit](https://huggingface.co/mlx-community/Qwen3-ASR-1.7B-8bit) |

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: deepdoc_lib
-Version: 0.2.5
+Version: 0.2.6
 Summary: [RAGFlow](https://ragflow.io/) is an open-source RAG (Retrieval-Augmented Generation) engine based on deep document understanding. It offers a streamlined RAG workflow for businesses of any scale, combining LLM (Large Language Models) to provide truthful question-answering capabilities, backed by well-founded citations from various complex formatted data.
 Author-email: Zhichang Yu <yuzhichang@gmail.com>
 Requires-Python: <3.14,>=3.10

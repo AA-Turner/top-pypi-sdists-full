@@ -8,7 +8,6 @@ import logging
 import torch
 
 from tkv.config import tkv_flags
-from tkv.core import lane_dim
 from tkv.runtime.attend._decode_memo import (
     cached_fingerprint,
     cached_picks,
@@ -75,24 +74,6 @@ def _warn_invariance_unserved(block_m: int) -> None:
         _mtp_gate_block_m_max(),
         _mtp_gate_block_m_max() - 1,
     )
-
-
-#: ``device index -> capability``, read from torch once per device (it is fixed for the process).
-_CAPABILITY: dict[int, tuple[int, int]] = {}
-
-
-def _device_capability(device) -> tuple[int, int] | None:
-    """The CUDA compute capability of ``device``, once per device; ``None`` off a CUDA device."""
-    device = torch.device(device)
-    if device.type != "cuda" or not torch.cuda.is_available():
-        return None
-    if torch.compiler.is_compiling():
-        return tuple(torch.cuda.get_device_capability(device))
-    idx = torch.cuda.current_device() if device.index is None else int(device.index)
-    cap = _CAPABILITY.get(idx)
-    if cap is None:
-        cap = _CAPABILITY[idx] = tuple(torch.cuda.get_device_capability(idx))
-    return cap
 
 
 def _prefill_split_verify_enabled() -> bool:
@@ -262,35 +243,26 @@ class DecodeAttend:
         from tkv.kernels import turbo_attn_decode as ts
 
         core = self._core
-        forced = tkv_flags().verify_route == "mma"
-        vec = lane_dim(core._d_pad) // 32
-        keep, why = ts.verify_mma_keep_decision(
-            block_m,
-            core._num_heads // core._num_kv_heads,
-            vec_size=vec,
-            k_bit_width=core._k_bw,
-            v_bit_width=core._v_bw,
-            capability=_device_capability(core._device),
-            ring=int(getattr(core, "_ring", None) is not None),
-        )
+        spec = core.route_spec
+        keep, why = ts.verify_mma_keep_decision(spec, block_m)
         if not keep:
             return False, why
         k_po, k_no, v_po, v_no, k_pd, v_pd = core.layout_offsets
         bad = ts.mma_slot_layout_violations(
-            vec,
+            spec.vec_size,
             k_packed_off=k_po,
             k_norm_off=k_no,
             v_packed_off=v_po,
             v_norm_off=v_no,
             k_packed_dim=k_pd,
             v_packed_dim=v_pd,
-            k_bw=core._k_bw,
-            v_bw=core._v_bw,
-            head_dim=core._d_pad,
+            k_bw=spec.k_bits,
+            v_bw=spec.v_bits,
+            head_dim=spec.d_pad,
         )
         if bad:
             why = f"a slot layout the tensor-core body cannot copy ({'; '.join(bad)})"
-            if forced:
+            if tkv_flags().verify_route == "mma":
                 raise ts.VerifyRouteError(f"TKV_VERIFY_ROUTE=mma on {why}")
             return False, why
         return True, why

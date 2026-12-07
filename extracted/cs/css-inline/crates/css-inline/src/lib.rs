@@ -69,7 +69,9 @@ pub struct InlineOptions<'a> {
     pub minify_css: bool,
     /// Used for loading external stylesheets via relative URLs.
     pub base_url: Option<Url>,
-    /// Whether remote stylesheets should be loaded or not.
+    /// Whether to load stylesheets from `link` tags, over the network or from local files.
+    /// A `link` tag can point to any URL the process can reach or any file it can read,
+    /// so disable this for untrusted HTML.
     pub load_remote_stylesheets: bool,
     /// External stylesheet cache.
     #[cfg(feature = "stylesheet-cache")]
@@ -108,11 +110,20 @@ pub struct InlineOptions<'a> {
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
     /// Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled.
+    /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
+    /// `screen` when this option is unset.
     pub media_type: Option<String>,
     /// Keep `class` attributes in the output.
     ///
     /// When disabled, class selectors in kept `<style>` blocks and at-rules match nothing.
     pub keep_classes: bool,
+    /// Keep `id` attributes in the output.
+    ///
+    /// When disabled, id selectors in kept `<style>` blocks and at-rules match nothing.
+    pub keep_ids: bool,
+    /// Rewrite relative URLs in `href`, `src`, `srcset`, `poster` and `background` attributes
+    /// and in CSS `url()` values to absolute URLs against this base.
+    pub rewrite_urls_against: Option<Url>,
 }
 
 impl std::fmt::Debug for InlineOptions<'_> {
@@ -138,6 +149,8 @@ impl std::fmt::Debug for InlineOptions<'_> {
             .field("resolve_css_variables", &self.resolve_css_variables)
             .field("media_type", &self.media_type)
             .field("keep_classes", &self.keep_classes)
+            .field("keep_ids", &self.keep_ids)
+            .field("rewrite_urls_against", &self.rewrite_urls_against)
             .finish_non_exhaustive()
     }
 }
@@ -605,7 +618,7 @@ impl<'a> InlineOptions<'a> {
         self
     }
 
-    /// Override whether remote stylesheets should be loaded.
+    /// Override whether stylesheets from `link` tags are loaded. Disable for untrusted HTML.
     #[must_use]
     pub fn load_remote_stylesheets(mut self, load_remote_stylesheets: bool) -> Self {
         self.load_remote_stylesheets = load_remote_stylesheets;
@@ -691,6 +704,8 @@ impl<'a> InlineOptions<'a> {
     /// Inline rules from `@media` blocks that apply to the given media type, e.g. `print`.
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
+    /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
+    /// `screen` when this option is unset.
     #[must_use]
     pub fn media_type(mut self, media_type: impl Into<String>) -> Self {
         self.media_type = Some(media_type.into());
@@ -701,6 +716,23 @@ impl<'a> InlineOptions<'a> {
     #[must_use]
     pub fn keep_classes(mut self, enabled: bool) -> Self {
         self.keep_classes = enabled;
+        self
+    }
+
+    /// Keep `id` attributes in the output.
+    #[must_use]
+    pub fn keep_ids(mut self, enabled: bool) -> Self {
+        self.keep_ids = enabled;
+        self
+    }
+
+    /// Rewrite relative URLs in `href`, `src`, `srcset`, `poster` and `background` attributes
+    /// and in CSS `url()` values to absolute URLs against this base.
+    ///
+    /// A base that cannot hold relative URLs, such as `mailto:` or `data:`, rewrites nothing.
+    #[must_use]
+    pub fn rewrite_urls_against(mut self, rewrite_urls_against: Option<Url>) -> Self {
+        self.rewrite_urls_against = rewrite_urls_against;
         self
     }
 
@@ -734,6 +766,8 @@ impl Default for InlineOptions<'_> {
             resolve_css_variables: false,
             media_type: None,
             keep_classes: true,
+            keep_ids: true,
+            rewrite_urls_against: None,
         }
     }
 }
@@ -1001,8 +1035,9 @@ impl<'a> CSSInliner<'a> {
         let mut missing = Vec::new();
         {
             // Dropped before any `.await`, as `Document` is not `Send`
-            let document =
+            let mut document =
                 Document::parse_with_options(html, self.options.preallocate_node_capacity, mode);
+            self.skip_other_media(&mut document, false, false);
             let mut urls = document
                 .stylesheets()
                 .map(|href| self.get_full_url(href).into_owned())
@@ -1043,6 +1078,15 @@ impl<'a> CSSInliner<'a> {
     ) -> Result<()> {
         let mut document =
             Document::parse_with_options(html, self.options.preallocate_node_capacity, mode);
+        // Without `inline_style_tags` no `<style>` rule is inlined, so none is removed.
+        let track_selector_cleanup =
+            self.options.remove_inlined_selectors && self.options.inline_style_tags;
+        // Tags for other media are kept wherever their rules would be kept as at-rules.
+        self.skip_other_media(
+            &mut document,
+            self.options.keep_at_rules || track_selector_cleanup,
+            self.options.keep_at_rules,
+        );
         // CSS rules may overlap, and the final set of rules applied to an element depend on
         // selectors' specificity - selectors with higher specificity have more priority.
         // Inlining happens in two major steps:
@@ -1050,9 +1094,6 @@ impl<'a> CSSInliner<'a> {
         //      selector's specificity. When two rules overlap on the same declaration, then
         //      the one with higher specificity replaces another.
         //   2. Resulting styles are merged into existing "style" tags.
-        // Without `inline_style_tags` no `<style>` rule is inlined, so none is removed.
-        let track_selector_cleanup =
-            self.options.remove_inlined_selectors && self.options.inline_style_tags;
         let mut size_estimate: usize = if self.options.inline_style_tags {
             document
                 .styles()
@@ -1345,6 +1386,8 @@ impl<'a> CSSInliner<'a> {
             self.options.apply_width_attributes,
             self.options.apply_height_attributes,
             self.options.keep_classes,
+            self.options.keep_ids,
+            self.options.rewrite_urls_against.as_ref(),
             // Inlined values are slices of `raw_styles`; attributes are checked once decoded.
             if !self.options.resolve_css_variables {
                 CssVariables::Keep
@@ -1356,6 +1399,16 @@ impl<'a> CSSInliner<'a> {
             },
         )?;
         Ok(())
+    }
+
+    /// Inlined styles render on screen unless `media_type` names another medium.
+    fn skip_other_media(&self, document: &mut Document, keep_styles: bool, keep_links: bool) {
+        let media_type = self.options.media_type.as_deref().unwrap_or("screen");
+        document.skip_other_media(
+            |media| parser::media_attribute_applies(media, media_type),
+            keep_styles,
+            keep_links,
+        );
     }
 
     fn get_full_url<'u>(&self, href: &'u str) -> Cow<'u, str> {

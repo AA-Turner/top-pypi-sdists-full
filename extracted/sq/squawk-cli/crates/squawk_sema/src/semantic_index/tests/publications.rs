@@ -164,3 +164,58 @@ drop subscription if exists sub4;
        ╰╴                                 ━━━━
     ");
 }
+
+#[test]
+fn publication_is_document() {
+    assert_snapshot!(check("
+create table t (a xml);
+create publication p for table t where (a is document);
+select a is document, a is not document from t;
+"), @"no diagnostics");
+}
+
+#[test]
+fn is_document_requires_xml() {
+    assert_snapshot!(check("
+create domain xd as xml;
+create table t (
+  a xml,
+  b text,
+  c xd
+);
+select
+  a is document,
+  b is document,
+  c is not document,
+  '<a/>' is document,
+  null is document,
+  1 is not document,
+  b::xml is document
+from t;
+"), @"
+    error: argument of `is document` must be type `xml`, not type `text`
+       ╭▸ 
+    10 │   b is document,
+       ╰╴  ━
+    error: argument of `is not document` must be type `xml`, not type `int4`
+       ╭▸ 
+    14 │   1 is not document,
+       ╰╴  ━
+    ");
+}
+
+#[test]
+fn publication_tables_in_schema_list() {
+    assert_snapshot!(check("
+create schema a;
+create schema b;
+create publication p for tables in schema a, b;
+create publication p2 for tables in schema a, current_schema;
+create publication p3 for tables in schema a, nosuch;
+"), @"
+    error: schema `nosuch` does not exist
+      ╭▸ 
+    6 │ create publication p3 for tables in schema a, nosuch;
+      ╰╴                                              ━━━━━━
+    ");
+}

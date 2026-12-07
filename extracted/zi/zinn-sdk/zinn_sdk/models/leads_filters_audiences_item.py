@@ -7,6 +7,7 @@ class LeadsFiltersAudiencesItem(StrEnum):
     CUSTOMER = "customer"
     FREELANCER = "freelancer"
     MEMBER = "member"
+    RECRUITER = "recruiter"
     SELLER = "seller"
 
     def __str__(self) -> str:

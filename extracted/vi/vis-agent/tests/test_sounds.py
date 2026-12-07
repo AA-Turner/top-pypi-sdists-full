@@ -7,12 +7,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from blockether.vis import Client, sounds
+from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
 FIXTURE = json.loads(
     (
-        Path(__file__).resolve().parents[2]
-        / "vis-contract/resources/vis-contract/fixtures/setting-presets.json"
+        CONTRACT / "fixtures/setting-presets.json"
     ).read_text()
 )
 BUILTIN = tuple(b["id"] for b in FIXTURE["row"]["editor_options"]["builtin"])

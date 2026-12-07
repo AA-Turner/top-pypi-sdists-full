@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Flag, auto
 
 from cryptography import x509
@@ -87,7 +87,7 @@ class CertificateValidator:
         """
 
         if CertificateValidatorOptions.TIME_RANGE in self._options:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             if cert.not_valid_after_utc < now:
                 raise ServiceError(ua.StatusCodes.BadCertificateTimeInvalid)
             if cert.not_valid_before_utc > now:
@@ -139,7 +139,7 @@ class CertificateValidator:
 
         if CertificateValidatorOptions.TRUSTED in self._options or CertificateValidatorOptions.REVOKED in self._options:
             if CertificateValidatorOptions.TRUSTED in self._options:
-                if self._trust_store and not self._trust_store.is_trusted(cert):
+                if self._trust_store is None or not self._trust_store.is_trusted(cert):
                     raise ServiceError(ua.StatusCodes.BadCertificateUntrusted)
             if CertificateValidatorOptions.REVOKED in self._options:
                 if self._trust_store and self._trust_store.is_revoked(cert):

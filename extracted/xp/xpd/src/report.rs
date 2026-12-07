@@ -39,10 +39,12 @@ pub(crate) struct Issue {
     /// `None` when the rule has no fix.
     pub(crate) fix: Option<Applicability>,
     /// Typed-hole fix plan kind when the rule declares `metadata.fixPlan`.
-    pub(crate) fix_plan: Option<&'static str>,
+    pub(crate) fix_plan: Option<crate::fix_spec::FixPlanKind>,
     pub(crate) help: Option<String>,
     /// Secondary locations referenced by multi-place rules.
     pub(crate) related: Vec<RelatedLocation>,
+    /// Structured symbol or keyword name attached by workspace analyzers for codemod execution.
+    pub(crate) symbol: Option<String>,
 }
 
 impl Issue {

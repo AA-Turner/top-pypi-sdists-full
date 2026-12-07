@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import re
 import shutil
 import sys
 import threading
@@ -86,6 +87,9 @@ class _GhActionsConfigSet(ConfigSet):
 def _get_python_version_keys() -> list[str]:
     if os.environ.get("TOX_GH_MAJOR_MINOR", ""):
         major_minor_version = os.environ["TOX_GH_MAJOR_MINOR"]
+        # a freethreaded version such as 3.14t falls back to 3.14, as it does when detected
+        if _FREETHREADED_VERSION.fullmatch(major_minor_version):
+            return [major_minor_version, major_minor_version[:-1], major_minor_version.split(".")[0]]
         return [major_minor_version, major_minor_version.split(".")[0]]
     python_exe = shutil.which("python") or sys.executable
     if (info := PythonInfo.from_exe(exe=python_exe)) is None:
@@ -102,6 +106,9 @@ def _get_python_version_keys() -> list[str]:
     return [major_minor_version, major_version]
 
 
+_FREETHREADED_VERSION: Final[re.Pattern[str]] = re.compile(r"\d+\.\d+t")
+
+
 _STATE: Final[threading.local] = threading.local()
 
 
@@ -115,7 +122,12 @@ def tox_on_install(tox_env: ToxEnv, arguments: Any, section: str, of_type: str) 
     :param section: section of the installation
     :param of_type: type of the installation
     """
-    if tox_env.core["is_on_gh_action"] and not getattr(_STATE, "installing", False):
+    # the provisioned tox runs before any hook could close a group, so its output would land inside this one
+    if (
+        tox_env.core["is_on_gh_action"]
+        and tox_env.name != tox_env.core["provision_tox_env"]
+        and not getattr(_STATE, "installing", False)
+    ):
         _STATE.installing = True
         print("::group::tox:install")  # ruff:ignore[print] GitHub reads workflow commands from stdout
 
@@ -128,13 +140,16 @@ def tox_before_run_commands(tox_env: ToxEnv) -> None:
     :param tox_env: the tox environment
     """
     if tox_env.core["is_on_gh_action"]:
-        # Check if we're coming from an install phase (defensive check for lock-based runners)
-        if getattr(_STATE, "installing", False):
-            # Traditional path: close the install group that was opened in tox_on_install
-            _STATE.installing = False
-            print("::endgroup::")  # ruff:ignore[print] GitHub reads workflow commands from stdout
+        _end_install_group()
         # Always open the test execution group
         print(f"::group::tox:{tox_env.name}")  # ruff:ignore[print] GitHub reads workflow commands from stdout
+
+
+def _end_install_group() -> None:
+    # lock-based runners may run commands without an install, so the group may not be open
+    if getattr(_STATE, "installing", False):
+        _STATE.installing = False
+        print("::endgroup::")  # ruff:ignore[print] GitHub reads workflow commands from stdout
 
 
 @impl
@@ -159,6 +174,18 @@ def _write_to_summary(*, success: bool, message: str) -> None:
     success_str = ":white_check_mark:" if success else ":negative_squared_cross_mark:"
     with pathlib.Path(summary_path).open("a+", encoding="utf-8") as summary_file:
         print(f"{success_str}: {message}", file=summary_file)
+
+
+@impl
+def tox_env_teardown(tox_env: ToxEnv) -> None:
+    """
+    Close the install group of an environment that ends without running its commands.
+
+    :param tox_env: the tox environment
+    """
+    # with --notest, or when the setup fails, tox_before_run_commands never runs to close the group
+    if tox_env.core["is_on_gh_action"]:
+        _end_install_group()
 
 
 __all__: list[str] = []

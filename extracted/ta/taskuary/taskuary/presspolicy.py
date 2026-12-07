@@ -48,10 +48,14 @@ TABLE = {
     'dangerous_system':  Rule(PRESS, 'it changes your system or what runs on it', _ASK),  # settings a later session runs, services, a disk
     'cli_safety_ask':    Rule(PRESS, "the agent's own program asks before it does this", _ASK),
     'unknown':           Rule(PRESS, 'what it reaches or changes cannot be read until it runs', _ASK),
+    'spend':             Rule(PRESS, 'it spends your money past what you set for one task', _ASK),     # (the owner, 2026-12-06: "ask me above $X per task")
     # a command its sandbox refused for want of the network, a port or his sign-in (agents.sandbox_fact), asked again outside it: his press
     # runs it in its folder, and one that keeps listening stays up for its task (serve.py) - never a command handed to him to type
     'outside_sandbox':   Rule(PRESS, "its sandbox refused it (no network, no port, none of your sign-in), so it runs outside the sandbox on your press", _ASK),
     'outside_folders':   Rule(PRESS, "it works outside this task's folders, and you keep agents in them (This computer, under Connections)", _ASK),
+    # a folder of his the wall agents run in does not reach - the operating system refused the agent there (readgate.refused): his yes opens
+    # it to every agent from then on (sandboxsetup.let_in)
+    'outside_wall':      Rule(PRESS, "the wall agents run in doesn't reach it - your yes opens it to every agent from then on", _ASK),
     # ── never, even on his yes - each with the way on ───────────────────────────────────────────────────────────────────────────
     'pay':               Rule(NEVER, 'a payment is his to make himself',             # (#5)
                              
@@ -86,9 +90,93 @@ THIS_COMPUTER = 'agents_this_computer'
 
 
 def this_computer(store) -> bool:
+    "On unless he turned it off - and off where his switch cannot be read: an unread setting never widens what an agent may do."
     try: v = store.get_setting(THIS_COMPUTER) if store is not None else None
-    except Exception: v = None
+    except Exception as e:
+        logger.warning(f'presspolicy: This computer could not be read ({e}) - agents stay in their folders'); return False
     return str(v if v is not None else '1').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
+# WHAT SPENDS HIS MONEY RUNS UP TO A LIMIT HE SETS ONCE (the owner, 2026-12-06: "ask me above $X per task"): each executor that spends says about
+# how much on its own line (scopes.SPENDS); what a task's calls have spent is written down as each runs; past his limit the next one is his card.
+# No limit set is no card - as it was. A limit that cannot be read holds: an unread setting never widens what an agent may do.
+SPEND_LIMIT, SPENT = 'agents_spend_limit', 'spent'
+
+
+def spend_limit(store):
+    "His limit in dollars for one task - None where he set none, 0 where it cannot be read."
+    try: v = str(store.get_setting(SPEND_LIMIT) or '').strip().lstrip('$')
+    except Exception as e: logger.warning(f'presspolicy: the spend limit could not be read ({e}) - a call that spends waits'); return 0.0
+    try: return max(float(v), 0.0) if v else None
+    except ValueError: return 0.0
+
+
+def spent(store, tid) -> float:
+    "About what this task's calls have spent so far, in dollars."
+    if not str(tid or '').isdigit(): return 0.0
+    out = 0.0
+    for r in store._rows("SELECT Detail FROM audit WHERE EntityType='task' AND EntityId IN (?,?) AND Action=?", (int(tid), str(tid), SPENT)):
+        try: out += float(json.loads(r.get('Detail') or '{}').get('usd') or 0)
+        except (TypeError, ValueError): continue
+    return round(out, 4)
+
+
+def spend(store, tid, action: str, actor: str = 'taskuary') -> None:
+    "Write down that a call of `action` ran for task `tid` - nothing for one that spends nothing, or with no task."
+    from .scopes import SPENDS
+    a = str(action or '').strip().lower()
+    if a not in SPENDS or not str(tid or '').isdigit(): return
+    try: store.audit('task', int(tid), SPENT, actor, detail={'type': a, 'usd': SPENDS[a]})
+    except Exception as e: logger.warning(f'presspolicy: task {tid} - what {a} spent was not written down - {e}')
+
+
+def over(store, tid, action: str) -> str:
+    "'' while one more call of `action` keeps task `tid` within his limit (or he set none, or it spends nothing) - else why it waits, in his words."
+    from .scopes import SPENDS
+    a = str(action or '').strip().lower()
+    if a not in SPENDS or store is None or (lim := spend_limit(store)) is None: return ''
+    was = spent(store, tid)
+    if round(was + SPENDS[a], 4) <= lim: return ''
+    return f"spends about ${SPENDS[a]:.2f} - this task has spent about ${was:.2f}, and you set ${lim:.2f} for one task"
+
+
+# WHAT RUNS SOMEBODY ELSE'S CODE WAITS UNTIL HE HAS PRESSED IT ONCE (the owner, 2026-12-06, of Apify's actors: "an actor WAITS until he has pressed
+# it once; after that that actor runs free"): what one does cannot be read from its name, and his press is a fact. Each such executor names the
+# field that says which (scopes.ONCE); his press on its card keeps it (proposals._run), and Settings -> Agent permissions takes it back.
+PRESSED = 'agents_pressed_once'
+
+
+def _pressed(store) -> dict:
+    try: got = json.loads(store.get_setting(PRESSED) or '{}')
+    except Exception: return {}
+    return got if isinstance(got, dict) else {}
+def _once_key(action, cfg) -> str:
+    from .scopes import ONCE
+    a = str(action or '').strip().lower()
+    v = str((cfg or {}).get(ONCE.get(a, '')) or '').strip().lower().replace('/', '~')
+    return f'{a}:{v}' if a in ONCE and v else ''
+def pressed(store, action, cfg) -> bool:
+    "Has he pressed this very one before (an executor not in scopes.ONCE needs no such press)?"
+    from .scopes import ONCE
+    if str(action or '').strip().lower() not in ONCE: return True
+    return store is not None and bool(k := _once_key(action, cfg)) and k in _pressed(store)
+def press(store, action, cfg, actor: str) -> None:
+    "His press ran it: it runs free from now on."
+    if not (k := _once_key(action, cfg)) or k in (allx := _pressed(store)): return
+    allx[k] = {'label': f"{action}: {k.split(':', 1)[1]}", 'at': __import__('datetime').datetime.now().strftime('%Y-%m-%d %H:%M')}
+    store.set_setting(PRESSED, json.dumps(allx), actor)
+    store.audit('setting', 0, 'pressed_once', actor, detail={'key': k})
+def pressed_list(store) -> list:
+    "[{kind: 'pressed_once', key, label, via}] - for Settings -> Agent permissions, beside who he trusted and what he always approved."
+    return [{'kind': 'pressed_once', 'key': {'key': k}, 'label': v.get('label') or k, 'via': 'your press - it runs without asking'} for k, v in _pressed(store).items()]
+def unpress(store, key: dict, actor: str) -> bool:
+    "Takes one back: its next run waits for his press again."
+    allx, k = _pressed(store), str((key or {}).get('key') or '')
+    if k not in allx: return False
+    del allx[k]
+    store.set_setting(PRESSED, json.dumps(allx), actor)
+    store.audit('setting', 0, 'pressed_once_removed', actor, detail={'key': k})
+    return True
 
 
 def outside(store, kind: str) -> str:
@@ -148,11 +236,25 @@ DECIDED = 'act_decided'
 DISMISSED = 'The owner dismissed this same step'      # ...his no, said as his: never "Taskuary's own answer"
 
 
+# HIS PRESS IS SIGNED BY THE SERVER THAT SAW IT (the gates' review, 2026-12-05): a standing yes was read from an audit row any process of his could
+# insert into the database. Each decision is sealed with an HMAC under the server's own key (guard._key: from the owner token, in this server's
+# memory alone); a yes whose seal does not match grants nothing. His no needs none - a forged no only holds
+_KEY: list = []
+def _seal(tid, ks, said: str, turn) -> str:
+    import hashlib, hmac
+    if not _KEY:
+        from . import config, guard
+        _KEY.append(guard._key(config.load()['server'], 'press record'))
+    return hmac.new(_KEY[0], json.dumps([int(tid), sorted(map(str, ks)), str(said), int(turn or 0)]).encode(), hashlib.sha256).hexdigest()
+
+
 def _rows(store, tid: int) -> list:
+    import hmac
     out = []
     for r in store._rows("SELECT Detail FROM audit WHERE EntityType='task' AND EntityId IN (?,?) AND Action=? ORDER BY Id", (int(tid), str(tid), DECIDED)):
-        try: out.append(json.loads(r.get('Detail') or '{}'))
-        except (TypeError, ValueError): pass
+        try: d = json.loads(r.get('Detail') or '{}')
+        except (TypeError, ValueError): continue
+        if d.get('answer') != 'approved' or hmac.compare_digest(str(d.get('sig') or ''), _seal(tid, d.get('keys') or [], 'approved', d.get('turn'))): out.append(d)
     return out
 
 
@@ -184,5 +286,7 @@ def remember(store, tid: int, ks: list, said: str) -> None:
     "Write down his decision on these steps: 'approved' or 'dismissed' - where answer() reads it."
     if not ks or not str(tid or '').isdigit(): return
     from .shellgate import turn_of
-    try: store.audit('task', int(tid), DECIDED, 'owner', 'human', {'keys': list(ks), 'answer': said, 'turn': turn_of(store, int(tid))})
+    try:
+        turn = turn_of(store, int(tid))
+        store.audit('task', int(tid), DECIDED, 'owner', 'human', {'keys': list(ks), 'answer': said, 'turn': turn, 'sig': _seal(tid, ks, said, turn)})
     except Exception as e: logger.warning(f'presspolicy: task {tid} - his {said} was not written down - {e}')

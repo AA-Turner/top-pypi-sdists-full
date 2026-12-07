@@ -91,6 +91,11 @@ class Organization:
     A comment about the organization.
     """
 
+    srn: str
+    """
+    The SRN of the organization.
+    """
+
     created_at: Optional[datetime] = None
     """
     Date of organization creation.
@@ -99,11 +104,6 @@ class Organization:
     phone_number: Optional[str] = None
     """
     Organization owner's phone number.
-    """
-
-    siren_number: Optional[str] = None
-    """
-    Siren number of the organization.
     """
 
     locked_at: Optional[datetime] = None
@@ -154,9 +154,9 @@ class CreateOrganizationRequest:
     The phone number of the new organization owner.
     """
 
-    siren_number: Optional[str] = None
+    comment: Optional[str] = None
     """
-    A SIREN number for the customer.
+    A comment about the organization.
     """
 
 

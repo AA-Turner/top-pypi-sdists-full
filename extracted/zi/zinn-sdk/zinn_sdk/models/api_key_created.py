@@ -25,7 +25,8 @@ class ApiKeyCreated:
         created_at (datetime.datetime):
         token (str): The full `zdk_<mode>_<prefix>_<secret>` token. Shown **once, here only** — store it now; it cannot
             be retrieved again, only replaced. Example: zdk_live_EXAMPLE000000000_EXAMPLEONLYNOTAREALKEY0000000000.
-        last_used_at (datetime.datetime | None | Unset): When the key last authenticated a request; null if never used.
+        last_used_at (datetime.datetime | None | Unset): When the key last authenticated a request, to within five
+            minutes (the stamp is refreshed at most once per five minutes); null if never used.
         revoked_at (datetime.datetime | None | Unset): Always null on a listed/fetched key — revoked keys are not
             returned.
     """

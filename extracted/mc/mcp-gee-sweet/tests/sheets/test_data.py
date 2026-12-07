@@ -7,6 +7,7 @@ import pytest
 from googleapiclient.errors import HttpError
 
 from mcp_gee_sweet.cache import SheetDataCache
+from mcp_gee_sweet.deprecation import tool_deprecation
 from mcp_gee_sweet.tools import response_limits
 from mcp_gee_sweet.tools.sheets import data as sheets_data_module
 
@@ -26,7 +27,7 @@ def _bad_range_http_error():
 def _make_tool_registry():
     captured = {}
 
-    def tool(annotations=None, local_only=False):
+    def tool(annotations=None, local_only=False, **_):
         def decorator(func):
             captured[func.__name__] = func
             return func
@@ -67,9 +68,9 @@ class TestGetSheetData:
             spreadsheet_id="ss1", sheet="Sheet1", include_grid_data=True, ctx=ctx
         )
         probe_kwargs = svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
-        assert probe_kwargs["range"] == "Sheet1"
+        assert probe_kwargs["range"] == "'Sheet1'"
         grid_kwargs = svc.spreadsheets.return_value.get.call_args.kwargs
-        assert grid_kwargs["ranges"] == ["Sheet1!A1:C2"]
+        assert grid_kwargs["ranges"] == ["'Sheet1'!A1:C2"]
         assert grid_kwargs["includeGridData"] is True
 
     async def test_ragged_rows_use_max_column_count(self):
@@ -79,7 +80,7 @@ class TestGetSheetData:
             spreadsheet_id="ss1", sheet="Sheet1", include_grid_data=True, ctx=ctx
         )
         grid_kwargs = svc.spreadsheets.return_value.get.call_args.kwargs
-        assert grid_kwargs["ranges"] == ["Sheet1!A1:C2"]
+        assert grid_kwargs["ranges"] == ["'Sheet1'!A1:C2"]
 
     async def test_empty_sheet_falls_back_to_a1(self):
         svc = self._service(values=[])
@@ -88,7 +89,7 @@ class TestGetSheetData:
             spreadsheet_id="ss1", sheet="Sheet1", include_grid_data=True, ctx=ctx
         )
         grid_kwargs = svc.spreadsheets.return_value.get.call_args.kwargs
-        assert grid_kwargs["ranges"] == ["Sheet1!A1"]
+        assert grid_kwargs["ranges"] == ["'Sheet1'!A1"]
 
     async def test_oversized_grid_result_raises_after_fetch(self):
         # Cell count doesn't predict size (issue #235) — a live test found a 26,000-cell
@@ -150,7 +151,7 @@ class TestGetSheetData:
         )
         svc.spreadsheets.return_value.values.return_value.get.assert_not_called()
         grid_kwargs = svc.spreadsheets.return_value.get.call_args.kwargs
-        assert grid_kwargs["ranges"] == ["Sheet1!A1:C10"]
+        assert grid_kwargs["ranges"] == ["'Sheet1'!A1:C10"]
         assert grid_kwargs["includeGridData"] is True
         assert result == grid_result
 
@@ -214,13 +215,80 @@ class TestGetSheetData:
         written = json.loads(dest.read_text())
         assert written["valueRanges"][0]["values"] == [["a", "b"]]
 
+    @pytest.mark.parametrize(
+        ("value_render", "filename"),
+        [
+            ("formatted", "Sheet1_data.json"),
+            ("unformatted", "Sheet1_unformatted_data.json"),
+            ("formula", "Sheet1_formula_data.json"),
+        ],
+    )
+    async def test_local_path_names_and_records_value_render(
+        self, tmp_path, value_render, filename
+    ):
+        """A formula dump and a values dump of one sheet don't share a file, and the
+        manifest says which one a file holds (PR #1544 QA round 1)."""
+        svc = self._service(values=[["=1+1"]])
+        ctx = _make_ctx(sheets_service=svc)
+        result = await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1",
+            sheet="Sheet1",
+            value_render=value_render,
+            local_path=str(tmp_path),
+            ctx=ctx,
+        )
+        assert result["local_path"] == str(tmp_path / filename)
+        assert result["value_render"] == value_render
+
+    async def test_local_path_with_grid_data_records_no_value_render(self, tmp_path):
+        """The grid ignores value_render, so its manifest doesn't claim one."""
+        svc = self._service(grid_result={"ok": True})
+        ctx = _make_ctx(sheets_service=svc)
+        result = await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1",
+            sheet="Sheet1",
+            range="A1",
+            include_grid_data=True,
+            value_render="formula",
+            local_path=str(tmp_path),
+            ctx=ctx,
+        )
+        assert result["local_path"] == str(tmp_path / "Sheet1_data.json")
+        assert "value_render" not in result
+
     async def test_without_grid_data_and_without_range_uses_sheet_name_only(self):
         svc = self._service(values=[["a"]])
         ctx = _make_ctx(sheets_service=svc)
         result = await _data_tools["get_sheet_data"](spreadsheet_id="ss1", sheet="Sheet1", ctx=ctx)
         call_kwargs = svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
-        assert call_kwargs["range"] == "Sheet1"
+        assert call_kwargs["range"] == "'Sheet1'"
         assert result["valueRanges"][0]["values"] == [["a"]]
+
+    async def test_cell_reference_shaped_sheet_name_reads_the_tab(self):
+        # A bare "S28" read cell S28 of the first sheet, not the S28 tab (#1792).
+        svc = self._service(values=[["a"]])
+        ctx = _make_ctx(sheets_service=svc)
+        await _data_tools["get_sheet_data"](spreadsheet_id="ss1", sheet="S28", ctx=ctx)
+        call_kwargs = svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
+        assert call_kwargs["range"] == "'S28'"
+
+    @pytest.mark.parametrize(
+        ("sheet", "sheets_range"),
+        [("Sheet1", "Sheet1!A1:Z1000"), ("Q1", "'Q1'!A1:Z1000")],
+    )
+    async def test_range_echoed_is_the_one_sheets_reports(self, sheet, sheets_range, tmp_path):
+        # Every tab goes out quoted (#1792); the result reports the range as Sheets
+        # writes it, a plain name bare, like update_cells and clear_values do.
+        svc = self._service(values=[["a"]])
+        get = svc.spreadsheets.return_value.values.return_value.get.return_value
+        get.execute.return_value = {"range": sheets_range, "values": [["a"]]}
+        ctx = _make_ctx(sheets_service=svc)
+        result = await _data_tools["get_sheet_data"](spreadsheet_id="ss1", sheet=sheet, ctx=ctx)
+        assert result["valueRanges"][0]["range"] == sheets_range
+        manifest = await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1", sheet=sheet, local_path=str(tmp_path) + "/", ctx=ctx
+        )
+        assert manifest["range"] == sheets_range
 
     async def test_without_grid_data_range_is_optional_and_scoped_when_given(self):
         svc = self._service(values=[["a", "b"]])
@@ -229,7 +297,7 @@ class TestGetSheetData:
             spreadsheet_id="ss1", sheet="Sheet1", range="A1:B1", ctx=ctx
         )
         call_kwargs = svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
-        assert call_kwargs["range"] == "Sheet1!A1:B1"
+        assert call_kwargs["range"] == "'Sheet1'!A1:B1"
 
     async def test_malformed_range_returns_error_without_grid_data(self):
         # No local range validation on this raw caller-supplied string (issue #757) —
@@ -277,7 +345,96 @@ class TestGetSheetData:
         svc.spreadsheets.return_value.get.assert_not_called()
 
 
+class TestGetSheetDataValueRender:
+    """get_sheet_data(value_render=) picks the values request's valueRenderOption,
+    which makes get_sheet_formulas redundant (#1526)."""
+
+    def _service(self, values=None):
+        mock = MagicMock()
+        mock.spreadsheets.return_value.values.return_value.get.return_value.execute.return_value = {
+            "range": "Sheet1!A1",
+            "values": values or [],
+        }
+        mock.spreadsheets.return_value.get.return_value.execute.return_value = {}
+        return mock
+
+    def _values_kwargs(self, svc):
+        return svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
+
+    async def test_default_sends_the_request_it_always_has(self):
+        svc = self._service()
+        ctx = _make_ctx(sheets_service=svc)
+        await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1", sheet="Sheet1", range="A1", ctx=ctx
+        )
+        assert self._values_kwargs(svc) == {"spreadsheetId": "ss1", "range": "'Sheet1'!A1"}
+
+    @pytest.mark.parametrize(
+        ("value_render", "option"),
+        [("unformatted", "UNFORMATTED_VALUE"), ("formula", "FORMULA")],
+    )
+    async def test_value_render_sets_value_render_option(self, value_render, option):
+        svc = self._service(values=[["=SUM(A1:A2)"]])
+        ctx = _make_ctx(sheets_service=svc)
+        result = await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1",
+            sheet="Sheet1",
+            range="A1",
+            value_render=value_render,
+            ctx=ctx,
+        )
+        assert self._values_kwargs(svc)["valueRenderOption"] == option
+        assert result == {
+            "spreadsheetId": "ss1",
+            "valueRanges": [{"range": "Sheet1!A1", "values": [["=SUM(A1:A2)"]]}],
+        }
+
+    async def test_formula_sends_get_sheet_formulas_request(self):
+        """The replacement for get_sheet_formulas sends exactly its request."""
+        requests = []
+        for name, extra in (
+            ("get_sheet_formulas", {}),
+            ("get_sheet_data", {"value_render": "formula"}),
+        ):
+            svc = self._service()
+            ctx = _make_ctx(sheets_service=svc)
+            await _data_tools[name](
+                spreadsheet_id="ss1", sheet="My Sheet", range="A1:B2", ctx=ctx, **extra
+            )
+            requests.append(self._values_kwargs(svc))
+        assert requests[0] == requests[1]
+
+    async def test_ignored_with_include_grid_data(self):
+        svc = self._service()
+        ctx = _make_ctx(sheets_service=svc)
+        await _data_tools["get_sheet_data"](
+            spreadsheet_id="ss1",
+            sheet="Sheet1",
+            range="A1",
+            include_grid_data=True,
+            value_render="formula",
+            ctx=ctx,
+        )
+        assert not svc.spreadsheets.return_value.values.return_value.get.called
+        assert svc.spreadsheets.return_value.get.call_args.kwargs == {
+            "spreadsheetId": "ss1",
+            "ranges": ["'Sheet1'!A1"],
+            "includeGridData": True,
+        }
+
+
 class TestGetSheetFormulas:
+    def test_deprecated_for_get_sheet_data(self):
+        deprecation = tool_deprecation(_data_tools["get_sheet_formulas"])
+        assert deprecation is not None
+        assert deprecation.use.startswith("`get_sheet_data` with `value_render='formula'`")
+        # #1760: the note says where the bare list this tool returned now lives.
+        assert "`valueRanges[0].values`" in deprecation.use
+        assert _data_tools["get_sheet_formulas"].__doc__.startswith(
+            "Deprecated: use `get_sheet_data`"
+        )
+        assert tool_deprecation(_data_tools["get_sheet_data"]) is None
+
     def _service(self, values=None):
         mock = MagicMock()
         mock.spreadsheets.return_value.values.return_value.get.return_value.execute.return_value = {
@@ -294,7 +451,7 @@ class TestGetSheetFormulas:
         assert result == [["=SUM(A1:A2)"]]
         call_kwargs = svc.spreadsheets.return_value.values.return_value.get.call_args.kwargs
         assert call_kwargs["valueRenderOption"] == "FORMULA"
-        assert call_kwargs["range"] == "Sheet1!A1"
+        assert call_kwargs["range"] == "'Sheet1'!A1"
 
     async def test_malformed_range_returns_error_not_raw_exception(self):
         # No local range validation on this raw caller-supplied string (issue #757).
@@ -698,7 +855,7 @@ class TestBatchUpdateCells:
         body = svc.spreadsheets.return_value.values.return_value.batchUpdate.call_args.kwargs[
             "body"
         ]
-        assert body["data"] == [{"range": "Sheet1!A1:B2", "values": [[1, 2], [3, 4]]}]
+        assert body["data"] == [{"range": "'Sheet1'!A1:B2", "values": [[1, 2], [3, 4]]}]
 
     async def test_malformed_range_key_returns_error_not_raw_exception(self):
         # No local validation on these raw caller-supplied range-dict keys (issue #757).
@@ -713,6 +870,36 @@ class TestBatchUpdateCells:
         )
         assert "error" in result
         assert "Unable to parse range" in result["error"]
+
+    @pytest.mark.parametrize(
+        "ranges",
+        [{}, {"A1": []}, {"A1": [[]]}, {"A1": [], "B2": [[], []]}],
+        ids=["empty-dict", "empty-values", "empty-row", "several-empty-ranges"],
+    )
+    async def test_no_cells_returns_error_without_a_call(self, ranges):
+        # Sheets answers a batchUpdate with no cells as a success that wrote
+        # nothing (checked live), so an empty call must not read as a write (#32).
+        svc = self._service()
+        cache = MagicMock()
+        ctx = _make_ctx(sheets_service=svc, sheet_data_cache=cache)
+        result = await _data_tools["batch_update_cells"](
+            spreadsheet_id="ss1", sheet="Sheet1", ranges=ranges, ctx=ctx
+        )
+        assert result == {"error": "ranges holds no cells to write"}
+        svc.spreadsheets.return_value.values.return_value.batchUpdate.assert_not_called()
+        cache.mark_dirty.assert_not_called()
+
+    async def test_empty_range_beside_a_written_one_still_writes(self):
+        svc = self._service()
+        ctx = _make_ctx(sheets_service=svc, sheet_data_cache=MagicMock())
+        result = await _data_tools["batch_update_cells"](
+            spreadsheet_id="ss1",
+            sheet="Sheet1",
+            ranges={"A1": [], "B1": [["x"]]},
+            ctx=ctx,
+        )
+        assert result == {"totalUpdatedCells": 2}
+        svc.spreadsheets.return_value.values.return_value.batchUpdate.assert_called_once()
 
 
 class TestUpdateCells:
@@ -808,7 +995,7 @@ class TestUpdateCells:
         plain_body = svc.spreadsheets.return_value.values.return_value.batchUpdate.call_args.kwargs[
             "body"
         ]
-        assert plain_body["data"] == [{"range": "Sheet1!A1", "values": [["plain"]]}]
+        assert plain_body["data"] == [{"range": "'Sheet1'!A1", "values": [["plain"]]}]
         svc.spreadsheets.return_value.batchUpdate.assert_called_once()
         req_range = svc.spreadsheets.return_value.batchUpdate.call_args.kwargs["body"]["requests"][
             0
@@ -1002,7 +1189,7 @@ class TestClearValues:
             spreadsheet_id="ss1", sheet="Sheet1", range="A1:D10", ctx=ctx
         )
         kw = self._clear_call_kwargs(svc)
-        assert kw["range"] == "Sheet1!A1:D10"
+        assert kw["range"] == "'Sheet1'!A1:D10"
         assert kw["spreadsheetId"] == "ss1"
 
     async def test_without_range_uses_sheet_name_only(self):
@@ -1010,7 +1197,7 @@ class TestClearValues:
         ctx = _make_ctx(sheets_service=svc)
         await _data_tools["clear_values"](spreadsheet_id="ss1", sheet="Sheet1", ctx=ctx)
         kw = self._clear_call_kwargs(svc)
-        assert kw["range"] == "Sheet1"
+        assert kw["range"] == "'Sheet1'"
         assert "!" not in kw["range"]
 
     async def test_sheet_name_with_spaces_is_quoted(self):
@@ -1021,6 +1208,14 @@ class TestClearValues:
         )
         kw = self._clear_call_kwargs(svc)
         assert kw["range"].startswith("'My Data'!")
+
+    async def test_cell_reference_shaped_sheet_name_is_quoted(self):
+        # A bare "Q1" is cell Q1 of the first sheet: the clear hit that cell and
+        # left the Q1 tab untouched (#1792, confirmed live).
+        svc = self._sheets_service()
+        ctx = _make_ctx(sheets_service=svc)
+        await _data_tools["clear_values"](spreadsheet_id="ss1", sheet="Q1", ctx=ctx)
+        assert self._clear_call_kwargs(svc)["range"] == "'Q1'"
 
     async def test_malformed_range_returns_error_not_raw_exception(self):
         # No local range validation on this raw caller-supplied string (issue #757).

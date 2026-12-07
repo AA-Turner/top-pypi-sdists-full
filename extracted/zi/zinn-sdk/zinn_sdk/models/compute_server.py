@@ -145,6 +145,18 @@ class ComputeServer:
             panel_lsws_price (ComputePanelLswsPrice | None | Unset): CP-LSWS r3: what LiteSpeed Enterprise costs on THIS
                 machine, by its vCPU tier, in the machine's billed currency. Null when `panel_lsws_offered` is false or when no
                 tier row can price it (buying it is then refused).
+            panel_sites_unseparated (bool | Unset): ANS-044: the Zinn® panel runs on this machine or is being put there
+                (ours, or the customer's own connected server), so the sites on it are NOT separated from each other: no per-
+                site share of processor, memory or disk and no per-site cage. The panel does not run on CloudLinux, so the
+                CloudLinux add-on is refused here (`refusal.compute.panelCloudLinuxNotYet`). False on a machine without the
+                panel and on a cancelled one. The server page shows a plain note when true.
+            panel_cloudlinux_offered (bool | Unset): PANEL-F (ANS-044): CloudLinux for the Zinn® panel is offered on this
+                machine: its panel is built and the `panel_cloudlinux` launch switch reaches the org (pilot orgs only while it
+                is off). Two add-on codes: `cloudlinux_panel_5` (up to 5 hosting accounts, USD 24.99 a month) and
+                `cloudlinux_panel_unlimited` (USD 36.99 a month). Each binds one CloudLinux IP licence, converts the machine to
+                CloudLinux and puts every account in its own cage (CageFS). Elsewhere `buyComputeServerAddOn` refuses them with
+                `refusal.compute.panelCloudLinuxNotOffered`; a machine with more than 5 sites is refused the 5-account code with
+                `refusal.compute.panelCloudLinuxTooManyAccounts`.
     """
 
     id: UUID
@@ -199,6 +211,8 @@ class ComputeServer:
     panel_message_refusal: ComputePanelMessageRefusal | None | Unset = UNSET
     panel_lsws_offered: bool | Unset = UNSET
     panel_lsws_price: ComputePanelLswsPrice | None | Unset = UNSET
+    panel_sites_unseparated: bool | Unset = UNSET
+    panel_cloudlinux_offered: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.compute_panel_lsws_price import ComputePanelLswsPrice  # noqa: PLC0415
@@ -334,6 +348,10 @@ class ComputeServer:
         else:
             panel_lsws_price = self.panel_lsws_price
 
+        panel_sites_unseparated = self.panel_sites_unseparated
+
+        panel_cloudlinux_offered = self.panel_cloudlinux_offered
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -391,6 +409,10 @@ class ComputeServer:
             field_dict["panel_lsws_offered"] = panel_lsws_offered
         if panel_lsws_price is not UNSET:
             field_dict["panel_lsws_price"] = panel_lsws_price
+        if panel_sites_unseparated is not UNSET:
+            field_dict["panel_sites_unseparated"] = panel_sites_unseparated
+        if panel_cloudlinux_offered is not UNSET:
+            field_dict["panel_cloudlinux_offered"] = panel_cloudlinux_offered
 
         return field_dict
 
@@ -654,6 +676,10 @@ class ComputeServer:
 
         panel_lsws_price = _parse_panel_lsws_price(d.pop("panel_lsws_price", UNSET))
 
+        panel_sites_unseparated = d.pop("panel_sites_unseparated", UNSET)
+
+        panel_cloudlinux_offered = d.pop("panel_cloudlinux_offered", UNSET)
+
         compute_server = cls(
             id=id,
             name=name,
@@ -695,6 +721,8 @@ class ComputeServer:
             panel_message_refusal=panel_message_refusal,
             panel_lsws_offered=panel_lsws_offered,
             panel_lsws_price=panel_lsws_price,
+            panel_sites_unseparated=panel_sites_unseparated,
+            panel_cloudlinux_offered=panel_cloudlinux_offered,
         )
 
         return compute_server
