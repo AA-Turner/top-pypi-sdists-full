@@ -124,6 +124,7 @@ class VideoGenerationRequestOptionsTypedDict(TypedDict):
     elevenlabs: NotRequired[Dict[str, Any]]
     enfer: NotRequired[Dict[str, Any]]
     fake_provider: NotRequired[Dict[str, Any]]
+    fal: NotRequired[Dict[str, Any]]
     featherless: NotRequired[Dict[str, Any]]
     fireworks: NotRequired[Dict[str, Any]]
     fish_audio: NotRequired[Dict[str, Any]]
@@ -357,6 +358,8 @@ class VideoGenerationRequestOptions(BaseModel):
     fake_provider: Annotated[
         Optional[Dict[str, Any]], pydantic.Field(alias="fake-provider")
     ] = None
+
+    fal: Optional[Dict[str, Any]] = None
 
     featherless: Optional[Dict[str, Any]] = None
 
@@ -671,6 +674,7 @@ class VideoGenerationRequestOptions(BaseModel):
                 "elevenlabs",
                 "enfer",
                 "fake-provider",
+                "fal",
                 "featherless",
                 "fireworks",
                 "fish-audio",
@@ -880,6 +884,16 @@ class VideoGenerationRequestProvider(BaseModel):
         return m
 
 
+VideoGenerationRequestQuality = Union[
+    Literal[
+        "low",
+        "high",
+    ],
+    UnrecognizedStr,
+]
+r"""Rendering quality tier for models that support speed vs. quality modes (e.g. low = fast, high = quality). Only accepted by models that advertise supported_qualities."""
+
+
 VideoGenerationRequestResolution = Union[
     Literal[
         "360p",
@@ -894,6 +908,17 @@ VideoGenerationRequestResolution = Union[
     UnrecognizedStr,
 ]
 r"""Resolution of the generated video"""
+
+
+Task = Union[
+    Literal[
+        "generate",
+        "edit",
+        "extend",
+    ],
+    UnrecognizedStr,
+]
+r"""What to do with the request. `generate` makes a new video, and treats any `video_url` input reference as a reference; omit `task` to keep each model's earlier behavior, where some models (such as Gemini Omni) treat a lone `video_url` as the source to edit; `edit` transforms the source video passed as a `video_url` input reference; `extend` continues it (or the `previous_job_id` video, on models that support continuation), and `duration` sets the length of the added segment. Only models that list the value in supported_tasks accept `edit` or `extend`."""
 
 
 class VideoGenerationRequestTypedDict(TypedDict):
@@ -918,6 +943,8 @@ class VideoGenerationRequestTypedDict(TypedDict):
     r"""Text prompt describing the video to generate. Optional for models that support generating a video from image input alone; required by all other models."""
     provider: NotRequired[VideoGenerationRequestProviderTypedDict]
     r"""Provider routing preferences (order, only, ignore), request-level data policy (zdr, data_collection) and provider-specific passthrough configuration. Sorting by price, latency, or throughput and automatic provider fallbacks are not supported. No video endpoint currently offers Zero Data Retention, so `zdr: true` fails routing."""
+    quality: NotRequired[VideoGenerationRequestQuality]
+    r"""Rendering quality tier for models that support speed vs. quality modes (e.g. low = fast, high = quality). Only accepted by models that advertise supported_qualities."""
     resolution: NotRequired[VideoGenerationRequestResolution]
     r"""Resolution of the generated video"""
     seed: NotRequired[int]
@@ -926,6 +953,8 @@ class VideoGenerationRequestTypedDict(TypedDict):
     r"""A unique identifier for grouping related requests (e.g., a conversation or agent workflow). Used for observability grouping in Broadcast and private logging; never sent to the provider. If provided in both the request body and the x-session-id header, the body value takes precedence. Maximum of 256 characters."""
     size: NotRequired[str]
     r"""Exact pixel dimensions of the generated video in \"WIDTHxHEIGHT\" format (e.g. \"1280x720\"). Interchangeable with resolution + aspect_ratio."""
+    task: NotRequired[Task]
+    r"""What to do with the request. `generate` makes a new video, and treats any `video_url` input reference as a reference; omit `task` to keep each model's earlier behavior, where some models (such as Gemini Omni) treat a lone `video_url` as the source to edit; `edit` transforms the source video passed as a `video_url` input reference; `extend` continues it (or the `previous_job_id` video, on models that support continuation), and `duration` sets the length of the added segment. Only models that list the value in supported_tasks accept `edit` or `extend`."""
     trace: NotRequired[TraceConfigTypedDict]
     r"""Metadata for observability and tracing. Known keys (trace_id, trace_name, span_name, generation_name, parent_span_id) have special handling. Additional keys are passed through as custom metadata to configured broadcast destinations."""
     upscale_factor: NotRequired[float]
@@ -967,6 +996,9 @@ class VideoGenerationRequest(BaseModel):
     provider: Optional[VideoGenerationRequestProvider] = None
     r"""Provider routing preferences (order, only, ignore), request-level data policy (zdr, data_collection) and provider-specific passthrough configuration. Sorting by price, latency, or throughput and automatic provider fallbacks are not supported. No video endpoint currently offers Zero Data Retention, so `zdr: true` fails routing."""
 
+    quality: Optional[VideoGenerationRequestQuality] = None
+    r"""Rendering quality tier for models that support speed vs. quality modes (e.g. low = fast, high = quality). Only accepted by models that advertise supported_qualities."""
+
     resolution: Optional[VideoGenerationRequestResolution] = None
     r"""Resolution of the generated video"""
 
@@ -978,6 +1010,9 @@ class VideoGenerationRequest(BaseModel):
 
     size: Optional[str] = None
     r"""Exact pixel dimensions of the generated video in \"WIDTHxHEIGHT\" format (e.g. \"1280x720\"). Interchangeable with resolution + aspect_ratio."""
+
+    task: Optional[Task] = None
+    r"""What to do with the request. `generate` makes a new video, and treats any `video_url` input reference as a reference; omit `task` to keep each model's earlier behavior, where some models (such as Gemini Omni) treat a lone `video_url` as the source to edit; `edit` transforms the source video passed as a `video_url` input reference; `extend` continues it (or the `previous_job_id` video, on models that support continuation), and `duration` sets the length of the added segment. Only models that list the value in supported_tasks accept `edit` or `extend`."""
 
     trace: Optional[TraceConfig] = None
     r"""Metadata for observability and tracing. Known keys (trace_id, trace_name, span_name, generation_name, parent_span_id) have special handling. Additional keys are passed through as custom metadata to configured broadcast destinations."""
@@ -1002,10 +1037,12 @@ class VideoGenerationRequest(BaseModel):
                 "previous_job_id",
                 "prompt",
                 "provider",
+                "quality",
                 "resolution",
                 "seed",
                 "session_id",
                 "size",
+                "task",
                 "trace",
                 "upscale_factor",
                 "user",

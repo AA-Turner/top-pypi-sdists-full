@@ -20,6 +20,7 @@ from tests._fake_clock import FakeClock
 from tests.real_models._reliability import (
     MODEL_FORMAT_OR_PROVIDER_FAILURE,
     is_external_outage,
+    is_search_timeout,
 )
 
 
@@ -143,3 +144,26 @@ def test_rlm_retry_policy_keeps_local_and_lane_failures():
         "reruns_delay": 120,
         "only_rerun": ["AdapterParseError", "RetryableProviderError"],
     }
+
+
+def _search_refusal(code: int, body: object) -> httpx.HTTPStatusError:
+    req = httpx.Request("POST", "https://staging.example/api/v1/traces/search")
+    resp = httpx.Response(code, request=req, json=body)
+    return httpx.HTTPStatusError("refused", request=req, response=resp)
+
+
+def test_search_timeout_is_recognized_but_is_not_external():
+    timed_out = _search_refusal(422, {"error": "search ran out of time", "error_code": "search_timed_out"})
+    assert is_search_timeout(timed_out)
+    assert not is_external_outage(timed_out)
+
+
+def test_other_search_refusals_are_not_a_search_timeout():
+    assert not is_search_timeout(_search_refusal(422, {"error_code": "search_term_needs_program"}))
+    assert not is_search_timeout(_search_refusal(422, {"error": "unparseable start_time_from"}))
+    assert not is_search_timeout(_search_refusal(500, {"error_code": "search_timed_out"}))
+    assert not is_search_timeout(_search_refusal(422, ["search_timed_out"]))
+    req = httpx.Request("POST", "https://staging.example/api/v1/traces/search")
+    not_json = httpx.HTTPStatusError("refused", request=req, response=httpx.Response(422, request=req, text="<html>"))
+    assert not is_search_timeout(not_json)
+    assert not is_search_timeout(RuntimeError("search_timed_out"))

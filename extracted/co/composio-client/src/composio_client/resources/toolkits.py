@@ -15,7 +15,7 @@ import httpx
 from typing_extensions import overload
 
 from .._base_client import BodyParam, QueryParam, RequestOptions
-from .._models import ToolkitRecommendScopesBody, ToolkitRetrieveMultiBody
+from .._models import ToolkitRecommendScopesBody, ToolkitRetrieveMultiBody, ToolkitRetrieveScopesCoverageBody
 from .._operations import OPERATIONS_BY_CHAIN
 from .._response import APIResponse, AsyncAPIResponse, AsyncResponseContextManager, ResponseContextManager
 from .._types import NOT_GIVEN, Body, Headers, NotGiven, Omit, Query, SequenceNotStr, omit
@@ -26,6 +26,7 @@ from ..types.toolkit_retrieve_categories_response import ToolkitRetrieveCategori
 from ..types.toolkit_retrieve_changelog_response import ToolkitRetrieveChangelogResponse
 from ..types.toolkit_retrieve_multi_response import ToolkitRetrieveMultiResponse
 from ..types.toolkit_retrieve_response import ToolkitRetrieveResponse
+from ..types.toolkit_retrieve_scopes_coverage_response import ToolkitRetrieveScopesCoverageResponse
 from ..types.toolkit_retrieve_scopes_grant_context_response import ToolkitRetrieveScopesGrantContextResponse
 from ._base import (
     AsyncAPIResource,
@@ -45,6 +46,7 @@ _RECOMMEND_SCOPES_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "recommend_scopes
 _RETRIEVE_CATEGORIES_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_categories")]
 _RETRIEVE_CHANGELOG_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_changelog")]
 _RETRIEVE_MULTI_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_multi")]
+_RETRIEVE_SCOPES_COVERAGE_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_scopes_coverage")]
 _RETRIEVE_SCOPES_GRANT_CONTEXT_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_scopes_grant_context")]
 
 
@@ -427,6 +429,137 @@ class ToolkitsResource(SyncAPIResource):
             operation=_RETRIEVE_MULTI_OPERATION,
             body=body_data,
             body_model=ToolkitRetrieveMultiBody,
+            options=options_data,
+        )
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse: ...
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse: ...
+
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return self._client._request(
+            "post",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitRetrieveScopesCoverageResponse,
+            operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+            body=body_data,
+            body_model=ToolkitRetrieveScopesCoverageBody,
             options=options_data,
         )
 
@@ -869,6 +1002,137 @@ class AsyncToolkitsResource(AsyncAPIResource):
             options=options_data,
         )
 
+    @overload
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse: ...
+
+    @overload
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse: ...
+
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitRetrieveScopesCoverageResponse:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return await self._client._request(
+            "post",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitRetrieveScopesCoverageResponse,
+            operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+            body=body_data,
+            body_model=ToolkitRetrieveScopesCoverageBody,
+            options=options_data,
+        )
+
     async def retrieve_scopes_grant_context(
         self,
         toolkit_slug: str,
@@ -1304,6 +1568,137 @@ class ToolkitsResourceWithRawResponse:
             options=options_data,
         )
 
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> APIResponse[ToolkitRetrieveScopesCoverageResponse]: ...
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> APIResponse[ToolkitRetrieveScopesCoverageResponse]: ...
+
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> APIResponse[ToolkitRetrieveScopesCoverageResponse]:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return self._client._request_raw(
+            "post",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitRetrieveScopesCoverageResponse,
+            operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+            body=body_data,
+            body_model=ToolkitRetrieveScopesCoverageBody,
+            options=options_data,
+        )
+
     def retrieve_scopes_grant_context(
         self,
         toolkit_slug: str,
@@ -1736,6 +2131,137 @@ class AsyncToolkitsResourceWithRawResponse:
             operation=_RETRIEVE_MULTI_OPERATION,
             body=body_data,
             body_model=ToolkitRetrieveMultiBody,
+            options=options_data,
+        )
+
+    @overload
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]: ...
+
+    @overload
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]: ...
+
+    async def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return await self._client._request_raw(
+            "post",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitRetrieveScopesCoverageResponse,
+            operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+            body=body_data,
+            body_model=ToolkitRetrieveScopesCoverageBody,
             options=options_data,
         )
 
@@ -2195,6 +2721,140 @@ class ToolkitsResourceWithStreamingResponse:
             )
         )
 
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ResponseContextManager[APIResponse[ToolkitRetrieveScopesCoverageResponse]]: ...
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ResponseContextManager[APIResponse[ToolkitRetrieveScopesCoverageResponse]]: ...
+
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> ResponseContextManager[APIResponse[ToolkitRetrieveScopesCoverageResponse]]:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return ResponseContextManager(
+            lambda: self._client._request_raw(
+                "post",
+                build_path(
+                    "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                    {"toolkit_slug": toolkit_slug},
+                ),
+                cast_to=ToolkitRetrieveScopesCoverageResponse,
+                operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+                body=body_data,
+                body_model=ToolkitRetrieveScopesCoverageBody,
+                options=options_data,
+                stream=True,
+            )
+        )
+
     def retrieve_scopes_grant_context(
         self,
         toolkit_slug: str,
@@ -2649,6 +3309,140 @@ class AsyncToolkitsResourceWithStreamingResponse:
                 operation=_RETRIEVE_MULTI_OPERATION,
                 body=body_data,
                 body_model=ToolkitRetrieveMultiBody,
+                options=options_data,
+                stream=True,
+            )
+        )
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str],
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncResponseContextManager[AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]]: ...
+
+    @overload
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncResponseContextManager[AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]]: ...
+
+    def retrieve_scopes_coverage(
+        self,
+        toolkit_slug: str,
+        body: BodyParam | None = None,
+        *,
+        scopes: SequenceNotStr[str] | Omit = omit,
+        auth_scheme: Literal[
+            "OAUTH2",
+            "OAUTH1",
+            "API_KEY",
+            "BASIC",
+            "BILLCOM_AUTH",
+            "BEARER_TOKEN",
+            "GOOGLE_SERVICE_ACCOUNT",
+            "NO_AUTH",
+            "BASIC_WITH_JWT",
+            "CALCOM_AUTH",
+            "SERVICE_ACCOUNT",
+            "SAML",
+            "DCR_OAUTH",
+            "CIMD_OAUTH",
+            "S2S_OAUTH2",
+        ]
+        | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncResponseContextManager[AsyncAPIResponse[ToolkitRetrieveScopesCoverageResponse]]:
+        body_fields = compact(
+            {
+                "scopes": scopes,
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        require_fields(
+            body,
+            body_fields,
+            ("scopes",),
+            "body",
+        )
+        body_data = merge_body(body, body_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return AsyncResponseContextManager(
+            self._client._request_raw(
+                "post",
+                build_path(
+                    "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+                    {"toolkit_slug": toolkit_slug},
+                ),
+                cast_to=ToolkitRetrieveScopesCoverageResponse,
+                operation=_RETRIEVE_SCOPES_COVERAGE_OPERATION,
+                body=body_data,
+                body_model=ToolkitRetrieveScopesCoverageBody,
                 options=options_data,
                 stream=True,
             )

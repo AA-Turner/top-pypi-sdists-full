@@ -19,6 +19,8 @@ START_WAIT_S = 5.0
 REQUEST_TIMEOUT_S = 30.0
 #: `telemetry.send`'s answer, at most: the analytics sender's own exit flush is 3.5 s.
 TELEMETRY_TIMEOUT_S = 2.0
+#: A `confirm` batch's answer, at most: the service POSTs it first (`core.SEND_TIMEOUT`, 3 s per read).
+TELEMETRY_CONFIRM_TIMEOUT_S = 8.0
 #: The keep-alive connection, gone (the service stopped), connects again after this.
 HOLD_RETRY_S = 5.0
 #: The state root under the outbox root, on a home nobody can write (`prepare_state_root`).
@@ -557,11 +559,13 @@ def stamp(entries: list) -> list:
     return entries
 
 
-def telemetry(entries: list) -> bool:
+def telemetry(entries: list, *, should_confirm: bool = False) -> bool:
     """Hand one batch of telemetry entries this process built to the service (`telemetry.send`, plan
-    D10: the only way a client sends it). True when it took them; False drops the batch. One resend
-    under the same id when the first answer was lost. Only a process whose SDK started the service
-    (`start_soon`) starts it for telemetry; the CLI's never does (M6). Never raises."""
+    D10: the only way a client sends it). True when it took them; False drops the batch. `should_confirm`:
+    True only once the service POSTed it and PostHog answered 2xx (a record cleared or claimed once
+    sent, C4); a service from before `confirm` answers as it took it. One resend under the same id
+    when the first answer was lost. Only a process whose SDK started the service (`start_soon`)
+    starts it for telemetry; the CLI's never does (M6). Never raises."""
     try:
         from probe.foundation.service_api.env import MAX_TELEMETRY_ENTRIES
         from probe.foundation.service_api.wire import Method
@@ -569,11 +573,15 @@ def telemetry(entries: list) -> bool:
         if not entries or len(entries) > MAX_TELEMETRY_ENTRIES:
             return False
         parameters = {"entries": stamp(entries), "id": uuid.uuid4().hex}
+        if should_confirm:
+            parameters["confirm"] = True
+        timeout = TELEMETRY_CONFIRM_TIMEOUT_S if should_confirm else TELEMETRY_TIMEOUT_S
         for attempt in range(2):
             try:
-                answer = request(Method.TELEMETRY_SEND, parameters, timeout=TELEMETRY_TIMEOUT_S,
-                                 should_start=_is_start_asked)
-                return isinstance(answer, dict) and answer.get("accepted") is True
+                answer = request(Method.TELEMETRY_SEND, parameters, timeout=timeout, should_start=_is_start_asked)
+                if not isinstance(answer, dict) or answer.get("accepted") is not True:
+                    return False
+                return answer.get("sent", True) is True if should_confirm else True
             except ServiceUnavailable:
                 return False
             except OSError:

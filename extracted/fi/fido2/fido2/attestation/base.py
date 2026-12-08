@@ -35,8 +35,6 @@ from typing import Any, Mapping, Sequence, cast
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature as _InvalidSignature
-from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from ..webauthn import AttestationObject, AuthenticatorData
 
@@ -96,7 +94,7 @@ def catch_builtins(f):
     def inner(*args, **kwargs):
         try:
             return f(*args, **kwargs)
-        except (ValueError, KeyError, IndexError) as e:
+        except (ValueError, TypeError, KeyError, IndexError) as e:
             raise InvalidData(e)
 
     return inner
@@ -106,33 +104,16 @@ def catch_builtins(f):
 def verify_x509_chain(chain: list[bytes]) -> None:
     """Verifies a chain of certificates.
 
-    Checks that the first item in the chain is signed by the next, and so on.
+    Checks that the first item in the chain is issued by the next, and so on.
     The first item is the leaf, the last is the root.
     """
-    certs = [x509.load_der_x509_certificate(der, default_backend()) for der in chain]
+    certs = [x509.load_der_x509_certificate(der) for der in chain]
     cert = certs.pop(0)
     while certs:
         child = cert
         cert = certs.pop(0)
-        pub = cert.public_key()
         try:
-            if isinstance(pub, rsa.RSAPublicKey):
-                assert child.signature_hash_algorithm is not None  # noqa: S101
-                pub.verify(
-                    child.signature,
-                    child.tbs_certificate_bytes,
-                    padding.PKCS1v15(),
-                    child.signature_hash_algorithm,
-                )
-            elif isinstance(pub, ec.EllipticCurvePublicKey):
-                assert child.signature_hash_algorithm is not None  # noqa: S101
-                pub.verify(
-                    child.signature,
-                    child.tbs_certificate_bytes,
-                    ec.ECDSA(child.signature_hash_algorithm),
-                )
-            else:
-                raise ValueError("Unsupported signature key type")
+            child.verify_directly_issued_by(cert)
         except _InvalidSignature:
             raise InvalidSignature()
 

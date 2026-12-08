@@ -49,6 +49,7 @@ FIREFOX_USER_PREFS = {
 _LOCAL_LAUNCH_OPTIONS = {
     "chromium": {},
     "firefox": {"firefox_user_prefs": FIREFOX_USER_PREFS},
+    "webkit": {},
 }
 
 # Session-wide mutable state accessible to helpers.
@@ -190,7 +191,7 @@ async def _create_page():
         if engine not in _LOCAL_LAUNCH_OPTIONS:
             from testmu._errors import TestmuConfigError
             raise TestmuConfigError(
-                f"Unsupported browser {engine!r}; expected chromium or firefox."
+                f"Unsupported browser {engine!r}; expected chromium, firefox or webkit."
             )
         _log.info("Local engine: %s", engine)
         browser = await getattr(pw, engine).launch(headless=headless, **_LOCAL_LAUNCH_OPTIONS[engine])

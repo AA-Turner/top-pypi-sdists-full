@@ -26,7 +26,7 @@ use crate::declarations::main::list_triggers::list_triggers;
 use crate::declarations::models::{TriggerChange, TriggerChangeRequest};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::claim_next_run::claim_next_run;
-use crate::runs::models::{RunAuthority, RunChange, RunChangeRequest, RunOutcome};
+use crate::runs::models::{RunAuthority, RunChange, RunChangeRequest, RunOutcome, RunReasonCode};
 use crate::runs::tests::helpers::request_run;
 use crate::scheduler::tests::contracts::helpers::{acquire_lease, evaluate_trigger};
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
@@ -310,13 +310,14 @@ fn given_published_locations_and_scheduled_work_when_read_through_http_then_reso
             );
             let runs = read_json(&client, (&run_path, &token.bearer)).await;
             assert_eq!(
-                runs.as_array().expect("runs").len(),
+                runs["runs"].as_array().expect("runs").len(),
                 test_case.expected_runs,
                 "{}",
                 test_case.description
             );
             assert!(
-                runs.as_array()
+                runs["runs"]
+                    .as_array()
                     .expect("runs")
                     .iter()
                     .all(|run| run["location_id"] == location_id.to_string()
@@ -682,18 +683,18 @@ fn given_published_locations_and_scheduled_work_when_read_through_http_then_reso
                 1
             );
             for path in [&run_path, &event_path, &tick_path, &invocation_path] {
+                let bounded = read_json(&client, (&format!("{path}?limit=1"), &token.bearer)).await;
                 assert_eq!(
-                    read_json(&client, (&format!("{path}?limit=1"), &token.bearer))
-                        .await
+                    bounded
+                        .get("runs")
+                        .unwrap_or(&bounded)
                         .as_array()
                         .expect("bounded history")
                         .len(),
                     1
                 );
-                assert_eq!(
-                    read_json(&client, (&format!("{path}?limit=0"), &token.bearer)).await,
-                    json!([])
-                );
+                let empty = read_json(&client, (&format!("{path}?limit=0"), &token.bearer)).await;
+                assert_eq!(empty.get("runs").unwrap_or(&empty), &json!([]));
                 assert_eq!(
                     client
                         .get(format!("{path}?limit=invalid"))
@@ -769,7 +770,7 @@ fn given_published_locations_and_scheduled_work_when_read_through_http_then_reso
                     )
                 )
                 .await,
-                json!([])
+                json!({"runs": [], "unreadable": []})
             );
             let validation = read_json(
                 &client,
@@ -827,6 +828,7 @@ fn given_published_locations_and_scheduled_work_when_read_through_http_then_reso
                     change: RunChange::Finished {
                         outcome: RunOutcome::Failed,
                         reason: "Stop scoped read fixture".into(),
+                        reason_code: Some(RunReasonCode::WorkerLost),
                         exit_code: Some(1),
                     },
                 },

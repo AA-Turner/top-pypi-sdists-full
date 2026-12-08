@@ -6,6 +6,7 @@ web ones can send a custom header. This is the smallest server they accept:
 
 - discovery: RFC 9728 protected-resource and RFC 8414 server metadata;
 - RFC 7591 dynamic registration, public clients, PKCE S256 only;
+- optional Client ID Metadata Documents (``cimd.py``, opt-in per profile);
 - stateless signed credentials bound to current account generations (one cache entry per spent code): the client id, the consent request, the code and both tokens are
   signed with ``SECRET_KEY`` (``django.core.signing``), so nothing is stored
   and nothing needs a migration.
@@ -147,6 +148,42 @@ def client_from_id(client_id: Optional[str]) -> Optional[dict]:
     return unseal(client_id, "client")
 
 
+def _cimd_enabled(profile) -> bool:
+    return bool(getattr(getattr(profile, "oauth", None), "client_metadata_documents", False))
+
+
+def resolve_client(client_id: Optional[str], profile) -> Optional[dict]:
+    """A registered (signed) client, or, when the profile accepts them, a metadata-document client."""
+    client = client_from_id(client_id)
+    if client is not None:
+        return client
+    if _cimd_enabled(profile):
+        from . import cimd
+
+        return cimd.client_from_document(client_id, allowed_redirect)
+    return None
+
+
+def known_client_id(client_id: Optional[str], profile) -> bool:
+    """For refresh: the id still names a client this profile accepts (no fetch)."""
+    if client_from_id(client_id) is not None:
+        return True
+    if _cimd_enabled(profile):
+        from . import cimd
+
+        return cimd.is_metadata_url(client_id)
+    return False
+
+
+def redirect_allowed(client: dict, uri: str) -> bool:
+    uris = client.get("uris") or []
+    if client.get("cimd"):
+        from . import cimd
+
+        return bool(uri) and allowed_redirect(uri) and cimd.redirect_matches(uris, uri)
+    return uri in uris
+
+
 # ── tokens ───────────────────────────────────────────────────────────────────
 
 
@@ -207,6 +244,20 @@ def issue_tokens(profile, user_pk: Any, client_id: str, *, generation: Optional[
         "expires_in": profile.oauth.access_ttl,
         "refresh_token": refresh,
     }
+
+
+def issue_setup_access(profile, user_pk: Any) -> tuple[str, int]:
+    """The access token a setup code is exchanged for: the profile's own access token, current generations, living
+    ``oauth.setup_ttl`` (no refresh). Revoked like every token here: sign out everywhere, regenerate the key."""
+    user = _active_user(user_pk)
+    if user is None:
+        raise ValueError("Inactive account")
+    ttl = int(profile.oauth.setup_ttl)
+    payload = {
+        "uid": user_pk, "kg": key_generation(user_pk), "sg": session_generation(user), "prof": profile.name,
+        "typ": "access", "exp": time.time() + ttl, "via": "setup",
+    }
+    return seal(payload), ttl
 
 
 def user_for_access_token(token: str, profile) -> Any:
@@ -329,15 +380,24 @@ class _ProfileView(View):
 
 
 class ProtectedResourceView(_ProfileView):
-    """RFC 9728: which authorization server protects this MCP endpoint."""
+    """RFC 9728: which authorization server protects this MCP endpoint, and its human-readable name.
+
+    ``resource_name`` is the project's name (the one ``/agent-setup/prompt.md`` uses); the
+    site's setup button reads it from here, so a client, the button and the page agree.
+    """
 
     def get(self, request, *args, **kwargs):
+        from django_cfg.core.state import get_current_config
+        from django_cfg.modules.django_mcp.distribution.setup import display_name
+
         profile = self.get_profile()
         if profile is None:
             return _error("not_found", "No OAuth-enabled MCP profile.", status=404)
+        config = get_current_config()
         return _json(
             {
                 "resource": resource_url(request, profile),
+                "resource_name": display_name(config, getattr(config, "mcp", None)),
                 "authorization_servers": [issuer(request, profile)],
                 "bearer_methods_supported": ["header"],
             },
@@ -363,6 +423,7 @@ class AuthorizationServerView(_ProfileView):
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none"],
+                **({"client_id_metadata_document_supported": True} if _cimd_enabled(profile) else {}),
                 # RFC 9207: every authorization response carries `iss`. It is
                 # NOT advertised: Codex then insists on `iss` yet drops it from
                 # its loopback callback ("response missing required issuer"),
@@ -424,13 +485,14 @@ class AuthorizeView(_ProfileView):
         if profile is None:
             return _error("not_found", "No OAuth-enabled MCP profile.", status=404)
         q = request.GET
-        client = client_from_id(q.get("client_id"))
+        client = resolve_client(q.get("client_id"), profile)
         uris = (client or {}).get("uris") or []
-        redirect_uri = q.get("redirect_uri") or (uris[0] if uris else "")
+        # A metadata-document client must name its redirect_uri (it may list several, on any loopback port).
+        redirect_uri = q.get("redirect_uri") or ("" if (client or {}).get("cimd") else (uris[0] if uris else ""))
         challenge = q.get("code_challenge") or ""
         if not (
             client
-            and redirect_uri in uris
+            and redirect_allowed(client, redirect_uri)
             and q.get("response_type") == "code"
             and q.get("code_challenge_method") == "S256"
             and len(challenge) >= 43
@@ -449,6 +511,9 @@ class AuthorizeView(_ProfileView):
                 "name": client.get("name") or "MCP client",
                 "uri": redirect_uri,
                 "dest": destination(redirect_uri),
+                # Metadata-document clients: the host that published the document, the one verified identity
+                # (the name is self-declared). Absent for registered clients.
+                **({"via": urlparse(q.get("client_id")).hostname} if client.get("cimd") else {}),
                 "ch": challenge,
                 "st": q.get("state") or "",
                 "prof": profile.name,
@@ -458,18 +523,31 @@ class AuthorizeView(_ProfileView):
             compress=False,
         )
         consent_url = consent_page(profile.oauth, request)
-        target = f"{consent_url}{'&' if '?' in consent_url else '?'}"
-        target += urlencode({"request": consent, "client": client.get("name") or "MCP client"})
-        return HttpResponseRedirect(target)
+        return HttpResponseRedirect(
+            consent_target(consent_url, {"request": consent, "client": client.get("name") or "MCP client"})
+        )
+
+
+#: Where the frontend mounts ``McpConsentPage`` (``@djangocfg/widget-mcp``) unless ``oauth_consent_url`` says otherwise.
+DEFAULT_CONSENT_PATH = "/connect/mcp/authorize"
 
 
 def consent_page(oauth, request=None) -> str:
-    """The page that approves a request: the configured URL, else the Settings dialog of the request's site."""
+    """The page that approves a request: the configured URL, else ``/connect/mcp/authorize`` on the request's site."""
     if oauth.consent_url:
         return oauth.consent_url
     from django_cfg.core.site import site_for
 
-    return site_for(request).url("/#settings/mcp")
+    return site_for(request).url(DEFAULT_CONSENT_PATH)
+
+
+def consent_target(consent_url: str, params: dict) -> str:
+    """``consent_url`` with ``params`` in its fragment: the browser never sends a fragment, so no server logs the
+    signed request. ``page`` → ``page#request=…``; ``page#section`` → ``page#section?request=…``."""
+    query = urlencode(params)
+    if "#" not in consent_url:
+        return f"{consent_url}#{query}"
+    return f"{consent_url}{'&' if '?' in consent_url.split('#', 1)[1] else '?'}{query}"
 
 
 def _with_params(uri: str, params: dict) -> str:
@@ -483,6 +561,10 @@ class ApproveView(APIView):
     Body ``{"request": <from authorize>, "allow": true|false}``. Answers
     ``{"redirect_to": <client callback>}``: with a code bound to this user, or
     with ``error=access_denied``. The page navigates there.
+
+    ``allow`` must be a JSON boolean that the user chose: only ``true`` grants,
+    ``false`` denies, anything else (missing, ``"true"``, ``1``, ``null``) is a
+    400 with no redirect, so a page cannot grant by omission.
     """
 
     permission_classes = [IsAuthenticated]
@@ -496,7 +578,13 @@ class ApproveView(APIView):
                 {"error": "invalid_request", "error_description": "The request expired or is not valid. Start again."},
                 status=400,
             )
-        if request.data.get("allow") is False:
+        allow = request.data.get("allow") if hasattr(request.data, "get") else None
+        if type(allow) is not bool:
+            return Response(
+                {"error": "invalid_request", "error_description": "`allow` must be true or false."},
+                status=400,
+            )
+        if allow is False:
             target = _with_params(payload["uri"], {"error": "access_denied", "state": payload["st"], "iss": payload["iss"]})
             return Response({"redirect_to": target})
         # Use the session generation of the authenticated actor, not a
@@ -559,7 +647,7 @@ class TokenView(_ProfileView):
 
         if grant == "refresh_token":
             refresh = unseal(get("refresh_token"), "refresh")
-            if not refresh or refresh.get("prof") != profile.name or not client_from_id(refresh.get("cid")):
+            if not refresh or refresh.get("prof") != profile.name or not known_client_id(refresh.get("cid"), profile):
                 return _error("invalid_grant", "The refresh token is not valid.")
             if _active_user(refresh.get("uid"), refresh) is None:
                 return _error("invalid_grant", "The account is not active.")

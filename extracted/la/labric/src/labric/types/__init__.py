@@ -36,6 +36,7 @@ if typing.TYPE_CHECKING:
     from .instrument_name_schema import InstrumentNameSchema
     from .job_category import JobCategory
     from .job_network_access import JobNetworkAccess
+    from .job_sandbox_size import JobSandboxSize
     from .job_trigger_category import JobTriggerCategory
     from .job_trigger_schema import JobTriggerSchema
     from .mask_bounding_box_schema import MaskBoundingBoxSchema
@@ -120,6 +121,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "InstrumentNameSchema": ".instrument_name_schema",
     "JobCategory": ".job_category",
     "JobNetworkAccess": ".job_network_access",
+    "JobSandboxSize": ".job_sandbox_size",
     "JobTriggerCategory": ".job_trigger_category",
     "JobTriggerSchema": ".job_trigger_schema",
     "MaskBoundingBoxSchema": ".mask_bounding_box_schema",
@@ -228,6 +230,7 @@ __all__ = [
     "InstrumentNameSchema",
     "JobCategory",
     "JobNetworkAccess",
+    "JobSandboxSize",
     "JobTriggerCategory",
     "JobTriggerSchema",
     "MaskBoundingBoxSchema",

@@ -80,6 +80,12 @@ _REDACTED_KEYS = {
 }
 
 
+def redacted_key(key: str) -> bool:
+    """Whether ``key`` names a secret kept out of storage, as a run's API key: a bare reference to one is kept, naming
+    which secret a run used rather than what it ran."""
+    return key in _REDACTED_KEYS
+
+
 def _is_redacted(key: str, value: Any) -> bool:
     """Whether ``key`` holds a secret kept out of storage. A bare ``env:`` / ``secret:`` reference names one rather
     than holding it, so it is kept; one with a ``?default`` may carry the secret itself, so it is not."""
@@ -151,6 +157,8 @@ class DeployedAgent:
     # (localhost to host.docker.internal), so one endpoint has one name; never a key or a URL's userinfo. None when
     # unknown.
     model_endpoint_host: str | None = None
+    # deploy_agent's egress_proxy: the proxy's host and the SHA-256 of the CA the agent was given, if any.
+    egress_proxy: dict | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> DeployedAgent:
@@ -170,6 +178,7 @@ class DeployedAgent:
             env_bindings=dict(data.get("env_bindings") or {}),
             control_token=data.get("control_token"),
             model_endpoint_host=data.get("model_endpoint_host"),
+            egress_proxy=data.get("egress_proxy"),
         )
 
     @property
@@ -229,10 +238,14 @@ def read_dual_keyed(data: dict[str, Any], legacy: str, neutral: str) -> Any:
     return value if value is not None else data.get(neutral)
 
 
+# The ``user_overrides`` that say which sandbox provider a run's envs, agents and sandboxes run on.
+SANDBOX_OVERRIDE_KEYS = ("env_sandbox", "agent_sandbox", "sandbox")
+
+
 def sandbox_overrides(sandbox: str) -> dict[str, str]:
     """The ``user_overrides`` that deploy a run's envs, agents, sandboxes and judge on ``sandbox``, as
     ``agent-env run --sandbox`` sets them."""
-    return {"env_sandbox": sandbox, "agent_sandbox": sandbox, "sandbox": sandbox}
+    return {key: sandbox for key in SANDBOX_OVERRIDE_KEYS}
 
 
 # (legacy, neutral) keys of the PromptResponse fields that were renamed. Stored documents and raw-doc readers use the

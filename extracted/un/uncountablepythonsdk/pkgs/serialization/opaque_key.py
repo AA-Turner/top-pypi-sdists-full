@@ -1,9 +1,2 @@
-from typing import Self
-
-
-# Blocks a string key value from being interpreted for case conversion
-class OpaqueKey(str):  # noqa: FURB189
-    __slots__ = ()
-
-    def __new__(cls, key: str) -> Self:
-        return str.__new__(cls, key)
+# IMPROVE: compatibility re-export of unc.serialization; new code imports unc.serialization
+from unc.serialization.opaque_key import OpaqueKey as OpaqueKey

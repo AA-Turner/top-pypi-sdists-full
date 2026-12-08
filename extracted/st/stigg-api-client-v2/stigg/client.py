@@ -28,6 +28,7 @@ RETRY_KWARGS = {
 }
 
 X_GRAPHQL_OPERATION_NAME = 'x-graphql-operation-name'
+IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
 
 
 class StiggClient(Client):
@@ -44,8 +45,11 @@ class StiggClient(Client):
         variables: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> httpx.Response:
+        idempotency_key = kwargs.pop("idempotency_key", None)
         headers = kwargs.get("headers", {})
         headers[X_GRAPHQL_OPERATION_NAME] = operation_name
+        if idempotency_key is not None:
+            headers = {**headers, IDEMPOTENCY_KEY_HEADER: idempotency_key}
         kwargs['headers'] = headers
 
         return super().execute(query, operation_name, variables, **kwargs)
@@ -120,8 +124,11 @@ class AsyncStiggClient(AsyncClient):
         variables: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> httpx.Response:
+        idempotency_key = kwargs.pop("idempotency_key", None)
         headers = kwargs.get("headers", {})
         headers[X_GRAPHQL_OPERATION_NAME] = operation_name
+        if idempotency_key is not None:
+            headers = {**headers, IDEMPOTENCY_KEY_HEADER: idempotency_key}
         kwargs['headers'] = headers
 
         return super().execute(query, operation_name, variables, **kwargs)

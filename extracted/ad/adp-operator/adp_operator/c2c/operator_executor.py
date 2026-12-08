@@ -66,6 +66,8 @@ class OperatorExecutor:
         self._queue_lock = threading.Lock()
         self._tasks: dict[int, RunMessage] = {}
         self._active_task: Optional[RunMessage] = None
+        self._run_started_at: Optional[float] = None
+        self._run_finished_at: Optional[float] = None
         self.business_execution_lock = threading.Lock()
         self.run_handler = None
         self._probe_handler = None
@@ -130,6 +132,10 @@ class OperatorExecutor:
 
     def get_runtime_info(self) -> dict[str, Any]:
         missing = self.missing_dependencies()
+        with self._queue_lock:
+            running_tasks = int(self._active_task is not None)
+            run_started_at = self._run_started_at
+            run_finished_at = self._run_finished_at
         info = {
             **self.operator_class.get_extra_info(),
             "weight": getattr(self.current_operator_class, "weight", "medium"),
@@ -142,6 +148,9 @@ class OperatorExecutor:
             "c2c_capabilities": list(
                 getattr(self.current_operator_class, "c2c_capabilities", ())
             ),
+            "running_tasks": running_tasks,
+            "run_started_at": run_started_at,
+            "run_finished_at": run_finished_at,
         }
         remote_services = getattr(self, "remote_services", None)
         if callable(remote_services):
@@ -248,6 +257,7 @@ class OperatorExecutor:
                 return
             with self._queue_lock:
                 self._active_task = task
+                self._run_started_at = time.time()
             waiting_for_resources = False
             while (
                 task.message.get("type") == "run"
@@ -333,6 +343,7 @@ class OperatorExecutor:
                 task.done.set()
                 with self._queue_lock:
                     self._active_task = None
+                    self._run_finished_at = time.time()
                     self._tasks.pop(id(task), None)
                     if not self._tasks:
                         self._mark_idle()

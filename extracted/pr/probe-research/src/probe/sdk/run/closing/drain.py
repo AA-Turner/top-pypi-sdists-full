@@ -381,6 +381,7 @@ class CloseDrainMixin:
             kick_own=lambda: self._client._kick_drainer(force=True),
             deadline=wait_limit,
             min_epoch=self.write_epoch,
+            on_poll=getattr(self._client, "_say_team_slowed", None),
         ).wait()
 
     def _settle_wait(

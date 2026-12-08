@@ -17,7 +17,7 @@ pub(crate) fn is_js_ts(language: SupportLang) -> bool {
 }
 
 /// Returns uninterpolated string content as written in the source.
-pub(crate) fn string_literal(node: &Node<'_>) -> Option<String> {
+pub(crate) fn js_string_literal(node: &Node<'_>) -> Option<String> {
     let raw = node.text();
     let quote = match node.kind().as_ref() {
         "string" => raw.chars().next()?,
@@ -52,7 +52,7 @@ pub(crate) fn module_source(node: &Node<'_>) -> Option<String> {
         }
         _ => return None,
     };
-    string_literal(&source)
+    js_string_literal(&source)
 }
 
 /// Resolves the written local bindings of ES and `CommonJS` imports.
@@ -143,8 +143,8 @@ pub(crate) fn import_bindings<'t>(
                                 (field.field("key"), field.field("value"))
                                 && local.kind() == "identifier"
                             {
-                                let key =
-                                    string_literal(&key).unwrap_or_else(|| key.text().into_owned());
+                                let key = js_string_literal(&key)
+                                    .unwrap_or_else(|| key.text().into_owned());
                                 binding(&source, &local, &key, Some(&call));
                             }
                         }
@@ -155,15 +155,6 @@ pub(crate) fn import_bindings<'t>(
             _ => {}
         }
     }
-}
-
-/// Resolves a direct require or awaited import using the lexical bindings in the file.
-pub(crate) fn module_call_source<'t>(node: &Node<'t>, bindings: &JsBindings<'t>) -> Option<String> {
-    let call = module_call(node)?;
-    if bindings.is_local_require(&call) {
-        return None;
-    }
-    module_source(&call)
 }
 
 fn module_call<'t>(node: &Node<'t>) -> Option<Node<'t>> {
@@ -321,11 +312,6 @@ impl<'t> JsBindings<'t> {
             .iter()
             .filter(|binding| pos < binding.scope.end)
             .min_by_key(|binding| (binding.scope.len(), binding.name.range().start))
-    }
-
-    /// Iterates declared names, including those with an initializer used as a chart component.
-    pub(crate) fn declarations(&self) -> impl Iterator<Item = &JsBinding<'t>> {
-        self.names.values().flatten()
     }
 
     /// Checks whether a call uses a local binding for `CommonJS` require.

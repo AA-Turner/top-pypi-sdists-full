@@ -1,19 +1,18 @@
 
-import base64
 import contextlib
-import json
 import time
+import urllib.request
 from typing import Iterator, Optional
 
 import urllib3
 
+from boat_sdk import _shared
+from boat_sdk._shared import TERMINAL_PROMPT_STATUSES
 from boat_sdk.api.boat_api import BoatApi
 from boat_sdk.exceptions import ApiException
 from boat_sdk.models.command_request import CommandRequest
+from boat_sdk.models.file_url_request import FileUrlRequest
 from boat_sdk.models.file_write_request import FileWriteRequest
-from boat_sdk.models.prompt_request import PromptRequest
-
-TERMINAL_PROMPT_STATUSES = {"finished", "failed"}
 
 
 def _deadline(timeout_seconds: Optional[float]) -> Optional[float]:
@@ -31,10 +30,8 @@ def wait_until_ready(api: BoatApi, sandbox_id: str, timeout_seconds: Optional[fl
     deadline = _deadline(timeout_seconds)
     while True:
         sandbox = api.get(sandbox_id).sandbox
-        if sandbox.state in {"ready", "idle", "running"}:
+        if _shared.reached(sandbox, {"ready", "idle", "running"}):
             return sandbox
-        if sandbox.state in {"archived", "archiving", "error"}:
-            raise RuntimeError(f"Sandbox entered terminal state {sandbox.state}")
         _sleep_or_timeout(deadline, poll_interval_seconds)
 
 
@@ -43,10 +40,8 @@ def wait_until_idle(api: BoatApi, sandbox_id: str, timeout_seconds: Optional[flo
     deadline = _deadline(timeout_seconds)
     while True:
         sandbox = api.get(sandbox_id).sandbox
-        if sandbox.state == "idle":
+        if _shared.reached(sandbox, {"idle"}):
             return sandbox
-        if sandbox.state in {"archived", "archiving", "error"}:
-            raise RuntimeError(f"Sandbox entered terminal state {sandbox.state}")
         _sleep_or_timeout(deadline, poll_interval_seconds)
 
 
@@ -56,7 +51,7 @@ def wait_for_desktop(api: BoatApi, sandbox_id: str, timeout_seconds: Optional[fl
     while True:
         desktop_request = {"publicAccess": True} if public_access else {}
         desktop = api.desktop(sandbox_id, vnc=vnc, desktop_request=desktop_request)
-        if getattr(desktop, "desktop_url", None) and not getattr(desktop, "provisioning", False):
+        if _shared.desktop_ready(desktop):
             return desktop
         _sleep_or_timeout(deadline, poll_interval_seconds)
 
@@ -76,29 +71,6 @@ def wait_for_prompt_done(api: BoatApi, sandbox_id: str, prompt_id: str, timeout_
     return wait_for_prompt(api, sandbox_id, prompt_id, timeout_seconds, poll_interval_seconds)
 
 
-def _event_cursor(event) -> str:
-    raw = f"{event.timestamp}:{event.id}".encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def _unseen_text(received: dict, frame: dict) -> Optional[dict]:
-    """The part of a text_delta frame that was not yielded before, or None.
-
-    After a reconnect the server sends the text so far again from offset 0.
-    `offset` counts UTF-16 units, so the text is cut in that encoding.
-    """
-    units = (frame.get("text") or "").encode("utf-16-le")
-    offset = frame.get("offset") or 0
-    seen = received.get(frame.get("messageId"), 0)
-    end = offset + len(units) // 2
-    if end <= seen:
-        return None
-    received[frame.get("messageId")] = end
-    if offset >= seen:
-        return frame
-    return {**frame, "offset": seen, "text": units[2 * (seen - offset):].decode("utf-16-le", "ignore")}
-
-
 def _event_frames(
     api: BoatApi,
     sandbox_id: str,
@@ -109,18 +81,16 @@ def _event_frames(
     timeout_seconds: Optional[float] = None,
 ) -> Iterator[dict]:
     deadline = _deadline(timeout_seconds)
-    position = {"cursor": cursor}
-    # UTF-16 units of each message's text already yielded.
-    received: dict = {}
+    position = _shared.EventFrames(cursor)
 
     def open_stream():
         return api.events_stream_without_preload_content(
             sandbox_id,
-            cursor=position["cursor"],
+            cursor=position.cursor,
             type=type,
             conversation=conversation,
             prompt_id=prompt_id,
-            _request_timeout=(10, _ATTACH_READ_TIMEOUT_SECONDS),
+            _request_timeout=_ATTACH_TIMEOUT,
         )
 
     with contextlib.closing(_reconnecting_frames(open_stream)) as frames:
@@ -128,22 +98,10 @@ def _event_frames(
             # The server sends a heartbeat every 15 s, so this check runs at least that often.
             if deadline is not None and time.time() >= deadline:
                 raise TimeoutError("Timed out streaming sandbox events")
-            kind = frame.get("type")
-            if kind == "heartbeat":
-                continue
-            if kind == "reconnect":
-                position["cursor"] = frame.get("cursor") or position["cursor"]
-                continue
-            if kind == "error":
-                raise RuntimeError(f"{frame.get('error')}: {frame.get('message')}")
-            if kind == "event":
-                position["cursor"] = frame.get("cursor") or position["cursor"]
-            elif kind == "text_delta":
-                frame = _unseen_text(received, frame)
-                if frame is None:
-                    continue
-            yield frame
-            if kind == "done":
+            frame, done = position.take(frame)
+            if frame is not None:
+                yield frame
+            if done:
                 return
 
 
@@ -187,32 +145,13 @@ def stream_prompt(
     one event (prompt state, response, tool calls); it comes again when it changes.
     The last chunk is ``{"type": "done", "promptRun"}``.
     """
-    if isinstance(prompt_request, str):
-        # The API runs a prompt with no provider on the default harness; the
-        # generated model requires one, so this skips its validation.
-        prompt_request = PromptRequest.model_construct(prompt=prompt_request)
     # The stream starts after the newest event, so no event of the prompt is missed.
     newest = api.events(sandbox_id, limit=1).events or []
-    cursor = _event_cursor(newest[0]) if newest else None
-    prompt_id = api.prompt(sandbox_id, prompt_request).prompt_id
-    # Characters of each response event's text already yielded as `text`.
-    shown: dict = {}
+    cursor = _shared.event_cursor(newest[0]) if newest else None
+    prompt_id = api.prompt(sandbox_id, _shared.as_prompt_request(prompt_request)).prompt_id
+    chunks = _shared.PromptChunks()
     for frame in _event_frames(api, sandbox_id, cursor=cursor, prompt_id=prompt_id, timeout_seconds=timeout_seconds):
-        kind = frame["type"]
-        if kind == "text_delta":
-            yield {"type": "text", "text": frame["text"], "conversationId": frame.get("conversationId"), "messageId": frame.get("messageId")}
-        elif kind == "event":
-            event = frame["event"]
-            yield {"type": "event", "event": event}
-            content = (event.get("data") or {}).get("content") if event.get("type") == "response" else None
-            if isinstance(content, str):
-                # The text_delta frames already carried the text of a streamed message.
-                done = len(content) if frame.get("streamedMessageIds") else shown.get(event.get("id"), 0)
-                shown[event.get("id")] = max(done, len(content))
-                if len(content) > done:
-                    yield {"type": "text", "text": content[done:], "conversationId": event.get("conversationId"), "messageId": event.get("id")}
-        elif kind == "done":
-            yield {"type": "done", "promptRun": frame.get("promptRun")}
+        yield from chunks.take(frame)
 
 
 def stop_and_remove(api: BoatApi, sandbox_id: str, delete: bool = False):
@@ -235,16 +174,8 @@ def write_text(api: BoatApi, sandbox_id: str, path: str, content: str):
     return api.write_file(sandbox_id, FileWriteRequest(path=path, content=content, encoding="utf8"))
 
 
-# A refusal that provably never ran the command (the sandbox is still restoring
-# its disk, `retryable: true`) is retried for this long.
-_STREAM_RETRY_SECONDS = 60
-
-
-def _is_retryable(e: ApiException) -> bool:
-    try:
-        return json.loads(e.body or "{}").get("retryable") is True
-    except (ValueError, AttributeError):
-        return False
+_STREAM_RETRY_SECONDS = _shared.STREAM_RETRY_SECONDS
+_is_retryable = _shared.is_retryable
 
 
 def exec_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[str] = None, timeout_seconds: int = 30):
@@ -265,17 +196,12 @@ def exec_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[str]
 
 
 def _ndjson_frames(response) -> Iterator[dict]:
-    buffered = b""
+    lines = _shared.NdjsonLines()
     # stream() hands over each chunk as it arrives, so a line is yielded the
     # moment the sandbox writes it, not when the command ends.
     for chunk in response.stream(4096):
-        buffered += chunk
-        while b"\n" in buffered:
-            line, buffered = buffered.split(b"\n", 1)
-            if line.strip():
-                yield json.loads(line)
-    if buffered.strip():
-        yield json.loads(buffered)
+        yield from lines.feed(chunk)
+    yield from lines.rest()
 
 
 def stream_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[str] = None, timeout_seconds: int = 30) -> Iterator[dict]:
@@ -304,9 +230,12 @@ def stream_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[st
             started = False
             for frame in _ndjson_frames(response):
                 started = started or frame.get("type") == "started"
-                if not started and frame.get("type") == "error" and frame.get("retryable") is True and time.time() < deadline:
+                if _shared.never_ran(frame, started) and time.time() < deadline:
                     retry = True
                     break
+                # Sent every 15 s of silence to keep the connection open: not the caller's.
+                if frame.get("type") == "heartbeat":
+                    continue
                 yield frame
         finally:
             response.close()
@@ -315,10 +244,8 @@ def stream_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[st
         time.sleep(1)
 
 
-# The server sends a heartbeat every 15 s, so 60 s of silence is a dead connection.
-_ATTACH_READ_TIMEOUT_SECONDS = 60
-# After the first connection, a failed reconnect is tried again for this long.
-_ATTACH_RETRY_SECONDS = 60
+# (connect, read): the read timeout is the longest silence that a live stream has.
+_ATTACH_TIMEOUT = (_shared.CONNECT_TIMEOUT_SECONDS, _shared.ATTACH_READ_TIMEOUT_SECONDS)
 _NETWORK_ERRORS = (urllib3.exceptions.HTTPError, OSError)
 
 
@@ -330,15 +257,12 @@ def _reconnecting_frames(open_stream) -> Iterator[dict]:
     the next one opens. After the first connection, a failure is tried again for
     up to 60 s. The caller stops the loop at its last frame.
     """
-    connected = False
-    # Set at the first failure after a good connection; any good connection clears it.
-    failing_since = None
+    window = _shared.ReconnectWindow()
     while True:
         try:
             response = open_stream()
         except _NETWORK_ERRORS:
-            failing_since = failing_since or time.time()
-            if not connected or time.time() - failing_since >= _ATTACH_RETRY_SECONDS:
+            if window.give_up(time.time()):
                 raise
             time.sleep(2)
             continue
@@ -346,7 +270,7 @@ def _reconnecting_frames(open_stream) -> Iterator[dict]:
         try:
             if response.status != 200:
                 ApiException.from_response(http_resp=response, body=None, data=None)
-            connected, failing_since = True, None
+            window.connected()
             try:
                 for frame in _ndjson_frames(response):
                     empty = False
@@ -361,39 +285,34 @@ def _reconnecting_frames(open_stream) -> Iterator[dict]:
             time.sleep(1)
 
 
-def follow_command(api: BoatApi, sandbox_id: str, process_id: int) -> Iterator[dict]:
-    """Yield a detached command's output from its start until it ends.
+def follow_command(api: BoatApi, sandbox_id: str, process_id: int, stdout_offset: int = 0, stderr_offset: int = 0) -> Iterator[dict]:
+    """Yield a detached command's output until it ends, from its start or from the offsets.
 
     Frames are dicts: ``{"type": "stdout"|"stderr", "data": "...", "nextOffset": ...}``
     per chunk, then exactly one ``{"type": "exit", "exitCode": ...}`` or
     ``{"type": "error", "message": ...}``. The server ends each connection after
     10 minutes; this reconnects from the same offsets, with no gap and no repeat.
-    A network cut is reconnected the same way for up to 60 s.
+    A network cut is reconnected the same way for up to 60 s. To continue after
+    you stopped a loop, pass the last ``nextOffset`` of each stream.
     """
-    offsets = {"stdout": 0, "stderr": 0}
+    offsets = _shared.FollowOffsets(stdout_offset, stderr_offset)
 
     def open_stream():
         return api.attach_command_without_preload_content(
             sandbox_id,
             process_id,
-            stdout_offset=offsets["stdout"],
-            stderr_offset=offsets["stderr"],
-            _request_timeout=(10, _ATTACH_READ_TIMEOUT_SECONDS),
+            stdout_offset=offsets.stdout,
+            stderr_offset=offsets.stderr,
+            _request_timeout=_ATTACH_TIMEOUT,
         )
 
     with contextlib.closing(_reconnecting_frames(open_stream)) as frames:
         for frame in frames:
-            kind = frame.get("type")
-            if kind in ("stdout", "stderr"):
-                offsets[kind] = frame.get("nextOffset", offsets[kind])
+            wanted, last = offsets.take(frame)
+            if wanted:
                 yield frame
-            elif kind in ("exit", "error"):
-                yield frame
+            if last:
                 return
-            else:
-                # attached, heartbeat, reconnect: ours to handle, never the caller's.
-                offsets["stdout"] = frame.get("stdoutOffset", offsets["stdout"])
-                offsets["stderr"] = frame.get("stderrOffset", offsets["stderr"])
 
 
 def run_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[str] = None) -> Iterator[dict]:
@@ -415,3 +334,32 @@ def run_command(api: BoatApi, sandbox_id: str, command: str, cwd: Optional[str] 
         time.sleep(1)
     yield {"type": "started", "processId": started.process_id}
     yield from follow_command(api, sandbox_id, started.process_id)
+
+
+def push_dir(api: BoatApi, sandbox_id: str, local: str, remote: str = "repo") -> None:
+    """Copy the local folder ``local`` into the folder ``remote`` of the sandbox.
+
+    One archive, one signed upload, one command. ``remote`` is relative to
+    ``/home/user``. In a git checkout, the files that ``.gitignore`` excludes stay
+    out. The archive is built in memory.
+    """
+    packed = _shared.pack_dir(local)
+    archive = _shared.archive_path()
+    up = api.create_upload_url(sandbox_id, FileUrlRequest(path=archive))
+    urllib.request.urlopen(urllib.request.Request(up.url, data=packed, method=up.method)).close()
+    result = exec_command(api, sandbox_id, _shared.unpack_command(archive, remote), timeout_seconds=600).actual_instance
+    _shared.check_archive_command(result, "push_dir")
+
+
+def pull_dir(api: BoatApi, sandbox_id: str, remote: str, local: str) -> None:
+    """Copy the folder ``remote`` of the sandbox into the local folder ``local``."""
+    archive = _shared.archive_path()
+    result = exec_command(api, sandbox_id, _shared.pack_command(archive, remote), timeout_seconds=600).actual_instance
+    _shared.check_archive_command(result, "pull_dir")
+    try:
+        down = api.create_download_url(sandbox_id, FileUrlRequest(path=archive))
+        with urllib.request.urlopen(down.url) as response:
+            packed = response.read()
+    finally:
+        exec_command(api, sandbox_id, f"rm -f {archive}")
+    _shared.unpack_dir(packed, local)

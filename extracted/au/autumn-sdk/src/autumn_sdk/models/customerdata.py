@@ -560,6 +560,8 @@ class CustomerDataTypedDict(TypedDict):
     r"""Whether to send email receipts to this customer"""
     currency: NotRequired[Nullable[str]]
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
+    billing_account_id: NotRequired[Nullable[str]]
+    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
     billing_controls: NotRequired[CustomerDataBillingControlsTypedDict]
     r"""Billing controls for the customer (auto top-ups, etc.)"""
     config: NotRequired[CustomerDataConfigTypedDict]
@@ -596,6 +598,9 @@ class CustomerData(BaseModel):
     currency: OptionalNullable[str] = UNSET
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
 
+    billing_account_id: OptionalNullable[str] = UNSET
+    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
+
     billing_controls: Optional[CustomerDataBillingControls] = None
     r"""Billing controls for the customer (auto top-ups, etc.)"""
 
@@ -615,12 +620,21 @@ class CustomerData(BaseModel):
                 "auto_enable_plan_id",
                 "send_email_receipts",
                 "currency",
+                "billing_account_id",
                 "billing_controls",
                 "config",
             ]
         )
         nullable_fields = set(
-            ["name", "email", "fingerprint", "metadata", "stripe_id", "currency"]
+            [
+                "name",
+                "email",
+                "fingerprint",
+                "metadata",
+                "stripe_id",
+                "currency",
+                "billing_account_id",
+            ]
         )
         serialized = handler(self)
         m = {}

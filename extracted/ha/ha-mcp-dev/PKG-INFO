@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ha-mcp-dev
-Version: 9.5.0.dev3945
+Version: 9.5.0.dev3958
 Summary: Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants.
 Keywords: mcp,home-assistant,ai,automation,smart-home
 Author: Julien
@@ -41,7 +41,7 @@ Requires-Dist: starlette>=1.0.1
 Requires-Dist: typing-extensions>=4.13.0
 Requires-Dist: typing-inspection>=0.4.1
 Requires-Dist: uncalled-for>=0.6.3
-Requires-Dist: uvicorn>=0.35 ; sys_platform != 'emscripten'
+Requires-Dist: uvicorn>=0.35,<0.56 ; sys_platform != 'emscripten'
 Requires-Dist: watchfiles>=1.0.0
 Requires-Dist: httpx[socks]>=0.28.1,<0.29
 Requires-Dist: pydantic[email]>=2.13.4,<3

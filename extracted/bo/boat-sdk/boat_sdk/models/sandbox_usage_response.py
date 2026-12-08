@@ -19,7 +19,7 @@ import json
 
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List, Union
+from typing import Any, ClassVar, Dict, List, Optional, Union
 from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
@@ -40,7 +40,12 @@ class SandboxUsageResponse(BaseModel):
     dollars: Union[StrictFloat, StrictInt] = Field(description="`seconds` at list price (`seconds / secondsPerDollar`), whatever plan, trial or gift actually paid for it. Up to six decimals.")
     seconds_per_dollar: StrictInt = Field(description="How many billable seconds one dollar buys, so you can price `seconds` yourself.", alias="secondsPerDollar")
     running: StrictBool = Field(description="The meter is still moving: the sandbox is up and no refused stop is holding it paused. Read again after it stops for the final figure. `false` on a sandbox that is up but paused past a refused stop, whose figure will not change until it is used again.")
-    __properties: ClassVar[List[str]] = ["ok", "type", "sandboxId", "sandboxType", "billingMultiplier", "since", "until", "seconds", "dollars", "secondsPerDollar", "running"]
+    labels: Optional[Dict[str, StrictStr]] = Field(default=None, description="The labels of the sandbox. A deleted sandbox keeps them here. Only when the request has `include=labels`.")
+    deleted_at: Optional[datetime] = Field(default=None, description="When the sandbox was deleted. `null` for a sandbox that exists. Only when the request has `include=deletedAt`.", alias="deletedAt")
+    peak_memory_bytes: Optional[StrictInt] = Field(default=None, description="The highest memory in use that boat measured, in bytes. boat takes one sample each 30 seconds and keeps the samples 7 days, so a shorter spike can be absent. It covers the life of the sandbox, not the window. `null` when boat has no sample (monitoring off, or the sandbox ran less than 30 seconds). Only when the request has `include=peakMemoryBytes`.", alias="peakMemoryBytes")
+    peak_cpu: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="The highest busy CPU that boat measured, percent of all the vCPUs of the sandbox. Same samples and same rules as `peakMemoryBytes`. Only when the request has `include=peakCpu`.", alias="peakCpu")
+    oom_kills: Optional[StrictInt] = Field(default=None, description="How many commands the memory limit killed (the commands that end with `oomKilled: true`). It covers the life of the sandbox. A detached command of a sandbox with monitoring off is not counted. Only when the request has `include=oomKills`.", alias="oomKills")
+    __properties: ClassVar[List[str]] = ["ok", "type", "sandboxId", "sandboxType", "billingMultiplier", "since", "until", "seconds", "dollars", "secondsPerDollar", "running", "labels", "deletedAt", "peakMemoryBytes", "peakCpu", "oomKills"]
 
     @field_validator('sandbox_id')
     def sandbox_id_validate_regular_expression(cls, value):
@@ -98,6 +103,21 @@ class SandboxUsageResponse(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # set to None if deleted_at (nullable) is None
+        # and model_fields_set contains the field
+        if self.deleted_at is None and "deleted_at" in self.model_fields_set:
+            _dict['deletedAt'] = None
+
+        # set to None if peak_memory_bytes (nullable) is None
+        # and model_fields_set contains the field
+        if self.peak_memory_bytes is None and "peak_memory_bytes" in self.model_fields_set:
+            _dict['peakMemoryBytes'] = None
+
+        # set to None if peak_cpu (nullable) is None
+        # and model_fields_set contains the field
+        if self.peak_cpu is None and "peak_cpu" in self.model_fields_set:
+            _dict['peakCpu'] = None
+
         return _dict
 
     @classmethod
@@ -120,7 +140,12 @@ class SandboxUsageResponse(BaseModel):
             "seconds": obj.get("seconds"),
             "dollars": obj.get("dollars"),
             "secondsPerDollar": obj.get("secondsPerDollar"),
-            "running": obj.get("running")
+            "running": obj.get("running"),
+            "labels": obj.get("labels"),
+            "deletedAt": obj.get("deletedAt"),
+            "peakMemoryBytes": obj.get("peakMemoryBytes"),
+            "peakCpu": obj.get("peakCpu"),
+            "oomKills": obj.get("oomKills")
         })
         return _obj
 

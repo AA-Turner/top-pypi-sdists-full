@@ -422,8 +422,9 @@ py::object bind(const std::string& path, bool alibi, const std::vector<std::stri
                                        fill_rows);
         }));
     attrs["tq_decode_splitk_mtp_mla"] = py::cpp_function(torch::wrap_pybind_function(
-        [mod](TQ_MLA_PARAMS) {
-            return tq_host::decode_mtp_mla(entry_ready(*mod, kMla, true), TQ_MLA_ARGS);
+        [mod](TQ_MLA_PARAMS, c10::optional<torch::Tensor> window_span_opt) {
+            return tq_host::decode_mtp_mla(entry_ready(*mod, kMla, true), TQ_MLA_ARGS,
+                                           window_span_opt);
         }));
     attrs["tq_decode_unified_splitk_latent_mqa"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](TQ_LATENT_MQA_PARAMS) {

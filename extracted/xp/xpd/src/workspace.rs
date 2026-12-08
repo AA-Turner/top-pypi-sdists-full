@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::catalog::{Catalog, Filters, LocalRuleLanguages};
+use crate::catalog::{Catalog, Filters};
 use crate::check_cache::CheckCache;
 use crate::fix_safety::Applicability;
 use crate::pack;
@@ -70,16 +70,19 @@ impl Workspace {
             installed,
             corpus_tokens: corpus_tokens.as_ref(),
         };
+        let request = crate::review::ReviewRequest {
+            root: &ctx.root,
+            files: &ctx.files,
+            sources: &ctx.sources,
+            cache_keys: &cache_keys,
+            settings: &ctx.settings,
+            allowed,
+        };
         let scanned = crate::review::review_with_lazy_packs(
-            &ctx.root,
-            &ctx.files,
-            &ctx.sources,
+            &request,
             preloaded,
-            &cache_keys,
             &mut check_cache,
             &mut ctx.catalog,
-            &ctx.settings,
-            allowed,
             &mut lazy,
         )?;
         Ok((ctx.into_workspace(), scanned))
@@ -105,14 +108,7 @@ impl Workspace {
                 scan::scan_source(file, source, cache, settings, fix, loaded)
             },
         )?;
-        let scanned = scan::finish_scan(
-            &workspace.root,
-            &files,
-            &workspace.catalog,
-            &workspace.settings,
-            fix,
-            scan::collect_scanned(results),
-        )?;
+        let scanned = scan::collect_scanned(results);
         let scanned = attach_workspace_rules(
             &workspace.root,
             paths,
@@ -311,109 +307,6 @@ impl Workspace {
         Ok((ctx.into_workspace(), files, results))
     }
 
-    pub(crate) fn open_ledger_pack(root: PathBuf, module: &str) -> Result<Self> {
-        let config = Catalog::config(&root, None)?;
-        let settings = Settings::find(&root)?;
-        let venv = Venv::find_from(&root);
-        if let Some(config) = config {
-            return Self::load_with_local_languages(
-                root,
-                Some(&config),
-                settings,
-                venv,
-                &Filters {
-                    rules: vec![module.to_owned()],
-                    severity: None,
-                },
-                LocalRuleLanguages::Ledger,
-            );
-        }
-        let environment = inventory(venv);
-        let catalog = Catalog::embedded_pack(module, distributions(&environment), settings.style)?;
-        Ok(Self {
-            root,
-            settings,
-            catalog: Arc::new(catalog),
-            environment,
-        })
-    }
-
-    fn load_with_local_languages(
-        root: PathBuf,
-        config: Option<&Path>,
-        settings: Settings,
-        venv: Option<Venv>,
-        filters: &Filters,
-        languages: LocalRuleLanguages,
-    ) -> Result<Self> {
-        let environment = inventory(venv);
-        let config = Catalog::config(&root, config)?;
-        let catalog = Catalog::load_filtered(
-            config.as_deref(),
-            distributions(&environment),
-            settings.style,
-            languages,
-            filters,
-        )?;
-        Ok(Self {
-            root,
-            settings,
-            catalog: Arc::new(catalog),
-            environment,
-        })
-    }
-
-    /// Opens a rule workspace compiled only for `selection` and modules in `needed`.
-    pub(crate) fn open_workflow_rules(
-        root: PathBuf,
-        languages: LocalRuleLanguages,
-        selection: &pack::WorkflowRuleSelection<'_>,
-        needed: Option<&HashSet<&str>>,
-    ) -> Result<Self> {
-        let settings = Settings::find(&root)?;
-        let environment = inventory(Venv::find_from(&root));
-        let config = Catalog::config(&root, None)?;
-        let catalog = Catalog::load_workflow_rules(
-            config.as_deref(),
-            distributions(&environment),
-            settings.style,
-            languages,
-            selection,
-            needed,
-        )?;
-        Ok(Self {
-            root,
-            settings,
-            catalog: Arc::new(catalog),
-            environment,
-        })
-    }
-
-    /// Opens a bundled-only rule workspace compiled only for `selection` and modules in `needed`.
-    pub(crate) fn bundled_workflow(
-        style: Style,
-        selection: &pack::WorkflowRuleSelection<'_>,
-        needed: Option<&HashSet<&str>>,
-    ) -> Result<Self> {
-        let catalog = Catalog::load_workflow_rules(
-            None,
-            None,
-            style,
-            LocalRuleLanguages::Ledger,
-            selection,
-            needed,
-        )?;
-        Ok(Self {
-            root: PathBuf::new(),
-            settings: Settings {
-                style,
-                ..Settings::default()
-            },
-            catalog: Arc::new(catalog),
-            environment: None,
-        })
-    }
-
     pub(crate) fn bundled(style: Style) -> Result<Self> {
         Ok(Self {
             root: PathBuf::new(),
@@ -506,7 +399,12 @@ pub(crate) fn attach_workspace_rules(
 ) -> Result<Scanned> {
     use rayon::prelude::*;
 
-    if !paths.iter().any(|path| root.join(path).is_dir()) {
+    let has_dir = paths.iter().any(|path| root.join(path).is_dir());
+    let has_py_ws_candidates = scanned.issues.iter().any(|issue| {
+        issue.fix == Some(Applicability::Unsafe)
+            && crate::fix_spec::is_python_workspace_fix_rule(issue.id.package(), issue.id.name())
+    });
+    if !has_dir && !has_py_ws_candidates {
         return Ok(scanned);
     }
     let loaded;
@@ -525,6 +423,41 @@ pub(crate) fn attach_workspace_rules(
             .collect::<Vec<_>>();
         &loaded
     };
+    if has_py_ws_candidates {
+        let ws_root = crate::codemod::python_workspace::project_root(root, paths)
+            .unwrap_or_else(|_| root.to_path_buf());
+        let ws_root_canon = std::fs::canonicalize(&ws_root).unwrap_or_else(|_| ws_root.clone());
+        let covers_root = has_dir
+            && paths.iter().any(|p| {
+                std::fs::canonicalize(root.join(p)).ok().as_deref() == Some(ws_root_canon.as_path())
+            });
+        if covers_root {
+            crate::codemod::python_workspace::reconcile_workspace_fixes(
+                root,
+                files,
+                sources,
+                &mut scanned.issues,
+            );
+        } else if let Ok(all_py) = crate::codemod::files::collect_python_files(&ws_root) {
+            let ws_files: Vec<PathBuf> = all_py
+                .iter()
+                .map(|p| p.strip_prefix(&ws_root).unwrap_or(p).to_path_buf())
+                .collect();
+            let ws_sources: Vec<Option<String>> = all_py
+                .par_iter()
+                .map(|p| std::fs::read_to_string(p).ok())
+                .collect();
+            crate::codemod::python_workspace::reconcile_workspace_fixes(
+                &ws_root,
+                &ws_files,
+                &ws_sources,
+                &mut scanned.issues,
+            );
+        }
+    }
+    if !has_dir {
+        return Ok(scanned);
+    }
     let pass = crate::workspace_rules::run(root, paths, catalog, files, sources)?;
     if !pass.issues.is_empty() {
         scanned.issues.extend(pass.issues);

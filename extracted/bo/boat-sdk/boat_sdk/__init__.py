@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.15.1"
+__version__ = "1.16.1"
 
 # Define package exports
 __all__ = [
@@ -224,6 +224,9 @@ __all__ = [
     "SandboxLastReboot",
     "SandboxListResponse",
     "SandboxListResponseAllOfDeletedCost",
+    "SandboxMetricPoint",
+    "SandboxMetricsResponse",
+    "SandboxMetricsResponseAllOfProcesses",
     "SandboxNetwork",
     "SandboxProcess",
     "SandboxTeam",
@@ -286,6 +289,9 @@ __all__ = [
     "UpgradeSandboxEnvironmentRequest",
     "UpgradeSandboxEnvironmentResponse",
     "UpgradeSandboxEnvironmentResponseFailuresInner",
+    "UsageByLabelGroup",
+    "UsageByLabelResponse",
+    "UsageFigures",
     "Webhook",
     "WebhookCreateRequest",
     "WebhookDeleteResponse",
@@ -510,6 +516,9 @@ from boat_sdk.models.sandbox_info_response import SandboxInfoResponse as Sandbox
 from boat_sdk.models.sandbox_last_reboot import SandboxLastReboot as SandboxLastReboot
 from boat_sdk.models.sandbox_list_response import SandboxListResponse as SandboxListResponse
 from boat_sdk.models.sandbox_list_response_all_of_deleted_cost import SandboxListResponseAllOfDeletedCost as SandboxListResponseAllOfDeletedCost
+from boat_sdk.models.sandbox_metric_point import SandboxMetricPoint as SandboxMetricPoint
+from boat_sdk.models.sandbox_metrics_response import SandboxMetricsResponse as SandboxMetricsResponse
+from boat_sdk.models.sandbox_metrics_response_all_of_processes import SandboxMetricsResponseAllOfProcesses as SandboxMetricsResponseAllOfProcesses
 from boat_sdk.models.sandbox_network import SandboxNetwork as SandboxNetwork
 from boat_sdk.models.sandbox_process import SandboxProcess as SandboxProcess
 from boat_sdk.models.sandbox_team import SandboxTeam as SandboxTeam
@@ -572,6 +581,9 @@ from boat_sdk.models.update_sandbox_request import UpdateSandboxRequest as Updat
 from boat_sdk.models.upgrade_sandbox_environment_request import UpgradeSandboxEnvironmentRequest as UpgradeSandboxEnvironmentRequest
 from boat_sdk.models.upgrade_sandbox_environment_response import UpgradeSandboxEnvironmentResponse as UpgradeSandboxEnvironmentResponse
 from boat_sdk.models.upgrade_sandbox_environment_response_failures_inner import UpgradeSandboxEnvironmentResponseFailuresInner as UpgradeSandboxEnvironmentResponseFailuresInner
+from boat_sdk.models.usage_by_label_group import UsageByLabelGroup as UsageByLabelGroup
+from boat_sdk.models.usage_by_label_response import UsageByLabelResponse as UsageByLabelResponse
+from boat_sdk.models.usage_figures import UsageFigures as UsageFigures
 from boat_sdk.models.webhook import Webhook as Webhook
 from boat_sdk.models.webhook_create_request import WebhookCreateRequest as WebhookCreateRequest
 from boat_sdk.models.webhook_delete_response import WebhookDeleteResponse as WebhookDeleteResponse
@@ -585,4 +597,4 @@ from boat_sdk.models.webhook_secret_response import WebhookSecretResponse as Web
 from boat_sdk.models.webhook_update_request import WebhookUpdateRequest as WebhookUpdateRequest
 
 
-from boat_sdk.boat_helpers import wait_until_ready, wait_until_idle, wait_for_desktop, wait_for_prompt, wait_for_prompt_done, stream_events, stream_prompt, stop_and_remove, read_text, write_text, exec_command, stream_command, follow_command, run_command
+from boat_sdk.boat_helpers import wait_until_ready, wait_until_idle, wait_for_desktop, wait_for_prompt, wait_for_prompt_done, stream_events, stream_prompt, stop_and_remove, read_text, write_text, exec_command, stream_command, follow_command, run_command, push_dir, pull_dir

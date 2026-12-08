@@ -11,7 +11,7 @@ from xpd.mcp import catalog, discovery, fix_plan, prompts
 from xpd.mcp.binary import BUILTIN_RULES, SKILLS, Xpd, find_binary
 from xpd.mcp.models import ToolName
 from xpd.mcp.root import Project, Root
-from xpd.mcp.settings import Settings
+from xpd.mcp.settings import Settings, TransportOptions
 
 
 def instructions(skill_uris: dict[str, str]) -> str:
@@ -27,16 +27,12 @@ name. `xpd find Class.method` prints a method's parameters with their defaults.
 unless you can say why the code is right. `xpd check <paths> --fix` writes safe fixes, \
 `xpd check <paths> --fix --unsafe-fixes` adds unsafe fixes, `xpd check <paths> --strict-clean \
 --format json` runs a read-only audit, and `xpd find <pack>/<rule>` explains a rule.
-- When you make, change or review a chart, in plotly or any other library, run \
-`xpd charts <file>` and answer each question of Tufte's book that it prints.
-- To make a new chart, table or view, write a spec and run \
-`xpd charts create start <spec.json>`, `xpd tables create start` or `xpd views create start`, \
-then follow the next command each reply prints.
-- For model feature engineering, run `xpd feature-engineering` and follow \
-{skill_uris["xpd"]}.
+- When you make, change or review a chart, table or view, install `xpv` and run \
+`xpv look <file>` or `xpv init`.
+- For recorded data-science analysis workflows (`data-prep`, `time-series`, `feature-engineering`, \
+`modeling`, `math-opt`, `dspy`) or guided routing, install `xpo` and run `xpo quest` or `xpo audit`.
 - After you refactor data logic, run `xpd equiv <script.py> --since HEAD`. The refactor is done \
 when it prints `"equivalent": true`.
-- For open-ended goals when you are unsure which workflow fits, run `xpd quest start`.
 - To build a model from a data file, follow the `build_pipeline` prompt and call \
 `{ToolName.DISCOVERY_GATE}` on the files once the library is chosen.
 - {skill_uris["xpd"]} holds the workflows and style a linter cannot check."""
@@ -92,5 +88,5 @@ def main(argv: Sequence[str] | None = None) -> None:
     except ValueError as error:
         raise SystemExit(str(error)) from error
     mcp = build_server(settings)
-    options = settings.transport_options() if transport != "stdio" else {}
+    options: TransportOptions = settings.transport_options() if transport != "stdio" else {}
     mcp.run(transport=transport, **options)

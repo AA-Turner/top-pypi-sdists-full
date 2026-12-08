@@ -81,7 +81,10 @@ class StatusMixin:
         sync: bool = False,
         strict: bool | None = None,
         only_if_running: bool = False,
+        is_end_named: bool = False,
     ):
+        """``is_end_named``: a person chose ``ended_at`` (`probe run end --ended-at`), so the server ends the run
+        there even over the end its writer sent while it ran; without it that end wins over this one."""
         summary = _one_summary(summary_metrics, summary)
         if status == "failed" and not only_if_running and not self._finish_called():
             # A script's own `failed` inside `except` files what it caught (finish() decided for its
@@ -99,7 +102,12 @@ class StatusMixin:
             if self._leased():
                 # 2.8: a lease's writer RELEASES it with its verdict; the server closes on the worst one.
                 return self._release_lease(
-                    status, ended_at=ended_at, summary=summary, sync=sync, strict=strict
+                    status,
+                    ended_at=ended_at,
+                    summary=summary,
+                    sync=sync,
+                    strict=strict,
+                    is_end_named=is_end_named,
                 )
             # A lease on a run NOT on leases closes as before 2.8, then releases (#2060 review, HIGH-1).
             lease, self._lease = self._lease, None
@@ -111,6 +119,7 @@ class StatusMixin:
                     sync=sync,
                     strict=strict,
                     only_if_running=only_if_running,
+                    is_end_named=is_end_named,
                 )
             finally:
                 self._lease = lease
@@ -144,12 +153,20 @@ class StatusMixin:
             self._promote_uploads_before_close(
                 strict=(not self._client.fail_open) if strict is None else bool(strict)
             )
+        if status in _TERMINAL_STATUSES and ended_at is None and not only_if_running:
+            # I15d: a verdict this caller decides names its end (the one recorded, else now), so the server takes it
+            # over a close it keeps for the run's data; a launcher's guarded finalizer names none and never does.
+            from probe.sdk.run.metrics.values import _now
+
+            ended_at = (self._data or {}).get("ended_at") or _now()
         body: dict[str, Any] = {"status": status}
         # 1.10: name this generation, so a superseded attempt's close is refused (known epochs only).
         if self.write_epoch is not None:
             body["write_epoch"] = self.write_epoch
         if ended_at is not None:
             body["ended_at"] = ended_at
+            if is_end_named:
+                body["ended_at_named"] = True
         if summary is not None:
             body.update(_summary_wire(summary))
         # `sync` is the caller's (finish() needs the row). Fail-open into the journal unless `strict` (the
@@ -174,6 +191,9 @@ class StatusMixin:
         return data
 
     def _recorded_status(self) -> str | None:
-        """The run's status where its record lives (the server); an offline run reads its queue."""
-        return self._client.get_run(self.id).get("status")
+        """The run's status where its record lives (the server); an offline run reads its queue. A close the server
+        keeps until the run's data is stored (`closing_status`, I15d) is the job's verdict already: a finalizer
+        (`only_if_running`) never replaces it (0205)."""
+        row = self._client.get_run(self.id)
+        return row.get("closing_status") or row.get("status")
 from probe.sdk.run.summary import _one_summary, _summary_wire  # noqa: E402 -- pieces need each other; the front door loads this one first

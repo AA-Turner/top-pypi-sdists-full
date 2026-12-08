@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-laminar
-Version: 1.20.0
+Version: 1.20.1
 Summary: Meta-repository for airflow-laminar tools
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-laminar
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-laminar
@@ -24,7 +24,7 @@ Requires-Dist: airflow-config<1.14,>=1.13.0
 Requires-Dist: airflow-cron<0.2,>=0.1.2
 Requires-Dist: airflow-ha<1.7,>=1.6.7
 Requires-Dist: airflow-nomad<0.3,>=0.2.1
-Requires-Dist: airflow-priority<1.7,>=1.6.3
+Requires-Dist: airflow-priority<1.8,>=1.6.3
 Requires-Dist: airflow-pydantic<1.8,>=1.7.1
 Requires-Dist: airflow-supervisor<1.14,>=1.13.0
 Requires-Dist: cron-pydantic<0.2,>=0.1.1

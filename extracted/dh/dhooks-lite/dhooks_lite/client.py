@@ -3,7 +3,6 @@
 import json
 import logging
 from time import sleep
-from typing import List, Optional
 
 import requests
 
@@ -16,6 +15,8 @@ REQUESTS_TIMEOUT = (5.0, 30.0)
 MAX_RETRIES = 3
 BACKOFF_FACTOR = 0.3
 
+HTTP_OK = 200
+HTTP_MULTIPLE_CHOICES = 300
 HTTP_BAD_GATEWAY = 502
 HTTP_SERVICE_UNAVAILABLE = 503
 HTTP_GATEWAY_TIMEOUT = 504
@@ -25,8 +26,9 @@ class WebhookResponse:
     """response from a Discord Webhook"""
 
     def __init__(
-        self, headers: dict, status_code: int, content: Optional[dict] = None
+        self, headers: dict, status_code: int, content: dict | None = None
     ) -> None:
+        """Initialize a webhook response."""
         self._headers = dict(headers)
         self._status_code = int(status_code)
         self._content = dict(content) if content else None
@@ -42,7 +44,7 @@ class WebhookResponse:
         return self._status_code
 
     @property
-    def content(self) -> Optional[dict]:
+    def content(self) -> dict | None:
         """content of the response, e.g. send report
 
         will be empty if not waited for response from Discord
@@ -52,7 +54,7 @@ class WebhookResponse:
     @property
     def status_ok(self) -> bool:
         """whether the response was ok based on its HTTP status"""
-        return self._status_code >= 200 and self._status_code <= 299
+        return HTTP_OK <= self._status_code < HTTP_MULTIPLE_CHOICES
 
 
 class UserAgent:
@@ -92,13 +94,14 @@ class Webhook:
     """A Discord Webhook"""
 
     MAX_CHARACTERS = 2000
+    MAX_EMBEDS = 10
 
     def __init__(
         self,
         url: str,
-        username: Optional[str] = None,
-        avatar_url: Optional[str] = None,
-        user_agent: Optional[UserAgent] = None,
+        username: str | None = None,
+        avatar_url: str | None = None,
+        user_agent: UserAgent | None = None,
     ) -> None:
         """Initialize a Webhook object
 
@@ -117,7 +120,7 @@ class Webhook:
         self._user_agent = user_agent
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(url='{self.url}'')"
+        return f"{type(self).__name__}(url='{self.url}')"
 
     @property
     def url(self) -> str:
@@ -125,12 +128,12 @@ class Webhook:
         return self._url
 
     @property
-    def username(self) -> Optional[str]:
+    def username(self) -> str | None:
         """Return username for this webhook."""
         return self._username
 
     @property
-    def avatar_url(self) -> Optional[str]:
+    def avatar_url(self) -> str | None:
         """Return the avatar's URL for this webhook."""
         return self._avatar_url
 
@@ -145,14 +148,14 @@ class Webhook:
             else UserAgent(__title__, __url__, __version__)
         )
 
-    def execute(
+    def execute(  # noqa: PLR0917
         self,
-        content: Optional[str] = None,
-        embeds: Optional[List[Embed]] = None,
-        tts: Optional[bool] = None,
-        username: Optional[str] = None,
-        avatar_url: Optional[str] = None,
-        wait_for_response: Optional[bool] = False,
+        content: str | None = None,
+        embeds: list[Embed] | None = None,
+        tts: bool | None = None,
+        username: str | None = None,
+        avatar_url: str | None = None,
+        wait_for_response: bool | None = False,
         max_retries: int = MAX_RETRIES,
     ) -> WebhookResponse:
         """Posts a message to this webhook
@@ -219,39 +222,50 @@ class Webhook:
         )
         return response
 
-    def _set_content(self, payload: dict, content: Optional[str]) -> None:
+    def _set_content(self, payload: dict, content: str | None) -> None:
         if content:
             content = str(content)
             if len(content) > self.MAX_CHARACTERS:
                 raise ValueError(f"content exceeds {self.MAX_CHARACTERS}")
             payload["content"] = content
 
-    def _set_embeds(self, payload: dict, embeds: Optional[list]) -> None:
+    def _set_embeds(self, payload: dict, embeds: list | None) -> None:
         if embeds:
             if not isinstance(embeds, list):
                 raise TypeError("embeds must be of type list")
 
             for embed in embeds:
-                if type(embed).__name__ != "Embed":
+                if not isinstance(embed, Embed):
                     raise TypeError("embeds elements must be of type Embed")
+
+            if len(embeds) > self.MAX_EMBEDS:
+                raise ValueError(f"embeds can not exceed {self.MAX_EMBEDS} objects")
+
+            # Discord applies the character limit across all embeds of a message
+            total = sum(x._total_characters() for x in embeds)
+            if total > Embed.MAX_CHARACTERS:
+                raise ValueError(
+                    f"embeds exceed maximum allowed char size of "
+                    f"{Embed.MAX_CHARACTERS} by {total - Embed.MAX_CHARACTERS}"
+                )
 
             payload["embeds"] = [x.asdict() for x in embeds]
 
-    def _set_username(self, payload: dict, username: Optional[str]) -> None:
+    def _set_username(self, payload: dict, username: str | None) -> None:
         if not username and self._username:
             username = self._username
 
         if username:
             payload["username"] = str(username)
 
-    def _set_avatar_url(self, payload: dict, avatar_url: Optional[str]) -> None:
+    def _set_avatar_url(self, payload: dict, avatar_url: str | None) -> None:
         if not avatar_url and self._avatar_url:
             avatar_url = self._avatar_url
 
         if avatar_url:
             payload["avatar_url"] = str(avatar_url)
 
-    def _set_tts(self, payload: dict, tts: Optional[bool]) -> None:
+    def _set_tts(self, payload: dict, tts: bool | None) -> None:
         if tts is not None:
             if not isinstance(tts, bool):
                 raise TypeError("tts must be of type bool")

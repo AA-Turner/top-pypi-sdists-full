@@ -381,7 +381,11 @@ def hardware_check(
             fps=dataset.summary.fps,
             timestamps=np.asarray(d["timestamp"], dtype=np.float64),
             frame_index=np.asarray(d["frame_index"], dtype=np.int64),
-            state=np.asarray(d["state"], dtype=np.float64),
+            state=(
+                np.asarray(d["state"], dtype=np.float64)
+                if d.get("state") is not None
+                else None
+            ),
             action=np.asarray(d["action"], dtype=np.float64),
             ee_state=(
                 np.asarray(d["ee_state"], dtype=np.float64)

@@ -52,6 +52,14 @@ struct TqIndexPlanArgs {
 };
 
 // The fused indexer score + select + emission over one step's plan.
+// The fused score-select streams a group's columns in at most kIndexMaxChunks
+// chunks (one CTA each), none spanning fewer than kIndexMinChunkPerK * k
+// columns: a chunk's fixed cost is one compaction and its share of the merge,
+// about k entries each, so a narrower chunk spends more on handing over its
+// survivors than it saves by scoring in parallel.
+constexpr int kIndexMaxChunks = 32;
+constexpr int kIndexMinChunkPerK = 8;
+
 struct TqIndexScoreArgs {
     // Index queries (T, H, D), last dim contiguous; dtype 0 fp32, 1 bf16, 2 fp16.
     const void* q;
@@ -80,9 +88,22 @@ struct TqIndexScoreArgs {
     const int* live;
     const int* tail;
     const int* group_start;
-    int* counters;            // (max_groups,) zero between launches
-    float* scores;            // (T, W) scratch
+    // Zero between launches: (G,) group tickets, G = the grid's groups, then
+    // (G, max_chunks) chunk tickets of a materialised split.
+    int* counters;
+    int max_chunks;           // chunks a materialised group may split into; < 2: none
+    int resident;             // CTAs of this kernel the device holds at once
+    // The workspace, read one of two ways (n_chunks says which):
+    // * n_chunks == 0, scores materialised: (T, sc_s0 >= W) fp32 scores.
+    // * n_chunks > 0, streamed: one candidate slot per (token, chunk) of
+    //   `cand_cap` keys (the radix image of the score), `cand_cap` columns,
+    //   then the slot's count. A chunk keeps only the entries that can still
+    //   reach its top k, so a slot's size never depends on the row's width.
+    float* scores;
     int64_t sc_s0;
+    unsigned int* cand;
+    int cand_cap;
+    int n_chunks;             // streamed: chunks per group (grid.y); 0: materialised
     // A selection to re-emit instead of scoring (nullable, (T, k) int64).
     const int64_t* ids_in;
     int64_t ids_in_s0;
@@ -105,4 +126,7 @@ struct TqIndexScoreArgs {
     int num_tokens;
     int k;
     int group;
+    // Keys, their RoPE tables and every stride are 16-byte aligned and the
+    // rotation's halves split on whole 8-element runs: keys stage in runs.
+    int vec8;
 };

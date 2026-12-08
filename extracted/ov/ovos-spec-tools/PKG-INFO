@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ovos-spec-tools
-Version: 1.19.1a1
+Version: 1.20.0a1
 Summary: Reference implementation of the OVOS formal specifications
 Author-email: jarbasai <jarbasai@mailfence.com>
 License: Apache-2.0
@@ -40,7 +40,7 @@ see: docs/index.md
 uv pip install --prerelease=allow ovos-spec-tools
 ```
 
-The `langcodes` extra adds the full CLDR language distance. Python 3.10 or later.
+Language matching needs no extra. Python 3.10 or later.
 
 ## Quickstart
 

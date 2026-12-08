@@ -11,7 +11,13 @@ import ssl
 import sys
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from adp_operator.c2c.operator import PermanentOperator
 from adp_operator.c2c.protocol import client_handshake, send_json
@@ -27,6 +33,7 @@ RECONNECT_DELAY = 2
 RECOVERY_RETRY_DELAY = 60
 RECOVERY_RETRY_LIMIT = 3
 TLS_SERVER_NAME = "c2c-bridge"
+TLS_CERTIFICATE_LIFETIME_DAYS = 3650
 DEFAULT_DATA_LANES = 4
 MAX_DATA_LANES = 8
 DATA_LANE_RECONNECT_DELAY = 1
@@ -92,7 +99,6 @@ class C2CBridgeNode(PermanentOperator):
             "entry_instance_id": entry_instance_id,
         }
         virtual_node.pop("parent_info", None)
-        virtual_node.pop("internal_parent", None)
         self._runtime.register_virtual_node(virtual_node)
         self._virtual_bridge_by_peer[peer_id] = instance_id
         self._virtual_bridge_instances.add(instance_id)
@@ -132,7 +138,8 @@ class C2CBridgeNode(PermanentOperator):
         if (
             not candidate
             or candidate.get("operator_name") != "C2CBridgeNode"
-            or candidate.get("internal_parent")
+            or candidate.get("instance_id")
+            == self._runtime.state.parent_instance_id
             or not (
                 candidate.get("reverse")
                 or candidate.get("bridge_gateway")
@@ -158,7 +165,7 @@ class C2CBridgeNode(PermanentOperator):
         configured = os.getenv("C2C_BRIDGE_TLS_DIR")
         if configured:
             return Path(configured).expanduser()
-        return Path.home() / ".config" / "adp-operator" / "bridge-tls"
+        return Path.home() / ".config" / "adp_operator" / "bridge-tls"
 
     def _check_tls_support(self) -> None:
         if not getattr(ssl, "HAS_TLSv1_3", False):
@@ -172,30 +179,65 @@ class C2CBridgeNode(PermanentOperator):
             raise SystemExit(
                 f"C2CBridgeNode 无法创建或访问 TLS 证书目录 {directory}: {error}"
             ) from error
-        missing = [
-            str(directory / name)
-            for name in ("bridge_ca.pem", "bridge_cert.pem", "bridge_key.pem")
-            if not (directory / name).is_file()
-        ]
-        if missing:
-            raise SystemExit(
-                "C2CBridgeNode 本地 TLS 证书不完整: " + ", ".join(missing)
-            )
+        certificate = directory / "bridge_cert.pem"
         key = directory / "bridge_key.pem"
+        if certificate.exists() != key.exists():
+            raise SystemExit(
+                "C2CBridgeNode 本地 TLS 身份文件不完整，请同时删除后重启: "
+                f"{certificate}, {key}"
+            )
+        if not certificate.exists():
+            self._generate_tls_identity(certificate, key)
         if os.name == "posix" and key.stat().st_mode & 0o077:
             raise SystemExit(f"Bridge 私钥只能由运行用户读取: {key}")
+
+    @staticmethod
+    def _generate_tls_identity(certificate: Path, key: Path) -> None:
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        now = datetime.now(timezone.utc)
+        subject = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, TLS_SERVER_NAME),
+        ])
+        certificate_data = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(
+                now + timedelta(days=TLS_CERTIFICATE_LIFETIME_DAYS)
+            )
+            .add_extension(
+                x509.SubjectAlternativeName([x509.DNSName(TLS_SERVER_NAME)]),
+                critical=False,
+            )
+            .sign(private_key, hashes.SHA256())
+        )
+        key.write_bytes(private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ))
+        key.chmod(0o600)
+        certificate.write_bytes(certificate_data.public_bytes(
+            serialization.Encoding.PEM
+        ))
+        certificate.chmod(0o644)
+        logging.info("[桥接入口] 已自动生成本地 TLS 加密身份: %s", certificate)
 
     def _create_tls_context(self, protocol: int) -> ssl.SSLContext:
         directory = self.tls_directory
         context = ssl.SSLContext(protocol)
         context.minimum_version = ssl.TLSVersion.TLSv1_3
         context.maximum_version = ssl.TLSVersion.TLSv1_3
-        context.verify_mode = ssl.CERT_REQUIRED
-        context.load_verify_locations(cafile=str(directory / "bridge_ca.pem"))
-        context.load_cert_chain(
-            certfile=str(directory / "bridge_cert.pem"),
-            keyfile=str(directory / "bridge_key.pem"),
-        )
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        if protocol == ssl.PROTOCOL_TLS_SERVER:
+            context.load_cert_chain(
+                certfile=str(directory / "bridge_cert.pem"),
+                keyfile=str(directory / "bridge_key.pem"),
+            )
         return context
 
     def _create_client_tls_context(self) -> ssl.SSLContext:
@@ -293,7 +335,7 @@ class C2CBridgeNode(PermanentOperator):
             )
             upstream.settimeout(None)
             logging.info(
-                "[桥接入口] TLS 1.3 mTLS 已认证: remote=%s:%s cipher=%s；"
+                "[桥接入口] TLS 1.3 加密连接已建立: remote=%s:%s cipher=%s；"
                 "转发到本地 C2C :%s",
                 address[0],
                 address[1],
@@ -304,7 +346,7 @@ class C2CBridgeNode(PermanentOperator):
         except ssl.SSLError as error:
             if not self.stop_event.is_set():
                 logging.warning(
-                    "[桥接入口] TLS 认证失败: remote=%s:%s error=%s",
+                    "[桥接入口] TLS 握手失败: remote=%s:%s error=%s",
                     address[0], address[1], error,
                 )
         except OSError as error:
@@ -343,7 +385,7 @@ class C2CBridgeNode(PermanentOperator):
             server.listen()
             server.settimeout(1)
             logging.info(
-                "[桥接入口] TLS 1.3 mTLS 监听 0.0.0.0:%s → "
+                "[桥接入口] TLS 1.3 监听 0.0.0.0:%s → "
                 "C2C 127.0.0.1:%s",
                 self.tls_port,
                 self.c2c.client.state.service_port,
@@ -375,7 +417,7 @@ class C2CBridgeNode(PermanentOperator):
         recovery_failures = 0
         while not self.c2c.client.stop_event.is_set():
             started = time.monotonic()
-            stage = "建立 TLS 1.3 mTLS 连接"
+            stage = "建立 TLS 1.3 加密连接"
             joined_this_connection = False
             error = None
             try:

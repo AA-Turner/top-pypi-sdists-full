@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "azure-containerapps-sandbox"
-version = "1.0.0b1"
+version = "1.0.0b2"
 description = "Azure Container Apps Sandbox data-plane SDK for Python. Community preview."
 readme = "README.md"
 license = {text = "MIT"}

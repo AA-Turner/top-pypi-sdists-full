@@ -59,4 +59,3 @@ def handle_proxy_stream(connection, message, node_id, executor) -> None:
     finally:
         if outbound is not None:
             outbound.close()
-

@@ -1,20 +1,19 @@
 Metadata-Version: 2.4
 Name: pdfreader
-Version: 0.3.1
+Version: 0.4.0
 Summary: Read PDF structure and extract text, images, forms, annotations, metadata, and other PDF objects
 Home-page: https://github.com/maxpmaxp/pdfreader
 Author: Maksym Polshcha
 Author-email: maxp@sterch.net
 Maintainer: Maksym Polshcha
 Maintainer-email: maxp@sterch.net
-License: MIT
+License-Expression: MIT
 Project-URL: Documentation, https://pdfreader.readthedocs.io/en/latest/
 Project-URL: Source, https://github.com/maxpmaxp/pdfreader
 Project-URL: Issues, https://github.com/maxpmaxp/pdfreader/issues
 Keywords: pdf,pdf reader,pdf parser,pdf extraction,text extraction,pdf forms,pdf images,fonts,cmap,unicode,glyphs
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python :: 3
@@ -32,6 +31,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.6
 Description-Content-Type: text/x-rst
 License-File: LICENSE
+License-File: THIRD-PARTY-NOTICES
 Requires-Dist: bitarray<3,>=2.9.2; python_version < "3.7"
 Requires-Dist: bitarray>=2.9.2; python_version >= "3.7"
 Requires-Dist: pillow>=7.1.0
@@ -58,8 +58,8 @@ Dynamic: description
 Dynamic: description-content-type
 Dynamic: home-page
 Dynamic: keywords
-Dynamic: license
 Dynamic: license-file
+Dynamic: license-expression
 Dynamic: maintainer
 Dynamic: maintainer-email
 Dynamic: project-url

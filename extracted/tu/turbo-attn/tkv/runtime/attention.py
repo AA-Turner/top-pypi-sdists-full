@@ -42,6 +42,14 @@ __all__ = [
 ]
 
 
+def _verify_launch(num_seqs: int, block_m: int) -> dict:
+    """The batch width a verify launch's route is decided for: its declared shape's
+    (:mod:`tkv.kernels.verify_shape`), else its own."""
+    from tkv.kernels.verify_shape import pick_num_seqs
+
+    return {"num_seqs": pick_num_seqs(int(num_seqs), block_m)}
+
+
 def _prefill_verify_min_block_m() -> int:
     """Smallest MTP-verify ``block_m`` (= K+1) the Turbo prefill verify path
     serves.
@@ -363,7 +371,7 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         num_seqs: int,
     ) -> torch.Tensor:
         "Attend a ragged verify batch after padding it to uniform blocks."
-        if self._ragged_verify_on_prefill_route():
+        if self._ragged_verify_on_prefill_route(num_seqs):
             return self._attend_ragged_verify_varlen(
                 query, kv_cache, attn_metadata, output, num_actual_tokens
             )
@@ -381,7 +389,7 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         output[:num_actual_tokens].copy_(out_padded.index_select(0, pad.scatter))
         return output
 
-    def _ragged_verify_on_prefill_route(self) -> bool:
+    def _ragged_verify_on_prefill_route(self, num_seqs: int) -> bool:
         """Whether a declared ragged verify (``tkv.kernels.verify_shape``) runs on the
         Turbo prefill verify route, whose varlen launch takes its real rows: no pad."""
         from tkv.kernels.verify_shape import declared_verify_shape
@@ -390,7 +398,11 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         if declared_verify_shape(block_m) is None or self._prefill_attend is None:
             return False
         routes = getattr(self._decode_attend, "verify_routes_to_prefill", None)
-        return routes is not None and routes(block_m) and block_m >= _prefill_verify_min_block_m()
+        return (
+            routes is not None
+            and routes(block_m, **_verify_launch(num_seqs, block_m))
+            and block_m >= _prefill_verify_min_block_m()
+        )
 
     def _attend_ragged_verify_varlen(
         self, query, kv_cache, attn_metadata, output, num_actual_tokens
@@ -564,7 +576,12 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         # rotation stays in the verify launch, as in the decode's.
         keep = getattr(self._decode_attend, "keeps_verify_on_mma", None)
         fuse_hadamard = self._fuse_q_rot and not (
-            is_mtp_verify and keep is not None and keep(self._mtp_block_m)
+            is_mtp_verify
+            and keep is not None
+            and keep(
+                self._mtp_block_m,
+                **_verify_launch(num_seqs, int(self._mtp_block_m)),
+            )
         )
         fuse_this_step = (
             (fuse_hadamard or getattr(self, "_fuse_oscar", False))

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: opendataloader-pdf
-Version: 2.5.24
+Version: 2.5.25
 Summary: A Python wrapper for the opendataloader-pdf Java CLI.
 Project-URL: Homepage, https://github.com/opendataloader-project/opendataloader-pdf
 Author-email: opendataloader-project <open.dataloader@hancom.com>
@@ -464,6 +464,8 @@ Combine formats: `format="json,markdown"`
 ### Tagged PDF Support
 
 When a PDF has structure tags, OpenDataLoader extracts the **exact layout** the author intended — no guessing, no heuristics. Headings, lists, tables, and reading order are preserved from the source. Printed check boxes and radio buttons (`Form` elements with `PrintField` attributes) become `form field` elements in JSON and task list items (`- [x]`, `- [ ]`) in Markdown.
+
+The content keeps the order of the structure tree. To sort it by position on the page instead, as earlier versions did, add `--reading-order xycut`.
 
 > **Output quality depends on tag quality.** Not all tagged PDFs are well-tagged. For PDFs with sparse or incorrect tags, the default heuristic mode or `--hybrid docling-fast` often produces better results.
 

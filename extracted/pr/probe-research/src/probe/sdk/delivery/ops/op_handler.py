@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 from ... import errors
@@ -18,7 +18,10 @@ from .op_handlers.upload import _record_upload_fallback, _upload_fallback_reques
 # At module load, not in the drain: a module first imported while a script exits clears
 # its pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from ...values import unstorable
+from ...own_credentials import to_redacted_json
+from ....foundation.idempotency import idempotency as idempotency_routes
 from .ignored_points import record_ignored
+from .ops import CHILD_CREATE_KIND
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
@@ -31,17 +34,19 @@ class OpHandler(Protocol):
     def __call__(self, journal: Journal, client: Any, *args: Any) -> dict | None: ...
 
 
-#: What the drain calls whose code lives above it, "module:function": two op kinds'
-#: handlers (an offline run's create, a multipart upload's slice), the offline
+#: What the drain calls whose code lives above it, "module:function": four op kinds'
+#: handlers (an offline run's create, a multipart upload's slice, a queued note change, a debug log), the offline
 #: create's two hooks (bind local ids -> None; hold lineage until the run exists -> bool)
 #: the samples batch's send-time gate (client, body -> body; `gate_samples_body`) and the stall report's
 #: (client, method, path, body -> body; `gate_write_body`).
 #: Looked up per call so the drain never imports them.
 OP_HANDLERS = {
     "create_run": "probe.sdk.delivery.ops.op_handlers.create_run:deliver_create",
+    "diagnostic_bundle": "probe.sdk.delivery.ops.op_handlers.diagnostic_bundle:deliver_bundle",
     "local_run_refs": "probe.sdk.delivery.ops.op_handlers.create_run:bind_local_refs",
     "lineage_gate": "probe.sdk.delivery.offline.lineage:lineage_gate",
     "multipart_upload": "probe.sdk.delivery.ops.op_handlers.multipart_upload:execute_op",
+    "note_change": "probe.sdk.delivery.ops.op_handlers.note_change:deliver_note_change",
     "samples_gate": "probe.sdk.run.samples.wire:gate_samples",
     "stall_gate": "probe.sdk.delivery.outbox.stall.stall:gate_stall_report",
 }
@@ -121,28 +126,37 @@ def _execute(
     ValidationError (permanent -> dead letter): a KeyError would classify transient and
     wedge the FIFO on a malformed op forever."""
     _refuse_unsafe_body(op)
+    _refuse_expired_key(op)
     run_ids = {} if run_ids is None else run_ids
-    if op.get("kind") == "create_run":
-        # An OFFLINE run's create (plan 2.12). Only `probe sync` drains the queues that
-        # carry this kind (`<outbox>/offline/<key>/`); no older worker meets it.
+    if op.get("kind") in ("create_run", CHILD_CREATE_KIND):
+        # A `local:` run's create: an offline run's (plan 2.12, `probe sync`), or a run opened while Probe was
+        # unreachable (T9.8, the outbox itself). An older worker (0.192.0+) delivers a plain one too, with its own
+        # `deliver_create`: the creation key keeps it single (E20). A deferred child's names its parent in fields
+        # an older `deliver_create` does not read, so it has its own kind, which an older worker holds.
         return op_handler("create_run")(journal, client, op, op_path)
     if str(op.get("run_ref") or "").startswith("local:"):
-        # ...and every later op of that run: `local:<key>` becomes the create's id.
-        # Raises OfflineRunNotCreated while it has none.
-        op_handler("local_run_refs")(journal, op)
+        # ...and every later op of that run: `local:<key>` becomes the create's id (asked of the server once
+        # when another node's queue made it, E8). Raises OfflineRunNotCreated while it has none.
+        op_handler("local_run_refs")(journal, op, client)
         if op_handler("lineage_gate")(journal, client, op):
             # A read/write list this server does not take (`run_inputs`/`run_outputs`):
             # dropped as delivered, never sent to 404.
             return {"dropped": "lineage feature not declared"}
-    if op.get("kind") == "http":
+    if is_http_op(op):
         response = _send_http(client, op, run_ids)
         # What a metrics answer ignored, for the training process to warn about (`ignored_points.py`).
         record_ignored(journal.dir, op["method"], op["path"], response)
         return response
+    if op.get("kind") == NOTE_CHANGE:
+        # A note write queued while Probe was unreachable: re-read, re-apply, never overwrite.
+        return op_handler(NOTE_CHANGE)(journal, client, op, op_path)
     if op.get("kind") == "multipart_upload":
         # Plan (g): an artifact over 64 MiB, one slice per visit (see
         # `sdk/artifact/storage_handlers/multipart/multipart.py`); raises OpInProgress until done.
         return op_handler("multipart_upload")(journal, client, op_path, op)
+    if op.get("kind") == DIAGNOSTIC_BUNDLE:
+        # A debug log `probe doctor --bundle --send` could not send (T9.23): slot, zip, complete.
+        return op_handler(DIAGNOSTIC_BUNDLE)(journal, client, op_path, op)
     if op.get("kind") == CATALOG_MANIFEST:
         # A folder dataset's manifest, ahead of its registration (Q9).
         return _send_catalog_manifest(journal, client, op)
@@ -151,6 +165,40 @@ def _execute(
             f"unknown journal op kind {op.get('kind')!r}", status=422
         )
     return _send_upload(journal, client, op_path, op, run_ids, direct=direct)
+
+
+def _refuse_expired_key(op: dict) -> None:
+    """A keyed op whose first send may have landed longer ago than the server keeps its key (T9.1, D2):
+    resent, it could be written twice, so it is set aside with its body (`KeyExpired`), never sent."""
+    if isinstance(op.get("idempotency_key"), str) and is_key_past_life(op):
+        op[KEY_EXPIRED_KEY] = True
+        raise errors.KeyExpired(
+            f"{get_set_aside_text(op.get('op_id'), 'its first send is past the key life Probe keeps')}. "
+            f"{op.get('method')} {op.get('path')}", status=422)
+
+
+def _refuse_unkept_key(client, op: dict, body: Any) -> None:
+    """A keyed op that may have landed is resent only when the server keeps its key: it declares it keys
+    the route (E13), and the body is within the server's keyed cap (E12; a bigger one it runs unkeyed).
+    Otherwise a resend could write it twice, so it is set aside for a person (`KeyNotKept`). Asking may
+    raise (the server is away): transient, as any send's failure."""
+    if not isinstance(op.get("idempotency_key"), str) or FIRST_SENT_KEY not in op:
+        return
+    method, path = str(op.get("method") or ""), str(op.get("path") or "")
+    if idempotency_routes.is_replay_safe(method, path):
+        return
+    from ..sender.resend_rule import is_key_kept
+
+    # Measured as the transport sends it (`Transport.request`).
+    size = 0 if body is None else len(to_redacted_json(body).encode())
+    if size > idempotency_routes.MAX_KEYED_BODY_BYTES:
+        why = f"its {size}-byte body is over the 1 MiB Probe keys"
+    elif not is_key_kept(client, method, path):
+        why = "this Probe server does not keep its key"
+    else:
+        return
+    op[KEY_EXPIRED_KEY] = True
+    raise errors.KeyNotKept(f"{get_set_aside_text(op.get('op_id'), why)}. {method} {path}", status=422)
 
 
 def _refuse_unsafe_body(op: dict) -> None:
@@ -177,7 +225,7 @@ def _refuse_unsafe_body(op: dict) -> None:
         op.clear()
         op.update(retained)
         raise errors.ValidationError("Queued payload exceeded structural validation limits", status=422)
-    if op.get("kind") == "http":
+    if is_http_op(op):
         # Preserve refusal through scrub and retries, including older drainers.
         try:
             unstorable.validate_nuls(
@@ -198,21 +246,58 @@ def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
         raise errors.ValidationError(
             f"op {op.get('op_id')} is missing method/path", status=422
         )
-    placed = _placed(client, op)
-    if placed is not None:
-        return placed["response"]
     # A queued metrics or samples POST may be acked once durable in the server's queue (I15d).
     queued_kind = routes.classify(op["method"], op["path"]).op
     is_queued = queued_kind in (routes.WriteOp.METRICS, routes.WriteOp.SAMPLES, routes.WriteOp.SAMPLE_POINTS)
     ack = build_async_ack_kwargs(client) if is_queued and op["method"].upper() == "POST" else {}
     ack = build_samples_kwargs(client, op["method"], op["path"], _attempts(op), ack)
     body = gate_write_body(client, op["method"], op["path"], op.get("body"))
+    _refuse_unkept_key(client, op, body)
+    # Lazily: the transport package loads httpx and rich, and the machine service imports this module
+    # through the journal (`test_rss_after_a_hundred_requests_is_under_budget`).
+    from ..transport.transport import use_idempotency_key
+
+    key = op.get("idempotency_key")
+    # Every attempt of one keyed write carries its one key, the live send's (T9.1): a retry replays.
+    with use_idempotency_key(key) if isinstance(key, str) else nullcontext():
+        return _send_http_request(client, op, body, ack, run_ids)
+
+
+def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str, str]) -> dict | None:
+    """`_send_http`'s request, its run ref resolved once on a 422 and a command write's 403 named."""
+    placed = _placed(client, op)
+    if placed is not None:
+        return placed["response"]
     try:
         return client.transport.request(op["method"], op["path"], json_body=body, **ack)
-    except errors.ValidationError:
+    except errors.ScopeError as exc:
+        from ...settings.key_refusal import credential_refused
+
+        if op.get("tag") not in (COMMAND_WRITE_TAG, HANDOFF_TAG) or credential_refused(403, str(exc)):
+            raise  # not a queued command write, or the login itself refused: parked until the next login
+        # A queued command write (`decision add`, a daemon's kept one): a 403 is about this write, never the
+        # login, so it is a dead letter naming why, not a parked credential.
+        refusal = get_access_refusal(exc, f"queued {op['method']} {op['path']}")
+        if refusal.reason in SETTING_REFUSALS:
+            op[SETTING_REFUSAL_KEY] = refusal.reason  # waits for an admin: never re-sent by itself
+        raise refusal from None
+    except errors.ValidationError as exc:
+        if errors.get_idempotency_code(exc) is not None:
+            from ..sender.resend_rule import is_key_kept
+            from ..transport.transport import is_own_key
+
+            # `classify`: a 422 "reused" names this op landing only for its own key, on a server that keys the
+            # route (and so says 409 while a request under it still runs, E6).
+            exc.is_own_key = (errors.get_idempotency_code(exc) == errors.IDEMPOTENCY_KEY_REUSED and is_own_key(op)
+                              and is_key_kept(client, op["method"], op["path"]))
+            raise  # the key's answer, never a petname to resolve
         resolved = _resolve_queued_run_ref(client, routes.run_ref_of(op["path"]), run_ids)
         if resolved is None:
-            raise
+            ends = _resolve_queued_edge_ends(client, op["method"], op["path"], body, run_ids)
+            if ends is None:
+                raise
+            # As a petname below: this attempt only, the op file keeps the ends as queued.
+            return client.transport.request(op["method"], op["path"], json_body=ends, **ack)
         # Rewritten for THIS attempt only; the op file keeps the queued ref. Persisting
         # it would rewrite history, and `run_ref` is the barrier-drain scoping key: a
         # queued petname must keep matching the barrier armed on the same petname.
@@ -350,8 +435,22 @@ def _hash_deferred_upload(
             fsync_directory(journal.blobs_dir)
         source = hashed
     return digest, size, source
-from probe.sdk.delivery.ops.classify import _resolve_queued_run_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import SETTING_REFUSALS, _resolve_queued_edge_ends, _resolve_queued_run_ref, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handlers.http import _placed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST, _attempts, _queued_at  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other; the front door loads this one first
+    CATALOG_MANIFEST,
+    COMMAND_WRITE_TAG,
+    DIAGNOSTIC_BUNDLE,
+    FIRST_SENT_KEY,
+    HANDOFF_TAG,
+    KEY_EXPIRED_KEY,
+    NOTE_CHANGE,
+    SETTING_REFUSAL_KEY,
+    _attempts,
+    _queued_at,
+    is_http_op,
+    get_set_aside_text,
+    is_key_past_life,
+)

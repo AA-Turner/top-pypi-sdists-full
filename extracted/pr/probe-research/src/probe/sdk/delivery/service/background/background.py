@@ -46,6 +46,8 @@ STALL_CONFIRM_S = 5.0
 REAP_WAIT_S = 2.0
 #: Telemetry batches waiting for the sender thread, at most.
 MAX_TELEMETRY_BATCHES = 32
+#: Confirmed telemetry POSTs at once (`post_telemetry`): each holds a pool thread for up to a POST's timeouts.
+MAX_CONFIRM_POSTS = 2
 #: The ids of this many batches taken lately are kept, so a resend is taken once.
 MAX_BATCH_IDS = 1024
 #: What a stopping service gives the telemetry it took, at most: the SDK
@@ -176,6 +178,7 @@ class BackgroundHost:
         #: The ids of the batches taken lately, oldest first (`telemetry.send`'s `id`).
         self._batches: collections.OrderedDict = collections.OrderedDict()
         self.sent = self.dropped = 0
+        self._confirm_posts = threading.BoundedSemaphore(MAX_CONFIRM_POSTS)
         #: Test seam: what POSTs one batch (`_post` by default).
         self.transport: Callable[[list], None] | None = None
         self.started = self.ended = self.stopped = 0
@@ -455,14 +458,44 @@ class BackgroundHost:
                 self._telemetry.put_nowait(entries)
             except queue.Full:
                 return {"accepted": False, "reason": BackgroundRefusal.BUSY}
-            if batch_id is not None:
-                self._batches[batch_id] = None
-                while len(self._batches) > MAX_BATCH_IDS:
-                    self._batches.popitem(last=False)
+            self._remember_batch(batch_id, None)
             if self._sender is None or not self._sender.is_alive():
                 self._sender = threading.Thread(target=self._run_sender, name="probe-telemetry-send", daemon=True)
                 self._sender.start()
         return {"accepted": True}
+
+    def post_telemetry(self, entries: list, batch_id: str | None = None) -> dict:
+        """`telemetry.send` with `confirm`: POST the batch now (on the caller's thread) and answer `sent`
+        only after PostHog's 2xx, for a record cleared or claimed once sent (C4). A resend of the id
+        answers what its first try settled (still in flight: not sent). At most MAX_CONFIRM_POSTS at
+        once (each holds a pool thread for its POST): past that `busy`, and the caller claims nothing."""
+        with self._lock:
+            if batch_id is not None and batch_id in self._batches:
+                return {"accepted": True, "sent": self._batches[batch_id] is True}
+            if self._is_closed:
+                return {"accepted": False, "reason": BackgroundRefusal.STOPPING}
+            if not self._confirm_posts.acquire(blocking=False):
+                return {"accepted": False, "reason": BackgroundRefusal.BUSY}
+            self._remember_batch(batch_id, None)
+        try:
+            (self.transport or _post)(entries)
+        except Exception:  # noqa: BLE001 -- the caller is told, and keeps its record
+            self.dropped += 1
+            return {"accepted": True, "sent": False}
+        finally:
+            self._confirm_posts.release()
+        self.sent += 1
+        with self._lock:
+            if batch_id in self._batches:
+                self._batches[batch_id] = True
+        return {"accepted": True, "sent": True}
+
+    def _remember_batch(self, batch_id: str | None, is_sent: bool | None) -> None:
+        """Under the lock: a batch id taken, its newest MAX_BATCH_IDS kept."""
+        if batch_id is not None:
+            self._batches[batch_id] = is_sent
+            while len(self._batches) > MAX_BATCH_IDS:
+                self._batches.popitem(last=False)
 
     def _run_sender(self) -> None:
         while True:

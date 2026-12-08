@@ -76,8 +76,6 @@ OPERATOR_NAME_ROUTED_TYPES = {
     "business_start",
     "business_stop",
     "business_terminate",
-    "business_lease_acquire",
-    "business_lease_release",
     "generation_environment_create",
     "generation_environment_install",
     "generation_environment_check",
@@ -256,7 +254,6 @@ def handle_tcp_client(
                     "ip": "127.0.0.1",
                     "broadcast_port": None,
                     "last_seen": time.time(),
-                    "internal_parent": True,
                 })
                 registry.merge_discovered(
                     state.identity()[1],
@@ -857,8 +854,6 @@ def _handle_tcp_message(
     if message_type == "probe":
         probe_handler = None
         if executor is not None:
-            custom_probe_handler = getattr(executor, "probe_handler", None)
-
             def probe_handler(payload):
                 capability = payload.get("capability")
                 if (
@@ -902,8 +897,37 @@ def _handle_tcp_message(
                                             candidate, "instance_id", None
                                         ),
                                     }
-                if custom_probe_handler is not None:
-                    return custom_probe_handler(payload)
+                candidates = getattr(executor, "executors", None)
+                candidates = (
+                    candidates() if callable(candidates) else (executor,)
+                )
+                for candidate in candidates:
+                    if not executor_online(candidate):
+                        continue
+                    custom_probe_handler = getattr(
+                        candidate, "probe_handler", None
+                    )
+                    if custom_probe_handler is None:
+                        continue
+                    result = custom_probe_handler(payload)
+                    if not result:
+                        continue
+                    if isinstance(result, dict):
+                        matched = dict(result)
+                        matched.setdefault(
+                            "operator_name", candidate.operator_name
+                        )
+                        matched.setdefault(
+                            "instance_id",
+                            getattr(candidate, "instance_id", instance_id),
+                        )
+                        return matched
+                    return {
+                        "operator_name": candidate.operator_name,
+                        "instance_id": getattr(
+                            candidate, "instance_id", instance_id
+                        ),
+                    }
                 return None
 
         if message.get("multiple") is True:
@@ -1072,8 +1096,6 @@ def _handle_tcp_message(
         "business_start",
         "business_stop",
         "business_terminate",
-        "business_lease_acquire",
-        "business_lease_release",
         "generation_environment_create",
         "generation_environment_install",
         "generation_environment_check",
@@ -1095,20 +1117,6 @@ def _handle_tcp_message(
             raise ValueError("当前节点未启用独立业务层")
         expected_generation = message.get("generation_instance_id")
         if message_type in {
-            "business_lease_acquire", "business_lease_release",
-        }:
-            source_executor = (
-                resolve_executor(peer_handshake["instance_id"])
-                if callable(resolve_executor) else None
-            )
-            if (
-                source_executor is None
-                or not executor_has_capability(
-                    source_executor, "operator_dispatch"
-                )
-            ):
-                raise ValueError("只有本节点 AdpOperatorDispatch 可以管理租约")
-        if message_type in {
             "generation_environment_create",
             "generation_environment_install",
             "generation_environment_check",
@@ -1128,12 +1136,6 @@ def _handle_tcp_message(
         elif message_type == "business_terminate":
             if not isinstance(expected_generation, str) or not expected_generation:
                 raise ValueError("终止 Generation 必须提供 instance_id")
-        elif message_type == "business_lease_acquire":
-            if not isinstance(expected_generation, str) or not expected_generation:
-                raise ValueError("设置租约必须提供 Generation instance_id")
-        elif message_type == "business_lease_release":
-            if not isinstance(expected_generation, str) or not expected_generation:
-                raise ValueError("释放租约必须提供 Generation instance_id")
 
         request_id = message.get("request_id")
         send_json(connection, {
@@ -1182,19 +1184,6 @@ def _handle_tcp_message(
             elif message_type == "business_terminate":
                 result = business_executor.terminate_business(
                     expected_generation
-                )
-            elif message_type == "business_lease_acquire":
-                result = business_executor.acquire_business_lease(
-                    expected_generation,
-                    peer_handshake["instance_id"],
-                    message.get("pipeline_id"),
-                    message.get("ttl"),
-                )
-            else:
-                result = business_executor.release_business_lease(
-                    expected_generation,
-                    peer_handshake["instance_id"],
-                    message.get("pipeline_id"),
                 )
         except Exception as error:
             send_json(connection, {

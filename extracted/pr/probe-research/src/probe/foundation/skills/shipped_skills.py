@@ -62,11 +62,11 @@ def get_copies_root(harness, env: "dict[str, str] | None" = None) -> Path | None
     home's `skills/` (D77), never the shared `~/.agents/skills`. An agent reads it when it has a global
     instructions file or takes the gated copies there (Cursor: no rules file, so its skills alone, B1)."""
     from probe.foundation.harness_registry.harness_registry import CAPABILITY_GATED_SKILLS
+    from probe.foundation.skills.gated_skills import get_own_skills_dir
 
     if harness is None or not ((harness.instructions or {}).get("global") or harness.can(CAPABILITY_GATED_SKILLS)):
         return None
-    home = harness.home_dir(env)
-    return None if home is None else home / "skills"
+    return get_own_skills_dir(harness, env)
 
 
 def has_copies(root: Path | None) -> bool:

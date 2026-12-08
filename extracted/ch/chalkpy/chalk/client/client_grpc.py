@@ -42,10 +42,13 @@ from chalk._gen.chalk.common.v1 import offline_query_pb2, online_query_pb2, reso
 from chalk._gen.chalk.common.v1.online_query_pb2 import GenericSingleQuery, UploadFeaturesBulkRequest
 from chalk._gen.chalk.common.v1.script_task_pb2 import ScriptTaskKind, ScriptTaskRequest, TrainingRunArgs
 from chalk._gen.chalk.common.v2.execute_plan_pb2 import ExecutePlanRequest, ExecutePlanResponse
+from chalk._gen.chalk.common.v2.table_pb2 import Table as ProtoTable
 from chalk._gen.chalk.engine.v1 import query_server_pb2
 from chalk._gen.chalk.engine.v1.bloom_filter_pb2 import InspectBloomFiltersRequest
 from chalk._gen.chalk.engine.v1.query_server_pb2_grpc import QueryServiceStub
+from chalk._gen.chalk.engine.v2 import logical_plan_execution_service_pb2 as logical_plan_pb
 from chalk._gen.chalk.engine.v2.dataframe_service_pb2_grpc import DataFrameServiceStub
+from chalk._gen.chalk.engine.v2.logical_plan_execution_service_pb2_grpc import LogicalPlanExecutionServiceStub
 from chalk._gen.chalk.engine.v2.offline_store_service_pb2_grpc import OfflineStoreServiceStub
 from chalk._gen.chalk.engine.v2.query_values_pb2 import GetQueryValuesRequest, OperationIdTableIdentifier
 from chalk._gen.chalk.expression.v1 import expression_pb2 as expr_pb
@@ -693,6 +696,10 @@ class StubProvider:
         return SqlServiceStub(channel)
 
     @cached_member_fn
+    def logical_plan_stub(self, engine_target: _EngineTarget) -> LogicalPlanExecutionServiceStub:
+        return LogicalPlanExecutionServiceStub(self._get_engine_channel_for_target(engine_target))
+
+    @cached_member_fn
     def dataframe_stub(self, engine_target: _EngineTarget) -> DataFrameServiceStub:
         channel = self._get_engine_channel_for_target(engine_target)
         return DataFrameServiceStub(channel)
@@ -1066,6 +1073,9 @@ class StubRefresher:
     def call_sql_stub(self, fn: Callable[[SqlServiceStub], T], target: _EngineTarget) -> T:
         return self._retry_callable(fn, lambda: self._stub.sql_stub(target))
 
+    def call_logical_plan_stub(self, fn: Callable[[LogicalPlanExecutionServiceStub], T], target: _EngineTarget) -> T:
+        return self._retry_callable(fn, lambda: self._stub.logical_plan_stub(target))
+
     def call_dataframe_stub(self, fn: Callable[[DataFrameServiceStub], T], target: _EngineTarget) -> T:
         return self._retry_callable(fn, lambda: self._stub.dataframe_stub(target))
 
@@ -1269,6 +1279,9 @@ class ChalkGRPCClient:
             only engine queries fail.
         deployment_tag
             Tag of the deployment to query. If omitted, the active deployment is used.
+        branch
+            Default branch for online queries, synchronous SQL, and native logical plans. Pass branch=None
+            on an individual call to use mainline.
 
         Notes
         -----
@@ -3015,7 +3028,35 @@ class ChalkGRPCClient:
         request = InspectBloomFiltersRequest()
         return self._stub_refresher.call_query_stub(lambda x: x.InspectBloomFilters(request), _EngineTarget.GRPC_ENGINE)
 
-    def run_sql(self, sql: str, persistence_settings: Optional[Dict[str, Any]] = None):
+    def _call_sql(
+        self,
+        fn: Callable[[SqlServiceStub, tuple[tuple[str, str | bytes], ...]], T],
+        branch: str | None | types.EllipsisType,
+    ) -> T:
+        branch = self._branch if branch is ... else branch
+        metadata = _canonicalize_headers({CHALK_BRANCH_ID_HEADER: branch} if branch else None)
+        return self._stub_refresher.call_sql_stub(
+            lambda stub: fn(stub, metadata),
+            self._engine_target(branch or None),
+        )
+
+    def run_sql(
+        self,
+        sql: str,
+        persistence_settings: Optional[Dict[str, Any]] = None,
+        *,
+        branch: str | None | types.EllipsisType = ...,
+    ):
+        """Run synchronous SQL on a branch or the mainline deployment.
+
+        Omit branch to use the client's configured branch, or pass None to
+        query mainline. Branch queries route through the metadata API server.
+
+        Branch selection requires an API-server channel and enabled branch routing
+        on the server. Missing deployments and routing errors are propagated.
+        An engine-only client can explicitly select mainline with branch=None;
+        branch requests never fall back to mainline.
+        """
         request = ExecuteSqlQueryRequest(query=sql)
 
         if persistence_settings is not None:
@@ -3023,7 +3064,7 @@ class ChalkGRPCClient:
             enabled = persistence_settings.get("enabled", False)
             request.persistence_settings.CopyFrom(ExecuteSqlResultPersistenceSettings(enabled=enabled))
 
-        return self._stub_refresher.call_sql_stub(lambda x: x.ExecuteSqlQuery(request), _EngineTarget.GRPC_ENGINE)
+        return self._call_sql(lambda stub, metadata: stub.ExecuteSqlQuery(request, metadata=metadata), branch)
 
     def execute_dataframe_plan(
         self,
@@ -3339,22 +3380,34 @@ class ChalkGRPCClient:
 
         return last_resp
 
-    def explain_sql(self, sql: str):
-        return self._stub_refresher.call_sql_stub(
-            lambda x: x.PlanSqlQuery(PlanSqlQueryRequest(query=sql)), _EngineTarget.GRPC_ENGINE
+    def explain_sql(self, sql: str, *, branch: str | None | types.EllipsisType = ...):
+        """Plan SQL using the client's branch, an explicit branch, or None for mainline."""
+        return self._call_sql(
+            lambda stub, metadata: stub.PlanSqlQuery(PlanSqlQueryRequest(query=sql), metadata=metadata),
+            branch,
         )
 
-    def get_sql_catalogs(self):
-        return self._stub_refresher.call_sql_stub(
-            lambda x: x.GetDbCatalogs(GetDbCatalogsRequest()), _EngineTarget.GRPC_ENGINE
+    def get_sql_catalogs(self, *, branch: str | None | types.EllipsisType = ...):
+        """List SQL catalogs using the client's branch, an explicit branch, or None for mainline."""
+        return self._call_sql(
+            lambda stub, metadata: stub.GetDbCatalogs(GetDbCatalogsRequest(), metadata=metadata),
+            branch,
         )
 
-    def get_sql_schemas(self, catalog: str | None = None, db_schema_filter_pattern: str | None = None):
-        return self._stub_refresher.call_sql_stub(
-            lambda x: x.GetDbSchemas(
-                GetDbSchemasRequest(catalog=catalog, db_schema_filter_pattern=db_schema_filter_pattern)
+    def get_sql_schemas(
+        self,
+        catalog: str | None = None,
+        db_schema_filter_pattern: str | None = None,
+        *,
+        branch: str | None | types.EllipsisType = ...,
+    ):
+        """List SQL schemas using the client's branch, an explicit branch, or None for mainline."""
+        return self._call_sql(
+            lambda stub, metadata: stub.GetDbSchemas(
+                GetDbSchemasRequest(catalog=catalog, db_schema_filter_pattern=db_schema_filter_pattern),
+                metadata=metadata,
             ),
-            _EngineTarget.GRPC_ENGINE,
+            branch,
         )
 
     def get_sql_tables(
@@ -3363,17 +3416,46 @@ class ChalkGRPCClient:
         db_schema_filter_pattern: str | None = None,
         table_name_filter_pattern: str | None = None,
         include_schemas: bool = False,
+        *,
+        branch: str | None | types.EllipsisType = ...,
     ):
-        return self._stub_refresher.call_sql_stub(
-            lambda x: x.GetTables(
+        """List SQL tables using the client's branch, an explicit branch, or None for mainline."""
+        return self._call_sql(
+            lambda stub, metadata: stub.GetTables(
                 GetTablesRequest(
                     catalog=catalog,
                     db_schema_filter_pattern=db_schema_filter_pattern,
                     table_name_filter_pattern=table_name_filter_pattern,
                     include_schemas=include_schemas,
-                )
+                ),
+                metadata=metadata,
             ),
-            _EngineTarget.GRPC_ENGINE,
+            branch,
+        )
+
+    def execute_logical_plan(
+        self,
+        logical_plan_proto_bytes: bytes,
+        tables: Mapping[str, ProtoTable] | None = None,
+        *,
+        branch: str | None | types.EllipsisType = ...,
+        correlation_id: str | None = None,
+    ) -> logical_plan_pb.ExecutePlanResponse:
+        """Execute a native logical plan synchronously on the selected deployment.
+
+        Omit branch to inherit the client's branch, or pass None for mainline.
+        Named-table inputs are inline Arrow IPC files in Table messages.
+        """
+        branch = self._branch if branch is ... else branch
+        metadata = _canonicalize_headers({CHALK_BRANCH_ID_HEADER: branch} if branch else None)
+        request = logical_plan_pb.ExecutePlanRequest(logical_plan_proto_bytes=logical_plan_proto_bytes)
+        for name, table in (tables or {}).items():
+            request.tables[name].CopyFrom(table)
+        if correlation_id is not None:
+            request.execution_options.correlation_id = correlation_id
+        return self._stub_refresher.call_logical_plan_stub(
+            lambda stub: stub.ExecutePlan(request, metadata=metadata),
+            self._engine_target(branch or None),
         )
 
     def execute_plan(self, *, lazy_frame_calls: expr_pb.LogicalExprNode) -> ExecutePlanResponse:

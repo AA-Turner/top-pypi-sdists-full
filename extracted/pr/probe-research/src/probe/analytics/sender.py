@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import queue
 import threading
 
@@ -17,6 +18,9 @@ from probe.analytics.transport import _post_batch
 # backfill.summary) survive slow links (review R1, amending D6's ~1s). Paid only on a bad network.
 FLUSH_TIMEOUT_S = 3.5
 QUEUE_MAX = 256
+#: A record's callback, run once its batch was taken (PostHog's 2xx, or the service's `accepted`): a
+#: spooled record is cleared, or a report's window claimed, only then (C4, C5). Never sent.
+ON_SENT = "_on_sent"
 
 
 class _Sender:
@@ -78,11 +82,17 @@ class _Sender:
                 else:
                     batch.append(nxt)
             if batch:
+                callbacks = [record.pop(ON_SENT) for record in batch if ON_SENT in record]
                 try:
                     # Send-time gate, as the plugin sender: a hosted --base-url over a self-host
                     # config must not ship self-host identity; gate the config the resolver reads.
-                    if core.hosted_base_url(core.effective_base_url(core.read_cli_config())):
-                        self.transport(self._entries(batch, machine))
+                    entries = self._entries(batch, machine) \
+                        if core.hosted_base_url(core.effective_base_url(core.read_cli_config())) else None
+                    # A batch carrying a callback is confirmed: sent, not only handed to the service (C4).
+                    if entries and (self.transport(entries, should_confirm=True) if callbacks else self.transport(entries)):
+                        for callback in callbacks:
+                            with contextlib.suppress(Exception):
+                                callback()
                 except Exception:
                     pass  # PostHog down costs the session nothing
             if has_seen_stop:

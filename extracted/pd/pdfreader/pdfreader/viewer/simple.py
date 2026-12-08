@@ -15,7 +15,7 @@ from ..types.objects import Image, Form
 from ..intent import DEFAULT_EXTRACTION_INTENT
 from ..utils import pdf_escape_string
 from .canvas import SimpleCanvas
-from .resources import Resources
+from .resources import Resources, _InvalidResourceMap
 from .pdfviewer import PDFViewer, ContextualViewer
 from ..streaming import StreamingPageIterator
 
@@ -250,6 +250,9 @@ class TextOperatorsMixin(object):
 
     def on_inline_image(self, obj):
         if self.extraction_intent.needs_images:
+            if not isinstance(self.resources.ColorSpace, _InvalidResourceMap):
+                # to_Pillow() looks named colour spaces up here when it gets no resources
+                obj.resources = self.resources
             self.canvas.inline_images.append(obj)
 
     def on_BT(self, op):
@@ -546,6 +549,8 @@ class SimplePDFViewer(TextOperatorsMixin, PDFViewer):
                             to unlimited caches for backward compatibility.
         :param use_mmap: If true, use a memory map for eligible local regular
                          files. Defaults to false.
+        :param limits: Optional :class:`pdfreader.SafetyLimits`; see
+                       :class:`~pdfreader.document.PDFDocument`.
 
     """
 
@@ -554,9 +559,6 @@ class SimplePDFViewer(TextOperatorsMixin, PDFViewer):
 
     #: Reflects current graphical state. :class:`~pdfreader.viewer.GraphicsStateStack` instance.
     gss = None
-
-    #: Current page resources. :class:`~pdfreader.viewer.Resources` instance.
-    resources = None
 
     #: Contains current page number
     current_page_number = None
@@ -622,6 +624,13 @@ class SimplePDFViewer(TextOperatorsMixin, PDFViewer):
         self.bracket_commands_stack = []
         self._marked_content_stack = []
         super(SimplePDFViewer, self).after_navigate(n)
+
+    after_navigate._stock_navigation = after_navigate
+
+    def _reset_page_state(self):
+        self.bracket_commands_stack = []
+        self._marked_content_stack = []
+        super(SimplePDFViewer, self)._reset_page_state()
 
 
 class FormViewer(TextOperatorsMixin, ContextualViewer):

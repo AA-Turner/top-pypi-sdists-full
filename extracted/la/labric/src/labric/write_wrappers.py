@@ -37,17 +37,8 @@ import json
 import os
 from typing import Any, Callable
 
-# A reasonable rows_per_batch for append-only writes (mode="create"). Upserts need
-# far fewer rows per batch: the create-or-update path runs several queries per row,
-# so a few hundred rows can already take longer than the API's 60s worker timeout.
 DEFAULT_ROWS_PER_BATCH = 5000
 
-# Ceiling on the serialized JSON size of the rows in one request, comfortably under
-# the API's 2.5 MB body limit so the surrounding request fields still fit.
-# rows_per_batch alone can't guarantee this -- wide rows exceed the limit long before
-# the row count does -- so batches are also cut on size. Measuring it costs one JSON
-# encode per row on top of the encode the client performs when sending the request,
-# which is negligible next to the network round trip each batch makes.
 MAX_BATCH_BYTES = 2_000_000
 
 

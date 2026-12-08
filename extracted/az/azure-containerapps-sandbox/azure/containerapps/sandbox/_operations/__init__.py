@@ -7,6 +7,7 @@ from azure.containerapps.sandbox._operations._port_ops import PortOperationsMixi
 from azure.containerapps.sandbox._operations._sandbox_ops import SandboxOperationsMixin
 from azure.containerapps.sandbox._operations._secret_ops import SecretOperationsMixin
 from azure.containerapps.sandbox._operations._snapshot_ops import SnapshotOperationsMixin
+from azure.containerapps.sandbox._operations._stream_ops import StreamOperationsMixin
 from azure.containerapps.sandbox._operations._volume_ops import VolumeOperationsMixin
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "SandboxOperationsMixin",
     "SecretOperationsMixin",
     "SnapshotOperationsMixin",
+    "StreamOperationsMixin",
     "VolumeOperationsMixin",
 ]

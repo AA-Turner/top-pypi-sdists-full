@@ -1,8 +1,11 @@
 """Transformation matrices."""
 
+from __future__ import annotations
+
 import warnings
 
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ..rotations import (
@@ -17,13 +20,18 @@ from ..rotations import (
 )
 
 
-def check_transform(A2B, strict_check=True):
+def check_transform(
+    A2B: npt.ArrayLike, tolerance: float = 2e-6, strict_check: bool = True
+) -> np.ndarray:
     """Input validation of transform.
 
     Parameters
     ----------
     A2B : array-like, shape (4, 4)
         Transform from frame A to frame B
+
+    tolerance : float, optional (default: 2e-6)
+        Tolerance threshold for checks.
 
     strict_check : bool, optional (default: True)
         Raise a ValueError if the transformation matrix is not numerically
@@ -39,18 +47,33 @@ def check_transform(A2B, strict_check=True):
     ------
     ValueError
         If input is invalid
+
+    TypeError
+        If tolerance is a bool or strict_check is not a bool, which usually
+        means that strict_check was passed as second positional argument
     """
+    if isinstance(tolerance, bool):
+        raise TypeError(
+            "tolerance must be a float, got a bool. Pass strict_check as a "
+            "keyword argument."
+        )
+    if not isinstance(strict_check, (bool, np.bool_)):
+        raise TypeError(
+            f"strict_check must be a bool, got {type(strict_check).__name__}."
+        )
     A2B = np.asarray(A2B, dtype=np.float64)
     if A2B.ndim != 2 or A2B.shape[0] != 4 or A2B.shape[1] != 4:
         raise ValueError(
             "Expected homogeneous transformation matrix with "
-            "shape (4, 4), got array-like object with shape %s" % (A2B.shape,)
+            f"shape (4, 4), got array-like object with shape {A2B.shape}"
         )
-    check_matrix(A2B[:3, :3], strict_check=strict_check)
-    if not np.allclose(A2B[3], np.array([0.0, 0.0, 0.0, 1.0])):
+    check_matrix(A2B[:3, :3], tolerance, strict_check)
+    if not np.allclose(
+        A2B[3], np.array([0.0, 0.0, 0.0, 1.0]), atol=tolerance, rtol=0.0
+    ):
         error_msg = (
             "Expected homogeneous transformation matrix with "
-            "[0, 0, 0, 1] at the bottom, got %r" % A2B
+            f"[0, 0, 0, 1] at the bottom, got {A2B!r}"
         )
         if strict_check:
             raise ValueError(error_msg)
@@ -58,7 +81,9 @@ def check_transform(A2B, strict_check=True):
     return A2B
 
 
-def transform_requires_renormalization(A2B, tolerance=1e-6):
+def transform_requires_renormalization(
+    A2B: npt.ArrayLike, tolerance: float = 2e-6
+) -> bool:
     r"""Check if transformation matrix requires renormalization.
 
     This function will check if :math:`R R^T \approx I`.
@@ -69,7 +94,7 @@ def transform_requires_renormalization(A2B, tolerance=1e-6):
         Transform from frame A to frame B with a rotation matrix that should
         be orthonormal.
 
-    tolerance : float, optional (default: 1e-6)
+    tolerance : float, optional (default: 2e-6)
         Tolerance for check.
 
     Returns
@@ -86,7 +111,7 @@ def transform_requires_renormalization(A2B, tolerance=1e-6):
     return matrix_requires_renormalization(np.asarray(A2B[:3, :3]), tolerance)
 
 
-def assert_transform(A2B, *args, **kwargs):
+def assert_transform(A2B: npt.ArrayLike, *args, **kwargs):
     """Raise an assertion if the transform is not a homogeneous matrix.
 
     See numpy.testing.assert_array_almost_equal for a more detailed
@@ -111,7 +136,9 @@ def assert_transform(A2B, *args, **kwargs):
     )
 
 
-def transform_from(R, p, strict_check=True):
+def transform_from(
+    R: npt.ArrayLike, p: npt.ArrayLike, strict_check: bool = True
+) -> np.ndarray:
     r"""Make transformation from rotation matrix and translation.
 
     .. math::
@@ -146,7 +173,12 @@ def transform_from(R, p, strict_check=True):
     return A2B
 
 
-def translate_transform(A2B, p, strict_check=True, check=True):
+def translate_transform(
+    A2B: npt.ArrayLike,
+    p: npt.ArrayLike,
+    strict_check: bool = True,
+    check: bool = True,
+) -> np.ndarray:
     """Sets the translation of a transform.
 
     Parameters
@@ -177,7 +209,12 @@ def translate_transform(A2B, p, strict_check=True, check=True):
     return out
 
 
-def rotate_transform(A2B, R, strict_check=True, check=True):
+def rotate_transform(
+    A2B: npt.ArrayLike,
+    R: npt.ArrayLike,
+    strict_check: bool = True,
+    check: bool = True,
+) -> np.ndarray:
     """Sets the rotation of a transform.
 
     Parameters
@@ -208,7 +245,9 @@ def rotate_transform(A2B, R, strict_check=True, check=True):
     return out
 
 
-def pq_from_transform(A2B, strict_check=True):
+def pq_from_transform(
+    A2B: npt.ArrayLike, strict_check: bool = True
+) -> np.ndarray:
     """Compute position and quaternion from transformation matrix.
 
     Parameters
@@ -230,7 +269,9 @@ def pq_from_transform(A2B, strict_check=True):
     return np.hstack((A2B[:3, 3], quaternion_from_matrix(A2B[:3, :3])))
 
 
-def transform_log_from_transform(A2B, strict_check=True):
+def transform_log_from_transform(
+    A2B: npt.ArrayLike, strict_check: bool = True
+) -> np.ndarray:
     r"""Compute matrix logarithm of transformation from transformation.
 
     Logarithmic map.
@@ -303,7 +344,9 @@ def transform_log_from_transform(A2B, strict_check=True):
     return transform_log
 
 
-def exponential_coordinates_from_transform(A2B, strict_check=True, check=True):
+def exponential_coordinates_from_transform(
+    A2B: npt.ArrayLike, strict_check: bool = True, check: bool = True
+) -> np.ndarray:
     r"""Compute exponential coordinates from transformation matrix.
 
     Logarithmic map.
@@ -375,14 +418,14 @@ def exponential_coordinates_from_transform(A2B, strict_check=True, check=True):
     theta = np.linalg.norm(omega_theta)
 
     if theta == 0:
-        return np.r_[0.0, 0.0, 0.0, p]
+        return np.concatenate((np.zeros(3), p))
 
     v_theta = np.dot(left_jacobian_SO3_inv(omega_theta), p)
 
     return np.hstack((omega_theta, v_theta))
 
 
-def dual_quaternion_from_transform(A2B):
+def dual_quaternion_from_transform(A2B: npt.ArrayLike) -> np.ndarray:
     """Compute dual quaternion from transformation matrix.
 
     Parameters
@@ -398,11 +441,15 @@ def dual_quaternion_from_transform(A2B):
     """
     A2B = check_transform(A2B)
     real = quaternion_from_matrix(A2B[:3, :3])
-    dual = 0.5 * concatenate_quaternions(np.r_[0, A2B[:3, 3]], real)
+    dual = 0.5 * concatenate_quaternions(
+        np.concatenate(([0.0], A2B[:3, 3])), real
+    )
     return np.hstack((real, dual))
 
 
-def adjoint_from_transform(A2B, strict_check=True, check=True):
+def adjoint_from_transform(
+    A2B: npt.ArrayLike, strict_check: bool = True, check: bool = True
+) -> np.ndarray:
     r"""Compute adjoint representation of a transformation matrix.
 
     The adjoint representation of a transformation
@@ -491,7 +538,7 @@ def adjoint_from_transform(A2B, strict_check=True, check=True):
         Adjoint representation of transformation matrix
     """
     if check:
-        A2B = check_transform(A2B, strict_check)
+        A2B = check_transform(A2B, strict_check=strict_check)
 
     R = A2B[:3, :3]
     p = A2B[:3, 3]

@@ -32,6 +32,7 @@ from .literals import (
     FileShareTypeType,
     GatewayCapacityType,
     HostEnvironmentType,
+    LdapTransportType,
     ObjectACLType,
     PoolStatusType,
     RetentionLockTypeType,
@@ -236,6 +237,8 @@ __all__ = (
     "RetrieveTapeRecoveryPointInputTypeDef",
     "RetrieveTapeRecoveryPointOutputTypeDef",
     "SMBFileShareInfoTypeDef",
+    "SMBLdapsCertificateInfoTypeDef",
+    "SMBLdapsSettingsTypeDef",
     "SMBLocalGroupsOutputTypeDef",
     "SMBLocalGroupsTypeDef",
     "SMBLocalGroupsUnionTypeDef",
@@ -280,6 +283,8 @@ __all__ = (
     "UpdateSMBFileShareOutputTypeDef",
     "UpdateSMBFileShareVisibilityInputTypeDef",
     "UpdateSMBFileShareVisibilityOutputTypeDef",
+    "UpdateSMBLdapsSettingsInputTypeDef",
+    "UpdateSMBLdapsSettingsOutputTypeDef",
     "UpdateSMBLocalGroupsInputTypeDef",
     "UpdateSMBLocalGroupsOutputTypeDef",
     "UpdateSMBSecurityStrategyInputTypeDef",
@@ -739,6 +744,12 @@ class RetrieveTapeRecoveryPointInputTypeDef(TypedDict):
     TapeARN: str
     GatewayARN: str
 
+class SMBLdapsCertificateInfoTypeDef(TypedDict):
+    CommonName: NotRequired[str]
+    Issuer: NotRequired[str]
+    ExpiresAt: NotRequired[datetime]
+    ImportedAt: NotRequired[datetime]
+
 class SMBLocalGroupsTypeDef(TypedDict):
     GatewayAdmins: NotRequired[Sequence[str]]
 
@@ -779,10 +790,16 @@ class UpdateGatewayInformationInputTypeDef(TypedDict):
 
 class UpdateGatewaySoftwareNowInputTypeDef(TypedDict):
     GatewayARN: str
+    TargetSoftwareVersion: NotRequired[str]
 
 class UpdateSMBFileShareVisibilityInputTypeDef(TypedDict):
     GatewayARN: str
     FileSharesVisible: bool
+
+class UpdateSMBLdapsSettingsInputTypeDef(TypedDict):
+    GatewayARN: str
+    Transport: LdapTransportType
+    LdapsCaCertificateBundle: NotRequired[str]
 
 class UpdateSMBSecurityStrategyInputTypeDef(TypedDict):
     GatewayARN: str
@@ -1161,6 +1178,7 @@ class UpdateGatewayInformationOutputTypeDef(TypedDict):
 
 class UpdateGatewaySoftwareNowOutputTypeDef(TypedDict):
     GatewayARN: str
+    TargetSoftwareVersion: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateMaintenanceStartTimeOutputTypeDef(TypedDict):
@@ -1176,6 +1194,10 @@ class UpdateSMBFileShareOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateSMBFileShareVisibilityOutputTypeDef(TypedDict):
+    GatewayARN: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateSMBLdapsSettingsOutputTypeDef(TypedDict):
     GatewayARN: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1487,16 +1509,6 @@ class UpdateMaintenanceStartTimeInputTypeDef(TypedDict):
     DayOfMonth: NotRequired[int]
     SoftwareUpdatePreferences: NotRequired[SoftwareUpdatePreferencesTypeDef]
 
-class DescribeSMBSettingsOutputTypeDef(TypedDict):
-    GatewayARN: str
-    DomainName: str
-    ActiveDirectoryStatus: ActiveDirectoryStatusType
-    SMBGuestPasswordSet: bool
-    SMBSecurityStrategy: SMBSecurityStrategyType
-    FileSharesVisible: bool
-    SMBLocalGroups: SMBLocalGroupsOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class DescribeTapeArchivesInputPaginateTypeDef(TypedDict):
     TapeARNs: NotRequired[Sequence[str]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -1626,6 +1638,10 @@ class ListVolumesOutputTypeDef(TypedDict):
     VolumeInfos: list[VolumeInfoTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class SMBLdapsSettingsTypeDef(TypedDict):
+    Transport: NotRequired[LdapTransportType]
+    Certificates: NotRequired[list[SMBLdapsCertificateInfoTypeDef]]
+
 SMBLocalGroupsUnionTypeDef = Union[SMBLocalGroupsTypeDef, SMBLocalGroupsOutputTypeDef]
 
 class DescribeSMBFileSharesOutputTypeDef(TypedDict):
@@ -1691,6 +1707,17 @@ class AssociateFileSystemInputTypeDef(TypedDict):
 
 class DescribeFileSystemAssociationsOutputTypeDef(TypedDict):
     FileSystemAssociationInfoList: list[FileSystemAssociationInfoTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribeSMBSettingsOutputTypeDef(TypedDict):
+    GatewayARN: str
+    DomainName: str
+    ActiveDirectoryStatus: ActiveDirectoryStatusType
+    SMBGuestPasswordSet: bool
+    SMBSecurityStrategy: SMBSecurityStrategyType
+    FileSharesVisible: bool
+    SMBLocalGroups: SMBLocalGroupsOutputTypeDef
+    SMBLdapsSettings: SMBLdapsSettingsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateSMBLocalGroupsInputTypeDef(TypedDict):

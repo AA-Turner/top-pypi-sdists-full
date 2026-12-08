@@ -37,6 +37,7 @@ from .literals import (
     AgenticConnectorServerTypeType,
     AgenticConnectorTargetActivationStatusType,
     AgenticContextTypeType,
+    AgenticManagementModeType,
     AgenticRuntimeErrorCodeType,
     AgenticRuntimeStatusType,
     ApplicationAssociatedResourceTypeType,
@@ -603,6 +604,7 @@ class AgenticPersonaConfigurationSummaryTypeDef(TypedDict):
     Id: str
     Name: str
     Description: NotRequired[str]
+    AgenticManagementMode: NotRequired[AgenticManagementModeType]
 
 class AgenticPersonaConfigurationTypeDef(TypedDict):
     Id: str
@@ -615,6 +617,7 @@ class AgenticPersonaConfigurationTypeDef(TypedDict):
     AgenticContextIds: NotRequired[list[str]]
     WorkspaceEnforcedPolicyId: NotRequired[str]
     AgentEnforcedPolicyId: NotRequired[str]
+    AgenticManagementMode: NotRequired[AgenticManagementModeType]
 
 class AgenticRuntimeStateTypeDef(TypedDict):
     Status: AgenticRuntimeStatusType
@@ -1484,6 +1487,7 @@ class AgenticWorkspaceConfigurationTypeDef(TypedDict):
     WorkspaceEnforcedPolicy: NotRequired[WorkspaceEnforcedPolicyAssociationTypeDef]
     AgentEnforcedPolicy: NotRequired[AgentEnforcedPolicyAssociationTypeDef]
     AgenticRuntimeState: NotRequired[AgenticRuntimeStateTypeDef]
+    AgenticManagementMode: NotRequired[AgenticManagementModeType]
 
 class ApplicationResourceAssociationTypeDef(TypedDict):
     ApplicationId: NotRequired[str]
@@ -1629,6 +1633,7 @@ class CreateAgenticPersonaConfigurationRequestTypeDef(TypedDict):
     AgenticContextIds: NotRequired[Sequence[str]]
     WorkspaceEnforcedPolicyId: NotRequired[str]
     AgentEnforcedPolicyId: NotRequired[str]
+    AgenticManagementMode: NotRequired[AgenticManagementModeType]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 class CreateConnectionAliasRequestTypeDef(TypedDict):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: gs_quant
-Version: 2.3.5
+Version: 2.4.1
 Summary: Goldman Sachs Quant
 Author-email: Goldman Sachs <developer@gs.com>
 License: Apache-2.0
@@ -33,7 +33,7 @@ Requires-Dist: numpy>1.17.0
 Requires-Dist: opentelemetry-api
 Requires-Dist: opentelemetry-sdk
 Requires-Dist: pandas>=1.4
-Requires-Dist: pydash<7.0.0
+Requires-Dist: pydash>=7.0.4
 Requires-Dist: python-dateutil>=2.7.0
 Requires-Dist: requests
 Requires-Dist: httpx>=0.28.1

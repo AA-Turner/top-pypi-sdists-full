@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from loguru import logger
 from .store import CHAT_MOVED     # ...what moves a chat's name where its agent heard something (store.CHAT_INPUTS has no trigger for it)
+from .say import paths
 
 INF = float('inf')
 
@@ -40,7 +41,7 @@ def _flat(s) -> str: return ' '.join(str(s or '').split())
 
 # ...each text cleaned once (a long session's every step was cleaned again on every poll - seconds a call): the words decide it alone
 @functools.lru_cache(maxsize=50000)
-def _clean(t: str) -> str: return _cleaned(t)
+def _clean(t: str) -> str: return paths(_cleaned(t))       # ...and never Taskuary's own folders (say.paths): one cleaner, so no road's copy differs
 def clean(text) -> str: return _clean(str(text or ''))
 
 
@@ -54,7 +55,7 @@ def _cleaned(text) -> str:
     # screen - a coding turn's steps drew "[[TASKUARY-DONE]] Fixed the build" and the letter above its own card - where for_screen took them
     # out): what of an agent's text the owner reads is selfclose.for_screen's - every marker out, a question kept as its words
     # ...the question first made its plain words (asked_inline), so the marker's own line is never wiped with the question on it
-    t = uncited(text); out = for_screen(asked_inline(without_summary(t))[0]).strip()
+    t = _LOCAL_LINK.sub(lambda m: m.group(1), uncited(text)); out = for_screen(asked_inline(without_summary(t))[0]).strip()
     if out or not t.strip(): return out
     try: j = json.loads(t[t.index('{'):t.rindex('}') + 1])
     except ValueError: return ''
@@ -63,6 +64,10 @@ def _cleaned(text) -> str:
 # Codex/OpenAI model writes its sources as \ue200cite\ue202turn1view0\ue201 - private-use brackets round a reference to its own tool results,
 # which no screen draws and which name no address - and an older one as 【3†source】. The marker is the provider's syntax, so it is cut by its
 # structure, wherever it stands, and one not closed yet runs to the end of the text; an entity marker keeps the name it carries. A real link the agent wrote stays its words
+# ...AND A LINK TO A FILE ON THIS COMPUTER IS ITS NAME (walk 3, 2026-12-07: a Codex turn ended "[Monday bakery post.txt](<C:/.../outputs/TQ-0001/
+# Monday bakery post.txt>)" - the task's folder and number on his screen, a link no page can open, beside the file its show had drawn): a markdown
+# link whose target is a path by its grammar (a drive, a root, ~, file:) keeps its label; a web link stays the agent's words
+_LOCAL_LINK = re.compile(r'\[([^\]\n]+)\]\(<?(?:file:/*)?(?:[A-Za-z]:[\\/]|[\\/]|~[\\/])[^)>\n]*>?\)')
 _CITE = re.compile(r'[ \t]*\ue200([a-z_]*)\ue202?(.*?)(?:\ue201|\Z)', re.S)     # ...one still streaming: to the end
 _CITE_BARE = re.compile(r'[ \t]*\b(?:file)?cite(?:turn\d+[a-z_]+\d+)+\b|[ \t]*【\d+(?::\d+)?†[^】\n]*】')
 def _cited(m) -> str:
@@ -138,15 +143,11 @@ def _unsummarized(steps: list) -> list:
 def unsaid(text: str, steps: list) -> str:
     """What of a turn's answer its said steps did not say already - '' when the words it streamed were all of it, the answer whole when they
     said none of it (a road that streams no words). The answer is what is de-duplicated, never the stream (the owner, 2026-11-23)."""
-    # ...A FILE IS ITS NAME ON BOTH SIDES (the HIPAA walk, 2026-11-21): the answer names a file it made by its name, the words it streamed by its
-    # full path in the task's folder - compared as they stood, every answer that named a file was drawn twice
-    named = lambda t: _PATHED.sub(r'\1', _flat(t))
-    said = named(' '.join(clean(s.get('text')) for s in steps or [] if s.get('k') == 'said'))
+    said = _flat(' '.join(clean(s.get('text')) for s in steps or [] if s.get('k') == 'said'))
     if not said: return text
     all_ = [p for p in _PARA.split(clean(text)) if _flat(p)]
-    ps = [p for p in all_ if named(p) not in said]
+    ps = [p for p in all_ if _flat(p) not in said]
     return text if len(ps) == len(all_) else '\n\n'.join(ps)
-_PATHED = re.compile(r'(?:[A-Za-z]:)?(?:[\\/][^\s\\/`\'"*()]+)+[\\/]([^\s\\/`\'"*()]+)')      # a path by its grammar: a root, its folders, its last name
 
 
 def _said(steps: list, body: str = '', seen: set = None) -> list:
@@ -283,10 +284,11 @@ def came(x: dict) -> tuple:
     return (int(ep(x.get('CreatedAt'))), _after(x.get('Body')), 1, x['CommentId'])
 
 
-def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing: bool = False, own: bool = False, said: str = '') -> int:
+def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing: bool = False, own: bool = False, said: str = '', mails=()) -> int:
     """THE ONE HAND-OVER. Called ONCE at the moment a road gives the agent its input: `lines` - his lines it takes now, as they waited
     (store.take_lines' rows), or the name (LineId) of one sent this moment - its words `said`, not kept yet; `turn` - a turn begins, and with it the agent is told everything
     that came in or was pressed since its last one (its events, events.take), so those are heard here too, and the turn's own start is marked.
+    `mails`: messages the agent itself put on the task (agenttools.joined) - heard as it placed them, at that step, never news by the box.
     `standing`: a line that begins a turn at the press - what already stood in the chat unheard is heard with it, before it, so nothing
     drawn moves under his line. `own`: the turn is his - his words a door filed itself, or his press (general.his_turn). Each input once,
     whoever calls and however often. -> how many were new.
@@ -313,6 +315,7 @@ def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing:
                  if x['T'] >= since or f"m:{x['MessageId']}" not in drawn]
         # ...a press stands where he made it (his stop is drawn the moment it is pressed): the lines that waited enter under it
         refs += [((0, ep(p[1]), i), 'press', str(p[0])) for i, p in enumerate(general.presses(store, tid)) if ep(p[1]) >= since]
+    if mails: refs += [((0, x['T'], x['MessageId']), 'mail', str(x['MessageId'])) for x in _mail(store, tid) if x['MessageId'] in {int(m) for m in mails}]
     refs += [((1, *came(x)), 'line', str(x.get('LineId') or '')) if isinstance(x, dict) else ((2, i), 'line', str(x))
              for i, x in enumerate(lines) if x]
     refs = [(k, r) for _, k, r in sorted(refs, key=lambda x: x[0]) if r]

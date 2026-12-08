@@ -5,7 +5,7 @@ ships with this version first: ``python -m rapidata skill``. Check authenticatio
 ``python -m rapidata status`` and log the user in with ``python -m rapidata login``.
 """
 
-__version__ = "3.31.12"
+__version__ = "3.33.0"
 
 from ._agent_hint import print_agent_hint as _print_agent_hint
 
@@ -26,6 +26,7 @@ from .rapidata_client import (
     CostEstimate,
     JobProgress,
     RevisionInfo,
+    RapidataJobRevision,
     RapidataSignal,
     RapidataSignalManager,
     RapidataFlow,
@@ -45,6 +46,10 @@ from .rapidata_client import (
     AdaptiveStopping,
     QuorumStopping,
     BenchmarkDemographicDimension,
+    WeightedBenchmark,
+    WeightedLeaderboard,
+    ParticipantGroup,
+    BenchmarkViewResult,
     DemographicSelection,
     LabelingSelection,
     EffortSelection,
@@ -100,6 +105,8 @@ from .rapidata_client import (
     FailedUploadException,
     FailedUpload,
     RevisionConflictError,
+    SpendLimitError,
+    AuthoringInProgressError,
     SampleUpload,
     rapidata_config,
     logger,

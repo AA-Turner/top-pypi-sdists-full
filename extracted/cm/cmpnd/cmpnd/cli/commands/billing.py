@@ -67,10 +67,7 @@ def describe_offer(offer: dict[str, Any], auto_renew: bool = True) -> str:
         else f"Renewal off: you buy one {interval}, then {plan} ends and nothing more is charged.",
     ]
     lines.extend(str(d) for d in offer.get("disclosures") or [])
-    terms = f"Terms version: {offer.get('terms_version', '')}"
-    if offer.get("terms_provisional"):
-        terms += " (provisional until Cmpnd publishes its Terms of Service)"
-    lines.append(terms)
+    lines.append(f"Terms version: {offer.get('terms_version', '')}")
     return "\n".join(lines)
 
 

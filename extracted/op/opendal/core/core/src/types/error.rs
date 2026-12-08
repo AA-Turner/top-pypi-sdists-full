@@ -100,6 +100,13 @@ pub enum ErrorKind {
     /// This error kind does not indicate whether retrying the same operation is safe.
     /// Inspect the error's retry status for that decision.
     Conflict,
+    /// The content does not match the checksum supplied for the operation.
+    ///
+    /// For example, a write with
+    /// [`WriteOptions::checksum`][crate::options::WriteOptions::checksum]
+    /// returns this error when the service computes a different digest for
+    /// the uploaded content. The service does not store the content.
+    ChecksumMismatch,
 }
 
 impl ErrorKind {
@@ -139,6 +146,7 @@ impl From<ErrorKind> for &'static str {
             ErrorKind::ConditionNotMatch => "ConditionNotMatch",
             ErrorKind::RangeNotSatisfied => "RangeNotSatisfied",
             ErrorKind::Conflict => "Conflict",
+            ErrorKind::ChecksumMismatch => "ChecksumMismatch",
         }
     }
 }
@@ -245,6 +253,7 @@ pub struct Error {
     message: String,
 
     status: ErrorStatus,
+    request_signing_failure: bool,
     operation: &'static str,
     context: Vec<(&'static str, String)>,
 
@@ -339,6 +348,7 @@ impl Error {
             message: message.into(),
 
             status: ErrorStatus::Permanent,
+            request_signing_failure: false,
             operation: "",
             context: Vec::default(),
             source: None,
@@ -353,6 +363,15 @@ impl Error {
                 .filter(|bt| bt.status() == BacktraceStatus::Captured)
                 .map(Box::new),
         }
+    }
+
+    pub(crate) fn with_request_signing_failure(mut self) -> Self {
+        self.request_signing_failure = true;
+        self
+    }
+
+    pub(crate) fn is_request_signing_failure(&self) -> bool {
+        self.request_signing_failure
     }
 
     /// Update error's operation.
@@ -540,6 +559,7 @@ mod tests {
         kind: ErrorKind::Unexpected,
         message: "something wrong happened".to_string(),
         status: ErrorStatus::Permanent,
+        request_signing_failure: false,
         operation: "Read",
         context: vec![
             ("path", "/path/to/file".to_string()),

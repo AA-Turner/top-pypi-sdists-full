@@ -48,7 +48,7 @@ from concurrent.futures import (
     TimeoutError as FutureTimeoutError,
 )
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs, unquote, urlparse, urlsplit
+from urllib.parse import parse_qs, unquote, urldefrag, urlparse, urlsplit
 
 from wafer._brave import is_brave_challenge
 from wafer._challenge import (
@@ -61,6 +61,7 @@ from wafer._cookies import browser_cookie_matches_host, registrable_domain
 from wafer._errors import ResponseTooLarge, TooManyRedirects
 from wafer._fingerprint import chrome_full_version
 from wafer._solvers import (
+    amazon_session_url,
     is_cookie_gate,
     is_reddit_captcha_gate,
     is_reddit_verification,
@@ -493,6 +494,48 @@ def _network_url_identity(parsed) -> tuple[str, str, int | None, str, str]:
     return (*_origin_path_identity(parsed), parsed.query)
 
 
+# A solve's handler stops this long before the deadline its caller's watchdog
+# fires on (a tenth of the budget when that is less). Given the whole budget it
+# ended on the same instant, so the watchdog interrupted it and a challenge that
+# never cleared logged exactly what a stuck Playwright call logs.
+_HANDLER_MARGIN_SECONDS = 2.0
+
+
+def _handler_budget_ms(deadline: float) -> int:
+    remaining = deadline - time.monotonic()
+    margin = min(_HANDLER_MARGIN_SECONDS, max(0.0, remaining) * 0.1)
+    return max(1, int((remaining - margin) * 1000))
+
+
+def _log_unsolved(page, challenge_type, documents, started, budget_ms) -> bool:
+    """Say what an unsolved handler left on screen. Returns True when it used up
+    its time, which is no verdict from the site."""
+    elapsed = time.monotonic() - started
+    budget = budget_ms / 1000
+    ran_out = elapsed >= budget - min(1.0, budget * 0.1)
+    status = documents[-1][1] if documents else None
+    try:
+        parsed = urlparse(str(page.url))
+        where = f"{parsed.netloc}{parsed.path}"[:120]
+    except Exception:
+        where = "?"
+    try:
+        title = str(_quiet_read(page, "document.title"))[:80]
+    except Exception:
+        title = "?"
+    logger.warning(
+        "Browser solve %s after %.1fs (challenge_type=%s): last document "
+        "HTTP %s, now at %s, title %r",
+        "ran out of time" if ran_out else "gave up",
+        elapsed,
+        challenge_type or "unknown",
+        status,
+        where,
+        title,
+    )
+    return ran_out
+
+
 def _main_document_status(records: list[tuple], landed) -> int | None:
     """Status of the latest main-frame document served for ``landed``.
 
@@ -524,6 +567,53 @@ def _main_document_response(records: list[tuple], landed):
                 return response
         except ValueError:
             continue
+    return None
+
+
+def _track_challenged_fetches(page, max_size: int | None) -> None:
+    """Note the page's requests that Cloudflare challenges.
+
+    A ``fetch`` cannot solve a challenge, so a gate page whose script depends on
+    one never gets past it: the document itself is not a Cloudflare page, and a
+    browser with no clearance is stuck on it (a "checking your browser" page
+    that POSTs to its own endpoint, 2026-12-07). *max_size* is the page's own
+    navigation limit, kept for the tab that clears such a request.
+    """
+    seen: list[str] = []
+
+    def record(response) -> None:
+        try:
+            if (
+                response.request.resource_type in ("fetch", "xhr")
+                and response.headers.get("cf-mitigated") == "challenge"
+            ):
+                seen.append(response.url)
+        except Exception:
+            return
+
+    page.on("response", record)
+    page._wafer_challenged_fetches = seen
+    page._wafer_max_size = max_size
+
+
+def _challenged_gate_request(page, documents: list | None) -> str | None:
+    """The address to clear for a gate page, or None to leave the page alone.
+
+    Opening it sends a GET to something the page asked for itself, and
+    Cloudflare's challenge then POSTs back to it, so this is held to a page the
+    server refused (a healthy page with one challenged background request is
+    left alone) and to the page's own origin.
+    """
+    seen = getattr(page, "_wafer_challenged_fetches", None)
+    if not documents or not isinstance(seen, list) or not seen:
+        return None
+    if documents[-1][1] not in (403, 429):
+        return None
+    shown = urlparse(page.url)
+    for url in seen:
+        asked = urlparse(url)
+        if (asked.scheme, asked.netloc) == (shown.scheme, shown.netloc):
+            return url
     return None
 
 
@@ -656,6 +746,15 @@ _RENDER_REREADS = 3
 # Post-solve phase bound: how long the capture may spend re-navigating
 # and settling after a challenge clears, clamped to the caller deadline.
 _RENDER_POST_SOLVE_SECONDS = 30.0
+
+# A gate page's challenged request (see _clear_challenged_fetch): the least
+# budget worth starting on, what is left unspent so a render() can still hand
+# the gate back (the Cloudflare wait runs in 2s steps), and how long the
+# reloaded gate has to be passed.
+_GATE_CLEARANCE_MIN_SECONDS = 6.0
+_GATE_RESERVE_SECONDS = 3.0
+_GATE_PASS_SECONDS = 15.0
+
 # The challenges whose in-place solve can outrun an ordinary render budget:
 # a reCAPTCHA that escalates to image grids took 61.6s over two rounds on
 # Google's /sorry/ page and up to 112s over three (2026-10-06), against the
@@ -1707,6 +1806,10 @@ def _linux_gpu_available() -> bool:
     )
 
 
+class _RelaunchWithoutWebGL(Exception):
+    """A render met DataDome in a browser DataDome refuses for its WebGL."""
+
+
 @dataclass(frozen=True)
 class HardenedLaunch:
     """Chromium launch settings that keep an automated browser unremarkable.
@@ -1736,6 +1839,7 @@ def hardened_launch_config(
     user_agent: str | None = None,
     viewport: tuple[int, int] | None = None,
     gpu: bool | None = None,
+    webgl: bool = True,
 ) -> HardenedLaunch:
     """The launch settings wafer's own solver browser uses.
 
@@ -1775,6 +1879,13 @@ def hardened_launch_config(
     has none. :class:`BrowserSolver` also checks the renderer it got and
     relaunches on SwiftShader when a render node still led to ``llvmpipe``.
 
+    DataDome is the opposite: it answers SwiftShader with its interactive
+    captcha. ``webgl=False`` (Linux without a GPU only) leaves ANGLE alone, so
+    the page gets no WebGL, as stock Chrome does there, and DataDome serves the
+    page (stopandshop.com under Xvfb, 2026-12-07). :class:`BrowserSolver` sets
+    it for DataDome challenges only, since Akamai refuses a browser without
+    WebGL.
+
     The CDP screenX/screenY compatibility patch is deliberately absent. It is
     only correct on a Chrome whose event descriptors are already wrong, which
     wafer establishes with a real-input probe at solve time; applying it
@@ -1804,9 +1915,10 @@ def hardened_launch_config(
         f"--accept-lang={_ACCEPT_LANGUAGE}",
     ]
     if host == "linux":
-        # Pin ANGLE's backend either way. Its automatic Linux selection can
-        # resolve to ``gl=none`` under Xvfb, making WebGL disappear entirely,
-        # and Akamai refuses a browser with no WebGL as it refuses llvmpipe.
+        # Pin ANGLE's backend unless WebGL is wanted off. Its automatic Linux
+        # selection can resolve to ``gl=none`` under Xvfb, making WebGL
+        # disappear entirely, and Akamai refuses a browser with no WebGL as it
+        # refuses llvmpipe.
         if _linux_gpu_available() if gpu is None else gpu:
             args.extend(
                 [
@@ -1815,7 +1927,7 @@ def hardened_launch_config(
                     "--ignore-gpu-blocklist",
                 ]
             )
-        else:
+        elif webgl:
             args.extend(
                 [
                     "--use-gl=angle",
@@ -2213,6 +2325,19 @@ def _root_auto_attach(exclude_service_workers: bool) -> tuple[str, dict]:
     )
 
 
+def _log_child_target_failure(what: str, exc: Exception) -> None:
+    """Log a failure on a child target, with a traceback only if it matters.
+
+    A closed page or browser took the target with it: teardown, with nothing
+    left to protect. Anything else may have left a live frame or worker
+    unhardened. Matched by name, as callers bring their own Playwright.
+    """
+    if type(exc).__name__ == "TargetClosedError":
+        logger.debug("%s: it had already closed", what)
+    else:
+        logger.debug("%s", what, exc_info=True)
+
+
 def _harden_child_targets(cdp, plan, *, exclude_service_workers=False) -> None:
     """Auto-attach under *cdp* and apply ``plan(target_type, depth)`` to each.
 
@@ -2243,13 +2368,13 @@ def _harden_child_targets(cdp, plan, *, exclude_service_workers=False) -> None:
                 for method, params in plan(event["targetInfo"]["type"], len(child))
             ]
             _settle(cdp, router, sent, session_id=child[-1])
-        except Exception:
-            logger.debug("Could not harden child target", exc_info=True)
+        except Exception as exc:
+            _log_child_target_failure("Could not harden child target", exc)
         finally:
             try:
                 send(child, "Runtime.runIfWaitingForDebugger", {})
-            except Exception:
-                logger.debug("Could not resume child target", exc_info=True)
+            except Exception as exc:
+                _log_child_target_failure("Could not resume child target", exc)
 
     def received(event) -> None:
         try:
@@ -2295,13 +2420,13 @@ async def _harden_child_targets_async(
             for method, params in plan(event["targetInfo"]["type"], len(child)):
                 sent.append(await send(child, method, params))
             await _settle_async(router, sent, session_id=child[-1])
-        except Exception:
-            logger.debug("Could not harden child target", exc_info=True)
+        except Exception as exc:
+            _log_child_target_failure("Could not harden child target", exc)
         finally:
             try:
                 await send(child, "Runtime.runIfWaitingForDebugger", {})
-            except Exception:
-                logger.debug("Could not resume child target", exc_info=True)
+            except Exception as exc:
+                _log_child_target_failure("Could not resume child target", exc)
 
     async def received(event) -> None:
         try:
@@ -3478,6 +3603,9 @@ class BrowserSolver:
         # on SwiftShader (False). ``None`` until the first launch decides it;
         # kept across idle relaunches so the browser does not change renderer.
         self._linux_gpu: bool | None = None
+        # False while the running browser was launched for DataDome, without
+        # SwiftShader's WebGL (see hardened_launch_config).
+        self._browser_webgl = True
         # A transport session can read this while the browser worker is busy.
         # Publish one immutable pair at a time; never take the long-lived
         # browser-operation lock in that read path.
@@ -3731,8 +3859,15 @@ class BrowserSolver:
         finally:
             BrowserSolver._browser_install_lock.release()
 
-    def _ensure_browser(self, deadline: float | None = None) -> None:
-        """Launch browser if not running or if idle too long."""
+    def _ensure_browser(
+        self, deadline: float | None = None, *, webgl: bool | None = None
+    ) -> None:
+        """Launch browser if not running or if idle too long.
+
+        ``webgl`` is what a Linux host without a GPU should launch with: False
+        for DataDome, True for everything else, None to keep whatever is
+        running. A running browser launched the other way is relaunched.
+        """
         now = time.monotonic()
 
         if self._browser_interrupted:
@@ -3754,12 +3889,23 @@ class BrowserSolver:
                     now - self._last_used,
                 )
                 self._close_browser(preserve_identity=True)
-            elif self._browser.is_connected():
-                self._runtime_ready.set()
-                return
-            else:
+            elif not self._browser.is_connected():
                 logger.debug("Browser disconnected, relaunching")
                 self._close_browser(preserve_identity=True)
+            elif (
+                webgl is not None
+                and webgl != self._browser_webgl
+                and sys.platform.startswith("linux")
+                and self._linux_gpu is False
+            ):
+                logger.debug(
+                    "Relaunching Chrome %s SwiftShader WebGL",
+                    "with" if webgl else "without",
+                )
+                self._close_browser(preserve_identity=True)
+            else:
+                self._runtime_ready.set()
+                return
 
         try:
             from patchright.sync_api import sync_playwright
@@ -3811,9 +3957,11 @@ class BrowserSolver:
                         user_agent=self._browser_ua if self._headless else None,
                         viewport=self._solver_viewport(),
                         gpu=self._linux_gpu,
+                        webgl=webgl is not False,
                     ),
                     deadline,
                 )
+                self._browser_webgl = webgl is not False
 
             launch()
             if linux and self._linux_gpu:
@@ -5417,7 +5565,9 @@ class BrowserSolver:
                 )
                 return None
             try:
-                self._ensure_browser(overall_deadline)
+                self._ensure_browser(
+                    overall_deadline, webgl=challenge_type != "datadome"
+                )
                 self._probe_screenxy_patch()
             except Exception as exc:
                 logger.warning("Failed to launch browser (%s)", type(exc).__name__)
@@ -5440,9 +5590,9 @@ class BrowserSolver:
                     page,
                     challenge_type=challenge_type,
                 )
-                size_guard = self._install_navigation_size_limit(
-                    page, max_size if embedder is None else None
-                )
+                page_limit = max_size if embedder is None else None
+                _track_challenged_fetches(page, page_limit)
+                size_guard = self._install_navigation_size_limit(page, page_limit)
 
                 if self._browser_ua is None:
                     self._browser_ua = _quiet_read(page, "navigator.userAgent")
@@ -5467,10 +5617,7 @@ class BrowserSolver:
                         solve_imperva_embedder,
                     )
 
-                    dispatch_ms = max(
-                        1,
-                        int((overall_deadline - time.monotonic()) * 1000),
-                    )
+                    dispatch_ms = _handler_budget_ms(overall_deadline)
                     if report is not None:
                         report["navigated"] = True
                     solved = solve_imperva_embedder(self, page, embedder, dispatch_ms)
@@ -5687,11 +5834,8 @@ class BrowserSolver:
                         self._last_used = time.monotonic()
                     return result
 
-                # WAF-specific wait strategy — clamp to remaining budget
-                dispatch_ms = max(
-                    1,
-                    int((overall_deadline - time.monotonic()) * 1000),
-                )
+                # WAF-specific wait strategy, inside the remaining budget
+                dispatch_ms = _handler_budget_ms(overall_deadline)
                 dispatch_type = challenge_type
                 if challenge_type == "generic_js" and _landed_on_cloudflare_challenge(
                     main_documents, navigation_response
@@ -5701,6 +5845,7 @@ class BrowserSolver:
                         "solving it as cloudflare"
                     )
                     dispatch_type = "cloudflare"
+                handler_started = time.monotonic()
                 dispatch_result = self._dispatch_challenge(
                     page,
                     dispatch_type,
@@ -5708,6 +5853,21 @@ class BrowserSolver:
                     challenge_url=url,
                     documents=main_documents,
                 )
+                if dispatch_result is False and (
+                    _log_unsolved(
+                        page,
+                        dispatch_type,
+                        main_documents,
+                        handler_started,
+                        dispatch_ms,
+                    )
+                    # The gate clearing stops short of the handler's budget.
+                    or getattr(page, "_wafer_gate_out_of_time", False) is True
+                ):
+                    if report is not None:
+                        # As when the watchdog ended it: the site gave no
+                        # verdict, so browser_outcome stays "failed".
+                        report["timed_out"] = True
                 if dispatch_type != challenge_type and dispatch_result is None:
                     # Cloudflare's "no challenge here after all": the page
                     # moved on by itself, which the generic wait reports as
@@ -5745,6 +5905,7 @@ class BrowserSolver:
 
                 cookies = context.cookies()
                 captured = None
+                widget_solved = False
                 passthrough_without_clearance = False
                 passthrough_method = (
                     str(replay.get("method", "GET")).upper()
@@ -6043,7 +6204,11 @@ class BrowserSolver:
                         challenge_type or "unknown",
                     )
                     if report is not None:
-                        report["outcome"] = "refused"
+                        # A TMD slider that was accepted but earned no x5sec
+                        # got past the challenge: a browser read may still work.
+                        report["outcome"] = (
+                            "cleared" if widget_solved else "refused"
+                        )
                     return None
 
                 extras = getattr(page, "_kasada_result", None)
@@ -6181,6 +6346,7 @@ class BrowserSolver:
         _deadline: float | None = None,
         _budget: dict | None = None,
         cookies: list[dict] | None = None,
+        _webgl: bool = True,
     ) -> SolveResult | None:
         """Render ``url`` on the dedicated worker and capture the DOM."""
 
@@ -6210,7 +6376,7 @@ class BrowserSolver:
                 logger.debug("Render budget exhausted waiting for lock")
                 return None
             try:
-                self._ensure_browser(overall_deadline)
+                self._ensure_browser(overall_deadline, webgl=_webgl)
                 self._probe_screenxy_patch()
             except Exception as exc:
                 logger.warning("Failed to launch browser (%s)", type(exc).__name__)
@@ -6221,6 +6387,7 @@ class BrowserSolver:
                 context = self._create_context(cookies=cookies)
                 page = context.new_page()
                 self._setup_headless_patches(page, challenge_type=None)
+                _track_challenged_fetches(page, max_size)
                 size_guard = self._install_navigation_size_limit(page, max_size)
 
                 if self._browser_ua is None:
@@ -6301,6 +6468,55 @@ class BrowserSolver:
                 # is a no-op when the classifier finds nothing.
                 solved_challenge = False
                 in_place = ""
+                # Amazon's error page to a visitor with no session: visit the
+                # homepage in this same context, then ask for the URL again.
+                homepage = amazon_session_url(
+                    _response_status(
+                        _current_document(document_responses, navigation_response)
+                    ),
+                    url,
+                    html,
+                )
+                if homepage is not None:
+                    logger.info("Amazon error page; visiting the homepage")
+                    try:
+                        home_response = page.goto(
+                            homepage,
+                            wait_until="domcontentloaded",
+                            timeout=_navigation_budget_ms(overall_deadline),
+                        )
+                        self._wait_for_hydration(page, overall_deadline)
+                        self._solve_challenge_in_place(
+                            page,
+                            homepage,
+                            self._bounded_page_content(page, max_size),
+                            overall_deadline,
+                            _response_status(
+                                _current_document(document_responses, home_response)
+                            ),
+                            documents=handler_documents,
+                            response=_current_document(
+                                document_responses, home_response
+                            ),
+                        )
+                        navigation_response = page.goto(
+                            url,
+                            wait_until="domcontentloaded",
+                            timeout=_navigation_budget_ms(overall_deadline),
+                        )
+                        # The homepage's AWS WAF token is bound to this
+                        # browser, so a session served by it has to pin to it.
+                        solved_challenge = (
+                            200 <= _response_status(navigation_response) < 300
+                        )
+                    except Exception as exc:
+                        logger.debug(
+                            "Amazon homepage visit failed (%s)", type(exc).__name__
+                        )
+                    self._wait_for_hydration(page, overall_deadline)
+                    html = self._bounded_page_content(page, max_size)
+                    if size_guard["exceeded"]:
+                        raise ResponseTooLarge(url, int(size_guard["size"]), max_size)
                 if html:
                     # Classified by the status of the document the DOM came
                     # from, as the session will classify the result. Google's
@@ -6554,6 +6770,11 @@ class BrowserSolver:
                 )
             except ResponseTooLarge:
                 raise
+            except _RelaunchWithoutWebGL:
+                logger.info(
+                    "Render met DataDome on SwiftShader; rendering again "
+                    "without WebGL"
+                )
             except Exception as exc:
                 logger.warning("Browser render failed (%s)", type(exc).__name__)
                 return None
@@ -6566,6 +6787,17 @@ class BrowserSolver:
                 unbind_page()
         finally:
             self._lock.release()
+        # Only _RelaunchWithoutWebGL falls through to here: the launch is what
+        # DataDome refused, so the navigation starts over in a new browser.
+        return self._render_on_worker(
+            url,
+            timeout,
+            max_size,
+            _deadline=overall_deadline,
+            _budget=_budget,
+            cookies=cookies,
+            _webgl=False,
+        )
 
     def _solve_challenge_in_place(
         self,
@@ -6630,6 +6862,13 @@ class BrowserSolver:
         # Preserve an explicit refusal for the session's caller.
         if challenge is None or challenge is ChallengeType.AKAMAI_DENIED:
             return False
+        if (
+            challenge is ChallengeType.DATADOME
+            and self._browser_webgl
+            and self._linux_gpu is False
+            and sys.platform.startswith("linux")
+        ):
+            raise _RelaunchWithoutWebGL
         logger.info(
             "Render landed on a %s challenge; solving in place",
             challenge.value,
@@ -6994,9 +7233,11 @@ class BrowserSolver:
 
             return wait_for_recaptcha(self, page, timeout_ms)
         else:
-            return self._wait_for_generic(page, timeout_ms)
+            return self._wait_for_generic(page, timeout_ms, documents=documents)
 
-    def _wait_for_generic(self, page, timeout_ms: int) -> bool:
+    def _wait_for_generic(
+        self, page, timeout_ms: int, documents: list | None = None
+    ) -> bool:
         """Generic wait: bounded quiescence + extra time for JS execution."""
         deadline = time.monotonic() + max(timeout_ms, 0) / 1000
         try:
@@ -7019,9 +7260,108 @@ class BrowserSolver:
             if remaining <= 0:
                 return False
             idle(min(2.0, remaining))
+            target = _challenged_gate_request(page, documents)
+            if (
+                target is not None
+                and deadline - time.monotonic() >= _GATE_CLEARANCE_MIN_SECONDS
+            ):
+                return self._clear_challenged_fetch(
+                    page, target, documents, deadline - _GATE_RESERVE_SECONDS
+                )
             return time.monotonic() <= deadline
         except Exception:
             return False
+
+    def _clear_challenged_fetch(
+        self, page, target: str, documents: list, deadline: float
+    ) -> bool:
+        """Earn clearance for a gate page's challenged request, then reload it.
+
+        *target* is opened in a second tab, so a challenge that does not clear
+        leaves the gate and its documents as they were. *documents* is the
+        live list of the gate page's main-frame ``(url, status, response)``.
+        True once the reloaded page is answered 2xx.
+        """
+        from wafer.browser._cloudflare import wait_for_cloudflare
+
+        logger.info(
+            "A request this page makes is Cloudflare-challenged; clearing it at %s",
+            urlparse(target).path[:80],
+        )
+        tab = page.context.new_page()
+        try:
+            self._setup_headless_patches(tab)
+            # An oversize answer here is only cut off, not raised: nothing in
+            # this tab is returned, so it says nothing about the size of the
+            # caller's page, and the clearance may already be earned.
+            self._install_navigation_size_limit(
+                tab, getattr(page, "_wafer_max_size", None)
+            )
+            answers: list[tuple[str, int, object]] = []
+
+            def record(response) -> None:
+                try:
+                    request = response.request
+                    if (
+                        request.resource_type == "document"
+                        and request.frame == tab.main_frame
+                    ):
+                        answers.append((response.url, response.status, response))
+                except Exception:
+                    return
+
+            tab.on("response", record)
+            try:
+                tab.goto(
+                    target,
+                    wait_until="domcontentloaded",
+                    timeout=_navigation_budget_ms(deadline),
+                )
+            except Exception as exc:
+                logger.debug("Challenged address: %s", type(exc).__name__)
+            self._verify_headless_patches(tab)
+            cleared = wait_for_cloudflare(
+                self,
+                tab,
+                max(1, int((deadline - time.monotonic()) * 1000)),
+                documents=answers,
+            )
+        finally:
+            bind_page(page)
+            tab.close()
+        if cleared is not True:
+            # Out of time is no verdict from the site (see solve()'s report).
+            page._wafer_gate_out_of_time = time.monotonic() >= deadline
+            return False
+
+        seen_before = len(documents)
+        try:
+            # Without the fragment, or this is a scroll rather than a load.
+            page.goto(
+                urldefrag(page.url).url,
+                wait_until="domcontentloaded",
+                timeout=_navigation_budget_ms(deadline),
+            )
+        except Exception as exc:
+            # The gate's own navigation can cut this one short.
+            logger.debug("Gate reload: %s", type(exc).__name__)
+        # The gate may answer first and its script then load the real page.
+        settle = min(deadline, time.monotonic() + _GATE_PASS_SECONDS)
+        while time.monotonic() < settle:
+            if len(documents) > seen_before and 200 <= documents[-1][1] < 300:
+                # Let the answer become the page before waiting for its DOM.
+                idle(min(1.0, max(0.0, deadline - time.monotonic())))
+                try:
+                    page.wait_for_load_state(
+                        "domcontentloaded",
+                        timeout=_navigation_budget_ms(deadline),
+                    )
+                except Exception as exc:
+                    logger.debug("Gate passed, still loading: %s", type(exc).__name__)
+                return True
+            idle(0.25)
+        page._wafer_gate_out_of_time = time.monotonic() >= deadline
+        return False
 
     # ------------------------------------------------------------------
     # Iframe interception
@@ -7133,7 +7473,7 @@ class BrowserSolver:
             return None
         try:
             try:
-                self._ensure_browser(overall_deadline)
+                self._ensure_browser(overall_deadline, webgl=True)
                 self._probe_screenxy_patch()
             except Exception as exc:
                 logger.warning(

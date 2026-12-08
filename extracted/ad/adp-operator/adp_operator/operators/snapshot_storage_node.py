@@ -57,7 +57,7 @@ def _identifier(value: Any, name: str) -> str:
 
 def _runtime_info(extra: dict[str, Any] | None) -> dict[str, Any]:
     try:
-        adp_version = version("adp-operator")
+        adp_version = version("adp_operator")
     except PackageNotFoundError:
         adp_version = "source"
     return {

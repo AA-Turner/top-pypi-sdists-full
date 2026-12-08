@@ -201,10 +201,10 @@ class RawCustomFieldsClient:
             JSON schema for structured web research results. Required for contact web research fields.
 
         select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            The list options of the select custom field. This is only present for select and multiselect custom fields.
+            The list of options for the select or multiselect custom field. Option slugs may contain only letters, numbers, and underscores.
 
         slug : typing.Optional[str]
-            The slug of the custom field.
+            The slug of the custom field. May contain only lowercase letters, numbers, and underscores. Derived from the label when omitted.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -468,7 +468,7 @@ class RawCustomFieldsClient:
             The ID of the custom field.
 
         add_select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            Options to add without replacing existing options or changing existing labels and AI criteria. Cannot be combined with select_options.
+            Options to add without replacing existing options or changing existing labels and AI criteria. New slugs may contain only letters, numbers, and underscores. Cannot be combined with select_options.
 
         default_value : typing.Optional[str]
             The default value for single-valued custom fields.
@@ -494,7 +494,7 @@ class RawCustomFieldsClient:
         requirement : typing.Optional[UpdateCustomFieldRequirement]
 
         select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            The complete list of options for a select or multiselect custom field. Options missing from the list are deleted and their stored values are cleared asynchronously. Prefer the dedicated select option endpoints, which can rename an option without losing stored values.
+            The complete list of options for a select or multiselect custom field. New slugs may contain only letters, numbers, and underscores. Options missing from the list are deleted and their stored values are cleared asynchronously. Prefer the dedicated select option endpoints, which can rename an option without losing stored values.
 
         slug : typing.Optional[str]
             The slug of the custom field.
@@ -798,10 +798,10 @@ class AsyncRawCustomFieldsClient:
             JSON schema for structured web research results. Required for contact web research fields.
 
         select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            The list options of the select custom field. This is only present for select and multiselect custom fields.
+            The list of options for the select or multiselect custom field. Option slugs may contain only letters, numbers, and underscores.
 
         slug : typing.Optional[str]
-            The slug of the custom field.
+            The slug of the custom field. May contain only lowercase letters, numbers, and underscores. Derived from the label when omitted.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1065,7 +1065,7 @@ class AsyncRawCustomFieldsClient:
             The ID of the custom field.
 
         add_select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            Options to add without replacing existing options or changing existing labels and AI criteria. Cannot be combined with select_options.
+            Options to add without replacing existing options or changing existing labels and AI criteria. New slugs may contain only letters, numbers, and underscores. Cannot be combined with select_options.
 
         default_value : typing.Optional[str]
             The default value for single-valued custom fields.
@@ -1091,7 +1091,7 @@ class AsyncRawCustomFieldsClient:
         requirement : typing.Optional[UpdateCustomFieldRequirement]
 
         select_options : typing.Optional[typing.Sequence[CustomFieldDefinitionSelectOption]]
-            The complete list of options for a select or multiselect custom field. Options missing from the list are deleted and their stored values are cleared asynchronously. Prefer the dedicated select option endpoints, which can rename an option without losing stored values.
+            The complete list of options for a select or multiselect custom field. New slugs may contain only letters, numbers, and underscores. Options missing from the list are deleted and their stored values are cleared asynchronously. Prefer the dedicated select option endpoints, which can rename an option without losing stored values.
 
         slug : typing.Optional[str]
             The slug of the custom field.

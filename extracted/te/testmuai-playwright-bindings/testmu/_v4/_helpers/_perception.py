@@ -1,6 +1,6 @@
 """One perception backend per page: how this binding sees and acts on a page.
 
-Chromium speaks CDP; Firefox does not, so it gets the portable
+Chromium speaks CDP; Firefox and WebKit do not, so they get the portable
 aria-snapshot backend. ``perception_for(page)`` picks the backend ONCE from the
 page's engine (``testmu._aria_perception.engine_of`` — the only engine reader),
 and every helper calls the backend's methods instead of branching on the
@@ -95,7 +95,7 @@ class CdpPerception:
 
 
 class AriaPerception:
-    """Firefox: Playwright's aria snapshot and ``aria-ref`` locators.
+    """Firefox / WebKit: Playwright's aria snapshot and ``aria-ref`` locators.
     Element ids are portable handles (``testmu._aria_perception._refs``)."""
 
     select_all_key = "ControlOrMeta+a"  # the platform's select-all (Meta on macOS)
@@ -171,30 +171,10 @@ class AriaPerception:
         return await _unsupported_vitals_portable(self.page)
 
 
-class _CdpOnlyPerception(CdpPerception):
-    """WebKit: no portable backend yet, so the Chromium code paths, as before
-    this module existed. SSE still fails clearly, and the locate a11y tree
-    still comes from the grid aria-snap bundle."""
-
-    def __init__(self, page, engine: str):
-        super().__init__(page)
-        self.engine = engine
-
-    async def flat_a11y(self, viewport_only: bool = True, logger=None) -> list:
-        from testmu._v4._helpers.a11y_flatten import _get_flat_a11y_tree_via_js
-        return await _get_flat_a11y_tree_via_js(self.page, viewport_only=viewport_only, logger=logger)
-
-    def ensure_sse_supported(self) -> None:
-        from testmu._errors import TestmuConfigError
-        raise TestmuConfigError(
-            f"SSE capture is not supported on {self.engine} yet (Chromium-only)."
-        )
-
-
 _BACKENDS = {
     "chromium": CdpPerception,
     "firefox": lambda page: AriaPerception(page, "firefox"),
-    "webkit": lambda page: _CdpOnlyPerception(page, "webkit"),
+    "webkit": lambda page: AriaPerception(page, "webkit"),
 }
 
 

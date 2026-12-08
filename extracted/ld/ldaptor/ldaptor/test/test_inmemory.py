@@ -1,11 +1,14 @@
 """
 Test cases for ldaptor.inmemory module.
 """
+
 from io import BytesIO
 
 from twisted.trial import unittest
 
 from ldaptor import inmemory, delta, testutil
+from ldaptor._encoder import to_unicode
+from ldaptor.protocols import pureldap
 from ldaptor.protocols.ldap import distinguishedname, ldaperrors
 
 
@@ -339,9 +342,39 @@ class TestInMemoryDatabase(unittest.TestCase):
             self.foo["userPassword"], [b"{SSHA}0n/Iw1NhUOKyaI9gm9v5YsO3ZInySg=="]
         )
 
+    def test_setPassword_scheme(self):
+        """passwordScheme picks the hash setPassword writes (#36)."""
+        self.foo.passwordScheme = "ldap_salted_sha512"
+        self.foo.setPassword(b"s3krit")
+        (stored,) = self.foo["userPassword"]
+        self.assertTrue(stored.startswith(b"{SSHA512}"))
+        self.successResultOf(self.foo.bind(b"s3krit"))
+
+    def test_passwordAttribute(self):
+        """passwordAttribute picks where bind and setPassword look (#36)."""
+        self.foo.passwordAttribute = "secretHash"
+        self.foo.setPassword(b"s3krit")
+        self.assertIn("secretHash", self.foo)
+        self.assertNotIn("userPassword", self.foo)
+        self.successResultOf(self.foo.bind(b"s3krit"))
+
+    def test_setPassword_replacesBytesKey(self):
+        """
+        setPassword replaces a password stored under a bytes key instead
+        of adding a second attribute next to it.
+        """
+        self.foo[b"userPassword"] = [b"old"]
+        self.foo.setPassword(b"s3krit")
+        self.assertEqual(
+            [k for k in self.foo.keys() if to_unicode(k) == "userPassword"],
+            ["userPassword"],
+        )
+        self.successResultOf(self.foo.bind(b"s3krit"))
+        self.failureResultOf(self.foo.bind(b"old"), ldaperrors.LDAPInvalidCredentials)
+
     def test_setPassword_noSalt(self):
         self.foo.setPassword(b"s3krit")
-        self.failUnless("userPassword" in self.foo)
+        self.assertTrue("userPassword" in self.foo)
         d = self.foo.bind(b"s3krit")
         d.addCallback(self.assertIdentical, self.foo)
         d.addCallback(lambda _: self.foo.bind(b"s4krit"))
@@ -379,6 +412,21 @@ class TestInMemoryDatabase(unittest.TestCase):
                 ],
             )
         )
+        return d
+
+    def testSearch_sizeLimit_truncatesResults(self):
+        """
+        A search with sizeLimit=N returns at most N entries. Previously
+        sizeLimit was silently ignored (#234).
+        """
+        d = self.root.search(filterText="(|(cn=foo)(cn=bar))", sizeLimit=1)
+        d.addCallback(lambda actual: self.assertEqual(len(actual), 1))
+        return d
+
+    def testSearch_sizeLimitZero_returnsAll(self):
+        """sizeLimit=0 means no limit (LDAP convention)."""
+        d = self.root.search(filterText="(|(cn=foo)(cn=bar))", sizeLimit=0)
+        d.addCallback(lambda actual: self.assertEqual(len(actual), 2))
         return d
 
     def test_move_noChildren_sameSuperior(self):
@@ -511,13 +559,12 @@ class TestInMemoryDatabase(unittest.TestCase):
         """ReadOnlyInMemoryLDAPEntry.commit() succeeds immediately."""
         self.meta["foo"] = ["bar"]
         d = self.meta.commit()
-        self.failUnless(d.called)
+        self.assertTrue(d.called)
 
 
 class FromLDIF(unittest.TestCase):
     def test_single(self):
-        ldif = BytesIO(
-            b"""\
+        ldif = BytesIO(b"""\
 dn: cn=foo,dc=example,dc=com
 objectClass: a
 objectClass: b
@@ -525,8 +572,7 @@ aValue: a
 aValue: b
 bValue: c
 
-"""
-        )
+""")
         d = inmemory.fromLDIFFile(ldif)
 
         def cb1(db):
@@ -540,8 +586,7 @@ bValue: c
         return d
 
     def test_two(self):
-        ldif = BytesIO(
-            b"""\
+        ldif = BytesIO(b"""\
 dn: dc=example,dc=com
 objectClass: dcObject
 dc: example
@@ -550,8 +595,7 @@ dn: cn=foo,dc=example,dc=com
 objectClass: a
 cn: foo
 
-"""
-        )
+""")
         d = inmemory.fromLDIFFile(ldif)
 
         def cb1(db):
@@ -575,8 +619,7 @@ cn: foo
         return d
 
     def test_missingNode(self):
-        ldif = BytesIO(
-            b"""\
+        ldif = BytesIO(b"""\
 dn: dc=example,dc=com
 objectClass: dcObject
 dc: example
@@ -585,13 +628,12 @@ dn: cn=foo,ou=nonexisting,dc=example,dc=com
 objectClass: a
 cn: foo
 
-"""
-        )
+""")
         d = inmemory.fromLDIFFile(ldif)
 
         def eb(fail):
             fail.trap(ldaperrors.LDAPNoSuchObject)
-            self.failUnlessEqual(
+            self.assertEqual(
                 fail.value.toWire(), b"noSuchObject: ou=nonexisting,dc=example,dc=com"
             )
 
@@ -832,3 +874,161 @@ class TestDiff(unittest.TestCase):
             ],
         )
         return d
+
+
+class AsyncChildrenEntry(inmemory.ReadOnlyInMemoryLDAPEntry):
+    """
+    An entry whose ``children`` returns a Deferred that fires later, so the
+    surrounding subtree walk is genuinely asynchronous (issue #62).
+    """
+
+    def children(self, callback=None):
+        from twisted.internet import defer as _defer
+
+        self.pending = _defer.Deferred()
+        base = inmemory.ReadOnlyInMemoryLDAPEntry
+        self.pending.addCallback(lambda _: base.children(self, callback=callback))
+        return self.pending
+
+
+class TestSearchAsync(unittest.TestCase):
+    def test_search_waitsForAsyncIterator(self):
+        """
+        SearchByTreeWalkingMixin.search must return a Deferred that fires
+        only after the underlying subtree iterator's Deferred has fired.
+        Previously the iterator's Deferred was discarded, so asynchronous
+        back ends silently returned an empty result set.
+        """
+        root = AsyncChildrenEntry(
+            dn=distinguishedname.DistinguishedName("dc=example,dc=com"),
+            attributes={"objectClass": ["a"], "dc": ["example"]},
+        )
+        root.addChild(
+            rdn="cn=foo",
+            attributes={"objectClass": ["a"], "cn": ["foo"]},
+        )
+
+        d = root.search()
+        fired = []
+        d.addCallback(fired.append)
+
+        self.assertEqual(fired, [], "search Deferred fired before children")
+        root.pending.callback(None)
+        self.assertEqual(len(fired), 1)
+        dns = [str(e.dn) for e in fired[0]]
+        self.assertIn("dc=example,dc=com", dns)
+        self.assertIn("cn=foo,dc=example,dc=com", dns)
+
+
+class TestDerefAliases(unittest.TestCase):
+    """
+    search() honours derefAliases (RFC 4511 section 4.5.1.3) (#61).
+
+    dc=example,dc=com
+      ou=people
+        cn=alice
+      ou=links
+        cn=bob      alias -> cn=alice,ou=people
+        cn=self     alias -> ou=links (points back at its own parent)
+      ou=peopleLink alias -> ou=people
+    """
+
+    def setUp(self):
+        self.root = inmemory.ReadOnlyInMemoryLDAPEntry(
+            dn=distinguishedname.DistinguishedName("dc=example,dc=com")
+        )
+        people = self.root.addChild("ou=people", {"objectClass": ["ou"]})
+        people.addChild("cn=alice", {"objectClass": ["person"], "cn": ["alice"]})
+        self.links = self.root.addChild("ou=links", {"objectClass": ["ou"]})
+        self.links.addChild("cn=bob", self._alias("cn=alice,ou=people"))
+        self.links.addChild("cn=self", self._alias("ou=links"))
+        self.peopleLink = self.root.addChild("ou=peopleLink", self._alias("ou=people"))
+
+    @staticmethod
+    def _alias(target):
+        return {
+            "objectClass": ["alias", "extensibleObject"],
+            "aliasedObjectName": [target + ",dc=example,dc=com"],
+        }
+
+    def _dns(self, base, deref, scope=pureldap.LDAP_SCOPE_wholeSubtree):
+        d = base.search(filterText="(objectClass=*)", scope=scope, derefAliases=deref)
+        return self.successResultOf(
+            d.addCallback(lambda r: [e.dn.getText() for e in r])
+        )
+
+    def test_never(self):
+        """By default aliases are returned as themselves."""
+        dns = self._dns(self.links, pureldap.LDAP_DEREF_neverDerefAliases)
+        self.assertCountEqual(
+            dns,
+            [
+                "ou=links,dc=example,dc=com",
+                "cn=bob,ou=links,dc=example,dc=com",
+                "cn=self,ou=links,dc=example,dc=com",
+            ],
+        )
+
+    def test_inSearching(self):
+        """
+        Aliases found while searching are replaced by their targets; an
+        alias back to the base doesn't duplicate or loop.
+        """
+        dns = self._dns(self.links, pureldap.LDAP_DEREF_derefInSearching)
+        self.assertCountEqual(
+            dns,
+            [
+                "ou=links,dc=example,dc=com",
+                "cn=alice,ou=people,dc=example,dc=com",
+            ],
+        )
+
+    def test_inSearching_wholeSubtreeFollowsTarget(self):
+        """With wholeSubtree the search continues under the target."""
+        dns = self._dns(self.root, pureldap.LDAP_DEREF_derefInSearching)
+        self.assertNotIn("ou=peopleLink,dc=example,dc=com", dns)
+        self.assertEqual(dns.count("cn=alice,ou=people,dc=example,dc=com"), 1)
+
+    def test_inSearching_baseNotDereferenced(self):
+        dns = self._dns(
+            self.peopleLink,
+            pureldap.LDAP_DEREF_derefInSearching,
+            scope=pureldap.LDAP_SCOPE_baseObject,
+        )
+        self.assertEqual(dns, ["ou=peopleLink,dc=example,dc=com"])
+
+    def test_findingBaseObj(self):
+        """The base alias is followed, but aliases below it are not."""
+        dns = self._dns(self.peopleLink, pureldap.LDAP_DEREF_derefFindingBaseObj)
+        self.assertCountEqual(
+            dns,
+            [
+                "ou=people,dc=example,dc=com",
+                "cn=alice,ou=people,dc=example,dc=com",
+            ],
+        )
+
+    def test_always_singleLevel(self):
+        dns = self._dns(
+            self.links,
+            pureldap.LDAP_DEREF_derefAlways,
+            scope=pureldap.LDAP_SCOPE_singleLevel,
+        )
+        self.assertCountEqual(
+            dns,
+            [
+                "cn=alice,ou=people,dc=example,dc=com",
+                "ou=links,dc=example,dc=com",
+            ],
+        )
+
+    def test_dangling(self):
+        self.links.addChild("cn=gone", self._alias("cn=nobody"))
+        d = self.links.search(derefAliases=pureldap.LDAP_DEREF_derefAlways)
+        self.failureResultOf(d, ldaperrors.LDAPAliasProblem)
+
+    def test_loop(self):
+        self.root.addChild("cn=a", self._alias("cn=b"))
+        b = self.root.addChild("cn=b", self._alias("cn=a"))
+        d = b.search(derefAliases=pureldap.LDAP_DEREF_derefFindingBaseObj)
+        self.failureResultOf(d, ldaperrors.LDAPAliasProblem)

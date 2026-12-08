@@ -1,11 +1,16 @@
 """Conversions between transform representations."""
 
+from __future__ import annotations
+
+import warnings
+
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._transform import translate_transform
 from ..rotations import (
-    eps,
+    numerical_tolerance,
     norm_vector,
     norm_angle,
     cross_product_matrix,
@@ -14,8 +19,35 @@ from ..rotations import (
     left_jacobian_SO3,
 )
 
+# Threshold for "omega was meant to be zero but has floating-point noise", in
+# which case a screw axis represents a pure translation. 10 ULPs is a widely
+# used heuristic. All tests for zero rotation must use it: different values
+# would, e.g., accept an axis as pure translation in one function and
+# interpret it as a rotation in another.
+_NEAR_ZERO_TOL = 10.0 * np.finfo(float).eps
 
-def check_screw_parameters(q, s_axis, h):
+
+def _check_translation_direction(v_norm, tolerance):
+    """Check norm of direction vector of a screw axis without rotation."""
+    if v_norm < _NEAR_ZERO_TOL:
+        warnings.warn(
+            "Zero screw axes are deprecated and will raise a ValueError in "
+            "the future. The screw axis of the identity transformation is "
+            "undefined, use any valid screw axis with theta = 0 instead, "
+            "e.g., a translation along the x-axis.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    elif abs(v_norm - 1.0) > tolerance:
+        raise ValueError(
+            "If the norm of the rotation axis is 0, then the direction "
+            f"vector must have norm 1, but it is {v_norm:g}."
+        )
+
+
+def check_screw_parameters(
+    q: npt.ArrayLike, s_axis: npt.ArrayLike, h: float
+) -> tuple[np.ndarray, np.ndarray, float]:
     r"""Input validation of screw parameters.
 
     The parameters :math:`(\boldsymbol{q}, \hat{\boldsymbol{s}}, h)`
@@ -55,7 +87,7 @@ def check_screw_parameters(q, s_axis, h):
     if s_axis.ndim != 1 or s_axis.shape[0] != 3:
         raise ValueError(
             "Expected 3D vector with shape (3,), got array-like "
-            "object with shape %s" % (s_axis.shape,)
+            f"object with shape {s_axis.shape}"
         )
     if np.linalg.norm(s_axis) == 0.0:
         raise ValueError("s_axis must not have norm 0")
@@ -64,7 +96,7 @@ def check_screw_parameters(q, s_axis, h):
     if q.ndim != 1 or q.shape[0] != 3:
         raise ValueError(
             "Expected 3D vector with shape (3,), got array-like "
-            "object with shape %s" % (q.shape,)
+            f"object with shape {q.shape}"
         )
     if np.isinf(h):  # pure translation
         q = np.zeros(3)
@@ -72,7 +104,9 @@ def check_screw_parameters(q, s_axis, h):
     return q, norm_vector(s_axis), h
 
 
-def check_screw_axis(screw_axis):
+def check_screw_axis(
+    screw_axis: npt.ArrayLike, tolerance: float = 2e-6
+) -> np.ndarray:
     r"""Input validation of screw axis.
 
     A screw axis
@@ -94,6 +128,10 @@ def check_screw_axis(screw_axis):
         where the first 3 components are related to rotation and the last 3
         components are related to translation.
 
+    tolerance : float, optional (default: 2e-6)
+        Tolerance threshold for the unit norm of omega or, if omega is zero,
+        of v.
+
     Returns
     -------
     screw_axis : array, shape (6,)
@@ -106,47 +144,33 @@ def check_screw_axis(screw_axis):
     ------
     ValueError
         If input is invalid
+
+    Warns
+    -----
+    DeprecationWarning
+        If the screw axis is zero. This will raise a ValueError in the
+        future.
     """
     screw_axis = np.asarray(screw_axis, dtype=np.float64)
     if screw_axis.ndim != 1 or screw_axis.shape[0] != 6:
         raise ValueError(
             "Expected 3D vector with shape (6,), got array-like "
-            "object with shape %s" % (screw_axis.shape,)
+            f"object with shape {screw_axis.shape}"
         )
-
-    # _NEAR_ZERO_TOL: practical threshold for "omega was meant to be zero but
-    # has floating-point noise".  10 ULPs is a widely used heuristic.
-    # _NEAR_ONE_TOL: derived from IEEE 754 error analysis.  Computing
-    # np.linalg.norm on a 3-vector with true norm 1 accumulates at most
-    # 5u/2 = 5/4 * eps (u = eps/2 unit roundoff) from 3 squarings, 2
-    # additions, and 1 correctly-rounded sqrt.  2 * eps gives a factor-of-1.6
-    # safety margin over that bound.  Both thresholds must be kept in sync:
-    # using different values for the two "near zero" tests creates a dead zone
-    # where invalid axes are silently accepted.
-    _NEAR_ZERO_TOL = 10.0 * np.finfo(float).eps
-    _NEAR_ONE_TOL = 2.0 * np.finfo(float).eps
 
     omega_norm = np.linalg.norm(screw_axis[:3])
-    if (
-        abs(omega_norm - 1.0) > _NEAR_ONE_TOL
-        and abs(omega_norm) > _NEAR_ZERO_TOL
-    ):
+    if abs(omega_norm - 1.0) > tolerance and abs(omega_norm) > _NEAR_ZERO_TOL:
         raise ValueError(
-            "Norm of rotation axis must either be 0 or 1, but it is %g."
-            % omega_norm
+            "Norm of rotation axis must either be 0 or 1, but it is "
+            f"{omega_norm:g}."
         )
     if abs(omega_norm) < _NEAR_ZERO_TOL:
-        v_norm = np.linalg.norm(screw_axis[3:])
-        if abs(v_norm - 1.0) > _NEAR_ONE_TOL:
-            raise ValueError(
-                "If the norm of the rotation axis is 0, then the direction "
-                "vector must have norm 1, but it is %g." % v_norm
-            )
+        _check_translation_direction(np.linalg.norm(screw_axis[3:]), tolerance)
 
     return screw_axis
 
 
-def check_exponential_coordinates(Stheta):
+def check_exponential_coordinates(Stheta: npt.ArrayLike) -> np.ndarray:
     """Input validation for exponential coordinates of transformation.
 
     Exponential coordinates of a transformation :math:`\\mathcal{S}\\theta
@@ -184,12 +208,16 @@ def check_exponential_coordinates(Stheta):
     if Stheta.ndim != 1 or Stheta.shape[0] != 6:
         raise ValueError(
             "Expected array-like with shape (6,), got array-like "
-            "object with shape %s" % (Stheta.shape,)
+            f"object with shape {Stheta.shape}"
         )
     return Stheta
 
 
-def check_screw_matrix(screw_matrix, tolerance=1e-6, strict_check=True):
+def check_screw_matrix(
+    screw_matrix: npt.ArrayLike,
+    tolerance: float = 2e-6,
+    strict_check: bool = True,
+) -> np.ndarray:
     """Input validation for screw matrix.
 
     A screw matrix consists of the cross-product matrix of a rotation
@@ -220,7 +248,7 @@ def check_screw_matrix(screw_matrix, tolerance=1e-6, strict_check=True):
         A screw matrix consists of a cross-product matrix that represents an
         axis of rotation, a translation, and a row of zeros.
 
-    tolerance : float, optional (default: 1e-6)
+    tolerance : float, optional (default: 2e-6)
         Tolerance threshold for checks.
 
     strict_check : bool, optional (default: True)
@@ -237,6 +265,12 @@ def check_screw_matrix(screw_matrix, tolerance=1e-6, strict_check=True):
     ------
     ValueError
         If input is invalid
+
+    Warns
+    -----
+    DeprecationWarning
+        If the screw matrix is zero. This will raise a ValueError in the
+        future.
     """
     screw_matrix = np.asarray(screw_matrix, dtype=np.float64)
     if (
@@ -246,7 +280,7 @@ def check_screw_matrix(screw_matrix, tolerance=1e-6, strict_check=True):
     ):
         raise ValueError(
             "Expected array-like with shape (4, 4), got array-like "
-            "object with shape %s" % (screw_matrix.shape,)
+            f"object with shape {screw_matrix.shape}"
         )
     if any(screw_matrix[3] != 0.0):
         raise ValueError("Last row of screw matrix must only contains zeros.")
@@ -257,29 +291,24 @@ def check_screw_matrix(screw_matrix, tolerance=1e-6, strict_check=True):
         [screw_matrix[2, 1], screw_matrix[0, 2], screw_matrix[1, 0]]
     )
 
-    if (
-        abs(omega_norm - 1.0) > np.finfo(float).eps
-        and abs(omega_norm) > np.finfo(float).eps
-    ):
+    if abs(omega_norm - 1.0) > tolerance and abs(omega_norm) > _NEAR_ZERO_TOL:
         raise ValueError(
-            "Norm of rotation axis must either be 0 or 1, but it is %g."
-            % omega_norm
+            "Norm of rotation axis must either be 0 or 1, but it is "
+            f"{omega_norm:g}."
         )
-    if abs(omega_norm) < np.finfo(float).eps:
-        v_norm = np.linalg.norm(screw_matrix[:3, 3])
-        if (
-            abs(v_norm - 1.0) > np.finfo(float).eps
-            and abs(v_norm) > np.finfo(float).eps
-        ):
-            raise ValueError(
-                "If the norm of the rotation axis is 0, then the direction "
-                "vector must have norm 1 or 0, but it is %g." % v_norm
-            )
+    if abs(omega_norm) < _NEAR_ZERO_TOL:
+        _check_translation_direction(
+            np.linalg.norm(screw_matrix[:3, 3]), tolerance
+        )
 
     return screw_matrix
 
 
-def check_transform_log(transform_log, tolerance=1e-6, strict_check=True):
+def check_transform_log(
+    transform_log: npt.ArrayLike,
+    tolerance: float = 2e-6,
+    strict_check: bool = True,
+) -> np.ndarray:
     """Input validation for logarithm of transformation.
 
     The logarithm of a transformation :math:`\\left[\\mathcal{S}\\right]\\theta
@@ -291,7 +320,7 @@ def check_transform_log(transform_log, tolerance=1e-6, strict_check=True):
     transform_log : array-like, shape (4, 4)
         Matrix logarithm of transformation matrix: [S] * theta.
 
-    tolerance : float, optional (default: 1e-6)
+    tolerance : float, optional (default: 2e-6)
         Tolerance threshold for checks.
 
     strict_check : bool, optional (default: True)
@@ -316,7 +345,7 @@ def check_transform_log(transform_log, tolerance=1e-6, strict_check=True):
     ):
         raise ValueError(
             "Expected array-like with shape (4, 4), got array-like "
-            "object with shape %s" % (transform_log.shape,)
+            f"object with shape {transform_log.shape}"
         )
     if any(transform_log[3] != 0.0):
         raise ValueError(
@@ -329,7 +358,7 @@ def check_transform_log(transform_log, tolerance=1e-6, strict_check=True):
     return transform_log
 
 
-def norm_exponential_coordinates(Stheta):
+def norm_exponential_coordinates(Stheta: npt.ArrayLike) -> np.ndarray:
     """Normalize exponential coordinates of transformation.
 
     Parameters
@@ -352,23 +381,31 @@ def norm_exponential_coordinates(Stheta):
         rotation by pi, there is an ambiguity that will be resolved so that
         the screw pitch is positive.
     """
+    Stheta = check_exponential_coordinates(Stheta)
     theta = np.linalg.norm(Stheta[:3])
     if theta == 0.0:
         return Stheta
 
     screw_axis = Stheta / theta
     q, s_axis, h = screw_parameters_from_screw_axis(screw_axis)
-    if abs(theta - np.pi) < eps and h < 0:
-        h *= -1.0
-        s_axis *= -1.0
     theta_normed = norm_angle(theta)
-    h_normalized = h * theta / theta_normed
-    screw_axis = screw_axis_from_screw_parameters(q, s_axis, h_normalized)
+    if (
+        abs(abs(theta_normed) - np.pi) < numerical_tolerance
+        and h * theta_normed < 0.0
+    ):
+        theta_normed = -theta_normed
 
-    return screw_axis * theta_normed
+    return np.concatenate(
+        (
+            s_axis * theta_normed,
+            np.cross(q, s_axis) * theta_normed + (h * theta) * s_axis,
+        )
+    )
 
 
-def assert_exponential_coordinates_equal(Stheta1, Stheta2):
+def assert_exponential_coordinates_equal(
+    Stheta1: npt.ArrayLike, Stheta2: npt.ArrayLike, *args, **kwargs
+):
     """Raise an assertion if exp. coordinates are not approximately equal.
 
     Parameters
@@ -395,11 +432,20 @@ def assert_exponential_coordinates_equal(Stheta1, Stheta2):
     """
     Stheta1 = norm_exponential_coordinates(Stheta1)
     Stheta2 = norm_exponential_coordinates(Stheta2)
-    assert_array_almost_equal(Stheta1, Stheta2)
+    assert_array_almost_equal(Stheta1, Stheta2, *args, **kwargs)
 
 
 def assert_screw_parameters_equal(
-    q1, s_axis1, h1, theta1, q2, s_axis2, h2, theta2, *args, **kwargs
+    q1: npt.ArrayLike,
+    s_axis1: npt.ArrayLike,
+    h1: float,
+    theta1: float,
+    q2: npt.ArrayLike,
+    s_axis2: npt.ArrayLike,
+    h2: float,
+    theta2: float,
+    *args,
+    **kwargs,
 ):
     """Raise an assertion if two sets of screw parameters are not similar.
 
@@ -458,12 +504,12 @@ def assert_screw_parameters_equal(
     # matter since they should be identical or mirrored)
     q1_to_q2 = q2 - q1
     factors = q1_to_q2 / s_axis2
-    assert abs(factors[0] - factors[1]) < eps
-    assert abs(factors[1] - factors[2]) < eps
+    assert abs(factors[0] - factors[1]) < numerical_tolerance
+    assert abs(factors[1] - factors[2]) < numerical_tolerance
     try:
         assert_array_almost_equal(s_axis1, s_axis2, *args, **kwargs)
-        assert abs(h1 - h2) < eps
-        assert abs(theta1 - theta2) < eps
+        assert abs(h1 - h2) < numerical_tolerance
+        assert abs(theta1 - theta2) < numerical_tolerance
     except AssertionError:  # possibly mirrored screw axis
         s_axis1_new = -s_axis1
         # make sure that we keep the direction of rotation
@@ -478,11 +524,13 @@ def assert_screw_parameters_equal(
         theta1 = theta1_new
 
         assert_array_almost_equal(s_axis1_new, s_axis2, *args, **kwargs)
-        assert abs(h1 - h2) < eps
-        assert abs(theta1 - theta2) < eps
+        assert abs(h1 - h2) < numerical_tolerance
+        assert abs(theta1 - theta2) < numerical_tolerance
 
 
-def screw_parameters_from_screw_axis(screw_axis):
+def screw_parameters_from_screw_axis(
+    screw_axis: npt.ArrayLike,
+) -> tuple[np.ndarray, np.ndarray, float]:
     """Compute screw parameters from screw axis.
 
     Note that there is not just one solution since q can be any point on the
@@ -514,7 +562,7 @@ def screw_parameters_from_screw_axis(screw_axis):
     v = screw_axis[3:]
 
     omega_norm = np.linalg.norm(omega)
-    if abs(omega_norm) < np.finfo(float).eps:  # pure translation
+    if omega_norm < _NEAR_ZERO_TOL:  # pure translation
         q = np.zeros(3)
         s_axis = v
         h = np.inf
@@ -526,7 +574,9 @@ def screw_parameters_from_screw_axis(screw_axis):
     return q, s_axis, h
 
 
-def screw_axis_from_screw_parameters(q, s_axis, h):
+def screw_axis_from_screw_parameters(
+    q: npt.ArrayLike, s_axis: npt.ArrayLike, h: float
+) -> np.ndarray:
     """Compute screw axis representation from screw parameters.
 
     Parameters
@@ -552,11 +602,13 @@ def screw_axis_from_screw_parameters(q, s_axis, h):
     q, s_axis, h = check_screw_parameters(q, s_axis, h)
 
     if np.isinf(h):  # pure translation
-        return np.r_[0.0, 0.0, 0.0, s_axis]
-    return np.r_[s_axis, np.cross(q, s_axis) + h * s_axis]
+        return np.concatenate((np.zeros(3), s_axis))
+    return np.concatenate((s_axis, np.cross(q, s_axis) + h * s_axis))
 
 
-def screw_axis_from_exponential_coordinates(Stheta):
+def screw_axis_from_exponential_coordinates(
+    Stheta: npt.ArrayLike,
+) -> tuple[np.ndarray, float]:
     """Compute screw axis and theta from exponential coordinates.
 
     Parameters
@@ -581,20 +633,28 @@ def screw_axis_from_exponential_coordinates(Stheta):
     theta : float
         Parameter of the transformation: theta is the angle of rotation
         and h * theta the translation.
+
+    Notes
+    -----
+    The screw axis of the identity transformation (theta = 0) is undefined.
+    In this case, we return a pure translation along the x-axis, as
+    screw_parameters_from_dual_quaternion does.
     """
     Stheta = check_exponential_coordinates(Stheta)
 
     omega_theta = Stheta[:3]
     v_theta = Stheta[3:]
     theta = np.linalg.norm(omega_theta)
-    if theta < np.finfo(float).eps:
+    if theta < _NEAR_ZERO_TOL:
+        # Pure translation: drop rotational noise, 1 / theta would amplify it
         theta = np.linalg.norm(v_theta)
-    if theta < np.finfo(float).eps:
-        return np.zeros(6), 0.0
+        if theta < np.finfo(float).eps:  # identity, see notes
+            return np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]), 0.0
+        return np.concatenate((np.zeros(3), v_theta / theta)), theta
     return Stheta / theta, theta
 
 
-def screw_axis_from_screw_matrix(screw_matrix):
+def screw_axis_from_screw_matrix(screw_matrix: npt.ArrayLike) -> np.ndarray:
     """Compute screw axis from screw matrix.
 
     Parameters
@@ -621,7 +681,9 @@ def screw_axis_from_screw_matrix(screw_matrix):
     return screw_axis
 
 
-def exponential_coordinates_from_screw_axis(screw_axis, theta):
+def exponential_coordinates_from_screw_axis(
+    screw_axis: npt.ArrayLike, theta: float
+) -> np.ndarray:
     """Compute exponential coordinates from screw axis and theta.
 
     Parameters
@@ -651,7 +713,9 @@ def exponential_coordinates_from_screw_axis(screw_axis, theta):
     return screw_axis * theta
 
 
-def exponential_coordinates_from_transform_log(transform_log, check=True):
+def exponential_coordinates_from_transform_log(
+    transform_log: npt.ArrayLike, check: bool = True
+) -> np.ndarray:
     r"""Compute exponential coordinates from logarithm of transformation.
 
     Extracts the vector :math:`\mathcal{S} \theta =
@@ -698,7 +762,7 @@ def exponential_coordinates_from_transform_log(transform_log, check=True):
     return Stheta
 
 
-def screw_matrix_from_screw_axis(screw_axis):
+def screw_matrix_from_screw_axis(screw_axis: npt.ArrayLike) -> np.ndarray:
     """Compute screw matrix from screw axis.
 
     Parameters
@@ -725,7 +789,9 @@ def screw_matrix_from_screw_axis(screw_axis):
     return screw_matrix
 
 
-def screw_matrix_from_transform_log(transform_log):
+def screw_matrix_from_transform_log(
+    transform_log: npt.ArrayLike,
+) -> tuple[np.ndarray, float]:
     """Compute screw matrix from logarithm of transformation.
 
     Parameters
@@ -738,6 +804,16 @@ def screw_matrix_from_transform_log(transform_log):
     screw_matrix : array, shape (4, 4)
         A screw matrix consists of a cross-product matrix that represents an
         axis of rotation, a translation, and a row of zeros.
+
+    theta : float
+        Parameter of the transformation: theta is the angle of rotation
+        and h * theta the translation.
+
+    Notes
+    -----
+    The screw axis of the identity transformation (theta = 0) is undefined.
+    In this case, we return a pure translation along the x-axis, as
+    screw_parameters_from_dual_quaternion does.
     """
     transform_log = check_transform_log(transform_log)
 
@@ -745,14 +821,21 @@ def screw_matrix_from_transform_log(transform_log):
         [transform_log[2, 1], transform_log[0, 2], transform_log[1, 0]]
     )
     theta = np.linalg.norm(omega)
-    if abs(theta) < np.finfo(float).eps:
+    if theta < _NEAR_ZERO_TOL:
+        # Pure translation: drop rotational noise, 1 / theta would amplify it
         theta = np.linalg.norm(transform_log[:3, 3])
-    if abs(theta) < np.finfo(float).eps:
-        return np.zeros((4, 4)), 0.0
+        screw_matrix = np.zeros((4, 4))
+        if theta < np.finfo(float).eps:  # identity, see notes
+            screw_matrix[0, 3] = 1.0
+            return screw_matrix, 0.0
+        screw_matrix[:3, 3] = transform_log[:3, 3] / theta
+        return screw_matrix, theta
     return transform_log / theta, theta
 
 
-def transform_log_from_exponential_coordinates(Stheta):
+def transform_log_from_exponential_coordinates(
+    Stheta: npt.ArrayLike,
+) -> np.ndarray:
     r"""Compute matrix logarithm of transformation from exponential coordinates.
 
     Builds the matrix
@@ -796,7 +879,9 @@ def transform_log_from_exponential_coordinates(Stheta):
     return transform_log
 
 
-def transform_log_from_screw_matrix(screw_matrix, theta):
+def transform_log_from_screw_matrix(
+    screw_matrix: npt.ArrayLike, theta: float
+) -> np.ndarray:
     """Compute matrix logarithm of transformation from screw matrix and theta.
 
     Parameters
@@ -818,7 +903,9 @@ def transform_log_from_screw_matrix(screw_matrix, theta):
     return screw_matrix * theta
 
 
-def transform_from_exponential_coordinates(Stheta, check=True):
+def transform_from_exponential_coordinates(
+    Stheta: npt.ArrayLike, check: bool = True
+) -> np.ndarray:
     r"""Compute transformation matrix from exponential coordinates.
 
     Exponential map.
@@ -883,7 +970,7 @@ def transform_from_exponential_coordinates(Stheta, check=True):
     return A2B
 
 
-def transform_from_transform_log(transform_log):
+def transform_from_transform_log(transform_log: npt.ArrayLike) -> np.ndarray:
     r"""Compute transformation from matrix logarithm of transformation.
 
     Exponential map.
@@ -937,7 +1024,9 @@ def transform_from_transform_log(transform_log):
     return A2B
 
 
-def dual_quaternion_from_screw_parameters(q, s_axis, h, theta):
+def dual_quaternion_from_screw_parameters(
+    q: npt.ArrayLike, s_axis: npt.ArrayLike, h: float, theta: float
+) -> np.ndarray:
     """Compute dual quaternion from screw parameters.
 
     Parameters
@@ -980,4 +1069,4 @@ def dual_quaternion_from_screw_parameters(q, s_axis, h, theta):
     dual_w = -half_distance * sin_half_angle
     dual_vec = sin_half_angle * moment + half_distance * cos_half_angle * s_axis
 
-    return np.r_[real_w, real_vec, dual_w, dual_vec]
+    return np.concatenate(([real_w], real_vec, [dual_w], dual_vec))

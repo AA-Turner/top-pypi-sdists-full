@@ -104,9 +104,7 @@ def live_for(store, name: str):
     starting a second one beside it."""
     from . import terminal as term
     for t in list(term.SESSIONS.values()):
-        if not (t.alive and t.task_id): continue
-        tk = store.get_task(t.task_id) or {}
-        if tk.get('Kind') == KIND and tag(name) in str(tk.get('Tags') or ''): return {**t.info(), 'taskId': t.task_id}
+        if t.alive and getattr(t, 'setup', '') == name: return {**t.info(), 'taskId': None}
     return None
 
 
@@ -116,26 +114,25 @@ def start(store, name: str, actor: str = 'owner', label: str = '', login: bool =
     from . import terminal as term
     live = live_for(store, name)
     if live: return {**live, 'existing': True}
-    cmd, what = command(name, login), label or name             # resolve first: no task to close if there is no CLI
-    tid = open_task(store, tag(name), f'Set up {what}') or store.create_task(
-        {'Title': f'Set up {what}', 'Kind': KIND, 'Status': 'in_progress', 'Tags': tag(name),
-         'Summary': f'{what} runs its own setup in a live session here - settings, then the sign-in.'}, actor)
+    cmd, what = command(name, login), label or name
+    # ...A PANE ON ITS CARD, NO TASK (the owner, 2026-12-07: "this is useless task anyway - remove this that setup becomes task"): the set-up
+    # stood in his Tasks as "Set up Claude Code", on him, after it was done
     # no checkout: the pane sits in Taskuary's own folder (inside the wall, which shuts that off, the agents' home), and agent=None keeps
     # it off the peer blackboard and out of the worker roster - it is not doing anyone's work
     from .agents import _ahead_cwd
     # WIDE, so the sign-in link it prints is one line however long (Signin reads the raw stream anyway); a pane he opens resizes it
-    t = term.Term(cmd, _ahead_cwd(), name, tid, None, 32, WIDE, store, env=agent_env())
+    t = term.Term(cmd, _ahead_cwd(), name, None, None, 32, WIDE, store, env=agent_env())
+    t.setup = name
     t.keep_transcript = False                         # the owner types an account and a token into this one
     t.signin = Signin(t, what); t.tap(t.signin.saw)
     term.SESSIONS[t.sid] = t
-    store.add_comment(tid, actor, 'human', f'{what} is being set up in a live session.')
-    store.audit('terminal', tid, 'cli_setup', actor, detail={'name': name, 'sid': t.sid})
+    store.audit('terminal', 0, 'cli_setup', actor, detail={'name': name, 'sid': t.sid})
     # ...and its agent connector beside it, while the owner answers the CLI's own questions: the card's line says it is installing
     # (acpadapter.start - nothing, with no npm or one already here)
     from . import acpadapter
     try: con = acpadapter.start(name)
     except Exception: con = False
-    return {**t.info(), 'taskId': tid, 'existing': False, 'connector': 'installing' if con else ''}
+    return {**t.info(), 'taskId': None, 'existing': False, 'connector': 'installing' if con else ''}
 
 
 # THE SIGN-IN, READ OFF WHAT THE CLI PRINTS AND DONE FOR HIM (the owner, 2026-12-06: "It should open it and if it needs code then the UI
@@ -195,14 +192,14 @@ class Signin:
     def state(self) -> dict:
         from .terminal import plain, render_visible
         raw, url = self.t.tail_chars(30000), self.url             # read by the tap, once a burst is over - never half of one
-        said = plain(raw).splitlines()
+        said = [re.sub(r'\S+://\S+', ' ', ln) for ln in plain(raw).splitlines()]      # ...a code is never a link's own characters
         code = next((m.group(0) for i in reversed(range(len(said))) if re.search(r'\bcode\b', said[i], re.I)
                      for m in [_DEVICE.search(' '.join(said[i:i + 3]))] if m), '')
         rows = [r.strip() for r in render_visible(raw, self.t.cols, self.t.rows).splitlines() if r.strip()]
         ask = next((r for r in rows[-4:] if _ASK.search(r)), '')
         typed = bool(ask and self.sent and self.sent[:12] in ask)          # his code is in its box: it is on it, not asking again
         return {'sid': self.t.sid, 'title': self.title, 'alive': self.alive(), 'url': url, 'opened': url in self.opened, 'code': code,
-                'asks': bool(url and ask and not code and not typed), 'sent': bool(self.sent), 'last': rows[-1] if rows else ''}
+                'asks': bool(ask and not code and not typed), 'sent': bool(self.sent), 'last': rows[-1] if rows else ''}
 
     def alive(self) -> bool:
         "Its process, asked: the pane's reader hears a Windows pty close seconds after the CLI has exited signed in."

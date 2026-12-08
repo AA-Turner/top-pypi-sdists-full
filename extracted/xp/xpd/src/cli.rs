@@ -21,6 +21,7 @@ use crate::index::{self, Kind};
 use crate::lsp;
 use crate::mcp;
 use crate::output::{self, Format};
+use crate::report::ColorChoice;
 use crate::settings::Settings;
 use crate::skills;
 use crate::style::Style;
@@ -35,6 +36,9 @@ const EQUIV_PY: &str = include_str!("../py/equiv.py");
 
 /// Exit code when xpd itself fails, as opposed to finding issues.
 const CHECK_FAILED: u8 = 2;
+
+/// Guidance shown when `xpd find` surfaces a package not installed in the active environment.
+const MISSING_PACKAGE_POLICY: &str = "Distinguish installed packages from missing ones before choosing an implementation. If a missing recommended package fits the task, ask the user whether to install it (for example with `uv add <package>`) before falling back to hand-rolled manual code.";
 
 /// Upper bound on default Rayon worker threads when neither `--jobs` nor `RAYON_NUM_THREADS` is set.
 const DEFAULT_MAX_THREADS: usize = 8;
@@ -110,27 +114,43 @@ struct FindArgs {
     /// Maximum results per kind (defaults to 5 symbols, 3 rules and 3 recipes).
     #[arg(long)]
     limit: Option<usize>,
-    /// Print text, or JSON with `symbols`, `rules` and `recipes`.
-    #[arg(long, value_enum, default_value = "text")]
-    format: Format,
-    /// Additional index generated from local source.
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Additional index JSON file or directory of index JSON files. Repeat to load several layers.
     #[arg(long)]
-    index: Option<PathBuf>,
+    index: Vec<PathBuf>,
     /// Run real discovery questions and fail if an expected entry misses the top five.
     #[arg(long, conflicts_with = "query")]
     check: Option<PathBuf>,
     /// Embed the index records that are new or whose text changed, and write all vectors to
-    /// this file, which is indexes/vectors.bin in the repository. Remove the file and build
-    /// again to embed every record.
-    #[arg(long, hide = true, conflicts_with_all = ["query", "check", "index"])]
+    /// this file, which is indexes/vectors.bin in the repository. Pass `--index` to embed
+    /// sidecar index layers instead of bundled records.
+    #[arg(long, hide = true, conflicts_with_all = ["query", "check"])]
     write_vectors: Option<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent command line switches for unified check modes"
-)]
+struct CheckAuditArgs {
+    /// Run a read-only static audit aggregating lint diagnostics and `--since` regressions.
+    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
+    audit: bool,
+    /// Compare findings against this git commit and report new and resolved counts (activates audit mode).
+    #[arg(
+        long,
+        value_name = "COMMIT",
+        conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"]
+    )]
+    since: Option<String>,
+    /// Exit 1 when `--since` detects net new issues, or when check finds errors (activates audit mode).
+    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
+    fail_on_regression: bool,
+    /// Exit 1 for any check error or warning (activates audit mode).
+    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
+    strict_clean: bool,
+}
+
+#[derive(Debug, clap::Args)]
 struct CheckArgs {
     /// Files or directories (directories respect .gitignore).
     #[arg(default_value = ".")]
@@ -138,6 +158,9 @@ struct CheckArgs {
     /// Output format. Default: text on a terminal, json otherwise.
     #[arg(long, value_enum)]
     format: Option<CheckFormat>,
+    /// Control ANSI colors and rich source snippets for text diagnostics.
+    #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
     #[command(flatten)]
     fixes: FixArgs,
     /// Emit parameterized fix plans (JSON) for domain-judgment rules without editing files.
@@ -150,9 +173,7 @@ struct CheckArgs {
             "apply_plan",
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -168,39 +189,13 @@ struct CheckArgs {
             "plan",
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
     apply_plan: Option<PathBuf>,
-    /// Run a unified read-only audit aggregating lint diagnostics, static workflows, and ledger debt.
-    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
-    audit: bool,
-    /// Compare findings against this git commit and report new and resolved counts (activates audit mode).
-    #[arg(
-        long,
-        value_name = "COMMIT",
-        conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"]
-    )]
-    since: Option<String>,
-    /// Comma-separated static workflows to run in audit mode, or `all` for every registered workflow.
-    #[arg(
-        long,
-        value_delimiter = ',',
-        conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"]
-    )]
-    workflows: Vec<String>,
-    /// Exit 1 when `--since` detects net new issues or findings, or when check finds errors (activates audit mode).
-    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
-    fail_on_regression: bool,
-    /// Exit 1 for newly accepted workflow findings or checklist exceptions (activates audit mode).
-    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
-    fail_on_debt_increase: bool,
-    /// Exit 1 for any check error or warning, blocking workflow finding, open fix, or newly accepted debt (activates audit mode).
-    #[arg(long, conflicts_with_all = ["fix", "review", "unsafe_fixes", "plan", "apply_plan"])]
-    strict_clean: bool,
+    #[command(flatten)]
+    audit_args: CheckAuditArgs,
     /// Run only this package or rule, as `pandas`, `chained-assignment` or
     /// `pandas/chained-assignment`. Repeat it to name several.
     #[arg(
@@ -209,9 +204,7 @@ struct CheckArgs {
         conflicts_with_all = [
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -225,9 +218,7 @@ struct CheckArgs {
             "apply_plan",
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -242,9 +233,7 @@ struct CheckArgs {
             "apply_plan",
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -257,9 +246,7 @@ struct CheckArgs {
             "apply_plan",
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -271,9 +258,7 @@ struct CheckArgs {
         conflicts_with_all = [
             "audit",
             "since",
-            "workflows",
             "fail_on_regression",
-            "fail_on_debt_increase",
             "strict_clean",
         ]
     )]
@@ -295,6 +280,135 @@ struct FixArgs {
     /// them as fixable without it.
     #[arg(long)]
     unsafe_fixes: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct FixCmdArgs {
+    /// Files or directories (directories respect .gitignore).
+    #[arg(default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Apply unsafe fixes alongside safe fixes.
+    #[arg(long = "unsafe", alias = "unsafe-fixes")]
+    unsafe_fixes: bool,
+    /// Prompt interactively before writing each fix.
+    #[arg(short = 'i', long)]
+    review: bool,
+    /// Fix only this package or rule. Repeat to name several.
+    #[arg(long = "rule", value_name = "NAME")]
+    rules: Vec<String>,
+    /// The project file to read instead of the nearest sgconfig.yml.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+    /// Control ANSI colors and rich source snippets for text diagnostics.
+    #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<CheckFormat>,
+    /// Maximum worker threads for file scanning.
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct PlanCmdArgs {
+    /// Files or directories (directories respect .gitignore).
+    #[arg(default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Extract fix plans only for this package or rule. Repeat to name several.
+    #[arg(long = "rule", value_name = "NAME")]
+    rules: Vec<String>,
+    /// The project file to read instead of the nearest sgconfig.yml.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+    /// Output format. Default: json.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Maximum worker threads for file scanning.
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct ApplyPlanCmdArgs {
+    /// Answered fix-plan JSON file (`-` reads stdin).
+    #[arg(value_name = "FILE")]
+    plan_file: PathBuf,
+    /// Files or directories to scope plan application.
+    #[arg(default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Limit plan application to this package or rule.
+    #[arg(long = "rule", value_name = "NAME")]
+    rules: Vec<String>,
+    /// The project file to read instead of the nearest sgconfig.yml.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Maximum worker threads for file scanning.
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct AuditCmdArgs {
+    /// Files or directories (directories respect .gitignore).
+    #[arg(default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Compare against this git commit to detect regressions.
+    #[arg(long, value_name = "COMMIT")]
+    since: Option<String>,
+    /// Exit 1 when `--since` detects net new issues or check finds errors.
+    #[arg(long)]
+    fail_on_regression: bool,
+    /// Exit 1 for any check error, warning, or open fix.
+    #[arg(long)]
+    strict_clean: bool,
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Maximum worker threads for file scanning.
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct MapCmdArgs {
+    /// Files or directories to map (directories respect .gitignore).
+    #[arg(default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Line count threshold for flagging oversized modules in summary leads.
+    #[arg(long, default_value_t = 500)]
+    oversized_lines: usize,
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Maximum worker threads for file scanning.
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct IndexCmdArgs {
+    /// Local Python package directory/file or installed `.venv` package name to index.
+    #[arg(value_name = "TARGET")]
+    target: String,
+    /// Package name written into the sidecar index (defaults to target name).
+    #[arg(long, value_name = "NAME")]
+    package: Option<String>,
+    /// Version string written into the sidecar index (defaults to pyproject.toml or dist-info).
+    #[arg(long, value_name = "VERSION")]
+    version: Option<String>,
+    /// Output directory for `<package>.json` (default: `.xpd/indexes`).
+    #[arg(short, long, value_name = "DIR")]
+    out: Option<PathBuf>,
+    /// Also write companion `EmbeddingGemma` vectors next to the generated JSON index.
+    #[arg(long)]
+    write_vectors: bool,
+    /// Output format. Default: text on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -323,6 +437,18 @@ enum Cmd {
   xpd check . --strict-clean --format json")]
     #[command(visible_alias = "scan")]
     Check(CheckArgs),
+    /// Apply automatic fixes to Python files.
+    Fix(FixCmdArgs),
+    /// Extract typed-hole fix plans for domain-judgment findings without editing files.
+    Plan(PlanCmdArgs),
+    /// Atomically apply answered fix plans via rollback journal.
+    ApplyPlan(ApplyPlanCmdArgs),
+    /// Read-only static lint health and `--since` regression rollup.
+    Audit(AuditCmdArgs),
+    /// Print a deterministic structural map of Python modules, imports, entrypoints, and cleanup leads.
+    Map(MapCmdArgs),
+    /// Index a local Python package or installed `.venv` package into `.xpd/indexes/` for `xpd find`.
+    Index(IndexCmdArgs),
     /// Check that two scripts produce an equal `result` (`DataFrame` or Series). Needs pandas.
     ///
     /// With `--since`, name one script, and xpd compares it with the version of the same file
@@ -342,26 +468,61 @@ enum Cmd {
         #[arg(long)]
         contract: Option<PathBuf>,
     },
-    /// Start a guided RPG-style quest that clarifies your goal and recommends xpd workflows step by step.
-    #[command(subcommand)]
-    Quest(crate::quest::QuestCommand),
-    /// Triage and coordinate data presentation workflows (charts, tables, views).
-    Present(crate::present::PresentArgs),
-    Charts(crate::presentation::ChartsArgs),
-    Tables(crate::presentation::TablesArgs),
-    Views(crate::presentation::ViewsArgs),
-    /// Audit the preparation of features and targets, from raw data through scaling.
-    DataPrep(crate::data_prep::DataPrepArgs),
-    /// Analyze time series cadence, seasonalities, breaks, and groups before forecasting.
-    TimeSeries(crate::time_series::TimeSeriesArgs),
-    /// Engineer and validate features: domain mechanisms, cutoff safety, and fold lift.
-    FeatureEngineering(crate::feature_engineering::FeatureEngineeringArgs),
-    /// Select, validate, calibrate, and verify ML models with baseline comparisons.
-    Modeling(crate::modeling::ModelingArgs),
-    /// Formulate and verify numerical optimization problems (CVXPY, pymoo, skfolio).
-    MathOpt(crate::math_opt::MathOptArgs),
-    /// Review `DSPy` 3.5 modules, typed signatures, adapters, concurrency, and optimizers.
-    Dspy(crate::dspy::DspyArgs),
+    #[command(hide = true, disable_help_flag = true)]
+    Quest {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Present {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Charts {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Tables {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Views {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    DataPrep {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    TimeSeries {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    FeatureEngineering {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Modeling {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    MathOpt {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
+    #[command(hide = true, disable_help_flag = true)]
+    Dspy {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<OsString>,
+    },
     /// Print the agent skill (SKILL.md) for this xpd version.
     Skill {
         /// Print every skill that ships with xpd, with the path and text of each of its files,
@@ -390,12 +551,9 @@ enum Cmd {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Print every command with its arguments, defaults and help as JSON, for the documentation
-    /// site's command reference.
-    #[command(hide = true)]
+    /// Print every command with its arguments, defaults and help as JSON.
     Commands,
-    /// Print the rule catalog as JSON or text for MCP, documentation, and internal scripts.
-    #[command(hide = true)]
+    /// List and filter bundled and project rules.
     Catalog(CatalogOptions),
 }
 
@@ -407,6 +565,11 @@ pub fn run() -> ExitCode {
     if uses_thread_pool(&cli.cmd) {
         let requested_jobs = match &cli.cmd {
             Cmd::Check(args) => args.jobs,
+            Cmd::Fix(args) => args.jobs,
+            Cmd::Plan(args) => args.jobs,
+            Cmd::ApplyPlan(args) => args.jobs,
+            Cmd::Audit(args) => args.jobs,
+            Cmd::Map(args) => args.jobs,
             _ => None,
         };
         if let Err(error) = configure_thread_pool(requested_jobs) {
@@ -416,23 +579,31 @@ pub fn run() -> ExitCode {
     }
     match cli.cmd {
         Cmd::Check(args) => command_result(check(args, default_format)),
-        Cmd::Find(args) => unit_result(find(args)),
-        Cmd::Present(args) => command_result(args.run(default_format)),
-        Cmd::Charts(args) => command_result(args.run(default_format)),
-        Cmd::Tables(args) => command_result(args.run(default_format)),
-        Cmd::Views(args) => command_result(args.run(default_format)),
-        Cmd::DataPrep(args) => command_result(args.run(default_format)),
-        Cmd::TimeSeries(args) => command_result(args.run(default_format)),
-        Cmd::FeatureEngineering(args) => command_result(args.run(default_format)),
-        Cmd::Modeling(args) => command_result(args.run(default_format)),
-        Cmd::MathOpt(args) => command_result(args.run(default_format)),
-        Cmd::Dspy(args) => command_result(args.run(default_format)),
+        Cmd::Fix(args) => command_result(run_fix_cmd(args, default_format)),
+        Cmd::Plan(args) => command_result(run_plan_cmd(args)),
+        Cmd::ApplyPlan(args) => command_result(run_apply_plan_cmd(args, default_format)),
+        Cmd::Audit(args) => command_result(run_audit_cmd(args, default_format)),
+        Cmd::Map(args) => command_result(run_map_cmd(args, default_format)),
+        Cmd::Index(args) => command_result(run_index_cmd(args, default_format)),
+        Cmd::Find(args) => unit_result(find(args, default_format)),
+        Cmd::Present { .. } => moved_command("present", "xpv", "xpv look / xpv init / xpv book"),
+        Cmd::Charts { .. } => moved_command("charts", "xpv", "xpv look <file> / xpv init"),
+        Cmd::Tables { .. } => moved_command("tables", "xpv", "xpv look <file> / xpv init"),
+        Cmd::Views { .. } => moved_command("views", "xpv", "xpv look <file> / xpv init"),
+        Cmd::DataPrep { .. } => moved_command("data-prep", "xpo", "xpo data-prep"),
+        Cmd::TimeSeries { .. } => moved_command("time-series", "xpo", "xpo time-series"),
+        Cmd::FeatureEngineering { .. } => {
+            moved_command("feature-engineering", "xpo", "xpo feature-engineering")
+        }
+        Cmd::Modeling { .. } => moved_command("modeling", "xpo", "xpo modeling"),
+        Cmd::MathOpt { .. } => moved_command("math-opt", "xpo", "xpo math-opt"),
+        Cmd::Dspy { .. } => moved_command("dspy", "xpo", "xpo dspy"),
         Cmd::Equiv {
             scripts,
             since,
             contract,
         } => command_result(equiv(&scripts, since.as_deref(), contract)),
-        Cmd::Quest(command) => command_result(command.run(default_format)),
+        Cmd::Quest { .. } => moved_command("quest", "xpo", "xpo quest"),
         Cmd::Skill { json: false } => output::print_out(SKILL),
         Cmd::Skill { json: true } => output::print_out(&format!("{}\n", skills::to_json())),
         Cmd::Mcp { args } => mcp::run(&args),
@@ -445,7 +616,7 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn find(args: FindArgs) -> Result<()> {
+fn find(args: FindArgs, default_format: Format) -> Result<()> {
     let FindArgs {
         query,
         exact,
@@ -460,13 +631,17 @@ fn find(args: FindArgs) -> Result<()> {
         check,
         write_vectors,
     } = args;
+    let format = format.unwrap_or(default_format);
     if let Some(path) = write_vectors {
-        return index::write_vectors(&path);
+        if index.is_empty() {
+            return index::write_vectors(&path);
+        }
+        return index::write_sidecar_vectors(&index, &path);
     }
     if let Some(path) = check {
-        return check_ranking(index.as_deref(), &path);
+        return check_ranking(&index, &path);
     }
-    let entries = index::load(index.as_deref())?;
+    let entries = index::load_with_discovered(&index)?;
     let try_exact = exact
         || (package.is_none()
             && kind.is_none()
@@ -562,7 +737,7 @@ fn annotate_installed_packages(found: &mut index::Matches) {
         }
     }
     if any_missing {
-        found.package_policy = Some(crate::ledger::MISSING_PACKAGE_POLICY);
+        found.package_policy = Some(MISSING_PACKAGE_POLICY);
     }
 }
 
@@ -632,7 +807,6 @@ fn catalog_cmd(options: CatalogOptions, default: Format) -> Result<ExitCode> {
         .then(|| catalog::load_categories(project))
         .transpose()?;
     let entries = catalog.entries();
-    let review = crate::presentation::load()?;
     let selected = entries.iter().filter_map(|entry| {
         let labels = policy.as_ref().map(|policy| entry.categories(policy));
         category
@@ -648,9 +822,6 @@ fn catalog_cmd(options: CatalogOptions, default: Format) -> Result<ExitCode> {
             let rules = selected
                 .map(|(entry, labels)| {
                     let mut value = entry.to_json();
-                    if value["package"] == "plotly" {
-                        value["questions"] = review_questions(review, &value["rule"]);
-                    }
                     if let Some(labels) = labels {
                         value["categories"] = serde_json::json!(labels);
                     }
@@ -686,10 +857,95 @@ fn check_mode_format(format: Option<CheckFormat>, fallback: Format) -> Result<Fo
     }
 }
 
+fn run_fix_cmd(args: FixCmdArgs, default_format: Format) -> Result<ExitCode> {
+    let format = args.format.unwrap_or(match default_format {
+        Format::Text => CheckFormat::Text,
+        Format::Json => CheckFormat::Json,
+    });
+    let allowed = if args.unsafe_fixes {
+        Applicability::Unsafe
+    } else {
+        Applicability::Safe
+    };
+    let fixes = if args.review {
+        FixMode::Review(allowed)
+    } else {
+        FixMode::Apply(Some(allowed))
+    };
+    let root = std::env::current_dir()?;
+    let filters = Filters {
+        rules: args.rules,
+        severity: None,
+    };
+    let (_workspace, report) =
+        run_lint_mode(root, args.config.as_deref(), &filters, &args.paths, fixes)?;
+    print_check_report(&report, format, allowed, args.color);
+    Ok(if report.has_issues_from(Severity::Error) {
+        ExitCode::FAILURE
+    } else if report.skipped > 0 {
+        ExitCode::from(CHECK_FAILED)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn run_plan_cmd(args: PlanCmdArgs) -> Result<ExitCode> {
+    let root = std::env::current_dir()?;
+    crate::fix_driver::run_plan(
+        &root,
+        args.config.as_deref(),
+        &args.paths,
+        args.rules,
+        args.format.unwrap_or(Format::Json),
+    )
+}
+
+fn run_apply_plan_cmd(args: ApplyPlanCmdArgs, default_format: Format) -> Result<ExitCode> {
+    let root = std::env::current_dir()?;
+    crate::fix_driver::run_apply_plan(
+        &root,
+        args.config.as_deref(),
+        &args.paths,
+        args.rules,
+        &args.plan_file,
+        args.format.unwrap_or(default_format),
+    )
+}
+
+fn run_audit_cmd(args: AuditCmdArgs, default_format: Format) -> Result<ExitCode> {
+    crate::audit::AuditOptions {
+        paths: args.paths,
+        since: args.since,
+        fail_on_regression: args.fail_on_regression,
+        strict_clean: args.strict_clean,
+    }
+    .run(args.format.unwrap_or(default_format))
+}
+
+fn run_map_cmd(args: MapCmdArgs, default_format: Format) -> Result<ExitCode> {
+    crate::map::MapOptions {
+        paths: args.paths,
+        oversized_lines: args.oversized_lines,
+    }
+    .run(args.format.unwrap_or(default_format))
+}
+
+fn run_index_cmd(args: IndexCmdArgs, default_format: Format) -> Result<ExitCode> {
+    crate::local_index::IndexOptions {
+        target: args.target,
+        package: args.package,
+        version: args.version,
+        out: args.out,
+        write_vectors: args.write_vectors,
+    }
+    .run(args.format.unwrap_or(default_format))
+}
+
 fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
     let CheckArgs {
         paths,
         format,
+        color,
         fixes: FixArgs {
             fix,
             review,
@@ -697,12 +953,13 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         },
         plan,
         apply_plan,
-        audit,
-        since,
-        workflows,
-        fail_on_regression,
-        fail_on_debt_increase,
-        strict_clean,
+        audit_args:
+            CheckAuditArgs {
+                audit,
+                since,
+                fail_on_regression,
+                strict_clean,
+            },
         rules,
         severity,
         fail_on,
@@ -710,12 +967,7 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         category_summary,
         jobs: _,
     } = args;
-    let audit_mode = audit
-        || since.is_some()
-        || !workflows.is_empty()
-        || fail_on_regression
-        || fail_on_debt_increase
-        || strict_clean;
+    let audit_mode = audit || since.is_some() || fail_on_regression || strict_clean;
     if plan || apply_plan.is_some() || audit_mode {
         let fallback = if plan { Format::Json } else { default_format };
         let mode_format = check_mode_format(format, fallback)?;
@@ -742,9 +994,7 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         return crate::audit::AuditOptions {
             paths,
             since,
-            workflows,
             fail_on_regression,
-            fail_on_debt_increase,
             strict_clean,
         }
         .run(mode_format);
@@ -766,7 +1016,7 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
     let root = std::env::current_dir()?;
     let filters = Filters { rules, severity };
     let (workspace, report) = run_lint_mode(root, config.as_deref(), &filters, &paths, fixes)?;
-    print_check_report(&report, format, allowed);
+    print_check_report(&report, format, allowed, color);
     if category_summary {
         let policy = catalog::load_categories(
             workspace
@@ -815,7 +1065,12 @@ fn run_lint_mode(
     }
 }
 
-fn print_check_report(report: &crate::report::Report, format: CheckFormat, allowed: Applicability) {
+fn print_check_report(
+    report: &crate::report::Report,
+    format: CheckFormat,
+    allowed: Applicability,
+    color: ColorChoice,
+) {
     match format {
         CheckFormat::Json => println!("{}", report.to_json(allowed)),
         CheckFormat::Sarif => println!("{}", report.sarif()),
@@ -825,10 +1080,32 @@ fn print_check_report(report: &crate::report::Report, format: CheckFormat, allow
             }
         }
         CheckFormat::Text => {
-            for i in &report.issues {
-                println!("{}", i.line(allowed));
+            let styled = match color {
+                ColorChoice::Always => true,
+                ColorChoice::Never => false,
+                ColorChoice::Auto => {
+                    io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+                }
+            };
+            if styled {
+                let choice = match color {
+                    ColorChoice::Always => anstream::ColorChoice::Always,
+                    ColorChoice::Auto => anstream::ColorChoice::Auto,
+                    ColorChoice::Never => anstream::ColorChoice::Never,
+                };
+                let mut out = anstream::AutoStream::new(io::stdout().lock(), choice);
+                let _ = std::io::Write::write_all(&mut out, report.render_rich(allowed).as_bytes());
+                let mut err = anstream::AutoStream::new(io::stderr().lock(), choice);
+                let _ = std::io::Write::write_all(
+                    &mut err,
+                    format!("{}\n", report.styled_summary(allowed)).as_bytes(),
+                );
+            } else {
+                for i in &report.issues {
+                    println!("{}", i.line(allowed));
+                }
+                eprintln!("xpd: {}", report.summary(allowed));
             }
-            eprintln!("xpd: {}", report.summary(allowed));
         }
     }
 }
@@ -849,26 +1126,12 @@ fn print_category_summary(policy: &crate::category::Categories, report: &crate::
     }
 }
 
-/// The questions of `xpd charts` that a plotly rule reports in code, as `xpd rules` and the
-/// rule pages show them.
-fn review_questions(review: &crate::presentation::Inventory, rule: &Value) -> Value {
-    let questions: Vec<Value> = (review.questions.iter())
-        .filter(|question| {
-            rule.as_str()
-                .is_some_and(|rule| review.rules_of_question(&question.id).contains(&rule))
-        })
-        .map(|question| {
-            serde_json::json!({
-                "id": question.id,
-                "tier": question.tier,
-                "page": question.page(),
-                "sources": question.sources,
-                "principle": question.principle,
-                "text": question.text,
-            })
-        })
-        .collect();
-    Value::Array(questions)
+/// Prints an explicit migration hint for a command spun off to `xpv` or `xpo`.
+fn moved_command(old: &str, tool: &str, replacement: &str) -> ExitCode {
+    eprintln!(
+        "xpd: `xpd {old}` moved to `{tool}` in xpd v10. Install `{tool}` (`uv tool install {tool}`) and run `{replacement}` instead."
+    );
+    ExitCode::from(CHECK_FAILED)
 }
 
 /// Compares the `result` of two scripts, or of one script and its version in the commit
@@ -1099,10 +1362,10 @@ fn unclean_playbooks() -> Result<usize> {
 /// question is asked with keyword search, which is what runs without the embedding model, and
 /// again with the model when it is there. A question with `"needs_model": true` is asked only
 /// with the model.
-fn check_ranking(index: Option<&std::path::Path>, path: &std::path::Path) -> Result<()> {
+fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
     let questions: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    let with_model = index::load(index)?;
-    let keywords = index::load(index)?.keywords_only();
+    let with_model = index::load(indexes)?;
+    let keywords = index::load(indexes)?.keywords_only();
     let searches = [
         ("keywords", &keywords),
         ("keywords and the embedding model", &with_model),
@@ -1190,20 +1453,26 @@ fn check_ranking(index: Option<&std::path::Path>, path: &std::path::Path) -> Res
 fn uses_thread_pool(cmd: &Cmd) -> bool {
     match cmd {
         Cmd::Check(_)
-        | Cmd::Present(_)
-        | Cmd::Charts(_)
-        | Cmd::Tables(_)
-        | Cmd::Views(_)
-        | Cmd::DataPrep(_)
-        | Cmd::TimeSeries(_)
-        | Cmd::FeatureEngineering(_)
-        | Cmd::Modeling(_)
-        | Cmd::MathOpt(_)
-        | Cmd::Dspy(_)
-        | Cmd::Quest(_)
+        | Cmd::Fix(_)
+        | Cmd::Plan(_)
+        | Cmd::ApplyPlan(_)
+        | Cmd::Audit(_)
+        | Cmd::Map(_)
         | Cmd::Catalog(_)
         | Cmd::Lsp => true,
         Cmd::Find(_)
+        | Cmd::Index(_)
+        | Cmd::Present { .. }
+        | Cmd::Charts { .. }
+        | Cmd::Tables { .. }
+        | Cmd::Views { .. }
+        | Cmd::DataPrep { .. }
+        | Cmd::TimeSeries { .. }
+        | Cmd::FeatureEngineering { .. }
+        | Cmd::Modeling { .. }
+        | Cmd::MathOpt { .. }
+        | Cmd::Dspy { .. }
+        | Cmd::Quest { .. }
         | Cmd::Equiv { .. }
         | Cmd::Skill { .. }
         | Cmd::Mcp { .. }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.397
+Version: 0.9.407
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -120,7 +120,8 @@ What the loop gives you, each a few lines away:
 - [**Tools**](https://cymoo.github.io/lovia/tools/) from typed functions, run
   concurrently, whose result can be the answer as is
   ([`return_direct`](https://cymoo.github.io/lovia/tools/#the-result-as-the-answer-return_direct)),
-  and [**structured output**](https://cymoo.github.io/lovia/structured-output/)
+  and can [report progress](https://cymoo.github.io/lovia/tools/#reporting-progress)
+  while they run; and [**structured output**](https://cymoo.github.io/lovia/structured-output/)
   validated into Pydantic models.
 - [**Multi-agent**](https://cymoo.github.io/lovia/multi-agent/) by
   agent-as-tool, or background subagents that report back, message their
@@ -155,7 +156,7 @@ pip install "lovia[web]"
 lovia web
 ```
 
-Open `http://127.0.0.1:8000` and add a model on first launch. New chats work in
+Open `http://127.0.0.1:5683` and add a model on first launch. New chats work in
 the directory you started from; `lovia web ~/code/app` picks another.
 
 ![The lovia web UI](https://raw.githubusercontent.com/cymoo/lovia/main/docs/images/web-ui.webp)

@@ -6,12 +6,7 @@ import typing
 import urllib.parse
 import uuid
 from decimal import Decimal
-from enum import Enum, auto
-
-try:
-    from enum import StrEnum
-except ImportError:
-    from backports.strenum import StrEnum  # type: ignore[no-redef]
+from enum import Enum, StrEnum, auto
 
 import dj_database_url
 import dj_email_url
@@ -238,7 +233,7 @@ class TestCasting:
         assert env.json("JSON", ["foo", "bar"]) == ["foo", "bar"]
 
     def test_datetime_cast(self, set_env, env: environs.Env):
-        dtime = dt.datetime.now(dt.timezone.utc)
+        dtime = dt.datetime.now(dt.UTC)
         set_env({"DTIME": dtime.isoformat()})
         result = env.datetime("DTIME")
         assert type(result) is dt.datetime
@@ -533,10 +528,9 @@ class TestEnvFileReading:
         env_path = str(HERE / ".env")
         assert path == env_path
 
-    def test_read_env_return_path_if_env_not_found(self, env: environs.Env, tmp_path):
-        # Move .env file to temp location
+    def test_read_env_return_path_if_env_not_found(self, env: environs.Env):
         env_path = HERE / ".env"
-        temp_env = tmp_path / ".env"
+        temp_env = HERE / ".env.bak"
         try:
             env_path.rename(temp_env)
             path = env.read_env(return_path=True)
@@ -716,7 +710,7 @@ class TestCustomTypes:
 
 class TestDumping:
     def test_dump(self, set_env, env: environs.Env):
-        dtime = dt.datetime.now(dt.timezone.utc)
+        dtime = dt.datetime.now(dt.UTC)
         set_env(
             {
                 "STR": "foo",
@@ -1108,6 +1102,92 @@ class TestDeferredValidation:
             env.seal()
         exc = excinfo.value
         assert exc.error_messages == {"MY_VAR": ["Invalid!"]}
+
+
+class TestIgnoreEmpty:
+    @pytest.fixture
+    def env(self):
+        return environs.Env(ignore_empty=True)
+
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_blank_uses_default(self, set_env, env: environs.Env, value):
+        set_env({"STR": value, "INT": value, "PATH_VAR": value})
+        assert env.str("STR", "default") == "default"
+        assert env.int("INT", 42) == 42
+        assert env.path("PATH_VAR", pathlib.Path("a.txt")) == pathlib.Path("a.txt")
+        assert env.str("STR", None) is None
+
+    def test_blank_required_is_missing(self, set_env, env: environs.Env):
+        set_env({"STR": ""})
+        with pytest.raises(environs.EnvError, match="not set"):
+            env.str("STR")
+
+    def test_blank_required_is_missing_deferred(self, set_env):
+        env = environs.Env(eager=False, ignore_empty=True)
+        set_env({"STR": ""})
+        env.str("STR")
+        with pytest.raises(environs.EnvValidationError) as excinfo:
+            env.seal()
+        assert "STR" in excinfo.value.error_messages
+
+    def test_blank_from_env_file_uses_default(self, tmp_path, env: environs.Env):
+        (tmp_path / ".env").write_text("IGNORE_EMPTY_FROM_FILE=\n")
+        env.read_env(tmp_path / ".env")
+        assert env.str("IGNORE_EMPTY_FROM_FILE", "default") == "default"
+
+    def test_non_blank_is_read(self, set_env, env: environs.Env):
+        set_env({"STR": " foo "})
+        assert env.str("STR", "default") == " foo "
+
+    def test_blank_is_read_by_default(self, set_env):
+        set_env({"STR": ""})
+        assert environs.Env().str("STR", "default") == ""
+
+    def test_blank_expanded_var_uses_default(self, set_env):
+        env = environs.Env(expand_vars=True, ignore_empty=True)
+        set_env({"EMPTY": "", "PROXY": "${EMPTY}"})
+        assert env.str("PROXY", "default") == "default"
+
+    def test_blank_expanded_var_uses_fallback(self, set_env):
+        env = environs.Env(expand_vars=True, ignore_empty=True)
+        set_env({"EMPTY": "", "PROXY": "${EMPTY:-fallback}"})
+        assert env.str("PROXY", "default") == "fallback"
+
+    def test_blank_expansion_result_uses_default(self, set_env):
+        env = environs.Env(expand_vars=True, ignore_empty=True)
+        set_env({"PROXY": "${UNSET:-}"})
+        assert env.str("PROXY", "default") == "default"
+
+    def test_blank_var_inside_template_is_kept(self, set_env):
+        env = environs.Env(expand_vars=True, ignore_empty=True)
+        set_env({"PW": "", "URL": "postgres://u:${PW}@h/db"})
+        assert env.str("URL") == "postgres://u:@h/db"
+
+    def test_blank_list_uses_default(self, set_env, env: environs.Env):
+        set_env({"LIST": ""})
+        assert env.list("LIST", ["a"]) == ["a"]
+
+    def test_blank_prefixed_uses_default(self, set_env, env: environs.Env):
+        set_env({"APP_STR": ""})
+        with env.prefixed("APP_"):
+            assert env.str("STR", "default") == "default"
+
+    def test_blank_custom_parser_uses_default(self, set_env, env: environs.Env):
+        env.add_parser("upper", str.upper)
+        set_env({"STR": ""})
+        assert env.upper("STR", "default") == "DEFAULT"
+
+    def test_blank_file_path_is_unset(self, set_env):
+        set_env({"SECRET_FILE": " "})
+        env = environs.FileAwareEnv(ignore_empty=True)
+        assert env.str("SECRET", "default") == "default"
+
+    def test_blank_file_uses_default(self, tmp_path, set_env):
+        file = tmp_path / "secret"
+        file.write_text("\n")
+        set_env({"SECRET_FILE": str(file)})
+        env = environs.FileAwareEnv(ignore_empty=True)
+        assert env.str("SECRET", "default") == "default"
 
 
 class TestExpandVars:

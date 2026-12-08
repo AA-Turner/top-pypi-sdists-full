@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "usepylon"
-version = "0.1.0b5"
+version = "0.1.0b6"
 description = "Official Python SDK for the Pylon API"
 readme = "README.md"
 license = "MIT"

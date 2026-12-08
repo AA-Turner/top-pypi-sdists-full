@@ -10,6 +10,8 @@ from abc import (
 from chalk._gen.chalk.sandbox.v2.service_pb2 import (
     CreateSandboxRequest,
     CreateSandboxResponse,
+    GetSandboxCredentialRefreshStatusRequest,
+    GetSandboxCredentialRefreshStatusResponse,
     GetSandboxRequest,
     GetSandboxResponse,
     ListSandboxResourcesRequest,
@@ -18,6 +20,8 @@ from chalk._gen.chalk.sandbox.v2.service_pb2 import (
     ListSandboxesResponse,
     RecordSandboxResourceRequest,
     RecordSandboxResourceResponse,
+    RefreshSandboxCredentialsRequest,
+    RefreshSandboxCredentialsResponse,
     ResumeSandboxRequest,
     ResumeSandboxResponse,
     SuspendSandboxRequest,
@@ -50,9 +54,18 @@ class SandboxServiceStub:
         SuspendSandboxRequest,
         SuspendSandboxResponse,
     ]
+    """Use StartSandboxSnapshot with leave_running = false and poll GetSandboxSnapshot."""
     ResumeSandbox: UnaryUnaryMultiCallable[
         ResumeSandboxRequest,
         ResumeSandboxResponse,
+    ]
+    RefreshSandboxCredentials: UnaryUnaryMultiCallable[
+        RefreshSandboxCredentialsRequest,
+        RefreshSandboxCredentialsResponse,
+    ]
+    GetSandboxCredentialRefreshStatus: UnaryUnaryMultiCallable[
+        GetSandboxCredentialRefreshStatusRequest,
+        GetSandboxCredentialRefreshStatusResponse,
     ]
     TerminateSandbox: UnaryUnaryMultiCallable[
         TerminateSandboxRequest,
@@ -83,13 +96,26 @@ class SandboxServiceServicer(metaclass=ABCMeta):
         self,
         request: SuspendSandboxRequest,
         context: ServicerContext,
-    ) -> SuspendSandboxResponse: ...
+    ) -> SuspendSandboxResponse:
+        """Use StartSandboxSnapshot with leave_running = false and poll GetSandboxSnapshot."""
     @abstractmethod
     def ResumeSandbox(
         self,
         request: ResumeSandboxRequest,
         context: ServicerContext,
     ) -> ResumeSandboxResponse: ...
+    @abstractmethod
+    def RefreshSandboxCredentials(
+        self,
+        request: RefreshSandboxCredentialsRequest,
+        context: ServicerContext,
+    ) -> RefreshSandboxCredentialsResponse: ...
+    @abstractmethod
+    def GetSandboxCredentialRefreshStatus(
+        self,
+        request: GetSandboxCredentialRefreshStatusRequest,
+        context: ServicerContext,
+    ) -> GetSandboxCredentialRefreshStatusResponse: ...
     @abstractmethod
     def TerminateSandbox(
         self,

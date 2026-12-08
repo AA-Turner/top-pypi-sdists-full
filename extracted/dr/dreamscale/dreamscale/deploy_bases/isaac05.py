@@ -17,7 +17,6 @@ from dreamscale.deploy_bases import (
     CheckpointImport,
     DeployBase,
     ExportedBase,
-    Fact,
     Presentation,
     Session,
     cli,
@@ -55,16 +54,6 @@ def isaac05_robot_line(checkpoint: dict) -> str:
         parts.append(f"{frames} frame{'s' if frames != 1 else ''} per camera")
     parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
-
-
-def _isaac05_facts(checkpoint: dict) -> list[Fact]:
-    spec = checkpoint.get("embodiment") or {}
-    cameras = ", ".join(f"{c.get('key')} → {c.get('view')}" for c in spec.get("cameras") or [])
-    return [
-        *([Fact("cameras", "cameras", cameras)] if cameras else []),
-        Fact("actions", "actions", f"{spec.get('action_space') or 'model_defined'}"
-             + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else "")),
-    ]
 
 
 def _trained(found: dict) -> int:
@@ -308,7 +297,6 @@ BASE = DeployBase(
     adapter=Adapter(
         presentation=Presentation(
             robot_line=isaac05_robot_line,
-            facts=_isaac05_facts,
             found_lines=isaac05_found_lines,
         ),
         runtime=Session(

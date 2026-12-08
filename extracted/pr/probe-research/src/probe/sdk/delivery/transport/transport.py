@@ -3,7 +3,9 @@ the ingest token and an HMAC), its retries and its typed errors; stages in DESIG
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import json
 import os
@@ -279,14 +281,19 @@ class Transport(_TransportParts):
             client_identity=client_identity,
         )
         retry = idempotent if idempotent is not None else method.upper() in {"GET", "PUT"}
-        resp, attempt, started = self._send_with_retries(
-            method, path, headers=headers, params=params, timeout=timeout, retry=retry,
-            content=raw_body if json_body is not None or content is not None else None,
-        )
-        return self._settle_response(
-            resp, method, path, attempt=attempt, started=started, override=override,
-            client_identity=client_identity, headers=headers,
-        )
+        try:
+            resp, attempt, started = self._send_with_retries(
+                method, path, headers=headers, params=params, timeout=timeout, retry=retry,
+                content=raw_body if json_body is not None or content is not None else None,
+            )
+            return self._settle_response(
+                resp, method, path, attempt=attempt, started=started, override=override,
+                client_identity=client_identity, headers=headers,
+            )
+        except errors.RosError as exc:
+            # The bytes that left, as the server measures its key cap (T9.1, E12).
+            exc.sent_body_bytes = len(raw_body)
+            raise
 
     def _prepare_json_body(
         self, method: str, path: str, json_body: Any | None, params: dict[str, Any] | None
@@ -401,9 +408,11 @@ class Transport(_TransportParts):
             # `driven_by`, which is how #probe-usage tells an import from the person's own
             # work (the drainer's surface is `sdk`).
             headers[ATTRIBUTION_HEADER] = attribution.value
-        key = _idempotency_key(method, path)
-        if key:
-            headers["Idempotency-Key"] = key
+        # An op's own key (an explicit header or `use_idempotency_key`) wins over the command's (E3).
+        if not any(name.lower() == "idempotency-key" for name in headers):
+            key = _idempotency_key(method, path)
+            if key:
+                headers["Idempotency-Key"] = key
         return headers
 
     def _send_with_retries(
@@ -427,6 +436,9 @@ class Transport(_TransportParts):
         # failure it exists to catch.
         observer().begin_transport(method, path, base=self.settings.base_url)
         attempt = 0
+        # Whether an earlier attempt got past connect (an answer, or a failure after sending): the
+        # request may have landed, so a later connect error does not make it "never sent" (E17).
+        was_sent_before = False
         while True:
             attempt += 1
             try:
@@ -434,8 +446,9 @@ class Transport(_TransportParts):
                 # default (a large rewind deletes millions of rows in its transaction). None
                 # keeps the client-wide budget unless a deadline scope bounds it.
                 attempt_timeout, clamped = self._attempt_timeout(timeout, f"{method} {path}")
-            except errors.DeadlineExceeded:
+            except errors.DeadlineExceeded as exc:
                 observer().end_transport()
+                exc.sent = exc.sent or was_sent_before
                 raise
             send = dict(
                 content=content,
@@ -449,8 +462,9 @@ class Transport(_TransportParts):
                     resp = self._client.request(method, path, **send)
                 else:
                     resp = self._send_within_deadline(deadline, method, path, **send)
-            except errors.DeadlineExceeded:
+            except errors.DeadlineExceeded as exc:
                 observer().end_transport()
+                exc.sent = exc.sent or was_sent_before
                 raise
             except RuntimeError as exc:
                 # httpx refuses to send on a CLOSED client with a bare RuntimeError. Callers
@@ -467,9 +481,12 @@ class Transport(_TransportParts):
                 # else is gated on `retry` (the request may have landed).
                 replayable = retry or isinstance(exc, _CONNECT_ERRORS)
                 if replayable and self._may_retry(attempt) and self._retry_pause(attempt):
+                    was_sent_before = was_sent_before or not isinstance(exc, _CONNECT_ERRORS)
                     continue
-                self._raise_transport_error(exc, method, path, started=started, clamped=clamped)
+                self._raise_transport_error(exc, method, path, started=started, clamped=clamped,
+                                            was_sent_before=was_sent_before)
 
+            was_sent_before = True
             _check_clock_skew(resp)
             if (
                 resp.status_code in _RETRYABLE
@@ -481,7 +498,8 @@ class Transport(_TransportParts):
             return resp, attempt, started
 
     def _raise_transport_error(
-        self, exc: httpx.HTTPError, method: str, path: str, *, started: float, clamped: bool
+        self, exc: httpx.HTTPError, method: str, path: str, *, started: float, clamped: bool,
+        was_sent_before: bool = False,
     ) -> NoReturn:
         """No answer came and no retry is left: record it, then raise DeadlineExceeded when our own
         deadline cut the attempt, else a TransportError (``unreachable`` when never sent)."""
@@ -494,11 +512,14 @@ class Transport(_TransportParts):
             base=self.settings.base_url,
         )
         if self._cut_by_deadline(exc, clamped):
-            raise self._deadline_error(f"{method} {path}", exc) from exc
+            deadline_error = self._deadline_error(f"{method} {path}", exc)
+            deadline_error.sent = deadline_error.sent or was_sent_before
+            raise deadline_error from exc
         failure = errors.TransportError(f"{method} {path}: {exc}")
         # Server never reached: nobody's op can land, so the outbox drain ends the
-        # pass for every run (plan 1.6). A timeout AFTER sending may be this op's own.
-        failure.unreachable = isinstance(exc, _CONNECT_ERRORS)
+        # pass for every run (plan 1.6). A timeout AFTER sending may be this op's own,
+        # and so may any earlier attempt that got past connect (E17).
+        failure.unreachable = isinstance(exc, _CONNECT_ERRORS) and not was_sent_before
         raise failure from exc
 
     def _settle_response(
@@ -598,12 +619,53 @@ class Transport(_TransportParts):
 #: for a different request).
 _IDEMPOTENCY_ENV = "PROBE_IDEMPOTENCY_KEY"
 _idempotency_count = 0
+#: A queued op's own key (`use_idempotency_key`), sent in place of the command's numbered one.
+_idempotency_override: ContextVar[str | None] = ContextVar("probe_idempotency_key", default=None)
+
+
+@contextmanager
+def use_idempotency_key(key: str) -> Iterator[None]:
+    """Send `key` as the `Idempotency-Key` of the writes in this block: an outbox op's key for one
+    exact request, kept across its retries, so a send whose reply was lost replays on the server."""
+    token = _idempotency_override.set(key)
+    try:
+        yield
+    finally:
+        _idempotency_override.reset(token)
+
+
+def get_idempotency_override() -> str | None:
+    """The key `use_idempotency_key` set for this block, or None."""
+    return _idempotency_override.get()
+
+
+def make_idempotency_key(op_id: str) -> str:
+    """The key one write is sent and queued under (T9.1, E3): the daemon command's next numbered key
+    in a daemon child (`PROBE_IDEMPOTENCY_KEY`), else `<op id>-1`. Minted once, before the first send."""
+    global _idempotency_count
+    base = os.environ.get(_IDEMPOTENCY_ENV, "").strip()
+    if not base:
+        return f"{op_id[:80]}-1"
+    _idempotency_count += 1
+    return f"{base[:80]}-{_idempotency_count}"
+
+
+def is_own_key(op: Mapping[str, Any]) -> bool:
+    """Whether an op's key was minted from its own op id (`<op id>-<n>`): only then can a 422
+    `idempotency_key_reused` mean this op landed; a daemon command's key may name another write (E16)."""
+    key, op_id = op.get("idempotency_key"), op.get("op_id")
+    return isinstance(key, str) and isinstance(op_id, str) and bool(op_id) and key.startswith(f"{op_id[:80]}-")
 
 
 def _idempotency_key(method: str, path: str) -> str | None:
     global _idempotency_count
+    if method.upper() not in {"POST", "PATCH", "PUT", "DELETE"} or not path.startswith("/v1/"):
+        return None
+    override = _idempotency_override.get()
+    if override:
+        return override
     base = os.environ.get(_IDEMPOTENCY_ENV, "").strip()
-    if not base or method.upper() not in {"POST", "PATCH", "PUT", "DELETE"} or not path.startswith("/v1/"):
+    if not base:
         return None
     _idempotency_count += 1
     return f"{base[:80]}-{_idempotency_count}"

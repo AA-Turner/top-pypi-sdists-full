@@ -31,6 +31,7 @@ from azure.core.pipeline.policies import (
 from azure.core.pipeline.transport import RequestsTransport
 from azure.core.rest import HttpRequest, HttpResponse
 
+from azure.containerapps.sandbox._resume import _EnsureRunningRequestPolicy
 from azure.containerapps.sandbox._version import VERSION
 
 if TYPE_CHECKING:
@@ -100,6 +101,18 @@ def _validate_segment(value: str, name: str) -> str:
     return value
 
 
+def _validate_sandbox_scope_segment(value: str, name: str) -> str:
+    """Validate a sandbox scope segment before storing it on a client."""
+    if (
+        not isinstance(value, str)
+        or value == "."
+        or "%" in value
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise ValueError(f"Invalid {name}: expected a safe URL path segment.")
+    return _validate_segment(value, name)
+
+
 def _disk_image_create_body(
     base_image: str,
     name: str | None,
@@ -124,7 +137,6 @@ def _disk_image_create_body(
     source: dict[str, Any] = {
         "kind": "registry",
         "imageUrl": base_image,
-        "isPlatformImage": False,
     }
     if registry_credentials is not None:
         if (
@@ -214,6 +226,7 @@ def _build_pipeline(
         NetworkTraceLoggingPolicy(**kwargs),
         DistributedTracingPolicy(**kwargs),
         HttpLoggingPolicy(**kwargs),
+        _EnsureRunningRequestPolicy(),
     ]
     return Pipeline(
         transport=transport or RequestsTransport(**kwargs),
@@ -272,6 +285,7 @@ def _build_async_pipeline(
         NetworkTraceLoggingPolicy(**kwargs),
         DistributedTracingPolicy(**kwargs),
         HttpLoggingPolicy(**kwargs),
+        _EnsureRunningRequestPolicy(),
     ]
     return AsyncPipeline(
         transport=transport or AioHttpTransport(**kwargs),

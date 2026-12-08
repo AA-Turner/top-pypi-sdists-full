@@ -19,7 +19,7 @@ from setuptools import setup, find_packages  # noqa: H301
 # prerequisite: setuptools
 # http://pypi.python.org/pypi/setuptools
 NAME = "boat-sdk"
-VERSION = "1.15.1"
+VERSION = "1.16.1"
 PYTHON_REQUIRES = ">= 3.10"
 REQUIRES = [
     "pyrage >= 1.2.0",
@@ -41,6 +41,7 @@ setup(
     url="https://docs.boat.dev/sdks/overview",
     keywords=["OpenAPI", "OpenAPI-Generator", "Boat Public API v1"],
     install_requires=REQUIRES,
+    extras_require={"async": ["aiohttp >= 3.8.4", "aiohttp-retry >= 2.8.3"]},
     packages=find_packages(exclude=["test", "tests"]),
     include_package_data=True,
     long_description_content_type='text/markdown',

@@ -85,7 +85,8 @@ _INSTALL = r"""
 set -eu
 PY="$1"; DEST="$2"
 . /etc/os-release
-echo "deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID%%.*}${VERSION_ID#*.}/cross-linux-sbsa /" \
+signed="$(sed -n 's|^deb \(\[[^]]*\]\) *https://developer\.download\.nvidia\.com/.*|\1 |p' /etc/apt/sources.list.d/cuda*.list 2>/dev/null | head -n1)"
+echo "deb ${signed}https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID%%.*}${VERSION_ID#*.}/cross-linux-sbsa /" \
     > /etc/apt/sources.list.d/cuda-cross-sbsa.list
 sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
 printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: %s %s-updates %s-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \

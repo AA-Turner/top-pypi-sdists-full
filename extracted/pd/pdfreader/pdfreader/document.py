@@ -11,9 +11,13 @@ from .exceptions import (
 )
 from .parsers import RegistryPDFParser
 from .page_tree import PageTreeIndex
+from .attachments import _find_attachments, _find_portfolio
+from .forms import _find_form
 from .index import PersistentIndex
 from .input import RandomAccessInput
 from .securityhandler import normalize_password, security_handler_factory
+from .safety import normalize_safety_limits
+from .signatures import _find_signatures
 from .types import (
     IndirectObject, Stream, Array, Dictionary, IndirectReference,
     Page, clear_resolved_object_caches, obj_factory,
@@ -36,6 +40,9 @@ class PDFDocument(object):
         Any other type raises :class:`TypeError`.
     :param cache_limits: Optional :class:`pdfreader.CacheLimits`. Defaults to
                         unlimited caches for backward compatibility.
+    :param limits: Optional :class:`pdfreader.SafetyLimits` bounding the work
+                   spent on hostile or damaged files. Defaults to
+                   ``SafetyLimits()``; see :doc:`/safety-limits`.
     :param use_mmap: If true, use a memory map for eligible local regular
                      files. The complete file is snapshotted once into a
                      private in-memory mapping (it does not reduce memory;
@@ -52,13 +59,15 @@ class PDFDocument(object):
     root = None
 
     def __init__(
-        self, fobj, password='', cache_limits=None, index=None, use_mmap=False
+        self, fobj, password='', cache_limits=None, index=None, use_mmap=False,
+        limits=None
     ):
         """ Constructor method
         """
         normalize_password(password)  # a wrong type or an unencodable str fails before the file is read
         if index is not None and not isinstance(index, PersistentIndex):
             raise TypeError("index must be a PersistentIndex")
+        self.limits = normalize_safety_limits(limits)
         self._persistent_index = index
         self._input = RandomAccessInput(fobj, use_mmap=use_mmap)
         self._closed = False
@@ -74,7 +83,9 @@ class PDFDocument(object):
                 getattr(self.cache_limits, name) is None
                 for name in ('resolved_objects', 'registry_objects')
             )
-            self.registry = Registry(self.cache_limits.registry_objects)
+            self.registry = Registry(
+                self.cache_limits.registry_objects, self.limits.max_nesting_depth
+            )
             self._resolved_objects = create_cache(
                 self.cache_limits.resolved_objects
             )
@@ -83,6 +94,7 @@ class PDFDocument(object):
                 self._input.fileobj,
                 self.registry,
                 index_data=index_data,
+                limits=self.limits,
             )
             self.header = self.parser.header
             self.trailer = self.parser.trailer
@@ -140,6 +152,19 @@ class PDFDocument(object):
             except Exception:
                 log.exception("Failed to close PDF input after parser error")
             raise
+
+    @property
+    def recovery(self):
+        """
+        What the parser repaired to read this file, as data.
+
+        A :class:`~pdfreader.safety.RecoveryReport`: empty (false) for a well-formed
+        file, otherwise one :class:`~pdfreader.safety.RecoveryEvent` per repair
+        (rebuilt cross-reference data, objects found by scanning, objects
+        read as null). Lookups made later, while pages are read, add to it.
+        See :doc:`/malformed-pdfs`.
+        """
+        return self.parser.recovery
 
     def save_index(self, index=None):
         """Explicitly publish a validated sidecar for this document."""
@@ -436,6 +461,86 @@ class PDFDocument(object):
                     except (ValueError, TypeError):
                         pass
         return res
+
+    @property
+    def signatures(self):
+        """
+        Signed digital signature fields and document timestamps, as stored.
+
+        Returns a new list of :class:`~pdfreader.signatures.Signature` each time,
+        in AcroForm field order followed by signatures that only the catalog
+        ``/Perms`` entry refers to. Unsigned signature fields are not listed.
+        Nothing is verified: see :doc:`/signatures`.
+
+        :return: list, empty when the document has no signatures.
+        :raises NavigationException: if the document is closed.
+        """
+        self._check_open()
+        return _find_signatures(self)
+
+    @property
+    def form(self):
+        """
+        The interactive form (the catalog ``/AcroForm``) as stored, read-only.
+
+        Returns a new :class:`~pdfreader.forms.AcroForm` each time, or ``None``
+        when the catalog has no ``/AcroForm`` dictionary. These are interactive
+        fields, not Form XObjects (reusable page content). Nothing is filled,
+        validated or rendered: see :doc:`/forms`.
+
+        :raises NavigationException: if the document is closed.
+        """
+        self._check_open()
+        return _find_form(self)
+
+    @property
+    def form_fields(self):
+        """
+        The terminal interactive form fields, as stored, read-only.
+
+        Shortcut for ``document.form.fields`` as a new list of
+        :class:`~pdfreader.forms.FormField`; empty when the document has no
+        interactive form. See :attr:`form` and :doc:`/forms`.
+
+        :raises NavigationException: if the document is closed.
+        """
+        form = self.form
+        return list(form.fields) if form is not None else []
+
+    @property
+    def attachments(self):
+        """
+        Embedded files, as stored, read-only: nothing is decoded or written.
+
+        Returns a new :class:`~pdfreader.attachments.AttachmentList` (a ``list``
+        of :class:`~pdfreader.attachments.Attachment`) each time. It covers the
+        catalog ``/EmbeddedFiles`` name tree, file attachment annotations and
+        ``/AF`` associated files of the catalog, pages and annotations. A file
+        specification found in several places is listed once. External file
+        specifications (no embedded data) are listed too. The bytes of a file
+        are decoded only by :meth:`~pdfreader.attachments.Attachment.read`: see
+        :doc:`/attachments`.
+
+        :return: list, empty when the document has no attachments.
+        :raises NavigationException: if the document is closed.
+        """
+        self._check_open()
+        return _find_attachments(self)
+
+    @property
+    def portfolio(self):
+        """
+        The portfolio (the catalog ``/Collection``) settings as stored, read-only.
+
+        Returns a new :class:`~pdfreader.attachments.Portfolio`, or ``None`` when
+        the catalog has no ``/Collection`` dictionary. The files of a portfolio are
+        in :attr:`attachments`; their per-file values are in
+        :attr:`Attachment.collection_item <pdfreader.attachments.Attachment.collection_item>`.
+
+        :raises NavigationException: if the document is closed.
+        """
+        self._check_open()
+        return _find_portfolio(self)
 
 
 if __name__ == "__main__":

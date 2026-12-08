@@ -23,6 +23,7 @@ class TerminalMixin:
         accounting: dict | None = None,
         beacon: bool = True,
         ended_at: str | None = None,
+        is_end_named: bool = False,
     ) -> dict:
         """Journal the terminal status BEHIND this run's queued ops (F3/F3a).
 
@@ -44,7 +45,8 @@ class TerminalMixin:
         still take the run over. Verdict first: a pre-empted job killed
         during that beat has already saved it (review of #2060).
 
-        ``ended_at``: a re-logged run's real end (`probe run end --ended-at`); default now.
+        ``ended_at``: a re-logged run's real end (`probe run end --ended-at`); default now. ``is_end_named``: a
+        person chose it, so it wins over the end the run's writer sent (`set_status`).
         """
         self.stop_heartbeat()
         if not getattr(self, "_sends_terminal_status", True) and not self._leased():
@@ -70,7 +72,7 @@ class TerminalMixin:
         # nuance for the length of the drain, while the clobber loses data.
         if not beacon or self._has_queued_tag_write():
             return self._queue_terminal_op(
-                status, summary, pending_count, ended_at, None, accounting=accounting
+                status, summary, pending_count, ended_at, None, accounting=accounting, is_end_named=is_end_named
             )
         try:
             row = self._client.get_run(self.id)
@@ -84,7 +86,7 @@ class TerminalMixin:
         except Exception:  # noqa: BLE001 -- the beacon is best-effort by definition
             beacon_tags = None
         return self._queue_terminal_op(
-            status, summary, pending_count, ended_at, beacon_tags, accounting=accounting
+            status, summary, pending_count, ended_at, beacon_tags, accounting=accounting, is_end_named=is_end_named
         )
 
     def _queue_terminal_op(
@@ -98,10 +100,12 @@ class TerminalMixin:
         accounting: dict | None = None,
         deferred: bool = True,
         should_beat: bool = True,
+        is_end_named: bool = False,
     ) -> dict:
         """Journal the terminal PATCH behind this run's queued ops. ``deferred=False``: a close
         `finish()` then waits on (it is not marked `probe_finish.deferred`). ``should_beat=False``: a leased
-        handle skips its draining beat (a spent limit's sliver goes to the direct close)."""
+        handle skips its draining beat (a spent limit's sliver goes to the direct close). ``is_end_named``: a person
+        chose ``ended_at`` (`set_status`)."""
         # Behind the open's snapshot writes too: an interrupted close may get here before
         # `_close_finalize` settled them, so shut that gate now, without waiting (plan O3).
         self._settle_open_snapshot(time.monotonic())
@@ -117,6 +121,8 @@ class TerminalMixin:
             "ended_at": ended_at,
             **_summary_wire(_with_finish_accounting(summary, block)),
         }
+        if is_end_named:
+            body["ended_at_named"] = True
         leased = self._leased()
         if leased:
             # 2.8: the verdict is the lease release queued right behind this

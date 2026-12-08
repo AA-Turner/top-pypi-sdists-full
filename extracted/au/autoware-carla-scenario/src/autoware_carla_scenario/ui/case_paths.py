@@ -17,8 +17,7 @@ session page of a batch directory (:func:`batch_session_url`).
 
 Split out of ``ui.cases`` and ``ui.results``, which re-export every name
 moved here and keep what reads the JSON documents of any type (``Any``) a
-batch leaves, so that the library check compiles it (``docs/typecheck.md``,
-"Checking the framework itself").
+batch leaves.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# A case's trajectory log and its recording are named by the checked
+# A case's trajectory log and its recording are named by
 # run_outputs's rule (#1678), as rerun and ui.web_viewer_paths name them; its
 # result and coverage file by run_outputs's suffixes too (#1704), and its
 # environment (#1713) and ODD archive (#1748).
@@ -40,6 +39,11 @@ from ..run_outputs import (
     RESULT_SUFFIX,
     TRAJECTORY_SUFFIX,
 )
+
+# How a text is shown, its lone surrogates replaced (#2767): the checked
+# value_text's, re-exported here, so that an application that must not import
+# the viewer shows a file name as the viewer does.
+from ..value_text import display_text
 
 __all__ = [
     "INDEX_DIGITS",
@@ -186,20 +190,6 @@ def own_file(path: Path) -> bool:
         return False
 
 
-def display_text(text: str) -> str:
-    """*text* with each lone surrogate replaced by U+FFFD, to be shown.
-
-    A file name that is not UTF-8 reads as a stem holding surrogate escapes
-    (``os.fsdecode``), and ``json.loads`` reads ``"\\udce9"`` as a lone
-    surrogate (what ``json.dumps`` writes of such a name); neither can be
-    encoded as UTF-8, so a page showing one failed (#2767). Only what is
-    shown is replaced: a stem a path is built with stays as it was read, so
-    that the path still names the file."""
-    if text.isascii():
-        return text
-    return "".join(["\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text])
-
-
 def job_dir(base: Path, date: str, time: str, index: int) -> Optional[Path]:
     """The directory of job *index* of multirun session *date*/*time*, or
     ``None`` when the names do not make one under *base* (also for an index
@@ -320,8 +310,6 @@ def batch_stamp(directory: Path) -> tuple[tuple[int, int], ...]:
     case pages' in ``ui.scanner``) are kept while this stays the same.
     """
     slurm = directory / "slurm"
-    # tuple() of a list: the library check reads a variable-length tuple
-    # returned as a list, which a tuple display is not.
     return tuple(
         [
             _stat(directory / "batch_results.json"),

@@ -418,6 +418,17 @@ def _describe(checkpoint: dict) -> list[str]:
         rtc = None
     before = {"id": checkpoint["id"]} if checkpoint.get("slug") else {}
     before["robot"] = robot_line(checkpoint)
+    details = checkpoint.get("details") or {}
+    robot = details.get("robot") or {}
+    if cameras := robot.get("cameras"):
+        before["cameras"] = ", ".join(
+            f"{camera['key']} → {camera['tag']}" if camera.get("tag") else camera["key"]
+            for camera in cameras
+        )
+    if layout := robot.get("chip"):
+        before["layout"] = layout
+    if source_format := (details.get("format") or {}).get("label"):
+        before["format"] = source_format
     after = {
         **({"rtc": rtc} if rtc else {}),
         "region": region_line(checkpoint),
@@ -425,6 +436,12 @@ def _describe(checkpoint: dict) -> list[str]:
         "source": where,
         "size": _gb(checkpoint.get("size_bytes")),
     }
+    validation = checkpoint.get("validation") or {}
+    if isinstance(mean := validation.get("mean_std"), int | float):
+        reference = validation.get("reference") or "reference"
+        limit = validation.get("limit_std")
+        threshold = f" (limit {limit:g})" if isinstance(limit, int | float) else ""
+        after["validated"] = f"matches {reference} · {mean:.3f} std average difference{threshold}"
     if autoscaling(checkpoint):
         after["robots"] = f"{robots_line(checkpoint)} (scales automatically)"
     if checkpoint.get("keep_warm") is not None:
@@ -434,13 +451,12 @@ def _describe(checkpoint: dict) -> list[str]:
         after["error"] = f"{error['code']}: {error['message']}"
         after["fix"] = error["fix"]
 
-    if base is not None and base.show.facts is not None:
-        facts = [(fact.label, fact.text) for fact in base.show.facts(checkpoint)]
-    else:
-        rows = (checkpoint.get("details") or {}).get("rows") or []
-        shared = before.keys() | after.keys()
-        facts = [(row["label"], row["text"]) for row in rows
-                 if row["key"] not in shared and row["label"].casefold() not in shared]
+    shared = before.keys() | after.keys()
+    facts = [
+        (row["label"], row["text"] + (f" · {tag}" if (tag := row.get("tag")) else ""))
+        for row in details.get("rows") or []
+        if row["key"] not in shared and row["label"].casefold() not in shared
+    ]
     named = base.label if base is not None else checkpoint.get("base_model") or checkpoint["model"]
     fields = [*before.items(), *facts, *after.items()]
     return [f"{_title(checkpoint)}  ({named})",

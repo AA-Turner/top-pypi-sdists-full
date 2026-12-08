@@ -142,7 +142,10 @@ impl Builder for HdfsBuilder {
             client.create_dir(&root).map_err(new_std_io_error)?
         }
 
-        let atomic_write_dir = self.config.atomic_write_dir;
+        let mut atomic_write_dir = self.config.atomic_write_dir;
+        if let Some(dir) = atomic_write_dir.as_mut().filter(|dir| !dir.is_empty()) {
+            *dir = normalize_root(dir);
+        }
 
         // If atomic write dir is not exist, we must create it.
         if let Some(d) = &atomic_write_dir
@@ -155,29 +158,18 @@ impl Builder for HdfsBuilder {
         Ok(HdfsBackend {
             core: Arc::new(HdfsCore {
                 info: ServiceInfo::new(HDFS_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-
-                    write: true,
-                    write_can_append: true,
-
-                    create_dir: true,
-                    delete: true,
-                    delete_with_recursive: true,
-
-                    list: true,
-
-                    copy: true,
-
-                    rename: true,
-                    rename_with_if_not_exists: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_write(true)
+                    .with_write_can_append(true)
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_delete_with_recursive(true)
+                    .with_list(true)
+                    .with_copy(true)
+                    .with_rename(true)
+                    .with_rename_with_if_not_exists(true),
                 root,
                 atomic_write_dir,
                 client: Arc::new(client),
@@ -206,6 +198,10 @@ impl Service for HdfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

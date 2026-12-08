@@ -21,6 +21,8 @@ use std::sync::Arc;
 use bytes::Buf;
 use http::StatusCode;
 use log::debug;
+use reqsign_core::Context;
+use reqsign_github::Credential;
 
 use super::GITHUB_SCHEME;
 use super::config::GithubConfig;
@@ -64,9 +66,10 @@ impl GithubBuilder {
         self
     }
 
-    /// Github access_token.
+    /// Set the optional GitHub access token.
     ///
-    /// required.
+    /// Pass the raw token as visible ASCII without whitespace. An empty input
+    /// leaves the current token setting unchanged.
     pub fn token(mut self, token: &str) -> Self {
         if !token.is_empty() {
             self.config.token = Some(token.to_string());
@@ -117,31 +120,34 @@ impl Builder for GithubBuilder {
 
         debug!("backend use repo {}", self.config.repo);
 
+        let credential = match self.config.token {
+            Some(token) => Credential::new(token).map_err(|err| {
+                Error::new(ErrorKind::ConfigInvalid, "invalid GitHub token")
+                    .with_operation("Builder::build")
+                    .with_context("service", GITHUB_SCHEME)
+                    .set_source(err)
+            })?,
+            None => Credential::anonymous(),
+        };
+
         Ok(GithubBackend {
             core: Arc::new(GithubCore {
                 info: ServiceInfo::new(GITHUB_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    create_dir: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-
-                    list: true,
-                    list_with_recursive: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_suffix(true)
+                    .with_create_dir(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_delete_with_if_match(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true),
                 root,
-                token: self.config.token.clone(),
+                credential,
+                sign_context: Context::new(),
                 owner: self.config.owner.clone(),
                 repo: self.config.repo.clone(),
             }),
@@ -169,6 +175,10 @@ impl Service for GithubBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

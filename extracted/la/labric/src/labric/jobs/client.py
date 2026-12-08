@@ -6,6 +6,7 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.job_category import JobCategory
 from ..types.job_network_access import JobNetworkAccess
+from ..types.job_sandbox_size import JobSandboxSize
 from ..types.job_trigger_category import JobTriggerCategory
 from ..types.off_platform_job_execution_schema import OffPlatformJobExecutionSchema
 from ..types.parameter_definition_schema import ParameterDefinitionSchema
@@ -97,6 +98,7 @@ class JobsClient:
         parameter_definitions: typing.Optional[typing.Sequence[ParameterDefinitionSchema]] = OMIT,
         network_access: typing.Optional[JobNetworkAccess] = OMIT,
         network_allowed_domains: typing.Optional[typing.Sequence[str]] = OMIT,
+        sandbox_size: typing.Optional[JobSandboxSize] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ToolsJobSchema:
         """
@@ -147,6 +149,9 @@ class JobsClient:
         network_allowed_domains : typing.Optional[typing.Sequence[str]]
             Domains a restricted job reaches in addition to its organization's. Each is a hostname, such as api.example.com, which matches that host only, or *.example.com, which matches its subdomains. Domains apply to HTTP on port 80 and HTTPS on port 443. An organization can forbid per-job domains.
 
+        sandbox_size : typing.Optional[JobSandboxSize]
+            standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -180,6 +185,7 @@ class JobsClient:
             parameter_definitions=parameter_definitions,
             network_access=network_access,
             network_allowed_domains=network_allowed_domains,
+            sandbox_size=sandbox_size,
             request_options=request_options,
         )
         return _response.data
@@ -236,6 +242,7 @@ class JobsClient:
         parameter_definitions: typing.Optional[typing.Sequence[ParameterDefinitionSchema]] = OMIT,
         network_access: typing.Optional[JobNetworkAccess] = OMIT,
         network_allowed_domains: typing.Optional[typing.Sequence[str]] = OMIT,
+        sandbox_size: typing.Optional[JobSandboxSize] = OMIT,
         category: typing.Optional[ToolsUpdateJobSchemaCategory] = OMIT,
         publish_status: typing.Optional[PublishStatus] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -296,6 +303,9 @@ class JobsClient:
         network_allowed_domains : typing.Optional[typing.Sequence[str]]
             Domains a restricted job reaches in addition to its organization's. Each is a hostname, such as api.example.com, which matches that host only, or *.example.com, which matches its subdomains. Domains apply to HTTP on port 80 and HTTPS on port 443. An organization can forbid per-job domains. Replaces the job's current list. Pass an empty list to clear it.
 
+        sandbox_size : typing.Optional[JobSandboxSize]
+            standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
+
         category : typing.Optional[ToolsUpdateJobSchemaCategory]
             Whether the job's runs only read data (read_only) or also write it (write). Pass an empty string to clear it.
 
@@ -336,6 +346,7 @@ class JobsClient:
             parameter_definitions=parameter_definitions,
             network_access=network_access,
             network_allowed_domains=network_allowed_domains,
+            sandbox_size=sandbox_size,
             category=category,
             publish_status=publish_status,
             request_options=request_options,
@@ -648,6 +659,7 @@ class AsyncJobsClient:
         parameter_definitions: typing.Optional[typing.Sequence[ParameterDefinitionSchema]] = OMIT,
         network_access: typing.Optional[JobNetworkAccess] = OMIT,
         network_allowed_domains: typing.Optional[typing.Sequence[str]] = OMIT,
+        sandbox_size: typing.Optional[JobSandboxSize] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ToolsJobSchema:
         """
@@ -698,6 +710,9 @@ class AsyncJobsClient:
         network_allowed_domains : typing.Optional[typing.Sequence[str]]
             Domains a restricted job reaches in addition to its organization's. Each is a hostname, such as api.example.com, which matches that host only, or *.example.com, which matches its subdomains. Domains apply to HTTP on port 80 and HTTPS on port 443. An organization can forbid per-job domains.
 
+        sandbox_size : typing.Optional[JobSandboxSize]
+            standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -739,6 +754,7 @@ class AsyncJobsClient:
             parameter_definitions=parameter_definitions,
             network_access=network_access,
             network_allowed_domains=network_allowed_domains,
+            sandbox_size=sandbox_size,
             request_options=request_options,
         )
         return _response.data
@@ -805,6 +821,7 @@ class AsyncJobsClient:
         parameter_definitions: typing.Optional[typing.Sequence[ParameterDefinitionSchema]] = OMIT,
         network_access: typing.Optional[JobNetworkAccess] = OMIT,
         network_allowed_domains: typing.Optional[typing.Sequence[str]] = OMIT,
+        sandbox_size: typing.Optional[JobSandboxSize] = OMIT,
         category: typing.Optional[ToolsUpdateJobSchemaCategory] = OMIT,
         publish_status: typing.Optional[PublishStatus] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -865,6 +882,9 @@ class AsyncJobsClient:
         network_allowed_domains : typing.Optional[typing.Sequence[str]]
             Domains a restricted job reaches in addition to its organization's. Each is a hostname, such as api.example.com, which matches that host only, or *.example.com, which matches its subdomains. Domains apply to HTTP on port 80 and HTTPS on port 443. An organization can forbid per-job domains. Replaces the job's current list. Pass an empty list to clear it.
 
+        sandbox_size : typing.Optional[JobSandboxSize]
+            standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
+
         category : typing.Optional[ToolsUpdateJobSchemaCategory]
             Whether the job's runs only read data (read_only) or also write it (write). Pass an empty string to clear it.
 
@@ -913,6 +933,7 @@ class AsyncJobsClient:
             parameter_definitions=parameter_definitions,
             network_access=network_access,
             network_allowed_domains=network_allowed_domains,
+            sandbox_size=sandbox_size,
             category=category,
             publish_status=publish_status,
             request_options=request_options,

@@ -463,7 +463,7 @@ def _hands(store, tid: int, sid: str, name: str, a: dict) -> str:
         if p.suffix.lower() in ('.pdf', '.docx', '.xlsx', '.pptx'):
             got = attachtext.read(p.name, p.read_bytes())
             return _part(got.get('text') or f"{p.name}: {got.get('note') or 'nothing in it to read'}", a)
-        return _part(p.read_text(encoding='utf-8', errors='replace'), a)
+        return _part(p.read_text(encoding='utf-8-sig', errors='replace'), a)
     if name in ('file_write', 'file_edit'):
         # ...and a write outside them waits as a read does - Taskuary's own data and settings never (red team F2, readgate.judge write=True)
         from . import gate, readgate
@@ -519,7 +519,7 @@ def _hands(store, tid: int, sid: str, name: str, a: dict) -> str:
         said = (shellgate.text(out) + shellgate.text(errs)).strip()
         # ...and where the wall refused it at a folder of his, that folder's card holds the call for his press (readgate.refused)
         from . import readgate
-        if (held := readgate.refused(store, tid, sid, said, waits=True)):
+        if (held := readgate.refused(store, tid, sid, said, waits=True, cmd=cmd, cwd=cwd)):
             said += chr(10) + (_pressed(tid, sid, held) or readgate.ALLOWED)
         return _cut(f'exit {p.returncode} in {cwd}' + chr(10) + (said or '(no output)'))
     raise ValueError(no_tool(name))
@@ -890,6 +890,9 @@ def turn(brain, store, tid: int, sid: str, system: str, user: str, max_tokens: i
             if not calls and hears(True, m): continue
             if not calls: return said(m)
             msgs.append({'role': 'assistant', **{k: v for k, v in m.items() if v is not None}})          # as sent: a Gemini model's thought signature rides on it
+            # ...ITS WORDS BESIDE ITS CALLS ARE A STEP BEFORE THEM, as a CLI streams them (the HIPAA walk 3, 2026-12-07: the post written in the
+            # same answer as end_turn was drawn after it, so end_turn read nothing on his screen and failed a turn that had done its job)
+            if trace and (t := llm.said_text({'content': m.get('content')}).strip()): trace('progress', 'agent', t)
             new, pics = False, []
             for j, c in enumerate(calls):
                 f = c.get('function') or {}

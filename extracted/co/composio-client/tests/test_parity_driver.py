@@ -1,4 +1,4 @@
-"""The shared Python parity invocation, checked against all 117 operations.
+"""The shared Python parity invocation, checked against all 118 operations.
 
 ``scripts/parity_driver.py`` runs one Python lane of the live harness. The part
 of it that can be wrong quietly is invocation spelling. The scenarios and both
@@ -119,7 +119,7 @@ def test_the_owned_half_receives_the_same_stainless_invocation(call: Any, operat
 
 def test_the_shared_corpus_is_the_whole_covered_surface() -> None:
     """A guard against the two parametrizations above quietly shrinking."""
-    assert len(CORPUS) == 117
+    assert len(CORPUS) == 118
 
 
 @pytest.mark.parametrize("lane", ["stainless", "owned"])

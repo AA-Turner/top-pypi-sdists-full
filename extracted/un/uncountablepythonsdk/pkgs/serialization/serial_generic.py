@@ -1,16 +1,2 @@
-import typing
-
-from .annotation import SerialInspector, SerialType, get_serial_annotation
-from .serial_class import get_merged_serial_class_data
-
-T = typing.TypeVar("T")
-
-
-def get_serial_data(parsed_type: SerialType[T]) -> SerialInspector[T] | None:
-    serial = get_serial_annotation(parsed_type)
-    if serial is None:
-        serial = get_merged_serial_class_data(parsed_type)
-
-    if serial is not None:
-        return SerialInspector(parsed_type, serial)
-    return None
+# IMPROVE: compatibility re-export of unc.serialization; new code imports unc.serialization
+from unc.serialization.serial_generic import get_serial_data as get_serial_data

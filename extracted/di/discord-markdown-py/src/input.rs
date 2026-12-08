@@ -79,6 +79,12 @@ impl<'data> Input<'data> {
 		self.source[..self.start].chars().next_back()
 	}
 
+	/// The whole string this input was derived from, and how far into it this input begins.
+	#[must_use]
+	pub(crate) fn position(&self) -> (&'data str, usize) {
+		(self.source, self.source.len() - self.content.len())
+	}
+
 	/// The next character, without consuming it.
 	#[must_use]
 	pub fn peek(&self) -> Option<char> {

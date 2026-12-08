@@ -15,7 +15,6 @@ from dreamscale.deploy_bases import (
     CheckpointImport,
     DeployBase,
     ExportedBase,
-    Fact,
     Presentation,
     Session,
     cmd,
@@ -53,20 +52,6 @@ def abc_vla_robot_line(checkpoint: dict) -> str:
         parts.append(_actions(spec))
     parts.extend(prefix_part(checkpoint))
     return " · ".join(parts)
-
-
-def _abc_vla_facts(checkpoint: dict) -> list[Fact]:
-    spec = checkpoint.get("embodiment") or {}
-    cameras = ", ".join(f"{c.get('key')} → {c.get('feature')}" for c in spec.get("cameras") or [])
-    geometry = f"executes {_actions(spec)}" if spec.get("action_horizon") is not None else ""
-    if spec.get("denoising_steps"):
-        geometry += f" · {spec['denoising_steps']} denoising steps"
-    return [
-        *([Fact("cameras", "cameras", cameras)] if cameras else []),
-        *([Fact("geometry", "geometry", geometry)] if spec.get("action_horizon") else []),
-        Fact("actions", "actions", f"{spec.get('action_space') or 'model_defined'}"
-             + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else "")),
-    ]
 
 
 def abc_vla_found_lines(found: dict) -> list[str]:
@@ -247,7 +232,6 @@ BASE = DeployBase(
     adapter=Adapter(
         presentation=Presentation(
             robot_line=abc_vla_robot_line,
-            facts=_abc_vla_facts,
             found_lines=abc_vla_found_lines,
         ),
         runtime=Session(

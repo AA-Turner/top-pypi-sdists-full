@@ -53,6 +53,9 @@ class RosError(Exception):
     #: The request that failed, as a route's shape (`routes.get_route_template`): for an upload,
     #: the step that failed (its URL, its bytes or its confirm).
     route: str | None = None
+    #: The `Idempotency-Key` the refused request went under, when it had one (the transport's
+    #: `_add_refusal_cause`; `reads.report_error` names it for a reused one under a daemon).
+    idempotency_key: str | None = None
 
     def __init__(self, message: str, *, status: int | None = None, detail: Any = None):
         super().__init__(message)
@@ -75,6 +78,13 @@ class TransportError(RosError):
 
     unreachable: bool = False
     offline: bool = False
+
+
+#: What a CLI says under an `unreachable` TransportError: a network failure, never an answer about the project.
+#: "This request", not "nothing": an earlier write of the same command may have landed.
+UNREACHABLE_HINT = ("could not reach the Probe server (network: DNS, connection, TLS or timeout): this says nothing "
+                    "about whether the project or ref exists. This request was not sent; fix the connection, then "
+                    "run it again.")
 
 
 class DeadlineExceeded(TransportError):
@@ -198,8 +208,29 @@ def is_refusal_code(value: object) -> bool:
     return isinstance(value, str) and _REFUSAL_CODE.fullmatch(value) is not None
 
 
+#: The server's 403 code when the team's decisions switch is off (`decisions_customers`).
+DECISIONS_OFF = "decisions_off"
+
 #: `ForeignRunWrite.reason`: a dead letter's cause when this client refused it itself.
 FOREIGN_RUN_WRITE = "foreign_run_write"
+
+#: The server's `Idempotency-Key` answers (`app/core/http/idempotency.py` `IdempotencyCode`): a request
+#: under this key still runs (409, retry later), or this key already stored another request (422).
+IDEMPOTENCY_IN_PROGRESS = "idempotency_in_progress"
+IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
+#: A queued write past the server's key life (T9.1, D2): set aside, never resent blind.
+KEY_EXPIRED = "key_expired"
+KEY_NOT_KEPT = "key_not_kept"
+
+
+def get_idempotency_code(exc: BaseException) -> str | None:
+    """The `Idempotency-Key` layer's code on a refusal, or None: the body's `detail.code`, else the
+    `X-Probe-Refusal` header (`reason`). The one place a client tells either answer apart."""
+    detail = getattr(exc, "detail", None)
+    for code in (detail.get("code") if isinstance(detail, dict) else None, getattr(exc, "reason", None)):
+        if code in (IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED):
+            return code
+    return None
 
 
 class ForeignRunWrite(NotFoundError):
@@ -404,6 +435,20 @@ class ValidationError(RosError):
     """422 - request validation (missing question, caps, malformed cursor, ...)."""
 
 
+class KeyExpired(ValidationError):
+    """A queued write whose first send may have landed longer ago than the server keeps its key:
+    resent now, it could be written twice. Dead-lettered with its body (`reason` key_expired);
+    never retried by itself, only by `probe outbox retry`."""
+
+    reason = KEY_EXPIRED
+
+
+class KeyNotKept(KeyExpired):
+    """`KeyExpired`'s twin for a server that does not declare it keys the route (an older server, a rollback)."""
+
+    reason = KEY_NOT_KEPT
+
+
 #: The server marks "this team has several workspaces and the create named
 #: none" with this in a 422's `detail.code` (2026-10-14, per-computer workspaces).
 WORKSPACE_REQUIRED = "workspace_required"
@@ -535,6 +580,15 @@ class RateLimitedError(ServerRefusedError):
 RATE_LIMITED = "rate_limited"
 
 
+class TeamWriteSlowedError(ServerRefusedError):
+    """429 `team_write_slowed`: the team holds over Probe's metric-data line, so its metric writes are slowed
+    (app/runs/telemetry/team_usage). Transient: the outbox waits out `Retry-After` and sends it again."""
+
+
+#: The server's code when it slows a team's metric writes (twin: app/runs/telemetry/team_usage/slowdown.py).
+TEAM_WRITE_SLOWED = "team_write_slowed"
+
+
 def error_for(status: int, detail: Any, server_message: ServerMessage | None = None) -> RosError:
     """Build the right exception for an HTTP status + parsed ``detail``, carrying what the server
     said (`server_message`; read from ``detail`` when the caller has no whole body)."""
@@ -564,6 +618,8 @@ def _choose_error(status: int, detail: Any, message: ServerMessage) -> RosError:
         return InvalidWorkspaceLimit(_limit_message(detail), status=status, detail=detail)
     if status == 429 and isinstance(detail, dict) and detail.get("code") == RATE_LIMITED:
         return RateLimitedError(message.text or _detail_message(detail), status=status, detail=detail)
+    if status == 429 and isinstance(detail, dict) and detail.get("code") == TEAM_WRITE_SLOWED:
+        return TeamWriteSlowedError(message.text or _detail_message(detail), status=status, detail=detail)
     if status in _OBJECT_DETAIL_STATUSES:
         cls = _BY_STATUS[status]
         return cls(_detail_message(detail), detail=detail)  # type: ignore[call-arg]

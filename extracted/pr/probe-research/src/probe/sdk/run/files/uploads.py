@@ -18,7 +18,7 @@ from ...secret_gate import (
     original_upload_path)
 from ...artifact.storage_handlers import multipart as _multipart
 from ...artifact.storage_handlers import r2 as _upload_many
-from ...artifact.filetype import kind_to_send
+from ...artifact.filetype import kind_to_send, name_with_extension
 from ...artifact.hashing import fingerprint, local_file_uri, reference_fields
 from ....models import (
     ArtifactCreate,
@@ -76,6 +76,21 @@ def collect_unstored() -> Iterator[list[str]]:
         _UNSTORED.reset(token)
 
 
+def queue_staged_file(run: Any, name: str, path: str, *, kind: str, content_type: str | None = None,
+                      step_index: int | None = None, meta: dict | None = None) -> bool:
+    """A strict caller's file whose send Probe did not answer (`resend_rule.is_queueable`; outbox T9.10, B18 and
+    A20): its bytes copied into the outbox and its upload queued on ``run``. True once the outbox holds the copy;
+    False when nothing was queued. Never a pointer row: the caller raises as a strict send does."""
+    try:
+        if not os.path.isfile(path):
+            return False
+        meta = {**run._write_marks(path), **(meta or {})}  # as `log_artifact` stamps them
+    except OSError:
+        return False
+    return run._queue_staged_upload(name_with_extension(name, path), path, kind=kind, content_type=content_type,
+                                    span_id=None, step_index=step_index, meta=meta)
+
+
 class UploadsMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
@@ -117,27 +132,26 @@ class UploadsMixin:
             # that cannot be inspected to leave the machine, and a multipart
             # upload's bytes are stored before anything reads them.
             return _NOT_QUEUED
+        from ...delivery.sender.resend_rule import is_queueable
+
         try:
             supported = client.supports_feature(_multipart.FEATURE) is True
-        except Exception:  # noqa: BLE001 -- unknown is not advertised
-            supported = False
+        except Exception as exc:  # noqa: BLE001 -- unknown is not advertised
+            # Probe did not answer (outbox T9.10, A3): queue it unless the caller wants a raise or the row in hand.
+            # The op asks again at send time and records the reference row only on a server known to lack it.
+            if strict or not is_queueable(exc):
+                return _NOT_QUEUED
+            return self._queue_multipart(path, fields=self._get_multipart_fields(
+                name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index,
+                meta=meta), refused=refused)
         if not supported:
             # Only a server that ADVERTISES `artifact_multipart` gets one --
             # prod ships the doors off (501, not declared) until its verifier
-            # runs. Anything else, a features probe that failed included,
-            # keeps today's path: the gate refuses the size, and 0.7's
-            # warning and reference row stand.
+            # runs: the gate refuses the size, and 0.7's warning and
+            # reference row stand.
             return _NOT_QUEUED
-        fields = {
-            "run_id": self.id,
-            "name": name,
-            "src": path,
-            "kind": kind_to_send(kind),
-            "content_type": content_type,
-            "meta": meta or None,
-            "span_id": span_id,
-            "step_index": step_index,
-        }
+        fields = self._get_multipart_fields(
+            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta)
         queue = (
             sync is not True
             and not strict
@@ -146,31 +160,46 @@ class UploadsMixin:
             and os.path.isfile(path)
         )
         if queue:
-            journal = client.journal
-            try:
-                op = _multipart.build_op(journal, **fields)
-            except _multipart.StageRefused as refusal:
-                return refused(f"Artifact upload refused: {refusal}")
-            except OSError as exc:
-                return refused(f"Artifact upload refused: it could not be staged ({exc.strerror})")
-            try:
-                _multipart.enqueue(journal, op)
-            except Exception as exc:  # noqa: BLE001 -- a full outbox is not the loop's problem
-                _multipart.release_staged(op["multipart"])
-                return refused(f"Artifact upload refused: the outbox could not take it ({exc})")
-            self._multipart_ops = [*getattr(self, "_multipart_ops", []), op["op_id"]]
-            client._after_enqueue()
-            return None
+            return self._queue_multipart(path, fields=fields, refused=refused)
         try:
             return _multipart.upload_now(client, **fields)
         except errors.RosError as exc:
             if strict:
                 raise
+            if is_queueable(exc):
+                return self._queue_multipart(path, fields=fields, refused=refused)  # A3: never a pointer for a blip
             return refused(f"Artifact upload refused: the multipart upload failed ({exc})")
         except (OSError, _multipart.StageRefused) as exc:
             if strict:
                 raise
             return refused(f"Artifact upload refused: {exc}")
+
+    def _get_multipart_fields(self, name: str, path: str, *, kind: str, content_type: str | None,
+                              span_id: str | None, step_index: int | None, meta: dict) -> dict:
+        """`_multipart.build_op`'s and `upload_now`'s fields for this run's file."""
+        return {"run_id": self.id, "name": name, "src": path, "kind": kind_to_send(kind), "content_type": content_type,
+                "meta": meta or None, "span_id": span_id, "step_index": step_index}
+
+    def _queue_multipart(self, path: str, *, fields: dict, refused: Any):
+        """Stage the file and queue its `multipart_upload` op: None once queued, else ``refused``'s row."""
+        client = self._client
+        journal = client.journal
+        try:
+            if not os.path.isfile(path):
+                return refused("Artifact upload refused: upload source must be a regular file")
+            op = _multipart.build_op(journal, **fields)
+        except _multipart.StageRefused as refusal:
+            return refused(f"Artifact upload refused: {refusal}")
+        except OSError as exc:
+            return refused(f"Artifact upload refused: it could not be staged ({exc.strerror})")
+        try:
+            _multipart.enqueue(journal, op)
+        except Exception as exc:  # noqa: BLE001 -- a full outbox is not the loop's problem
+            _multipart.release_staged(op["multipart"])
+            return refused(f"Artifact upload refused: the outbox could not take it ({exc})")
+        self._multipart_ops = [*getattr(self, "_multipart_ops", []), op["op_id"]]
+        client._after_enqueue()
+        return None
 
     def _multipart_still_uploading(self) -> list[str]:
         """This run's multipart uploads still queued (plan (g)), by op id."""
@@ -558,11 +587,14 @@ class UploadsMixin:
         meta: dict,
     ) -> Any:
         """What a failed upload becomes before any pointer row: the stored row when re-reading finds it (D23), or
-        None once the outbox holds a copy -- when its bytes may be stored, its span has not landed (U3), or storage
-        refused it (402, D21). `_NOT_QUEUED`: nothing was stored, so the caller records the pointer.
+        None once the outbox holds a copy -- when its bytes may be stored, the failure is worth waiting out (a 5xx,
+        408, 429 or no answer: outbox T9.10, A2), its span has not landed (U3), or storage refused it (402, D21).
+        `_NOT_QUEUED`: nothing was stored and sending again would not help, so the caller records the pointer.
 
         A pointer POST over a stored row rewrites its `uri` and every read then refuses the row (F-5), so a file
         whose bytes may be stored never gets one: when the outbox cannot take it, it is named unstored instead."""
+        from ...delivery.sender.resend_rule import is_queueable
+
         artifact_id = presign.get("artifact_id") if isinstance(presign, dict) else None
         if artifact_id:
             # The confirm is the row read every credential has (a run token cannot GET an artifact).
@@ -573,20 +605,20 @@ class UploadsMixin:
             except errors.RosError as reread:
                 status = getattr(reread, "status", None)
                 if isinstance(status, int) and 400 <= status < 500 and status not in (408, 429):
-                    return _NOT_QUEUED  # the server answered: no stored row
+                    if not is_queueable(exc):
+                        return _NOT_QUEUED  # the server answered: no stored row, and a resend fails the same
+                    artifact_id = None  # nothing stored: the queued copy is the only one, so a pointer may follow
             except Exception:  # noqa: BLE001 -- a non-JSON 2xx, a closed client: still unknown, never raised
                 pass
-        elif not (
-            isinstance(exc, errors.LimitReachedError)
-            or (isinstance(exc, errors.ValidationError) and SPAN_NOT_FOUND in str(exc.detail or exc))
-        ):
+        is_span_missing = isinstance(exc, errors.ValidationError) and SPAN_NOT_FOUND in str(exc.detail or exc)
+        if not artifact_id and not (is_queueable(exc) or isinstance(exc, errors.LimitReachedError) or is_span_missing):
             return _NOT_QUEUED
         if self._queue_staged_upload(
             name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
         ):
             if isinstance(exc, errors.LimitReachedError):
                 self.losses.add(LossKind.FILES, 1, WAITING_FOR_STORAGE)
-            elif not artifact_id and not self._get_queued_span_ops():
+            elif is_span_missing and not self._get_queued_span_ops():
                 self._warn_span_never_sent(name, span_id)
             return None
         if not artifact_id:

@@ -404,11 +404,19 @@ tq_decode_streamk_kernel(
         // Each n-tile's lane column g: its row's window [lo, hi) (a padding
         // column takes the last row's).
         int c_lo[kHGL], c_hi[kHGL];
+#if TQ_WINDOW_SPAN
+        // The unit still walks [lo, hi): the span only lowers row bounds.
+        const TqWindowSpan wspan = tq_window_span(lt.window_span, b, sq.hi);
+#endif
         #pragma unroll
         for (int nl = 0; nl < kHGL; ++nl) {
             const int n = ns * kHGL + nl;
             const int r = min((n * 8 + g) / BDY, Sh::kRows - 1);
+#if TQ_WINDOW_SPAN
+            c_hi[nl] = tq_span_causal(wspan, r);
+#else
             c_hi[nl] = sq.hi - (Sh::kRows - 1) + r;
+#endif
             c_lo[nl] = sliding_window > 0 ? max(0, c_hi[nl] - sliding_window) : 0;
         }
 

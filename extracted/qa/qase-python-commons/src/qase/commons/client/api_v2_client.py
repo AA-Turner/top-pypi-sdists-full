@@ -20,7 +20,7 @@ from ..models.config.framework import Video, Trace
 from ..models import Attachment, Result
 from ..models.config.qaseconfig import QaseConfig
 from ..models.step import StepType, Step
-from ..util.api_host import get_web_app_url
+from ..util.api_host import get_api_url, get_web_app_url
 from ..util.host_data import HostData
 
 
@@ -44,10 +44,7 @@ class ApiV2Client(ApiV1Client):
             configuration.retries = 0
             host = self.config.testops.api.host
             self.web = get_web_app_url(host)
-            if host == 'qase.io':
-                configuration.host = f'https://api.{host}/v2'
-            else:
-                configuration.host = f'https://api-{host}/v2'
+            configuration.host = get_api_url(host, 'v2')
 
             self.client_v2 = ApiClient(configuration)
             
@@ -162,6 +159,12 @@ class ApiV2Client(ApiV1Client):
             # Hack to match old TestOps API
             if param == "":
                 result.params[key] = "empty"
+            elif not isinstance(param, str):
+                # The API accepts strings only; one int here rejects the whole batch.
+                result.params[key] = str(param)
+
+        fields = {key: value if value is None or isinstance(value, str) else str(value)
+                  for key, value in result.fields.items()}
 
         result_model_v2 = ResultCreate(
             id=result.id,
@@ -171,7 +174,7 @@ class ApiV2Client(ApiV1Client):
             execution=ResultExecution(status=result.execution.status, duration=result.execution.duration,
                                       start_time=result.execution.start_time, end_time=result.execution.end_time,
                                       stacktrace=result.execution.stacktrace, thread=result.execution.thread),
-            fields=ResultCreateFields.from_dict(result.fields),
+            fields=ResultCreateFields.from_dict(fields),
             attachments=[attach.hash for attach in attached],
             steps=steps,
             steps_type=ResultStepsType.CLASSIC,

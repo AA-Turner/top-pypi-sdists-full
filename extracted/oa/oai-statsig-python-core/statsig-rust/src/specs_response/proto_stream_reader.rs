@@ -164,6 +164,21 @@ impl<'a, R: Read> ProtoStreamReader<'a, R> {
         Ok(self.buf.split_to(required_len))
     }
 
+    pub(crate) fn validate_eof(&mut self) -> Result<(), StatsigErr> {
+        if !self.buf.is_empty()
+            || self
+                .source
+                .has_trailing_bytes()
+                .map_err(|e| read_error(self.source.read_error_label(), e))?
+        {
+            return Err(StatsigErr::ProtobufParseError(
+                "SpecsEnvelope".into(),
+                "Trailing bytes after Done".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn sample_current_buf(&self) -> String {
         let len = std::cmp::min(self.buf.len(), 100);
         let slice = &self.buf.as_ref()[..len];
@@ -217,6 +232,22 @@ enum ProtoStreamSource<'a, R: Read> {
 }
 
 impl<R: Read> ProtoStreamSource<'_, R> {
+    fn has_trailing_bytes(&mut self) -> std::io::Result<bool> {
+        fn has_byte(reader: &mut impl Read) -> std::io::Result<bool> {
+            read_retrying_interrupts(reader, &mut [0]).map(|n| n != 0)
+        }
+
+        if has_byte(self)? {
+            return Ok(true);
+        }
+        let Self::Brotli(reader) = self else {
+            return Ok(false);
+        };
+        // Brotli reports unused buffered input on the read *after* its first
+        // EOF. The response can also have bytes the decoder never buffered.
+        Ok(has_byte(reader)? || has_byte(reader.get_mut())?)
+    }
+
     const fn read_error_label(&self) -> &'static str {
         match self {
             Self::Reader(_) => "ProtobufReaderRead",
@@ -230,17 +261,20 @@ impl<R: Read> ProtoStreamSource<'_, R> {
 
 impl<R: Read> Read for ProtoStreamSource<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            let result = match self {
-                Self::Reader(reader) => reader.read(buf),
-                Self::Brotli(reader) => reader.read(buf),
-                Self::Zstd(reader) => reader.read(buf),
-                Self::Prepared(reader) => reader.read(buf),
-            };
-            match result {
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                result => return result,
-            }
+        match self {
+            Self::Reader(reader) => read_retrying_interrupts(reader, buf),
+            Self::Brotli(reader) => read_retrying_interrupts(reader, buf),
+            Self::Zstd(reader) => read_retrying_interrupts(reader, buf),
+            Self::Prepared(reader) => read_retrying_interrupts(reader, buf),
+        }
+    }
+}
+
+fn read_retrying_interrupts(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => return result,
         }
     }
 }

@@ -4,6 +4,7 @@ from typing import Union, Optional
 from typing_extensions import Literal, TypeAlias
 
 from .elemental_html_node import ElementalHTMLNode
+from .elemental_list_node import ElementalListNode
 from .elemental_meta_node import ElementalMetaNode
 from .elemental_text_node import ElementalTextNode
 from .elemental_image_node import ElementalImageNode
@@ -20,6 +21,7 @@ __all__ = [
     "UnionMember4",
     "UnionMember5",
     "UnionMember6",
+    "UnionMember7",
 ]
 
 
@@ -31,7 +33,7 @@ class UnionMember0(ElementalTextNode):
 
 class UnionMember1(ElementalMetaNode):
     """
-    The meta element contains information describing the notification that may  be used by a particular channel or provider. One important field is the title  field which will be used as the title for channels that support it.
+    The meta element contains information describing the notification that may  be used by a particular channel or provider. One important field is the title  field which will be used as the title for channels that support it. Unlike other elements, meta does not support `if`. For a conditional subject, use Handlebars in `title`, for example `{{#if data.isUrgent}}Urgent{{else}}Update{{/if}}`.
     """
 
     type: Optional[Literal["meta"]] = None
@@ -61,7 +63,16 @@ class UnionMember5(ElementalQuoteNode):
     type: Optional[Literal["quote"]] = None
 
 
-class UnionMember6(ElementalHTMLNode):
+class UnionMember6(ElementalListNode):
+    """Renders an ordered (numbered) or unordered (bulleted) list.
+
+    Each child is a `list-item`. Lists nest up to 5 levels deep.
+    """
+
+    type: Optional[Literal["list"]] = None
+
+
+class UnionMember7(ElementalHTMLNode):
     """Raw HTML string inside an Elemental document.
 
     When rendering a message, this node is turned into output only for the email channel; for other channels it produces no blocks.
@@ -71,5 +82,5 @@ class UnionMember6(ElementalHTMLNode):
 
 
 ElementalNodeNonChannel: TypeAlias = Union[
-    UnionMember0, UnionMember1, UnionMember2, UnionMember3, UnionMember4, UnionMember5, UnionMember6
+    UnionMember0, UnionMember1, UnionMember2, UnionMember3, UnionMember4, UnionMember5, UnionMember6, UnionMember7
 ]

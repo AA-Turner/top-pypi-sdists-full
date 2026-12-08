@@ -1,12 +1,17 @@
 name: Update shfmt checksums
 
+# No `paths` filter: this job is a required check and has to report on every
+# PR (see update_aqua_checksums.yml).
 on:
   pull_request:
     branches: [master]
-    paths: [setup.py]
 
 jobs:
-  update-checksums:
+  update-shfmt-checksums:
+    env:
+      # Also the loop guard below: the job reruns on its own pushed commit
+      # and must not try to commit again.
+      COMMIT_MESSAGE: Update shfmt checksums
     # Only on Renovate's mvdan/sh bumps; skips manual or fork PRs.
     if: startsWith(github.head_ref, 'renovate/mvdan-sh')
     runs-on: ubuntu-latest
@@ -21,18 +26,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           token: ${{ secrets.PAT }}
-          # Need history so the script can read setup.py at HEAD~1 to
-          # detect SHFMT_VERSION changes and reset PY_VERSION on bumps.
           ref: ${{ github.head_ref }}
-          fetch-depth: 2
 
       - name: Get last commit message
         id: get_commit_message
         # %s = subject line only; %B (full body) breaks $GITHUB_ENV on multi-line messages.
-        run: echo "commit_message=$(git log -1 --pretty=%s)" >> "$GITHUB_ENV"
+        run: echo "last_commit_message=$(git log -1 --pretty=%s)" >> "$GITHUB_ENV"
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.x'
 
@@ -44,9 +46,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python .github/workflows/update_shfmt_checksums.py
 
-      - uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d  # v7.2.0
-        if: ${{ env.commit_message != 'Apply automatic changes' }}
+      - uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c  # v7.2.1
+        if: ${{ env.last_commit_message != env.COMMIT_MESSAGE }}
         with:
+          commit_message: ${{ env.COMMIT_MESSAGE }}
           # Renovate reads the author *and* the committer of every commit on
           # its branch, and stops rebasing the PR as soon as it sees an email
           # it doesn't know. The action would otherwise take the author from

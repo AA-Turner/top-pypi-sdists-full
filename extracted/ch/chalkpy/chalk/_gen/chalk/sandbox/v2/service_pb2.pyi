@@ -41,6 +41,19 @@ class SandboxSortOrder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SANDBOX_SORT_ORDER_DESC: _ClassVar[SandboxSortOrder]
     SANDBOX_SORT_ORDER_ASC: _ClassVar[SandboxSortOrder]
 
+class CredentialRefreshState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    CREDENTIAL_REFRESH_STATE_UNSPECIFIED: _ClassVar[CredentialRefreshState]
+    CREDENTIAL_REFRESH_STATE_PENDING: _ClassVar[CredentialRefreshState]
+    CREDENTIAL_REFRESH_STATE_ACTIVE: _ClassVar[CredentialRefreshState]
+    CREDENTIAL_REFRESH_STATE_SUPERSEDED: _ClassVar[CredentialRefreshState]
+    CREDENTIAL_REFRESH_STATE_FAILED: _ClassVar[CredentialRefreshState]
+
+class VolumeCommitPolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    VOLUME_COMMIT_POLICY_UNSPECIFIED: _ClassVar[VolumeCommitPolicy]
+    VOLUME_COMMIT_POLICY_ABANDON: _ClassVar[VolumeCommitPolicy]
+
 class SandboxResourceKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     SANDBOX_RESOURCE_KIND_UNSPECIFIED: _ClassVar[SandboxResourceKind]
@@ -66,6 +79,13 @@ SANDBOX_SORT_COLUMN_CREATED_AT: SandboxSortColumn
 SANDBOX_SORT_ORDER_UNSPECIFIED: SandboxSortOrder
 SANDBOX_SORT_ORDER_DESC: SandboxSortOrder
 SANDBOX_SORT_ORDER_ASC: SandboxSortOrder
+CREDENTIAL_REFRESH_STATE_UNSPECIFIED: CredentialRefreshState
+CREDENTIAL_REFRESH_STATE_PENDING: CredentialRefreshState
+CREDENTIAL_REFRESH_STATE_ACTIVE: CredentialRefreshState
+CREDENTIAL_REFRESH_STATE_SUPERSEDED: CredentialRefreshState
+CREDENTIAL_REFRESH_STATE_FAILED: CredentialRefreshState
+VOLUME_COMMIT_POLICY_UNSPECIFIED: VolumeCommitPolicy
+VOLUME_COMMIT_POLICY_ABANDON: VolumeCommitPolicy
 SANDBOX_RESOURCE_KIND_UNSPECIFIED: SandboxResourceKind
 SANDBOX_RESOURCE_KIND_NOTEBOOK: SandboxResourceKind
 SANDBOX_RESOURCE_KIND_CHALKCOMPUTE_FUNCTION: SandboxResourceKind
@@ -269,19 +289,52 @@ class ResumeSandboxResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class RefreshSandboxCredentialsRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class RefreshSandboxCredentialsResponse(_message.Message):
+    __slots__ = ("revision",)
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    revision: str
+    def __init__(self, revision: _Optional[str] = ...) -> None: ...
+
+class GetSandboxCredentialRefreshStatusRequest(_message.Message):
+    __slots__ = ("id", "revision")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    revision: str
+    def __init__(self, id: _Optional[str] = ..., revision: _Optional[str] = ...) -> None: ...
+
+class GetSandboxCredentialRefreshStatusResponse(_message.Message):
+    __slots__ = ("state", "error_message")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    state: CredentialRefreshState
+    error_message: str
+    def __init__(
+        self, state: _Optional[_Union[CredentialRefreshState, str]] = ..., error_message: _Optional[str] = ...
+    ) -> None: ...
+
 class TerminateSandboxRequest(_message.Message):
-    __slots__ = ("id", "grace_period", "ids")
+    __slots__ = ("id", "grace_period", "ids", "volume_commit_policy")
     ID_FIELD_NUMBER: _ClassVar[int]
     GRACE_PERIOD_FIELD_NUMBER: _ClassVar[int]
     IDS_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_COMMIT_POLICY_FIELD_NUMBER: _ClassVar[int]
     id: str
     grace_period: _duration_pb2.Duration
     ids: _containers.RepeatedScalarFieldContainer[str]
+    volume_commit_policy: VolumeCommitPolicy
     def __init__(
         self,
         id: _Optional[str] = ...,
         grace_period: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
         ids: _Optional[_Iterable[str]] = ...,
+        volume_commit_policy: _Optional[_Union[VolumeCommitPolicy, str]] = ...,
     ) -> None: ...
 
 class TerminateSandboxResponse(_message.Message):

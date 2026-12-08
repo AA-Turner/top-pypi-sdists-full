@@ -37,7 +37,6 @@ use super::writer::CloudflareWriter;
 #[derive(Default)]
 pub struct CloudflareKvBuilder {
     pub(super) config: CloudflareKvConfig,
-    pub(super) default_ttl: Option<Duration>,
 }
 
 impl Debug for CloudflareKvBuilder {
@@ -77,7 +76,7 @@ impl CloudflareKvBuilder {
     ///
     /// If set, we will specify `EX` for write operations.
     pub fn default_ttl(mut self, ttl: Duration) -> Self {
-        self.default_ttl = Some(ttl);
+        self.config.default_ttl = Some(ttl);
         self
     }
 
@@ -97,23 +96,18 @@ impl Builder for CloudflareKvBuilder {
     type Config = CloudflareKvConfig;
 
     fn build(self) -> Result<impl Service> {
-        let default_ttl = match self.default_ttl {
-            Some(ttl) => Some(ttl),
-            None => self
-                .config
-                .default_ttl
-                .map(signed_duration_to_duration)
-                .transpose()?,
+        let Some(api_token) = self.config.api_token else {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "api_token is required",
+            ));
         };
-        let api_token = match &self.config.api_token {
-            Some(api_token) => format_authorization_by_bearer(api_token)?,
-            None => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "api_token is required",
-                ));
-            }
-        };
+        if api_token.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "can't build authorization header with empty token",
+            ));
+        }
 
         let Some(account_id) = self.config.account_id.clone() else {
             return Err(Error::new(
@@ -130,7 +124,7 @@ impl Builder for CloudflareKvBuilder {
         };
 
         // Validate default TTL is at least 60 seconds if specified
-        if let Some(ttl) = default_ttl
+        if let Some(ttl) = self.config.default_ttl
             && ttl < Duration::from_secs(60)
         {
             return Err(Error::new(
@@ -149,39 +143,30 @@ impl Builder for CloudflareKvBuilder {
 
         Ok(CloudflareKvBackend {
             core: Arc::new(CloudflareKvCore {
-                api_token,
+                signer: CloudflareKvCore::new_signer(api_token),
                 account_id,
                 namespace_id,
-                expiration_ttl: default_ttl,
+                expiration_ttl: self.config.default_ttl,
                 info: ServiceInfo::new(CLOUDFLARE_KV_SCHEME, &root, ""),
-                capability: Capability {
-                    create_dir: true,
-
-                    stat: true,
-                    stat_with_if_match: true,
-                    stat_with_if_none_match: true,
-                    stat_with_if_modified_since: true,
-                    stat_with_if_unmodified_since: true,
-
-                    read: true,
-                    read_with_if_match: true,
-                    read_with_if_none_match: true,
-                    read_with_if_modified_since: true,
-                    read_with_if_unmodified_since: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_total_max_size: Some(25 * 1024 * 1024),
-
-                    list: true,
-                    list_with_limit: true,
-                    list_with_recursive: true,
-
-                    delete: true,
-                    delete_max_size: Some(10000),
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_create_dir(true)
+                    .with_stat(true)
+                    .with_stat_with_if_match(true)
+                    .with_stat_with_if_none_match(true)
+                    .with_stat_with_if_modified_since(true)
+                    .with_stat_with_if_unmodified_since(true)
+                    .with_read(true)
+                    .with_read_with_if_match(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_total_max_size(Some(25 * 1024 * 1024))
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_delete(true)
+                    .with_delete_max_size(Some(10000)),
             }),
         })
     }
@@ -208,32 +193,25 @@ impl Service for CloudflareKvBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
         path: &str,
         _args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        let path = build_abs_path(&self.core.info.root(), path);
-
-        if path == build_abs_path(&self.core.info.root(), "") {
+        if path == "/" || path.is_empty() {
             return Ok(RpCreateDir::default());
         }
 
-        // Split path into segments and create directories for each level
-        let segments: Vec<&str> = path
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .split('/')
-            .collect();
-
-        // Create each directory level
-        let mut current_path = String::from("/");
-        for segment in segments {
-            // Build the current directory path
-            if !current_path.ends_with('/') {
-                current_path.push('/');
-            }
+        let mut current_path = build_absolute_path(&self.core.info.root(), "/");
+        for segment in path.trim_end_matches('/').split('/') {
             current_path.push_str(segment);
             current_path.push('/');
 
@@ -246,45 +224,62 @@ impl Service for CloudflareKvBackend {
             };
 
             // Set the directory entry
-            self.core
+            let resp = self
+                .core
                 .set(ctx, &current_path, Buffer::new(), cf_kv_metadata)
                 .await?;
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("WriteValue")),
+                    resp,
+                ));
+            }
         }
 
         Ok(RpCreateDir::default())
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        let path = build_abs_path(&self.core.info.root(), path);
-        let new_path = path.trim_end_matches('/');
+        let path = build_absolute_path(&self.core.info.root(), path);
+        let resp = self.core.metadata(ctx, &path).await?;
 
-        let resp = self.core.metadata(ctx, new_path).await?;
-
-        // Handle non-OK response
         if resp.status() != StatusCode::OK {
-            // Special handling for potential directory paths
-            if path.ends_with('/') && resp.status() == StatusCode::NOT_FOUND {
-                // Try listing the path to check if it's a directory
+            if path.ends_with('/')
+                && resp.status() == StatusCode::NOT_FOUND
+                && !args.is_conditional()
+            {
                 let list_resp = self.core.list(ctx, &path, None, None).await?;
 
-                if list_resp.status() == StatusCode::OK {
-                    let list_body = list_resp.into_body();
-                    let list_result: CfKvListResponse = serde_json::from_reader(list_body.reader())
-                        .map_err(new_json_deserialize_error)?;
-
-                    // If listing returns results, treat as directory
-                    if let Some(entries) = list_result.result
-                        && !entries.is_empty()
-                    {
-                        return Ok(RpStat::new(MetadataBuilder::dir().build()));
-                    }
-
-                    // Empty or no results means not found
-                    return Err(Error::new(
-                        ErrorKind::NotFound,
-                        "key not found in CloudFlare KV",
+                if list_resp.status() != StatusCode::OK {
+                    return Err(parse_error(
+                        ErrorContext::new(ServiceOperation("ListKeys")),
+                        list_resp,
                     ));
                 }
+
+                let list_body = list_resp.clone().into_body();
+                let list_result: CfKvListResponse = serde_json::from_reader(list_body.reader())
+                    .map_err(new_json_deserialize_error)?;
+
+                if !list_result.success {
+                    return Err(parse_error(
+                        ErrorContext::new(ServiceOperation("ListKeys")),
+                        list_resp,
+                    ));
+                }
+
+                // If listing returns results, treat as directory
+                if let Some(entries) = list_result.result
+                    && !entries.is_empty()
+                {
+                    return Ok(RpStat::new(MetadataBuilder::dir().build()));
+                }
+
+                // Empty or no results means not found
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "key not found in CloudFlare KV",
+                ));
             }
 
             // For all other error cases, parse the error response
@@ -392,7 +387,7 @@ impl Service for CloudflareKvBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: oio::OneShotWriter<CloudflareWriter> = {
-            let path = build_abs_path(&self.core.info.root(), path);
+            let path = build_absolute_path(&self.core.info.root(), path);
             let writer = CloudflareWriter::new(self.core.clone(), ctx.clone(), path);
 
             let w = oio::OneShotWriter::new(writer);
@@ -407,7 +402,7 @@ impl Service for CloudflareKvBackend {
         let output: oio::BatchDeleter<CloudflareKvDeleter> = {
             Ok(oio::BatchDeleter::new(
                 CloudflareKvDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -416,7 +411,7 @@ impl Service for CloudflareKvBackend {
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let output: oio::PageLister<CloudflareKvLister> = {
-            let path = build_abs_path(&self.core.info.root(), path);
+            let path = build_absolute_path(&self.core.info.root(), path);
 
             let limit = match args.limit() {
                 Some(limit) => {
@@ -480,5 +475,251 @@ impl Service for CloudflareKvBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use futures::stream;
+    use http::Response;
+
+    use super::*;
+
+    struct SequenceTransport {
+        responses: Mutex<VecDeque<(StatusCode, String)>>,
+        requests: Arc<Mutex<Vec<http::Uri>>>,
+    }
+
+    impl SequenceTransport {
+        fn new(responses: Vec<(StatusCode, &str)>) -> Self {
+            Self {
+                responses: Mutex::new(
+                    responses
+                        .into_iter()
+                        .map(|(status, body)| (status, body.to_string()))
+                        .collect(),
+                ),
+                requests: Arc::default(),
+            }
+        }
+    }
+
+    impl HttpTransport for SequenceTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            self.requests.lock().unwrap().push(req.uri().clone());
+            let (status, body_str) = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected extra HTTP request");
+            let body = Buffer::from(body_str);
+            let len = body.len() as u64;
+            Response::builder()
+                .status(status)
+                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .map_err(new_request_build_error)
+        }
+    }
+
+    fn test_backend() -> CloudflareKvBackend {
+        CloudflareKvBackend {
+            core: Arc::new(CloudflareKvCore {
+                signer: CloudflareKvCore::new_signer("test-token"),
+                account_id: "acc123".to_string(),
+                namespace_id: "ns456".to_string(),
+                expiration_ttl: None,
+                info: ServiceInfo::new(CLOUDFLARE_KV_SCHEME, "/", ""),
+                capability: Capability::default(),
+            }),
+        }
+    }
+
+    #[test]
+    fn build_validates_the_effective_default_ttl() -> Result<()> {
+        let config = CloudflareKvConfig::from_iter(
+            [
+                ("api_token", "test-token"),
+                ("account_id", "acc123"),
+                ("namespace_id", "ns456"),
+                ("default_ttl", "59s"),
+            ]
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+        )?;
+
+        let error = config
+            .clone()
+            .into_builder()
+            .build()
+            .expect_err("TTL below 60s");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains("at least 60 seconds"));
+        let _ = config
+            .clone()
+            .into_builder()
+            .default_ttl(Duration::from_secs(60))
+            .build()?;
+
+        let error = config
+            .into_builder()
+            .default_ttl(Duration::from_secs(60))
+            .default_ttl(Duration::ZERO)
+            .build()
+            .expect_err("explicit zero TTL");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains("at least 60 seconds"));
+        Ok(())
+    }
+
+    #[test]
+    fn backend_debug_redacts_api_token() {
+        let sentinel = "cfkv-backend-secret-token";
+        let builder = CloudflareKvBuilder::default()
+            .api_token(sentinel)
+            .account_id("acc123")
+            .namespace_id("ns456");
+        assert!(!format!("{builder:?}").contains(sentinel));
+
+        let backend = builder.build().unwrap();
+        assert!(!format!("{backend:?}").contains(sentinel));
+    }
+
+    #[tokio::test]
+    async fn create_dir_propagates_http_errors() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let backend = test_backend();
+
+            let ctx_500 = OperationContext::default().with_http_transport(HttpTransporter::new(
+                SequenceTransport::new(vec![(StatusCode::INTERNAL_SERVER_ERROR, "server error")]),
+            ));
+            let err_500 = backend
+                .create_dir(&ctx_500, "a/b/", OpCreateDir::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err_500.kind(), ErrorKind::Unexpected);
+            assert!(err_500.is_temporary());
+
+            let ctx_403 = OperationContext::default().with_http_transport(HttpTransporter::new(
+                SequenceTransport::new(vec![(StatusCode::FORBIDDEN, "forbidden")]),
+            ));
+            let err_403 = backend
+                .create_dir(&ctx_403, "a/", OpCreateDir::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err_403.kind(), ErrorKind::PermissionDenied);
+            assert!(err_403.is_temporary());
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stat_separates_file_and_directory_prefix() -> Result<()> {
+        let transport = SequenceTransport::new(vec![
+            (
+                StatusCode::OK,
+                r#"{"success":true,"result":{"etag":"file","last_modified":"2026-01-01T00:00:00Z","content_length":4,"is_dir":false}}"#,
+            ),
+            (StatusCode::NOT_FOUND, "no marker"),
+            (
+                StatusCode::OK,
+                r#"{"success":true,"result":[{"name":"root/a/b","metadata":{"etag":"child","last_modified":"2026-01-01T00:00:00Z","content_length":1,"is_dir":false}}]}"#,
+            ),
+            (StatusCode::NOT_FOUND, "no marker"),
+            (StatusCode::OK, r#"{"success":true,"result":[]}"#),
+            (StatusCode::OK, ""),
+            (StatusCode::OK, ""),
+        ]);
+        let requests = transport.requests.clone();
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+        let mut backend = test_backend();
+        let core = Arc::get_mut(&mut backend.core).unwrap();
+        core.info = core.info.with_root("/root/");
+        for root in ["", "/"] {
+            backend.create_dir(&ctx, root, OpCreateDir::new()).await?;
+        }
+        assert!(requests.lock().unwrap().is_empty());
+        let op = Operator::from_parts(ctx, Arc::new(backend));
+
+        assert!(op.stat("a").await?.is_file());
+        assert!(op.stat("a/").await?.is_dir());
+        assert_eq!(op.stat("a/").await.unwrap_err().kind(), ErrorKind::NotFound);
+        op.create_dir("new/child/").await?;
+
+        let requests = requests.lock().unwrap();
+        let paths: Vec<_> = requests
+            .iter()
+            .map(|uri| uri.path().split_once("/ns456").unwrap().1)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/metadata/root/a",
+                "/metadata/root/a/",
+                "/keys",
+                "/metadata/root/a/",
+                "/keys",
+                "/values/root/new/",
+                "/values/root/new/child/",
+            ]
+        );
+        for request in [&requests[2], &requests[4]] {
+            assert!(request.query().unwrap().ends_with("prefix=root/a/"));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stat_dir_propagates_fallback_list_errors() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let backend = test_backend();
+
+            let ctx_500 = OperationContext::default().with_http_transport(HttpTransporter::new(
+                SequenceTransport::new(vec![
+                    (StatusCode::NOT_FOUND, "not found"),
+                    (StatusCode::INTERNAL_SERVER_ERROR, "list failed"),
+                ]),
+            ));
+            let err_500 = backend
+                .stat(&ctx_500, "dir/", OpStat::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err_500.kind(), ErrorKind::Unexpected);
+            assert!(err_500.is_temporary());
+
+            let ctx_429 = OperationContext::default().with_http_transport(HttpTransporter::new(
+                SequenceTransport::new(vec![
+                    (StatusCode::NOT_FOUND, "not found"),
+                    (StatusCode::TOO_MANY_REQUESTS, "rate limited"),
+                ]),
+            ));
+            let err_429 = backend
+                .stat(&ctx_429, "dir/", OpStat::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err_429.kind(), ErrorKind::Unexpected);
+            assert!(!err_429.is_temporary());
+
+            let ctx_false = OperationContext::default().with_http_transport(HttpTransporter::new(
+                SequenceTransport::new(vec![
+                    (StatusCode::NOT_FOUND, "not found"),
+                    (
+                        StatusCode::OK,
+                        r#"{"success":false,"result":null,"errors":[{"code":10000}]}"#,
+                    ),
+                ]),
+            ));
+            let err_false = backend
+                .stat(&ctx_false, "dir/", OpStat::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err_false.kind(), ErrorKind::PermissionDenied);
+        })
+        .await
+        .unwrap();
     }
 }

@@ -109,7 +109,7 @@ LinkCreateResponse = _g.PostV31ConnectedAccountsLinkResponse
 # ---- link request models (1) ----
 LinkCreateBody = _g.PostV31ConnectedAccountsLinkBody
 
-# ---- toolkits responses (8) ----
+# ---- toolkits responses (9) ----
 ToolkitRetrieveResponse = _g.GetV31ToolkitsBySlugResponse
 ToolkitListResponse = _g.GetV31ToolkitsResponse
 ToolkitListScopesResponse = _g.ListToolkitScopesResponse
@@ -117,15 +117,17 @@ ToolkitRecommendScopesResponse = _g.RecommendToolkitScopesResponse
 ToolkitRetrieveCategoriesResponse = _g.GetV31ToolkitsCategoriesResponse
 ToolkitRetrieveChangelogResponse = _g.GetV31ToolkitsChangelogResponse
 ToolkitRetrieveMultiResponse = _g.PostV31ToolkitsMultiResponse
+ToolkitRetrieveScopesCoverageResponse = _g.GetToolkitScopeCoverageResponse
 ToolkitRetrieveScopesGrantContextResponse = _g.RecommendToolkitScopesGrantContextResponse
 
-# ---- toolkits request models (7) ----
+# ---- toolkits request models (8) ----
 ToolkitRetrieveQuery = _g.GetV31ToolkitsBySlugQuery
 ToolkitListQuery = _g.GetV31ToolkitsQuery
 ToolkitListScopesQuery = _g.ListToolkitScopesQuery
 ToolkitRecommendScopesBody = _g.RecommendToolkitScopesBody
 ToolkitRetrieveChangelogQuery = _g.GetV31ToolkitsChangelogQuery
 ToolkitRetrieveMultiBody = _g.PostV31ToolkitsMultiBody
+ToolkitRetrieveScopesCoverageBody = _g.GetToolkitScopeCoverageBody
 ToolkitRetrieveScopesGrantContextQuery = _g.RecommendToolkitScopesGrantContextQuery
 
 # ---- auth_configs responses (6) ----
@@ -428,6 +430,7 @@ __all__ = [
     "ToolkitRetrieveCategoriesResponse",
     "ToolkitRetrieveChangelogResponse",
     "ToolkitRetrieveMultiResponse",
+    "ToolkitRetrieveScopesCoverageResponse",
     "ToolkitRetrieveScopesGrantContextResponse",
     "ToolkitRetrieveQuery",
     "ToolkitListQuery",
@@ -435,6 +438,7 @@ __all__ = [
     "ToolkitRecommendScopesBody",
     "ToolkitRetrieveChangelogQuery",
     "ToolkitRetrieveMultiBody",
+    "ToolkitRetrieveScopesCoverageBody",
     "ToolkitRetrieveScopesGrantContextQuery",
     "AuthConfigCreateResponse",
     "AuthConfigRetrieveResponse",

@@ -583,7 +583,6 @@ class TestOpenIssues(unittest.TestCase):
     def test_croatian_desetak_before_a_scale_word(self):
         self.assertEqual(read("desetak milijuna", "hr"), [])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/239")
     def test_ukrainian_quadrillion(self):
         self.assertEqual(read("один квадрильйон", "uk"), [("один квадрильйон", "1000000000000000", C)])
 
@@ -595,11 +594,9 @@ class TestOpenIssues(unittest.TestCase):
     def test_slovene_enih_is_some(self):
         self.assertEqual(read("pri enih ljudeh", "sl"), [])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/264")
     def test_slovak_dvojsty_is_200th(self):
         self.assertEqual(read("dvojstý", "sk"), [("dvojstý", "200", O)])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/264")
     def test_slovak_millionth(self):
         self.assertEqual(read("miliónty", "sk"), [("miliónty", "1000000", O)])
 

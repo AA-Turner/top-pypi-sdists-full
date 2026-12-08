@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
+use crate::run_output::models::{RecallBatch, RecallRecord};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::claim_next_run::claim_next_run;
 use crate::runs::main::execution::publish_run_recall::publish_run_recall;
 use crate::runs::models::{
-    NodeOutcome, RecallBatch, RecallRecord, RunAuthority, RunChange, RunChangeRequest, RunClaim,
-    RunOutcome,
+    NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunClaim, RunOutcome,
 };
 use crate::runs::tests::helpers::snapshot;
 use crate::scheduler::models::SchedulerLease;
@@ -202,6 +202,7 @@ async fn finish_reporting(
     changes.push(RunChange::Finished {
         outcome: run_outcome,
         reason: "synthetic child completed".into(),
+        reason_code: None,
         exit_code: Some(0),
     });
     for change in changes {
@@ -341,7 +342,8 @@ pub(crate) async fn member_reactions(
     }
     let runs = crate::runs::main::listings::list_runs::list_runs(store, scope, 100)
         .await
-        .expect("runs");
+        .expect("runs")
+        .runs;
     let unclaimed: Vec<&str> = ["marts_job", "inventory_job"]
         .into_iter()
         .filter(|member| !reactions.contains_key(*member))

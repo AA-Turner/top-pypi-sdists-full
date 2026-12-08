@@ -4,13 +4,25 @@ from typing import Any, BinaryIO, Iterator, List, Optional
 from PIL.Image import Image as PILImage
 
 from pdfreader import (
+    AcroForm,
+    Attachment,
+    AttachmentCheck,
+    AttachmentError,
+    AttachmentLimitError,
+    AttachmentList,
+    AttachmentSource,
+    CollectionEntry,
+    CollectionField,
+    FormField,
     CacheLimits,
     ImageConversionError,
     IndexFormatError,
     PDFDocument,
     PDFException,
     PersistentIndexError,
+    Portfolio,
     SimplePDFViewer,
+    Signature,
     UnknownGlyphError,
 )
 from pdfreader.codecs import GlyphDiagnostic, GlyphInfo
@@ -44,6 +56,58 @@ def inspect_document(stream: BinaryIO) -> None:
         page.MediaBox
     document.page(1)
     document.cache_statistics["resolved_objects"]
+    for signature in document.signatures:
+        describe_signature(signature)
+    form = document.form
+    if form is not None:
+        describe_form(form)
+    for field in document.form_fields:
+        describe_field(field)
+
+
+def describe_signature(signature: Signature) -> Optional[str]:
+    if signature.byte_range_valid and not signature.covers_whole_file:
+        trailing: Optional[int] = signature.trailing_bytes
+        return "{} bytes follow the signed range".format(trailing)
+    if signature.has_certificate and signature.signing_time is not None:
+        return signature.signing_time.isoformat()
+    return signature.name
+
+
+def describe_form(form: AcroForm) -> Optional[FormField]:
+    if form.has_xfa or form.need_appearances:
+        return None
+    return form.get("applicant.email")
+
+
+def describe_field(field: FormField) -> Optional[str]:
+    if field.field_type == "checkbox" and field.checked:
+        return ",".join(field.export_values)
+    if field.field_type in ("combo", "list"):
+        return ",".join(option.label for option in field.options)
+    if field.required and not field.read_only and field.widgets:
+        page: Optional[int] = field.widgets[0].page_number
+        return "page {}".format(page)
+    return field.name if isinstance(field.value, str) else None
+
+
+def list_attachments(document: PDFDocument) -> Optional[str]:
+    found: AttachmentList = document.attachments
+    first: Attachment = found[0]
+    for item in found:
+        if item.has_embedded_data:
+            check: AttachmentCheck = item.check(max_bytes=1024)
+            data: bytes = item.read(max_bytes=None)
+            size: Optional[int] = item.declared_size
+            source: AttachmentSource = item.sources[0]
+            entry: Optional[CollectionEntry] = item.collection_item[0] if item.collection_item else None
+            if check.size_matches is False or size is None or entry is not None or source.kind or data:
+                return item.name
+    portfolio: Optional[Portfolio] = document.portfolio
+    if portfolio is not None:
+        field: CollectionField = portfolio.schema[0]
+        return field.key
+    return None
 
 
 def extract_text(stream: BinaryIO) -> Iterator[str]:
@@ -85,6 +149,10 @@ def classify_failure(error: Exception) -> str:
         return "index"
     if isinstance(error, ImageConversionError):
         return "image"
+    if isinstance(error, AttachmentLimitError):
+        return "attachment-limit"
+    if isinstance(error, AttachmentError):
+        return "attachment"
     if isinstance(error, PDFException):
         return str(error.context)
     return "other"
@@ -99,6 +167,8 @@ def inspect_objects(stream: Stream, image: Image, operator: Operator) -> int:
     data: bytes = stream.filtered
     width: Any = image.Width
     pil: PILImage = image.to_Pillow()
+    rgba: PILImage = image.to_Pillow(apply_mask=True)
+    rgba.size
     pil.size
     name: str = operator.name
     args: List[Any] = operator.args

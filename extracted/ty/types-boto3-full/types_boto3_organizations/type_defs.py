@@ -186,6 +186,8 @@ __all__ = (
     "PutResourcePolicyResponseTypeDef",
     "RegisterDelegatedAdministratorRequestTypeDef",
     "RemoveAccountFromOrganizationRequestTypeDef",
+    "ResendOneTimePasscodeRequestTypeDef",
+    "ResendOneTimePasscodeResponseTypeDef",
     "ResourcePolicySummaryTypeDef",
     "ResourcePolicyTypeDef",
     "ResponseMetadataTypeDef",
@@ -209,6 +211,7 @@ __all__ = (
 
 class AcceptHandshakeRequestTypeDef(TypedDict):
     HandshakeId: str
+    OneTimePasscode: NotRequired[str]
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -595,6 +598,10 @@ class RemoveAccountFromOrganizationRequestTypeDef(TypedDict):
     AccountId: str
 
 
+class ResendOneTimePasscodeRequestTypeDef(TypedDict):
+    ResourceId: str
+
+
 class ResourcePolicySummaryTypeDef(TypedDict):
     Id: NotRequired[str]
     Arn: NotRequired[str]
@@ -628,6 +635,11 @@ class UpdateResponsibilityTransferRequestTypeDef(TypedDict):
 
 
 class EmptyResponseMetadataTypeDef(TypedDict):
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ResendOneTimePasscodeResponseTypeDef(TypedDict):
+    PasscodesRemaining: int
     ResponseMetadata: ResponseMetadataTypeDef
 
 

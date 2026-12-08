@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.18
+Version: 2.32.19
 Summary: Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI.
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team
@@ -28,7 +28,7 @@ Requires-Dist: typer>=0.25.0
 Requires-Dist: dulwich>=1.2.15
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: asyncer>=0.0.17
-Requires-Dist: grippo>=0.3.1,<0.4
+Requires-Dist: grippo>=0.4,<0.5
 Requires-Dist: fastapi>=0.142.2 ; extra == 'api'
 Requires-Dist: pydantic>=2.14.4 ; extra == 'api'
 Requires-Dist: typer>=0.25.0 ; extra == 'cli'
@@ -60,7 +60,6 @@ Requires-Dist: sphinx>=9.1.0,<10 ; extra == 'docs'
 Requires-Dist: sphinx-rtd-theme>=3.0.0 ; extra == 'docs'
 Requires-Dist: myst-parser>=5.0.0 ; extra == 'docs'
 Requires-Dist: sphinx-autobuild>=2025.8.25 ; extra == 'docs'
-Requires-Dist: common-expression-language>=0.10.0 ; extra == 'expression'
 Requires-Dist: httpx>=0.28.0 ; extra == 'http'
 Requires-Dist: stamina>=26.1.0 ; extra == 'http'
 Requires-Dist: confluent-kafka>=2.16.2 ; extra == 'kafka'
@@ -134,7 +133,7 @@ It is built for APIs, orchestrators, CLI tools and integration glue. For the hot
 ## What it gives you
 
 - A seven-layer config cascade, from CLI flags and env vars down to YAML and defaults, that reads the same in a laptop shell and a Kubernetes pod.
-- Structured logs, JSON in a container and readable text at a terminal. Credentials, tokens and keys are masked, and so are cards, IBANs, emails and phone numbers, and Australian ABN, ACN, TFN and Medicare numbers where a keyword names them. TRACE records skip the scrubber by default.
+- Structured logs, JSON in a container and readable text at a terminal. Credentials, tokens and keys are masked, and so are cards, IBANs, emails and phone numbers. TRACE records skip the scrubber by default.
 - `ServiceApp`: subclass it and get `run`, `version`, `config-check` and `generate-artefacts`, with config and logging started for you, and metrics as well once `scalo[metrics]` is installed.
 - `/livez` and `/readyz` on an observability port kept apart from your application's port.
 - With the `metrics` extra, Prometheus and OpenTelemetry metrics, process and container gauges included, scraped from `/metrics` on the same port. Without a metrics manager that path answers 404.

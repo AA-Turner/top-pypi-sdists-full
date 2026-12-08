@@ -6,9 +6,11 @@ from customerio.api import (
     SendPushRequest,
     SendSMSRequest,
     SendWhatsAppRequest,
+    TriggerBroadcastRequest,
 )
 from customerio.client import Client
 from customerio.client_base import CustomerIOException, KeyCapabilityError
+from customerio.pipelines import PipelinesClient
 from customerio.regions import Regions
 from customerio.track import CustomerIO
 
@@ -18,6 +20,7 @@ __all__ = [
     "CustomerIO",
     "CustomerIOException",
     "KeyCapabilityError",
+    "PipelinesClient",
     "Regions",
     "SendEmailRequest",
     "SendInAppRequest",
@@ -25,4 +28,5 @@ __all__ = [
     "SendPushRequest",
     "SendSMSRequest",
     "SendWhatsAppRequest",
+    "TriggerBroadcastRequest",
 ]

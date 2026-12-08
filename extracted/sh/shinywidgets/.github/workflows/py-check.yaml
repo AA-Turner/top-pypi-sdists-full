@@ -8,7 +8,6 @@ on:
       - "tests/**/*"
       - "Makefile"
       - "pyproject.toml"
-      - "uv.lock"
       - ".github/workflows/py-check.yaml"
   pull_request:
     paths:
@@ -16,7 +15,6 @@ on:
       - "tests/**/*"
       - "Makefile"
       - "pyproject.toml"
-      - "uv.lock"
       - ".github/workflows/py-check.yaml"
   workflow_dispatch:
 
@@ -24,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  UV_VERSION: "0.9.x"
+  UV_VERSION: "0.13.x"
 
 jobs:
   py-test:
@@ -32,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +41,11 @@ jobs:
         uses: astral-sh/setup-uv@v6.1.0
         with:
           version: ${{ env.UV_VERSION }}
+          # Cache the uv environment across runs (keyed on uv.lock). Mainly
+          # protects against repeated source builds of packages without
+          # wheels for the newest Pythons (e.g. duckdb)
+          enable-cache: true
+          cache-suffix: ${{ matrix.python-version }}
 
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
@@ -51,10 +54,10 @@ jobs:
         run: uv sync --python ${{ matrix.python-version }} --all-groups
 
       - name: Check formatting
-        run: make py-check-format
+        run: make check-format
 
       - name: Check types
-        run: make py-check-types
+        run: make check-types
 
       - name: Run unit tests (coverage)
         if: matrix.python-version == '3.12'
@@ -62,7 +65,13 @@ jobs:
 
       - name: Run unit tests
         if: matrix.python-version != '3.12'
-        run: make py-check-tests
+        run: make check-tests
+
+      # reactable stays out of the shared test groups (see REACTABLE_OVERLAY
+      # in the Makefile), so its unit tests get their own step
+      - name: Run reactable unit tests
+        if: matrix.python-version == '3.12'
+        run: make test-reactable
 
       - name: Upload coverage artifact
         if: matrix.python-version == '3.12'
@@ -71,6 +80,45 @@ jobs:
           name: coverage-xml
           path: coverage.xml
 
-      - name: Run Playwright tests
-        if: matrix.python-version == '3.12'
-        run: make test-playwright
+  # Playwright runs in its own job (rather than inside `py-test (3.12)`) so it
+  # overlaps with the unit tests, and sharded 4 ways x 3 xdist workers each
+  # (the `py-shiny` pattern) to keep wall-clock around 5 minutes.
+  py-playwright:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6.1.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-suffix: playwright
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --python 3.12 --all-groups
+
+      - name: Run Playwright tests (shard ${{ matrix.shard }}/4)
+        # Healthy shards finish in ~5 minutes; kill stragglers quickly
+        timeout-minutes: 10
+        # Retry failures twice: several browser tests flake in CI only (e.g.,
+        # waiting on a slow remote basemap), and a flake shouldn't fail main
+        run: make test-playwright PYTEST_PLAYWRIGHT_ARGS="--num-shards 4 --shard-id ${{ matrix.shard }} -n 3 --reruns 2 --reruns-delay 5"
+
+      # reactable needs its own dependency overlay (see REACTABLE_OVERLAY in
+      # the Makefile), which would break other widgets' nbextension lookup if
+      # applied to the whole suite -- so its tests run apart, once (shard 0)
+      - name: Run reactable Playwright tests
+        if: matrix.shard == 0
+        timeout-minutes: 10
+        run: make test-playwright-reactable PYTEST_PLAYWRIGHT_ARGS="-n 3"

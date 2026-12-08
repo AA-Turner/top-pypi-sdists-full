@@ -13,6 +13,8 @@ from query_cache_common.models.base import BaseSerDeModel
 class ExtractTableReferencesRequest(BaseSerDeModel):
     dialect: str
     sqls: t.List[str] = field(default_factory=list)
+    default_catalog: str = ""
+    default_schema: t.Optional[str] = None
 
 
 @proto_dataclass(sql_analysis_service_pb2.TableReference)
@@ -25,6 +27,7 @@ class TableReference(BaseSerDeModel):
 class SqlTableReferences(BaseSerDeModel):
     parsed: bool
     references: t.List[TableReference] = field(default_factory=list)
+    unresolved_references: t.List[str] = field(default_factory=list)
 
 
 @proto_dataclass(sql_analysis_service_pb2.ExtractTableReferencesResponse)

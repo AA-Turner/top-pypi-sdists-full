@@ -20,6 +20,9 @@ from query_cache_common.models.services import (
     clone_service_models,
     sql_service_models,
 )
+from query_cache_common.models.services.sql_analysis_service_models import (
+    ExtractTableReferencesRequest,
+)
 from sqlglot.errors import SqlglotError
 
 from dbt_state import events
@@ -152,11 +155,13 @@ class StateRequestSubmitter:
                 )
                 view_traversal_duration_ms = int((perf_counter() - view_traversal_start) * 1000)
 
-                # Non-table references (e.g. Snowflake user/table stages, table-valued functions) were skipped, so
-                # nothing can check their freshness. A source with a freshness override is never expanded,
-                # so reaching one here means no override covers it. Run without state rather than risk
-                # reusing a model whose upstream data changed
-                if traversal_result.unsupported_references:
+                # Non-table references (e.g. Snowflake user/table stages, table-valued functions) aren't tracked
+                # by the traversal. If the references cannot all be resolved to tables, run without State.
+                # A source with a freshness override is never expanded, so reaching one here means no override covers it
+                if (
+                    traversal_result.unsupported_references
+                    and not self._resolve_unsupported_references(traversal_result)
+                ):
                     events.fire_warn_event_with_cache_bypass(
                         "Model {} reads from {}, stage(s) or table-valued function(s) that dbt State does not"
                         " currently support, so they cannot be checked for updates."
@@ -312,6 +317,37 @@ class StateRequestSubmitter:
             node, clone_source, clone_source_table_type, skip_if_unchanged=skip_if_unchanged
         )
         return self._query_cache_client.register_clone(clone_request)
+
+    def _resolve_unsupported_references(self, traversal_result: ViewTraversalResult) -> bool:
+        """Whether the model can use State despite having unsupported references.
+
+        True if the server resolved every reference to tables, which are added to `seen_tables` so
+        their freshness is checked. False leaves `seen_tables` unchanged and the model runs without State.
+        """
+        refs = sorted(traversal_result.unsupported_references)
+        try:
+            response = self._query_cache_client.extract_table_references(
+                ExtractTableReferencesRequest(
+                    dialect=self._adapter_ext.dialect,
+                    sqls=[f"SELECT * FROM {ref}" for ref in refs],
+                    default_catalog=self._adapter_ext.default_catalog,
+                    default_schema=self._adapter_ext.DEFAULT_SCHEMA_NAME,
+                )
+            )
+            # Every reference must parse and resolve to at least one table; an unresolved one can't be checked for updates
+            if len(response.results) != len(refs) or any(
+                not result.parsed or result.unresolved_references or not result.references
+                for result in response.results
+            ):
+                return False
+            tables = {ref.fqn for result in response.results for ref in result.references}
+        except Exception as e:
+            events.fire_debug_event("Could not resolve {}: {}", ", ".join(refs), str(e))
+            return False
+        # Tables resolved here aren't in the last-modified prefetch, so fetch them before the model runs
+        self._adapter_ext.get_last_modified_epoch(tables)
+        traversal_result.seen_tables.update(tables)
+        return True
 
     def _submit_sql_speculative(
         self,

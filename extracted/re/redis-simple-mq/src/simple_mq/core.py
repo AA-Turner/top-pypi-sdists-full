@@ -2,7 +2,7 @@
 
 import secrets
 import string
-from typing import Iterable, List, Optional
+from collections.abc import Iterable
 
 from redis import Redis
 
@@ -66,24 +66,24 @@ class SimpleMQ:
         """
         return self.conn.rpush(self._redis_key, str(message))
 
-    def enqueue_bulk(self, messages: Iterable[str]) -> Optional[int]:
+    def enqueue_bulk(self, messages: Iterable[str]) -> int | None:
         """Enqueue a list of messages into the queue at once.
 
         Return size of the queue after enqueuing or None if list was empty.
         """
-        queue_size = None
-        for elem in messages:
-            queue_size = self.enqueue(elem)
-        return queue_size
+        values = [str(message) for message in messages]
+        if not values:
+            return None
+        return self.conn.rpush(self._redis_key, *values)
 
-    def dequeue(self) -> Optional[str]:
+    def dequeue(self) -> str | None:
         """Dequeue one message from the queue. Return None if queue was empty."""
         value = self.conn.lpop(self._redis_key)
-        if value is not None:
-            return value.decode("utf8")
-        return None
+        if value is None:
+            return None
+        return self._decode(value)
 
-    def dequeue_bulk(self, max_messages: Optional[int] = None) -> List[str]:
+    def dequeue_bulk(self, max_messages: int | None = None) -> list[str]:
         """Dequeue a list of message from the queue.
 
         Return no more than max message from queue
@@ -93,14 +93,22 @@ class SimpleMQ:
         if max_messages is not None and int(max_messages) < 0:
             raise ValueError("max_messages can not be negative")
 
-        messages = []
-        i = 0
-        while True:
-            if max_messages is not None and i == int(max_messages):
-                break
-            i += 1
-            data = self.dequeue()
-            if data is None:
-                break
-            messages.append(data)
-        return messages
+        if max_messages is None:
+            # Read and clear in one transaction so no message is lost in between
+            with self.conn.pipeline() as pipe:
+                pipe.lrange(self._redis_key, 0, -1)
+                pipe.delete(self._redis_key)
+                values, _ = pipe.execute()
+        elif int(max_messages) == 0:
+            # LPOP with count 0 behaves differently across Redis versions
+            return []
+        else:
+            values = self.conn.lpop(self._redis_key, int(max_messages)) or []
+        return [self._decode(value) for value in values]
+
+    @staticmethod
+    def _decode(value: bytes | str) -> str:
+        # Connections without decode_responses return raw bytes
+        if isinstance(value, bytes):
+            return value.decode("utf8")
+        return value

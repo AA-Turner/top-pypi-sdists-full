@@ -7,7 +7,7 @@ after next (the compute-tests T3 eval: Codex never saw compute-setup); and Claud
 plugin's session-start sync, so a person who signed in during a chat (or has no plugin yet) never got it (T4b).
 
 EVERY AGENT PROBE SETS UP takes them (`CAPABILITY_GATED_SKILLS`), each in its own home's `skills/`: Claude Code,
-Codex, pi, Kimi Code and Cursor. The server keys each skill to its FEATURE's flag, so turning a feature on for a
+Codex, pi, Kimi Code, Cursor and Antigravity. The server keys each skill to its FEATURE's flag, so turning a feature on for a
 person reaches all their agents by the next kept answer. No skill is gated today (`compute-setup` left the set, 11-27).
 Where each agent loads skills from, and when it sees a new one: `DESIGN.md` ("Gated skills")."""
 
@@ -97,6 +97,13 @@ def fetch_allowed_gated(base_url: str, token: str, timeout: float = FETCH_TIMEOU
     return tuple(s for s in skills if isinstance(s, str))
 
 
+def get_own_skills_dir(harness, env: "dict[str, str] | None" = None) -> "Path | None":
+    """The agent's own skills folder: its home's `skills/`, or the row's `home.skills` (Antigravity's
+    `~/.gemini/config/skills`: `~/.gemini/skills` is Gemini CLI's too). None with no home."""
+    home = harness.home_dir(env) if harness is not None else None
+    return None if home is None else home / ((harness.home or {}).get("skills") or "skills")
+
+
 def get_gated_root(harness, env: "dict[str, str] | None" = None) -> "Path | None":
     """Where `harness` keeps the gated copies alone (`CAPABILITY_GATED_SKILLS`: Codex's, pi's, Kimi Code's and
     Cursor's own `skills/`): None where its root skills hold them (Claude Code's, copied with the plugin's skills)
@@ -105,8 +112,7 @@ def get_gated_root(harness, env: "dict[str, str] | None" = None) -> "Path | None
 
     if harness is None or harness.can(CAPABILITY_ROOT_SKILLS) or not harness.can(CAPABILITY_GATED_SKILLS):
         return None
-    home = harness.home_dir(env)
-    return None if home is None else home / "skills"
+    return get_own_skills_dir(harness, env)
 
 
 def get_gated_copies_root(harness, env: "dict[str, str] | None" = None) -> "Path | None":
@@ -118,8 +124,7 @@ def get_gated_copies_root(harness, env: "dict[str, str] | None" = None) -> "Path
         return None
     if not harness.can(CAPABILITY_ROOT_SKILLS):
         return get_gated_root(harness, env)
-    home = harness.home_dir(env)
-    return None if home is None else home / "skills"
+    return get_own_skills_dir(harness, env)
 
 
 def find_release_plugin() -> "Path | None":
@@ -136,7 +141,7 @@ def find_release_plugin() -> "Path | None":
 
 
 def apply_gated_copies(env: "dict[str, str] | None" = None) -> None:
-    """Every installed agent that takes gated copies (all five: Claude Code, Codex, pi, Kimi Code, Cursor) gets
+    """Every installed agent that takes gated copies (all six: Claude Code, Codex, pi, Kimi Code, Cursor, Antigravity) gets
     exactly the kept answer's, from this release's plugin folder, now; only gated copies are added or pruned. An
     agent whose home is not on this computer is skipped, and one Probe was taken out of (`load_taken_out`) keeps
     none. Never raises."""

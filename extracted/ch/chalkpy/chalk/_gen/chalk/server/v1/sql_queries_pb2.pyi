@@ -1,5 +1,6 @@
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.server.v1 import datasets_pb2 as _datasets_pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2
 from chalk._gen.chalk.utils.v1 import sensitive_pb2 as _sensitive_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
@@ -135,6 +136,7 @@ class ListSqlQueriesRequest(_message.Message):
         "correlation_id",
         "start",
         "end",
+        "filter",
     )
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
@@ -146,6 +148,7 @@ class ListSqlQueriesRequest(_message.Message):
     CORRELATION_ID_FIELD_NUMBER: _ClassVar[int]
     START_FIELD_NUMBER: _ClassVar[int]
     END_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
     limit: int
     cursor: str
     agent_id: str
@@ -156,6 +159,7 @@ class ListSqlQueriesRequest(_message.Message):
     correlation_id: str
     start: _timestamp_pb2.Timestamp
     end: _timestamp_pb2.Timestamp
+    filter: str
     def __init__(
         self,
         limit: _Optional[int] = ...,
@@ -168,6 +172,7 @@ class ListSqlQueriesRequest(_message.Message):
         correlation_id: _Optional[str] = ...,
         start: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         end: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        filter: _Optional[str] = ...,
     ) -> None: ...
 
 class ListSqlQueriesResponse(_message.Message):

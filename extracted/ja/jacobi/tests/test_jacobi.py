@@ -318,3 +318,24 @@ def test_diagnostic_output_ndim(fn, call_shape):
     jacobi(fn, [1.0, 2.0], diagnostic=d)
     assert d["call"].shape == call_shape
     assert np.all(d["call"] > 0)
+
+
+@pytest.mark.parametrize("maxiter", [2, 3])
+def test_first_estimate_has_correct_sign(maxiter):
+    y, ye = jacobi(np.exp, 1.0, maxiter=maxiter)
+    assert_allclose(y, np.exp(1), rtol=0.05)
+    assert abs(y - np.exp(1)) < 5 * ye
+
+
+@pytest.mark.parametrize("x", [-1.0, 1.0])
+def test_method_is_independent_of_sign_of_x(x):
+    def right(z):
+        return np.where(z >= x, z**2, np.nan)
+
+    def left(z):
+        return np.where(z <= x, z**2, np.nan)
+
+    assert_allclose(jacobi(right, x, method=1)[0], 2 * x)
+    assert_allclose(jacobi(left, x, method=-1)[0], 2 * x)
+    assert np.isnan(jacobi(right, x, method=-1)[0])
+    assert np.isnan(jacobi(left, x, method=1)[0])

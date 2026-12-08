@@ -60,7 +60,8 @@ class RunListingMixin:
         project_id: str | None = None,
         experiment_id: str | None = None,
         group_id: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """PATCH /v1/runs/{id} with a new home: move a run to another project or experiment.
 
         Exactly one of ``project_id`` (a project to file the run in directly)
@@ -77,7 +78,9 @@ class RunListingMixin:
         done; that is refused (``CapabilityUnavailable``).
 
         A run moved into an EXPERIMENT answers with the experiment in
-        ``experiment_id`` and its project (the run's home) in ``project_id``."""
+        ``experiment_id`` and its project (the run's home) in ``project_id``.
+
+        ``can_queue``: as `update_run`'s; a queued move returns None, unchecked until it lands."""
         if (project_id is None) == (experiment_id is None):
             raise ValueError("move_run needs exactly one of project_id and experiment_id")
         if experiment_id is not None:
@@ -88,7 +91,12 @@ class RunListingMixin:
             body = {"project_id": project_id}
         if group_id is not None:
             body["group_id"] = group_id
-        row = self.transport.patch(path_for(WriteOp.RUN_PATCH, run_id), body)
+        if can_queue:
+            row = self.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body)
+            if row is None:
+                return None
+        else:
+            row = self.transport.patch(path_for(WriteOp.RUN_PATCH, run_id), body)
         row = row if isinstance(row, dict) else {}
         if experiment_id is not None:
             landed = _same_id(row.get("experiment_id"), experiment_id)

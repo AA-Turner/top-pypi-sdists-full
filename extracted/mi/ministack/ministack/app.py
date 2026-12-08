@@ -213,6 +213,11 @@ _NON_S3_VHOST_NAMES = frozenset(
         "transfer",
         "cur",
         "budgets",
+        "amplifygen3",
+        "vpc-lattice",
+        "sagemaker",
+        "schemas",
+        "application-autoscaling",
         "kinesisanalytics",
         "cloudfront-kvs",
         "appsync-api",
@@ -530,7 +535,12 @@ SERVICE_REGISTRY = {
     "cloudtrail": {"module": "cloudtrail"},
     "cur": {"module": "cur"},
     "budgets": {"module": "budgets"},
+    "amplifygen3": {"module": "amplifygen3"},
     "kinesisanalyticsv2": {"module": "kinesisanalyticsv2"},
+    "vpc-lattice": {"module": "vpc_lattice"},
+    "sagemaker": {"module": "sagemaker"},
+    "schemas": {"module": "schemas"},
+    "application-autoscaling": {"module": "application_autoscaling"},
     "inspector2": {"module": "inspector2"},
     "mq": {"module": "mq"},
     "s3tables": {"module": "s3tables"},
@@ -1359,6 +1369,8 @@ async def _handle_pre_body_request(method: str, path: str, headers: dict, query_
     owns_cors = (
         _parse_execute_api_url(host, path) is not None
         or _parse_lambda_url(host, path) is not None
+        or _get_module("amplifygen3").parse_site(host, path) is not None
+        or _parse_lambda_web(host, path) is not None
         or _resolve_custom_domain_request(host, path) is not None
         or _parse_cloudfront_dataplane_host(host) is not None
         or _resolve_cloudfront_alias_request(host) is not None
@@ -2258,7 +2270,15 @@ def _is_potential_alb_request(host: str, path: str) -> bool:
         path.startswith(_ALB_PATH_PREFIX)
         or hostname.endswith(".elb.amazonaws.com")
         or hostname.endswith(".alb.localhost")
+        or (hostname.endswith(".on.aws") and ".ecs." in hostname)
     )
+
+
+def _parse_lambda_web(host: str, path: str) -> tuple[str, str] | None:
+    """A Lambda web function endpoint: ``<id>.x3y.lambda-web.<region>.on.aws`` or ``/_aws/lambda-web/<domain>/...``."""
+    if ".lambda-web." not in host and not path.startswith("/_aws/lambda-web/"):
+        return None
+    return _get_module("lambda_svc")._lambda_web().parse_host(host, path)
 
 
 def _parse_lambda_url(host: str, path: str) -> tuple[str, str] | None:
@@ -2920,6 +2940,16 @@ async def _handle_special_data_plane_request(
         host, path, method, headers, body, query_params, raw_path=raw_path, raw_query_string=raw_query_string
     ):
         return _with_data_plane_headers(response, request_id, wildcard_cors=False)
+    amplify = _get_module("amplifygen3")
+    if response := amplify.handle_upload_put(method, path, headers, body):
+        return _with_data_plane_headers(response, request_id, include_s3_id=True)
+    if site := amplify.parse_site(host, path):
+        return amplify.handle_site_request(site[0], method, site[1])
+    if (web := _parse_lambda_web(host, path)) and (
+        response := await _get_module("lambda_svc")._lambda_web().handle_endpoint_request(
+            web[0], method, web[1], raw_query_string, headers, body, client_ip)
+    ):
+        return response
     if response := await _handle_lambda_url_request(host, path, method, headers, body, query_params):
         # A Function URL names its own x-amzn-RequestId and X-Amzn-Trace-Id; it sends no other request ids.
         status, resp_headers, resp_body = response
@@ -3200,12 +3230,16 @@ async def _dispatch_service_request(
             body = inflated
             routing_params = _routing_params(method, path, headers, body, query_params)
 
+    athena_rest = False
     if service == "athena" and not headers.get("x-amz-target"):
         rest = _get_module("athena").rest_json_request(method, path, query_params, body)
         if rest is not None:
+            athena_rest = True
             headers = {**headers, "x-amz-target": rest[0]}
             body = rest[1]
             routing_params = _routing_params(method, path, headers, body, query_params)
+        elif path != "/":
+            return 404, {}, b"<UnknownOperationException/>\n"
 
     region = extract_region(headers)
 
@@ -3494,8 +3528,11 @@ async def _dispatch_service_request(
     # protocol — normalize any generic envelope the service emitted to the
     # wire value (evidence: diffs against committed real-AWS wire captures;
     # multi-region for the success path).
-    fix_error_content_type(service, status, resp_headers)
-    fix_success_content_type(service, status, resp_headers)
+    if service == "athena":
+        resp_body = _get_module("athena").wire_response(status, resp_headers, resp_body, athena_rest)
+    else:
+        fix_error_content_type(service, status, resp_headers)
+        fix_success_content_type(service, status, resp_headers)
 
     _maybe_record_cloudtrail(service, method, path, headers, body, query_params, request_id, region)
 

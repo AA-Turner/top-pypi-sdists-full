@@ -32,7 +32,7 @@ def _probe_port(
 
     if (
         response.get("type") != "identify_ack"
-        or response.get("service") != "adp-operator"
+        or response.get("service") != "adp_operator"
         or response.get("protocol") != f"c2c-v{C2C_HANDSHAKE_VERSION}"
     ):
         return None
@@ -58,6 +58,6 @@ def find_adp_operator_service(
     if not matches:
         raise ConnectionError(
             f"在 {host}:{SERVICE_BASE_PORT}-{SERVICE_BASE_PORT + SERVICE_PORT_RANGE - 1} "
-            "未发现 adp-operator 服务"
+            "未发现 adp_operator 服务"
         )
     return min(matches, key=lambda item: item[1])

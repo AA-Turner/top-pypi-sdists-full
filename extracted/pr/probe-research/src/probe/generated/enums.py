@@ -429,6 +429,7 @@ class Source(StrEnum):
     pi = 'pi'
     kimi_code = 'kimi_code'
     cursor_agent = 'cursor_agent'
+    antigravity = 'antigravity'
 
 
 class CaptureField(StrEnum):
@@ -905,6 +906,7 @@ class CaptureSource(StrEnum):
     pi = 'pi'
     kimi_code = 'kimi_code'
     cursor_agent = 'cursor_agent'
+    antigravity = 'antigravity'
 
 
 class Status1(StrEnum):
@@ -931,6 +933,7 @@ class Agent1(StrEnum):
     pi = 'pi'
     kimi_code = 'kimi_code'
     cursor_agent = 'cursor_agent'
+    antigravity = 'antigravity'
 
 
 class DirectionOutput(StrEnum):

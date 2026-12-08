@@ -314,12 +314,12 @@ def adopted_route_refuses(op: dict) -> str | None:
         return "Probe refused it for scope: no other credential may send it"
     fp = op_credential(op)[0]
     scopes = recorded_scopes(fp)
-    writes = method not in ("GET", "HEAD") if method else op.get("kind") != "http"
+    writes = method not in ("GET", "HEAD") if method else not is_http_op(op)
     if scopes is not None and writes and "write" not in scopes:
         return "the credential that queued it may not write"
     return None
 from probe.sdk.delivery.journal.journal import Journal, log  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import is_http_op, queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _accounts_path,
     _read_records,

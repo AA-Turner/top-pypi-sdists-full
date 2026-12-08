@@ -1,0 +1,49 @@
+from abc import abstractmethod
+from http import HTTPStatus
+from typing import final, override
+
+from pkgs.serialization_util import serialize_for_storage
+from uncountable.integration.http_server import GenericHttpRequest, GenericHttpResponse
+from uncountable.integration.job import HttpJob, Job, JobArguments
+from uncountable.integration.job_queue import JobQueue
+from uncountable.integration.request_context import extract_request_context
+from uncountable.types import job_definition_t, queued_job_t
+
+QUEUED_RESPONSE = "QUEUED"
+
+
+class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
+    @abstractmethod
+    def parse_request(self, *, request: GenericHttpRequest) -> PT: ...
+
+    @abstractmethod
+    def run(self, args: JobArguments, payload: PT) -> job_definition_t.JobResult: ...
+
+    @final
+    @override
+    def respond_to_request(
+        self,
+        *,
+        request: GenericHttpRequest,
+        job_definition: job_definition_t.HttpJobDefinitionBase,
+        profile_meta: job_definition_t.ProfileMetadata,
+        job_queue: JobQueue,
+    ) -> GenericHttpResponse:
+        _ = profile_meta
+        job_queue.enqueue(
+            job_ref_name=job_definition.id,
+            payload=queued_job_t.QueuedJobPayload(
+                invocation_context=queued_job_t.InvocationContextWebhook(
+                    webhook_payload=serialize_for_storage(
+                        self.parse_request(request=request)
+                    ),
+                    request_context=extract_request_context(headers=request.headers),
+                )
+            ),
+        )
+        return GenericHttpResponse(response=QUEUED_RESPONSE, status_code=HTTPStatus.OK)
+
+    @final
+    @override
+    def run_outer(self, args: JobArguments) -> job_definition_t.JobResult:
+        return self.run(args, self.get_payload(args.payload))

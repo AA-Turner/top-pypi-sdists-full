@@ -1,4 +1,4 @@
-.PHONY: help clean clean-build clean-pyc clean-test py-setup py-check-format py-check-types py-check-tests py-check py-check-tox py-build py-format py-coverage py-check-build test test-unit test-playwright test-playwright-coverage test-all-local coverage coverage-ci coverage-combine coverage-html dist install pyright check
+.PHONY: help clean clean-build clean-pyc clean-test setup check-format check-types check-tests check check-tox build format coverage check-build test test-unit test-reactable test-playwright test-playwright-reactable test-playwright-coverage test-examples test-examples-reactable test-examples-vizarr test-all-local coverage-ci coverage-combine coverage-html dist install pyright docs docs-preview docs-check
 
 .DEFAULT_GOAL := help
 
@@ -8,6 +8,16 @@ PYTHON_PATHS := shinywidgets tests
 PYRIGHT_PATHS := shinywidgets tests/__init__.py tests/unit/test_version_metadata.py
 PYTEST_UNIT := uv run pytest -c "$(REPO_ROOT)/pytest.ini" --confcutdir "$(REPO_ROOT)"
 PYTEST_PLAYWRIGHT := uv run pytest -c "$(REPO_ROOT)/tests/playwright/playwright-pytest.ini" --confcutdir "$(REPO_ROOT)/tests/playwright" "$(REPO_ROOT)/tests/playwright"
+PYTEST_EXAMPLES := uv run pytest -c "$(REPO_ROOT)/tests/examples/examples-pytest.ini" --confcutdir "$(REPO_ROOT)/tests/examples" "$(REPO_ROOT)/tests/examples"
+# reactable can't join the shared test/dev groups (importing it builds a
+# process-global ipyreact Module widget that order-sensitive FakeSession unit
+# tests don't expect), it imports great_tables without declaring it, and it
+# pins ipyreact<=0.4.1. Overlay it instead, and only for reactable's own
+# tests: layering the overlay over every Playwright app shifts Jupyter's data
+# directories and breaks other widgets' nbextension lookup.
+REACTABLE_OVERLAY := --with reactable --with great_tables --with 'ipyreact>=0.6'
+PYTEST_REACTABLE := uv run $(REACTABLE_OVERLAY) pytest -c "$(REPO_ROOT)/pytest.ini" --confcutdir "$(REPO_ROOT)" "$(REPO_ROOT)/tests/unit/test_reactable.py" "$(REPO_ROOT)/tests/unit/test_reactable_accessors.py"
+PYTEST_REACTABLE_PLAYWRIGHT := uv run $(REACTABLE_OVERLAY) pytest -c "$(REPO_ROOT)/tests/playwright/playwright-pytest.ini" --confcutdir "$(REPO_ROOT)/tests/playwright" "$(REPO_ROOT)/tests/playwright/render_reactable"
 
 define PRINT_HELP_PYSCRIPT
 import re
@@ -40,60 +50,80 @@ clean-test: ## remove test and coverage artifacts
 	rm -rf .tox/ .pytest_cache/ htmlcov/
 	rm -f .coverage .coverage.* coverage.xml
 
-py-setup: ## [py] sync the development environment with uv
+setup: ## sync the development environment with uv
 	uv sync --all-groups
 
-py-check-format: ## [py] run Ruff lint and format checks
+check-format: ## run Ruff lint and format checks
 	uv run ruff check $(PYTHON_PATHS) --config pyproject.toml
 	uv run ruff format --check $(PYTHON_PATHS) --config pyproject.toml
 
-py-check-types: ## [py] run pyright type checks
+check-types: ## run pyright type checks
 	uv run pyright $(PYRIGHT_PATHS)
 
-py-check-tests: ## [py] run pytest checks
+check-tests: ## run pytest checks
 	$(PYTEST_UNIT)
 
-py-check: ## [py] run format, type, and test checks
-	$(MAKE) py-check-format
-	$(MAKE) py-check-types
-	$(MAKE) py-check-tests
+check: ## run format, type, and test checks
+	$(MAKE) check-format
+	$(MAKE) check-types
+	$(MAKE) check-tests
 
-py-check-tox: ## [py] run test and type checks across supported Python versions
+check-tox: ## run test and type checks across supported Python versions
 	uv run tox run-parallel
 
-py-build: ## [py] build the source and wheel distributions
+build: ## build the source and wheel distributions
 	uv build
 
-py-format: ## [py] apply Ruff fixes and formatting
+format: ## apply Ruff fixes and formatting
 	uv run ruff check --fix $(PYTHON_PATHS) --config pyproject.toml
 	uv run ruff format $(PYTHON_PATHS) --config pyproject.toml
 
-py-coverage: ## [py] run the test suite under coverage
+coverage: ## run the test suite under coverage
 	rm -f .coverage .coverage.*
 	uv run coverage run --rcfile "$(REPO_ROOT)/.coveragerc" -m pytest -c "$(REPO_ROOT)/pytest.ini" --confcutdir "$(REPO_ROOT)"
 	uv run coverage combine --rcfile "$(REPO_ROOT)/.coveragerc"
 	uv run coverage report
 
-py-check-build: ## [py] verify package build metadata is importable
+check-build: ## verify package build metadata is importable
 	uv build
 	uv run python -c "import shinywidgets; print(shinywidgets.__version__)"
 
-test: py-check-tests ## run pytest quickly with the default environment
+test: check-tests ## run pytest quickly with the default environment
 
 test-unit: ## run unit tests only (explicit config/cutoff)
 	$(PYTEST_UNIT)
 
 test-playwright: ## run Playwright regression tests
 	uv run playwright install chromium
-	$(PYTEST_PLAYWRIGHT)
+	$(PYTEST_PLAYWRIGHT) $(PYTEST_PLAYWRIGHT_ARGS)
+
+test-examples: ## smoke-test every website example app in a browser
+	uv run playwright install chromium
+	$(PYTEST_EXAMPLES) $(PYTEST_EXAMPLES_ARGS)
+
+# Examples that need a dependency overlay are skipped in the shared run (see
+# tests/examples/manifest.yml); SHINYWIDGETS_EXAMPLES_OVERLAY lifts the skip
+# for entries whose `overlay:` names that overlay.
+test-examples-reactable: ## smoke-test reactable website examples (needs the overlay; see REACTABLE_OVERLAY)
+	uv run playwright install chromium
+	SHINYWIDGETS_EXAMPLES_OVERLAY=reactable uv run $(REACTABLE_OVERLAY) pytest -c "$(REPO_ROOT)/tests/examples/examples-pytest.ini" --confcutdir "$(REPO_ROOT)/tests/examples" "$(REPO_ROOT)/tests/examples" -k reactable $(PYTEST_EXAMPLES_ARGS)
+
+test-examples-vizarr: ## smoke-test vizarr website examples (needs the overlay; vizarr pins zarr<3)
+	uv run playwright install chromium
+	SHINYWIDGETS_EXAMPLES_OVERLAY=vizarr uv run --with vizarr pytest -c "$(REPO_ROOT)/tests/examples/examples-pytest.ini" --confcutdir "$(REPO_ROOT)/tests/examples" "$(REPO_ROOT)/tests/examples" -k vizarr $(PYTEST_EXAMPLES_ARGS)
+
+test-reactable: ## run reactable unit tests (needs the overlay; see REACTABLE_OVERLAY)
+	$(PYTEST_REACTABLE)
+
+test-playwright-reactable: ## run reactable Playwright tests (needs the overlay)
+	uv run playwright install chromium
+	$(PYTEST_REACTABLE_PLAYWRIGHT) $(PYTEST_PLAYWRIGHT_ARGS)
 
 test-all-local: ## run unit tests then Playwright tests (requires browsers installed)
 	$(MAKE) test-unit
 	$(MAKE) test-playwright
 
-coverage: py-coverage ## run coverage checks
-
-dist: py-build ## build source and wheel distributions
+dist: build ## build source and wheel distributions
 coverage-combine: ## combine parallel coverage data files into a single .coverage
 	uv run coverage combine --rcfile "$(REPO_ROOT)/.coveragerc"
 
@@ -114,10 +144,24 @@ coverage-html: ## generate HTML coverage output
 	$(MAKE) coverage-combine
 	uv run coverage html --rcfile "$(REPO_ROOT)/.coveragerc"
 
-install: py-build ## install the built wheel into the uv environment
+install: build ## install the built wheel into the uv environment
 	uv run pip uninstall -y shinywidgets || true
 	uv run pip install dist/shinywidgets*.whl
 
-pyright: py-check-types ## run pyright type checks
+pyright: check-types ## run pyright type checks
 
-check: py-check ## run the full Python quality check suite
+DOCS_PORT ?= 8780
+
+docs: ## build the website into website/_site (log: website/_render.log)
+	uv run --no-sync python website/_tools/check_landing_cards.py
+	cd website && uv run --no-sync quartodoc build --config _quarto.yml > _render.log 2>&1 || { tail -40 _render.log; exit 1; }
+	cd website && uv run --no-sync quarto render >> _render.log 2>&1 || { tail -40 _render.log; exit 1; }
+	@if grep -q "Unable to resolve link target" website/_render.log; then \
+		grep -B1 "Unable to resolve link target" website/_render.log | head -40; \
+		echo "Unresolved links; see website/_render.log"; exit 1; fi
+
+docs-preview: ## serve the built website at http://localhost:$(DOCS_PORT)/
+	uv run --no-sync python -m http.server $(DOCS_PORT) --bind 127.0.0.1 --directory website/_site
+
+docs-check: ## run the website's browser checks against website/_site
+	uv run --no-sync python website/_tools/check_site.py

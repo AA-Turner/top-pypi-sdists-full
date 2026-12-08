@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ibm-secrets-manager-sdk
-Version: 2.2.0
+Version: 2.2.1
 Summary: IBM Cloud Secrets Manager Python SDK
 Project-URL: Repository, https://github.com/IBM/secrets-manager-python-sdk
 Project-URL: Documentation, https://cloud.ibm.com/apidocs/secrets-manager
@@ -28,7 +28,7 @@ Requires-Dist: python-dateutil<3.1.0
 Requires-Dist: requests<3.0.0,>=2.32.4
 Requires-Dist: urllib3<3.0.0,>=2.6.3
 Provides-Extra: dev
-Requires-Dist: black<26.10.2,>=26.10.1; extra == 'dev'
+Requires-Dist: black<26.12.1,>=26.12.0; extra == 'dev'
 Requires-Dist: coverage<8.0.0,>=7.3.2; extra == 'dev'
 Requires-Dist: pylint<4.2.0,>=4.1.1; extra == 'dev'
 Requires-Dist: pytest-cov<7.2.0,>=7.1.0; extra == 'dev'

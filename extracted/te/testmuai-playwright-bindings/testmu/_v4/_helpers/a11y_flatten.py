@@ -119,7 +119,7 @@ async def _viewport_candidates(page, handles: list, budget_s: float, group_size:
 
 async def _get_flat_a11y_tree_portable(page, viewport_only: bool = True, logger=None,
                                        max_boxes: int = 400, budget_s: float = 2.0) -> list:
-    """Local non-CDP capture (Firefox without the grid runtime asset).
+    """Local non-CDP capture (Firefox/WebKit without the grid runtime asset).
 
     Same output contract as ``_get_flat_a11y_tree_via_js`` (sparse dicts, DFS
     order, 1-based index, `ref` instead of `backend_dom_node_id`), built from the
@@ -679,13 +679,13 @@ async def _get_flat_a11y_tree_via_js(page, viewport_only: bool = True, logger=No
 async def get_flat_a11y_tree(page, viewport_only: bool = True, logger=None) -> list:
     """Canonical flat a11y-tree capture for /v2/locate/desktop grounding,
     by the page's perception backend (``_get_flat_a11y_tree_cdp`` on Chromium,
-    ``_get_flat_a11y_tree_non_cdp`` on Firefox; same output contract)."""
+    ``_get_flat_a11y_tree_non_cdp`` on Firefox/WebKit; same output contract)."""
     from testmu._v4._helpers._perception import perception_for
     return await perception_for(page).flat_a11y(viewport_only=viewport_only, logger=logger)
 
 
 async def _get_flat_a11y_tree_non_cdp(page, viewport_only: bool = True, logger=None) -> list:
-    """Firefox: the grid-provisioned aria-snap bundle when the worker
+    """Firefox/WebKit: the grid-provisioned aria-snap bundle when the worker
     has it, else the portable aria snapshot (local runs)."""
     log = logger or logging.getLogger(__name__)
     capture = _get_flat_a11y_tree_via_js if _runtime_asset_available() else _get_flat_a11y_tree_portable

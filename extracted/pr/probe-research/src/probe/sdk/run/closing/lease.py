@@ -135,6 +135,7 @@ class WriterLeaseMixin:
         summary: dict | None,
         sync: bool,
         strict: bool | None,
+        is_end_named: bool = False,
     ):
         """The terminal write of a leased handle on a `leases` run (2.8).
 
@@ -164,6 +165,12 @@ class WriterLeaseMixin:
             body: dict[str, Any] = {}
             if ended_at is not None:
                 body["ended_at"] = ended_at
+                # 0600: fenced like a status, so an end that lands after a reopen never waits on the next attempt.
+                if self.write_epoch is not None:
+                    body["write_epoch"] = self.write_epoch
+                if is_end_named:
+                    # A person chose this end (`set_status`): it wins over the end the run's writer sent.
+                    body["ended_at_named"] = True
             if summary is not None:
                 body.update(_summary_wire(summary))
             data = self._client.write(
@@ -185,6 +192,11 @@ class WriterLeaseMixin:
         row = dict(data if isinstance(data, dict) else self._data)
         if resp.get("run_status"):
             row["status"] = resp["run_status"]
+        # I15d: the server kept this close until the run's data is stored (`close.is_close_kept`).
+        row["close_kept"] = resp.get("pending_points") is not None
+        if resp.get("closed") and ended_at is not None and not row.get("ended_at"):
+            # 0600: the end PATCH's answer reads no end (the run was open); the release ended it there.
+            row["ended_at"] = ended_at
         self._data = row
         return row
 

@@ -1,5 +1,6 @@
 from chalk._gen.chalk.artifacts.v1 import chart_pb2 as _chart_pb2
 from chalk._gen.chalk.artifacts.v1 import contentgrant_pb2 as _contentgrant_pb2
+from chalk._gen.chalk.artifacts.v1 import kube_object_pb2 as _kube_object_pb2
 from chalk._gen.chalk.artifacts.v1 import value_tone_pb2 as _value_tone_pb2
 from chalk._gen.chalk.searchaggregates.v1 import aggregation_pb2 as _aggregation_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
@@ -25,10 +26,19 @@ class NotebookCellDisplayMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
     NOTEBOOK_CELL_DISPLAY_MODE_SOURCE: _ClassVar[NotebookCellDisplayMode]
     NOTEBOOK_CELL_DISPLAY_MODE_SOURCE_AND_OUTPUT: _ClassVar[NotebookCellDisplayMode]
 
+class DashboardFilterScope(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DASHBOARD_FILTER_SCOPE_UNSPECIFIED: _ClassVar[DashboardFilterScope]
+    DASHBOARD_FILTER_SCOPE_DASHBOARD: _ClassVar[DashboardFilterScope]
+    DASHBOARD_FILTER_SCOPE_SECTION: _ClassVar[DashboardFilterScope]
+
 NOTEBOOK_CELL_DISPLAY_MODE_UNSPECIFIED: NotebookCellDisplayMode
 NOTEBOOK_CELL_DISPLAY_MODE_OUTPUT: NotebookCellDisplayMode
 NOTEBOOK_CELL_DISPLAY_MODE_SOURCE: NotebookCellDisplayMode
 NOTEBOOK_CELL_DISPLAY_MODE_SOURCE_AND_OUTPUT: NotebookCellDisplayMode
+DASHBOARD_FILTER_SCOPE_UNSPECIFIED: DashboardFilterScope
+DASHBOARD_FILTER_SCOPE_DASHBOARD: DashboardFilterScope
+DASHBOARD_FILTER_SCOPE_SECTION: DashboardFilterScope
 
 class GridPosition(_message.Message):
     __slots__ = ("x", "y", "w", "h")
@@ -56,6 +66,8 @@ class DashboardWidget(_message.Message):
         "latest_deployment",
         "incident_widget",
         "connection_health",
+        "kube_state",
+        "filter_widget",
     )
     ID_FIELD_NUMBER: _ClassVar[int]
     POSITION_FIELD_NUMBER: _ClassVar[int]
@@ -67,6 +79,8 @@ class DashboardWidget(_message.Message):
     LATEST_DEPLOYMENT_FIELD_NUMBER: _ClassVar[int]
     INCIDENT_WIDGET_FIELD_NUMBER: _ClassVar[int]
     CONNECTION_HEALTH_FIELD_NUMBER: _ClassVar[int]
+    KUBE_STATE_FIELD_NUMBER: _ClassVar[int]
+    FILTER_WIDGET_FIELD_NUMBER: _ClassVar[int]
     id: str
     position: GridPosition
     data_widget: DashboardDataWidget
@@ -77,6 +91,8 @@ class DashboardWidget(_message.Message):
     latest_deployment: DashboardLatestDeploymentWidget
     incident_widget: DashboardIncidentWidget
     connection_health: DashboardConnectionHealthWidget
+    kube_state: DashboardKubeStateWidget
+    filter_widget: DashboardFilterWidget
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -89,6 +105,8 @@ class DashboardWidget(_message.Message):
         latest_deployment: _Optional[_Union[DashboardLatestDeploymentWidget, _Mapping]] = ...,
         incident_widget: _Optional[_Union[DashboardIncidentWidget, _Mapping]] = ...,
         connection_health: _Optional[_Union[DashboardConnectionHealthWidget, _Mapping]] = ...,
+        kube_state: _Optional[_Union[DashboardKubeStateWidget, _Mapping]] = ...,
+        filter_widget: _Optional[_Union[DashboardFilterWidget, _Mapping]] = ...,
     ) -> None: ...
 
 class NotebookCellDisplay(_message.Message):
@@ -136,6 +154,36 @@ class DashboardDataWidget(_message.Message):
         metric_query: _Optional[_Union[DashboardMetricQuery, _Mapping]] = ...,
         source_query: _Optional[_Union[DashboardSourceQuery, _Mapping]] = ...,
         timeseries: _Optional[_Union[DashboardTimeseriesViz, _Mapping]] = ...,
+        table: _Optional[_Union[DashboardTableViz, _Mapping]] = ...,
+        statistic: _Optional[_Union[DashboardStatisticViz, _Mapping]] = ...,
+        tree_map: _Optional[_Union[DashboardTreeMapViz, _Mapping]] = ...,
+        pie: _Optional[_Union[DashboardPieViz, _Mapping]] = ...,
+    ) -> None: ...
+
+class DashboardKubeStateWidget(_message.Message):
+    __slots__ = ("name", "kind", "query", "aggregate_options", "table", "statistic", "tree_map", "pie")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    AGGREGATE_OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    TABLE_FIELD_NUMBER: _ClassVar[int]
+    STATISTIC_FIELD_NUMBER: _ClassVar[int]
+    TREE_MAP_FIELD_NUMBER: _ClassVar[int]
+    PIE_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    kind: _kube_object_pb2.KubeObjectKind
+    query: str
+    aggregate_options: _aggregation_pb2.AggregateOptions
+    table: DashboardTableViz
+    statistic: DashboardStatisticViz
+    tree_map: DashboardTreeMapViz
+    pie: DashboardPieViz
+    def __init__(
+        self,
+        name: _Optional[str] = ...,
+        kind: _Optional[_Union[_kube_object_pb2.KubeObjectKind, str]] = ...,
+        query: _Optional[str] = ...,
+        aggregate_options: _Optional[_Union[_aggregation_pb2.AggregateOptions, _Mapping]] = ...,
         table: _Optional[_Union[DashboardTableViz, _Mapping]] = ...,
         statistic: _Optional[_Union[DashboardStatisticViz, _Mapping]] = ...,
         tree_map: _Optional[_Union[DashboardTreeMapViz, _Mapping]] = ...,
@@ -342,6 +390,59 @@ class DashboardSectionTitleWidget(_message.Message):
     title: str
     def __init__(self, title: _Optional[str] = ...) -> None: ...
 
+class DashboardFilterWidget(_message.Message):
+    __slots__ = ("scope", "targets")
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    TARGETS_FIELD_NUMBER: _ClassVar[int]
+    scope: DashboardFilterScope
+    targets: _containers.RepeatedCompositeFieldContainer[DashboardFilterTarget]
+    def __init__(
+        self,
+        scope: _Optional[_Union[DashboardFilterScope, str]] = ...,
+        targets: _Optional[_Iterable[_Union[DashboardFilterTarget, _Mapping]]] = ...,
+    ) -> None: ...
+
+class DashboardFilterTarget(_message.Message):
+    __slots__ = ("metrics", "source", "kube_state")
+    METRICS_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    KUBE_STATE_FIELD_NUMBER: _ClassVar[int]
+    metrics: DashboardFilterMetricsTarget
+    source: DashboardFilterSourceTarget
+    kube_state: DashboardFilterKubeStateTarget
+    def __init__(
+        self,
+        metrics: _Optional[_Union[DashboardFilterMetricsTarget, _Mapping]] = ...,
+        source: _Optional[_Union[DashboardFilterSourceTarget, _Mapping]] = ...,
+        kube_state: _Optional[_Union[DashboardFilterKubeStateTarget, _Mapping]] = ...,
+    ) -> None: ...
+
+class DashboardFilterKubeStateTarget(_message.Message):
+    __slots__ = ("kind", "default_query")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_QUERY_FIELD_NUMBER: _ClassVar[int]
+    kind: _kube_object_pb2.KubeObjectKind
+    default_query: str
+    def __init__(
+        self, kind: _Optional[_Union[_kube_object_pb2.KubeObjectKind, str]] = ..., default_query: _Optional[str] = ...
+    ) -> None: ...
+
+class DashboardFilterMetricsTarget(_message.Message):
+    __slots__ = ("default_filters",)
+    DEFAULT_FILTERS_FIELD_NUMBER: _ClassVar[int]
+    default_filters: _containers.RepeatedCompositeFieldContainer[_chart_pb2.MetricFilter]
+    def __init__(
+        self, default_filters: _Optional[_Iterable[_Union[_chart_pb2.MetricFilter, _Mapping]]] = ...
+    ) -> None: ...
+
+class DashboardFilterSourceTarget(_message.Message):
+    __slots__ = ("data_source", "default_query")
+    DATA_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_QUERY_FIELD_NUMBER: _ClassVar[int]
+    data_source: str
+    default_query: str
+    def __init__(self, data_source: _Optional[str] = ..., default_query: _Optional[str] = ...) -> None: ...
+
 class Dashboard(_message.Message):
     __slots__ = (
         "id",
@@ -359,6 +460,7 @@ class Dashboard(_message.Message):
         "viewer_last_viewed_at",
         "visibility",
         "viewer_role",
+        "built_in",
     )
     ID_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -375,6 +477,7 @@ class Dashboard(_message.Message):
     VIEWER_LAST_VIEWED_AT_FIELD_NUMBER: _ClassVar[int]
     VISIBILITY_FIELD_NUMBER: _ClassVar[int]
     VIEWER_ROLE_FIELD_NUMBER: _ClassVar[int]
+    BUILT_IN_FIELD_NUMBER: _ClassVar[int]
     id: str
     environment_id: str
     name: str
@@ -390,6 +493,7 @@ class Dashboard(_message.Message):
     viewer_last_viewed_at: _timestamp_pb2.Timestamp
     visibility: _contentgrant_pb2.ContentVisibility
     viewer_role: _contentgrant_pb2.ContentRole
+    built_in: bool
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -407,4 +511,5 @@ class Dashboard(_message.Message):
         viewer_last_viewed_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         visibility: _Optional[_Union[_contentgrant_pb2.ContentVisibility, str]] = ...,
         viewer_role: _Optional[_Union[_contentgrant_pb2.ContentRole, str]] = ...,
+        built_in: bool = ...,
     ) -> None: ...

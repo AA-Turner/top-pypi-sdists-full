@@ -129,12 +129,19 @@ class DeliveryNotices:
     STALLED = "stalled"
     #: A write refused before it was queued, never to be sent (a per-run token's for another run).
     REFUSED = "refused"
+    #: A write that may already be in Probe, kept but never resent by itself (no key keeps a resend single).
+    SET_ASIDE = "set_aside"
+    #: The server slows the team's metric writes (429 `team_write_slowed`): they wait, and may be dropped.
+    SLOWED = "slowed"
 
     _FIX = {
         DEAD_LETTER: "see `probe outbox status`, fix the cause, then `probe outbox retry`",
         DROP: "free disk space next to the outbox, or see `probe outbox status`",
         STALLED: "they stay on disk; see `probe outbox status`",
         REFUSED: "a per-run token writes only its own run, so send another run's writes with its own token",
+        SET_ASIDE: "check each is not there, then `probe outbox retry <op id>` sends it (`probe outbox status` "
+                   "lists them; a bare retry skips them)",
+        SLOWED: "log fewer points a second, or ask Probe to raise the team's allowance",
     }
 
     def __init__(self, *, prefix: str = "probe", clock=None) -> None:

@@ -11,6 +11,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from dreamscale_core.optimization import (
+    DYNAMIC_FULL_HORIZON_RTC_CONTRACT,
+    LATE_BOUND_PREFIX_RTC_CONTRACT,
+)
 
 from dreamscale import errors
 from dreamscale.config import API_KEY_ENV
@@ -167,7 +171,7 @@ class Session:
 
 # The RTC wire contracts this run loop implements (dreamscale.policy.runtime.rtc). Shared
 # models whose fixed profile is train-time RTC admit clients that list theirs.
-CLIENT_RTC_CONTRACTS = ("dynamic_full_horizon_v1", "isaac05_late_bound_prefix_v1")
+CLIENT_RTC_CONTRACTS = (DYNAMIC_FULL_HORIZON_RTC_CONTRACT, LATE_BOUND_PREFIX_RTC_CONTRACT)
 # Shared-endpoint refusals that carry their own problem and fix.
 SHARED_ERROR_CODES = frozenset(
     {
@@ -335,8 +339,7 @@ class ControlPlaneClient:
             },
         )
         _raise_for_auth(resp)
-        if resp.status_code == 404:
-            raise errors.catalog("session_expired")
+        _raise_session_gone(resp)
         _raise_for_status(resp)
 
     async def report_latency(
@@ -539,8 +542,7 @@ class ControlPlaneClient:
     async def get_session(self, session_id: str) -> Session:
         resp = await self._client.get(f"/v1/sessions/{session_id}")
         _raise_for_auth(resp)
-        if resp.status_code == 404:
-            raise errors.catalog("session_expired")
+        _raise_session_gone(resp)
         _raise_for_status(resp)
         return Session.from_json(resp.json())
 
@@ -549,8 +551,7 @@ class ControlPlaneClient:
         the answer isn't a JSON object)."""
         resp = await self._client.post(f"/v1/sessions/{session_id}/heartbeat")
         _raise_for_auth(resp)
-        if resp.status_code == 404:
-            raise errors.catalog("session_expired")
+        _raise_session_gone(resp)
         if resp.status_code == 429:
             raise _rate_limited(resp)
         _raise_for_status(resp)
@@ -1136,6 +1137,12 @@ def _deployment_response(resp: httpx.Response) -> dict[str, Any]:
         raise errors.catalog("deployments_unavailable")
     _raise_for_status(resp)
     return resp.json()
+
+
+def _raise_session_gone(resp: httpx.Response) -> None:
+    """A 404 on a session path: the session is gone (expired, or never existed)."""
+    if resp.status_code == 404:
+        raise errors.catalog("session_expired")
 
 
 def _raise_for_status(resp: httpx.Response) -> None:

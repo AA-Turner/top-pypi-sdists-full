@@ -25,7 +25,9 @@ use super::FS_SCHEME;
 use super::config::FsConfig;
 use super::core::*;
 use super::deleter::FsDeleter;
-use super::reader::*;
+use super::lister::FsLister;
+use super::reader::FsReader;
+use super::writer::FsLazyWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -52,13 +54,23 @@ impl FsBuilder {
     ///
     /// # Notes
     ///
-    /// - When append is enabled, we will not use atomic write
-    ///   to avoid data loss and performance issue.
+    /// - Unconditional append writes directly to the target file without
+    ///   staging.
+    /// - Staged writes with `if_not_exists` publish without replacing an
+    ///   existing destination, through `RENAME_NOREPLACE` on Linux and through
+    ///   a hard link elsewhere. Both need the staging directory and the
+    ///   destination on the same filesystem.
     pub fn atomic_write_dir(mut self, dir: &str) -> Self {
         if !dir.is_empty() {
             self.config.atomic_write_dir = Some(dir.to_string());
         }
 
+        self
+    }
+
+    /// Bypass the page cache for file reads and writes on Linux. Defaults to `false`.
+    pub fn direct_io(mut self, enabled: bool) -> Self {
+        self.config.direct_io = enabled;
         self
     }
 }
@@ -68,6 +80,14 @@ impl Builder for FsBuilder {
 
     fn build(self) -> Result<impl Service> {
         debug!("backend build started: {:?}", self);
+
+        let direct_io = self.config.direct_io;
+        if direct_io && !cfg!(target_os = "linux") {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "direct_io is only supported on Linux",
+            ));
+        }
 
         let root = match self.config.root.map(PathBuf::from) {
             Some(root) => Ok(root),
@@ -134,34 +154,30 @@ impl Builder for FsBuilder {
         Ok(FsBackend {
             core: Arc::new(FsCore {
                 info: ServiceInfo::new(FS_SCHEME, root.to_string_lossy(), ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_append: true,
-                    write_can_multi: true,
-                    write_with_if_not_exists: true,
-                    #[cfg(unix)]
-                    write_with_user_metadata: true,
-
-                    create_dir: true,
-                    delete: true,
-                    delete_with_recursive: true,
-
-                    list: true,
-
-                    copy: true,
-                    rename: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_append(!direct_io)
+                    .with_write_can_multi(true)
+                    .with_write_with_if_not_exists(true)
+                    .with_write_with_user_metadata(cfg!(unix))
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_delete_with_recursive(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_list_with_start_after(true)
+                    .with_list_with_glob(true)
+                    .with_copy(true)
+                    .with_rename(true)
+                    .with_rename_with_if_not_exists(cfg!(target_os = "linux")),
                 root,
                 atomic_write_dir,
+                direct_io,
                 buf_pool: oio::PooledBuf::new(16).with_initial_capacity(256 * 1024),
             }),
         })
@@ -177,7 +193,7 @@ pub struct FsBackend {
 impl Service for FsBackend {
     type Reader = oio::PositionReader<FsReader>;
     type Writer = FsLazyWriter;
-    type Lister = FsLazyLister;
+    type Lister = FsLister;
     type Deleter = oio::OneShotDeleter<FsDeleter>;
     type Copier = oio::OneShotCopier;
     type Composer = ();
@@ -188,6 +204,10 @@ impl Service for FsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -205,14 +225,22 @@ impl Service for FsBackend {
         Ok(RpStat::new(m))
     }
 
-    fn read(&self, _ctx: &OperationContext, path: &str, _: OpRead) -> Result<Self::Reader> {
+    fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         Ok(oio::PositionReader::new(FsReader::new(
             self.core.clone(),
             path,
+            args,
         )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, op: OpWrite) -> Result<Self::Writer> {
+        if self.core.direct_io && op.append() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "append is not supported with direct_io",
+            ));
+        }
+
         Ok(FsLazyWriter::new(
             self.core.clone(),
             ctx.executor().clone(),
@@ -225,8 +253,8 @@ impl Service for FsBackend {
         Ok(oio::OneShotDeleter::new(FsDeleter::new(self.core.clone())))
     }
 
-    fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        Ok(FsLazyLister::new(self.core.clone(), path))
+    fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        FsLister::new(self.core.clone(), path, args)
     }
 
     fn copy(
@@ -251,9 +279,9 @@ impl Service for FsBackend {
         _ctx: &OperationContext,
         from: &str,
         to: &str,
-        _args: OpRename,
+        args: OpRename,
     ) -> Result<RpRename> {
-        self.core.fs_rename(from, to).await?;
+        self.core.fs_rename(from, to, args.if_not_exists()).await?;
         Ok(RpRename::default())
     }
 

@@ -1,4 +1,5 @@
 """Pythonic API for LDAP operations."""
+
 import functools
 
 from twisted.internet import defer
@@ -24,7 +25,7 @@ class PasswordSetAggregateError(Exception):
             self.__doc__,
             "; ".join(
                 [
-                    "{} failed with {}".format(name, fail.getErrorMessage())
+                    f"{name} failed with {fail.getErrorMessage()}"
                     for name, fail in self.errors
                 ]
             ),
@@ -73,7 +74,7 @@ class CannotRemoveRDNError(Exception):
         if self.val is None:
             r = repr(self.key)
         else:
-            r = "{}={}".format(repr(self.key), repr(self.val))
+            r = f"{repr(self.key)}={repr(self.val)}"
         return (
             """The attribute to be removed, %s, is the RDN for the object and cannot be removed."""
             % r
@@ -88,7 +89,7 @@ class MatchNotImplemented(NotImplementedError):
         self.op = op
 
     def __str__(self):
-        return "{}: {!r}".format(self.__doc__, self.op)
+        return f"{self.__doc__}: {self.op!r}"
 
 
 class JournaledLDAPAttributeSet(attributeset.LDAPAttributeSet):
@@ -247,7 +248,7 @@ class LDAPEntryWithClient(entry.EditableLDAPEntry):
         lst = list(self.items())
         lst.sort()
         for key, values in lst:
-            if key != "objectClass":
+            if key not in self._object_class_keys:
                 a.append((key, values))
         return ldif.asLDIF(self.dn.getText(), a)
 
@@ -357,7 +358,7 @@ class LDAPEntryWithClient(entry.EditableLDAPEntry):
         self.dn = newDN
         return self
 
-    def move(self, newDN):
+    def move(self, newDN, deleteOldRDN=True):
         self._checkState()
         newDN = distinguishedname.DistinguishedName(newDN)
 
@@ -367,7 +368,7 @@ class LDAPEntryWithClient(entry.EditableLDAPEntry):
         op = pureldap.LDAPModifyDNRequest(
             entry=self.dn.getText(),
             newrdn=newrdn.getText(),
-            deleteoldrdn=1,
+            deleteoldrdn=1 if deleteOldRDN else 0,
             newSuperior=newSuperior.getText(),
         )
         d = self.client.send(op)
@@ -561,7 +562,7 @@ class LDAPEntryWithClient(entry.EditableLDAPEntry):
             d.addCallbacks(self._cbSetPassword_one, self._ebSetPassword_one)
 
             def cb(result):
-                (success, info) = result
+                success, info = result
                 return results + [(success, info)]
 
             d.addCallback(cb)
@@ -765,7 +766,7 @@ class LDAPEntryWithClient(entry.EditableLDAPEntry):
         keys.sort()
         a = []
         for key in keys:
-            a.append("{}: {}".format(repr(key), repr(self[key])))
+            a.append(f"{repr(key)}: {repr(self[key])}")
         attributes = ", ".join(a)
         return "{}(dn={}, attributes={{{}}})".format(
             self.__class__.__name__, repr(self.dn), attributes

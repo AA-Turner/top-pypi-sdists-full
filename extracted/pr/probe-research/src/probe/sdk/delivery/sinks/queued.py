@@ -3,17 +3,22 @@ the outbox journal is (the $TMPDIR fallback, the Kubernetes root-disk notice).""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ....foundation.durable.durable import AppendLockBusy
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import check_upload
 from .. import sink as _sink
+
+if TYPE_CHECKING:
+    from ..ops.ops import SentWrite
 from ..journal.journal import Journal
+from ..notices import get_drop_cause
 from ..status_fields import StatusField
 from ..ops.classify import classify as _journal_classify
 from ..sender import SendPolicy, is_queue_only
@@ -187,12 +192,14 @@ class QueuedSink:
         prepared: bool = False,
         admitted: bool = False,
         direct_ok: bool = False,
+        sent: SentWrite | None = None,
     ) -> bool:
         """Journal one op; returns whether it landed and never raises for a failure of ours (a full or
         read-only disk, `flock` ENOSYS, an append lock busy too long): counted on `dropped_writes`, and recorded
         as a capture gap unless the append lock was busy.
         KeyboardInterrupt/SystemExit propagate. ``direct_ok``: try a direct send before dropping for
-        want of space (plan 1.5). ``prepared``: the body was normalized and checked already."""
+        want of space (plan 1.5). ``prepared``: the body was normalized and checked already. ``sent``: the
+        live send it falls back from (`Journal.append_http`)."""
         client = self._client
         try:
             options: dict[str, Any] = (
@@ -200,6 +207,8 @@ class QueuedSink:
             )
             if prepared:
                 options["_prepared"] = True
+            if sent is not None:
+                options["sent"] = sent
             if admitted:
                 options["admitted"] = True
             else:
@@ -230,11 +239,33 @@ class QueuedSink:
             self._count_drop(method, path, enqueue_error)
             return False
 
+    def set_aside(self, method: str, path: str, body: dict | None, *, sent: SentWrite,
+                  exc: BaseException) -> str | None:
+        """Keep a live write that may have landed and that a resend could write twice (D1 rule 5) as a set-aside
+        dead letter with its body (`Journal.set_aside_http`), counted on `lost_writes` as any dead letter of
+        this process; returns its op id, or None when it was not kept. Never raises for a failure of ours:
+        one is a drop on `dropped_writes`, as `enqueue`'s. ``body``: prepared."""
+        client = self._client
+        try:
+            letter = client.journal.set_aside_http(method, path, body, sent=sent, exc=exc)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except errors.ForeignRunWrite as refused:
+            client._record_refused_write({"method": method, "path": path, "run_ref": refused.target_run}, refused)
+            return None
+        except BaseException as set_aside_error:  # noqa: BLE001
+            self._count_drop(method, path, set_aside_error)
+            return None
+        client._record_set_aside(letter, method, path)
+        return str(letter.get("op_id"))
+
     def _count_drop(self, method: str, path: str, enqueue_error: BaseException) -> None:
         """A write that reached neither the journal nor the server: counted on `dropped_writes` (close reports it as
         `probe_finish.dropped_writes`), a capture gap, one warning line and the swallowed-error report."""
         client = self._client
         client.dropped_writes += 1
+        with contextlib.suppress(Exception):
+            client._count_drop_cause(get_drop_cause(enqueue_error), routes.run_ref_of(path))
         try:
             # Once per drop: a refusal at the cap was already recorded by the journal
             # (review of #2014: each drop rewrote the producer file twice).
@@ -294,6 +325,8 @@ class QueuedSink:
             return None
         except Exception as enqueue_error:  # noqa: BLE001 -- see the docstring
             client.dropped_writes += 1
+            with contextlib.suppress(Exception):
+                client._count_drop_cause(get_drop_cause(enqueue_error), kwargs.get("run_ref"))
             try:
                 if not getattr(enqueue_error, "gap_recorded", False):
                     client.journal.note_capture_gap(str(enqueue_error))
@@ -371,6 +404,10 @@ class QueuedSink:
             with deadline_scope(now + client.DIRECT_SEND_TIMEOUT_SECONDS):
                 client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
         except Exception as exc:  # noqa: BLE001 -- the write falls back to the queue
+            if isinstance(exc, errors.TeamWriteSlowedError):
+                from ..ops.slowed_mark import save_client_slowed_mark
+
+                save_client_slowed_mark(client)
             try:
                 # Only a failure saying the SERVER is down or refusing everyone opens the
                 # breaker. A 422/409 is about this write: closing direct sends for every run

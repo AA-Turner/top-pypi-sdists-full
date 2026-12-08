@@ -37,6 +37,7 @@ __all__ = (
     "FileShareTypeType",
     "GatewayCapacityType",
     "HostEnvironmentType",
+    "LdapTransportType",
     "ListCacheReportsPaginatorName",
     "ListFileSharesPaginatorName",
     "ListFileSystemAssociationsPaginatorName",
@@ -81,6 +82,7 @@ EncryptionTypeType = Literal["DsseKms", "SseKms", "SseS3"]
 FileShareTypeType = Literal["NFS", "SMB"]
 GatewayCapacityType = Literal["Large", "Medium", "Small"]
 HostEnvironmentType = Literal["EC2", "HYPER-V", "KVM", "OTHER", "SNOWBALL", "VMWARE"]
+LdapTransportType = Literal["LDAP", "LDAPS"]
 ListCacheReportsPaginatorName = Literal["list_cache_reports"]
 ListFileSharesPaginatorName = Literal["list_file_shares"]
 ListFileSystemAssociationsPaginatorName = Literal["list_file_system_associations"]

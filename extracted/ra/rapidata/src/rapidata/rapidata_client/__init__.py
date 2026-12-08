@@ -15,6 +15,7 @@ from .job import (
     CostEstimate,
     JobProgress,
     RevisionInfo,
+    RapidataJobRevision,
     AdaptiveStopping,
     QuorumStopping,
 )
@@ -43,6 +44,12 @@ from .selection import (
     ShufflingSelection,
     RapidataRetrievalMode,
     EffortSelection,
+)
+from .benchmark.benchmark_view import (
+    WeightedBenchmark,
+    WeightedLeaderboard,
+    ParticipantGroup,
+    BenchmarkViewResult,
 )
 from .benchmark.prompt_metadata import Origin, Tag
 from .benchmark.leaderboard.vote_aggregation import VoteAggregation
@@ -100,6 +107,12 @@ from .filter import (
     DeviceFilter,
     DeviceType,
 )
-from .exceptions import FailedUploadException, FailedUpload, RevisionConflictError
+from .exceptions import (
+    FailedUploadException,
+    FailedUpload,
+    RevisionConflictError,
+    SpendLimitError,
+    AuthoringInProgressError,
+)
 from .config import rapidata_config, logger, managed_print
 from .config.upload_config import CompressionConfig

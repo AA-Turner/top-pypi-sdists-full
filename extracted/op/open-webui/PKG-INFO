@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: open-webui
-Version: 0.13.5
+Version: 0.14.0
 Summary: Open WebUI
 Author-email: Timothy Jaeryang Baek <tim@openwebui.com>
 License: Open WebUI License
@@ -94,7 +94,7 @@ Requires-Dist: ddgs==9.14.4
 Requires-Dist: docx2txt==0.9
 Requires-Dist: einops==0.8.2
 Requires-Dist: fake-useragent==2.2.0
-Requires-Dist: fastapi==0.136.3
+Requires-Dist: fastapi==0.163.2
 Requires-Dist: faster-whisper==1.2.1
 Requires-Dist: ftfy==6.3.1
 Requires-Dist: google-cloud-storage==3.9.0
@@ -103,6 +103,7 @@ Requires-Dist: googleapis-common-protos==1.75.0
 Requires-Dist: hiredis==3.4.2
 Requires-Dist: httpx2==2.16.0
 Requires-Dist: httpx[brotli,cli,http2,socks,zstd]==0.28.1
+Requires-Dist: icalendar==7.3.0
 Requires-Dist: itsdangerous==2.2.0
 Requires-Dist: joserfc==1.7.4
 Requires-Dist: langchain-classic==1.0.7
@@ -114,6 +115,7 @@ Requires-Dist: lxml==6.1.1
 Requires-Dist: markdown==3.10.2
 Requires-Dist: mcp==2.3.0
 Requires-Dist: msoffcrypto-tool==6.0.0
+Requires-Dist: olefile==0.47
 Requires-Dist: onnxruntime==1.26.0
 Requires-Dist: openai==2.29.0
 Requires-Dist: opencv-python-headless==4.13.0.92
@@ -126,12 +128,12 @@ Requires-Dist: psutil==7.2.2
 Requires-Dist: psycopg[binary]==3.3.4
 Requires-Dist: pyarrow==20.0.0
 Requires-Dist: pycrdt==0.14.8
+Requires-Dist: pydantic-monty==1.6.0
 Requires-Dist: pydantic==2.13.4
 Requires-Dist: pydub==0.25.1
 Requires-Dist: pyjwt[crypto]==2.13.0
 Requires-Dist: pymysql==1.2.0
 Requires-Dist: pyotp==2.9.0
-Requires-Dist: pypandoc==1.17
 Requires-Dist: pypdf==6.21.2
 Requires-Dist: python-docx==1.2.0
 Requires-Dist: python-mimeparse==2.0.0
@@ -166,20 +168,15 @@ Requires-Dist: oracledb==3.4.2; extra == 'all'
 Requires-Dist: pgvector==0.4.2; extra == 'all'
 Requires-Dist: pinecone==6.0.2; extra == 'all'
 Requires-Dist: playwright==1.60.0; extra == 'all'
-Requires-Dist: preshed==3.0.13; extra == 'all'
 Requires-Dist: psycopg2-binary==2.9.12; extra == 'all'
 Requires-Dist: pymilvus==2.6.14; extra == 'all'
 Requires-Dist: qdrant-client==1.20.0; extra == 'all'
-Requires-Dist: unstructured==0.22.31; extra == 'all'
 Requires-Dist: weaviate-client==4.20.3; extra == 'all'
 Provides-Extra: mariadb
 Requires-Dist: mariadb==1.1.14; extra == 'mariadb'
 Provides-Extra: postgres
 Requires-Dist: pgvector==0.4.2; extra == 'postgres'
 Requires-Dist: psycopg2-binary==2.9.12; extra == 'postgres'
-Provides-Extra: unstructured
-Requires-Dist: preshed==3.0.13; extra == 'unstructured'
-Requires-Dist: unstructured==0.22.31; extra == 'unstructured'
 Description-Content-Type: text/markdown
 
 <h2>Open WebUI</h2>

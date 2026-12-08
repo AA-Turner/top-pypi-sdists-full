@@ -34,6 +34,7 @@ use crate::user::user_value::UserValueRef;
 use crate::{StatsigErr, dyn_value, log_w, unwrap_or_return};
 
 use super::country_lookup::CountryLookup;
+use super::segment_recovery::{PossibleSegmentMatches, SegmentDecision};
 
 const TAG: &str = "Evaluator";
 
@@ -43,55 +44,6 @@ pub struct Evaluator;
 enum Membership {
     Known(bool),
     Missing,
-}
-
-#[derive(Default)]
-struct PossibleSegmentMatches<'a> {
-    membership: Option<bool>,
-    rules: Vec<usize>,
-    list_polarities: Option<HashMap<(&'a str, &'a str), bool>>,
-}
-
-impl<'a> PossibleSegmentMatches<'a> {
-    fn record_if_consistent(
-        &mut self,
-        spec: SpecView<'_>,
-        index: usize,
-        outcome: Option<bool>,
-    ) -> bool {
-        match outcome {
-            Some(value) if self.membership.is_none_or(|prior| prior == value) => {
-                self.membership = Some(value);
-                self.rules.push(index);
-                true
-            }
-            // A conflicting outcome matters only if this rule can win. If matching it
-            // would also have matched an earlier rule, we never reach it on this path.
-            _ => self
-                .rules
-                .iter()
-                .any(|&earlier| spec.rule_requires_all_conditions_of(index, earlier)),
-        }
-    }
-
-    // "On the list" or "off the list" must match. This isn't true if either
-    // rule checks extra conditions, a different list, or a different identity.
-    fn covers_both_memberships(&mut self, rule: RuleRef<'_>, conditions: &'a ConditionMap) -> bool {
-        if rule.conditions_len() != 1 {
-            return false;
-        }
-        let Some((key, required)) = rule
-            .condition_id(0)
-            .get_from(conditions)
-            .and_then(Condition::unit_id_list_check)
-        else {
-            return false;
-        };
-        self.list_polarities
-            .get_or_insert_with(HashMap::new)
-            .insert(key, required)
-            .is_some_and(|previous| previous != required)
-    }
 }
 
 lazy_static! {
@@ -462,12 +414,16 @@ impl Evaluator {
             0
         };
         let mut possible_matches = PossibleSegmentMatches::default();
+        let nested = ctx.nested_count > 0;
+        let mut unknowns = Vec::new();
         for index in start..spec.rules_len() {
             let rule = spec.rule(index);
+            unknowns.clear();
+            let unknowns_out = nested.then_some(&mut unknowns);
             let matched = if RESUME && index == start {
-                run_rule::<true>(ctx, rule, retained_conditions, path)
+                run_rule::<true>(ctx, rule, retained_conditions, unknowns_out, path)
             } else {
-                run_rule::<false>(ctx, rule, retained_conditions, &mut [])
+                run_rule::<false>(ctx, rule, retained_conditions, unknowns_out, &mut [])
             }
             .map_err(|stop| stop.at_rule(index))?;
 
@@ -489,21 +445,19 @@ impl Evaluator {
                     let did_pass = evaluate_pass_percentage(ctx, rule, spec.salt());
                     matched_rule_value(spec, rule, did_pass).1
                 });
-                if !possible_matches.record_if_consistent(spec, index, outcome) {
-                    return Ok(needs_id_list(ctx));
-                }
-                if let Some(membership) = outcome.filter(|_| {
-                    possible_matches.covers_both_memberships(rule, &ctx.specs_data.condition_map)
-                }) {
-                    // Membership is certain, but neither rule ID nor sampling rate is.
-                    ctx.result.bool_value = membership;
-                    ctx.result.json_value = Some(DynamicReturnable::from_bool(membership));
-                    ctx.result.rule_id = None;
-                    ctx.result.rule_pass_percentage = None;
-                    ctx.finalize_evaluation_values(None, spec.forward_all_exposures());
-                    return Ok(Recognition::Recognized);
-                }
-                continue;
+                let membership =
+                    match possible_matches.observe_unknown_rule(spec, index, &unknowns, outcome) {
+                        SegmentDecision::Continue => continue,
+                        SegmentDecision::NeedsList => return Ok(needs_id_list(ctx)),
+                        SegmentDecision::Decided(value) => value,
+                    };
+                // Membership is certain, but neither rule ID nor sampling rate is.
+                ctx.result.bool_value = membership;
+                ctx.result.json_value = Some(DynamicReturnable::from_bool(membership));
+                ctx.result.rule_id = None;
+                ctx.result.rule_pass_percentage = None;
+                ctx.finalize_evaluation_values(None, spec.forward_all_exposures());
+                return Ok(Recognition::Recognized);
             }
 
             if matched == Membership::Known(false) {
@@ -1092,8 +1046,10 @@ fn evaluate_standalone_rule<'a>(
     ctx: &mut EvaluatorContext<'a>,
     rule: RuleRef<'a>,
 ) -> Result<Membership, StatsigErr> {
-    match run_rule::<false>(ctx, rule, None, &mut []) {
-        Err(Stop::FirstMiss(mut path)) => completed(run_rule::<true>(ctx, rule, None, &mut path)),
+    match run_rule::<false>(ctx, rule, None, None, &mut []) {
+        Err(Stop::FirstMiss(mut path)) => {
+            completed(run_rule::<true>(ctx, rule, None, None, &mut path))
+        }
         outcome => completed(outcome),
     }
 }
@@ -1102,6 +1058,7 @@ fn run_rule<'a, const RESUME: bool>(
     ctx: &mut EvaluatorContext<'a>,
     rule: RuleRef<'a>,
     retained_conditions: Option<&'a ConditionMap>,
+    mut unknowns: Option<&mut Vec<&'a Condition>>,
     path: &mut [Frame],
 ) -> Eval<Membership> {
     let list_mode = ctx.missing_id_list;
@@ -1152,6 +1109,9 @@ fn run_rule<'a, const RESUME: bool>(
                     .is_some_and(|other| condition.contradicts_membership(other))
                 });
             has_missing_list = true;
+            if let Some(unknowns) = &mut unknowns {
+                unknowns.push(condition);
+            }
         } else if !ctx.result.bool_value {
             known_conditions_pass = false;
         }

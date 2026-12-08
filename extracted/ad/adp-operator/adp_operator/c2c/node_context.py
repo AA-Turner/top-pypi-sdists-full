@@ -105,7 +105,7 @@ class C2CNodeTransport:
                 ),
             }
         topology_routes = self._topology_route_group(operator_name)
-        if topology_routes is not None:
+        if topology_routes:
             return topology_routes
         routes = discover_route_group(
             self.client.node_id,
@@ -368,10 +368,8 @@ class C2CNodeTransport:
         if self._local_executor(operator_name) is not None:
             return [self.client.instance_id]
         topology_routes = self._topology_route_group(operator_name)
-        if topology_routes is not None:
-            return (
-                topology_routes[0]["route"] if topology_routes else None
-            )
+        if topology_routes:
+            return topology_routes[0]["route"]
         peer_id = self.client.registry.find_operator(operator_name) or operator_name
         return discover_route(
             self.client.node_id,
@@ -390,7 +388,20 @@ class C2CNodeTransport:
             return self._route(operator_name)
         self._validate_local_route(explicit_route)
         if self.client.generation_route_invalid(explicit_route[1:]):
-            return None
+            recovered_route = discover_route(
+                self.client.node_id,
+                self.client.instance_id,
+                operator_name,
+                self.client.registry,
+                self.client.request_tracker,
+                force_probe=True,
+            )
+            logging.warning(
+                "[路由] 已失效的 Generation 路径重新探测: operator=%s "
+                "old=%s recovered=%s",
+                operator_name, explicit_route, recovered_route,
+            )
+            return recovered_route
         next_hop = self.client.registry.get(explicit_route[1])
         if next_hop is not None and next_hop.get("via") is None:
             return explicit_route

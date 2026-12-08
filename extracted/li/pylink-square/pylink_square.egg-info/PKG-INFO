@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pylink-square
-Version: 2.1.1
+Version: 2.1.2
 Summary: Python interface for SEGGER J-Link.
 Home-page: http://www.github.com/Square/pylink
 Author: Square Embedded Software Team

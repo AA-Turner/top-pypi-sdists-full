@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: shfmt-py
-Version: 4.2.0
+Version: 4.3.0
 Summary: Installs the shfmt shell script formatter binary, plus a ready-made pre-commit hook
 Author-email: Max Winterstein <github@winterstein.io>
 License-Expression: MIT AND BSD-3-Clause
@@ -21,6 +21,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.9
@@ -67,7 +68,7 @@ pipx install shfmt-py
 ```
 
 Requires Python 3.9 or newer; the binary itself has no Python runtime dependency. CI covers
-CPython 3.9, 3.13 and 3.14 on Linux, macOS (arm64 and x86_64) and Windows.
+CPython 3.9, 3.13, 3.14 and 3.15 on Linux, macOS (arm64 and x86_64) and Windows.
 
 The distribution installs exactly one executable — `shfmt`, or `shfmt.exe` on Windows — into the
 environment's scripts directory, so it is on `PATH` whenever that environment is active.
@@ -79,13 +80,16 @@ Add to `.pre-commit-config.yaml`:
 
 ```yaml
 - repo: https://github.com/MaxWinterstein/shfmt-py
-  rev: v4.2.0
+  rev: v4.3.0
   hooks:
     - id: shfmt
 ```
 
 `rev` is the `shfmt-py` release tag, not the `shfmt` version. `pre-commit autoupdate` moves it to
 the newest tag; `pre-commit run --all-files` formats the whole repository.
+
+[prek] runs the same hook, from `.pre-commit-config.yaml` or its own `prek.toml`; CI tests both
+tools. There the commands are `prek update` and `prek run --all-files`.
 
 The hook runs on every file [identify] tags as `shell`, excluding `csh` and `tcsh`. It defaults to
 `args: [-w]`, which rewrites files in place.
@@ -98,7 +102,7 @@ while your files stay unformatted. So re-add it:
 
 ```yaml
 - repo: https://github.com/MaxWinterstein/shfmt-py
-  rev: v4.2.0
+  rev: v4.3.0
   hooks:
     - id: shfmt
       args: [-w, -i, "2", -ci, -bn] # -w must be re-added
@@ -128,8 +132,8 @@ For a check-only run that reports instead of rewriting, swap the `args` above fo
 
 ### Hook installs need network access
 
-pre-commit installs `language: python` hooks by running `pip install .` inside its own clone, so it
-never uses the published wheels. Installing the hook therefore downloads the binary from the
+pre-commit (and prek) installs `language: python` hooks by running `pip install .` inside its own
+clone, so it never uses the published wheels. Installing the hook therefore downloads the binary from the
 `mvdan/sh` GitHub release the first time a given `rev` is used, and caches the result afterwards.
 Restricted runners need `github.com` **and** its release-asset host (`*.githubusercontent.com`)
 reachable — a PyPI mirror is not enough.
@@ -173,7 +177,7 @@ For air-gapped environments, build one wheel per target platform on a machine th
 release workflow does, or the wheel comes out tagged `linux_x86_64`) and serve them from your
 internal index. That covers `pip` / `uv` / `pipx` installs only: pre-commit builds the hook from
 source and still reaches for GitHub, so an air-gapped runner additionally needs a mirror of the
-`mvdan/sh` release asset or a pre-populated `~/.cache/pre-commit`.
+`mvdan/sh` release asset or a pre-populated `~/.cache/pre-commit` (`~/.cache/prek` for prek).
 
 ## Versioning
 
@@ -210,9 +214,11 @@ you which one you got.
 **It won't get updated via e.g. `Renovate Bot`.**
 
 Releases `v4.0.0` and onwards use standard semver — no special Renovate config needed. For older
-`3.x.y.z` releases you'll need `"versioning": "pep440"` (or see
-[shfmt-py/update-via-renovate][renovate-example]). For the pre-commit hook, `pre-commit autoupdate`
-works either way.
+`3.x.y.z` releases you'll need `"versioning": "pep440"`. For the pre-commit hook,
+`pre-commit autoupdate` (or `prek update`) works either way.
+
+Renovate's `pre-commit` manager only reads `.pre-commit-config.yaml`, not `prek.toml`, so a hook
+`rev` in `prek.toml` has to be moved with `prek update`.
 
 **I get something like `SSL: CERTIFICATE_VERIFY_FAILED` on macOS.**
 
@@ -237,12 +243,12 @@ the [mvdan/sh][shfmt] project and is redistributed unmodified under its own
 [manual]: https://github.com/mvdan/sh/blob/master/cmd/shfmt/shfmt.1.scd
 [sh-issues]: https://github.com/mvdan/sh/issues
 [pre-commit]: https://pre-commit.com
+[prek]: https://github.com/j178/prek
 [identify]: https://github.com/pre-commit/identify
 [shellcheck-py]: https://github.com/shellcheck-py/shellcheck-py
 [setup.py]: https://github.com/MaxWinterstein/shfmt-py/blob/master/setup.py
 [shfmt-py-issues]: https://github.com/MaxWinterstein/shfmt-py/issues
 [LICENSE]: https://github.com/MaxWinterstein/shfmt-py/blob/master/LICENSE
 [shfmt-license]: https://github.com/mvdan/sh/blob/master/LICENSE
-[renovate-example]: https://github.com/shfmt-py/update-via-renovate
 [here1]: https://github.com/albertogeniola/MerossIot/issues/62#issuecomment-535769621
 [here2]: https://stackoverflow.com/questions/27835619/urllib-and-ssl-certificate-verify-failed-error

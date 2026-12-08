@@ -41,6 +41,7 @@ __all__ = (
     "AgenticConnectorTargetActivationStatusType",
     "AgenticContextErrorCodeType",
     "AgenticContextTypeType",
+    "AgenticManagementModeType",
     "AgenticPersonaConfigurationErrorCodeType",
     "AgenticRuntimeErrorCodeType",
     "AgenticRuntimeStatusType",
@@ -179,6 +180,7 @@ AgenticConnectorServerTypeType = Literal["HOSTED", "LOCAL"]
 AgenticConnectorTargetActivationStatusType = Literal["ACTIVATED", "DEACTIVATED"]
 AgenticContextErrorCodeType = Literal["NOT_FOUND"]
 AgenticContextTypeType = Literal["SKILL", "STEERING", "WORKFLOW"]
+AgenticManagementModeType = Literal["AMAZON_MANAGED", "SELF_MANAGED"]
 AgenticPersonaConfigurationErrorCodeType = Literal["NOT_FOUND"]
 AgenticRuntimeErrorCodeType = Literal[
     "AGENT_UNREACHABLE",
@@ -540,6 +542,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
@@ -563,6 +566,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -642,6 +646,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -835,6 +840,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

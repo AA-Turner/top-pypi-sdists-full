@@ -22,6 +22,7 @@ class Customers(BaseSDK):
         auto_enable_plan_id: Optional[str] = None,
         send_email_receipts: Optional[bool] = None,
         currency: OptionalNullable[str] = UNSET,
+        billing_account_id: OptionalNullable[str] = UNSET,
         billing_controls: Optional[
             Union[
                 models.GetOrCreateCustomerBillingControls,
@@ -60,6 +61,7 @@ class Customers(BaseSDK):
         :param auto_enable_plan_id: The ID of the free plan to auto-enable for the customer
         :param send_email_receipts: Whether to send email receipts to this customer
         :param currency: Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency.
+        :param billing_account_id: ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe.
         :param billing_controls: Billing controls for the customer (auto top-ups, etc.)
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details to set on the Stripe customer. Creates the Stripe customer if needed.
@@ -90,6 +92,7 @@ class Customers(BaseSDK):
             auto_enable_plan_id=auto_enable_plan_id,
             send_email_receipts=send_email_receipts,
             currency=currency,
+            billing_account_id=billing_account_id,
             billing_controls=utils.get_pydantic_model(
                 billing_controls, Optional[models.GetOrCreateCustomerBillingControls]
             ),
@@ -174,6 +177,7 @@ class Customers(BaseSDK):
         auto_enable_plan_id: Optional[str] = None,
         send_email_receipts: Optional[bool] = None,
         currency: OptionalNullable[str] = UNSET,
+        billing_account_id: OptionalNullable[str] = UNSET,
         billing_controls: Optional[
             Union[
                 models.GetOrCreateCustomerBillingControls,
@@ -212,6 +216,7 @@ class Customers(BaseSDK):
         :param auto_enable_plan_id: The ID of the free plan to auto-enable for the customer
         :param send_email_receipts: Whether to send email receipts to this customer
         :param currency: Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency.
+        :param billing_account_id: ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe.
         :param billing_controls: Billing controls for the customer (auto top-ups, etc.)
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details to set on the Stripe customer. Creates the Stripe customer if needed.
@@ -242,6 +247,7 @@ class Customers(BaseSDK):
             auto_enable_plan_id=auto_enable_plan_id,
             send_email_receipts=send_email_receipts,
             currency=currency,
+            billing_account_id=billing_account_id,
             billing_controls=utils.get_pydantic_model(
                 billing_controls, Optional[models.GetOrCreateCustomerBillingControls]
             ),
@@ -756,6 +762,7 @@ class Customers(BaseSDK):
         stripe_id: OptionalNullable[str] = UNSET,
         send_email_receipts: Optional[bool] = None,
         currency: OptionalNullable[str] = UNSET,
+        billing_account_id: OptionalNullable[str] = UNSET,
         billing_controls: Optional[
             Union[
                 models.UpdateCustomerBillingControlsRequestBody,
@@ -793,6 +800,7 @@ class Customers(BaseSDK):
         :param stripe_id: Stripe customer ID if you already have one
         :param send_email_receipts: Whether to send email receipts to this customer
         :param currency: Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency.
+        :param billing_account_id: ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe.
         :param billing_controls:
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details stored on the linked Stripe customer. Requires a Stripe customer.
@@ -822,6 +830,7 @@ class Customers(BaseSDK):
             stripe_id=stripe_id,
             send_email_receipts=send_email_receipts,
             currency=currency,
+            billing_account_id=billing_account_id,
             billing_controls=utils.get_pydantic_model(
                 billing_controls,
                 Optional[models.UpdateCustomerBillingControlsRequestBody],
@@ -908,6 +917,7 @@ class Customers(BaseSDK):
         stripe_id: OptionalNullable[str] = UNSET,
         send_email_receipts: Optional[bool] = None,
         currency: OptionalNullable[str] = UNSET,
+        billing_account_id: OptionalNullable[str] = UNSET,
         billing_controls: Optional[
             Union[
                 models.UpdateCustomerBillingControlsRequestBody,
@@ -945,6 +955,7 @@ class Customers(BaseSDK):
         :param stripe_id: Stripe customer ID if you already have one
         :param send_email_receipts: Whether to send email receipts to this customer
         :param currency: Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency.
+        :param billing_account_id: ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe.
         :param billing_controls:
         :param config: Miscellaneous configurations for the customer.
         :param billing_details: Billing details stored on the linked Stripe customer. Requires a Stripe customer.
@@ -974,6 +985,7 @@ class Customers(BaseSDK):
             stripe_id=stripe_id,
             send_email_receipts=send_email_receipts,
             currency=currency,
+            billing_account_id=billing_account_id,
             billing_controls=utils.get_pydantic_model(
                 billing_controls,
                 Optional[models.UpdateCustomerBillingControlsRequestBody],

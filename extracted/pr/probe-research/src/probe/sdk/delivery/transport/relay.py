@@ -319,11 +319,42 @@ class _SinkBody(httpx.SyncByteStream):
 
 
 def get_network_env() -> dict:
-    """This process's proxy and CA settings, either case (`NETWORK_NAMES`)."""
+    """This process's proxy and CA settings (`NETWORK_NAMES`), named as the service takes them
+    (`runtime_env_name`): a proxy in upper or lower case, an empty one too (it turns off its other case's, as
+    urllib and httpx read them); a mixed-case one (`Https_Proxy`) as its upper case, which urllib reads it as,
+    unless that is set, and dropped when empty (urllib ignores it); a CA one in upper case only (`tls` reads no
+    other), never empty (it would drop the OS trust)."""
     import os
 
     wanted = {name.upper() for name in NETWORK_NAMES}
-    return {name: value for name, value in os.environ.items() if value and name.upper() in wanted}
+    out: dict[str, str] = {}
+    for name, value in os.environ.items():
+        upper = name.upper()
+        if upper not in wanted:
+            continue
+        if not upper.endswith("_PROXY"):
+            if name == upper and value:
+                out[name] = value
+        elif name in (upper, upper.lower()):
+            out[name] = value
+        elif value:
+            out.setdefault(upper, value)
+    return out
+
+
+def get_env_proxies(env: dict) -> dict[str, str]:
+    """`env`'s proxies by scheme (`no` too), as urllib and httpx read their own environment
+    (`urllib.request.getproxies_environment`): every `*_proxy` variable, the lower case winning and an empty
+    lower-case one turning its other case's off. The relay's service, the daemon's jail and httpx agree on it."""
+    named = [(name, value, name[:-6].lower()) for name, value in env.items() if name.lower().endswith("_proxy")]
+    found = {scheme: value for _, value, scheme in named if value}
+    for name, value, scheme in named:
+        if name.endswith("_proxy"):
+            if value:
+                found[scheme] = value
+            else:
+                found.pop(scheme, None)
+    return found
 
 
 def pick_http_transport(surface: str) -> httpx.BaseTransport | None:

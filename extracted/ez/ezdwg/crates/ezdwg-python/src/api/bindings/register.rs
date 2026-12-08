@@ -1,5 +1,6 @@
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(detect_version, module)?)?;
+    module.add_function(wrap_pyfunction!(convert_pre_r13_dwg, module)?)?;
     module.add_function(wrap_pyfunction!(legacy_text_is_representable, module)?)?;
     module.add_function(wrap_pyfunction!(legacy_text_replace_unrepresentable, module)?)?;
     module.add_function(wrap_pyfunction!(clear_decode_cache, module)?)?;
@@ -62,6 +63,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(decode_layer_filter_xrecords, module)?)?;
     module.add_function(wrap_pyfunction!(decode_layer_filter_tree, module)?)?;
     module.add_function(wrap_pyfunction!(decode_linetypes, module)?)?;
+    module.add_function(wrap_pyfunction!(decode_linetype_elements, module)?)?;
     module.add_function(wrap_pyfunction!(decode_layer_linetypes, module)?)?;
     module.add_function(wrap_pyfunction!(decode_entity_linetypes, module)?)?;
     module.add_function(wrap_pyfunction!(decode_entity_lineweights, module)?)?;

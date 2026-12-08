@@ -10,7 +10,17 @@ use super::metadata::{
 
 /// A writer-verified remote body and its handle in the same mmap artifact.
 /// Version 1 of the manifest extension supports JSON objects only.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
 pub(crate) struct MmapRemoteValueProof {
     pub(crate) sha256: String,
     pub(crate) byte_length: u64,

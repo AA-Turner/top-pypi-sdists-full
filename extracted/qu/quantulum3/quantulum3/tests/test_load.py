@@ -4,8 +4,11 @@
 import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from quantulum3 import load
+from quantulum3 import load, parser
+from quantulum3._lang.en_US import load as en_us_load
 from quantulum3.load import (
     _CACHE_DICT,
     _CACHED_ENTITIES,
@@ -210,6 +213,82 @@ class TestLoaders(unittest.TestCase):
 
         self.assertIsInstance(units(), Units)
         self.assertIsInstance(entities(), Entities)
+
+
+class TestCommonWords(unittest.TestCase):
+    def test_missing_common_words_warns(self):
+        with TemporaryDirectory() as tmp, patch.object(en_us_load, "TOPDIR", tmp):
+            with self.assertWarnsRegex(UserWarning, "common-words.json is missing"):
+                words = en_us_load.load_common_words()
+        self.assertEqual(words, {})
+
+
+class TestSharedUnits(unittest.TestCase):
+    def test_quantities_do_not_share_cached_units(self):
+        first, second = parser.parse("It is 5 km long and 3 kilometres wide.")
+        self.assertEqual(first.unit, second.unit)
+        self.assertEqual(first.unit.original_dimensions[0]["surface"], "km")
+        self.assertEqual(second.unit.original_dimensions[0]["surface"], "kilometres")
+        self.assertIsNone(units("en_US").names["kilometre"].original_dimensions)
+
+    def test_absolute_zero_does_not_change_cached_kelvin(self):
+        self.assertEqual(
+            parser.parse("It cooled to absolute zero.")[0].unit.name, "kelvin"
+        )
+        self.assertIsNone(units("en_US").names["kelvin"].original_dimensions)
+
+
+class TestKarat(unittest.TestCase):
+    def test_karat_is_gold_purity(self):
+        """karat (fineness of gold, 24 karat = pure) is a dimensionless fraction."""
+        u = units("en_US")
+        self.assertEqual(u.names["karat"].entity.name, "dimensionless")
+        self.assertEqual(u.names["karat"].uri, "Fineness#Karat")
+        for surface in ("karat", "karats"):
+            self.assertEqual({"karat"}, {c.name for c in u.surfaces[surface]})
+        # British "9 carat gold" is purity, "a 2 carat diamond" is mass
+        for surface in ("carat", "carats"):
+            self.assertEqual(
+                {"carat", "karat"}, {c.name for c in u.surfaces[surface]}
+            )
+
+    def test_karat_symbols_compete(self):
+        """14kt, 18K and British 18ct gold: the model picks between the units."""
+        u = units("en_US")
+        for symbol, others in (
+            ("kt", {"kiloton", "knot"}),
+            ("K", {"kelvin", "kibibyte"}),
+            ("ct", {"carat"}),
+        ):
+            with self.subTest(symbol=symbol):
+                self.assertLessEqual(
+                    others | {"karat"}, {c.name for c in u.symbols[symbol]}
+                )
+
+    def test_lowercase_k_stays_ambiguous(self):
+        """"14k gold" reaches karat only through the lowercase symbols, so "5k"
+        is not karat without the model."""
+        u = units("en_US")
+        self.assertFalse(u.symbols.get("k"))
+        self.assertLessEqual(
+            {"karat", "kelvin", "kibibyte"}, {c.name for c in u.symbols_lower["k"]}
+        )
+
+
+class TestTonneMultiples(unittest.TestCase):
+    def test_tonne_multiples_compete_with_tnt_equivalents(self):
+        """kt, Mt, Gt and kilo-/mega-/gigaton(ne) are mass or TNT-equivalent energy."""
+        u = units("en_US")
+        for prefix, symbol in (("kilo", "kt"), ("mega", "Mt"), ("giga", "Gt")):
+            tnt, mass = prefix + "ton", prefix + "tonne"
+            with self.subTest(symbol=symbol):
+                self.assertEqual(u.names[tnt].entity.name, "energy")
+                self.assertEqual(u.names[mass].entity.name, "mass")
+                self.assertLessEqual({tnt, mass}, {c.name for c in u.symbols[symbol]})
+                for surface in (tnt, mass, tnt + "s", mass + "s"):
+                    self.assertEqual(
+                        {tnt, mass}, {c.name for c in u.surfaces[surface]}, surface
+                    )
 
 
 ###############################################################################

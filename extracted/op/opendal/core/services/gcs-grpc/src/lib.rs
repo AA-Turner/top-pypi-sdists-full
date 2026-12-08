@@ -36,8 +36,19 @@ mod deleter;
 #[allow(dead_code, missing_docs, clippy::all)]
 mod generated;
 mod lister;
+#[cfg(test)]
+mod mock_tests;
 mod reader;
 mod writer;
 
 pub use backend::GcsGrpcBuilder as GcsGrpc;
 pub use config::GcsGrpcConfig;
+
+/// Re-export of the [`reqsign_google`] crate that this service signs requests
+/// with.
+///
+/// [`GcsGrpc::credential_provider`] takes a provider or chain for
+/// [`reqsign_google::Credential`]. Implement providers against this re-export
+/// and [`opendal_core::reqsign_core`] so the types match those used by this
+/// service.
+pub use reqsign_google;

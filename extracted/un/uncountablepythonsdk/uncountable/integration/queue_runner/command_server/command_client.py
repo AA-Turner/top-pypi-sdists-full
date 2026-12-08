@@ -1,8 +1,9 @@
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 
 import grpc
+import grpc.aio as grpc_aio
 import simplejson as json
 from google.protobuf.timestamp_pb2 import Timestamp
 
@@ -49,6 +50,34 @@ def command_server_connection(
         raise CommandServerTimeout() from e
 
 
+@asynccontextmanager
+async def command_server_connection_async(
+    *, host: str, port: int
+) -> AsyncGenerator[CommandServerStub, None]:
+    try:
+        async with grpc_aio.insecure_channel(f"{host}:{port}") as channel:
+            yield CommandServerStub(channel)  # type: ignore[no-untyped-call]
+    except grpc_aio.AioRpcError as e:
+        raise CommandServerTimeout() from e
+
+
+def _create_enqueue_job_request(
+    *, job_ref_name: str, payload: queued_job_t.QueuedJobPayload
+) -> EnqueueJobRequest:
+    return EnqueueJobRequest(
+        job_ref_name=job_ref_name,
+        serialized_payload=json.dumps(serialize_for_api(payload)),
+    )
+
+
+def _get_queued_job_uuid(*, response: object) -> str:
+    assert isinstance(response, EnqueueJobResult)
+    if not response.successfully_queued:
+        raise CommandServerBadResponse("queue operation was not successful")
+
+    return response.queued_job_uuid
+
+
 def send_job_queue_message(
     *,
     job_ref_name: str,
@@ -57,18 +86,26 @@ def send_job_queue_message(
     port: int,
 ) -> str:
     with command_server_connection(host=host, port=port) as stub:
-        request = EnqueueJobRequest(
-            job_ref_name=job_ref_name,
-            serialized_payload=json.dumps(serialize_for_api(payload)),
+        request = _create_enqueue_job_request(
+            job_ref_name=job_ref_name, payload=payload
         )
-
         response = stub.EnqueueJob(request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS)
+        return _get_queued_job_uuid(response=response)
 
-        assert isinstance(response, EnqueueJobResult)
-        if not response.successfully_queued:
-            raise CommandServerBadResponse("queue operation was not successful")
 
-        return response.queued_job_uuid
+async def send_job_queue_message_async(
+    *,
+    job_ref_name: str,
+    payload: queued_job_t.QueuedJobPayload,
+    host: str = _LOCAL_RPC_HOST,
+    port: int,
+) -> str:
+    async with command_server_connection_async(host=host, port=port) as stub:
+        request = _create_enqueue_job_request(
+            job_ref_name=job_ref_name, payload=payload
+        )
+        response = await stub.EnqueueJob(request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS)
+        return _get_queued_job_uuid(response=response)
 
 
 def send_job_cancellation_message(
@@ -172,15 +209,17 @@ def send_list_queued_jobs_message(
         return list(response.queued_jobs)
 
 
-def send_vaccuum_queued_jobs_message(*, host: str = _LOCAL_RPC_HOST, port: int) -> None:
-    with command_server_connection(host=host, port=port) as stub:
+async def send_vaccuum_queued_jobs_message_async(
+    *, host: str = _LOCAL_RPC_HOST, port: int
+) -> None:
+    async with command_server_connection_async(host=host, port=port) as stub:
         request = VaccuumQueuedJobsRequest()
 
         try:
-            response = stub.VaccuumQueuedJobs(
+            response = await stub.VaccuumQueuedJobs(
                 request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS
             )
-        except grpc.RpcError as e:
+        except grpc_aio.AioRpcError as e:
             raise ValueError(e.details()) from e
 
         assert isinstance(response, VaccuumQueuedJobsResult)

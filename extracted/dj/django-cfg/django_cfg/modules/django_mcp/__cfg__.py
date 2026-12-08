@@ -1,6 +1,7 @@
 """MCP Module Configuration."""
 
 from typing import Dict, List, Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -280,8 +281,9 @@ class MCPOAuthConfig(BaseModel):
         default=None,
         pattern=r"^https?://\S+$",
         description=(
-            "Frontend page that approves the client. Default: the Settings dialog of "
-            "``DjangoConfig.site_url`` (``<site_url>/#settings/mcp``)."
+            "Frontend page that approves the client. Default: ``<site_url>/connect/mcp/authorize``, "
+            "where the host mounts ``McpConsentPage`` from ``@djangocfg/widget-mcp``. The signed request "
+            "is always passed in the fragment."
         ),
     )
     issuer: Optional[str] = Field(
@@ -291,6 +293,23 @@ class MCPOAuthConfig(BaseModel):
     )
     access_ttl: int = Field(default=60 * 60 * 24 * 30, ge=60, description="Access token lifetime, seconds.")
     refresh_ttl: int = Field(default=60 * 60 * 24 * 180, ge=60, description="Refresh token lifetime, seconds.")
+    setup_ttl: int = Field(
+        default=60 * 60 * 24 * 90,
+        ge=3600,
+        description=(
+            "Lifetime of the token a setup code is exchanged for (``/agent-setup/exchange``), seconds. It has no refresh: "
+            "when it ends the client meets the usual 401 and offers the OAuth sign-in."
+        ),
+    )
+    client_metadata_documents: bool = Field(
+        default=False,
+        description=(
+            "Accept OAuth Client ID Metadata Documents: an HTTPS ``client_id`` whose JSON lists the "
+            "client's redirect URIs (the MCP spec's preferred registration; Claude, ChatGPT and Codex "
+            "use it when advertised). The server fetches that URL, so it needs outbound HTTPS. "
+            "Dynamic registration keeps working. See ``django_mcp/cimd.py``."
+        ),
+    )
 
 
 ALIAS_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
@@ -520,6 +539,28 @@ class MCPProfile(BaseModel):
         return cls.model_construct(**kwargs)
 
 
+class MCPSetupConfig(BaseModel):
+    """Overrides for ``/agent-setup/prompt.md``, which is served by default for the OAuth profile."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    profile: str = Field(default="public", pattern=r"^[a-z][a-z0-9_-]*$")
+    display_name: str = Field(min_length=1, max_length=80, pattern=r"^[\w .()&'-]+$")
+    public_origin: str = Field(description="Public HTTPS origin of the MCP host, e.g. 'https://mcp.example.com'.")
+
+    @field_validator("public_origin")
+    @classmethod
+    def validate_origin(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.scheme != "https" or not url.hostname or url.username or url.password
+            or url.path not in ("", "/") or url.query or url.fragment
+            or any(c.isspace() or c == "\\" for c in value)
+        ):
+            raise ValueError("MCP setup requires a bare public HTTPS origin")
+        _ = url.port  # raises ValueError for a malformed port
+        return value.rstrip("/")
+
+
 class DjangoMCPModuleConfig(BaseModel):
     """
     Global configuration for the Model Context Protocol module.
@@ -567,6 +608,11 @@ class DjangoMCPModuleConfig(BaseModel):
         description="Rate limit for MCP requests",
     )
     # REMOVED: allow_unauthenticated, public_info — authorisation is mandatory.
+
+    setup: Optional[MCPSetupConfig] = Field(
+        default=None,
+        description="Overrides for ``/agent-setup/prompt.md`` (profile, name, public origin); the page is on by default.",
+    )
 
     install_targets: Dict[str, MCPTargetConfig] = Field(
         default_factory=dict,
@@ -800,3 +846,19 @@ class DjangoMCPModuleConfig(BaseModel):
             self.commands.enabled
             and command_name in self.commands.allowed_commands
         )
+
+
+def root_profile(mcp_config):
+    """The profile the module's own routes (``endpoint_path``: JSON-RPC, info, agent) serve, or ``None``.
+
+    That is the profile mounted at ``endpoint_path``: the synthesised ``default`` of a flat config, or ``operator``
+    after ``enable_public_profile()`` (there is no ``default`` then). Looking it up by the name ``default`` alone
+    refused every operator key on ``/cfg/mcp/`` once a public profile was enabled (MLS, 2026-12-08). ``default`` by
+    name stays as the fallback for a project that mounted the root elsewhere.
+    """
+    profiles = getattr(mcp_config, "profiles", None) or {}
+    root = (getattr(mcp_config, "endpoint_path", "") or "").strip("/")
+    for profile in profiles.values():
+        if (getattr(profile, "path", "") or "").strip("/") == root:
+            return profile
+    return profiles.get("default")

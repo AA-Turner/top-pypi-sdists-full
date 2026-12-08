@@ -197,12 +197,17 @@ class ConfigMixin:
         ``guard`` lands only when the run has none, or an object whose named fields equal the guard's. Sent now
         (a transient failure queues it; the server still guards it at delivery). True when sent, False when the
         server refused because another writer holds a key (409 ``CONFIG_KEY_HELD``), None when this server has
-        no guard (an older one would drop it and merge new-wins), so nothing was sent."""
+        no guard (an older one would drop it and merge new-wins), so nothing was sent. Probe not answering the
+        features read sends it guarded (outbox T9.10): queued, the server still guards it at delivery, and an
+        older server merges it new-wins, as the caller's unguarded fallback would."""
+        from ..delivery.sender.resend_rule import is_queueable
+
         try:
             if not self._client.supports_feature("run_config_guard"):
                 return None
-        except Exception:  # noqa: BLE001 -- cannot ask: an unguarded merge is the caller's call
-            return None
+        except Exception as exc:  # noqa: BLE001 -- refused: an unguarded merge is the caller's call
+            if not is_queueable(exc):
+                return None
         body = {"config_merge": values, "config_if_absent_or_equal": guard}
         try:
             data = self._client.send("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body, raise_permanent=True)

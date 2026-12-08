@@ -255,7 +255,7 @@ class RuntimeContract:
         return tuple(range(MIN_CONTROL_HZ, MAX_CONTROL_HZ + 1))
 
 
-# Each catalog model's own runtime contract (dreamscale_transport.catalog, its ``client``).
+# Each catalog model's own runtime contract (the client catalog's ``client.contract``).
 _MODEL_CONTRACTS: dict[str, RuntimeContract] = {
     entry.id: RuntimeContract(**entry.client.contract)
     for entry in catalog.CATALOG if entry.client.contract is not None

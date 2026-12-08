@@ -8,8 +8,8 @@ ROOT = Path(__file__).parent
 
 
 setup(
-    name="adp-operator",
-    version="1.3.13",
+    name="adp_operator",
+    version="1.3.25",
     description="ADP operator management and C2C runtime tools",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
@@ -37,6 +37,7 @@ setup(
         "tqdm",
         "uvicorn",
         "colorlog",
+        "cryptography",
         "watchdog",
         "websockets",
         "clickhouse_driver"

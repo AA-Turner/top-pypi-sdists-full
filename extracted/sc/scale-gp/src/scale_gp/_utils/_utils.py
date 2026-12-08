@@ -130,7 +130,7 @@ def _extract_items(
             flattened_key=flattened_key,
             array_format=array_format,
         )
-    elif is_list(obj):
+    elif is_list(obj) or is_tuple(obj):
         if key != "<array>":
             return []
 

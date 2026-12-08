@@ -47,6 +47,7 @@ ENV_ALLOWLIST = frozenset(
         "PI_SESSION_ID",
         "PROBE_KIMI_SESSION_ID",
         "CURSOR_CONVERSATION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
     }
 )
 #: Which allowlisted keys name a coding-agent session (an untracked occupant's owner).
@@ -56,6 +57,7 @@ AGENT_SESSION_ENV_KEYS = (
     "PI_SESSION_ID",
     "PROBE_KIMI_SESSION_ID",
     "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
 )
 #: The metric aggregations the server accepts (closed: one unknown value refuses the batch).
 SERVER_AGGS = frozenset({"mean", "sum", "min", "max", "count"})

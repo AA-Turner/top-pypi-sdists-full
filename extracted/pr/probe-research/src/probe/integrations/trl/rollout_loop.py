@@ -69,10 +69,12 @@ class ProbeRolloutLoop:
     the loop's arguments (`:382`). It builds the real loop, never a subclass of it, and wraps that instance. Pickled
     by reference into the child, so it holds only the class, the run id and plain values."""
 
-    def __init__(self, loop_cls: Any, *, run_id: str, rows: RowReader | None = None,
+    def __init__(self, loop_cls: Any, *, run_id: str, write_epoch: int | None = None, rows: RowReader | None = None,
                  reward_max: float | None = None) -> None:
         self.loop_cls = loop_cls
         self.run_id = run_id
+        #: The run's write epoch, so the rollout process joins with no request (T9.8, A17).
+        self.write_epoch = write_epoch
         self.rows = rows or RowReader()
         self.reward_max = reward_max
 
@@ -280,7 +282,8 @@ class RolloutRecorder:
         try:
             from probe.sdk.run.samples import attach_producer
 
-            run = attach_producer(ROLLOUT_PRODUCER, run_id=self.spec.run_id, should_sample_hardware=False,
+            run = attach_producer(ROLLOUT_PRODUCER, run_id=self.spec.run_id, write_epoch=self.spec.write_epoch,
+                                  should_wait_for_server=False, should_sample_hardware=False,
                                   should_capture_logs=False)
             samples = run.samples.as_producer(ROLLOUT_PRODUCER)
             refuse_commands(samples, COMMAND_REFUSAL)

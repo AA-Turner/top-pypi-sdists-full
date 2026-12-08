@@ -451,6 +451,7 @@ __all__ = (
     "ReservedCapacityInstanceTypeType",
     "ReservedCapacityStatusType",
     "ReservedCapacityTypeType",
+    "ResourceAssociationStatusType",
     "ResourceCatalogSortByType",
     "ResourceCatalogSortOrderType",
     "ResourceServiceName",
@@ -2614,6 +2615,7 @@ ReservedCapacityInstanceTypeType = Literal[
 ]
 ReservedCapacityStatusType = Literal["Active", "Expired", "Failed", "Pending", "Scheduled"]
 ReservedCapacityTypeType = Literal["Instance", "UltraServer"]
+ResourceAssociationStatusType = Literal["Active", "Deleting", "Failed", "Pending"]
 ResourceCatalogSortByType = Literal["CreationTime"]
 ResourceCatalogSortOrderType = Literal["Ascending", "Descending"]
 ResourceSharingStrategyType = Literal["DontLend", "Lend", "LendAndBorrow"]

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 _CONNECTION_DETAILS_RPC = "/chalk.server.v1.WorkflowOrchestratorService/GetWorkflowOrchestratorConnectionDetails"
 _SEND_MESSAGE_RPC = "/chalk.server.v1.WorkflowOrchestratorService/SendWorkflowMessage"
+_CANCEL_RPC = "/chalk.server.v1.WorkflowOrchestratorService/CancelWorkflowRun"
 
 _ADDRESS_ENV_VAR = "CHALK_WORKFLOW_ORCHESTRATOR_ADDRESS"
 _NAMESPACE_ENV_VAR = "CHALK_WORKFLOW_ORCHESTRATOR_NAMESPACE"
@@ -286,6 +287,20 @@ def run_workflow(
     )
 
 
+def _post_to_go_api(
+    rpc: str, body: Mapping[str, Any], *, api_server: str, bearer_token: str, environment_id: str | None
+) -> requests.Response:
+    headers = {
+        "Authorization": bearer_token if bearer_token.lower().startswith("bearer ") else f"Bearer {bearer_token}",
+        "Content-Type": "application/json",
+        # Routes the request to the Go API server, which serves WorkflowOrchestratorService.
+        "X-Chalk-Server": "go-api",
+    }
+    if environment_id is not None:
+        headers["X-Chalk-Env-Id"] = environment_id
+    return requests.post(urljoin(api_server, rpc), headers=headers, json=body, timeout=30)
+
+
 def send_message(
     workflow_id: str,
     name: str,
@@ -303,19 +318,38 @@ def send_message(
     """
     if api_server is None or bearer_token is None:
         raise RuntimeError("Sending a workflow message requires an authenticated Chalk API server.")
-    headers = {
-        "Authorization": bearer_token if bearer_token.lower().startswith("bearer ") else f"Bearer {bearer_token}",
-        "Content-Type": "application/json",
-        # Routes the request to the Go API server, which serves WorkflowOrchestratorService.
-        "X-Chalk-Server": "go-api",
-    }
-    if environment_id is not None:
-        headers["X-Chalk-Env-Id"] = environment_id
     body: dict[str, Any] = {"workflowId": workflow_id, "name": name, "payload": payload}
     if run_id:
         body["runId"] = run_id
-    response = requests.post(urljoin(api_server, _SEND_MESSAGE_RPC), headers=headers, json=body, timeout=30)
+    response = _post_to_go_api(
+        _SEND_MESSAGE_RPC, body, api_server=api_server, bearer_token=bearer_token, environment_id=environment_id
+    )
     if response.status_code != 200:
         raise RuntimeError(
             f"Failed to send message {name!r} to workflow {workflow_id!r} ({response.status_code}): {response.text}"
         )
+
+
+def cancel_workflow(
+    workflow_id: str,
+    *,
+    run_id: str | None,
+    reason: str | None,
+    api_server: str | None,
+    bearer_token: str | None,
+    environment_id: str | None,
+) -> None:
+    """Request cancellation of a running workflow through the Chalk API server, which checks the
+    caller's permissions, records the caller on the cancellation, and audits the call."""
+    if api_server is None or bearer_token is None:
+        raise RuntimeError("Cancelling a workflow requires an authenticated Chalk API server.")
+    body: dict[str, Any] = {"workflowId": workflow_id}
+    if run_id:
+        body["runId"] = run_id
+    if reason:
+        body["reason"] = reason
+    response = _post_to_go_api(
+        _CANCEL_RPC, body, api_server=api_server, bearer_token=bearer_token, environment_id=environment_id
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"Failed to cancel workflow {workflow_id!r} ({response.status_code}): {response.text}")

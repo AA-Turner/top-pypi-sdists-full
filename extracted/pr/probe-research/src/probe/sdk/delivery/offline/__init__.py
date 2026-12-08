@@ -14,6 +14,7 @@ for _piece in (
     "probe.sdk.delivery.ops.op_handlers.create_run",
     "probe.sdk.delivery.offline.client",
     "probe.sdk.delivery.offline.offline",
+    "probe.sdk.delivery.offline.deferred",
 ):
     importlib.import_module(_piece)
 del _piece
@@ -82,6 +83,14 @@ _HOMES = {
     "_note_in_manifest": "probe.sdk.delivery.offline.offline",
     "_context_name": "probe.sdk.delivery.offline.offline",
     "fallback_enabled": "probe.sdk.delivery.offline.offline",
+    # probe.sdk.delivery.offline.deferred (outbox T9.8)
+    "DEFERRED_DIRNAME": "probe.sdk.delivery.offline.deferred",
+    "DeferredClient": "probe.sdk.delivery.offline.deferred",
+    "DeferredRun": "probe.sdk.delivery.offline.deferred",
+    "get_deferred_root": "probe.sdk.delivery.offline.deferred",
+    "open_deferred_run": "probe.sdk.delivery.offline.deferred",
+    "refuse_deferred_create": "probe.sdk.delivery.offline.deferred",
+    "attach_deferred_run": "probe.sdk.delivery.offline.deferred",
     # imported by the old module: the same objects, read through a piece that imports them
     "hashlib": "probe.sdk.delivery.ops.op_handlers.create_run",
     "json": "probe.sdk.delivery.offline.queue",

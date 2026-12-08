@@ -34,6 +34,7 @@ from pydantic_ai.models import Model
 
 from django_cfg.modules.django_llm.agent.bus.events import RunEvent, encode_sse
 from django_cfg.modules.django_llm.agent.chat import contract, kind as kinds
+from django_cfg.modules.django_llm.agent.chat.actor import as_actor, hook_actor, supports_visitors
 from django_cfg.modules.django_llm.agent.chat.admission import MonetaryPolicy, SpendDenied, SpendTicket
 from django_cfg.modules.django_llm.agent.chat.cancel import CacheCancelSignal, CancelSignal
 from django_cfg.modules.django_llm.agent.chat import turn as rules
@@ -48,9 +49,36 @@ from django_cfg.modules.django_llm.agent.runtime.detach import detached
 from django_cfg.modules.django_llm.agent.runtime.streaming import StreamRunResult
 from django_cfg.modules.django_llm.agent.runtime.tally import UsageTally
 from django_cfg.modules.django_llm.agent.trace import MessageJsonSink, Recorder, TraceSink
+from django_cfg.modules.django_llm.core.errors import LLMPurposePaused
+from django_cfg.modules.django_llm.governance import check_paused, default_purpose
 
 
 log = logging.getLogger(__name__)
+
+#: The LLM purpose of chat turns, their titles and attachment reads, unless the host set one (`llm_purpose`).
+CHAT_PURPOSE = "chat"
+
+
+async def under_purpose(source: AsyncIterator[Any], name: str) -> AsyncIterator[Any]:
+    """`source`, each step run under `default_purpose(name)` (a host scope still wins).
+
+    The scope is opened and closed inside one step, never held across a `yield`: the driver pulls every step in a task
+    of its own, so a scope held across steps would be reset from another context. Everything a step starts (model
+    requests, tools, their threads and tasks, retrieval embeddings) copies the scope at that moment.
+    """
+    iterator = source.__aiter__()
+    try:
+        while True:
+            with default_purpose(name):
+                try:
+                    item = await iterator.__anext__()
+                except StopAsyncIteration:
+                    return
+            yield item
+    finally:
+        close = getattr(iterator, "aclose", None)
+        if close is not None:
+            await close()
 
 #: Appended to an answer that did not finish when it is replayed to the model, so a cut-off text is not read as a complete one.
 INTERRUPTED_NOTE = "[interrupted: this answer was cut off before it was finished]"
@@ -125,6 +153,8 @@ class Opened:
     attachments: tuple = ()  # the rows bound to this turn's user message (empty without files)
     dispatch_policy: ChatPolicy | None = field(default=None, repr=False)  # immutable admission snapshot, including the explicit connection
     spend_ticket: SpendTicket | None = None
+    page: dict | None = None  # the page the user has open (`chat.page`), this turn only; never stored
+    client: Any = None  # the kind's validated `_client` (`chat.page.take_client`), this turn only; never stored
 
 
 def day_start(now: datetime) -> datetime:
@@ -146,8 +176,8 @@ def parse_context(chat_kind: ChatKind, raw: dict) -> BaseModel:
 
 
 def owners_thread(service: "ChatService", actor, thread_id: uuid.UUID):
-    """Default `resolve_thread`: the thread of this owner, or None."""
-    return service.thread_model.objects.for_owner(actor).filter(pk=thread_id).first()
+    """Default `resolve_thread`: the actor's own thread (`for_actor`), or None."""
+    return service.thread_model.objects.for_actor(actor).filter(pk=thread_id).first()
 
 
 class ChatService:
@@ -234,18 +264,28 @@ class ChatService:
     # ── sessions ────────────────────────────────────────────────────────────────
 
     def create(self, owner, kind_name: str, *, title: str = "", context: dict | None = None, fields: dict | None = None):
-        """A new empty thread. `fields` are extra columns of the host's model (project, link ...), set as given."""
+        """A new empty thread of `owner` (a user or a `ChatActor`). `fields` are extra columns of the host's model (project, link ...),
+        set as given. A visitor's thread needs a table that `supports_visitors`; an actor that is nobody gets `NotFound`."""
+        actor = as_actor(owner)
         try:
             chat_kind = kinds.get(kind_name)
         except kinds.UnknownKind as err:
             raise InvalidKind(kind_name) from err
+        if actor is None:  # a host-defined actor: the owner column as given (None with `fields=` for a host's own tenancy)
+            who = {"owner": owner}
+        elif actor.is_user:
+            who = {"owner": actor.user}
+        elif actor.is_visitor and supports_visitors(self.thread_model):
+            who = {"owner": None, "visitor": actor.visitor}
+        else:
+            raise NotFound("thread")
         return self.thread_model.objects.create(
-            **{**(fields or {}), "owner": owner, "kind": chat_kind.name, "title": title[:200], "context": stored_context(chat_kind, parse_context(chat_kind, context or {}))}
+            **{**(fields or {}), **who, "kind": chat_kind.name, "title": title[:200], "context": stored_context(chat_kind, parse_context(chat_kind, context or {}))}
         )
 
     def get(self, owner, thread_id: uuid.UUID):
         """The actor's thread (`resolve_thread`; by default the owner's). A stranger's thread and a missing one raise the same `NotFound`."""
-        found = self.resolve_thread(self, owner, thread_id)
+        found = self.resolve_thread(self, hook_actor(owner), thread_id)
         if found is None:
             raise NotFound(str(thread_id))
         return found
@@ -253,7 +293,7 @@ class ChatService:
     def list_for(self, owner, *, kind: str | None = None, limit: int = 50, nonempty: bool = False, only_with_messages: bool = False) -> list:
         """The owner's threads, newest first. `nonempty` (alias `only_with_messages`) leaves out empty "new chat" rows and
         orders by last activity; it reads `message_count` / `last_message_at` from the thread row, with no join over messages."""
-        threads = self.thread_model.objects.for_owner(owner)
+        threads = self.thread_model.objects.for_actor(owner)
         if nonempty or only_with_messages:
             qs = threads.nonempty()
             if kind:
@@ -263,6 +303,23 @@ class ChatService:
         if kind:
             qs = qs.of_kind(kind)
         return list(qs.newest_first()[:limit])
+
+    def claim(self, user, visitor, thread_id: uuid.UUID):
+        """Move a visitor's thread to the signed-in `user` (owner decision 6): the thread `visitor` owns, and only that one, in one
+        UPDATE (no copy, no merge); it then sorts first in the user's list. A stranger's, a missing, an already claimed thread or an
+        actor that is not a visitor raise the same `NotFound`. The caller revokes the visitor token afterwards."""
+        owner, guest = as_actor(user), as_actor(visitor)
+        if owner is None or not owner.is_user or guest is None or not guest.is_visitor or not supports_visitors(self.thread_model):
+            raise NotFound(str(thread_id))
+        now = timezone.now()
+        stamp = {"claimed_at": now} if any(f.name == "claimed_at" for f in self.thread_model._meta.get_fields()) else {}
+        with transaction.atomic():
+            moved = self.thread_model.objects.filter(pk=thread_id, owner__isnull=True, visitor=guest.visitor).update(
+                owner=owner.user, visitor="", updated_at=now, **stamp
+            )
+        if moved != 1:
+            raise NotFound(str(thread_id))
+        return self.thread_model.objects.get(pk=thread_id)
 
     def remember(self, thread, context: BaseModel) -> None:
         """Keep the validated context on the thread: the latest of what every turn said. Only a changed one is written."""
@@ -345,26 +402,37 @@ class ChatService:
         return self.message_model.objects.sent_by(user, day_start(now)).count()
 
     def check_quota(self, user, now: datetime, thread=None) -> None:
-        """THE quota: the per-minute `send_rate`, then the daily cap or the host's `check_quota` (which replaces the daily cap only)."""
+        """THE quota: the per-minute `send_rate`, then the daily cap or the host's `check_quota` (which replaces the daily cap only).
+        `user` is a user or a `ChatActor`; the host's `check_quota` gets the user for a user actor and the actor for a visitor."""
+        actor = as_actor(user)
+        if actor is not None and actor.kind == "nobody":
+            raise NotFound("thread")
+        counted = user if actor is None else actor
         policy = self.policy
         if policy.send_rate is not None:
-            recent = self.message_model.objects.sent_by(user, now - timedelta(seconds=SEND_RATE_WINDOW_S))
+            recent = self.message_model.objects.sent_by(counted, now - timedelta(seconds=SEND_RATE_WINDOW_S))
             if recent.count() >= policy.send_rate:
                 oldest = recent.order_by("created_at").values_list("created_at", flat=True).first()
                 wait = SEND_RATE_WINDOW_S - (now - oldest).total_seconds() if oldest is not None else SEND_RATE_WINDOW_S
                 raise QuotaExceeded("send_rate", retry_after=max(1, math.ceil(wait)))
         if policy.check_quota is not None:
-            policy.check_quota(user, thread, now)
+            policy.check_quota(hook_actor(user), thread, now)
             return
         cap = policy.messages_per_day
-        if cap is not None and self.sent_today(user, now) >= cap:
-            raise RateLimited(str(user.pk))
+        if cap is not None and self.sent_today(counted, now) >= cap:
+            raise RateLimited(actor.label if actor is not None else str(getattr(user, "pk", "")))
 
     def ensure_available(self) -> None:
-        """Raise `ServiceUnavailable` while the policy's `available` says no. Cheap; call it before reading or storing anything."""
+        """Raise `ServiceUnavailable` while the policy's `available` says no, or while the LLM purpose of chat turns is
+        paused (`DjangoConfig.llm.paused_purposes`: the host's `llm_purpose` scope, else "chat"). Cheap; call it before
+        reading or storing anything."""
         gate = self.policy.available
         if gate is not None and not gate():
             raise ServiceUnavailable()
+        try:
+            check_paused(default=CHAT_PURPOSE)
+        except LLMPurposePaused as err:
+            raise ServiceUnavailable() from err
 
     def reap_stale(self, now: datetime | None = None) -> int:
         """Close every answer left `running` past the window, in all threads (a periodic job; `begin` also reaps its own thread)."""
@@ -385,7 +453,7 @@ class ChatService:
             raise ServiceUnavailable()
         if self.model_factory is not None:
             return self.model_factory(chat_kind)
-        return build_model(parse_chain(policy.models) or chat_kind.models, provider=policy.provider)
+        return build_model(parse_chain(policy.models) or chat_kind.models, provider=policy.provider, purpose=CHAT_PURPOSE)
 
     def begin(
         self, owner, thread, text: str, client_id: uuid.UUID | None, turn_context: dict | None = None, *, now: datetime | None = None,
@@ -394,11 +462,21 @@ class ChatService:
         """Store the message and begin the answer. Raises `ServiceUnavailable`, `RateLimited` (or the host's `QuotaExceeded`), `InvalidContext`, `InvalidTurn`, `Busy`, `NotFound`."""
         self.ensure_available()
         now = now or timezone.now()
+        from django_cfg.modules.django_llm.agent.chat.page import take_page
+
+        page, turn_context = take_page(turn_context)  # before the kind sees the context: no kind refuses `_page`
+        actor = as_actor(owner)
+        scope_user = owner if actor is None else actor.user  # what `KindScope.user`, files and spend see: as before for a user
         try:
             chat_kind = kinds.get(thread.kind)
         except kinds.UnknownKind as err:
             raise NotFound(str(thread.pk)) from err
+        from django_cfg.modules.django_llm.agent.chat.page import take_client
+
+        client, turn_context = take_client(chat_kind, turn_context)  # like `_page`: before the kind's constraints and schema
         policy = self.policy
+        if actor is not None and actor.is_visitor and policy.spend is not None:
+            raise ServiceUnavailable()  # monetary admission books spend to a user; visitors are not supported there yet
         if policy.provider is not None:
             for model in parse_chain(policy.models) or chat_kind.models:
                 policy.provider.model_name(model)
@@ -411,16 +489,16 @@ class ChatService:
         resend = client_id is not None and self.message_model.objects.in_thread(thread).filter(role=rules.Role.USER, client_id=client_id).exists()
         files: list = []
         if attachments and not resend:  # a resend is served from storage: its files are already bound
-            if chat_kind.attachments is None or self.attachment_store is None:
+            if chat_kind.attachments is None or self.attachment_store is None or (actor is not None and not actor.is_user):
                 raise InvalidTurn("attachments", "not_enabled")
-            files = self.attachment_store.lock_staged(owner, chat_kind.name, list(attachments), chat_kind.attachments)
+            files = self.attachment_store.lock_staged(scope_user, chat_kind.name, list(attachments), chat_kind.attachments)
             from django_cfg.modules.django_llm.agent.chat.attachments.delivery import can_read_everything
 
             if not can_read_everything(chat_kind.attachments, parse_chain(self.policy.models) or chat_kind.models, files):
                 raise InvalidTurn("attachments", "model_cannot_read")  # `on_unreadable="refuse"`: before anything is stored
         if not resend:
             self.check_quota(owner, now, thread)  # the legacy message quota counts user messages; paid RETRY attempts reserve separately below
-        deps = chat_kind.make_deps(KindScope(user=owner, thread_id=thread.pk, kind=chat_kind.name, context=context, thread_context=thread.context, thread=thread))
+        deps = chat_kind.make_deps(KindScope(user=scope_user, thread_id=thread.pk, kind=chat_kind.name, context=context, thread_context=thread.context, thread=thread, actor=actor, site=actor.site if actor is not None else "", client=client))
         store = DjangoTurnStore(thread)
         started = None
         ticket = None
@@ -436,13 +514,13 @@ class ChatService:
         try:
             with transaction.atomic():  # ready chat and its allocation share the default transaction
                 started = rules.start(store, text, client_id, now=now, max_chars=(constraints.max_text_chars if constraints is not None and constraints.max_text_chars is not None else policy.max_text_chars), stale_after_s=policy.stale_run_seconds, allow_empty=chat_kind.allows_empty_text(turn_context) or bool(files))
-                if files and started.kind is rules.TurnKind.STARTED and self.attachment_store.bind(owner, [f.pk for f in files], started.user.id, chat_kind.name) != len(files):
+                if files and started.kind is rules.TurnKind.STARTED and self.attachment_store.bind(scope_user, [f.pk for f in files], started.user.id, chat_kind.name) != len(files):
                     raise InvalidTurn("attachments", "unavailable")
                 if started.runs_model and policy.spend is not None:
                     self._validate_spend_kind(chat_kind, snapshot)
                     ticket = self._money_call(
                         policy.spend.ledger.reserve,
-                        policy.spend.request(owner, thread, started),
+                        policy.spend.request(scope_user, thread, started),
                         now=now,
                     )
             bound = tuple(self.attachment_model.objects.filter(message_id=started.user.id, status="attached").order_by("created_at")) if started.runs_model and chat_kind.attachments is not None and self.attachment_model is not None else ()
@@ -455,7 +533,7 @@ class ChatService:
                 info = kinds.TurnInfo(text=started.user.text, history=tuple(prior), window=chat_kind.history_window, user_seq=started.user.seq, context=context)
                 replaced = chat_kind.on_turn(deps, info)
                 deps = deps if replaced is None else replaced
-            return Opened(thread, chat_kind, started, deps, prior, store, bound, snapshot, ticket)
+            return Opened(thread, chat_kind, started, deps, prior, store, bound, snapshot, ticket, page, client)
         except BaseException:
             if ticket is not None and policy.spend is not None:
                 self._release_reserved(policy.spend, ticket)
@@ -654,7 +732,7 @@ class ChatService:
                     yield chunk
                 return
             try:
-                attempt = BoundedAttempt(spend.config, paid_policy.provider)
+                attempt = BoundedAttempt(spend.config, paid_policy.provider)  # purpose: "chat" (its default)
             except BaseException:
                 # There is no monitor to prove no physical request. The durable
                 # claim remains held; no provider factory has run.
@@ -719,12 +797,15 @@ class ChatService:
             if chat_kind.attachments is not None and self.attachment_store is not None and (opened.attachments or any(h.get("attachments") for h in history)):
                 from django_cfg.modules.django_llm.agent.chat.attachments.delivery import resolve
 
-                prompt, history = await resolve(opened, self.attachment_store, parse_chain(self.policy.models) or chat_kind.models)
+                with default_purpose(CHAT_PURPOSE):  # attachment reads are chat spend; opened and closed within this await
+                    prompt, history = await resolve(opened, self.attachment_store, parse_chain(self.policy.models) or chat_kind.models)
             source = kind_source(
                 chat_kind, opened.deps, history, prompt, model=model, out=out,
                 pricer=self.pricer or self.fallback_pricer(), price_timeout_s=self.policy.price_timeout_s,
-                trace=recorder, **({"paid_attempt": attempt} if attempt is not None else {}),
+                trace=recorder, page=opened.page, client=opened.client if chat_kind.client_in_prompt else None, **({"paid_attempt": attempt} if attempt is not None else {}),
             )
+            # The whole turn (host factory models, tools, retrieval) runs under "chat" unless the host set a purpose.
+            source = under_purpose(source, CHAT_PURPOSE)
             driven = await driver.open(
                 source, run=run, key=f"chat:{opened.thread.pk}" if self.lock else None, feed=recorder,
                 tally=out.usage, price_tally=self._price_tally, cancel=self._cancel_probe(answer.id),
@@ -777,10 +858,24 @@ class ChatService:
                     receipt_id=f"no-dispatch:{ticket.request.identity.answer_id}",
                 )
             else:
-                # The first supported policy deliberately keeps the full hold.
-                # The transcript's estimated usage is not an authoritative
-                # receipt for every physical request (errors included).
-                await sync_to_async(spend.ledger.hold_unknown)(ticket)
+                # Settle only on the provider's own charge for every physical
+                # request (BoundedAttempt.receipt). Estimates, errors, cut or
+                # cancelled streams keep the full hold as "unknown".
+                found = attempt.receipt()
+                settled = False
+                if found is not None and found[0] <= ticket.request.reserve_micro_usd:
+                    try:
+                        await sync_to_async(spend.ledger.settle)(
+                            ticket, charged_micro_usd=found[0], receipt_id=found[1],
+                        )
+                        settled = True
+                    except Exception:  # noqa: BLE001 - a refused settlement keeps the full hold
+                        log.warning(
+                            "chat monetary settlement refused answer=%s; holding unknown",
+                            ticket.request.identity.answer_id,
+                        )
+                if not settled:
+                    await sync_to_async(spend.ledger.hold_unknown)(ticket)
         except BaseException:
             # Answer persistence has already run. Lost settlement leaves the
             # durable full reservation intact and is visible to operators.

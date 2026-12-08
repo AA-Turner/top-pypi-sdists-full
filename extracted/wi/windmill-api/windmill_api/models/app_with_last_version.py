@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.app_with_last_version_extra_perms import AppWithLastVersionExtraPerms
+    from ..models.app_with_last_version_icon import AppWithLastVersionIcon
     from ..models.app_with_last_version_policy import AppWithLastVersionPolicy
 
 
@@ -35,6 +36,13 @@ class AppWithLastVersion:
         custom_path (Union[Unset, str]):
         bundle_secret (Union[Unset, str]):
         labels (Union[Unset, List[str]]):
+        icon (Union[Unset, AppWithLastVersionIcon]): The icon an app's author picks: a Lucide icon on a color, or an
+            uploaded image.
+            An image carries `src` where the image itself is sent or read whole (create, update,
+            the full get) and `hash` where it is not (the app list, the lite get): the image is
+            then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+            set the image the app stores under it: setting a Lucide icon keeps the stored image,
+            and removing the icon (`null`) deletes it.
     """
 
     id: int
@@ -52,6 +60,7 @@ class AppWithLastVersion:
     custom_path: Union[Unset, str] = UNSET
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
+    icon: Union[Unset, "AppWithLastVersionIcon"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -78,6 +87,10 @@ class AppWithLastVersion:
         if not isinstance(self.labels, Unset):
             labels = self.labels
 
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -102,12 +115,15 @@ class AppWithLastVersion:
             field_dict["bundle_secret"] = bundle_secret
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if icon is not UNSET:
+            field_dict["icon"] = icon
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.app_with_last_version_extra_perms import AppWithLastVersionExtraPerms
+        from ..models.app_with_last_version_icon import AppWithLastVersionIcon
         from ..models.app_with_last_version_policy import AppWithLastVersionPolicy
 
         d = src_dict.copy()
@@ -141,6 +157,13 @@ class AppWithLastVersion:
 
         labels = cast(List[str], d.pop("labels", UNSET))
 
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, AppWithLastVersionIcon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = AppWithLastVersionIcon.from_dict(_icon)
+
         app_with_last_version = cls(
             id=id,
             workspace_id=workspace_id,
@@ -157,6 +180,7 @@ class AppWithLastVersion:
             custom_path=custom_path,
             bundle_secret=bundle_secret,
             labels=labels,
+            icon=icon,
         )
 
         app_with_last_version.additional_properties = d

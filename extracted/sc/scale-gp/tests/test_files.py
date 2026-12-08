@@ -43,6 +43,17 @@ async def test_async_tuple_input() -> None:
     assert result == IsList(IsTuple("file", IsTuple("README.md", IsBytes())))
 
 
+def test_named_tuple_reads_path_content() -> None:
+    result = to_httpx_files({"file": ("custom.md", readme_path, "text/markdown")})
+    assert result == IsDict({"file": IsTuple("custom.md", IsBytes(), "text/markdown")})
+
+
+@pytest.mark.asyncio
+async def test_async_named_tuple_reads_path_content() -> None:
+    result = await async_to_httpx_files({"file": ("custom.md", readme_path, "text/markdown")})
+    assert result == IsDict({"file": IsTuple("custom.md", IsBytes(), "text/markdown")})
+
+
 def test_string_not_allowed() -> None:
     with pytest.raises(TypeError, match="Expected file types input to be a FileContent type or to be a tuple"):
         to_httpx_files(

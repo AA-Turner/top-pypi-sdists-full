@@ -119,11 +119,11 @@ Keyword arguments:
     collapsed. When `False`, the element is unmounted after the exit
     animation. default True.
 
-- keepMountedMode (a value equal to: 'activity', 'display-none'; optional):
+- keepMountedMode (a value equal to: 'activity', 'display-none'; default 'display-none'):
     Controls how the element is hidden when `keepMounted` is set:
     `'activity'` – hidden with React 19 `Activity` component,
-    `'display-none'` – hidden with `display: none` styles default
-    'activity'.
+    `'display-none'` – hidden with `display: none` default
+    'display-none'.
 
 - left (string | number | dict; optional):
     Left offset – Accepts CSS values or a dict for responsive styles.

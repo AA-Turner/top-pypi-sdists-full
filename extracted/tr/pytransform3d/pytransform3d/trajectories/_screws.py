@@ -1,6 +1,9 @@
 """Representations related to screw theory."""
 
+from __future__ import annotations
+
 import numpy as np
+import numpy.typing as npt
 
 from ..batch_rotations import (
     matrices_from_compact_axis_angles,
@@ -13,9 +16,10 @@ from ..transformations import (
 from ..transformations import (
     transform_from_exponential_coordinates,
 )
+from ..transformations._screws import _NEAR_ZERO_TOL
 
 
-def mirror_screw_axis_direction(Sthetas):
+def mirror_screw_axis_direction(Sthetas: npt.ArrayLike) -> np.ndarray:
     """Switch to the other representation of the same transformation.
 
     We take the negative of the screw axis, invert the rotation angle
@@ -36,7 +40,7 @@ def mirror_screw_axis_direction(Sthetas):
     """
     Sthetas_new = np.empty((len(Sthetas), 6))
     for i, Stheta in enumerate(Sthetas):
-        pure_translation = np.linalg.norm(Stheta[:3]) < np.finfo(float).eps
+        pure_translation = np.linalg.norm(Stheta[:3]) < _NEAR_ZERO_TOL
         if pure_translation:
             Sthetas_new[i] = Stheta
             continue
@@ -52,7 +56,9 @@ def mirror_screw_axis_direction(Sthetas):
     return Sthetas_new
 
 
-def transforms_from_exponential_coordinates(Sthetas):
+def transforms_from_exponential_coordinates(
+    Sthetas: npt.ArrayLike,
+) -> np.ndarray:
     """Compute transformations from exponential coordinates.
 
     Parameters
@@ -107,8 +113,15 @@ def transforms_from_exponential_coordinates(Sthetas):
         #     - v_y*(o0*(cos(t) - 1) - o1*o2*(t - sin(t)))
         #     - v_z*(o0**2*(t - sin(t)) + o1**2*(t - sin(t)) - t)
 
-        tms = t - np.sin(t)
-        cm1 = np.cos(t) - 1.0
+        # Same coefficients and series cutoff as in left_jacobian_SO3, see
+        # there for their derivation: t - sin(t) = t * (1 - sin(t) / t) and
+        # cos(t) - 1 = -2 * sin(t / 2) ** 2.
+        small_angles = t < np.sqrt(6.0 * np.finfo(float).eps)
+        one_minus_sinc = np.where(
+            small_angles, t**2 / 6.0 - t**4 / 120.0, 1.0 - np.sin(t) / t
+        )
+        tms = t * one_minus_sinc
+        cm1 = -2.0 * np.sin(0.5 * t) ** 2
         o0 = screw_axes[..., 0]
         o1 = screw_axes[..., 1]
         o2 = screw_axes[..., 2]
@@ -149,7 +162,12 @@ def transforms_from_exponential_coordinates(Sthetas):
     return A2Bs
 
 
-def dual_quaternions_from_screw_parameters(qs, s_axis, hs, thetas):
+def dual_quaternions_from_screw_parameters(
+    qs: npt.ArrayLike,
+    s_axis: npt.ArrayLike,
+    hs: npt.ArrayLike,
+    thetas: npt.ArrayLike,
+) -> np.ndarray:
     """Compute dual quaternions from arrays of screw parameters.
 
     Parameters

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fal
-Version: 1.85.0
+Version: 1.86.0
 Summary: fal is an easy-to-use Serverless Python Framework
 Author: Features & Labels <support@fal.ai>
 Project-URL: Homepage, https://fal.ai
@@ -10,7 +10,7 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: isolate[build]<0.27.0,>=0.26.13
-Requires-Dist: isolate-proto<1,>=0.34.6
+Requires-Dist: isolate-proto<1,>=0.34.7
 Requires-Dist: grpcio<2,>=1.64.0
 Requires-Dist: dill==0.3.7
 Requires-Dist: cloudpickle<3.2,>=3.0.0
@@ -51,7 +51,8 @@ Requires-Dist: fsspec
 Requires-Dist: tblib<3.2.0
 Requires-Dist: build<2,>=1.0
 Provides-Extra: wma
-Requires-Dist: aiortc<2,>=1.9; extra == "wma"
+Requires-Dist: aiortc<2,>=1.9; python_version < "3.11" and extra == "wma"
+Requires-Dist: aiortc<2,>=1.17.1; python_version >= "3.11" and extra == "wma"
 Requires-Dist: pydantic<3,>=2; extra == "wma"
 Requires-Dist: numpy; extra == "wma"
 Provides-Extra: docs
@@ -68,7 +69,9 @@ Requires-Dist: boto3; extra == "test"
 Requires-Dist: numpy; extra == "test"
 Requires-Dist: pyzmq; extra == "test"
 Requires-Dist: fal_client; extra == "test"
-Requires-Dist: aiortc<2,>=1.9; extra == "test"
+Requires-Dist: aiortc<2,>=1.9; python_version < "3.11" and extra == "test"
+Requires-Dist: aiortc<2,>=1.17.1; python_version >= "3.11" and extra == "test"
+Requires-Dist: cryptography<51; python_version < "3.11" and extra == "test"
 Provides-Extra: dev
 Requires-Dist: fal[docs,test]; extra == "dev"
 Requires-Dist: openapi-python-client<1,>=0.14.1; extra == "dev"

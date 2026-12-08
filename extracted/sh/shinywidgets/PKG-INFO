@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: shinywidgets
-Version: 0.8.2
+Version: 1.0.0
 Summary: Render ipywidgets in Shiny applications
 Project-URL: Homepage, https://github.com/rstudio/py-shinywidgets
 Project-URL: Documentation, https://github.com/rstudio/py-shinywidgets/
@@ -9,7 +9,7 @@ Project-URL: Issues, https://github.com/rstudio/py-shinywidgets/issues
 Author-email: Carson Sievert <carson@posit.co>
 License: MIT
 License-File: LICENSE
-Classifier: Development Status :: 2 - Pre-Alpha
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Natural Language :: English
@@ -18,48 +18,292 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Requires-Dist: anywidget
-Requires-Dist: ipywidgets>=7.6.5
+Requires-Dist: ipywidgets>=8.1
 Requires-Dist: jupyter-core
+Requires-Dist: orjson>=3.10.7
 Requires-Dist: python-dateutil>=2.8.2
-Requires-Dist: shiny>=0.6.1.9005
+Requires-Dist: shiny>=1.9.0
+Provides-Extra: altair
+Requires-Dist: altair>=5.1; extra == 'altair'
+Requires-Dist: narwhals; extra == 'altair'
+Provides-Extra: bokeh
+Requires-Dist: bokeh; extra == 'bokeh'
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'bokeh'
+Provides-Extra: bqplot
+Requires-Dist: bqplot; extra == 'bqplot'
+Requires-Dist: narwhals; extra == 'bqplot'
 Provides-Extra: dev
 Requires-Dist: altair; extra == 'dev'
 Requires-Dist: bokeh; extra == 'dev'
+Requires-Dist: bqplot; extra == 'dev'
+Requires-Dist: cartopy<0.26; (python_version < '3.14') and extra == 'dev'
 Requires-Dist: coverage>=7; extra == 'dev'
+Requires-Dist: datashader; extra == 'dev'
+Requires-Dist: drawdata>=0.5; extra == 'dev'
+Requires-Dist: embedding-atlas>=0.26; (python_version >= '3.11' and python_version < '3.15') and extra == 'dev'
+Requires-Dist: geolibre; (python_version >= '3.11') and extra == 'dev'
+Requires-Dist: geoviews; (python_version < '3.14') and extra == 'dev'
+Requires-Dist: holoviews; extra == 'dev'
+Requires-Dist: hvplot; extra == 'dev'
+Requires-Dist: ipyaladin; extra == 'dev'
+Requires-Dist: ipycanvas; extra == 'dev'
+Requires-Dist: ipycytoscape; extra == 'dev'
+Requires-Dist: ipydatagrid>=1.2.0; extra == 'dev'
+Requires-Dist: ipyfilechooser; extra == 'dev'
 Requires-Dist: ipyleaflet>=0.20.0; extra == 'dev'
-Requires-Dist: jupyter-bokeh; extra == 'dev'
+Requires-Dist: ipympl; extra == 'dev'
+Requires-Dist: ipyniivue>=2.4.0; extra == 'dev'
+Requires-Dist: ipysigma; extra == 'dev'
+Requires-Dist: ipython-genutils; extra == 'dev'
+Requires-Dist: ipyvolume; extra == 'dev'
+Requires-Dist: itables[widget]; extra == 'dev'
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'dev'
+Requires-Dist: jupyter-client>=8.8; extra == 'dev'
+Requires-Dist: jupyter-scatter; extra == 'dev'
+Requires-Dist: k3d; extra == 'dev'
+Requires-Dist: keplergl>=0.4.0rc4; extra == 'dev'
+Requires-Dist: lonboard; (python_version < '3.15') and extra == 'dev'
+Requires-Dist: maplibre[anywidget]; extra == 'dev'
+Requires-Dist: matplotlib; extra == 'dev'
+Requires-Dist: mols2grid<3,>=2.2.0; extra == 'dev'
+Requires-Dist: mosaic-widget; (python_version < '3.15') and extra == 'dev'
+Requires-Dist: networkx; extra == 'dev'
+Requires-Dist: nglview; extra == 'dev'
+Requires-Dist: pandas; extra == 'dev'
+Requires-Dist: panel; extra == 'dev'
+Requires-Dist: perspective-python>=5.9.1; extra == 'dev'
 Requires-Dist: playwright>=1.40.0; extra == 'dev'
-Requires-Dist: plotly>=5.0.0; extra == 'dev'
+Requires-Dist: plotly>=5.12.0; extra == 'dev'
+Requires-Dist: plotnine; extra == 'dev'
+Requires-Dist: polars; extra == 'dev'
+Requires-Dist: pyarrow; extra == 'dev'
 Requires-Dist: pydeck; extra == 'dev'
+Requires-Dist: pygwalker>=0.5.0.3; (python_version < '3.15') and extra == 'dev'
+Requires-Dist: pyobsplot>=0.5.0; extra == 'dev'
 Requires-Dist: pyright>=1.1.284; extra == 'dev'
 Requires-Dist: pytest-playwright>=0.3.0; extra == 'dev'
+Requires-Dist: pytest-rerunfailures>=14.0; extra == 'dev'
+Requires-Dist: pytest-shard>=0.1.2; extra == 'dev'
+Requires-Dist: pytest-timeout>=2.2; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.5; extra == 'dev'
 Requires-Dist: pytest>=6.2.4; extra == 'dev'
+Requires-Dist: pythreejs; extra == 'dev'
+Requires-Dist: pyvista[jupyter]; (python_version >= '3.11' and python_version < '3.15') and extra == 'dev'
+Requires-Dist: quak; (python_version < '3.15') and extra == 'dev'
+Requires-Dist: rerun-sdk[notebook]>=0.40; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: ruff>=0.6.5; extra == 'dev'
 Requires-Dist: tox-uv>=1; extra == 'dev'
+Requires-Dist: trame-pyvista>=0.3; (python_version >= '3.11' and python_version < '3.15') and extra == 'dev'
+Provides-Extra: drawdata
+Requires-Dist: drawdata>=0.5; extra == 'drawdata'
+Provides-Extra: embedding-atlas
+Requires-Dist: embedding-atlas>=0.26; (python_version >= '3.11') and extra == 'embedding-atlas'
+Provides-Extra: geolibre
+Requires-Dist: geolibre>=3.6.0; (python_version >= '3.11') and extra == 'geolibre'
+Provides-Extra: geoviews
+Requires-Dist: cartopy<0.26; (python_version < '3.14') and extra == 'geoviews'
+Requires-Dist: geoviews; (python_version < '3.14') and extra == 'geoviews'
+Requires-Dist: holoviews; extra == 'geoviews'
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'geoviews'
+Requires-Dist: panel; extra == 'geoviews'
+Provides-Extra: holoviews
+Requires-Dist: holoviews; extra == 'holoviews'
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'holoviews'
+Requires-Dist: panel; extra == 'holoviews'
+Provides-Extra: ipyaladin
+Requires-Dist: ipyaladin; extra == 'ipyaladin'
+Provides-Extra: ipycanvas
+Requires-Dist: ipycanvas; extra == 'ipycanvas'
+Provides-Extra: ipycytoscape
+Requires-Dist: ipycytoscape; extra == 'ipycytoscape'
+Provides-Extra: ipydatagrid
+Requires-Dist: ipydatagrid>=1.2.0; extra == 'ipydatagrid'
+Provides-Extra: ipyfilechooser
+Requires-Dist: ipyfilechooser; extra == 'ipyfilechooser'
+Provides-Extra: ipyleaflet
+Requires-Dist: ipyleaflet>=0.20.0; extra == 'ipyleaflet'
+Provides-Extra: ipysigma
+Requires-Dist: ipysigma; extra == 'ipysigma'
+Provides-Extra: ipyvolume
+Requires-Dist: ipython-genutils; extra == 'ipyvolume'
+Requires-Dist: ipyvolume; extra == 'ipyvolume'
+Provides-Extra: itables
+Requires-Dist: itables[widget]; extra == 'itables'
+Provides-Extra: jscatter
+Requires-Dist: jupyter-scatter; extra == 'jscatter'
+Requires-Dist: narwhals; extra == 'jscatter'
+Provides-Extra: k3d
+Requires-Dist: k3d; extra == 'k3d'
+Provides-Extra: keplergl
+Requires-Dist: keplergl>=0.4.0rc4; extra == 'keplergl'
+Provides-Extra: leafmap
+Requires-Dist: leafmap; extra == 'leafmap'
+Requires-Dist: plotly<7,>=5.12.0; extra == 'leafmap'
+Provides-Extra: lonboard
+Requires-Dist: lonboard; (python_version < '3.15') and extra == 'lonboard'
+Requires-Dist: narwhals; extra == 'lonboard'
+Provides-Extra: maplibre
+Requires-Dist: maplibre[anywidget]; extra == 'maplibre'
+Provides-Extra: matplotlib
+Requires-Dist: ipympl; extra == 'matplotlib'
+Requires-Dist: matplotlib; extra == 'matplotlib'
+Provides-Extra: mols2grid
+Requires-Dist: mols2grid<3,>=2.2.0; extra == 'mols2grid'
+Provides-Extra: mosaic-widget
+Requires-Dist: mosaic-widget; extra == 'mosaic-widget'
+Provides-Extra: nglview
+Requires-Dist: nglview; extra == 'nglview'
+Provides-Extra: niivue
+Requires-Dist: ipyniivue>=2.4.0; extra == 'niivue'
+Provides-Extra: obsplot
+Requires-Dist: pyobsplot>=0.5.0; extra == 'obsplot'
+Provides-Extra: panel
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'panel'
+Requires-Dist: panel; extra == 'panel'
+Provides-Extra: perspective
+Requires-Dist: perspective-python>=5.9.1; extra == 'perspective'
+Requires-Dist: pyarrow; extra == 'perspective'
+Provides-Extra: plotly
+Requires-Dist: narwhals; extra == 'plotly'
+Requires-Dist: pandas; extra == 'plotly'
+Requires-Dist: plotly>=5.12.0; extra == 'plotly'
+Provides-Extra: plotnine
+Requires-Dist: ipympl; extra == 'plotnine'
+Requires-Dist: plotnine; extra == 'plotnine'
+Provides-Extra: pygwalker
+Requires-Dist: pygwalker>=0.5.0.3; extra == 'pygwalker'
+Provides-Extra: pythreejs
+Requires-Dist: pythreejs; extra == 'pythreejs'
+Provides-Extra: pyvista
+Requires-Dist: pyvista[jupyter]; (python_version >= '3.11' and python_version < '3.15') and extra == 'pyvista'
+Requires-Dist: trame-pyvista>=0.3; (python_version >= '3.11' and python_version < '3.15') and extra == 'pyvista'
+Provides-Extra: quak
+Requires-Dist: quak; extra == 'quak'
+Provides-Extra: reactable
+Requires-Dist: reactable>=0.1.6; extra == 'reactable'
+Provides-Extra: rerun
+Requires-Dist: rerun-sdk[notebook]>=0.40; (python_version >= '3.11') and extra == 'rerun'
 Provides-Extra: test
 Requires-Dist: altair; extra == 'test'
 Requires-Dist: bokeh; extra == 'test'
+Requires-Dist: bqplot; extra == 'test'
+Requires-Dist: cartopy<0.26; (python_version < '3.14') and extra == 'test'
 Requires-Dist: coverage>=7; extra == 'test'
+Requires-Dist: datashader; extra == 'test'
+Requires-Dist: drawdata>=0.5; extra == 'test'
+Requires-Dist: embedding-atlas>=0.26; (python_version >= '3.11' and python_version < '3.15') and extra == 'test'
+Requires-Dist: geolibre; (python_version >= '3.11') and extra == 'test'
+Requires-Dist: geoviews; (python_version < '3.14') and extra == 'test'
+Requires-Dist: holoviews; extra == 'test'
+Requires-Dist: hvplot; extra == 'test'
+Requires-Dist: ipyaladin; extra == 'test'
+Requires-Dist: ipycanvas; extra == 'test'
+Requires-Dist: ipycytoscape; extra == 'test'
+Requires-Dist: ipydatagrid>=1.2.0; extra == 'test'
+Requires-Dist: ipyfilechooser; extra == 'test'
 Requires-Dist: ipyleaflet>=0.20.0; extra == 'test'
-Requires-Dist: jupyter-bokeh; extra == 'test'
+Requires-Dist: ipympl; extra == 'test'
+Requires-Dist: ipyniivue>=2.4.0; extra == 'test'
+Requires-Dist: ipysigma; extra == 'test'
+Requires-Dist: ipython-genutils; extra == 'test'
+Requires-Dist: ipyvolume; extra == 'test'
+Requires-Dist: itables[widget]; extra == 'test'
+Requires-Dist: jupyter-bokeh>=4.1; extra == 'test'
+Requires-Dist: jupyter-client>=8.8; extra == 'test'
+Requires-Dist: jupyter-scatter; extra == 'test'
+Requires-Dist: k3d; extra == 'test'
+Requires-Dist: keplergl>=0.4.0rc4; extra == 'test'
+Requires-Dist: lonboard; (python_version < '3.15') and extra == 'test'
+Requires-Dist: maplibre[anywidget]; extra == 'test'
+Requires-Dist: matplotlib; extra == 'test'
+Requires-Dist: mols2grid<3,>=2.2.0; extra == 'test'
+Requires-Dist: mosaic-widget; (python_version < '3.15') and extra == 'test'
+Requires-Dist: networkx; extra == 'test'
+Requires-Dist: nglview; extra == 'test'
+Requires-Dist: pandas; extra == 'test'
+Requires-Dist: panel; extra == 'test'
+Requires-Dist: perspective-python>=5.9.1; extra == 'test'
 Requires-Dist: playwright>=1.40.0; extra == 'test'
-Requires-Dist: plotly>=5.0.0; extra == 'test'
+Requires-Dist: plotly>=5.12.0; extra == 'test'
+Requires-Dist: plotnine; extra == 'test'
+Requires-Dist: polars; extra == 'test'
+Requires-Dist: pyarrow; extra == 'test'
 Requires-Dist: pydeck; extra == 'test'
+Requires-Dist: pygwalker>=0.5.0.3; (python_version < '3.15') and extra == 'test'
+Requires-Dist: pyobsplot>=0.5.0; extra == 'test'
 Requires-Dist: pyright>=1.1.284; extra == 'test'
 Requires-Dist: pytest-playwright>=0.3.0; extra == 'test'
+Requires-Dist: pytest-rerunfailures>=14.0; extra == 'test'
+Requires-Dist: pytest-shard>=0.1.2; extra == 'test'
+Requires-Dist: pytest-timeout>=2.2; extra == 'test'
+Requires-Dist: pytest-xdist>=3.5; extra == 'test'
 Requires-Dist: pytest>=6.2.4; extra == 'test'
+Requires-Dist: pythreejs; extra == 'test'
+Requires-Dist: pyvista[jupyter]; (python_version >= '3.11' and python_version < '3.15') and extra == 'test'
+Requires-Dist: quak; (python_version < '3.15') and extra == 'test'
+Requires-Dist: rerun-sdk[notebook]>=0.40; (python_version >= '3.11') and extra == 'test'
 Requires-Dist: tox-uv>=1; extra == 'test'
+Requires-Dist: trame-pyvista>=0.3; (python_version >= '3.11' and python_version < '3.15') and extra == 'test'
+Provides-Extra: vizarr
+Requires-Dist: vizarr>=0.1.1; extra == 'vizarr'
 Description-Content-Type: text/markdown
 
-shinywidgets
-================
+# shinywidgets
 
-Render [ipywidgets](https://ipywidgets.readthedocs.io/en/stable/) inside a
-[Shiny](https://shiny.rstudio.com/py) (for Python) app.
+Render [Jupyter Widgets](https://ipywidgets.readthedocs.io/en/stable/) inside a
+[Shiny](https://shiny.posit.co/py/) app.
 
-See the [Jupyter Widgets](https://shiny.posit.co/py/docs/jupyter-widgets.html) article on the Shiny for Python website for more details.
+Much of Python's interactive visualization — plotly, altair, lonboard,
+itables, and many more — is built as Jupyter widgets, made for notebooks.
+shinywidgets brings those widgets into Shiny, so the charts, maps, and tables
+you explored with can become a web app anyone can open, without rebuilding
+them with different tools.
+
+- **Your notebook code carries over.** Return the figure, map, or table you'd
+  display in a notebook, and shinywidgets handles the rest.
+- **What users do becomes an input.** A lasso, a click, an edited cell — each
+  widget's interactions are readable from your app like any other Shiny
+  input.
+- **Updates are fast.** Change the widget that's already on screen instead of
+  rebuilding it, so apps stay responsive and users keep their zoom and
+  selection.
+
+Dozens of widget libraries have first-class support — charts (plotly, altair,
+bokeh, …), maps (lonboard, ipyleaflet, …), tables (itables, perspective, …),
+3D, networks, and scientific viewers — and any other ipywidget works with the
+generic `@render_widget`. The
+[website](https://shinywidgets.org/) has a guide and
+runnable example for each one, plus a gallery of complete apps.
+
+## Example
+
+A whole app, in a few lines. Lasso some countries, and the table updates to
+match:
+
+```python
+import plotly.express as px
+from shiny.express import render, ui
+from shinywidgets import render_plotly
+
+df = px.data.gapminder().query("year == 2007").reset_index(drop=True)
+
+with ui.layout_columns():
+
+    @render_plotly(listen_to=["selected_rows"])
+    def plot():
+        fig = px.scatter(
+            df, x="gdpPercap", y="lifeExp", color="continent",
+            hover_name="country", custom_data=[df.index],
+        )
+        return fig.update_layout(dragmode="lasso")
+
+    @render.data_frame
+    def table():
+        return plot.selected_rows(df)[["country", "continent", "lifeExp"]]
+```
 
 ## Installation
 
@@ -67,9 +311,24 @@ See the [Jupyter Widgets](https://shiny.posit.co/py/docs/jupyter-widgets.html) a
 pip install shinywidgets
 ```
 
+The core doesn't include any widget library. Each library has a matching
+*extra* that installs everything its `@render_*` decorator needs, e.g.
+`pip install 'shinywidgets[plotly]'`. Every widget's
+[guide](https://shinywidgets.org/) shows its install
+command near the top.
+
+## Learn more
+
+- [Why shinywidgets?](https://shinywidgets.org/guide/why/) —
+  the motivation, and how it compares to notebooks, Streamlit, and Dash.
+- [Your first widget app](https://shinywidgets.org/guide/first-app/) —
+  a step-by-step walkthrough.
+- [Gallery](https://shinywidgets.org/gallery/) — complete,
+  open-source apps.
+
 ## Development
 
-If you want to do development on `{shinywidgets}`, run:
+If you want to do development on shinywidgets, run:
 
 ```sh
 uv sync --all-groups
@@ -88,7 +347,7 @@ pip install -e ".[dev]"
 Common Python workflows:
 
 ```sh
-make py-check
+make check
 make test-playwright
-make py-build
+make build
 ```

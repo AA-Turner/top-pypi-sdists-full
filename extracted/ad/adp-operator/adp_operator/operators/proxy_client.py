@@ -430,4 +430,3 @@ class ProxyClient(PermanentOperator):
 
 if __name__ == "__main__":
     serve(ProxyClient, sys.argv, weight="high")
-

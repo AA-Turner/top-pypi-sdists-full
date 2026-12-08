@@ -92,8 +92,7 @@ class AddPortRequest(TypedDict, total=False):
     :vartype name: str
     :ivar port: The port number to expose on the sandbox. Required.
     :vartype port: int
-    :ivar auth: Non-null auth is required by the service when creating or adding ports. Kept
-     optional in the schema for existing SDK compatibility.
+    :ivar auth: Required authentication configuration when creating or adding a port. Required.
     :vartype auth: "PortAuthConfig"
     :ivar activationMode: Port activation mode. Known values are: "Manual" and "OnDemand".
     :vartype activationMode: Union[str, "PortActivationMode"]
@@ -110,9 +109,8 @@ class AddPortRequest(TypedDict, total=False):
     """Optional name for the port."""
     port: Required[int]
     """The port number to expose on the sandbox. Required."""
-    auth: "PortAuthConfig"
-    """Non-null auth is required by the service when creating or adding ports. Kept optional in the
-     schema for existing SDK compatibility."""
+    auth: Required["PortAuthConfig"]
+    """Required authentication configuration when creating or adding a port. Required."""
     activationMode: Union[str, "PortActivationMode"]
     """Port activation mode. Known values are: \"Manual\" and \"OnDemand\"."""
     protocol: Union[str, "PortProtocol"]
@@ -2302,8 +2300,7 @@ class SandboxPortUpdate(TypedDict, total=False):
     :vartype port: int
     :ivar url: Current port URL required by the replace-all operation. Required.
     :vartype url: str
-    :ivar auth: Non-null auth is required by the service when replacing ports. Kept optional in the
-     schema for existing SDK compatibility.
+    :ivar auth: Required authentication configuration when replacing the port list. Required.
     :vartype auth: "PortAuthConfig"
     :ivar activationMode: Activation mode. Known values are: "Manual" and "OnDemand".
     :vartype activationMode: Union[str, "PortActivationMode"]
@@ -2321,9 +2318,8 @@ class SandboxPortUpdate(TypedDict, total=False):
     """Port number. Required."""
     url: Required[str]
     """Current port URL required by the replace-all operation. Required."""
-    auth: "PortAuthConfig"
-    """Non-null auth is required by the service when replacing ports. Kept optional in the schema for
-     existing SDK compatibility."""
+    auth: Required["PortAuthConfig"]
+    """Required authentication configuration when replacing the port list. Required."""
     activationMode: Union[str, "PortActivationMode"]
     """Activation mode. Known values are: \"Manual\" and \"OnDemand\"."""
     protocol: Union[str, "PortProtocol"]

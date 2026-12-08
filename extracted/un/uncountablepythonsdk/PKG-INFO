@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: UncountablePythonSDK
-Version: 0.0.198
+Version: 0.0.199
 Summary: Uncountable SDK
 Project-URL: Homepage, https://github.com/uncountableinc/uncountable-python-sdk
 Project-URL: Repository, https://github.com/uncountableinc/uncountable-python-sdk.git
@@ -33,7 +33,7 @@ Requires-Dist: opentelemetry-sdk>=1.39.1
 Requires-Dist: paramiko==5.*
 Requires-Dist: boto3==1.*
 Requires-Dist: flask==3.*
-Requires-Dist: gunicorn==26.*
+Requires-Dist: gunicorn==27.*
 Requires-Dist: simplejson==3.*
 Requires-Dist: grpcio==1.83.0
 Requires-Dist: protobuf>=4.21.1

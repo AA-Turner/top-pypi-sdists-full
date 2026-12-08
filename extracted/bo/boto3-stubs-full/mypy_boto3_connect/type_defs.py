@@ -5141,6 +5141,7 @@ class ReplicationStatusSummaryTypeDef(TypedDict):
     Region: NotRequired[str]
     ReplicationStatus: NotRequired[InstanceReplicationStatusType]
     ReplicationStatusReason: NotRequired[str]
+    RegionalAccessUrl: NotRequired[str]
 
 
 class TagSearchConditionTypeDef(TypedDict):

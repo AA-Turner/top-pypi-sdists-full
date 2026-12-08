@@ -10,6 +10,8 @@ from abc import (
 from chalk._gen.chalk.sandbox.v2.snapshot_service_pb2 import (
     CreateSandboxSnapshotRequest,
     CreateSandboxSnapshotResponse,
+    DeleteSandboxSnapshotBlobRequest,
+    DeleteSandboxSnapshotBlobResponse,
     DeleteSandboxSnapshotRequest,
     DeleteSandboxSnapshotResponse,
     GetSandboxSnapshotRequest,
@@ -41,6 +43,7 @@ class SandboxSnapshotServiceStub:
         CreateSandboxSnapshotRequest,
         CreateSandboxSnapshotResponse,
     ]
+    """Use StartSandboxSnapshot and poll GetSandboxSnapshot for completion."""
     GetSandboxSnapshot: UnaryUnaryMultiCallable[
         GetSandboxSnapshotRequest,
         GetSandboxSnapshotResponse,
@@ -53,6 +56,14 @@ class SandboxSnapshotServiceStub:
         DeleteSandboxSnapshotRequest,
         DeleteSandboxSnapshotResponse,
     ]
+    DeleteSandboxSnapshotBlob: UnaryUnaryMultiCallable[
+        DeleteSandboxSnapshotBlobRequest,
+        DeleteSandboxSnapshotBlobResponse,
+    ]
+    """Internal RPC served by the dataplane API server. An already-empty prefix
+    is a successful deletion. The caller must authenticate as the metadata API
+    server for the snapshot's environment.
+    """
     GetSnapshotStoreCredentials: UnaryUnaryMultiCallable[
         GetSnapshotStoreCredentialsRequest,
         GetSnapshotStoreCredentialsResponse,
@@ -74,7 +85,8 @@ class SandboxSnapshotServiceServicer(metaclass=ABCMeta):
         self,
         request: CreateSandboxSnapshotRequest,
         context: ServicerContext,
-    ) -> CreateSandboxSnapshotResponse: ...
+    ) -> CreateSandboxSnapshotResponse:
+        """Use StartSandboxSnapshot and poll GetSandboxSnapshot for completion."""
     @abstractmethod
     def GetSandboxSnapshot(
         self,
@@ -93,6 +105,16 @@ class SandboxSnapshotServiceServicer(metaclass=ABCMeta):
         request: DeleteSandboxSnapshotRequest,
         context: ServicerContext,
     ) -> DeleteSandboxSnapshotResponse: ...
+    @abstractmethod
+    def DeleteSandboxSnapshotBlob(
+        self,
+        request: DeleteSandboxSnapshotBlobRequest,
+        context: ServicerContext,
+    ) -> DeleteSandboxSnapshotBlobResponse:
+        """Internal RPC served by the dataplane API server. An already-empty prefix
+        is a successful deletion. The caller must authenticate as the metadata API
+        server for the snapshot's environment.
+        """
     @abstractmethod
     def GetSnapshotStoreCredentials(
         self,

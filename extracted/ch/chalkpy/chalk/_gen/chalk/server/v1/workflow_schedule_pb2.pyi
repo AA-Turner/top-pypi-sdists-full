@@ -1,5 +1,6 @@
 from chalk._gen.chalk.auth.v1 import audit_pb2 as _audit_pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
@@ -51,6 +52,12 @@ class WorkflowScheduleRunStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrappe
     WORKFLOW_SCHEDULE_RUN_STATUS_TIMED_OUT: _ClassVar[WorkflowScheduleRunStatus]
     WORKFLOW_SCHEDULE_RUN_STATUS_TERMINATED: _ClassVar[WorkflowScheduleRunStatus]
 
+class SqlJobCreateConflict(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SQL_JOB_CREATE_CONFLICT_UNSPECIFIED: _ClassVar[SqlJobCreateConflict]
+    SQL_JOB_CREATE_CONFLICT_IGNORE: _ClassVar[SqlJobCreateConflict]
+    SQL_JOB_CREATE_CONFLICT_REPLACE: _ClassVar[SqlJobCreateConflict]
+
 WORKFLOW_SCHEDULE_OVERLAP_POLICY_UNSPECIFIED: WorkflowScheduleOverlapPolicy
 WORKFLOW_SCHEDULE_OVERLAP_POLICY_SKIP: WorkflowScheduleOverlapPolicy
 WORKFLOW_SCHEDULE_OVERLAP_POLICY_ALLOW_ALL: WorkflowScheduleOverlapPolicy
@@ -72,6 +79,9 @@ WORKFLOW_SCHEDULE_RUN_STATUS_FAILED: WorkflowScheduleRunStatus
 WORKFLOW_SCHEDULE_RUN_STATUS_CANCELED: WorkflowScheduleRunStatus
 WORKFLOW_SCHEDULE_RUN_STATUS_TIMED_OUT: WorkflowScheduleRunStatus
 WORKFLOW_SCHEDULE_RUN_STATUS_TERMINATED: WorkflowScheduleRunStatus
+SQL_JOB_CREATE_CONFLICT_UNSPECIFIED: SqlJobCreateConflict
+SQL_JOB_CREATE_CONFLICT_IGNORE: SqlJobCreateConflict
+SQL_JOB_CREATE_CONFLICT_REPLACE: SqlJobCreateConflict
 
 class WorkflowInvocationSpec(_message.Message):
     __slots__ = ("workflow_name", "task_queue", "inputs", "execution_timeout")
@@ -91,22 +101,43 @@ class WorkflowInvocationSpec(_message.Message):
         execution_timeout: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
     ) -> None: ...
 
+class ScheduledSql(_message.Message):
+    __slots__ = ("statement", "resource_group", "max_retries", "persist_results")
+    STATEMENT_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    MAX_RETRIES_FIELD_NUMBER: _ClassVar[int]
+    PERSIST_RESULTS_FIELD_NUMBER: _ClassVar[int]
+    statement: str
+    resource_group: str
+    max_retries: int
+    persist_results: bool
+    def __init__(
+        self,
+        statement: _Optional[str] = ...,
+        resource_group: _Optional[str] = ...,
+        max_retries: _Optional[int] = ...,
+        persist_results: bool = ...,
+    ) -> None: ...
+
 class WorkflowScheduleSpec(_message.Message):
-    __slots__ = ("workflow", "schedule", "overlap_policy", "status")
+    __slots__ = ("workflow", "schedule", "overlap_policy", "status", "sql")
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     SCHEDULE_FIELD_NUMBER: _ClassVar[int]
     OVERLAP_POLICY_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
+    SQL_FIELD_NUMBER: _ClassVar[int]
     workflow: WorkflowInvocationSpec
     schedule: str
     overlap_policy: WorkflowScheduleOverlapPolicy
     status: WorkflowScheduleControlStatus
+    sql: ScheduledSql
     def __init__(
         self,
         workflow: _Optional[_Union[WorkflowInvocationSpec, _Mapping]] = ...,
         schedule: _Optional[str] = ...,
         overlap_policy: _Optional[_Union[WorkflowScheduleOverlapPolicy, str]] = ...,
         status: _Optional[_Union[WorkflowScheduleControlStatus, str]] = ...,
+        sql: _Optional[_Union[ScheduledSql, _Mapping]] = ...,
     ) -> None: ...
 
 class WorkflowSchedule(_message.Message):
@@ -173,6 +204,7 @@ class WorkflowScheduleRun(_message.Message):
         "created_at",
         "updated_at",
         "completed_at",
+        "sql_operation_id",
     )
     ID_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
@@ -185,6 +217,7 @@ class WorkflowScheduleRun(_message.Message):
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     COMPLETED_AT_FIELD_NUMBER: _ClassVar[int]
+    SQL_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     workflow_schedule_id: str
     trigger_kind: WorkflowScheduleTriggerKind
@@ -196,6 +229,7 @@ class WorkflowScheduleRun(_message.Message):
     created_at: _timestamp_pb2.Timestamp
     updated_at: _timestamp_pb2.Timestamp
     completed_at: _timestamp_pb2.Timestamp
+    sql_operation_id: str
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -209,21 +243,25 @@ class WorkflowScheduleRun(_message.Message):
         created_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         updated_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         completed_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        sql_operation_id: _Optional[str] = ...,
     ) -> None: ...
 
 class CreateWorkflowScheduleRequest(_message.Message):
-    __slots__ = ("name", "description", "spec")
+    __slots__ = ("name", "description", "spec", "sql_job_conflict")
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     SPEC_FIELD_NUMBER: _ClassVar[int]
+    SQL_JOB_CONFLICT_FIELD_NUMBER: _ClassVar[int]
     name: str
     description: str
     spec: WorkflowScheduleSpec
+    sql_job_conflict: SqlJobCreateConflict
     def __init__(
         self,
         name: _Optional[str] = ...,
         description: _Optional[str] = ...,
         spec: _Optional[_Union[WorkflowScheduleSpec, _Mapping]] = ...,
+        sql_job_conflict: _Optional[_Union[SqlJobCreateConflict, str]] = ...,
     ) -> None: ...
 
 class CreateWorkflowScheduleResponse(_message.Message):
@@ -308,21 +346,24 @@ class UpdateWorkflowInvocationOperation(_message.Message):
     ) -> None: ...
 
 class UpdateWorkflowScheduleSpecOperation(_message.Message):
-    __slots__ = ("workflow", "schedule", "overlap_policy", "status")
+    __slots__ = ("workflow", "schedule", "overlap_policy", "status", "sql_resource_group")
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     SCHEDULE_FIELD_NUMBER: _ClassVar[int]
     OVERLAP_POLICY_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
+    SQL_RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
     workflow: UpdateWorkflowInvocationOperation
     schedule: str
     overlap_policy: WorkflowScheduleOverlapPolicy
     status: WorkflowScheduleControlStatus
+    sql_resource_group: str
     def __init__(
         self,
         workflow: _Optional[_Union[UpdateWorkflowInvocationOperation, _Mapping]] = ...,
         schedule: _Optional[str] = ...,
         overlap_policy: _Optional[_Union[WorkflowScheduleOverlapPolicy, str]] = ...,
         status: _Optional[_Union[WorkflowScheduleControlStatus, str]] = ...,
+        sql_resource_group: _Optional[str] = ...,
     ) -> None: ...
 
 class UpdateWorkflowScheduleOperation(_message.Message):
@@ -383,6 +424,18 @@ class TriggerWorkflowScheduleResponse(_message.Message):
     run: WorkflowScheduleRun
     def __init__(self, run: _Optional[_Union[WorkflowScheduleRun, _Mapping]] = ...) -> None: ...
 
+class GetWorkflowScheduleRunRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class GetWorkflowScheduleRunResponse(_message.Message):
+    __slots__ = ("run",)
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    run: WorkflowScheduleRun
+    def __init__(self, run: _Optional[_Union[WorkflowScheduleRun, _Mapping]] = ...) -> None: ...
+
 class ListWorkflowScheduleRunsFilters(_message.Message):
     __slots__ = ("status", "trigger_kind")
     STATUS_FIELD_NUMBER: _ClassVar[int]
@@ -396,29 +449,111 @@ class ListWorkflowScheduleRunsFilters(_message.Message):
     ) -> None: ...
 
 class ListWorkflowScheduleRunsRequest(_message.Message):
-    __slots__ = ("workflow_schedule_id", "filters", "cursor", "limit")
+    __slots__ = (
+        "workflow_schedule_id",
+        "filters",
+        "cursor",
+        "limit",
+        "include_sql_history",
+        "filter",
+        "sql_history_filter",
+    )
     WORKFLOW_SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
     FILTERS_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_SQL_HISTORY_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    SQL_HISTORY_FILTER_FIELD_NUMBER: _ClassVar[int]
     workflow_schedule_id: str
     filters: ListWorkflowScheduleRunsFilters
     cursor: str
     limit: int
+    include_sql_history: bool
+    filter: str
+    sql_history_filter: str
     def __init__(
         self,
         workflow_schedule_id: _Optional[str] = ...,
         filters: _Optional[_Union[ListWorkflowScheduleRunsFilters, _Mapping]] = ...,
         cursor: _Optional[str] = ...,
         limit: _Optional[int] = ...,
+        include_sql_history: bool = ...,
+        filter: _Optional[str] = ...,
+        sql_history_filter: _Optional[str] = ...,
+    ) -> None: ...
+
+class ScheduledSqlQuerySummary(_message.Message):
+    __slots__ = (
+        "id",
+        "query_text",
+        "status",
+        "created_at",
+        "duration",
+        "agent_id",
+        "resource_group",
+        "external_id",
+        "correlation_id",
+        "query_metadata",
+    )
+    ID_FIELD_NUMBER: _ClassVar[int]
+    QUERY_TEXT_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DURATION_FIELD_NUMBER: _ClassVar[int]
+    AGENT_ID_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    EXTERNAL_ID_FIELD_NUMBER: _ClassVar[int]
+    CORRELATION_ID_FIELD_NUMBER: _ClassVar[int]
+    QUERY_METADATA_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    query_text: str
+    status: int
+    created_at: _timestamp_pb2.Timestamp
+    duration: float
+    agent_id: str
+    resource_group: str
+    external_id: str
+    correlation_id: str
+    query_metadata: str
+    def __init__(
+        self,
+        id: _Optional[str] = ...,
+        query_text: _Optional[str] = ...,
+        status: _Optional[int] = ...,
+        created_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        duration: _Optional[float] = ...,
+        agent_id: _Optional[str] = ...,
+        resource_group: _Optional[str] = ...,
+        external_id: _Optional[str] = ...,
+        correlation_id: _Optional[str] = ...,
+        query_metadata: _Optional[str] = ...,
     ) -> None: ...
 
 class ListWorkflowScheduleRunsResponse(_message.Message):
-    __slots__ = ("runs", "next_cursor")
+    __slots__ = ("runs", "next_cursor", "sql_queries", "sql_queries_unavailable")
+    class SqlQueriesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: ScheduledSqlQuerySummary
+        def __init__(
+            self, key: _Optional[str] = ..., value: _Optional[_Union[ScheduledSqlQuerySummary, _Mapping]] = ...
+        ) -> None: ...
+
     RUNS_FIELD_NUMBER: _ClassVar[int]
     NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    SQL_QUERIES_FIELD_NUMBER: _ClassVar[int]
+    SQL_QUERIES_UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
     runs: _containers.RepeatedCompositeFieldContainer[WorkflowScheduleRun]
     next_cursor: str
+    sql_queries: _containers.MessageMap[str, ScheduledSqlQuerySummary]
+    sql_queries_unavailable: bool
     def __init__(
-        self, runs: _Optional[_Iterable[_Union[WorkflowScheduleRun, _Mapping]]] = ..., next_cursor: _Optional[str] = ...
+        self,
+        runs: _Optional[_Iterable[_Union[WorkflowScheduleRun, _Mapping]]] = ...,
+        next_cursor: _Optional[str] = ...,
+        sql_queries: _Optional[_Mapping[str, ScheduledSqlQuerySummary]] = ...,
+        sql_queries_unavailable: bool = ...,
     ) -> None: ...

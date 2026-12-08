@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mcp-clickhouse
-Version: 0.8.0
+Version: 0.9.0
 Summary: An MCP server for ClickHouse.
 Project-URL: Home, https://github.com/ClickHouse/mcp-clickhouse
 License-Expression: Apache-2.0
@@ -14,8 +14,9 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Requires-Dist: cachetools>=5.5.0
-Requires-Dist: clickhouse-connect<2,>=1.0.0
-Requires-Dist: fastmcp<4.2.0,>=4.1.2
+Requires-Dist: clickhouse-connect<2,>=1.7.0
+Requires-Dist: fastmcp<4.3.0,>=4.1.2; python_version < '3.11'
+Requires-Dist: fastmcp<4.3.0,>=4.2.4; python_version >= '3.11'
 Requires-Dist: python-dotenv>=1.0.1
 Requires-Dist: simplejson<5,>=3.17.2
 Requires-Dist: truststore>=0.10
@@ -57,12 +58,19 @@ ClickHouse tool responses are JSON-encoded strings. Integers outside
 values in JavaScript clients. This applies to query rows and integer table metadata. Safe-range
 integers and booleans keep their JSON types.
 
+MCP clients see `list_databases` and `list_tables` marked read-only. `run_query` also
+advertises read-only access unless `CLICKHOUSE_ALLOW_WRITE_ACCESS=true` at startup.
+With writes enabled, it advertises possible destructive changes even when
+`CLICKHOUSE_ALLOW_DROP` is false. These hints describe the tools. ClickHouse settings and grants enforce access.
+
 * `run_query`
   * Execute SQL queries on your ClickHouse cluster.
   * Input: `query` (string): The SQL query to execute.
   * Optional input: `params` (object): Named values for ClickHouse `{name:Type}` placeholders. See [Query parameters](#query-parameters).
   * Queries run in read-only mode by default (`CLICKHOUSE_ALLOW_WRITE_ACCESS=false`), but writes can be enabled explicitly if needed.
+  * Do not end a query with a `FORMAT` clause. The tool appends `FORMAT Native`, so a second one is a syntax error. With `readonly=1`, the default, a `SETTINGS` clause fails with code 164 (`Cannot modify '<setting>' setting in readonly mode`) or, in a subquery, has no effect.
   * `DESCRIBE (<query>)` and `EXPLAIN ESTIMATE <query>` run here too and are optional ways to inspect a query's result schema or its estimated reads. See [Checking a query before running it](#checking-a-query-before-running-it).
+  * Set `CLICKHOUSE_MCP_MAX_RESULT_BYTES` to cap the size of the returned JSON. See [Query result byte limits](#query-result-byte-limits).
 
 * `list_databases`
   * List all databases on your ClickHouse cluster.
@@ -79,6 +87,34 @@ integers and booleans keep their JSON types.
     * `tables`: Array of table objects for the current page.
     * `next_page_token`: Pass this single-use value back before it expires to fetch the next page, or `null` when there are no more tables.
     * `total_tables`: Total count of tables that match the supplied filters.
+
+#### Query result byte limits
+
+`CLICKHOUSE_MCP_MAX_RESULT_BYTES=1048576` caps the JSON string that `run_query`
+returns at 1 MiB of UTF-8, including column names and the truncation fields. It is
+a budget on that string, not on bytes sent over the wire. The default `0` means
+no limit.
+
+A result within the limit keeps the usual `columns`/`rows` shape. A larger result
+returns the leading complete rows plus `"truncated": true` and
+`"max_result_bytes": <limit>`. If the first row alone is too big, `rows` is empty.
+If the column names and truncation fields do not fit, the call fails with an
+error. A truncated result does not show whether the rest of the query would have
+failed.
+
+On truncation the MCP server sends `KILL QUERY` to stop the rest of the transfer.
+This is best effort. If the KILL fails, or the server or a proxy has already
+buffered the data, the rest of the response is still read and discarded.
+
+`KILL QUERY` needs `SELECT ON system.processes`. Without that grant ClickHouse
+denies the KILL, and reading the rest of a large result can run past
+`CLICKHOUSE_MCP_QUERY_TIMEOUT`, so the call times out instead of returning rows.
+
+Peak memory is not bounded by the limit. The driver decodes a full block at a
+time, and one large value can need several times its size while it is decoded
+and encoded. Commands such as `CREATE` or `SET` are not limited. When ClickHouse
+tools are enabled, the server refuses to start unless the value is `0` or at
+least `27`, the size of an empty result.
 
 #### Agents Schema discovery
 
@@ -118,8 +154,7 @@ they match the declared ClickHouse type:
   decimals can also be passed as strings with the corresponding ClickHouse type.
 - Bind vectors as one array, for example `{vector:Array(Float32)}` with
   `"params": {"vector": [0.25, 0.5, 0.75]}`.
-- Nulls inside arrays depend on the installed driver. They work with
-  clickhouse-connect 1.8.0 but fail with the supported minimum 1.0.0.
+- Arrays can contain `null` when the element type is nullable, for example `Array(Nullable(UInt32))`.
 - JSON lists and objects cannot bind to ClickHouse `Tuple` and `Map` types.
 
 Missing values and incompatible types return query errors. With non-empty `params`,
@@ -177,6 +212,7 @@ Neither statement runs the query body, but analysis is not always free: `DESCRIB
 
 * `run_chdb_select_query`
   * Execute SQL queries using [chDB](https://github.com/chdb-io/chdb)'s embedded ClickHouse engine.
+  * This tool accepts writes and advertises possible destructive changes regardless of the ClickHouse write and DROP flags.
   * Input: `query` (string): The SQL query to execute.
   * Integers outside `[-9007199254740991, 9007199254740991]` are returned as decimal strings.
   * Query data directly from various sources (files, URLs, databases) without ETL processes.
@@ -199,6 +235,20 @@ curl http://localhost:8000/health
 ```
 
 ## Security
+
+### ClickHouse tool errors
+
+By default, ClickHouse SQL errors keep the code, message, and symbolic name, such as
+`UNKNOWN_DATABASE`. The driver omits the backend URL and the trailing server version.
+The message itself can still contain query values, user names, or endpoints.
+
+Connection failures such as a refused connection or a TLS handshake failure return
+`Error executing HTTP request`. The cause and any connection hints are in the MCP server log.
+Server-side connection logs include the host, port, user, and server version.
+
+Trusted middleware can restore full SQL error text for a request by setting
+`{"show_clickhouse_errors": True}` in `CLIENT_CONFIG_OVERRIDES_KEY`. A forwarded DSN
+with `show_clickhouse_errors=true` in its query string also restores full text.
 
 ### Authentication for HTTP/SSE Transports
 
@@ -252,6 +302,13 @@ Startup fails if none of these are configured for HTTP/SSE transports.
 
 For production deployments with identity providers (Azure Entra, Google, GitHub, WorkOS, etc.), delegate authentication to [FastMCP's built-in auth providers](https://gofastmcp.com/servers/auth) instead of using a static token. Set `FASTMCP_SERVER_AUTH` to the **full class path** of a FastMCP auth provider, along with the provider-specific `FASTMCP_SERVER_AUTH_*` variables, and leave `CLICKHOUSE_MCP_AUTH_TOKEN` unset.
 
+FastMCP 4.2 requires Python 3.11 or later. On Python 3.11 and later, mcp-clickhouse
+requires FastMCP 4.2.4 or later, which has the OAuth proxy fix. Python 3.10 installs stay
+on FastMCP 4.1.x, which lacks it. If your HTTP or SSE server uses an OAuth proxy
+provider (`AzureProvider`, `GoogleProvider`, `GitHubProvider`, `DiscordProvider`,
+`WorkOSProvider`, `Auth0Provider`, `AWSCognitoProvider`, or `OCIProvider`), use Python
+3.11 or later. See [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7).
+
 Example (Azure Entra):
 
 ```bash
@@ -287,6 +344,36 @@ mcp-clickhouse also configures `fastmcp.server.auth.providers.azure.AzureJWTVeri
 from the `FASTMCP_SERVER_AUTH_AZUREJWT_` prefix. FastMCP 2 had no environment contract
 for this verifier. A `TENANT_ID` of `common`, `organizations`, or `consumers` skips the
 issuer check, so tokens issued for the app by any Entra tenant are accepted.
+In FastMCP 4.2.5 and later, `AzureProvider` also skips the issuer check when
+`FASTMCP_SERVER_AUTH_AZURE_TENANT_ID` is `common`, `organizations`, or `consumers`.
+It still checks the signing key, app audience, and required scopes. Use a concrete
+tenant ID to restrict tokens to one tenant.
+
+mcp-clickhouse also configures `fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider`
+from the `FASTMCP_SERVER_AUTH_KEYCLOAK_` prefix. FastMCP 2 had no Keycloak provider.
+`REALM_URL`, `BASE_URL`, and `AUDIENCE` are required. `AUDIENCE` takes one value or a JSON
+list. `REQUIRED_SCOPES` defaults to `openid`, also when it is set to an empty value.
+
+```bash
+export FASTMCP_SERVER_AUTH=fastmcp.server.auth.providers.keycloak.KeycloakAuthProvider
+export FASTMCP_SERVER_AUTH_KEYCLOAK_REALM_URL="https://keycloak.example.com/realms/<realm>"
+export FASTMCP_SERVER_AUTH_KEYCLOAK_BASE_URL="https://mcp.example.com"
+export FASTMCP_SERVER_AUTH_KEYCLOAK_AUDIENCE="https://mcp.example.com"
+```
+
+The provider checks access tokens against the realm's signing keys and publishes
+protected resource metadata that names the realm as the authorization server, so MCP
+clients can start the login on their own. It does not proxy the OAuth flow: clients
+register with Keycloak through dynamic client registration or use a pre-registered
+client. FastMCP requires Keycloak 26.6.0 or later for dynamic client registration with
+MCP clients. Access tokens must carry one of the `AUDIENCE` values in `aud`. Keycloak does
+not add this server to `aud` by default. Set `AUDIENCE` to a fixed value that names this
+server, for example its `BASE_URL`, and add an Audience protocol mapper with that value as
+included custom audience to a client scope that the MCP clients get. For clients that
+register dynamically, make it a realm default client scope before they register. Do not
+use `account`, because Keycloak puts it in `aud` by default. Tokens must also carry every
+required scope, so if your access tokens do not carry `openid` in their `scope` claim, set
+`REQUIRED_SCOPES` to scopes they do carry.
 
 Append the uppercase provider field name to the prefix. See the
 [FastMCP docs](https://gofastmcp.com/servers/auth) for each provider's configuration
@@ -521,7 +608,10 @@ For write mode, give the MCP server a dedicated ClickHouse user with only the pr
 ```sql
 CREATE USER mcp_agent IDENTIFIED BY '...';
 GRANT SELECT, INSERT, CREATE TABLE, ALTER ADD COLUMN ON mydb.* TO mcp_agent;
+GRANT SELECT ON system.processes TO mcp_agent;
 ```
+
+The `system.processes` grant lets the server cancel the user's queries on timeout and on result truncation.
 
 Data-changing operations that require privileges outside these grants fail server-side with `ACCESS_DENIED`, regardless of MCP flags. The server settings `max_table_size_to_drop` and `max_partition_size_to_drop` can also cap blast radius if pinned with settings constraints.
 
@@ -820,7 +910,7 @@ Configuration is split into **independent** groups. Mixing them up is a common c
 #### ClickHouse database connection
 
 These variables configure the [clickhouse-connect](https://clickhouse.com/docs/en/integrations/python) HTTP client and the behavior of ClickHouse-backed tools such as `run_query`, `list_databases`, and `list_tables`.
-mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.0.0.
+mcp-clickhouse requires clickhouse-connect 1.x, starting with 1.7.0.
 
 ##### Required Variables
 
@@ -945,12 +1035,15 @@ These variables control the MCP process itself, including transport, authenticat
 * `CLICKHOUSE_MCP_QUERY_TIMEOUT`: Timeout in seconds for query tool calls
   * Default: `"30"`
   * Increase this if you see `Query timed out after ...` errors for heavy queries
-  * When a query times out, the server attempts to cancel it with `KILL QUERY`
+  * When a query times out, the server attempts to cancel it with `KILL QUERY`, which needs `SELECT ON system.processes`
   * Unless `CLICKHOUSE_SEND_RECEIVE_TIMEOUT` is explicitly set, the HTTP read timeout is capped at this value plus five seconds
 * `CLICKHOUSE_MCP_MAX_WORKERS`: Maximum number of concurrent query worker threads
   * Default: `"10"`
   * Increase if your workload requires many concurrent tool calls
   * Metadata tools use a separate pool with `min(4, CLICKHOUSE_MCP_MAX_WORKERS)` threads so schema discovery cannot delay queries
+* `CLICKHOUSE_MCP_MAX_RESULT_BYTES`: Maximum UTF-8 bytes of JSON returned by `run_query`
+  * Default: `"0"` (no limit)
+  * Larger results return leading complete rows with `"truncated": true`. See [Query result byte limits](#query-result-byte-limits)
 * `CLICKHOUSE_MCP_AUTH_TOKEN`: Static bearer token for HTTP/SSE transports
   * Default: None
   * One of `CLICKHOUSE_MCP_AUTH_TOKEN`, `FASTMCP_SERVER_AUTH`, or `CLICKHOUSE_MCP_AUTH_DISABLED=true` is **required** for HTTP/SSE transports

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -156,6 +157,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.delivered += part.delivered
     combined.dead_lettered += part.dead_lettered
     combined.remaining += part.remaining
+    combined.spilled += part.spilled
     if part.auth_blocked and not combined.auth_blocked:
         combined.auth_status = part.auth_status
         combined.auth_message = part.auth_message
@@ -293,8 +295,12 @@ class DrainPass(_DrainPassParts):
             journal.sweep_stale_temps()
         except Exception:  # noqa: BLE001 -- hygiene is best-effort
             pass
+        if not journal.receipt_enabled:
+            # Writes a busy lock spilled in a process that is gone join the queue first (T20).
+            move_orphans(journal)
         if journal.paused:
             self.report.remaining = journal._count_dir(journal.ops_dir)[0]
+            self.report.spilled = count_spilled(journal.dir)
             return False
         if not journal.receipt_enabled:
             # Uploads queued before their credential scan become ops first: every new-version drain
@@ -324,6 +330,7 @@ class DrainPass(_DrainPassParts):
         ):
             self.lock_handle.close()
             self.report.remaining = journal._count_dir(journal.ops_dir)[0]
+            self.report.spilled = count_spilled(journal.dir)
             self.report.lock_busy = True
             self.report.errors.append("another drain holds the lock")
             return False
@@ -445,12 +452,15 @@ class DrainPass(_DrainPassParts):
                 pass
 
     def _write_status(self) -> None:
-        """status.json, recounted under the append lock and merged with what is on disk now."""
+        """status.json, recounted before the append lock and merged with what is on disk now under it. The lock is
+        held only to publish (T20: a 168 s pass's recount under it made an old SDK drop a write): the recount is
+        kept when status.json's `generation` is still the one read before it, else redone under the lock, parsing
+        only ops newer than it."""
         journal = self.journal
         report = self.report
-        # Counted from the recount itself: names under the lock, parsing only what this pass's
-        # scan did not see (plan 1.9).
         journal._ensure()
+        before, marks = _read_generation(journal), _read_queue_marks(journal)
+        recounted = journal._count_queue(self.known)  # fills `known`, so a recount under the lock parses only new ops
         with file_lock(journal.append_lock):
             # Merged with what is on disk NOW, under the append lock: a `probe login` during
             # this pass cleared the list (clear_auth_block) and writing back the one read at
@@ -472,8 +482,12 @@ class DrainPass(_DrainPassParts):
             carried = min(_status_count(previous.get(StatusField.HELD)), report.skipped)
             carried_close = min(_status_count(previous.get(StatusField.CLOSE_HELD)), carried)
             cleared = set(self.cooling) - set(on_disk)
+            if before is None or previous.get(StatusField.GENERATION) != before or _read_queue_marks(journal) != marks:
+                recounted = None  # written since the recount (an append): it may be missing; recount under the lock
+            report.spilled = count_spilled(journal.dir)
             report.remaining = journal._write_status_locked(
                 known=self.known,
+                recounted=recounted,
                 auth_blocked_since=(now_iso() if report.queue_auth_stopped else None),
                 held=report.credential_held + report.credential_refused + report.close_held + carried,
                 close_held=report.close_held + carried_close,
@@ -486,6 +500,30 @@ class DrainPass(_DrainPassParts):
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
                 discarded_delta=sum(counts.writes for counts in report.set_aside.values()),
             )
+def _read_queue_marks(journal: Journal) -> tuple:
+    """What a write to the queue changes besides status.json's `generation`: `.seq` (bumped before an op is
+    published, so a writer that died before its status rewrite still shows, Codex on #6809) and `ops/`'s time."""
+    try:
+        seq = (journal.dir / ".seq").read_text()
+    except OSError:
+        seq = None
+    try:
+        ops_changed = journal.ops_dir.stat().st_mtime_ns
+    except OSError:
+        ops_changed = None
+    return seq, ops_changed
+
+
+def _read_generation(journal: Journal) -> str | None:
+    """status.json's `generation` now (no lock: the file is replaced atomically), None without one."""
+    try:
+        value = json.loads(journal.status_file.read_text()).get(StatusField.GENERATION)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+from probe.sdk.delivery.journal.spill.spill import count_spilled, move_orphans  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts  # noqa: E402 -- pieces need each other; the front door loads this one first

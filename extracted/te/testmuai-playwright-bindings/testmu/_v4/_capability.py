@@ -27,6 +27,7 @@ _MAC_PLATFORM_NAMES = {
     "mac13": "macOS Ventura",
     "mac14": "macOS Sonoma",
     "mac15": "macOS Sequoia",
+    "mac26": "macOS Tahoe",
 }
 
 try:

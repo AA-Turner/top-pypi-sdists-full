@@ -46,10 +46,12 @@ class SqlQueryInfo(_message.Message):
     ) -> None: ...
 
 class ExecuteSqlSyncQueryRequestOptions(_message.Message):
-    __slots__ = ("resource_group",)
+    __slots__ = ("resource_group", "return_arrow_ipc")
     RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    RETURN_ARROW_IPC_FIELD_NUMBER: _ClassVar[int]
     resource_group: str
-    def __init__(self, resource_group: _Optional[str] = ...) -> None: ...
+    return_arrow_ipc: bool
+    def __init__(self, resource_group: _Optional[str] = ..., return_arrow_ipc: bool = ...) -> None: ...
 
 class ExecuteSqlAsyncQueryRequestOptions(_message.Message):
     __slots__ = ("execution_mode", "resource_group", "env_overrides", "resources", "enable_profiling", "branch")
@@ -84,12 +86,14 @@ class ExecuteSqlAsyncQueryRequestOptions(_message.Message):
     ) -> None: ...
 
 class ExecuteSqlResultPersistenceSettings(_message.Message):
-    __slots__ = ("enabled", "incremental")
+    __slots__ = ("enabled", "incremental", "discard_results")
     ENABLED_FIELD_NUMBER: _ClassVar[int]
     INCREMENTAL_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_RESULTS_FIELD_NUMBER: _ClassVar[int]
     enabled: bool
     incremental: bool
-    def __init__(self, enabled: bool = ..., incremental: bool = ...) -> None: ...
+    discard_results: bool
+    def __init__(self, enabled: bool = ..., incremental: bool = ..., discard_results: bool = ...) -> None: ...
 
 class GetOfflineQueryInputsRequest(_message.Message):
     __slots__ = ("revision_id", "offline_query_id", "resource_group")
@@ -272,14 +276,17 @@ class SignedOutputUris(_message.Message):
     def __init__(self, uris: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ExecuteSqlSyncQueryResponsePayload(_message.Message):
-    __slots__ = ("parquet_response", "signed_output_uris")
+    __slots__ = ("parquet_response", "arrow_ipc", "signed_output_uris")
     PARQUET_RESPONSE_FIELD_NUMBER: _ClassVar[int]
+    ARROW_IPC_FIELD_NUMBER: _ClassVar[int]
     SIGNED_OUTPUT_URIS_FIELD_NUMBER: _ClassVar[int]
     parquet_response: bytes
+    arrow_ipc: bytes
     signed_output_uris: SignedOutputUris
     def __init__(
         self,
         parquet_response: _Optional[bytes] = ...,
+        arrow_ipc: _Optional[bytes] = ...,
         signed_output_uris: _Optional[_Union[SignedOutputUris, _Mapping]] = ...,
     ) -> None: ...
 
@@ -394,21 +401,24 @@ class SqlQueryStreamCompleted(_message.Message):
     ) -> None: ...
 
 class SqlQueryResultProgress(_message.Message):
-    __slots__ = ("attempt_id", "partitions", "rows", "completed")
+    __slots__ = ("attempt_id", "partitions", "rows", "completed", "rows_produced")
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     PARTITIONS_FIELD_NUMBER: _ClassVar[int]
     ROWS_FIELD_NUMBER: _ClassVar[int]
     COMPLETED_FIELD_NUMBER: _ClassVar[int]
+    ROWS_PRODUCED_FIELD_NUMBER: _ClassVar[int]
     attempt_id: str
     partitions: int
     rows: int
     completed: SqlQueryStreamCompleted
+    rows_produced: int
     def __init__(
         self,
         attempt_id: _Optional[str] = ...,
         partitions: _Optional[int] = ...,
         rows: _Optional[int] = ...,
         completed: _Optional[_Union[SqlQueryStreamCompleted, _Mapping]] = ...,
+        rows_produced: _Optional[int] = ...,
     ) -> None: ...
 
 class ReadSqlQueryResultsRequest(_message.Message):

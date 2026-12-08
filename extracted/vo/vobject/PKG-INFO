@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vobject
-Version: 0.9.11
+Version: 0.9.12
 Summary: A full-featured Python package for parsing and creating iCalendar and vCard files
 Author: Jeffrey Harris
 Author-email: jeffrey@osafoundation.org

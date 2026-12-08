@@ -419,6 +419,11 @@ def _deliver_review(store, rv, final, verb, actor, note=None, cc=None, envelope=
         finished = store.finish_review_delivery(rid, token, 'sent', receipt=sent)
         if not finished: raise RuntimeError('the provider receipt could not be saved; verify delivery before retrying')
         for m in {rv.get('MessageId'), rv.get('AnswersMid')} - {None}: store.set_message_status(m, 'sent')
+        # ...AND HIS SEND ON A REPLY VOUCHES FOR THE MAIL IT ANSWERS, as his press on an item does (senders.hand_over; walk 2b, 2026-12-07: after
+        # his Send of the reply to her, the task still read "You have not trusted her yet ... Press Trust to start it")
+        from .processing_unread import OWNER_ACTORS
+        from .senders import hand_over
+        if rv.get('TaskId') and actor in OWNER_ACTORS: hand_over(store, int(rv['TaskId']), {rv.get('MessageId'), rv.get('AnswersMid')} - {None}, actor)
         # ...and the letter is on its task as it goes - whom it reached, its thread - not only once its sent-folder copy comes back
         # ...a moved task's answer as the new email it went as (outbound.as_new): from its new mailbox, a thread of its own
         from .channels import record_sent
@@ -951,8 +956,9 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
         from . import proposals
         from .card import pending as pending_card
         co = pending_card(store, rv['TaskId'], 'closeout')
+        # ...the reply riding with every line of its envelope he left: its Bcc and subject too, never its Cc alone
         if co: return decide(store, co, 'approve', None, note, actor, cc,
-                             reply_text=final_text if (final_text or '').strip() else '')
+                             reply_text=final_text if (final_text or '').strip() else '', bcc=bcc, subject=subject)
     if reply_text is not None and rv.get('Kind') == 'action' and verb_in in ('approve', 'edit', 'close_pr', 'merge_anyway'):
         out = decide(store, rv, verb_in, final_text, note, actor)
         if not out.get('ok') or not rv.get('TaskId'): return out
@@ -960,7 +966,7 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
             from . import signatures         # the signature alone in the box is no reply text: the filed draft goes, as with an empty box
             if not signatures.unsigned(reply_text, signatures.for_review(store, reply)).strip(): reply_text = ''
             sent =(_post_with_closeout(store, rv, reply, reply_text, actor) if _carried(store, rv, reply)
-                    else decide(store, reply, 'approve', reply_text, None, actor, cc))
+                    else decide(store, reply, 'approve', reply_text, None, actor, cc, bcc=bcc, subject=subject))
             out['reply'] = sent
             if not sent.get('ok'): out['send_error'] = f"Done on GitHub, but the reply was not sent: {sent.get('send_error') or 'it was refused'}"
         return out

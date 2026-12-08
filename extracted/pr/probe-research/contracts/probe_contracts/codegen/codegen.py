@@ -83,6 +83,8 @@ TARGETS = (
     *(Target(f"{TRACES.destination}/{name}", TRACES.make_render(name)) for name in TRACES.list_files()),
     # One rule for valid text (D19): the SDK makes every sample string valid UTF-8 with the server's own helper.
     Target("agent/src/probe/generated/text.py", make_file_render("text.py")),
+    # One rule for an artifact name: the CLI refuses what the server would 422, before a write is queued.
+    Target("agent/src/probe/generated/artifact_names.py", make_file_render("artifact_names.py")),
 )
 
 

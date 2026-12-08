@@ -2568,6 +2568,11 @@ if TYPE_CHECKING:
         ImageGenCompletedEventTypedDict,
     )
     from .imagegeneration import ImageGeneration, ImageGenerationTypedDict
+    from .imagegenerationjobresponse import (
+        ImageGenerationJobResponse,
+        ImageGenerationJobResponseStatus,
+        ImageGenerationJobResponseTypedDict,
+    )
     from .imagegenerationlayer import (
         ImageGenerationLayer,
         ImageGenerationLayerBackground,
@@ -3072,6 +3077,13 @@ if TYPE_CHECKING:
     from .messagesfallbackparam import (
         MessagesFallbackParam,
         MessagesFallbackParamTypedDict,
+    )
+    from .messagesmcpserver import (
+        MessagesMcpServer,
+        MessagesMcpServerType,
+        MessagesMcpServerTypedDict,
+        ToolConfiguration,
+        ToolConfigurationTypedDict,
     )
     from .messagesmcptoolresultblock import (
         MessagesMcpToolResultBlock,
@@ -5112,6 +5124,7 @@ if TYPE_CHECKING:
         Verbosity,
     )
     from .textgeneration import TextGeneration, TextGenerationTypedDict
+    from .threedgeneration import ThreeDGeneration, ThreeDGenerationTypedDict
     from .tokenexchangerequest import (
         GrantType,
         RequestedTokenType,
@@ -5428,6 +5441,7 @@ if TYPE_CHECKING:
     )
     from .videogeneration import VideoGeneration, VideoGenerationTypedDict
     from .videogenerationrequest import (
+        Task,
         VideoGenerationRequest,
         VideoGenerationRequestAspectRatio,
         VideoGenerationRequestDataCollection,
@@ -5441,6 +5455,7 @@ if TYPE_CHECKING:
         VideoGenerationRequestOrderTypedDict,
         VideoGenerationRequestProvider,
         VideoGenerationRequestProviderTypedDict,
+        VideoGenerationRequestQuality,
         VideoGenerationRequestResolution,
         VideoGenerationRequestTypedDict,
     )
@@ -5455,10 +5470,13 @@ if TYPE_CHECKING:
         VideoGenerationUsageTypedDict,
     )
     from .videomodel import (
+        RequiredInputModality,
         SupportedAspectRatio,
         SupportedFrameImage,
+        SupportedQuality,
         SupportedResolution,
         SupportedSize,
+        SupportedTask,
         UpscaleFactor,
         UpscaleFactorTypedDict,
         VideoModel,
@@ -7353,6 +7371,9 @@ __all__ = [
     "ImageGenTextChunkEventType",
     "ImageGenTextChunkEventTypedDict",
     "ImageGeneration",
+    "ImageGenerationJobResponse",
+    "ImageGenerationJobResponseStatus",
+    "ImageGenerationJobResponseTypedDict",
     "ImageGenerationLayer",
     "ImageGenerationLayerBackground",
     "ImageGenerationLayerBoundingBox",
@@ -7761,6 +7782,9 @@ __all__ = [
     "MessagesBashToolResultBlockTypedDict",
     "MessagesFallbackParam",
     "MessagesFallbackParamTypedDict",
+    "MessagesMcpServer",
+    "MessagesMcpServerType",
+    "MessagesMcpServerTypedDict",
     "MessagesMcpToolResultBlock",
     "MessagesMcpToolResultBlockContent",
     "MessagesMcpToolResultBlockContentTypedDict",
@@ -8796,6 +8820,7 @@ __all__ = [
     "RequestTimeoutResponseErrorDataTypedDict",
     "RequestTypedDict",
     "RequestedTokenType",
+    "RequiredInputModality",
     "Rerank",
     "RerankModel",
     "RerankModelTypedDict",
@@ -9160,8 +9185,10 @@ __all__ = [
     "SupportedInputsType4",
     "SupportedInputsTypeInteger1",
     "SupportedInputsTypeInteger2",
+    "SupportedQuality",
     "SupportedResolution",
     "SupportedSize",
+    "SupportedTask",
     "SwitchyardRouterPlugin",
     "SwitchyardRouterPluginID",
     "SwitchyardRouterPluginTypedDict",
@@ -9170,6 +9197,7 @@ __all__ = [
     "SystemTypedDict",
     "TTS",
     "TTSTypedDict",
+    "Task",
     "TaskBudget",
     "TaskBudgetTypedDict",
     "TaskClassificationItem",
@@ -9203,6 +9231,8 @@ __all__ = [
     "ThinkingEnabledTypedDict",
     "ThinkingTypeDisabled",
     "ThinkingTypedDict",
+    "ThreeDGeneration",
+    "ThreeDGenerationTypedDict",
     "TimestampGranularity",
     "Token",
     "TokenExchangeRequest",
@@ -9241,6 +9271,8 @@ __all__ = [
     "ToolChoiceToolTypedDict",
     "ToolChoiceTypeAuto",
     "ToolChoiceTypedDict",
+    "ToolConfiguration",
+    "ToolConfigurationTypedDict",
     "ToolCustom",
     "ToolCustomTypedDict",
     "ToolSearchCallItem",
@@ -9558,6 +9590,7 @@ __all__ = [
     "VideoGenerationRequestOrderTypedDict",
     "VideoGenerationRequestProvider",
     "VideoGenerationRequestProviderTypedDict",
+    "VideoGenerationRequestQuality",
     "VideoGenerationRequestResolution",
     "VideoGenerationRequestTypedDict",
     "VideoGenerationResponse",
@@ -11466,6 +11499,9 @@ _dynamic_imports: dict[str, str] = {
     "ImageGenCompletedEventTypedDict": ".imagegencompletedevent",
     "ImageGeneration": ".imagegeneration",
     "ImageGenerationTypedDict": ".imagegeneration",
+    "ImageGenerationJobResponse": ".imagegenerationjobresponse",
+    "ImageGenerationJobResponseStatus": ".imagegenerationjobresponse",
+    "ImageGenerationJobResponseTypedDict": ".imagegenerationjobresponse",
     "ImageGenerationLayer": ".imagegenerationlayer",
     "ImageGenerationLayerBackground": ".imagegenerationlayer",
     "ImageGenerationLayerTypedDict": ".imagegenerationlayer",
@@ -11823,6 +11859,11 @@ _dynamic_imports: dict[str, str] = {
     "MessagesBashToolResultBlockTypedDict": ".messagesbashtoolresultblock",
     "MessagesFallbackParam": ".messagesfallbackparam",
     "MessagesFallbackParamTypedDict": ".messagesfallbackparam",
+    "MessagesMcpServer": ".messagesmcpserver",
+    "MessagesMcpServerType": ".messagesmcpserver",
+    "MessagesMcpServerTypedDict": ".messagesmcpserver",
+    "ToolConfiguration": ".messagesmcpserver",
+    "ToolConfigurationTypedDict": ".messagesmcpserver",
     "MessagesMcpToolResultBlock": ".messagesmcptoolresultblock",
     "MessagesMcpToolResultBlockContent": ".messagesmcptoolresultblock",
     "MessagesMcpToolResultBlockContentTypedDict": ".messagesmcptoolresultblock",
@@ -13393,6 +13434,8 @@ _dynamic_imports: dict[str, str] = {
     "Verbosity": ".textextendedconfig",
     "TextGeneration": ".textgeneration",
     "TextGenerationTypedDict": ".textgeneration",
+    "ThreeDGeneration": ".threedgeneration",
+    "ThreeDGenerationTypedDict": ".threedgeneration",
     "GrantType": ".tokenexchangerequest",
     "RequestedTokenType": ".tokenexchangerequest",
     "SubjectTokenType": ".tokenexchangerequest",
@@ -13619,6 +13662,7 @@ _dynamic_imports: dict[str, str] = {
     "VaultSecretWriteRequestTypedDict": ".vaultsecretwriterequest",
     "VideoGeneration": ".videogeneration",
     "VideoGenerationTypedDict": ".videogeneration",
+    "Task": ".videogenerationrequest",
     "VideoGenerationRequest": ".videogenerationrequest",
     "VideoGenerationRequestAspectRatio": ".videogenerationrequest",
     "VideoGenerationRequestDataCollection": ".videogenerationrequest",
@@ -13632,6 +13676,7 @@ _dynamic_imports: dict[str, str] = {
     "VideoGenerationRequestOrderTypedDict": ".videogenerationrequest",
     "VideoGenerationRequestProvider": ".videogenerationrequest",
     "VideoGenerationRequestProviderTypedDict": ".videogenerationrequest",
+    "VideoGenerationRequestQuality": ".videogenerationrequest",
     "VideoGenerationRequestResolution": ".videogenerationrequest",
     "VideoGenerationRequestTypedDict": ".videogenerationrequest",
     "StatusDetail": ".videogenerationresponse",
@@ -13640,10 +13685,13 @@ _dynamic_imports: dict[str, str] = {
     "VideoGenerationResponseTypedDict": ".videogenerationresponse",
     "VideoGenerationUsage": ".videogenerationusage",
     "VideoGenerationUsageTypedDict": ".videogenerationusage",
+    "RequiredInputModality": ".videomodel",
     "SupportedAspectRatio": ".videomodel",
     "SupportedFrameImage": ".videomodel",
+    "SupportedQuality": ".videomodel",
     "SupportedResolution": ".videomodel",
     "SupportedSize": ".videomodel",
+    "SupportedTask": ".videomodel",
     "UpscaleFactor": ".videomodel",
     "UpscaleFactorTypedDict": ".videomodel",
     "VideoModel": ".videomodel",

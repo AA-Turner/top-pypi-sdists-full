@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dbt-bouncer
-Version: 4.8.0
+Version: 4.9.0
 Summary: Configure and enforce conventions for your dbt project.
 Author-email: Padraic Slattery <pgoslatara@gmail.com>
 Maintainer-email: Padraic Slattery <pgoslatara@gmail.com>
@@ -25,11 +25,13 @@ Requires-Dist: duckdb<3,>=1.4
 Requires-Dist: jellyfish<2,>=1
 Requires-Dist: jinja2-simple-tags<1
 Requires-Dist: jinja2<4,>=3
+Requires-Dist: jsonschema<5,>=4.18
 Requires-Dist: junitparser<6,>=2
 Requires-Dist: orjson<4,>=3
 Requires-Dist: packaging<27
 Requires-Dist: pydantic<3,>=2
 Requires-Dist: pyyaml<7
+Requires-Dist: referencing<1,>=0.28.4
 Requires-Dist: rich<16,>=13
 Requires-Dist: semver<4
 Requires-Dist: sqlglot<31,>=25
@@ -41,7 +43,7 @@ Requires-Dist: dbt<2.1,>=2; extra == "dev"
 Requires-Dist: hypothesis<7,>=6; extra == "dev"
 Requires-Dist: matchify<1,>=0.2; extra == "dev"
 Requires-Dist: mcp<3,>=1.9; extra == "dev"
-Requires-Dist: prek<1,>=0.1; extra == "dev"
+Requires-Dist: prek<1,>=0.5.12; extra == "dev"
 Requires-Dist: pytest<10,>=8; extra == "dev"
 Requires-Dist: pytest-benchmark<6,>=4; extra == "dev"
 Requires-Dist: pytest-cov<8,>=5; extra == "dev"

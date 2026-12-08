@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.1
 Name: adp-operator
-Version: 1.3.13
+Version: 1.3.25
 Summary: ADP operator management and C2C runtime tools
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
@@ -16,14 +16,10 @@ Requires-Dist: requests
 Requires-Dist: tqdm
 Requires-Dist: uvicorn
 Requires-Dist: colorlog
+Requires-Dist: cryptography
 Requires-Dist: watchdog
 Requires-Dist: websockets
 Requires-Dist: clickhouse_driver
-Dynamic: description
-Dynamic: description-content-type
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
 
 # ADP Operator
 
@@ -36,9 +32,9 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 | bit 偏移 | bit 长度 | 字段 | 规则 |
 | ---: | ---: | --- | --- |
 | 0 | 24 | 固定标识 | 三个 ASCII 字符 `ADP` |
-| 24 | 16 | 协议版本 | 16-bit 无符号整数，使用大端序，当前版本为 `7` |
+| 24 | 16 | 协议版本 | 16-bit 无符号整数，使用大端序，当前版本为 `1` |
 | 40 | 256 | 实例编号 | 当前节点的 `instance_id`，固定32字节 |
-| 296 | 8 | 功能控制区 | bit 0–2为功能开关，bit 3–7为保留位 |
+| 296 | 8 | 功能控制区 | bit 0–1 为监听能力，bit 3–7 为保留位 |
 | 304 | 208 | 全零保留区 | 必须全部为 `0` |
 
 字符串字段统一使用 UTF-8 编码。字段长度不足时在尾部使用 `0x00` 填充，超过字段长度时按字段长度截断。
@@ -50,14 +46,14 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 | bit | 功能 | `0` | `1` | 当前默认值 |
 | ---: | --- | --- | --- | --- |
 | 0 | UDP 主动发现 | 关闭 | 开启 | `1` |
-| 1 | 额外 channel 通道 | 不支持 | 支持 | `1` |
-| 2 | WebSocket 业务端口 | 关闭 | 开启 | `1` |
+| 1 | TCP 监听 | 关闭 | 开启 | `1` |
+| 2 | 未使用 | `0` | 不定义 | `0` |
 | 3–7 | 保留位 | 必须为零 | 不允许 | `0` |
 
 当前默认控制区的二进制内容为：
 
 ```text
-00000111
+00000011
 ```
 
 ### 握手流程
@@ -73,7 +69,6 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 
 - 首包长度不足 512 bit；
 - 固定标识不是 `ADP`；
-- 目标节点协议版本低于发起连接节点的协议版本；
 - `instance_id` 为空；
 - 字符串字段的补零格式错误；
 - 功能控制区保留位非零；
@@ -81,7 +76,7 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 
 该首包适用于 C2C 直连、反向连接、多跳转发、额外 channel 通道、外部 `C2CSession` 和本地服务探测。未实现该二进制首包的旧节点无法与新协议节点建立连接，因此升级时需要同时更新同一网络中的全部 C2C 节点。
 
-协议版本字段固定为16 bit，使用大端序表示无符号整数，取值范围为 `0`–`65535`。客户端收到服务端首包后比较版本：目标节点版本大于或等于本机版本时允许连接，目标节点版本低于本机版本时拒绝连接。例如本机版本为 `4`、目标版本为 `5` 时允许连接；本机版本为 `5`、目标版本为 `4` 时拒绝连接。
+协议版本字段固定为 16 bit，使用大端序表示无符号整数。当前客户端在收到服务端首包后检查其版本是否低于本机的 `1`；低于时关闭连接。服务端读取首包时校验格式，但当前 `server_handshake()` 不单独比较客户端版本。
 
 ## C2C JSON 指令模型
 
@@ -108,7 +103,7 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 
 `route_probe` 返回的 `route` 只包含探测请求实际经过的 `instance_id`。注册表中的 `via`、远端服务目录或历史可达信息只能用于选择探测方向，不能用于拼接或压缩返回路径。因此返回路径中的任意两个相邻实例都必须能够作为实际业务转发的相邻跳。`route_probe` 收到第一条有效路径后立即返回，不等待全网结果，也不保证该路径最短。
 
-单目标 `route_probe` 不缓存完整路径。每次自动寻址都会重新沿当前观察关系探测，避免复用已经注销的 Generation `instance_id`。`route_probe_group` 同样实时收集当前同名实例。
+单目标 `route_probe` 不缓存完整路径。每次自动寻址都会重新沿当前 `event_peers()` 传播边界探测，避免复用已经注销的 Generation `instance_id`。`route_probe_group` 同样在请求窗口内收集当前同名实例。
 
 #### 指定路径的有指向指令
 
@@ -156,7 +151,7 @@ session.sync_files(
 
 省略 `route` 时保持原有行为：按 `operator_name` 主动探测并使用第一条有效路径。
 
-传入的明确 `route` 只用于锁定目标实例，不是永久缓存。如果本地目录已经找不到旧路径的下一跳，发送端或中间节点会使用 `route` 最后一项的 `instance_id` 重新执行 `route_probe`，再沿新路径继续原指令。重新寻址不会按同名 `operator_name` 换成另一个实例；未明确指定路径时，每次发送都重新探测。
+传入的明确 `route` 不是永久缓存。通常情况下，如果本地目录已经找不到旧路径的下一跳，发送端会使用最后一项 `instance_id` 重新执行 `route_probe`。当前源码还有一个例外：运行时如果已经把该 Generation 路径标记失效，`_select_route()` 会按 `operator_name` 重新探测，结果可能指向另一个同名实例。这个分支不保证仍到达原实例；未明确指定路径时，每次发送都重新探测。
 
 #### 无指向指令
 
@@ -222,6 +217,17 @@ for ack in session.probe(
 
 `multiple` 是探测协议的控制参数，不属于业务 `payload`。迭代会在所有分支完成或超时后结束；相同 `instance_id` 只返回一次。
 
+普通 `probe` 不假设网络中只有一个同类服务。每个节点只在本地
+`probe_handler` 确认业务条件时返回 ACK；不匹配的节点继续传播探测。同一底层
+挂载多个 executor 时会逐个询问在线 executor，不再只调用 primary executor。
+因此多个目录不同的 Dispatch 可以同时存在，调用方不需要为此使用
+`multiple=True`。
+
+`probe_ack` 中的 `instance_id` 和 `route` 标识实际确认请求的 Generation。后续
+必须沿该 `route` 调用同一个实例，不能只保留可能重名的 `node_id` 后重新寻址。
+定向 `call` 可使用 `c2c_route=route`；`run` 直接在消息中携带 `route`。该约束
+同样适用于租约申请、失败补偿和租约释放。
+
 ### EventBus 业务事件
 
 EventBus 不维护业务事件类型枚举。节点可以发布任意具有非空 `type` 的事件：
@@ -254,9 +260,14 @@ C2C 使用固定的顶层 `event` 指令封装业务事件：
 
 EventBus 负责生成 `event_id`、补充来源身份、设置 TTL、逐跳确认、根据 `event_id` 防环和去重，并在直连、反向连接和多跳网络中继续传播。监听器只能观察和处理事件，不能通过返回值阻止传播；单个监听器异常也不会中断网络扩散。
 
+业务 Generation 发布事件时，通过已经维持其父子生命周期的控制连接单向发送
+`generation_parent_event`。父层收到后交给自身 EventBus，继续广播给相邻父层和除
+来源外的兄弟 Generation。该事件帧不是父层控制请求，不等待响应；控制连接断开仍
+表示父子关系失效并触发 Generation 注销。
+
 ### 固定指令清单
 
-TCP C2C 当前支持28种顶层 JSON 指令：
+C2C TCP 当前按指令类型处理以下常用 JSON 消息；完整集合以 `tcp_server.py` 的分发逻辑为准：
 
 | 类别 | 指令 |
 | --- | --- |
@@ -264,13 +275,14 @@ TCP C2C 当前支持28种顶层 JSON 指令：
 | 节点身份与生命周期 | `identify`、`info`、`visible`、`hidden`、`shutdown`、`kill` |
 | 算子执行与事件 | `run`、`call`、`event` |
 | 文件与会话控制 | `receive_file`、`file_manifest`、`sync_files`、`close_session` |
-| 流和自定义通道控制 | `file_stream`、`http_stream`、`channel`、`data`、`bridge_lane_attach` |
+| 流和自定义通道控制 | `file_stream`、`http_stream`、`frontend_stream`、`proxy_stream`、`channel`、`channel_close`、`data`、`bridge_lane_attach` |
+| Generation 与 member 管理 | `business_state`、`business_create`、`business_start`、`business_stop`、`business_terminate`、`operator_member_create`、`operator_member_terminate` |
 
 这里的 `file_stream`、`http_stream`、`channel` 和 `bridge_lane_attach` 只描述建立或切换数据通道的 JSON 控制阶段，不包含其后的二进制流。JSON `handshake` 是节点业务握手指令，不是连接建立时交换的512 bit 二进制首包。
 
-WebSocket 支持 `scan`、`info`、`visible`、`hidden` 和独有的 `subscribe`，因此 TCP 与 WebSocket 合并后共有29种对外唯一指令。
+Panel 的 WebSocket 监听端口是独立的面板协议，不是 C2C TCP 端口的 WebSocket 形式。它支持订阅、主动拓扑扫描和面板管理操作；`route_probe`、`route_probe_group` 等 C2C 指令应发送到完成二进制握手的 C2C TCP 连接。
 
-UDP 使用 `announce`、`heartbeat`、`leave` 和 `renamed` 进行节点发现和状态通知。反向控制连接内部使用 `reverse_request`、`reverse_response` 和 `reverse_error`。Bridge 使用 `bridge_lane_attach` 把长期 mTLS 数据 lane 绑定到对应控制 transport，lane 内部再按 `stream_id` 传输二进制帧。`bridge_sync` 用于短连接目录同步。它们都不是算子应该直接发送的业务指令。
+UDP 发现入口处理 `announce` 和 `leave`；观察者心跳使用 TCP `observe` 长连接。反向控制连接内部使用 `reverse_request`、`reverse_response` 和 `reverse_error`。Bridge 使用 `bridge_lane_attach` 把长期 TLS 数据 lane 绑定到对应控制 transport，lane 内部再按 `stream_id` 传输二进制帧。`bridge_sync` 用于短连接目录同步。它们都不是算子应该直接发送的业务指令。
 
 ### 命名空间边界
 
@@ -308,7 +320,7 @@ export C2C_DEBUG_LOCAL_ONLY=1
 同时忽略所有非本机地址发送的 UDP 发现包。因此节点不会自动发现局域网内
 其他机器，其他机器也无法通过 UDP 发现该节点。
 
-TCP 和 WebSocket 行为保持不变。需要按指定地址主动回连时，启动 `operators_lib.c2c_bridge_node` 并传入 `--target IP[:PORT]`。
+TCP 和 Panel WebSocket 行为保持不变。需要按指定地址连接远端 Bridge 时，启动 `C2CBridgeNode` 并传入 `--target IP[:PORT]`。
 
 未设置该变量，或变量值不是 `1`、`true`、`yes`、`on` 时，保持原有局域网发现和监听行为。
 
@@ -347,7 +359,7 @@ C2CCollect(
 
 ## C2C 网络的后续方向
 
-Bridge 已提供 TLS 1.3 mTLS 跨网加密；动态传输选择和按链路质量选路仍是后续方向。
+Bridge 已提供 TLS 1.3 跨网加密；动态传输选择和按链路质量选路仍是后续方向。
 
 ### 按连接选择传输方式
 
@@ -362,18 +374,18 @@ Bridge 已提供 TLS 1.3 mTLS 跨网加密；动态传输选择和按链路质�
 
 直连节点应继续直连。桥接节点负责接入、发现和转发，不要求普通算子了解加密软件，也不为此修改 `run`、`call`、EventBus 或二进制流的业务语义。传输方式属于节点之间的连接属性，不应由算子业务参数在网络中层层透传。
 
-### TLS 1.3 mTLS 加密桥接
+### TLS 1.3 加密桥接
 
-Bridge 在公网 `8388` 直接建立 TLS 1.3 双向认证连接，不再依赖外部 Shadowsocks
-进程或本地 tunnel 端口。服务端验证客户端证书，客户端验证服务端证书及固定 Bridge
-身份；认证通过后，控制连接承载 C2C 握手、join、心跳和请求 Multiplexer。主动端
-另外维持默认 4 条长期 mTLS 数据 lane；文件、Stream 和 Channel 只在 lane 内按
-`stream_id` 多路复用，不再为每个业务流重新建立公网 TCP/TLS。每台 Bridge 从本地目录加载
-独立私钥、证书和信任根，安装包不包含 TLS 凭据。见 [Bridge 证书配置](docs/05-c2c-bridge.md#依赖)。
+Bridge 在公网 `8388` 直接建立 TLS 1.3 加密连接，不再依赖外部 Shadowsocks
+进程或本地 tunnel 端口。首次启动会自动生成本地服务端证书和私钥，不要求用户配置
+CA、证书或私钥。TLS 只用于防止链路被动监听，不验证对端身份。控制连接承载 C2C
+握手、join、心跳和请求 Multiplexer。主动端另外维持默认 4 条长期 TLS 数据 lane；
+文件、Stream 和 Channel 只在 lane 内按 `stream_id` 多路复用，不再为每个业务流重复
+建立公网 TCP/TLS。见 [Bridge TLS 配置](docs/05-c2c-bridge.md#依赖)。
 
 跨机器 UDP 广播不会随 TLS 连接传输；各机器仍在本地发现节点，再由 C2C 的节点同步
-与多跳路由扩散可达信息。Bridge 两侧必须使用相同 TLS 信任域的版本，旧 Shadowsocks
-入口与新 TLS 入口不能混连。
+与多跳路由扩散可达信息。Bridge 两侧不需要共享 CA 或证书。旧 Shadowsocks 入口与新
+TLS 入口不能混连。
 
 ### 路由策略与延迟
 
@@ -381,7 +393,7 @@ C2C 当前以可达性为主进行路由探测，不按 RTT、丢包、吞吐或
 
 C2C 和 TLS 都不能凭空降低物理链路的 RTT。桥接、多跳、加解密和额外建流通常会增加开销；只有实际底层路径优于原路径时，绕路才可能降低延迟。未来若要优化延迟，应先测量各连接的 RTT、成功率、吞吐和负载，再在满足安全策略的可用路径中选路，避免为了加速让本可直连的流量绕桥。
 
-后续实施顺序建议为：先在真实跨公网环境持续验证 mTLS 恢复与双向业务流；再补齐逐节点证书轮换及加密路径约束；最后依据真实链路指标决定是否实现动态选路。性能评估应比较直接 TCP 与 TLS 1.3 mTLS Bridge，覆盖小型 `call`、长任务、文件和 HTTP 二进制流，分别记录延迟、吞吐与两端 CPU。
+后续实施顺序建议为：先在真实跨公网环境持续验证 TLS 恢复与双向业务流；再补齐加密路径约束；最后依据真实链路指标决定是否实现动态选路。性能评估应比较直接 TCP 与 TLS 1.3 Bridge，覆盖小型 `call`、长任务、文件和 HTTP 二进制流，分别记录延迟、吞吐与两端 CPU。
 
 
 ### 多目录算子检索

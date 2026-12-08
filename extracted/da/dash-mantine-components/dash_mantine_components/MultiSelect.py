@@ -22,7 +22,7 @@ ComponentType = typing.Union[
 
 class MultiSelect(Component):
     """A MultiSelect component.
-MultiSelect
+MultiSelect - Custom searchable multi select
 
 Keyword arguments:
 
@@ -156,6 +156,12 @@ Keyword arguments:
     - keepMounted (boolean; optional):
         If set dropdown will not be unmounted from the DOM when it is
         hidden, `display: none` styles will be added instead.
+
+    - keepMountedMode (a value equal to: 'activity', 'display-none'; optional):
+        Controls how the element is hidden when `keepMounted` is set:
+        `'activity'` – hidden with React 19 `Activity` component,
+        `'display-none'` – hidden with `display: none` default
+        'display-none'.
 
     - transitionProps (dict; optional):
         Props passed down to the `Transition` component that used to
@@ -1316,6 +1322,7 @@ Keyword arguments:
             "position": NotRequired[Literal["top", "left", "bottom", "right", "top-end", "top-start", "left-end", "left-start", "bottom-end", "bottom-start", "right-end", "right-start"]],
             "offset": NotRequired[typing.Union[NumberType]],
             "keepMounted": NotRequired[bool],
+            "keepMountedMode": NotRequired[Literal["activity", "display-none"]],
             "transitionProps": NotRequired["ComboboxPropsTransitionProps"],
             "width": NotRequired[typing.Union[str, NumberType]],
             "middlewares": NotRequired["ComboboxPropsMiddlewares"],

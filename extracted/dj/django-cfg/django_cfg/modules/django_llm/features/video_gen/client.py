@@ -13,6 +13,7 @@ import httpx
 from pydantic import ValidationError
 
 from ..._integration import BaseCfgModule, get_api_keys
+from ...governance import admit
 from ...providers import PROVIDER_BASE_URLS
 from ...providers.config_builder import openrouter_identity
 from .errors import (
@@ -104,10 +105,13 @@ class OpenRouterVideoGenClient(BaseCfgModule):
         }
 
     def _client(self) -> httpx.AsyncClient:
+        from django_cfg.core import egress
+
         return httpx.AsyncClient(
             timeout=self.timeout,
             transport=self.transport,
             follow_redirects=False,
+            **({} if self.transport is not None else egress.httpx_kwargs()),
         )
 
     @staticmethod
@@ -280,8 +284,13 @@ class OpenRouterVideoGenClient(BaseCfgModule):
             / Decimal(1024)
         )
 
-    async def submit(self, request: VideoGenRequest) -> VideoGenJob:
-        """Submit exactly one paid generation request."""
+    async def submit(self, request: VideoGenRequest, *, purpose: Optional[str] = None) -> VideoGenJob:
+        """Submit exactly one paid generation request.
+
+        ``purpose`` names who it is for (``governance``); a paused purpose raises ``LLMPurposePaused`` before the
+        request. Polling, waiting and downloading an already submitted job are never paused.
+        """
+        admission = admit(purpose)
         async with self._client() as client:
             response = await client.post(
                 f"{self.base_url}/videos",
@@ -289,6 +298,7 @@ class OpenRouterVideoGenClient(BaseCfgModule):
                 json=request.to_api_payload(),
             )
         self._raise_for_status(response, operation="submit")
+        admission.settle(None)  # submitted: one paid job, its price is not in this answer (unpriced)
         payload = response.json()
         if not isinstance(payload, dict):
             raise VideoGenerationHTTPError(

@@ -1,18 +1,38 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: readme-metrics
-Version: 3.4.0
+Version: 4.0.0
 Summary: ReadMe API Metrics SDK
 Home-page: https://github.com/readmeio/metrics-sdks/tree/main/packages/python
 Author: ReadMe
 Author-email: support@readme.io
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: requests
-Requires-Dist: Werkzeug
+Requires-Dist: requests>=2.34.2
+Requires-Dist: Werkzeug>=3.1.9
 Provides-Extra: flask
-Requires-Dist: Flask; extra == "flask"
+Requires-Dist: Flask>=3.1.3; extra == "flask"
 Provides-Extra: django
-Requires-Dist: Django; extra == "django"
+Requires-Dist: Django>=6.1.4; python_version >= "3.15" and extra == "django"
+Requires-Dist: Django>=5.2.10; python_version < "3.15" and extra == "django"
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: license-file
+Dynamic: provides-extra
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
 
 # ReadMe Metrics
 
@@ -29,7 +49,7 @@ Requires-Dist: Django; extra == "django"
   <a href="https://github.com/readmeio/metrics-sdks"><img src="https://img.shields.io/github/actions/workflow/status/readmeio/metrics-sdks/python.yml?branch=main&style=for-the-badge" alt="Build status"></a>
 </p>
 
-With [ReadMe's Metrics API](https://readme.com/metrics) your team can get deep insights into your API's usage. If you're a developer, it takes a few small steps to send your API logs to [ReadMe](http://readme.com). Here's an overview of how the integration works:
+With [ReadMe's Metrics API](https://readme.com) your team can get deep insights into your API's usage. If you're a developer, it takes a few small steps to send your API logs to [ReadMe](http://readme.com). Here's an overview of how the integration works:
 
 - You add the ReadMe middleware to your [Django](https://www.djangoproject.com/), [Flask](https://flask.palletsprojects.com/), or [WSGI](https://wsgi.readthedocs.io/) application.
 - The middleware sends to ReadMe the response object that your application generates each time a user makes a request to your API. The entire response is sent, unless you allow or deny keys.

@@ -66,7 +66,7 @@ class OutputQueueMixin:
                     and secret_gate.policy().allow_opaque
                     and _multipart.settle_reason(self.client) is None
                     and self._server_takes_multipart()
-                    and self.client.supports_team_feature(AUTO_MULTIPART_FEATURE)
+                    and self._is_team_switched_on()
                 )
             except Exception:  # noqa: BLE001 -- unknown is a no: the pointer stands
                 cached = False
@@ -131,6 +131,7 @@ class OutputQueueMixin:
         if time.monotonic() >= deadline:  # the scan ran the close out of time
             _multipart.release_staged(staged)
             return None
+        staged["team_feature"] = AUTO_MULTIPART_FEATURE  # asked again before it sends (outbox T9.10, A3)
         try:
             _multipart.enqueue(self.journal, op)
         except Exception:  # noqa: BLE001 -- a queue that cannot take it: the pointer stands
@@ -144,14 +145,26 @@ class OutputQueueMixin:
         return "queued"
 
     def _server_takes_multipart(self) -> bool:
-        """Whether the server advertises `artifact_multipart` (plan (g)); a
-        probe that fails is a no."""
+        """Whether the server advertises `artifact_multipart` (plan (g)). A probe Probe did not answer is a yes:
+        the op asks again at send time and ends as the reference row on a server without it (outbox T9.10, A3)."""
         try:
             from ...artifact.storage_handlers.multipart.multipart import FEATURE
 
             return self.client is not None and self.client.supports_feature(FEATURE) is True
-        except Exception:  # noqa: BLE001 -- advice only
-            return False
+        except Exception as exc:  # noqa: BLE001 -- advice only
+            from ...delivery.sender.resend_rule import is_queueable
+
+            return is_queueable(exc)
+
+    def _is_team_switched_on(self) -> bool:
+        """Whether this team is switched on (`artifact_auto_multipart`). A read Probe did not answer is a yes, as in
+        `_server_takes_multipart`: the queued op asks again before it sends (`multipart["team_feature"]`, A3)."""
+        try:
+            return self.client.has_team_feature(AUTO_MULTIPART_FEATURE)
+        except Exception as exc:  # noqa: BLE001 -- advice only
+            from ...delivery.sender.resend_rule import is_queueable
+
+            return is_queueable(exc)
 
     def _meta(self, full: str, storage: dict) -> dict:
         return {

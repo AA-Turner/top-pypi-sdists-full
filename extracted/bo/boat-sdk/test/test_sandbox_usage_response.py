@@ -45,7 +45,14 @@ class TestSandboxUsageResponse(unittest.TestCase):
                 seconds = 56,
                 dollars = 1.337,
                 seconds_per_dollar = 56,
-                running = True
+                running = True,
+                labels = {
+                    'key' : ''
+                    },
+                deleted_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
+                peak_memory_bytes = 56,
+                peak_cpu = 1.337,
+                oom_kills = 56
             )
         else:
             return SandboxUsageResponse(

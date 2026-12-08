@@ -1,5 +1,5 @@
 // Chat streaming, SSE handling, message rendering.
-import { currentLang, t } from '../core/i18n.js';
+import { currentLang, formatDuration, t } from '../core/i18n.js';
 import { store } from '../core/store.js';
 import { draftWorkspaceMode } from './composer/workspace-mode.js';
 import { sendModel } from './composer/model-chip.js';
@@ -10,13 +10,12 @@ import { loadSessions } from '../sidebar/sessions.js';
 import { offerToStopTasks } from '../sidebar/run-watch.js';
 import { splitAttachmentNote } from './attachment-note.js';
 import { renderMermaid } from '../render/diagrams.js';
-import { changedFile, noteChanged } from './changed-files.js';
+import { changedFile, filesSince, noteChanged, undoFiles } from './changed-files.js';
 import { icon } from '../ui/icons.js';
 import { bindAskLinks } from './ask-links.js';
 import { frameErrorCode, humanizeError, waitingErrorCode } from './run-errors.js';
 import {
   addMessageActions,
-  formatDuration,
   initMessageFooter,
   renderAllMessageActions,
   renderMessageActions,
@@ -49,17 +48,22 @@ import {
   STALE_TOOLS,
   buildToolNode,
   findPendingToolNode,
+  clearToolProgress,
   findToolNode,
   refreshTool,
+  setToolProgress,
   setToolResult,
   setToolStatus,
+  startToolClock,
   toolKey,
 } from '../render/tools.js';
 import {
   approvalOutcome,
   askedTool,
+  badgedCalls,
   outcomeText,
   ranAfter,
+  recordedBadge,
   scopeList,
 } from './approvals/approvals.js';
 import { BlockStream } from './stream-blocks.js';
@@ -336,11 +340,24 @@ function maybeDateSeparator(transcriptEl, ts, { anchorFirst = false } = {}) {
 // confirms them, matching server transcript order). The count lives in
 // chat-view-state.js.
 
-async function rewindTo(node, message) {
+/**
+ * @param {HTMLElement} node
+ * @param {string} message
+ * @param {{ undo?: import('./changed-files.js').Target[] }} [opts]
+ */
+async function rewindTo(node, message, { undo = [] } = {}) {
   const { ref, userTurn } = node.dataset;
+  const chat = store.sessionId;
   // Before the rewind: a chat from before chats had a directory picks one
   // first, or the turns after this one would go with nothing to replace them.
   if (!(await ensureLinked())) return false;
+  // The files first: never a rewound chat with its files half put back.
+  if (undo.length && !(await undoFiles(undo))) {
+    toast(t('chat.editUndoFailed'), { type: 'error' });
+    return false;
+  }
+  // Another chat opened meanwhile: the rewind below is this one's, not that one's.
+  if (store.sessionId !== chat) return false;
   // The server stops the tasks and background commands the replaced turns
   // started; what earlier turns started goes on, so there is nothing to offer.
   try {
@@ -726,6 +743,7 @@ function appendApproval(bubble, call, { restored = false, draft = null } = {}) {
       const entry = store.approvals.get(call.id);
       if (store.sessionId !== sessionId || entry?.call !== call || entry.settled) return;
       findToolNode(call.id)?.querySelector('summary > .lv-tool-approval')?.remove();
+      badgesOf(sessionId).delete(call.id); // undecided again: no badge on a redraw
       toast(t('approval.notSent'), { type: 'error' });
       const under = entry.suspended ? entry.bubble ?? store.bubble : store.bubble;
       appendApproval(under, call, { restored: !!entry.suspended, draft: left });
@@ -829,10 +847,34 @@ function decideApproval(id, outcome, title) {
     if (hadFocus) promptEl.focus({ preventScroll: true });
   }
   if (outcome !== 'auto') announce(outcomeText(outcome));
+  keepBadge(id, entry);
   // A call that ran gets its row when it starts, and appendTool adds the
   // badge; a refused one gets its row from resolveApproval.
   const row = findToolNode(id);
   if (row) setApprovalBadge(row, entry);
+}
+
+// The badges of the chat on screen by call id, for its history to draw: what
+// the server kept (its detail's `approvals`) and what was decided here since.
+// Unlike store.approvals they outlive a redraw — a re-attach snapshot brings
+// none.
+/** @type {{ sessionId: string | null, byCall: Map<string, import('./approvals/approvals.js').ApprovalBadge> }} */
+let _badges = { sessionId: null, byCall: new Map() };
+
+/** @param {string | null} sessionId */
+function badgesOf(sessionId) {
+  if (_badges.sessionId !== sessionId) _badges = { sessionId, byCall: new Map() };
+  return _badges.byCall;
+}
+
+/** @param {string} id @param {{ call: { name: string, arguments?: string }, outcome?: any, title?: string }} entry */
+function keepBadge(id, entry) {
+  badgesOf(store.sessionId).set(id, {
+    name: entry.call.name,
+    arguments: entry.call.arguments || null,
+    outcome: entry.outcome,
+    title: entry.title ?? '',
+  });
 }
 
 /**
@@ -862,6 +904,7 @@ function noteRemembered(id, text) {
   const entry = store.approvals.get(id);
   if (entry?.outcome !== 'approve') return;
   entry.title = text;
+  keepBadge(id, entry);
   const row = findToolNode(id);
   if (row) setApprovalBadge(row, entry);
 }
@@ -1026,7 +1069,7 @@ function appendMcpUnavailable(/** @type {{ servers: { name: string, error: strin
 // ---- A turn's footer: message-footer.js -----------------------------------
 // Its edit pencil and regenerate rewind through rewindTo above; it redraws
 // the message actions when the registered ones change (registered here).
-initMessageFooter({ rewindTo });
+initMessageFooter({ rewindTo, filesSince });
 
 // A run named its user turns (the `refs` frame, just before `done`): they are
 // the last confirmed ones on screen. Stamp them, then redraw the actions of
@@ -1246,11 +1289,16 @@ store.on('runs-changed', () => {
 /**
  * Replace the transcript with a session's history entries (paged internally).
  * @param {any[]} entries Transcript entries from the session API.
- * @param {import('./history-window.js').HistoryTail | null} [tail]
+ * @param {(import('./history-window.js').HistoryTail & { approvals?: Record<string, any> }) | null} [tail]
  *   The session detail the entries came in: what its last run left under
- *   them is drawn too (drawHistoryTail).
+ *   them is drawn too (drawHistoryTail), its calls with their approvals'
+ *   badges.
  */
 export function renderHistory(entries, tail = null) {
+  const badges = badgesOf(store.sessionId);
+  for (const [id, rec] of Object.entries(tail?.approvals ?? {})) {
+    badges.set(id, recordedBadge(rec));
+  }
   loadHistory(viewHistory, entries, tail, { streaming: !!store.streaming });
   emitHistoryTouches(viewHistory.entries);
   renderHistoryWindow({ stickBottom: true });
@@ -1389,6 +1437,7 @@ function renderHistoryWindow({ stickBottom }) {
     }
   }
   showPlan(plan, { update: false, lastTurn });
+  const badged = badgedCalls(entries, badgesOf(store.sessionId));
 
   setUserTurns(userTurns);
   let userIdx = userTurnsBefore; // keys writesByReply too
@@ -1466,6 +1515,8 @@ function renderHistoryWindow({ stickBottom }) {
           if (planCalls.has(call)) markPlanRow(toolKey(node));
           // Attached first, so a UI component renders into a laid-out card.
           appendBubbleContent(currentBubble, node);
+          const badge = badged.get(call);
+          if (badge) setApprovalBadge(node, badge);
           // Same renderer as the live path: highlighting, error styling, and
           // the copy/expand actions all match. A call with no result yet stays
           // running (its empty <pre> is hidden by CSS).
@@ -1751,12 +1802,23 @@ async function applyEvent({ event, data }, stream) {
     case 'tool_call':
       finalizeReasoning();
       appendTool(data);
+      // Running from now, or (replayed on a reconnect) for `elapsed` already.
+      startToolClock(store.toolNodes.get(data.id), data.elapsed);
       {
         const items = parsePlan(data.arguments);
         if (items) maybePlanCalls.set(data.id, items);
       }
       // ask_human parks the run on the user: draw the interactive card too.
       if (data.name === QUESTION_TOOL) appendQuestion(data);
+      break;
+
+    case 'tool_progress':
+      // The latest replaces the one before; the result clears it.
+      setToolProgress(store.toolNodes.get(data.id), {
+        message: data.message,
+        progress: data.progress,
+        total: data.total,
+      });
       break;
 
     case 'tool_result': {
@@ -1838,6 +1900,7 @@ async function applyEvent({ event, data }, stream) {
       // The run stops at this call (a card or a question nobody answered in
       // time) and the stream ends with no `done`: neither a dropped
       // connection to recover nor a reply to follow up on (noteEvent).
+      setToolProgress(store.toolNodes.get(data.id), null); // waiting, not running
       if (!suspendApproval(data.id) && !suspendQuestion(data.id)) {
         noteToolWaiting(data.id);
       }
@@ -2279,6 +2342,10 @@ async function showStream(
  *   send's own text (runStream), restored when nothing persisted.
  */
 function settleStream(stream, how, { sessionId, message }) {
+  // Whatever ended the stream, nothing it showed is running any more; a
+  // reconnect replays the progress of calls that still are.
+  const transcript = document.getElementById('transcript');
+  if (transcript) clearToolProgress(transcript);
   if (store.body && store.rawText) {
     store.body.dataset.raw = store.rawText; // store raw markdown for copy
     flushRender(true);

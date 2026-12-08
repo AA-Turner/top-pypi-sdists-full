@@ -795,21 +795,40 @@ class TestHardenedDriverEnv:
             assert json.load(handle) == {"BROWSER-UA": params}
         assert oct(os.stat(_solver._ua_params_file()).st_mode & 0o777) == "0o600"
 
-    def test_the_installed_driver_is_patched(self):
-        # Runs the driver's own node and its real crConnection.js, so a
-        # Patchright upgrade that moves or renames what the preload patches
-        # fails here instead of silently restoring the race.
+    @staticmethod
+    def _driver():
+        """The installed driver's node, and JS binding its CRConnection,
+        CRSession and ProtocolError, from either layout: one file per module
+        (Patchright 1.59) or one bundle (1.64). A layout this cannot read fails
+        the test: skipping it hid a preload that patched nothing.
+        """
         pytest.importorskip("patchright")
         from patchright._impl._driver import compute_driver_executable
 
         node, cli = compute_driver_executable()
-        connection = os.path.join(
-            os.path.dirname(cli), "lib", "server", "chromium", "crConnection.js"
+        lib = os.path.join(os.path.dirname(cli), "lib")
+        bundle = os.path.join(lib, "coreBundle.js")
+        if os.path.isfile(bundle):
+            return node, (
+                "require(%s);"
+                "const {CRConnection, CRSession, ProtocolError} ="
+                " globalThis.__waferClasses;"
+            ) % json.dumps(bundle)
+        server = os.path.join(lib, "server")
+        return node, (
+            "const {CRConnection, CRSession} = require(%s);"
+            "const {ProtocolError} = require(%s);"
+        ) % (
+            json.dumps(os.path.join(server, "chromium", "crConnection.js")),
+            json.dumps(os.path.join(server, "protocolError.js")),
         )
-        if not (os.path.isfile(node) and os.path.isfile(connection)):
-            pytest.skip("Patchright driver files not found")
-        script = (
-            "const {CRConnection} = require(%s);"
+
+    def test_the_installed_driver_is_patched(self):
+        # Runs the driver's own node and its real classes, so a Patchright
+        # upgrade that moves or renames what the preload patches fails here
+        # instead of silently restoring the race.
+        node, load = self._driver()
+        script = load + (
             "const sent = [];"
             "const c = Object.create(CRConnection.prototype);"
             "c._lastId = 0; c._protocolLogger = () => {};"
@@ -819,7 +838,7 @@ class TestHardenedDriverEnv:
             "c._rawSend('S1', 'Target.setAutoAttach',"
             " {autoAttach: true, waitForDebuggerOnStart: true, flatten: true});"
             "process.stdout.write(JSON.stringify(sent));"
-        ) % json.dumps(connection)
+        )
         result = subprocess.run(
             [node, "--require", _DRIVER_PRELOAD, "-e", script],
             capture_output=True,
@@ -838,28 +857,16 @@ class TestHardenedDriverEnv:
         # Page sessions keep Playwright's own auto-attach untouched.
         assert "filter" not in page["params"]
 
-    @staticmethod
-    def _driver_node(*parts):
-        pytest.importorskip("patchright")
-        from patchright._impl._driver import compute_driver_executable
-
-        node, cli = compute_driver_executable()
-        path = os.path.join(os.path.dirname(cli), "lib", *parts)
-        if not (os.path.isfile(node) and os.path.isfile(path)):
-            pytest.skip("Patchright driver files not found")
-        return node, path
-
     def test_an_orphaned_protocol_error_does_not_end_the_driver(self):
         # Patchright never awaits an element adoption it starts; when the page
         # navigated, its DOM.describeNode rejection killed the driver and every
         # later call hung to its timeout (fetchaller, Alibaba, 2026-10-08).
-        node, errors = self._driver_node("server", "protocolError.js")
-        script = (
-            "const {ProtocolError} = require(%s);"
+        node, load = self._driver()
+        script = load + (
             "Promise.reject(new ProtocolError('error', 'DOM.describeNode',"
             " undefined));"
             "setTimeout(() => process.stdout.write('alive'), 100);"
-        ) % json.dumps(errors)
+        )
         result = subprocess.run(
             [node, "--require", _DRIVER_PRELOAD, "-e", script],
             capture_output=True,
@@ -870,7 +877,7 @@ class TestHardenedDriverEnv:
         assert result.stdout == "alive"
 
     def test_any_other_unhandled_rejection_still_ends_the_driver(self):
-        node, _ = self._driver_node("server", "protocolError.js")
+        node, _ = self._driver()
         script = (
             "Promise.reject(new Error('a real driver bug'));"
             "setTimeout(() => process.stdout.write('alive'), 100);"
@@ -889,20 +896,11 @@ class TestHardenedDriverEnv:
         # A popup's first document ran with empty high-entropy hints: the
         # driver resumes it before wafer can reach it. Its page session now
         # gets wafer's published override right before that resume.
-        pytest.importorskip("patchright")
-        from patchright._impl._driver import compute_driver_executable
-
-        node, cli = compute_driver_executable()
-        connection = os.path.join(
-            os.path.dirname(cli), "lib", "server", "chromium", "crConnection.js"
-        )
-        if not (os.path.isfile(node) and os.path.isfile(connection)):
-            pytest.skip("Patchright driver files not found")
+        node, load = self._driver()
         override = {"userAgent": "UA", "userAgentMetadata": {"architecture": "arm"}}
         table = tmp_path / "ua.json"
         table.write_text(json.dumps({"BROWSER-UA": override}))
-        script = (
-            "const {CRSession} = require(%s);"
+        script = load + (
             "const sent = [];"
             "const conn = {_lastId: 0, _closed: false, _sessions: new Map(),"
             " _rawSend(sid, method, params) { sent.push([sid, method, params]);"
@@ -924,7 +922,7 @@ class TestHardenedDriverEnv:
             " worker.send('Runtime.runIfWaitingForDebugger');"
             " process.stdout.write(JSON.stringify(sent));"
             "});"
-        ) % json.dumps(connection)
+        )
         env = dict(os.environ, WAFER_UA_PARAMS=str(table))
         result = subprocess.run(
             [node, "--require", _DRIVER_PRELOAD, "-e", script],
@@ -956,17 +954,8 @@ class TestHardenedDriverEnv:
         # answered, and Playwright waited for it forever: mouser.com's
         # DataDome solve sat in mouse.move to its timeout (2026-11-04). Input
         # is now taken as given after a bound; anything else still waits.
-        pytest.importorskip("patchright")
-        from patchright._impl._driver import compute_driver_executable
-
-        node, cli = compute_driver_executable()
-        connection = os.path.join(
-            os.path.dirname(cli), "lib", "server", "chromium", "crConnection.js"
-        )
-        if not (os.path.isfile(node) and os.path.isfile(connection)):
-            pytest.skip("Patchright driver files not found")
-        script = (
-            "const {CRSession} = require(%s);"
+        node, load = self._driver()
+        script = load + (
             "const conn = {_lastId: 0, _closed: false, _sessions: new Map(),"
             " _rawSend() { return ++this._lastId; }};"
             "const s = Object.create(CRSession.prototype);"
@@ -992,7 +981,7 @@ class TestHardenedDriverEnv:
             "  clearTimeout(keepAlive);"
             " }, 200);"
             "});"
-        ) % json.dumps(connection)
+        )
         result = subprocess.run(
             [node, "--require", _DRIVER_PRELOAD, "-e", script],
             capture_output=True,
@@ -1337,5 +1326,90 @@ class TestDriverLoss:
                 with pytest.raises(RuntimeError, match="driver exited"):
                     solver.preflight()
             submit.assert_not_called()
+        finally:
+            solver.close()
+
+
+_GL_ARGS = {"--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"}
+
+
+class TestNoWebGLForDataDome:
+    """DataDome answers SwiftShader with its interactive captcha.
+
+    stopandshop.com under Xvfb (2026-12-07): the same unautomated Chrome got
+    the page without these flags and the slider with them. Akamai wants them.
+    """
+
+    def test_webgl_off_leaves_angle_alone_without_a_gpu(self):
+        config = hardened_launch_config(
+            headless=False, platform="linux", gpu=False, webgl=False
+        )
+        assert not _GL_ARGS & set(config.args)
+        assert "--use-angle=gl" not in config.args
+        assert "--enable-gpu" in config.args
+
+    @pytest.mark.parametrize(
+        "platform,gpu", [("linux", True), ("darwin", False), ("win32", False)]
+    )
+    def test_webgl_off_changes_nothing_elsewhere(self, platform, gpu):
+        kwargs = {"headless": False, "platform": platform, "gpu": gpu}
+        assert hardened_launch_config(**kwargs, webgl=False) == (
+            hardened_launch_config(**kwargs)
+        )
+
+    @staticmethod
+    def _launches(calls, *, platform="linux", gpu=False):
+        """Run _ensure_browser once per ``calls`` entry; the args of each launch."""
+        solver = BrowserSolver(headless=False)
+        playwright = MagicMock()
+        playwright.chromium.launch.side_effect = lambda **_: _browser_reporting(
+            "unused"
+        )
+        with (
+            patch("patchright.sync_api.sync_playwright") as sync_playwright,
+            patch("wafer.browser._solver.sys.platform", platform),
+            patch("wafer.browser._solver._linux_gpu_available", return_value=gpu),
+            patch.object(solver, "_ensure_browser_installed"),
+            patch.object(
+                solver, "_expected_browser_version", return_value="149.0.7827.201"
+            ),
+            patch.object(solver, "_browser_executable", return_value="/bin/chrome"),
+        ):
+            sync_playwright.return_value.start.return_value = playwright
+            try:
+                for webgl in calls:
+                    solver._ensure_browser(webgl=webgl)
+            finally:
+                solver.close()
+        return [
+            "swiftshader" if _GL_ARGS <= set(call.kwargs["args"]) else "other"
+            for call in playwright.chromium.launch.call_args_list
+        ]
+
+    def test_relaunches_only_when_the_wanted_mode_changes(self):
+        calls = [True, True, False, False, None, True, None]
+        assert self._launches(calls) == ["swiftshader", "other", "swiftshader"]
+
+    def test_first_launch_for_datadome_has_no_swiftshader(self):
+        assert self._launches([False]) == ["other"]
+
+    @pytest.mark.parametrize("platform,gpu", [("linux", True), ("darwin", False)])
+    def test_never_relaunches_where_the_mode_changes_nothing(self, platform, gpu):
+        assert len(self._launches([True, False, True], platform=platform, gpu=gpu)) == 1
+
+    @pytest.mark.parametrize(
+        "challenge_type,webgl",
+        [("datadome", False), ("akamai", True), ("cloudflare", True), (None, True)],
+    )
+    def test_solve_asks_for_webgl_unless_the_challenge_is_datadome(
+        self, challenge_type, webgl
+    ):
+        solver = BrowserSolver()
+        try:
+            with patch.object(
+                solver, "_ensure_browser", side_effect=RuntimeError("stop here")
+            ) as ensure:
+                solver.solve("https://example.com/", challenge_type, timeout=5)
+            assert ensure.call_args.kwargs == {"webgl": webgl}
         finally:
             solver.close()

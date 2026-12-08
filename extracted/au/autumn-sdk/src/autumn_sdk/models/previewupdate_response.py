@@ -778,6 +778,41 @@ class PreviewUpdateCarryOverUsages(BaseModel):
         return m
 
 
+class PreviewUpdateProrateBalancesTypedDict(TypedDict):
+    r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
+
+    enabled: bool
+    r"""Whether to prorate the balances a plan change grants when the change is charged prorated."""
+    feature_ids: NotRequired[List[str]]
+    r"""The IDs of the features to prorate balances for. If left undefined, every consumable feature with a reset interval is prorated."""
+
+
+class PreviewUpdateProrateBalances(BaseModel):
+    r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
+
+    enabled: bool
+    r"""Whether to prorate the balances a plan change grants when the change is charged prorated."""
+
+    feature_ids: Optional[List[str]] = None
+    r"""The IDs of the features to prorate balances for. If left undefined, every consumable feature with a reset interval is prorated."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class PreviewUpdateLicenseQuantityTypedDict(TypedDict):
     license_plan_id: str
     r"""The license plan to set seat quantity for."""
@@ -846,6 +881,8 @@ class PreviewUpdateParamsTypedDict(TypedDict):
     r"""Controls whether balances should be recalculated during the subscription update."""
     carry_over_usages: NotRequired[PreviewUpdateCarryOverUsagesTypedDict]
     r"""Whether to carry over usages from the previous plan."""
+    prorate_balances: NotRequired[PreviewUpdateProrateBalancesTypedDict]
+    r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
     license_quantities: NotRequired[List[PreviewUpdateLicenseQuantityTypedDict]]
     r"""Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity."""
 
@@ -926,6 +963,9 @@ class PreviewUpdateParams(BaseModel):
     carry_over_usages: Optional[PreviewUpdateCarryOverUsages] = None
     r"""Whether to carry over usages from the previous plan."""
 
+    prorate_balances: Optional[PreviewUpdateProrateBalances] = None
+    r"""Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance."""
+
     license_quantities: Optional[List[PreviewUpdateLicenseQuantity]] = None
     r"""Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity."""
 
@@ -957,6 +997,7 @@ class PreviewUpdateParams(BaseModel):
                 "subscription_params",
                 "recalculate_balances",
                 "carry_over_usages",
+                "prorate_balances",
                 "license_quantities",
             ]
         )

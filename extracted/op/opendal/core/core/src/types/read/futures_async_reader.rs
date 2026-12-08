@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt;
 use std::io;
 use std::io::SeekFrom;
 use std::pin::Pin;
@@ -24,6 +25,7 @@ use std::task::Poll;
 use std::task::ready;
 
 use bytes::Buf;
+use bytes::Bytes;
 use futures::AsyncBufRead;
 use futures::AsyncRead;
 use futures::AsyncSeek;
@@ -42,23 +44,54 @@ use crate::*;
 /// An unbounded read treats [`ErrorKind::RangeNotSatisfied`] as EOF. Bounded
 /// reads and other errors are propagated.
 ///
+/// A chunked open-ended read planned from earlier read metadata can extend its
+/// end after a completed chunk reports a longer object. End-relative seeks
+/// use the planned end until the read learns a longer length.
+///
 /// FuturesAsyncReader also implements [`Unpin`], [`Send`] and [`Sync`]
 pub struct FuturesAsyncReader {
     ctx: Arc<ReadContext>,
 
     stream: BufferStream,
     buf: Buffer,
+    /// Chunks already read by an unfinished [`Self::read_to_end_buffer`].
+    ///
+    /// `read_to_end_buffer` stages data here and leaves `pos` unchanged until
+    /// it returns, so cancellation or an error keeps the bytes for the next
+    /// read.
+    read_to_end_parts: Vec<Bytes>,
     start: u64,
     range_end: Option<u64>,
     content_length: Option<u64>,
+    observe_open_end: bool,
     end_fut: Option<BoxedFuture<'static, Result<u64>>>,
     stream_is_unbounded: bool,
     pos: u64,
     eof: bool,
+    suffix: Option<StreamingSuffix>,
+}
+
+struct StreamingSuffix {
+    size: u64,
+    /// The logical suffix length, learned from its own response or at EOF.
+    length: Option<u64>,
+    offset: u64,
+    received: u64,
+    skip: u64,
 }
 
 /// Safety: FuturesAsyncReader only exposes `&mut self` to the outside world,
 unsafe impl Sync for FuturesAsyncReader {}
+
+impl fmt::Debug for FuturesAsyncReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FuturesAsyncReader")
+            .field("start", &self.start)
+            .field("range_end", &self.range_end)
+            .field("pos", &self.pos)
+            .finish_non_exhaustive()
+    }
+}
 
 impl FuturesAsyncReader {
     /// NOTE: don't allow users to create FuturesAsyncReader directly.
@@ -69,15 +102,30 @@ impl FuturesAsyncReader {
     #[inline]
     pub(super) async fn new(ctx: Arc<ReadContext>, range: impl Into<BytesRange>) -> Result<Self> {
         let range = range.into();
-        let (start, range_end) = match range {
-            BytesRange::Range { offset, size: None } => (offset, None),
-            range => {
-                let range = ctx.parse_into_range(range).await?;
-                (range.start, Some(range.end))
-            }
-        };
+        ctx.check_range(range)?;
+        let (start, range_end, suffix_revalidation) =
+            match ctx.args().resolve_range_with_hint(range) {
+                BytesRange::Range { offset, size: None } => (offset, None, None),
+                BytesRange::Suffix { size: 0 } => (0, Some(0), None),
+                BytesRange::Suffix { size } => {
+                    let Some(expected_len) = ctx.suffix_content_length().await? else {
+                        return Ok(Self::stream_suffix(ctx, size));
+                    };
+                    let reval = SuffixRevalidation::new(size, expected_len);
+                    let resolved = reval.resolved_range();
+                    (resolved.start, Some(resolved.end), Some(reval))
+                }
+                range => {
+                    let range = ctx.parse_into_range(range).await?;
+                    (range.start, Some(range.end), None)
+                }
+            };
 
-        let content_length = if range_end.is_none() && ctx.options().chunk().is_some() {
+        let chunked_open_end = range_end.is_none() && ctx.options().chunk().is_some();
+        let observe_open_end = chunked_open_end
+            && ctx.args().content_length_hint().is_none()
+            && ctx.metadata().is_some();
+        let content_length = if chunked_open_end {
             Some(ctx.content_length().await?)
         } else {
             None
@@ -86,20 +134,49 @@ impl FuturesAsyncReader {
             .map(|end| end - start)
             .or_else(|| content_length.map(|end| end.saturating_sub(start)));
         let stream_is_unbounded = size.is_none();
-        let stream = BufferStream::new(ctx.clone(), start, size);
+        let stream = match suffix_revalidation {
+            Some(reval) => BufferStream::new_suffix(ctx.clone(), reval),
+            None => BufferStream::new(ctx.clone(), start, size, observe_open_end),
+        };
 
-        Ok(FuturesAsyncReader {
+        let mut reader = Self::with_stream(ctx, stream);
+        reader.start = start;
+        reader.range_end = range_end;
+        reader.content_length = content_length;
+        reader.observe_open_end = observe_open_end;
+        reader.stream_is_unbounded = stream_is_unbounded;
+        Ok(reader)
+    }
+
+    fn stream_suffix(ctx: Arc<ReadContext>, size: u64) -> Self {
+        let stream = BufferStream::stream_suffix(ctx.clone(), size, None);
+        let mut reader = Self::with_stream(ctx, stream);
+        reader.suffix = Some(StreamingSuffix {
+            size,
+            length: None,
+            offset: 0,
+            received: 0,
+            skip: 0,
+        });
+        reader
+    }
+
+    fn with_stream(ctx: Arc<ReadContext>, stream: BufferStream) -> Self {
+        Self {
             ctx,
             stream,
             buf: Buffer::new(),
-            start,
-            range_end,
-            content_length,
+            read_to_end_parts: Vec::new(),
+            start: 0,
+            range_end: None,
+            content_length: None,
+            observe_open_end: false,
             end_fut: None,
-            stream_is_unbounded,
+            stream_is_unbounded: false,
             pos: 0,
             eof: false,
-        })
+            suffix: None,
+        }
     }
 
     fn is_unbounded_eof_error(&self, err: &Error) -> bool {
@@ -110,23 +187,95 @@ impl FuturesAsyncReader {
         if self.eof {
             return Poll::Ready(Ok(None));
         }
+        if self.suffix.is_some() {
+            // Release a cancelled length probe before reopening the suffix.
+            self.end_fut = None;
+        }
 
-        match ready!(self.stream.poll_next_unpin(cx)) {
-            Some(Ok(buf)) => Poll::Ready(Ok(Some(buf))),
-            Some(Err(err)) if self.is_unbounded_eof_error(&err) => {
-                self.eof = true;
-                Poll::Ready(Ok(None))
+        loop {
+            let mut next = ready!(self.stream.poll_next_unpin(cx));
+            if let Some(suffix) = &mut self.suffix {
+                if let Some(length) = self.stream.suffix_length() {
+                    suffix.length = Some(suffix.offset + length);
+                }
+                match &mut next {
+                    Some(Ok(buf)) => {
+                        suffix.received += buf.len() as u64;
+                        let received = suffix.offset + suffix.received;
+                        if received == suffix.size {
+                            suffix.length = Some(received);
+                        }
+                        if suffix.skip > 0 {
+                            let skip = suffix.skip.min(buf.len() as u64);
+                            suffix.skip -= skip;
+                            buf.advance(skip as usize);
+                            if buf.is_empty() {
+                                continue;
+                            }
+                        }
+                    }
+                    None => {
+                        suffix.length = Some(suffix.offset + suffix.received);
+                        if suffix.skip > 0 {
+                            self.eof = true;
+                            return Poll::Ready(Err(format_std_io_error(Error::new(
+                                ErrorKind::RangeNotSatisfied,
+                                "object shortened before the requested suffix position",
+                            ))));
+                        }
+                    }
+                    Some(Err(_)) => {}
+                }
             }
-            Some(Err(err)) => Poll::Ready(Err(format_std_io_error(err))),
-            None => {
-                self.eof = true;
-                Poll::Ready(Ok(None))
+            if let Some(range) = self.stream.take_revalidated_range() {
+                if self.range_end.is_some() {
+                    self.start = range.start;
+                    self.range_end = Some(range.end);
+                } else {
+                    self.content_length = Some(range.end);
+                    self.observe_open_end = false;
+                }
             }
+
+            return match next {
+                Some(Ok(buf)) => Poll::Ready(Ok(Some(buf))),
+                Some(Err(err)) if self.is_unbounded_eof_error(&err) => {
+                    self.eof = true;
+                    Poll::Ready(Ok(None))
+                }
+                Some(Err(err)) => Poll::Ready(Err(format_std_io_error(err))),
+                None => {
+                    self.eof = true;
+                    Poll::Ready(Ok(None))
+                }
+            };
         }
     }
 
     async fn next_buffer(&mut self) -> io::Result<Option<Buffer>> {
         futures::future::poll_fn(|cx| self.poll_next_buffer(cx)).await
+    }
+
+    /// Take all unread bytes, including chunks staged by an interrupted
+    /// [`Self::read_to_end_buffer`].
+    fn take_buffered(&mut self) -> Buffer {
+        if self.read_to_end_parts.is_empty() {
+            return std::mem::take(&mut self.buf);
+        }
+
+        let mut pending = std::mem::take(&mut self.read_to_end_parts);
+        let mut parts = Vec::with_capacity(pending.len() + 1);
+        parts.extend(std::mem::take(&mut self.buf));
+        parts.append(&mut pending);
+        Buffer::from(parts)
+    }
+
+    /// Fold chunks staged by an interrupted [`Self::read_to_end_buffer`] back
+    /// into `buf` before another operation consumes or seeks the buffer.
+    fn merge_read_to_end_parts(&mut self) {
+        if !self.read_to_end_parts.is_empty() {
+            self.buf = self.take_buffered();
+        }
     }
 
     fn range_length(&self, end: u64) -> io::Result<u64> {
@@ -143,6 +292,9 @@ impl FuturesAsyncReader {
     }
 
     fn resolve_length(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+        if self.suffix.is_some() {
+            return self.poll_suffix_length(cx);
+        }
         if let Some(end) = self.range_end {
             return Poll::Ready(self.range_length(end));
         }
@@ -174,6 +326,66 @@ impl FuturesAsyncReader {
         }
     }
 
+    fn replace_suffix_stream(&mut self, position: u64) -> BufferStream {
+        let suffix = self.suffix.as_mut().expect("reader streams a suffix");
+        let size = if let Some(length) = suffix.length {
+            suffix.offset = position;
+            suffix.skip = 0;
+            length - position
+        } else {
+            suffix.offset = 0;
+            suffix.skip = position;
+            suffix.size
+        };
+        suffix.received = 0;
+        self.eof = false;
+        let stream = BufferStream::stream_suffix(self.ctx.clone(), size, None);
+        std::mem::replace(&mut self.stream, stream)
+    }
+
+    fn poll_suffix_length(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+        let suffix = self.suffix.as_ref().expect("reader streams a suffix");
+        if let Some(length) = suffix.length {
+            return Poll::Ready(Ok(length));
+        }
+
+        let buffered_end = self.pos + self.buf.remaining() as u64;
+        if self.end_fut.is_none() {
+            let size = suffix.size;
+            let mut length = suffix.received;
+            // A layer may hold a read permit until the response body is dropped.
+            // Count the active response. Keep the next request unopened so a
+            // failed or cancelled seek can resume after the buffered bytes.
+            let mut stream = self.replace_suffix_stream(buffered_end);
+            self.end_fut = Some(Box::pin(async move {
+                while let Some(buf) = stream.next().await {
+                    length += buf?.len() as u64;
+                    if let Some(length) = stream.suffix_length() {
+                        return Ok(length);
+                    }
+                    if length == size {
+                        return Ok(length);
+                    }
+                }
+                Ok(length)
+            }));
+        }
+        let future = self
+            .end_fut
+            .as_mut()
+            .expect("suffix length future must exist");
+        let result = ready!(future.as_mut().poll(cx));
+        self.end_fut = None;
+        if let Ok(length) = result {
+            self.suffix
+                .as_mut()
+                .expect("reader streams a suffix")
+                .length = Some(length);
+            self.eof = buffered_end == length;
+        }
+        Poll::Ready(result.map_err(format_std_io_error))
+    }
+
     /// Read at most `size` bytes and return them as an OpenDAL [`Buffer`].
     ///
     /// This method preserves the underlying buffer storage and does not copy
@@ -184,6 +396,7 @@ impl FuturesAsyncReader {
             return Ok(Buffer::new());
         }
 
+        self.merge_read_to_end_parts();
         while self.buf.is_empty() {
             self.buf = match self.next_buffer().await? {
                 Some(buf) => buf,
@@ -191,12 +404,12 @@ impl FuturesAsyncReader {
             };
         }
 
-        let size = self.buf.len().min(size);
-        let buffer = self.buf.split_to(size);
-        if self.buf.is_empty() {
-            self.buf = Buffer::new();
-        }
-        self.pos += size as u64;
+        let buffer = if size >= self.buf.len() {
+            std::mem::take(&mut self.buf)
+        } else {
+            self.buf.split_to(size)
+        };
+        self.pos += buffer.len() as u64;
         Ok(buffer)
     }
 
@@ -205,40 +418,23 @@ impl FuturesAsyncReader {
     /// This method preserves the underlying buffer storage and only allocates
     /// metadata when multiple buffers must be combined.
     pub async fn read_to_end_buffer(&mut self) -> io::Result<Buffer> {
-        let mut buffer = std::mem::take(&mut self.buf);
-        let current_size = buffer.len();
-        self.pos += current_size as u64;
-        let mut parts = None;
-
         while let Some(next) = self.next_buffer().await? {
-            self.pos += next.len() as u64;
             if next.is_empty() {
                 continue;
             }
-
-            if buffer.is_empty() && parts.is_none() {
-                buffer = next;
-                continue;
-            }
-
-            if parts.is_none() {
-                let mut combined = Vec::new();
-                combined.extend(std::mem::take(&mut buffer));
-                parts = Some(combined);
-            }
-            parts
-                .as_mut()
-                .expect("buffer parts must exist")
-                .extend(next);
+            self.read_to_end_parts.extend(next);
         }
 
-        Ok(parts.map(Buffer::from).unwrap_or(buffer))
+        let buffer = self.take_buffered();
+        self.pos += buffer.len() as u64;
+        Ok(buffer)
     }
 }
 
 impl AsyncBufRead for FuturesAsyncReader {
     fn poll_fill_buf(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
         let this = self.get_mut();
+        this.merge_read_to_end_parts();
         loop {
             if this.buf.has_remaining() {
                 return Poll::Ready(Ok(this.buf.chunk()));
@@ -251,6 +447,7 @@ impl AsyncBufRead for FuturesAsyncReader {
     }
 
     fn consume(mut self: Pin<&mut Self>, amt: usize) {
+        self.merge_read_to_end_parts();
         self.buf.advance(amt);
         // Make sure buf has been dropped before starting new request.
         // Otherwise, we will hold those bytes in memory until next
@@ -270,6 +467,7 @@ impl AsyncRead for FuturesAsyncReader {
         buf: &mut [u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        this.merge_read_to_end_parts();
 
         loop {
             if this.buf.remaining() > 0 {
@@ -292,6 +490,7 @@ impl AsyncSeek for FuturesAsyncReader {
         cx: &mut Context<'_>,
         pos: SeekFrom,
     ) -> Poll<io::Result<u64>> {
+        self.merge_read_to_end_parts();
         let new_pos = match pos {
             SeekFrom::Start(pos) => Some(pos),
             SeekFrom::End(pos) => {
@@ -311,6 +510,26 @@ impl AsyncSeek for FuturesAsyncReader {
         if (self.pos..=buffered_end).contains(&new_pos) {
             let cnt = new_pos - self.pos;
             self.buf.advance(cnt as _);
+            self.pos = new_pos;
+            return Poll::Ready(Ok(self.pos));
+        }
+
+        if let Some(suffix) = &self.suffix {
+            // A backward seek can restart the same suffix at once. A forward
+            // seek past the observed bytes needs the actual length of a short object.
+            if new_pos > self.pos && new_pos <= suffix.size && suffix.length.is_none() {
+                ready!(self.poll_suffix_length(cx))?;
+            }
+            let suffix = self.suffix.as_ref().expect("reader streams a suffix");
+            if new_pos > suffix.length.unwrap_or(suffix.size) {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid seek to a position beyond the end of the range",
+                )));
+            }
+            self.end_fut = None;
+            self.buf = Buffer::new();
+            drop(self.replace_suffix_stream(new_pos));
             self.pos = new_pos;
             return Poll::Ready(Ok(self.pos));
         }
@@ -338,7 +557,8 @@ impl AsyncSeek for FuturesAsyncReader {
 
         self.buf = Buffer::new();
         self.stream_is_unbounded = size.is_none();
-        self.stream = BufferStream::new(self.ctx.clone(), absolute_pos, size);
+        self.stream =
+            BufferStream::new(self.ctx.clone(), absolute_pos, size, self.observe_open_end);
 
         self.pos = new_pos;
         self.eof = false;
@@ -348,6 +568,7 @@ impl AsyncSeek for FuturesAsyncReader {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
@@ -388,12 +609,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                read: true,
-                read_with_suffix: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_read_with_suffix(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -500,6 +723,75 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum ReadStep {
+        Chunk(&'static [u8]),
+        PendingThen(&'static [u8]),
+        Error,
+        End,
+        Eof,
+    }
+
+    struct ScriptedReader {
+        steps: Arc<Mutex<VecDeque<ReadStep>>>,
+    }
+
+    impl oio::Read for ScriptedReader {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            assert_eq!(range, BytesRange::new(0, None));
+            let metadata = MetadataBuilder::file(0).build();
+            Ok((
+                RpRead::new(metadata),
+                Box::new(ScriptedStream {
+                    steps: self.steps.clone(),
+                }),
+            ))
+        }
+
+        async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+            let (rp, mut stream) = self.open(range).await?;
+            Ok((rp, stream.read_all().await?))
+        }
+    }
+
+    struct ScriptedStream {
+        steps: Arc<Mutex<VecDeque<ReadStep>>>,
+    }
+
+    impl oio::ReadStream for ScriptedStream {
+        async fn read(&mut self) -> Result<Buffer> {
+            let step = self
+                .steps
+                .lock()
+                .expect("script mutex must not poison")
+                .pop_front()
+                .expect("scripted stream must have another step");
+
+            match step {
+                ReadStep::Chunk(bytes) => Ok(Buffer::from(Bytes::from_static(bytes))),
+                ReadStep::PendingThen(bytes) => {
+                    let mut polled = false;
+                    futures::future::poll_fn(|cx| {
+                        if polled {
+                            Poll::Ready(Ok(Buffer::from(Bytes::from_static(bytes))))
+                        } else {
+                            polled = true;
+                            cx.waker().wake_by_ref();
+                            Poll::Pending
+                        }
+                    })
+                    .await
+                }
+                ReadStep::Error => Err(Error::new(ErrorKind::Unexpected, "scripted read error")),
+                ReadStep::Eof => Ok(Buffer::new()),
+                ReadStep::End => Err(Error::new(
+                    ErrorKind::RangeNotSatisfied,
+                    "scripted end of stream",
+                )),
+            }
+        }
+    }
+
     fn new_counting_operator() -> (Operator, RequestCounts) {
         new_counting_operator_with_content_length(Bytes::from_static(b"HelloWorld"), 10)
     }
@@ -544,16 +836,135 @@ mod tests {
         ))
     }
 
+    async fn new_scripted_reader(steps: Vec<ReadStep>) -> FuturesAsyncReader {
+        let op = Operator::via_iter(services::MEMORY_SCHEME, [])
+            .expect("memory operator must be created");
+        let reader: oio::Reader = Box::new(ScriptedReader {
+            steps: Arc::new(Mutex::new(steps.into())),
+        });
+        let ctx = Arc::new(ReadContext::new(
+            op.context().clone(),
+            op.service().clone(),
+            "test".to_string(),
+            OpRead::new(),
+            OpReader::new(),
+            reader,
+        ));
+
+        FuturesAsyncReader::new(ctx, BytesRange::new(0, None))
+            .await
+            .expect("futures async reader must be created")
+    }
+
+    struct ScriptedSuffixReader {
+        responses: Mutex<VecDeque<(u64, Vec<ReadStep>)>>,
+    }
+
+    impl oio::StreamRead for Arc<ScriptedSuffixReader> {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            let (size, steps) = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("expected suffix request");
+            assert_eq!(range, BytesRange::suffix(size));
+            Ok((
+                RpRead::default(),
+                Box::new(ScriptedStream {
+                    steps: Arc::new(Mutex::new(steps.into())),
+                }),
+            ))
+        }
+    }
+
+    async fn scripted_suffix_reader(
+        size: u64,
+        responses: Vec<(u64, Vec<ReadStep>)>,
+    ) -> Result<(FuturesAsyncReader, Arc<ScriptedSuffixReader>)> {
+        let op = Operator::new(services::Memory::default())?.layer(
+            crate::layers::CapabilityOverrideLayer::new(Capability::without_stat),
+        );
+        let script = Arc::new(ScriptedSuffixReader {
+            responses: Mutex::new(responses.into()),
+        });
+        let reader: oio::Reader = Box::new(oio::StreamReader::new(script.clone()));
+        let ctx = Arc::new(ReadContext::new(
+            op.context().clone(),
+            op.service().clone(),
+            "test".to_string(),
+            OpRead::new(),
+            OpReader::new(),
+            reader,
+        ));
+        let reader = FuturesAsyncReader::new(ctx, BytesRange::suffix(size)).await?;
+        Ok((reader, script))
+    }
+
     #[tokio::test]
-    async fn test_trait() -> Result<()> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = Arc::new(new_read_context(ctx, srv, "test", OpReader::new())?);
+    async fn suffix_rewind_before_eof_skips_fragmented_prefix() -> Result<()> {
+        use ReadStep::{Chunk, Eof};
+        let data = vec![Chunk(b"ab"), Chunk(b"cd"), Chunk(b"ef"), Eof];
+        let (mut reader, script) =
+            scripted_suffix_reader(8, vec![(8, data.clone()), (8, data)]).await?;
+        let mut prefix = [0; 4];
+        reader.read_exact(&mut prefix).await.unwrap();
+        assert_eq!(&prefix, b"abcd");
+        assert_eq!(reader.seek(SeekFrom::Current(-1)).await.unwrap(), 3);
+        assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "def");
+        assert_eq!(reader.seek(SeekFrom::End(0)).await.unwrap(), 6);
+        assert!(script.responses.lock().unwrap().is_empty());
+        Ok(())
+    }
 
-        let v = FuturesAsyncReader::new(ctx, 4..8).await?;
+    #[tokio::test]
+    async fn suffix_seek_counts_the_active_response() -> Result<()> {
+        use ReadStep::{Chunk, Eof};
+        for seek in [SeekFrom::End(-2), SeekFrom::Start(4)] {
+            let data = vec![Chunk(b"ab"), Chunk(b"cd"), Chunk(b"ef"), Eof];
+            let (mut reader, script) =
+                scripted_suffix_reader(8, vec![(8, data), (2, vec![Chunk(b"ef"), Eof])]).await?;
+            assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "a");
+            assert_eq!(reader.seek(seek).await.unwrap(), 4);
+            assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "ef");
+            assert!(script.responses.lock().unwrap().is_empty());
+        }
+        Ok(())
+    }
 
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(v);
+    #[tokio::test]
+    async fn failed_or_cancelled_suffix_seek_preserves_cursor_and_buffer() -> Result<()> {
+        use ReadStep::{Chunk, Eof, Error, PendingThen};
+        for failure in [Error, PendingThen(b"ef"), Eof] {
+            let data = vec![Chunk(b"ab"), Chunk(b"cd"), Chunk(b"ef"), Eof];
+            let mut active = vec![Chunk(b"ab"), Chunk(b"cd")];
+            if matches!(failure, Eof) {
+                active.push(Chunk(b"ef"));
+            }
+            active.push(failure);
+            let (mut reader, script) =
+                scripted_suffix_reader(8, vec![(8, active), (8, data)]).await?;
+            assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "a");
+            match failure {
+                ReadStep::PendingThen(_) => {
+                    assert!(futures::poll!(Box::pin(reader.seek(SeekFrom::End(-1)))).is_pending());
+                }
+                ReadStep::Eof => {
+                    let err = reader.seek(SeekFrom::End(1)).await.unwrap_err();
+                    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+                }
+                _ => {
+                    let err = reader.seek(SeekFrom::End(-1)).await.unwrap_err();
+                    assert!(err.to_string().contains("scripted read error"));
+                }
+            }
+            assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 1);
+            assert_eq!(
+                reader.read_to_end_buffer().await.unwrap().to_bytes(),
+                "bcdef"
+            );
+            assert!(script.responses.lock().unwrap().is_empty());
+        }
         Ok(())
     }
 
@@ -620,7 +1031,7 @@ mod tests {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         op.write("test", Buffer::from("HelloWorld")).await?;
 
-        let ctx = op.context().clone();
+        let ctx = op.context().with_executor(crate::test_executor());
         let srv = op.service().clone();
         let ctx = Arc::new(new_read_context(
             ctx,
@@ -638,6 +1049,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_read_to_end_buffer_keeps_bytes_after_cancel() {
+        let mut reader = new_scripted_reader(vec![
+            ReadStep::Chunk(b"ab"),
+            ReadStep::PendingThen(b"cd"),
+            ReadStep::End,
+        ])
+        .await;
+
+        assert!(futures::poll!(Box::pin(reader.read_to_end_buffer())).is_pending());
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 0);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert_eq!(buffer.to_vec(), b"abcd");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_read_after_cancelled_read_to_end() {
+        let mut reader = new_scripted_reader(vec![
+            ReadStep::Chunk(b"ab"),
+            ReadStep::PendingThen(b"cd"),
+            ReadStep::End,
+        ])
+        .await;
+
+        assert!(futures::poll!(Box::pin(reader.read_to_end_buffer())).is_pending());
+
+        let mut prefix = [0; 3];
+        reader.read_exact(&mut prefix).await.unwrap();
+        assert_eq!(&prefix, b"abc");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 3);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert_eq!(buffer.to_vec(), b"d");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_read_to_end_buffer_keeps_bytes_after_error() {
+        let mut reader = new_scripted_reader(vec![
+            ReadStep::Chunk(b"ab"),
+            ReadStep::Error,
+            ReadStep::Chunk(b"cd"),
+            ReadStep::End,
+        ])
+        .await;
+
+        let err = reader.read_to_end_buffer().await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 0);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert_eq!(buffer.to_vec(), b"abcd");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_read_to_end_buffer_keeps_buffered_bytes_after_cancel() {
+        let mut reader = new_scripted_reader(vec![
+            ReadStep::Chunk(b"ab"),
+            ReadStep::PendingThen(b"cd"),
+            ReadStep::End,
+        ])
+        .await;
+
+        let prefix = reader.read_buffer(1).await.unwrap();
+        assert_eq!(prefix.to_vec(), b"a");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 1);
+
+        assert!(futures::poll!(Box::pin(reader.read_to_end_buffer())).is_pending());
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 1);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert_eq!(buffer.to_vec(), b"bcd");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_read_to_end_buffer_keeps_buffered_bytes_after_error() {
+        let mut reader = new_scripted_reader(vec![
+            ReadStep::Chunk(b"ab"),
+            ReadStep::Error,
+            ReadStep::Chunk(b"cd"),
+            ReadStep::End,
+        ])
+        .await;
+
+        let chunk = reader.fill_buf().await.unwrap();
+        assert_eq!(chunk, b"ab");
+        reader.consume_unpin(1);
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 1);
+
+        let err = reader.read_to_end_buffer().await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 1);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert_eq!(buffer.to_vec(), b"bcd");
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_read_to_end_buffer_empty_scripted_stream() {
+        let mut reader = new_scripted_reader(vec![ReadStep::End]).await;
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert!(buffer.is_empty());
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 0);
+
+        let buffer = reader.read_to_end_buffer().await.unwrap();
+        assert!(buffer.is_empty());
+        assert_eq!(reader.seek(SeekFrom::Current(0)).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn test_futures_async_read_with_concurrent() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         op.write(
@@ -646,7 +1172,7 @@ mod tests {
         )
         .await?;
 
-        let ctx = op.context().clone();
+        let ctx = op.context().with_executor(crate::test_executor());
         let srv = op.service().clone();
         let ctx = Arc::new(new_read_context(
             ctx,
@@ -678,7 +1204,7 @@ mod tests {
         )
         .await?;
 
-        let ctx = op.context().clone();
+        let ctx = op.context().with_executor(crate::test_executor());
         let srv = op.service().clone();
         let ctx = Arc::new(new_read_context(
             ctx,
@@ -723,6 +1249,31 @@ mod tests {
         let pos = fr.seek(SeekFrom::Start(4)).await.unwrap();
         assert_eq!(pos, 4);
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_reader_debug_does_not_access_storage() -> Result<()> {
+        let (op, counts) = new_counting_operator();
+        let path = "private/object";
+        let reader = op.reader_with(path).chunk(8).concurrent(2).await?;
+
+        let output = format!("{reader:?}");
+        assert!(output.starts_with("Reader {"), "{output}");
+        assert!(output.contains("chunk: Some(8)"), "{output}");
+        assert!(output.contains("concurrent: 2"), "{output}");
+        assert!(!output.contains(path), "{output}");
+
+        let reader = reader.into_futures_async_read(4..8).await?;
+        let output = format!("{reader:?}");
+        assert!(output.starts_with("FuturesAsyncReader {"), "{output}");
+        assert!(output.contains("start: 4"), "{output}");
+        assert!(output.contains("range_end: Some(8)"), "{output}");
+        assert!(output.contains("pos: 0"), "{output}");
+        assert!(!output.contains(path), "{output}");
+
+        assert_eq!(counts.stats.load(Ordering::SeqCst), 0);
+        assert!(opened_ranges(&counts).is_empty());
         Ok(())
     }
 
@@ -875,6 +1426,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_warm_chunked_reader_extends_open_ended_read_and_seek() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("test", "12345").await?;
+        let reader = op.reader_with("test").chunk(2).await?;
+        assert_eq!(reader.read(0..1).await?.to_bytes(), "1");
+        op.write("test", "abcdefghi").await?;
+        assert_eq!(reader.read(2..).await?.to_bytes(), "cdefghi");
+
+        let mut adapter = reader.clone().into_futures_async_read(2..).await?;
+        assert_eq!(adapter.seek(SeekFrom::End(0)).await.unwrap(), 3);
+        assert!(adapter.read_to_end_buffer().await.unwrap().is_empty());
+        assert_eq!(adapter.seek(SeekFrom::Start(0)).await.unwrap(), 0);
+        assert_eq!(
+            adapter.read_to_end_buffer().await.unwrap().to_bytes(),
+            "cdefghi"
+        );
+        assert_eq!(adapter.seek(SeekFrom::End(-2)).await.unwrap(), 5);
+        assert_eq!(adapter.read_to_end_buffer().await.unwrap().to_bytes(), "hi");
+        assert_eq!(adapter.seek(SeekFrom::End(0)).await.unwrap(), 7);
+        assert_eq!(reader.metadata().unwrap().content_length(), 5);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_chunked_unbounded_reader_propagates_truncation_error() -> Result<()> {
         let (op, counts) =
             new_counting_operator_with_content_length(Bytes::from_static(b"Hello"), 10);
@@ -947,6 +1522,204 @@ mod tests {
             opened_ranges(&counts),
             vec![BytesRange::new(5, Some(2)), BytesRange::new(5, Some(5))]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_futures_async_reader_revalidates_suffix_on_size_change() -> Result<()> {
+        struct ChangingStreamRead {
+            contents: Arc<Mutex<VecDeque<Bytes>>>,
+        }
+
+        impl oio::StreamRead for ChangingStreamRead {
+            async fn open(
+                &self,
+                range: BytesRange,
+            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                let data = self
+                    .contents
+                    .lock()
+                    .expect("mutex must not poison")
+                    .pop_front()
+                    .expect("unexpected open call");
+                let content_range = range.to_content_range(data.len())?;
+                let slice = data.slice(content_range);
+                let rp = RpRead::new(MetadataBuilder::file(data.len() as u64).build());
+                Ok((
+                    rp,
+                    Box::new(Buffer::from(slice)) as Box<dyn oio::ReadStreamDyn>,
+                ))
+            }
+        }
+
+        #[derive(Debug)]
+        struct ChangingSizeService {
+            stat_lens: Arc<Mutex<VecDeque<u64>>>,
+            contents: Arc<Mutex<VecDeque<Bytes>>>,
+        }
+
+        impl Service for ChangingSizeService {
+            type Reader = oio::StreamReader<ChangingStreamRead>;
+            type Writer = ();
+            type Lister = ();
+            type Deleter = ();
+            type Copier = ();
+            type Composer = ();
+
+            fn info(&self) -> ServiceInfo {
+                ServiceInfo::with_scheme("mock")
+            }
+
+            fn capability(&self) -> Capability {
+                Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_suffix(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
+            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+                let len = self
+                    .stat_lens
+                    .lock()
+                    .expect("mutex must not poison")
+                    .pop_front()
+                    .expect("unexpected stat call");
+                Ok(RpStat::new(MetadataBuilder::file(len).build()))
+            }
+
+            fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+                Ok(oio::StreamReader::new(ChangingStreamRead {
+                    contents: self.contents.clone(),
+                }))
+            }
+
+            async fn create_dir(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpCreateDir,
+            ) -> Result<RpCreateDir> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            fn copy(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: &str,
+                _: OpCopy,
+            ) -> Result<Self::Copier> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            async fn rename(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: &str,
+                _: OpRename,
+            ) -> Result<RpRename> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+
+            async fn presign(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpPresign,
+            ) -> Result<RpPresign> {
+                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+            }
+        }
+
+        let make_op = |stat_lens: Vec<u64>, contents: Vec<&'static [u8]>| {
+            let srv = Arc::new(ChangingSizeService {
+                stat_lens: Arc::new(Mutex::new(stat_lens.into())),
+                contents: Arc::new(Mutex::new(
+                    contents.into_iter().map(Bytes::from_static).collect(),
+                )),
+            }) as Servicer;
+            let ctx = OperationContext::default().with_executor(crate::test_executor());
+            Operator::from_parts(ctx, srv)
+                .layer(crate::layers::SimulateLayer::default())
+                .layer(crate::layers::CompleteLayer)
+        };
+
+        // Growth (8 -> 12) without chunk: returns b"89AB" and updates seek bounds to 8..12.
+        let op = make_op(vec![8], vec![b"0123456789AB"; 3]);
+        let mut reader = op
+            .reader("f")
+            .await?
+            .into_futures_async_read(BytesRange::suffix(4))
+            .await?;
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).await.unwrap();
+        assert_eq!(buf, b"89AB");
+
+        assert_eq!(reader.seek(SeekFrom::Start(0)).await.unwrap(), 0);
+        buf.clear();
+        reader.read_to_end(&mut buf).await.unwrap();
+        assert_eq!(buf, b"89AB");
+
+        // Growth (8 -> 12) with chunk(2): returns b"89AB".
+        let op = make_op(vec![8], vec![b"0123456789AB"; 3]);
+        let mut reader = op
+            .reader_with("f")
+            .chunk(2)
+            .await?
+            .into_futures_async_read(BytesRange::suffix(4))
+            .await?;
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).await.unwrap();
+        assert_eq!(buf, b"89AB");
+
+        // Shrink (12 -> 6) without chunk: returns b"2345".
+        let op = make_op(vec![12, 6], vec![b"012345"; 2]);
+        let mut reader = op
+            .reader("f")
+            .await?
+            .into_futures_async_read(BytesRange::suffix(4))
+            .await?;
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).await.unwrap();
+        assert_eq!(buf, b"2345");
+
+        // Repeated growth (8 -> 12 -> 16) surfaces temporary Conflict wrapped in io::Error.
+        let op = make_op(vec![8], vec![b"0123456789AB", b"0123456789ABCDEF"]);
+        let mut reader = op
+            .reader("f")
+            .await?
+            .into_futures_async_read(BytesRange::suffix(4))
+            .await?;
+        let mut buf = Vec::new();
+        let io_err = reader
+            .read_to_end(&mut buf)
+            .await
+            .expect_err("repeated growth must fail");
+        let err = io_err
+            .into_inner()
+            .expect("io error must wrap OpenDAL Error")
+            .downcast::<Error>()
+            .expect("inner error must be opendal::Error");
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.is_temporary());
+
         Ok(())
     }
 }

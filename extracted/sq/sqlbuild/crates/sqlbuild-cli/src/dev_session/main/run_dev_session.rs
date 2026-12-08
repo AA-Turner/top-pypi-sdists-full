@@ -17,17 +17,17 @@ use crate::dev_screen::models::{ScreenAction, ScreenMessage};
 use crate::dev_screen::types::DevScreenParts;
 use crate::dev_session::_helpers::child::{relay_logs, send_control};
 use crate::dev_session::_helpers::foreground::connect_in_foreground;
-use crate::dev_session::_helpers::runs::{SeenRuns, run_messages};
-use crate::dev_session::_helpers::triggers::trigger_summary;
+use crate::dev_session::_helpers::runs::feed_runs;
+use crate::dev_session::_helpers::triggers::feed_triggers;
 use crate::dev_session::constants::{
     CANCELLED_CONNECT, LOCATION_STOPPED, RUN_PAGE, RUN_POLL, WAREHOUSE_FAILED,
 };
-use crate::dev_session::models::{DevProject, LocationPipes};
+use crate::dev_session::models::{DevProject, LocationPipes, RunFeed};
 use crate::dev_session::types::Connecting;
 use crate::dev_stop::main::stop_switch::stop_switch;
 use crate::person_login::main::open_browser::open_browser;
 
-/// Run until shutdown; the location child closing its output, or the first connection failing, is an error.
+/// Run until shutdown; the location child closing its output, or the first connection failing, is an error. A store read the session repeats, of runs on each poll or of triggers after each publication, warns once and carries on when it fails.
 pub(crate) async fn run_dev_session(
     (screen, mut actions, keys): DevScreenParts,
     (pipes, dev): (LocationPipes, DevProject),
@@ -41,7 +41,8 @@ pub(crate) async fn run_dev_session(
     } = pipes;
     tokio::spawn(relay_logs(BufReader::new(stderr), screen.clone()));
     let mut events = BufReader::new(stdout).lines();
-    let mut runs: Option<SeenRuns> = None;
+    let mut feed: RunFeed = RunFeed::default();
+    let mut triggers_failing: bool = false;
     let mut connected: Option<bool> = None;
     let mut connecting: Option<Connecting<'_>> = None;
     let mut poll = tokio::time::interval(RUN_POLL);
@@ -72,9 +73,14 @@ pub(crate) async fn run_dev_session(
                     continue;
                 };
                 if let DevEvent::Published { .. } = &event {
-                    drop(screen.send(ScreenMessage::Triggers(
-                        trigger_summary(&list_triggers(&store, location_id, &dev.target).await?),
-                    )));
+                    let messages;
+                    (messages, triggers_failing) = feed_triggers(
+                        triggers_failing,
+                        list_triggers(&store, location_id, &dev.target).await,
+                    );
+                    for message in messages {
+                        drop(screen.send(message));
+                    }
                 }
                 let first: bool = matches!(event, DevEvent::Published { .. })
                     && connected.is_none()
@@ -100,12 +106,11 @@ pub(crate) async fn run_dev_session(
                 ScreenAction::None => {}
             },
             _ = poll.tick(), if connected.is_some() => {
-                let records = list_runs(&store, (location_id, &dev.target), RUN_PAGE).await?;
                 let messages;
-                (messages, runs) = {
-                    let (messages, seen) = run_messages(runs, &records);
-                    (messages, Some(seen))
-                };
+                (messages, feed) = feed_runs(
+                    std::mem::take(&mut feed),
+                    list_runs(&store, (location_id, &dev.target), RUN_PAGE).await,
+                );
                 for message in messages {
                     drop(screen.send(message));
                 }

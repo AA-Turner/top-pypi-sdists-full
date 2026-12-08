@@ -24,21 +24,21 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nDquery_cache_protobuf/query_cache/services/sql_analysis_service.proto\x12\x18\x63om.fivetran.query_cache\">\n\x1d\x45xtractTableReferencesRequest\x12\x0f\n\x07\x64ialect\x18\x01 \x01(\t\x12\x0c\n\x04sqls\x18\x02 \x03(\t\",\n\x0eTableReference\x12\r\n\x05parts\x18\x01 \x03(\t\x12\x0b\n\x03\x66qn\x18\x02 \x01(\t\"b\n\x12SqlTableReferences\x12\x0e\n\x06parsed\x18\x01 \x01(\x08\x12<\n\nreferences\x18\x02 \x03(\x0b\x32(.com.fivetran.query_cache.TableReference\"_\n\x1e\x45xtractTableReferencesResponse\x12=\n\x07results\x18\x01 \x03(\x0b\x32,.com.fivetran.query_cache.SqlTableReferences2\x9b\x01\n\x0bSQLAnalysis\x12\x8b\x01\n\x16\x45xtractTableReferences\x12\x37.com.fivetran.query_cache.ExtractTableReferencesRequest\x1a\x38.com.fivetran.query_cache.ExtractTableReferencesResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nDquery_cache_protobuf/query_cache/services/sql_analysis_service.proto\x12\x18\x63om.fivetran.query_cache\"\x87\x01\n\x1d\x45xtractTableReferencesRequest\x12\x0f\n\x07\x64ialect\x18\x01 \x01(\t\x12\x0c\n\x04sqls\x18\x02 \x03(\t\x12\x17\n\x0f\x64\x65\x66\x61ult_catalog\x18\x03 \x01(\t\x12\x1b\n\x0e\x64\x65\x66\x61ult_schema\x18\x04 \x01(\tH\x00\x88\x01\x01\x42\x11\n\x0f_default_schema\",\n\x0eTableReference\x12\r\n\x05parts\x18\x01 \x03(\t\x12\x0b\n\x03\x66qn\x18\x02 \x01(\t\"\x81\x01\n\x12SqlTableReferences\x12\x0e\n\x06parsed\x18\x01 \x01(\x08\x12<\n\nreferences\x18\x02 \x03(\x0b\x32(.com.fivetran.query_cache.TableReference\x12\x1d\n\x15unresolved_references\x18\x03 \x03(\t\"_\n\x1e\x45xtractTableReferencesResponse\x12=\n\x07results\x18\x01 \x03(\x0b\x32,.com.fivetran.query_cache.SqlTableReferences2\x9b\x01\n\x0bSQLAnalysis\x12\x8b\x01\n\x16\x45xtractTableReferences\x12\x37.com.fivetran.query_cache.ExtractTableReferencesRequest\x1a\x38.com.fivetran.query_cache.ExtractTableReferencesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'query_cache_protobuf.query_cache.services.sql_analysis_service_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_EXTRACTTABLEREFERENCESREQUEST']._serialized_start=98
-  _globals['_EXTRACTTABLEREFERENCESREQUEST']._serialized_end=160
-  _globals['_TABLEREFERENCE']._serialized_start=162
-  _globals['_TABLEREFERENCE']._serialized_end=206
-  _globals['_SQLTABLEREFERENCES']._serialized_start=208
-  _globals['_SQLTABLEREFERENCES']._serialized_end=306
-  _globals['_EXTRACTTABLEREFERENCESRESPONSE']._serialized_start=308
-  _globals['_EXTRACTTABLEREFERENCESRESPONSE']._serialized_end=403
-  _globals['_SQLANALYSIS']._serialized_start=406
-  _globals['_SQLANALYSIS']._serialized_end=561
+  _globals['_EXTRACTTABLEREFERENCESREQUEST']._serialized_start=99
+  _globals['_EXTRACTTABLEREFERENCESREQUEST']._serialized_end=234
+  _globals['_TABLEREFERENCE']._serialized_start=236
+  _globals['_TABLEREFERENCE']._serialized_end=280
+  _globals['_SQLTABLEREFERENCES']._serialized_start=283
+  _globals['_SQLTABLEREFERENCES']._serialized_end=412
+  _globals['_EXTRACTTABLEREFERENCESRESPONSE']._serialized_start=414
+  _globals['_EXTRACTTABLEREFERENCESRESPONSE']._serialized_end=509
+  _globals['_SQLANALYSIS']._serialized_start=512
+  _globals['_SQLANALYSIS']._serialized_end=667
 # @@protoc_insertion_point(module_scope)

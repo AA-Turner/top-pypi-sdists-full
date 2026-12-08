@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: elaraai-east-py
-Version: 1.0.123
+Version: 1.0.124
 Summary: Python runtime for the East programming language
 Keywords: east,embedded,language,runtime,interpreter
 Author-Email: East Contributors <east@example.com>

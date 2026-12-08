@@ -67,12 +67,20 @@ def get_next_retry_at(op: dict, version: str, now: float | None = None) -> float
     for never: no retry can deliver it (`is_final_letter`), a takeover holds it or retired it, or
     it opens what a newer write of its own may have closed (`_is_superseded_by_its_close`)."""
     from probe.sdk.delivery.journal.failures.discards import is_final_letter
-    from probe.sdk.delivery.ops.ops import TAKEOVER_HOLD_KEY
+    from probe.sdk.delivery.ops.ops import (KEY_EXPIRED_KEY, NOTE_CHANGE, NOTE_REFUSAL_KEY, SETTING_REFUSAL_KEY,
+                                            TAKEOVER_HOLD_KEY)
 
     last_error = str(op.get("last_error") or "")
     if (
         op.get(TAKEOVER_HOLD_KEY) is not None
         or is_final_letter(op, last_error)
+        # A refused note change waits for the person (`NOTE_REFUSAL_KEY`); never `is_final_letter`,
+        # which the rescuer discards unasked: its text is kept for `probe outbox retry`.
+        or (op.get("kind") == NOTE_CHANGE and op.get(NOTE_REFUSAL_KEY))
+        # Refused for a team setting only an admin changes (`decisions_off`): the same 403 until then.
+        or op.get(SETTING_REFUSAL_KEY)
+        # Past the server's key life (D2): resent, it could be written twice; a person decides.
+        or op.get(KEY_EXPIRED_KEY)
         or _is_retired_by_takeover(last_error)
         or _is_superseded_by_its_close(op)
     ):
@@ -162,8 +170,10 @@ def _retry_queue_letters(queue, root: Path, now: float, version: str) -> tuple[i
                 fsync_directory(queue.failed_dir)
         moved += batch
     if moved:
+        known: dict = {}
+        queue._count_queue(known)  # parsed before the lock: under it only newer ops are (T20)
         with file_lock(queue.append_lock):
-            queue._write_status_locked()
+            queue._write_status_locked(known=known)
             queue._record_dead_letters()
     return moved, soonest
 
@@ -251,3 +261,44 @@ def describe_auto_retries(letters: list) -> str | None:
     soonest = min(times)
     when = "soon" if soonest <= now else datetime.fromtimestamp(soonest, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return f"{len(times)} dead letter(s) are re-sent by themselves; the next one {when}"
+
+
+#: Set-aside letters `probe outbox status` names by op id, at most.
+_SET_ASIDE_NAMED = 20
+
+
+def describe_set_aside(letters: list) -> dict | None:
+    """`probe outbox status`'s entry for the dead letters kept because they may already be in Probe
+    (`key_expired`): how many, which, and what to do. A bare `probe outbox retry` skips them."""
+    from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY
+
+    ids = [str(op.get("op_id")) for _, op in letters if isinstance(op, dict) and op.get(KEY_EXPIRED_KEY)]
+    if not ids:
+        return None
+    return {
+        "count": len(ids),
+        "op_ids": ids[:_SET_ASIDE_NAMED],
+        "advice": ("these may already be in Probe, and a resend could write them twice, so `probe outbox retry` "
+                   "skips them: check each is not there, then `probe outbox retry <op id>` sends it, or "
+                   "`probe outbox discard <op id>` drops it"),
+    }
+
+
+def describe_setting_refusals(letters: list) -> dict | None:
+    """`probe outbox status`'s entry for the dead letters Probe refused for a team setting (`setting_refusal`,
+    `decisions_off`): how many, which, the codes, and what to do. None are re-sent by themselves."""
+    from probe.sdk.delivery.ops.ops import SETTING_REFUSAL_KEY
+
+    held = [op for _, op in letters if isinstance(op, dict) and op.get(SETTING_REFUSAL_KEY)]
+    if not held:
+        return None
+    codes = sorted({str(op[SETTING_REFUSAL_KEY]) for op in held})
+    return {
+        "count": len(held),
+        "op_ids": [str(op.get("op_id")) for op in held][:_SET_ASIDE_NAMED],
+        "codes": codes,
+        "advice": (f"Probe refused these for a team setting ({', '.join(codes)}), so they are not re-sent by "
+                   "themselves: once an admin turns it on, `probe outbox retry` sends them, or "
+                   "`probe outbox discard <op id>` drops one"),
+    }
+

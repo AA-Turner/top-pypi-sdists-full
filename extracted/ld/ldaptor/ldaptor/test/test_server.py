@@ -1,6 +1,7 @@
 """
 Test cases for ldaptor.protocols.ldap.ldapserver module.
 """
+
 import base64
 import types
 
@@ -569,6 +570,45 @@ class LDAPServerTest(unittest.TestCase):
             ]
         )
 
+    def _searchCert(self, stored, requested):
+        der = b"\x30\x82\x01\x0a\xff\x00"  # raw DER bytes, not text
+        self.thingie[stored] = [der]
+        self.makeSearch(
+            baseObject="cn=thingie,ou=stuff,dc=example,dc=com",
+            attributes=[requested],
+        )
+        return der
+
+    def test_search_binaryOption_storedPlain(self):
+        """
+        Requesting "userCertificate;binary" (RFC 4522) returns values
+        stored as "userCertificate" under the ;binary description (#241).
+        """
+        der = self._searchCert("userCertificate", "userCertificate;binary")
+        self.assertSearchResults(
+            [
+                {
+                    "objectName": "cn=thingie,ou=stuff,dc=example,dc=com",
+                    "attributes": [("userCertificate;binary", [der])],
+                }
+            ]
+        )
+
+    def test_search_binaryOption_storedBinary(self):
+        """
+        Requesting plain "userCertificate" finds values stored as
+        "userCertificate;binary" and keeps the ;binary description.
+        """
+        der = self._searchCert("userCertificate;binary", "userCertificate")
+        self.assertSearchResults(
+            [
+                {
+                    "objectName": "cn=thingie,ou=stuff,dc=example,dc=com",
+                    "attributes": [("userCertificate;binary", [der])],
+                }
+            ]
+        )
+
     def test_rootDSE(self):
         """Searching for a root object"""
         self.makeSearch(
@@ -714,6 +754,42 @@ class LDAPServerTest(unittest.TestCase):
                 ],
             )
         )
+        return d
+
+    def test_modifyDN_rdnOnly_preserveOldRDN_success(self):
+        """
+        LDAPModifyDNRequest with deleteoldrdn=False must succeed and
+        retain the old RDN attribute value alongside the new one (#89).
+        """
+        newrdn = "cn=thingamagic"
+        self.server.dataReceived(
+            pureldap.LDAPMessage(
+                pureldap.LDAPModifyDNRequest(
+                    entry=self.thingie.dn.getText(),
+                    newrdn=newrdn,
+                    deleteoldrdn=False,
+                ),
+                id=2,
+            ).toWire()
+        )
+        self.assertEqual(
+            self.server.transport.value(),
+            pureldap.LDAPMessage(
+                pureldap.LDAPModifyDNResponse(resultCode=ldaperrors.Success.resultCode),
+                id=2,
+            ).toWire(),
+        )
+        d = self.stuff.children()
+
+        def _check(actual):
+            got = {str(e.dn): sorted(e.get("cn", [])) for e in actual}
+            expected = {
+                "cn=thingamagic,ou=stuff,dc=example,dc=com": ["thingamagic", "thingie"],
+                "cn=another,ou=stuff,dc=example,dc=com": ["another"],
+            }
+            self.assertEqual(got, expected)
+
+        d.addCallback(_check)
         return d
 
     def test_modify(self):
@@ -1012,9 +1088,9 @@ class TestSchema(unittest.TestCase):
 
     def testSimple(self):
         d = fetchschema.fetch(self.client, "dc=example,dc=com")
-        (attributeTypes, objectClasses) = util.pumpingDeferredResult(d)
+        attributeTypes, objectClasses = util.pumpingDeferredResult(d)
 
-        self.failUnlessEqual(
+        self.assertEqual(
             [to_bytes(x) for x in attributeTypes],
             [
                 to_bytes(schema.AttributeTypeDescription(x))
@@ -1022,7 +1098,8 @@ class TestSchema(unittest.TestCase):
             ],
         )
 
-        self.failUnlessEqual(
+        # Attribute values are a set, so the server returns them unordered.
+        self.assertCountEqual(
             [to_bytes(x) for x in objectClasses],
             [
                 to_bytes(schema.ObjectClassDescription(x))
@@ -1032,5 +1109,3 @@ class TestSchema(unittest.TestCase):
                 ]
             ],
         )
-
-    testSimple.todo = "Not supported yet."

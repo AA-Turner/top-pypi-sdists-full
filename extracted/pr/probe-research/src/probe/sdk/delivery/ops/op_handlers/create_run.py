@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,12 +21,46 @@ if TYPE_CHECKING:
 
 
 # -- the drain's half (called from journal._execute) ----------------------------
-def bind_local_refs(journal: Journal, op: dict) -> None:
+#: How long a key the server had no run for is left before it is asked again (T9.8, E8).
+LOOKUP_RECHECK_SECONDS = 30.0
+#: (queue, key) -> when the server last answered "no run yet" (monotonic), for this process.
+_LOOKED_UP: dict[tuple[str, str], float] = {}
+#: (queue, key) the server last answered has no run (404), as against not answering: a refused create's writes go
+#: aside only once Probe says its run does not exist (a create out of 5xx retries may have landed).
+_ANSWERED_NO_RUN: set[tuple[str, str]] = set()
+#: queue -> {failed/ file name: (its mtime_ns, run_ref, is a create, last_error, the run it waits for)}: each letter
+#: is read once (again only once rewritten), not once per later write (R2-H2: a rescan per write was O(n^2), 0.61 s a
+#: scan at 5,000 letters).
+_LETTERS_READ: dict[str, dict[str, tuple[int, str, bool, str, str | None]]] = {}
+#: Where a refused deferred run's writes say why.
+NEVER_CREATED = "was never created: its create was refused"
+
+
+class RunNeverCreated(errors.ValidationError):
+    """A write (or a child's create) set aside because the run it needs was refused: ``waits_for_run`` names that
+    run's `local:` ref, which the drain stamps on the letter (`WAITS_FOR_RUN_KEY`) so that run's landing brings it
+    back (`deliver_create`)."""
+
+    def __init__(self, message: str, waits_for_run: str):
+        super().__init__(message, status=422)
+        self.waits_for_run = waits_for_run
+#: A deferred run's whole ref, `local:<creation_key>` (uuid4 hex), in a field that names a run.
+_LOCAL_RUN_REF = re.compile(r"local:[0-9a-f]{32}")
+
+
+def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) -> None:
     """Rewrite ``local:<key>`` to the run's server id in the op's path, body and upload
-    anchor. ``run_ref`` keeps the key (the run's lane identity)."""
+    anchor. ``run_ref`` keeps the key (the run's lane identity). With ``client``, a key this
+    outbox queue has no id for is asked of the server (another node's queue made the run)."""
     ref = str(op.get("run_ref") or "")
     key = ref[len(LOCAL_PREFIX) :]
     entry = read_mapping(journal.dir).get(key)
+    is_outbox = read_manifest(journal.dir) is None  # the outbox itself (T9.8), not a `probe sync` folder
+    if (not entry or not entry.get("id")) and is_outbox:
+        if client is not None:
+            entry = _fetch_created_run(journal, client, key)
+        if not entry or not entry.get("id"):
+            _raise_if_create_refused(journal, client, ref, "This write is set aside with it")
     if not entry or not entry.get("id"):
         raise errors.OfflineRunNotCreated(
             f"offline run {ref} is not on the server yet: its create has not been "
@@ -34,10 +71,133 @@ def bind_local_refs(journal: Journal, op: dict) -> None:
     if isinstance(op.get("path"), str):
         op["path"] = op["path"].replace(ref, run_id)
     if op.get("body") is not None:
-        op["body"] = _replace(op["body"], ref, run_id)
+        op["body"] = _bind_run_fields(journal, client, _replace(op["body"], ref, run_id), entry.get("parent"))
     upload = op.get("upload")
     if isinstance(upload, dict) and upload.get("anchor_id") == ref:
         upload["anchor_id"] = run_id
+
+
+def _raise_if_create_refused(journal: Journal, client: Client | None, ref: str, what: str) -> None:
+    """A deferred run whose own create is a dead letter (refused: a parent or home that does not exist) is never
+    created by waiting, so what names it goes aside with it, naming that cause, instead of waiting for good and
+    asking the server each time; `deliver_create` requeues it once the create lands. Only once Probe answered that
+    no run has its key (`_fetch_created_run`, asked first): a create out of 5xx retries may have landed. Outbox
+    only: a `probe sync` folder keeps its writes, since `--project` refiles its create."""
+    cause = _find_refused_create(journal, ref)
+    if cause is None:
+        return
+    if client is not None and (str(journal.dir), ref[len(LOCAL_PREFIX) :]) not in _ANSWERED_NO_RUN:
+        return  # Probe has not said the run does not exist: the caller waits
+    raise RunNeverCreated(f"run {ref} {NEVER_CREATED} ({cause}). {what}.", ref)
+
+
+def _find_refused_create(journal: Journal, ref: str) -> str | None:
+    """The cause of ``ref``'s create in failed/, or None."""
+    letters = _read_letters(journal).values()
+    return next((error or "refused" for _t, run_ref, is_create, error, _w in letters if is_create and run_ref == ref),
+                None)
+
+
+def _move_back_letters_waiting_for(journal: Journal, ref: str) -> None:
+    """``ref`` landed (its create retried, M1): every letter set aside waiting for it (`WAITS_FOR_RUN_KEY`) goes back
+    to the queue now, in order, whatever run it is for: its own writes, a child's create (whose landing then brings
+    its own writes), a write naming it. Not at auto-retry's backoff (up to 24 h). Best effort: the create landed."""
+    try:
+        if read_manifest(journal.dir) is None and any(
+            waits == ref for *_rest, waits in _read_letters(journal).values()
+        ):
+            journal.retry_failed(waits_for_run=ref)
+    except OSError:
+        pass  # auto-retry still brings them
+
+
+def _read_letters(journal: Journal) -> dict[str, tuple[int, str, bool, str, str | None]]:
+    """failed/'s letters as (mtime_ns, run_ref, is a create, last_error, waits for run), reading only those not read
+    as they are now: a name gone (retried, discarded) is dropped, a new or rewritten one read."""
+    try:
+        with os.scandir(journal.failed_dir) as entries:
+            stamps = {e.name: e.stat().st_mtime_ns for e in entries if e.name.endswith(".json")}
+    except OSError:
+        return {}
+    read = _LETTERS_READ.setdefault(str(journal.dir), {})
+    for gone in read.keys() - stamps.keys():
+        read.pop(gone, None)
+    for name, stamp in stamps.items():
+        if name in read and read[name][0] == stamp:
+            continue
+        try:
+            op = json.loads((journal.failed_dir / name).read_text())
+        except (OSError, ValueError):
+            read.pop(name, None)
+            continue  # read again next time
+        if isinstance(op, dict):
+            waits = op.get(WAITS_FOR_RUN_KEY)
+            read[name] = (stamp, str(op.get("run_ref")), op.get("kind") in CREATE_KINDS, str(op.get("last_error") or ""),
+                          waits if isinstance(waits, str) else None)
+    return read
+
+
+def _bind_run_fields(journal: Journal, client: Client | None, body: Any, parent: dict | None = None) -> Any:
+    """``body`` with the fields that name ANOTHER run (a child's `parent_run_id`, a fork's `foreign_keys.fork_of`)
+    bound to that run's id: a deferred run's `local:<key>`, or the parent ref a deferred child was opened under
+    (``parent``: ``{"ref", "id"}``, recorded when its create was delivered; a slug, D4). Free text (a log line, a
+    config value, a note) is never read as a run. Raises OfflineRunNotCreated while a named run has no id."""
+    if not isinstance(body, dict):
+        return body
+    out = dict(body)
+    if isinstance(out.get("parent_run_id"), str):
+        out["parent_run_id"] = _bind_run_ref(journal, client, out["parent_run_id"], parent)
+    keys = out.get("foreign_keys")
+    if isinstance(keys, dict) and isinstance(keys.get("fork_of"), str):
+        out["foreign_keys"] = {**keys, "fork_of": _bind_run_ref(journal, client, keys["fork_of"], parent)}
+    return out
+
+
+def _bind_run_ref(journal: Journal, client: Client | None, ref: str, parent: dict | None = None) -> str:
+    """The server id of the run ``ref`` names, when it is a deferred run's `local:<key>` or the recorded parent ref;
+    any other ref as it is. Raises OfflineRunNotCreated while that `local:` run has no id: the op waits for it."""
+    if parent and parent.get("id") and ref == parent.get("ref"):
+        return str(parent["id"])
+    if not _LOCAL_RUN_REF.fullmatch(ref):
+        return ref
+    key = ref[len(LOCAL_PREFIX) :]
+    entry = read_mapping(journal.dir).get(key)
+    if (not entry or not entry.get("id")) and client is not None:
+        entry = _fetch_created_run(journal, client, key)
+    if (not entry or not entry.get("id")) and read_manifest(journal.dir) is None:
+        # A child of a refused deferred run, or a write naming one, never waits for it either.
+        _raise_if_create_refused(journal, client, ref, "What names it is set aside with it")
+    if not entry or not entry.get("id"):
+        raise errors.OfflineRunNotCreated(
+            f"this write names run {ref}, which is not on the server yet: it waits for that run's create"
+        )
+    return str(entry["id"])
+
+
+def _fetch_created_run(journal: Journal, client: Client, key: str) -> dict | None:
+    """The run a create under ``key`` made, asked of the server at most once per `LOOKUP_RECHECK_SECONDS` while
+    it has none, and recorded beside the queue. A rank on another node holds `local:<key>` from rank 0's broadcast
+    and no copy of the queue whose create made it (E8). Any failure reads as "not yet": the op waits, uncharged."""
+    asked = (str(journal.dir), key)
+    last = _LOOKED_UP.get(asked)
+    if last is not None and time.monotonic() - last < LOOKUP_RECHECK_SECONDS:
+        return None
+    try:
+        row = client.transport.get(f"/v1/runs/by-creation-key/{key}")
+    except errors.NotFoundError:
+        row = None  # Probe answered: no run has this key
+    except errors.RosError:
+        _LOOKED_UP[asked] = time.monotonic()
+        return None
+    run_id = row.get("id") if isinstance(row, dict) else None
+    if not run_id:
+        _LOOKED_UP[asked] = time.monotonic()
+        _ANSWERED_NO_RUN.add(asked)
+        return None
+    _LOOKED_UP.pop(asked, None)
+    _ANSWERED_NO_RUN.discard(asked)
+    _write_mapping(journal.dir, key, str(run_id), via="lookup")
+    return {"id": str(run_id)}
 
 
 def _replace(value: Any, old: str, new: str) -> Any:
@@ -65,14 +225,24 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
         raise errors.ValidationError(f"offline create op {op.get('op_id')} has no creation_key", status=422)
     known = read_mapping(journal.dir).get(key)
     if known and known.get("id"):
+        # Replayed after a crash between the mapping and the requeue below: requeue now.
+        _move_back_letters_waiting_for(journal, local_ref(key))
         return {"id": known["id"]}
     kept = create.get("request")
     via = "offline"
     _settle_stage(client, op, op_path)
+    parent = None
     try:
-        path = create.get("path") or _home_path(client, create, key)
+        if create.get("home_of_run"):
+            # A deferred `run child`/`run fork` (T9.8): its parent is read now, as typed (an id, a slug, D4, or a
+            # deferred run's `local:<key>`, which waits for that run's create).
+            path, parent = _fetch_parent_home(client, create, key, journal)
+            create["body"] = {**(create.get("body") or {}), "parent_run_id": parent["id"]}
+        else:
+            create["body"] = _bind_run_fields(journal, client, create.get("body"))
+            path = create.get("path") or _home_path(client, create, key, journal, op_id=op.get("op_id"))
         if path == UNFILED_CREATE_PATH:
-            raise _no_home(key)
+            raise _no_home(key, journal, op_id=op.get("op_id"))
         try:
             row = _create_with_policy(client, path, create)
         except errors.RosError as gone:
@@ -83,8 +253,13 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
                 raise
             raise errors.ValidationError(
                 f"offline run {local_ref(key)} was recorded for a project or experiment "
-                f"that is gone from this server ({gone}). File it somewhere that exists: "
-                "`probe sync <its folder> --project <slug>` (and `--experiment <slug>`).",
+                f"that is gone from this server ({gone}). " + _get_refile_text(
+                    journal, "File it somewhere that exists: `probe sync <its folder> --project <slug>` (and "
+                    "`--experiment <slug>`).",
+                    # Its queued path holds the gone home's id: a new one of the same slug is another home.
+                    "If it is in the trash, restore it (Probe support can, for 30 days), then `probe outbox retry`; "
+                    f"else {_get_discard_text(op.get('op_id'))}",
+                ),
                 status=422,
             ) from gone
     except errors.ValidationError as exc:
@@ -102,7 +277,12 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
                 status=422,
             ) from again
         via = "online"
-    _write_mapping(journal.dir, key, row["id"], via=via)
+    if parent is not None:
+        # The ref the child was opened under, for its own later writes (a fork's `fork_of`, `_bind_run_fields`).
+        _write_mapping(journal.dir, key, row["id"], via=via, parent={"ref": create["home_of_run"], "id": parent["id"]})
+    else:
+        _write_mapping(journal.dir, key, row["id"], via=via)
+    _move_back_letters_waiting_for(journal, local_ref(key))
     warn_if_stage_not_applied((create.get("body") or {}).get("stage"), row)
     return row
 
@@ -138,16 +318,37 @@ def _post(client: Client, path: str, body: dict) -> dict:
 UNFILED_CREATE_PATH = "/v1/runs"
 
 
-def _no_home(key: str) -> errors.ValidationError:
+def _no_home(key: str, journal: Journal | None = None, *, op_id: str | None = None) -> errors.ValidationError:
     """An older CLI queued this create with no project: refused here, refiled by the researcher."""
     return errors.ValidationError(
         f"offline run {local_ref(key)} was recorded with no project, and every run needs one. "
-        "File it: `probe sync <its folder> --project <slug>` (and `--experiment <slug>`).",
+        + _get_refile_text(
+            journal, "File it: `probe sync <its folder> --project <slug>` (and `--experiment <slug>`).",
+            f"A run waiting in the outbox cannot be refiled: {_get_discard_text(op_id)}",
+        ),
         status=422,
     )
 
 
-def _home_path(client: Client, create: dict, key: str) -> str:
+#: A refused deferred run's fix (M2): it waits in the outbox, which no `--project` refiles.
+CREATE_HOME_TEXT = (
+    "Create the project or experiment it names (`probe project create <slug>`, `probe experiment create <slug> "
+    "--question \"<the question it answers>\"`), then `probe outbox retry` sends it and what it recorded."
+)
+
+
+def _get_discard_text(op_id: str | None) -> str:
+    """The command that drops a refused create waiting in the outbox (its writes, set aside with it, stay there)."""
+    return f"`probe outbox discard {op_id or '<op id>'}` drops it."
+
+
+def _get_refile_text(journal: Journal | None, sync_fix: str, outbox_fix: str = CREATE_HOME_TEXT) -> str:
+    """How to fix a refused create's home: ``sync_fix`` for a `probe sync` folder (`--project` refiles it), else
+    ``outbox_fix`` for a run waiting in the outbox (T9.8), whose home cannot be changed."""
+    return outbox_fix if journal is not None and read_manifest(journal.dir) is None else sync_fix
+
+
+def _home_path(client: Client, create: dict, key: str, journal: Journal | None = None, *, op_id: str | None = None) -> str:
     project, experiment = create.get("project"), create.get("experiment")
     question = create.get("question")
     if not project and not experiment:
@@ -180,8 +381,11 @@ def _home_path(client: Client, create: dict, key: str) -> str:
                 # As online (`_resolve_run_experiment`): never filed in another project unsaid.
                 raise errors.ValidationError(
                     f"offline run {local_ref(key)} was recorded for experiment {experiment!r} in project "
-                    f"{project!r}, but that experiment is in another project. File it: "
-                    "`probe sync --project <slug>` (and `--experiment <slug>`).",
+                    f"{project!r}, but that experiment is in another project. " + _get_refile_text(
+                        journal, "File it: `probe sync --project <slug>` (and `--experiment <slug>`).",
+                        f"`probe experiment move {experiment} --to {project}` files the experiment there (its runs "
+                        f"move with it), then `probe outbox retry`; else {_get_discard_text(op_id)}",
+                    ),
                     status=422,
                 )
             # The experiment API's run create: under the project it is filed
@@ -192,10 +396,40 @@ def _home_path(client: Client, create: dict, key: str) -> str:
         where = f"project {project!r}" + (f", experiment {experiment!r}" if experiment else "")
         raise errors.ValidationError(
             f"offline run {local_ref(key)} was recorded for {where}, which does not exist "
-            f"on this server ({exc}). File it somewhere that does: "
-            "`probe sync --project <slug>` (and `--experiment <slug>`).",
+            f"on this server ({exc}). "
+            + _get_refile_text(journal, "File it somewhere that does: `probe sync --project <slug>` (and "
+                               "`--experiment <slug>`)."),
             status=422,
         ) from exc
+
+
+def _fetch_parent_home(client: Client, create: dict, key: str, journal: Journal) -> tuple[str, dict]:
+    """Where a deferred `run child`/`run fork` goes, and its parent's row: the parent's experiment, else its
+    project, read now that Probe answers (T9.8). The parent as typed: an id, a slug or petname (D4: the run read
+    resolves it), or a deferred run's `local:<key>`. A parent gone or unfiled is a refusal naming it."""
+    from urllib.parse import quote
+
+    parent = _bind_run_ref(journal, client, str(create["home_of_run"]))
+    try:
+        row = client.transport.get(f"/v1/runs/{quote(parent, safe=':')}") or {}
+    except errors.NotFoundError as exc:
+        raise errors.ValidationError(
+            f"run {local_ref(key)} was opened under run {parent}, which is not on this server ({exc})", status=422
+        ) from exc
+    if not row.get("id"):
+        raise errors.ValidationError(f"run {local_ref(key)}: its parent {parent} could not be read", status=422)
+    if row.get("experiment_id"):
+        # As online (`run child`, `fork_run`): the parent row names where its experiment is filed.
+        project_id = row.get("project_id") or client.resolve_or_raise("experiment", f"id:{row['experiment_id']}")[
+            "project_id"
+        ]
+        return f"/v1/projects/{project_id}/experiments/{row['experiment_id']}/runs", row
+    if row.get("project_id"):
+        return f"/v1/projects/{row['project_id']}/runs", row
+    raise errors.ValidationError(
+        f"run {local_ref(key)} was opened under run {parent}, which is filed nowhere: move that run into a project",
+        status=422,
+    )
 
 
 def _create_with_policy(client: Client, path: str, create: dict) -> dict:
@@ -218,7 +452,7 @@ def _create_with_policy(client: Client, path: str, create: dict) -> dict:
         retry = dict(
             body,
             external_id=f"{base}-r{n}",
-            creation_key=hashlib.sha256(f"{create['creation_key']}:r{n}".encode()).hexdigest()[:32],
+            creation_key=get_retry_creation_key(str(create["creation_key"]), n),
         )
         if incumbent:
             retry.update(
@@ -231,6 +465,13 @@ def _create_with_policy(client: Client, path: str, create: dict) -> dict:
         _mark_supersede(client, row, incumbent, n)
         return row
     raise errors.ConflictError(f"{ref}: no free retry slot for {base!r} after 5 attempts")
+
+
+def get_retry_creation_key(creation_key: str, slot: int) -> str:
+    """The key supersede slot ``slot`` (2..6) creates under: derived, so a re-sync replays the same run. The server's
+    `GET /v1/runs/by-creation-key/{key}` answers these for the base key (`get_superseding_creation_keys`); both sides
+    pin the same values in their tests."""
+    return hashlib.sha256(f"{creation_key}:r{slot}".encode()).hexdigest()[:32]
 
 
 def _conflict_message(client: Client, ref: str, base: str | None, conflict: errors.ConflictError) -> str:
@@ -278,5 +519,6 @@ def _mark_supersede(client: Client, row: dict, incumbent: str | None, attempt: i
             f"(retry_of, the incumbent's `superseded` tag) was not recorded: {exc}"
         )
 from probe.sdk.values.stage_key import PLAN_STAGES_FEATURE, warn_if_stage_not_applied, warn_stage_once  # noqa: E402 -- pieces need each other
-from probe.sdk.delivery.offline.offline import LOCAL_PREFIX, local_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.offline.queue import _write_mapping, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.offline.offline import CREATE_KINDS, LOCAL_PREFIX, local_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.offline.queue import _write_mapping, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

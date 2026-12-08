@@ -1,19 +1,20 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from nominal_api import (
     api,
     ingest_api,
-    scout_catalog,
     scout_checks_api,
     scout_notebook_api,
     scout_template_api,
     scout_video_api,
 )
 
+from nominal._utils.iterator_tools import batched
 from nominal.core._checklist_types import Priority
 from nominal.core._event_types import EventType, SearchEventOriginType
 from nominal.core._utils.api_tools import rid_from_instance_or_string
@@ -22,6 +23,7 @@ from nominal.core._utils.properties import check_property_value
 from nominal.protos.asset.v2 import asset_pb2
 from nominal.protos.authentication.users.v1 import users_pb2
 from nominal.protos.authorization.markings.v1 import markings_pb2
+from nominal.protos.datasets.v1 import dataset_files_pb2, datasets_pb2
 from nominal.protos.event.v2 import event_pb2
 from nominal.protos.registry.v2 import registry_pb2
 from nominal.protos.run.v1 import run_service_pb2
@@ -34,6 +36,13 @@ if TYPE_CHECKING:
     from nominal.core.dataset import Dataset
     from nominal.core.ingestion_job import IngestionJobStatus
     from nominal.core.user import User
+
+
+logger = logging.getLogger(__name__)
+
+_QueryT = TypeVar("_QueryT")
+_MAX_DATASET_QUERY_CHILDREN = 100
+_MAX_TAGS_PER_FILE_FILTER = 100
 
 
 class AssetMatch(Enum):
@@ -83,23 +92,16 @@ def _numeric_equality(name: str, value: float) -> types_pb2.NumericPropertyPredi
     return types_pb2.NumericPropertyPredicate(name=name, operator=types_pb2.EQ, value=value)
 
 
-def _backfill_dataset_archive_query_clause(archive_status: ArchiveStatusFilter) -> scout_catalog.SearchDatasetsQuery:
-    # TODO(drake): remove once search datasets endpoint takes modern archive status flag
-    # SearchDatasetsRequest has no archived_statuses field; filter via query.
-    # ANY uses an explicit OR to avoid relying on server defaults when no clause is present.
+def _backfill_dataset_archive_query_clause(archive_status: ArchiveStatusFilter) -> datasets_pb2.DatasetQuery:
     match archive_status:
         case ArchiveStatusFilter.NOT_ARCHIVED:
-            return scout_catalog.SearchDatasetsQuery(archive_status=False)
+            return datasets_pb2.DatasetQuery(is_archived=False)
         case ArchiveStatusFilter.ARCHIVED:
-            return scout_catalog.SearchDatasetsQuery(archive_status=True)
+            return datasets_pb2.DatasetQuery(is_archived=True)
         case ArchiveStatusFilter.ANY:
-            return scout_catalog.SearchDatasetsQuery(
-                or_=[
-                    scout_catalog.SearchDatasetsQuery(archive_status=True),
-                    scout_catalog.SearchDatasetsQuery(archive_status=False),
-                ]
-            )
-
+            # An explicit OR avoids relying on server defaults for an absent archive filter.
+            states = [datasets_pb2.DatasetQuery(is_archived=True), datasets_pb2.DatasetQuery(is_archived=False)]
+            return datasets_pb2.DatasetQuery(**{"or": datasets_pb2.DatasetQueryList(queries=states)})  # type: ignore[arg-type]
     raise ValueError(f"Unexpected archive status for dataset search: {archive_status}")
 
 
@@ -359,23 +361,48 @@ def create_search_checklists_query(
     return scout_checks_api.ChecklistSearchQuery(and_=queries)
 
 
+def _bounded_conjunction(clauses: Sequence[_QueryT], make_and: Callable[[Sequence[_QueryT]], _QueryT]) -> _QueryT:
+    """Join nonempty clauses within the 100-child limit shared by DatasetQueryList and DatasetFileQueryList."""
+    while len(clauses) > _MAX_DATASET_QUERY_CHILDREN:
+        clauses = [make_and(group) for group in batched(clauses, _MAX_DATASET_QUERY_CHILDREN)]
+    return make_and(clauses)
+
+
 def create_search_dataset_files_query(
     start: str | datetime | IntegralNanosecondsUTC | None = None,
     end: str | datetime | IntegralNanosecondsUTC | None = None,
     file_tags: Mapping[str, str] | None = None,
-) -> scout_catalog.SearchDatasetFilesQuery:
-    queries = []
-    if start is not None or end is not None:
-        range_start = None if start is None else _SecondsNanos.from_flexible(start).to_scout_catalog()
-        range_end = None if end is None else _SecondsNanos.from_flexible(end).to_scout_catalog()
-        queries.append(
-            scout_catalog.SearchDatasetFilesQuery(
-                time_range=scout_catalog.TimeRangeFilter(start=range_start, end=range_end)
-            )
+) -> dataset_files_pb2.DatasetFileQuery:
+    time_range = dataset_files_pb2.TimeRangeFilter()
+    if start is not None:
+        time_range.start.seconds = _SecondsNanos.from_flexible(start).to_whole_seconds()
+    if end is not None:
+        time_range.end.seconds = _SecondsNanos.from_flexible(end).to_whole_seconds()
+
+    # With no filters, an unbounded range matches all files, including those without bounds.
+    range_query = dataset_files_pb2.DatasetFileQuery(data_time_range=time_range)
+    if not file_tags:
+        return range_query
+    if len(file_tags) > _MAX_TAGS_PER_FILE_FILTER:
+        logger.warning(
+            "Splitting %d dataset-file search tags into filters of up to %d tags each.",
+            len(file_tags),
+            _MAX_TAGS_PER_FILE_FILTER,
         )
-    if file_tags is not None:
-        queries.append(scout_catalog.SearchDatasetFilesQuery(file_tags=dict(file_tags)))
-    return scout_catalog.SearchDatasetFilesQuery(and_=queries)
+    clauses = [range_query] if start is not None or end is not None else []
+    for group in batched(file_tags.items(), _MAX_TAGS_PER_FILE_FILTER):
+        clauses.append(
+            dataset_files_pb2.DatasetFileQuery(additional_file_tags=dataset_files_pb2.FileTagFilter(tags=dict(group)))
+        )
+
+    if len(clauses) == 1:
+        return clauses[0]
+    return _bounded_conjunction(
+        clauses,
+        lambda children: dataset_files_pb2.DatasetFileQuery(
+            **{"and": dataset_files_pb2.DatasetFileQueryList(queries=children)}  # type: ignore[arg-type]
+        ),
+    )
 
 
 def create_search_datasets_query(
@@ -387,47 +414,39 @@ def create_search_datasets_query(
     ingested_after_inclusive: str | datetime | IntegralNanosecondsUTC | None = None,
     workspace_rid: str | None = None,
     archive_status: ArchiveStatusFilter = ArchiveStatusFilter.NOT_ARCHIVED,
-) -> scout_catalog.SearchDatasetsQuery:
+) -> datasets_pb2.DatasetQuery:
     queries = [_backfill_dataset_archive_query_clause(archive_status)]
     if search_text is not None:
-        queries.append(scout_catalog.SearchDatasetsQuery(search_text=search_text))
-
+        queries.append(datasets_pb2.DatasetQuery(search_text=search_text))
     if exact_match is not None:
-        queries.append(scout_catalog.SearchDatasetsQuery(exact_match=exact_match))
-
+        queries.append(datasets_pb2.DatasetQuery(exact_name=exact_match))
     if labels is not None:
-        for label in labels:
-            queries.append(scout_catalog.SearchDatasetsQuery(label=label))
-
+        queries.extend(datasets_pb2.DatasetQuery(label=label) for label in labels)
     if properties is not None:
         for name, value in properties.items():
             match check_property_value(value, name=name):
                 case str() as text:
-                    queries.append(scout_catalog.SearchDatasetsQuery(properties=api.Property(name=name, value=text)))
+                    queries.append(datasets_pb2.DatasetQuery(property=types_pb2.Property(name=name, value=text)))
                 case float() as number:
-                    predicate = api.NumericPropertyPredicate(
-                        name=name, operator=api.PropertyComparisonOperator.EQ, value=number
-                    )
-                    queries.append(scout_catalog.SearchDatasetsQuery(numeric_property=predicate))
-
+                    queries.append(datasets_pb2.DatasetQuery(numeric_property=_numeric_equality(name, number)))
     if ingested_before_inclusive is not None:
-        queries.append(
-            scout_catalog.SearchDatasetsQuery(
-                ingested_before_inclusive=_SecondsNanos.from_flexible(ingested_before_inclusive).to_iso8601()
-            )
-        )
-
+        timestamp = _SecondsNanos.from_flexible(ingested_before_inclusive).to_google_timestamp()
+        queries.append(datasets_pb2.DatasetQuery(created_at_or_before=timestamp))
     if ingested_after_inclusive is not None:
-        queries.append(
-            scout_catalog.SearchDatasetsQuery(
-                ingested_after_inclusive=_SecondsNanos.from_flexible(ingested_after_inclusive).to_iso8601()
-            )
-        )
-
+        timestamp = _SecondsNanos.from_flexible(ingested_after_inclusive).to_google_timestamp()
+        queries.append(datasets_pb2.DatasetQuery(created_at_or_after=timestamp))
     if workspace_rid is not None:
-        queries.append(scout_catalog.SearchDatasetsQuery(workspace=workspace_rid))
-
-    return scout_catalog.SearchDatasetsQuery(and_=queries)
+        queries.append(datasets_pb2.DatasetQuery(workspace_rid=workspace_rid))
+    if len(queries) > _MAX_DATASET_QUERY_CHILDREN:
+        logger.warning(
+            "Splitting %d dataset search clauses into groups of up to %d.", len(queries), _MAX_DATASET_QUERY_CHILDREN
+        )
+    return _bounded_conjunction(
+        queries,
+        lambda children: datasets_pb2.DatasetQuery(
+            **{"and": datasets_pb2.DatasetQueryList(queries=children)}  # type: ignore[arg-type]
+        ),
+    )
 
 
 def create_search_runs_query(  # noqa: PLR0912

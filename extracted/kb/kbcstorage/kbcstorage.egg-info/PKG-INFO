@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: kbcstorage
-Version: 0.12.0
+Version: 0.12.1
 Summary: Client for Keboola Storage API
 Author-email: Keboola <developers@keboola.com>
 License: MIT License

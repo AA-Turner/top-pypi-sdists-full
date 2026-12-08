@@ -185,26 +185,51 @@ def _at_exit(callback: Callable[[], None]) -> None:
 
 
 def _attach(client: Any, run_id: str, write_epoch: int | None, rank: int) -> Any:
-    """The lease-only handle, or None when the server takes no leases."""
-    if not client.supports_feature(LEASES_FEATURE):
-        log.debug("probe: rank %s: the server takes no writer leases; this rank holds none", rank)
-        return None
+    """The lease-only handle, or None when the server takes no leases. When Probe does not answer (or rank 0's run
+    still waits in its outbox, `local:<key>`), the handle is built with no request and its lease registers on a
+    thread once Probe answers (T9.8, A16): this rank's log is kept either way."""
+    from probe.sdk.client import LOCAL_RUN_PREFIX
+    from probe.sdk.delivery.sender.resend_rule import is_queueable
+
+    if str(run_id).startswith(LOCAL_RUN_PREFIX):
+        return _attach_without_request(client, run_id, write_epoch, rank)
+    try:
+        return _attach_now(client, run_id, write_epoch, rank)
+    except Exception as exc:
+        if not is_queueable(exc):
+            raise
+        log.debug("probe: rank %s: Probe did not answer the attach (%s); attaching with no request", rank, exc)
+        return _attach_without_request(client, run_id, write_epoch, rank)
+
+
+def _make_rank_writer(rank: int) -> dict:
     from probe.sdk.client.resources.runs.reopen.conflict import _writer_lease
 
-    session_id = str(uuid.uuid4())
     # Rank fields from the launcher's environment, as rank 0's own lease reads
     # them, so the two count rank slots the same way. A launcher that sets no
     # RANK (Lightning's own, `ddp_spawn`) leaves both without: this rank then
     # names its rank but no world size, since a declared size would make the
     # server wait for a slot 0 that rank 0's lease never names.
-    writer = _writer_lease("rank", session_id)
+    writer = _writer_lease("rank", str(uuid.uuid4()))
     writer.setdefault("rank", int(rank))
+    return writer
+
+
+def _attach_without_request(client: Any, run_id: str, write_epoch: int | None, rank: int) -> Any:
+    return client.attach_run_without_request(run_id, write_epoch=write_epoch, writer=_make_rank_writer(rank))
+
+
+def _attach_now(client: Any, run_id: str, write_epoch: int | None, rank: int) -> Any:
+    if not client.supports_feature(LEASES_FEATURE):
+        log.debug("probe: rank %s: the server takes no writer leases; this rank holds none", rank)
+        return None
+    writer = _make_rank_writer(rank)
     handle = client.attach_run(
         run_id,
         heartbeat=True,
         attached=True,
         write_epoch=write_epoch,
-        session_id=session_id,
+        session_id=writer["session_id"],
         writer=writer,
     )
     # One rank's ending is not the run's: on a run that is not on leases (an

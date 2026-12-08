@@ -133,6 +133,11 @@ aggregate_decision_history:
   org_id: wildcard
   ws_id: wildcard
   env: wildcard
+redacted_decision_history:
+  # read: can query decision history with redacted keys filtered out (Insights explore)
+  org_id: wildcard
+  ws_id: wildcard
+  env: wildcard
 workspace_job:
   # write: can create, update, delete jobs
   org_id: wildcard

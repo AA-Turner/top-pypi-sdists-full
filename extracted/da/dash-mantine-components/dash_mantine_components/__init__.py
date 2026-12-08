@@ -53,7 +53,11 @@ async_resources = [
     "InlineCodeHighlight",
     "RichTextEditor",
     "Heatmap",
-    "FunnelChart"
+    "FunnelChart",
+    "Schedule",
+    "Lightbox",
+    "Carousel",
+    "CarouselSlide"
 ]
 async_chunks = [f"async-{async_resource}" for async_resource in async_resources]
 

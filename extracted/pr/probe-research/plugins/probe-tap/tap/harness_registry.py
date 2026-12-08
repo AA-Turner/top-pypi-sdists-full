@@ -110,11 +110,14 @@ DEFAULT_TRANSCRIPT_PATTERN = "**/*.jsonl"
 #: `{"hookSpecificOutput": {"additionalContext": ...}}`; Kimi Code reads
 #: `{"message": ...}` (it injects any other JSON as raw text); Cursor reads its own
 #: fields (`additional_context`, `followup_message`, `permission`), which the
-#: Probe service writes from the routes' Claude-shaped answer.
+#: Probe service writes from the routes' Claude-shaped answer. Antigravity reads strict
+#: protojson per event (`injectSteps`, `decision`): an unknown field drops the whole reply.
 HOOK_OUTPUT_CLAUDE_JSON = "claude-json"
 HOOK_OUTPUT_MESSAGE_JSON = "message-json"
 HOOK_OUTPUT_CURSOR_JSON = "cursor-json"
-HOOK_OUTPUTS = (HOOK_OUTPUT_CLAUDE_JSON, HOOK_OUTPUT_MESSAGE_JSON, HOOK_OUTPUT_CURSOR_JSON)
+HOOK_OUTPUT_ANTIGRAVITY_JSON = "antigravity-json"
+HOOK_OUTPUTS = (HOOK_OUTPUT_CLAUDE_JSON, HOOK_OUTPUT_MESSAGE_JSON, HOOK_OUTPUT_CURSOR_JSON,
+                HOOK_OUTPUT_ANTIGRAVITY_JSON)
 
 #: How Probe's read-only MCP reaches a harness (`mcp`): each kind has ONE
 #: credential resolver (`probe.cli.capabilities.MCP_RESOLVERS`), and
@@ -125,14 +128,18 @@ MCP_CONFIG_TOML = "config-toml"  # the agent's own config, bearer synced by the 
 MCP_EXTENSION_BRIDGE = "extension-bridge"  # the extension bridges MCP, or pi-mcp-adapter does (pi)
 MCP_PLUGIN_MANIFEST = "plugin-manifest"  # the plugin manifest's mcpServers, bearer header (Kimi Code)
 MCP_CURSOR_PLUGIN = "cursor-plugin"  # the installed Cursor plugin's mcpServers, bearer header (Cursor)
-MCP_KINDS = (MCP_PLUGIN_FILE, MCP_CONFIG_TOML, MCP_EXTENSION_BRIDGE, MCP_PLUGIN_MANIFEST, MCP_CURSOR_PLUGIN)
+MCP_ANTIGRAVITY_PLUGIN = "antigravity-plugin"  # the installed plugin's mcp_config.json, bearer header (Antigravity)
+MCP_KINDS = (MCP_PLUGIN_FILE, MCP_CONFIG_TOML, MCP_EXTENSION_BRIDGE, MCP_PLUGIN_MANIFEST, MCP_CURSOR_PLUGIN,
+             MCP_ANTIGRAVITY_PLUGIN)
 
 #: Where Probe's status-line segment goes (`statusline`), one writer each
 #: (`probe.cli.statusline`); `null` means the harness has no slot Probe uses.
 STATUSLINE_CLAUDE_SETTINGS = "claude-settings"  # ~/.claude/settings.json `statusLine`
 STATUSLINE_KIMI_TUI_TOML = "kimi-tui-toml"  # $KIMI_CODE_HOME/tui.toml `[status_line] command`
 STATUSLINE_CURSOR_CLI_CONFIG = "cursor-cli-config"  # the Cursor CLI's cli-config.json `statusLine`
-STATUSLINE_SLOTS = (STATUSLINE_CLAUDE_SETTINGS, STATUSLINE_KIMI_TUI_TOML, STATUSLINE_CURSOR_CLI_CONFIG)
+STATUSLINE_ANTIGRAVITY_SETTINGS = "antigravity-cli-settings"  # agy's antigravity-cli/settings.json `statusLine`
+STATUSLINE_SLOTS = (STATUSLINE_CLAUDE_SETTINGS, STATUSLINE_KIMI_TUI_TOML, STATUSLINE_CURSOR_CLI_CONFIG,
+                    STATUSLINE_ANTIGRAVITY_SETTINGS)
 
 #: What every hook-plugin harness's `plugin` object names.
 PLUGIN_KEYS = ("root_env", "manifest_dir", "marketplace", "marketplace_source")

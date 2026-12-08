@@ -272,6 +272,7 @@ fn given_attached_checks_when_a_claim_reports_observations_then_frozen_membershi
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "Attached check failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -281,7 +282,8 @@ fn given_attached_checks_when_a_claim_reports_observations_then_frozen_membershi
             }
             let runs = list_runs(store, (location, "development"), 10)
                 .await
-                .expect("runs");
+                .expect("runs")
+                .runs;
             assert_eq!(
                 runs[0].status, test_case.expected_status,
                 "{}",

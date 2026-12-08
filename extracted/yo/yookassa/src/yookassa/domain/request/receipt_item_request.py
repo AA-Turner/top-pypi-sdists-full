@@ -5,7 +5,7 @@ from decimal import Decimal
 from yookassa.domain.common import BaseObject
 from yookassa.domain.models.amount import Amount
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
-from yookassa.domain.models.receipt_data.mark_code_info import MarkCodeInfo
+from yookassa.domain.models.receipt_data.marking_code_info import MarkingCodeInfo
 from yookassa.domain.models.receipt_data.mark_quantity import MarkQuantity
 from yookassa.domain.models.receipt_data.receipt_item_supplier import ReceiptItemSupplier
 
@@ -352,7 +352,7 @@ class ReceiptItemRequest(BaseObject):
         Возвращает mark_code_info модели ReceiptItemRequest.
 
         :return: mark_code_info модели ReceiptItemRequest.
-        :rtype: MarkCodeInfo
+        :rtype: MarkingCodeInfo
         """
         return self.__mark_code_info
 
@@ -362,11 +362,11 @@ class ReceiptItemRequest(BaseObject):
         Устанавливает mark_code_info модели ReceiptItemRequest.
 
         :param value: mark_code_info модели ReceiptItemRequest.
-        :type value: MarkCodeInfo
+        :type value: MarkingCodeInfo
         """
         if isinstance(value, dict):
-            self.__mark_code_info = MarkCodeInfo(value)
-        elif isinstance(value, MarkCodeInfo):
+            self.__mark_code_info = MarkingCodeInfo(value)
+        elif isinstance(value, MarkingCodeInfo):
             self.__mark_code_info = value
         else:
             raise TypeError('Invalid mark_code_info data type in ReceiptItemRequest.mark_code_info')

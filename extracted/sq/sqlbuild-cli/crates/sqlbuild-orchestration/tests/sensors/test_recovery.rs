@@ -51,6 +51,8 @@ fn given_a_crashed_sensor_when_leadership_or_snapshot_changes_then_stale_results
                 .await
                 .expect("location");
             let mut input = snapshot(location);
+            input.documents.get_mut("triggers").expect("triggers")["health_orders"]["on_resume"] =
+                serde_json::json!("catch_up");
             publish_snapshot(store, &input)
                 .await
                 .expect("publish sensor");
@@ -118,6 +120,7 @@ fn given_a_crashed_sensor_when_leadership_or_snapshot_changes_then_stale_results
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("no stale runs")
+                    .runs
                     .is_empty()
             );
             change(store, trigger.trigger_id, TriggerChange::Pause).await;
@@ -138,7 +141,12 @@ fn given_a_crashed_sensor_when_leadership_or_snapshot_changes_then_stale_results
                     .expect("paused")
                     .is_none()
             );
-            change(store, trigger.trigger_id, TriggerChange::ResetDefault).await;
+            change(
+                store,
+                trigger.trigger_id,
+                TriggerChange::ResetDefault { resume: None },
+            )
+            .await;
             tokio::time::sleep(Duration::from_secs(1)).await;
             let current = begin_sensor_evaluation(store, &successor, (trigger.trigger_id, None))
                 .await
@@ -198,7 +206,12 @@ fn given_a_crashed_sensor_when_leadership_or_snapshot_changes_then_stale_results
                     reason: AbandonReason::Paused
                 }
             ));
-            change(store, trigger.trigger_id, TriggerChange::ResetDefault).await;
+            change(
+                store,
+                trigger.trigger_id,
+                TriggerChange::ResetDefault { resume: None },
+            )
+            .await;
             tokio::time::sleep(Duration::from_secs(1)).await;
             let delayed = begin_sensor_evaluation(store, &successor, (trigger.trigger_id, None))
                 .await
@@ -220,6 +233,7 @@ fn given_a_crashed_sensor_when_leadership_or_snapshot_changes_then_stale_results
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("deduplicated runs")
+                    .runs
                     .len(),
                 test_case.expected_runs + 1,
                 "{}: the replayed first event reuses its run; the second starts one",

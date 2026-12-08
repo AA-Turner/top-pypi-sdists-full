@@ -6,12 +6,12 @@ on:
 
 jobs:
   bench_compare:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       # The checked-out ref is the PR merged into main, so its first parent is the main it is
       # being compared against.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
       - name: Update Rust
@@ -35,7 +35,7 @@ jobs:
       - name: Annotate results
         run: .github/workflows/bench-annotate.sh
       - name: Upload comparison
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-comparison
           path: |

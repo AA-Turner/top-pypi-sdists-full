@@ -1,6 +1,6 @@
 [project]
 name = "ibm-secrets-manager-sdk"
-version = "2.2.0"
+version = "2.2.1"
 authors = [
     { name="IBM" }
 ]
@@ -44,7 +44,7 @@ dev = [
     "pytest-cov>=7.1.0,<7.2.0",
     "pytest-rerunfailures>=3.1",
     "responses>=0.23.3,<1.0.0",
-    "black>=26.10.1,<26.10.2",
+    "black>=26.12.0,<26.12.1",
 ]
 
 [build-system]
@@ -59,8 +59,8 @@ line-length = 120
 skip-string-normalization = true
 
 [tool.bumpversion]
-current_version = "2.2.0"
-commit = true
+current_version = "2.2.1"
+commit = false
 message = "Update version {current_version} -> {new_version}"
 
 [[tool.bumpversion.files]]

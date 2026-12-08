@@ -682,7 +682,10 @@ class TestRoundTrip(unittest.TestCase):
         failures = []
         for lang in FRACTION_WRITERS:
             for numerator, denominator in ((1, 21), (3, 25), (1, 100)):
-                text = spell(f"{numerator}/{denominator}", lang)[0].text
+                try:
+                    text = spell(f"{numerator}/{denominator}", lang)[0].text
+                except writer_module.UnsupportedFormError:
+                    continue  # a refused denominator is "not written", not a round-trip failure
                 found = [(m.text, Fraction(m.value)) for m in tag_numbers(text, lang)]
                 if found != [(text, Fraction(numerator, denominator))]:
                     failures.append((lang, numerator, denominator, text, found))
@@ -2685,6 +2688,12 @@ class TestPortugueseScales(unittest.TestCase):
         with self.assertRaises(ValueError):
             spell("1" + "0" * 69, "pt-BR", form="ordinal")
 
+    # https://github.com/TigreGotico/numtag/issues/738: the pt minus-word rule that blocks "a menos" drops the sign
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#738: «chegou a menos dez graus» loses the minus word")
+    def test_a_menos_dez_is_minus_ten(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("chegou a menos dez graus", "pt-BR")],
+                         [("menos dez", "-10")])
+
 
 class TestExtends(unittest.TestCase):
     def test_a_null_writer_drops_the_writer_of_the_base(self):
@@ -3563,5 +3572,447 @@ class TestSlovenian(unittest.TestCase):
                 for value in values:
                     for text in self.say(value, form, gender=gender):
                         if [(m.text, m.value, m.kind) for m in tag_numbers(text, "sl")] != [(text, str(value), kind)]:
+                            failures.append((form.value, gender, value, text))
+        self.assertEqual(failures[:5], [])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#742: a digit reading takes «cela» after every whole part")
+    def test_the_whole_word_of_a_digit_reading_takes_the_plural_category(self):
+        self.assertEqual(spell("3.5", "sl", decimals="digits")[0].text, "tri cele pet")
+
+
+class TestUkrainian(unittest.TestCase):
+    """Ukrainian (uk). The values are typed by hand from the Wiktionary Ukrainian sections of один, третій, тисяча and
+    мільйон, uk.wikipedia «Числівник» and the forms of CLDR RBNF uk (\"двохсотий\", \"двотисячний\", \"одна тисяча\"). The
+    apostrophe is U+02BC, as in CLDR."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "uk", form=form, **options)]
+
+    def ordinal(self, value, **options) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL, **options)
+
+    def test_0_to_20(self):
+        words = ["нуль", "один", "два", "три", "чотири", "пʼять", "шість", "сім", "вісім", "девʼять", "десять", "одинадцять",
+                 "дванадцять", "тринадцять", "чотирнадцять", "пʼятнадцять", "шістнадцять", "сімнадцять", "вісімнадцять",
+                 "девʼятнадцять", "двадцять"]
+        self.assertEqual([self.say(n)[0] for n in range(21)], words)
+
+    def test_the_tens_and_the_units_are_separate_words(self):
+        self.assertEqual([self.say(n)[0] for n in (21, 22, 30, 40, 50, 90, 99)],
+                         ["двадцять один", "двадцять два", "тридцять", "сорок", "пʼятдесят", "девʼяносто",
+                          "девʼяносто девʼять"])
+
+    def test_the_hundreds(self):
+        self.assertEqual([self.say(n)[0] for n in (100, 101, 200, 300, 400, 500, 900, 999)],
+                         ["сто", "сто один", "двісті", "триста", "чотириста", "пʼятсот", "девʼятсот",
+                          "девʼятсот девʼяносто девʼять"])
+
+    def test_the_thousand_takes_the_plural_category_of_its_count(self):
+        self.assertEqual([self.say(n)[0] for n in (1000, 1001, 2000, 4000, 5000, 11000, 12000, 21000, 22000, 100000)],
+                         ["одна тисяча", "одна тисяча один", "дві тисячі", "чотири тисячі", "пʼять тисяч",
+                          "одинадцять тисяч", "дванадцять тисяч", "двадцять одна тисяча", "двадцять дві тисячі",
+                          "сто тисяч"])
+
+    def test_a_scale_word_takes_the_plural_category_of_its_count(self):
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 2 * 10 ** 6, 5 * 10 ** 6, 21 * 10 ** 6, 10 ** 9, 3 * 10 ** 9,
+                                                   5 * 10 ** 9, 10 ** 12, 10 ** 15)],
+                         ["один мільйон", "два мільйони", "пʼять мільйонів", "двадцять один мільйон", "один мільярд",
+                          "три мільярди", "пʼять мільярдів", "один трильйон", "один квадрильйон"])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#741: the lexicon reads «більйон» as 10^12")
+    def test_bilion_is_a_milliard(self):
+        # СУМ-20, «більйон»: «Те саме, що мільярд.»
+        self.assertEqual([m.value for m in tag_numbers("два більйони", "uk")], ["2000000000"])
+
+    def test_the_scale_is_short(self):
+        # Кравчук, Янченко, «Математика 5» (2022), p. 31: «1 000 000 000 000 — один трильйон;»,
+        # «1 000 000 000 000 000 — один квадрильйон;»
+        self.assertEqual([self.say(10 ** 12)[0], self.say(10 ** 15)[0]], ["один трильйон", "один квадрильйон"])
+
+    def test_the_gender_changes_1_and_2(self):
+        self.assertEqual([self.say(n, gender="masculine")[0] for n in range(1, 5)], ["один", "два", "три", "чотири"])
+        self.assertEqual([self.say(n, gender="feminine")[0] for n in range(1, 5)], ["одна", "дві", "три", "чотири"])
+        self.assertEqual([self.say(n, gender="neuter")[0] for n in range(1, 5)], ["одне", "два", "три", "чотири"])
+        self.assertEqual([self.say(n, gender="feminine")[0] for n in (21, 22, 2000)],
+                         ["двадцять одна", "двадцять дві", "дві тисячі"])
+
+    def test_the_ordinal_stems(self):
+        self.assertEqual([self.ordinal(n)[0] for n in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20, 40, 90)],
+                         ["нульовий", "перший", "другий", "третій", "четвертий", "пʼятий", "шостий", "сьомий", "восьмий",
+                          "девʼятий", "десятий", "дванадцятий", "двадцятий", "сороковий", "девʼяностий"])
+
+    def test_only_the_last_word_of_an_ordinal_is_ordinal(self):
+        self.assertEqual([self.ordinal(n)[0] for n in (21, 101, 1001, 2023)],
+                         ["двадцять перший", "сто перший", "тисяча перший", "дві тисячі двадцять третій"])
+
+    def test_a_round_ordinal_is_one_word(self):
+        self.assertEqual([self.ordinal(n)[0] for n in (100, 200, 300, 400, 500, 600, 1000, 2000, 5000, 100000, 10 ** 6, 10 ** 9)],
+                         ["сотий", "двохсотий", "трьохсотий", "чотирьохсотий", "пʼятисотий", "шестисотий", "тисячний",
+                          "двотисячний", "пʼятитисячний", "стотисячний", "мільйонний", "мільярдний"])
+
+    def test_the_ordinal_has_the_endings_of_the_gender(self):
+        self.assertEqual([self.ordinal(n, gender="feminine")[0] for n in (1, 3, 90, 200)],
+                         ["перша", "третя", "девʼяноста", "двохсота"])
+        self.assertEqual([self.ordinal(n, gender="neuter")[0] for n in (1, 3, 40, 1000)],
+                         ["перше", "третє", "сорокове", "тисячне"])
+
+    def test_negative_decimal_and_fraction(self):
+        self.assertEqual([self.say(n)[0] for n in ("-5", "1.05", "2.5", "3/4", "1/2", "2/3")],
+                         ["мінус пʼять", "одна ціла пʼять сотих", "дві цілих пʼять десятих", "три четвертих",
+                          "одна друга", "дві третіх"])
+
+    def test_a_number_above_the_last_scale_word_is_refused(self):
+        for form in (SpokenForm.CARDINAL, SpokenForm.ORDINAL):
+            with self.assertRaises(ValueError):
+                spell("1000000000000000000", "uk", form=form)
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(1001)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 17), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for gender in (None, "masculine", "feminine", "neuter"):
+                for value in values:
+                    for text in self.say(value, form, gender=gender):
+                        if form is SpokenForm.ORDINAL and gender == "feminine" and text.endswith("девʼяноста"):
+                            continue  # the feminine ordinal of 90 is also the genitive of the cardinal: see the next test
+                        if [(m.text, m.value, m.kind) for m in tag_numbers(text, "uk")] != [(text, str(value), kind)]:
+                            failures.append((form.value, gender, value, text))
+        self.assertEqual(failures[:5], [])
+
+    def test_the_feminine_ordinal_of_90_reads_as_the_cardinal_it_is_a_homograph_of(self):
+        self.assertEqual(self.ordinal(90, gender="feminine"), ["девʼяноста"])
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("девʼяноста", "uk")],
+                         [("девʼяноста", "90", Kind.CARDINAL)])
+
+
+class TestBulgarian(unittest.TestCase):
+    """Bulgarian (bg). The values are typed by hand from the saved pages in Papers/Languages/Slavic/Bulgarian/: the ИБЕ
+    БАН «Числителни имена» answers (шестнайсет, шейсет, четиресети, двайсети, трийсет и шести, осемдесет и една хиляди
+    триста и два), bg.wikipedia «Числително име» (тридесет и три, хиляда сто тридесет и три, пет осми) and the
+    Wiktionary entries of един, два, двеста, четиристотин, хиляда and милион."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "bg", form=form, **options)]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#745: the whole part of a decimal is masculine")
+    def test_the_whole_part_of_a_decimal_agrees_with_tsyalo(self):
+        self.assertEqual(self.say("2.25")[0], "две цяло и двайсет и пет")
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#746: a bare scale ordinal reads as an ordinal")
+    def test_a_bare_scale_ordinal_is_an_adjective(self):
+        self.assertEqual(tag_numbers("София е милионен град с милионна армия", "bg"), [])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#744: «десет трети» reads as 13")
+    def test_ten_thirds_reads_back(self):
+        self.assertEqual([m.value for m in tag_numbers("десет трети", "bg")], ["10/3"])
+
+    def ordinal(self, value, **options) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL, **options)
+
+    def test_the_short_doublet_comes_first_and_the_long_one_is_a_variant(self):
+        # ИБЕ: «Официалният правописен речник препоръчва употребата на по-кратката форма: шестнайсет.»
+        self.assertEqual(self.say(16), ["шестнайсет", "шестнадесет"])
+        self.assertEqual(self.say(60), ["шейсет", "шестдесет"])
+        self.assertEqual(self.say(40), ["четиресет", "четиридесет"])
+        self.assertEqual(self.say(11), ["единайсет", "единадесет"])
+
+    def test_0_to_10(self):
+        self.assertEqual([self.say(n)[0] for n in range(11)],
+                         ["нула", "един", "два", "три", "четири", "пет", "шест", "седем", "осем", "девет", "десет"])
+
+    def test_the_joiner_stands_before_the_last_element(self):
+        # bg.wikipedia: «тридесет и три, сто тридесет и три, хиляда сто тридесет и три»
+        self.assertEqual([self.say(n)[1] for n in (33, 133, 1133)],
+                         ["тридесет и три", "сто тридесет и три", "хиляда сто тридесет и три"])
+        self.assertEqual([self.say(n)[0] for n in (33, 133, 1133)],
+                         ["трийсет и три", "сто трийсет и три", "хиляда сто трийсет и три"])
+
+    def test_the_count_of_a_thousand_is_feminine(self):
+        # ИБЕ: «осемдесет и една хиляди триста и два лева»
+        self.assertEqual(self.say(81302)[0], "осемдесет и една хиляди триста и два")
+        self.assertEqual([self.say(n)[0] for n in (1000, 2000, 3000)], ["хиляда", "две хиляди", "три хиляди"])
+
+    def test_the_hundreds(self):
+        # Wiktionary: «две́ста», «че́тиристотин»
+        self.assertEqual([self.say(n)[0] for n in (100, 200, 400)], ["сто", "двеста", "четиристотин"])
+
+    def test_a_million_takes_the_count_form_after_a_count_above_one(self):
+        # Wiktionary, «милион»: count form «милио́на»
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 2 * 10 ** 6)], ["един милион", "два милиона"])
+
+    def test_the_gender_changes_1_and_2(self):
+        # Wiktionary: «еди́н • (edín) m (feminine една́, neuter едно́)», «два • (dva) (feminine/neuter две)»
+        self.assertEqual([self.say(n, gender=g)[0] for g in ("masculine", "feminine", "neuter") for n in (1, 2)],
+                         ["един", "два", "една", "две", "едно", "две"])
+
+    def test_the_ordinals(self):
+        # ИБЕ: «1. (първи), 2. (втори), 3. (трети), 4. (четвърти), 5. (пети), 20. (двайсети), 36. (трийсет и шести)»
+        self.assertEqual([self.ordinal(n)[0] for n in (1, 2, 3, 4, 5, 20, 36)],
+                         ["първи", "втори", "трети", "четвърти", "пети", "двайсети", "трийсет и шести"])
+        # ИБЕ: «Правилната форма на числителното е четиресети»
+        self.assertEqual(self.ordinal(40), ["четиресети"])
+
+    def test_the_round_ordinals(self):
+        # Wiktionary: «двусто́тен», «четиристо́тен», «хи́ляден», «милио́нен»
+        self.assertEqual([self.ordinal(n)[0] for n in (200, 400, 1000, 10 ** 6)],
+                         ["двустотен", "четиристотен", "хиляден", "милионен"])
+
+    def test_the_fractions(self):
+        # bg.wikipedia: «5/8, чете се пет осми»; Wiktionary: «една́ вто́ра», «една́ хи́лядна»
+        self.assertEqual([self.say(f)[0] for f in ("5/8", "1/2", "1/1000")], ["пет осми", "една втора", "една хилядна"])
+
+    def test_the_parts_from_11_to_99(self):
+        # SILVER: no saved text prints these parts; they follow «пет осми» in the short doublet
+        self.assertEqual([self.say(f)[0] for f in ("1/11", "3/11", "7/20", "1/90")],
+                         ["една единайсета", "три единайсети", "седем двайсети", "една деветдесета"])
+        self.assertEqual([m.value for m in tag_numbers("една единайсета и три единайсети", "bg")], ["1/11", "3/11"])
+
+    def test_the_long_doublet_of_a_part_is_a_variant(self):
+        # ИБЕ: «Формите шестнайсет и шестнадесет са дублетни, т.е. и двата варианта са правилни.»
+        self.assertEqual(self.say("1/11"), ["една единайсета", "една единадесета"])
+        self.assertEqual(self.say("7/20"), ["седем двайсети", "седем двадесети"])
+        self.assertEqual([Fraction(m.value) for m in tag_numbers("една единадесета и три тридесети", "bg")],
+                         [Fraction(1, 11), Fraction(3, 30)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#756: a count of 0 or 1001 before a part does not read")
+    def test_a_count_of_zero_or_1001_reads_back(self):
+        self.assertEqual([m.value for m in tag_numbers("нула двайсети", "bg")], ["0"])
+
+    def test_an_ordinal_from_11_to_99_stays_an_ordinal(self):
+        for text, value in (("единайсета глава", "11"), ("единайсети век", "11"), ("в двайсети век", "20"),
+                            ("единадесета глава", "11"), ("тридесета годишнина", "30")):
+            self.assertEqual([(m.value, m.kind.name) for m in tag_numbers(text, "bg")], [(value, "ORDINAL")])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/21", "3/45", "3/2", "1/200"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "bg")
+
+    def test_the_minus_word(self):
+        self.assertEqual(self.say(-5)[0], "минус пет")
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(1001)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 17), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for gender in (None, "masculine", "feminine", "neuter"):
+                for value in values:
+                    if form is SpokenForm.ORDINAL and value == 0:
+                        continue  # the ordinal form starts at 1
+                    for text in self.say(value, form, gender=gender):
+                        if [(m.text, m.value, m.kind) for m in tag_numbers(text, "bg")] != [(text, str(value), kind)]:
+                            failures.append((form.value, gender, value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestCroatian(unittest.TestCase):
+    """Croatian (hr). The values are typed by hand from the saved pages in Papers/Languages/Slavic/Serbo-Croatian/: the
+    Školski rječnik hrvatskoga jezika (dvadeset jedan, dvjesto jedan, tisuću, tisuću jedan, dvije tisuće, pet tisuća, dva
+    milijuna, pet milijuna, dvije milijarde, nulti, tisućiti, šeststoti), the Hrvatski jezični portal (dvije, šeststo,
+    stoti, dvjestoti, milijunti, polovina, trećina, stotinka) and hr.wikipedia «Brojevi (vrsta riječi)» (sto pedeset
+    drugi, petsto sedamdeset sedmi)."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "hr", form=form, **options)]
+
+    def ordinal(self, value, **options) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL, **options)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#747: «dva cijela i pedeset» reads as two cardinals")
+    def test_a_decimal_with_the_whole_word_reads_back(self):
+        # HJP, «cio»: «[ jedno cijelo i dvadeset ; dva cijela i pedeset ]»
+        self.assertEqual([float(m.value) for m in tag_numbers("dva cijela i pedeset", "hr")], [2.5])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#748: «nula petina» reads as two mentions")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers(self.say("0/5")[0], "hr")], [("nula petina", "0")])
+
+    def test_the_unit_follows_the_ten_with_no_joiner(self):
+        # ŠR, «dvadeset»: «za jedan manji od broja dvadeset jedan»; «dvjesto»: «dvjesto jedan»
+        self.assertEqual(self.say(21), ["dvadeset jedan", "dvadeset i jedan"])
+        self.assertEqual(self.say(201)[0], "dvjesto jedan")
+
+    def test_0_to_10(self):
+        self.assertEqual([self.say(n)[0] for n in range(11)],
+                         ["nula", "jedan", "dva", "tri", "četiri", "pet", "šest", "sedam", "osam", "devet", "deset"])
+
+    def test_the_hundreds(self):
+        # ŠR: «dvjȅsto glav. br.», «sin. dvjesta zast.»; HJP: «šȇststo br. (glavni)»; hr.wikipedia: «900 – devetsto»
+        self.assertEqual([self.say(n)[0] for n in (200, 300, 500, 600, 900)],
+                         ["dvjesto", "tristo", "petsto", "šeststo", "devetsto"])
+
+    def test_the_thousands(self):
+        # ŠR: «tȉsuću glav. br. broj koji se obilježuje s 1000», «tisuću jedan», «dvije tisuće kuna ; pet tisuća uzvanika»
+        self.assertEqual([self.say(n)[0] for n in (1000, 1001, 2000, 5000)],
+                         ["tisuću", "tisuću jedan", "dvije tisuće", "pet tisuća"])
+
+    def test_the_scale_words_agree_with_the_count(self):
+        # ŠR: «dva milijuna kuna ; pet milijuna uzvanika», «dvije milijarde kuna»
+        self.assertEqual([self.say(n)[0] for n in (2 * 10 ** 6, 5 * 10 ** 6, 2 * 10 ** 9)],
+                         ["dva milijuna", "pet milijuna", "dvije milijarde"])
+
+    def test_the_gender_changes_1_and_2(self):
+        # HJP: «dvȉje ž br.»; CLDR hr: «1: jedna;», «1: jedno;»
+        self.assertEqual([self.say(n, gender=g)[0] for g in ("masculine", "feminine", "neuter") for n in (1, 2)],
+                         ["jedan", "dva", "jedna", "dvije", "jedno", "dva"])
+
+    def test_the_ordinals(self):
+        # hr.wikipedia: «sto pedeset drugi, petsto sedamdeset sedmi»; ŠR: «nȕltī», «tȉsućitī», «šȅststotī»;
+        # HJP: «stȏtī», «dvjȅstōtī», «milìjūntī»
+        self.assertEqual([self.ordinal(n)[0] for n in (152, 577, 0, 1000, 600, 100, 200, 10 ** 6)],
+                         ["sto pedeset drugi", "petsto sedamdeset sedmi", "nulti", "tisućiti", "šeststoti", "stoti",
+                          "dvjestoti", "milijunti"])
+
+    def test_the_ordinal_genders(self):
+        # ŠR, «nulti»: «ž. n ȕ ltā , s. n ȕ ltō»; HJP, «drugi»: «( drȕgā ž , drȕgo sr )»
+        self.assertEqual(self.ordinal(0, gender="feminine") + self.ordinal(0, gender="neuter"), ["nulta", "nulto"])
+        self.assertEqual(self.ordinal(2, gender="feminine") + self.ordinal(2, gender="neuter"), ["druga", "drugo"])
+
+    def test_the_fractions(self):
+        # HJP: «polòvina», «trećìna», «stòtīnka»; ŠR, «tisućiti»
+        self.assertEqual([self.say(f)[0] for f in ("1/2", "1/3", "1/100")],
+                         ["jedna polovina", "jedna trećina", "jedna stotinka"])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/11", "1/20", "1/200"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "hr")
+
+    def test_the_minus_word(self):
+        # ŠR, «minus»: «Izmjereno je ~ pet Celzijevih stupnjeva.»
+        self.assertEqual(self.say(-5)[0], "minus pet")
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(1001)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 17), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for gender in (None, "masculine", "feminine", "neuter"):
+                for value in values:
+                    for text in self.say(value, form, gender=gender):
+                        if [(m.text, m.value, m.kind) for m in tag_numbers(text, "hr")] != [(text, str(value), kind)]:
+                            failures.append((form.value, gender, value, text))
+        self.assertEqual(failures[:5], [])
+
+
+class TestSlovak(unittest.TestCase):
+    """Slovak (sk). The values are typed by hand from the saved pages in Papers/Languages/Slavic/: the Pravidlá
+    slovenského pravopisu, 2000 (dvadsaťsedem, stojeden, sedemstodvadsať, tisícpäť, sedemtisícdesať, tritisíc,
+    dvadsaťsedemtisíc, stoosemdesiatdvatisíc, sedemtisíc dvesto osemdesiattri, štyri milióny, päť miliónov, tri miliardy,
+    stodvadsiaty štvrtý, stoprvý, dvetisícdruhý, jedna tretina, dve pätiny) and the Morfológia slovenského jazyka, 1966
+    (jeden milión, dva milióny, desať miliónov, prvý … desiaty, dvadsiaty, stý, tisíci, nultý, miliónty, miliardtý,
+    dve šestiny, päť šestín, the pattern cudzí of tisíci) and Šrámeková, Kultúra slova 57(5), 2023 (dvojstý, dvestý,
+    dvojtisíci, dvetisíci, trojstý, štvorstý, trojtisíci, štvortisíci)."""
+
+    def say(self, value, form=SpokenForm.CARDINAL, **options) -> list[str]:
+        return [s.text for s in spell(str(value), "sk", form=form, **options)]
+
+    def ordinal(self, value, **options) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL, **options)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#757: the ordinal «tisíca» reads as the cardinal 1000")
+    def test_the_feminine_ordinal_of_1000_reads_back(self):
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("tisíca", "sk")], [("tisíca", "1000", Kind.ORDINAL)])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#753: «nula pätín» reads as the cardinal 0 only")
+    def test_a_fraction_with_the_count_zero_reads_back(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers(self.say("0/5")[0], "sk")], [("nula pätín", "0")])
+
+    def test_a_number_below_a_million_is_one_word(self):
+        # PSP: «pätnásť, dvadsaťsedem, stojeden, sedemstodvadsať, tisícpäť, sedemtisícdesať»
+        self.assertEqual([self.say(n)[0] for n in (15, 27, 101, 720, 1005, 7010)],
+                         ["pätnásť", "dvadsaťsedem", "stojeden", "sedemstodvadsať", "tisícpäť", "sedemtisícdesať"])
+
+    def test_the_variant_separates_the_groups(self):
+        # PSP: «7 283 – sedemtisíc dvesto osemdesiattri, 15 348 848 – pätnásť miliónov tristoštyridsaťosemtisíc osemsto
+        # štyridsaťosem»
+        self.assertEqual(self.say(7283), ["sedemtisícdvestoosemdesiattri", "sedemtisíc dvesto osemdesiattri"])
+        self.assertEqual(self.say(15348848)[1], "pätnásť miliónov tristoštyridsaťosemtisíc osemsto štyridsaťosem")
+
+    def test_0_to_10(self):
+        self.assertEqual([self.say(n)[0] for n in range(11)],
+                         ["nula", "jeden", "dva", "tri", "štyri", "päť", "šesť", "sedem", "osem", "deväť", "desať"])
+
+    def test_the_hundreds_and_thousands(self):
+        # PSP: «dvesto, sedemsto, tritisíc, dvadsaťsedemtisíc, stoosemdesiatdvatisíc», «tisícpäť», «dvetisícdruhý»
+        self.assertEqual([self.say(n)[0] for n in (200, 700, 1000, 2000, 3000, 27000, 182000)],
+                         ["dvesto", "sedemsto", "tisíc", "dvetisíc", "tritisíc", "dvadsaťsedemtisíc",
+                          "stoosemdesiatdvatisíc"])
+
+    def test_the_scale_words_agree_with_the_count(self):
+        # MSJ p. 329: «jeden milión, dva/tri/štyri milióny», «desať miliónov»; PSP: «štyri milióny, päť miliónov, tri
+        # miliardy, sedem biliónov»
+        self.assertEqual([self.say(n)[0] for n in (10 ** 6, 2 * 10 ** 6, 4 * 10 ** 6, 5 * 10 ** 6, 10 ** 7, 3 * 10 ** 9,
+                                                    7 * 10 ** 12)],
+                         ["jeden milión", "dva milióny", "štyri milióny", "päť miliónov", "desať miliónov",
+                          "tri miliardy", "sedem biliónov"])
+
+    def test_the_gender_changes_1_and_2(self):
+        # CLDR sk: «1: jedna;», «2: dve;», «1: jedno;», «2: dve;»
+        self.assertEqual([self.say(n, gender=g)[0] for g in ("masculine", "feminine", "neuter") for n in (1, 2)],
+                         ["jeden", "dva", "jedna", "dve", "jedno", "dve"])
+
+    def test_the_ordinals(self):
+        # MSJ p. 342: «prvý, druhý, tretí, štvrtý», «piaty, šiesty, siedmy, ôsmy, deviaty, desiaty, dvadsiaty», «stý»,
+        # «1000. — tisíci», «nultý, miliónty, miliardtý»
+        self.assertEqual([self.ordinal(n)[0] for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20)],
+                         ["prvý", "druhý", "tretí", "štvrtý", "piaty", "šiesty", "siedmy", "ôsmy", "deviaty", "desiaty",
+                          "dvadsiaty"])
+        self.assertEqual([self.ordinal(n)[0] for n in (0, 100, 1000, 10 ** 6, 10 ** 9)],
+                         ["nultý", "stý", "tisíci", "miliónty", "miliardtý"])
+
+    def test_the_codified_ordinal_of_200_and_2000_comes_first(self):
+        # Šrámeková 2023, p. 269: «dvojstý (kodifikované) – dvestý (nekodifikované)», «dvojtisíci (kodifikované) –
+        # dvetisíci (nekodifikované)»; p. 270: «dvojstý, dvojstého»
+        self.assertEqual(self.ordinal(200), ["dvojstý", "dvestý"])
+        self.assertEqual(self.ordinal(2000), ["dvojtisíci", "dvetisíci"])
+
+    def test_the_ordinals_of_300_400_3000_and_4000_follow_ondrus(self):
+        # Šrámeková 2023, p. 270, on Ondrus 1969: «trojstý, štvorstý, dvojtisíci, trojtisíci, štvortisíci»;
+        # p. 282: «trojstý – *tristý, štvorstý – *štyristý, trojtisíci – *tritisíci»
+        self.assertEqual([self.ordinal(n) for n in (300, 400, 3000, 4000)],
+                         [["trojstý", "tristý"], ["štvorstý", "štyristý"], ["trojtisíci", "tritisíci"],
+                          ["štvortisíci", "štyritisíci"]])
+
+    def test_the_compound_ordinals(self):
+        # PSP: «stodvadsiaty štvrtý účastník», «stoprvý, dvetisícdruhý»
+        self.assertEqual([self.ordinal(n)[0] for n in (124, 101, 2002)],
+                         ["stodvadsiaty štvrtý", "stoprvý", "dvetisícdruhý"])
+
+    def test_the_ordinal_genders(self):
+        # MSJ p. 342: «príponou -ý, -á, -é»; CLDR sk: «3: tretia;», «3: tretie;»
+        self.assertEqual(self.ordinal(1, gender="feminine") + self.ordinal(1, gender="neuter"), ["prvá", "prvé"])
+        self.assertEqual(self.ordinal(3, gender="feminine") + self.ordinal(3, gender="neuter"), ["tretia", "tretie"])
+        # MSJ p. 342: «(pri číslovke tisíci príponou -i, -a, -e)»; p. 226: «rýdzi — … — rýdza — rýdzu — rýdze»
+        self.assertEqual(self.ordinal(1000, gender="feminine") + self.ordinal(1000, gender="neuter"), ["tisíca", "tisíce"])
+
+    def test_the_fractions(self):
+        # PSP p. 66: «1/3 , 2/5 (jedna tretina, dve pätiny)»; MSJ p. 316: «dve šestiny a tri šestiny je päť šestín»
+        self.assertEqual([self.say(f)[0] for f in ("1/3", "2/5", "2/6", "5/6")],
+                         ["jedna tretina", "dve pätiny", "dve šestiny", "päť šestín"])
+
+    def test_a_denominator_with_no_word_is_refused(self):
+        for fraction in ("1/11", "1/20", "1/200", "2/2", "5/2"):
+            with self.assertRaises(writer_module.UnsupportedFormError):
+                spell(fraction, "sk")
+
+    def test_the_minus_word(self):
+        # CLDR sk: «-x: mínus >>;»
+        self.assertEqual(self.say(-5)[0], "mínus päť")
+
+    def test_every_spelling_reads_back(self):
+        values = list(range(1001)) + [10 ** 5, 123456, 10 ** 6, 3500000, 10 ** 9, 21 * 10 ** 6, 999999999999]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 17), 300)
+        failures = []
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for gender in (None, "masculine", "feminine", "neuter"):
+                for value in values:
+                    for text in self.say(value, form, gender=gender):
+                        read = ("dvojtisíca", "dvojtisíce", "trojtisíca", "trojtisíce", "štvortisíca", "štvortisíce")
+                        if text.endswith(("tisíca", "tisíce")) and not text.endswith(read) and kind == Kind.ORDINAL:
+                            continue  # #757, the xfail above
+                        if [(m.text, m.value, m.kind) for m in tag_numbers(text, "sk")] != [(text, str(value), kind)]:
                             failures.append((form.value, gender, value, text))
         self.assertEqual(failures[:5], [])

@@ -10,8 +10,13 @@ repos:
         args: [--pytest-test-first]  # we use pytest convention: test_*.py
     -   id: requirements-txt-fixer
 -   repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.5
+    rev: v0.17.6
     hooks:
     -   id: ruff-check
         args: [--fix]
     -   id: ruff-format
+
+ci:
+  # Renovate bumps the hook revs (and automerges them); pre-commit.ci has no
+  # "never" option, so keep its own autoupdate as rare as it gets.
+  autoupdate_schedule: quarterly

@@ -95,15 +95,12 @@ pub struct FoundationdbBackend {
 impl FoundationdbBackend {
     pub fn new(core: FoundationdbCore) -> Self {
         let info = ServiceInfo::new(FOUNDATIONDB_SCHEME, "/", "foundationdb");
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -136,6 +133,12 @@ impl Service for FoundationdbBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
         _ctx: &OperationContext,
@@ -149,9 +152,9 @@ impl Service for FoundationdbBackend {
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-        if p == build_abs_path(&self.root, "") {
+        if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             let bs = self.core.get(&p).await?;
@@ -181,7 +184,7 @@ impl Service for FoundationdbBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: FoundationdbWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(FoundationdbWriter::new(self.core.clone(), p))
         }?;
 

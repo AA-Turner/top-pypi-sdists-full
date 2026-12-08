@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import json
 import logging
 import os
@@ -96,6 +97,7 @@ def open_run(
     resume_from: str | None = None,
     should_stamp_checkpoints: bool = False,
     guard: HookGuard | None = None,
+    can_wait_for_probe: bool = False,
 ) -> tuple[Any, bool]:
     """The run an adapter writes to and whether it opened it (so finishes it). A run the script opened
     with `probe.init()` is adopted; a launcher's (`PROBE_RUN_ID`) is joined. Otherwise a new run, keyed
@@ -107,7 +109,10 @@ def open_run(
     that wrote it. A checkpoint with no stamp of this job (an older CLI's) is found by name, as before. A job
     whose sent name and adapter name are both none or a library default (a ComposedName) gets a key nobody else
     has, so it is never filed as a retry of someone else's run. TRL keys its runs itself (`trl/run_key.py`) and opts out.
-    ``guard``: the adapter's `HookGuard`, bound to the run so its failures count on `run.losses`."""
+    ``guard``: the adapter's `HookGuard`, bound to the run so its failures count on `run.losses`.
+    ``can_wait_for_probe``: the adapter's workers join a run whose create waits in the outbox (`local:<key>`, T9.8;
+    TRL's hand-off). Off, a run Probe cannot create now raises as before, and the adapter switches itself off: Ray
+    workers need a run token only Probe mints (PR5), and a deferred driver run would get nothing from them."""
     import probe
 
     active = probe.active_run()
@@ -152,7 +157,10 @@ def open_run(
     # Only a run this adapter creates is born `rl`; an adopted or joined one is someone's choice to keep
     # (the server marks it `rl` on its first sample batch when nobody declared a type).
     kwargs.setdefault("run_type", RunType.RL.value)
-    run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
+    from probe.sdk.delivery.offline import refuse_deferred_create
+
+    with contextlib.nullcontext() if can_wait_for_probe else refuse_deferred_create():
+        run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
     OPENED_RUNS.add(str(run.id))
     if is_minted:
         # An offline run's handle carries no external_id. A minted key cannot collide when `probe sync` delivers

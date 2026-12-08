@@ -181,6 +181,7 @@ fn given_a_failed_group_when_rerun_after_redeploy_then_only_unfinished_nodes_ret
                 changes.push(RunChange::Finished {
                     outcome: job_outcomes[claim.request.job_key.as_deref().expect("source job")],
                     reason: "synthetic source outcome".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 });
                 for change in changes {
@@ -208,6 +209,7 @@ fn given_a_failed_group_when_rerun_after_redeploy_then_only_unfinished_nodes_ret
                 list_runs(store, scope, 20)
                     .await
                     .expect("list completed source")
+                    .runs
                     .iter()
                     .find(|run| run.run_id == source_id)
                     .expect("source exists")
@@ -238,6 +240,7 @@ fn given_a_failed_group_when_rerun_after_redeploy_then_only_unfinished_nodes_ret
                 list_runs(store, scope, 20)
                     .await
                     .expect("list rolled-back runs")
+                    .runs
                     .len(),
                 4,
                 "audit failure rolls back parent and all children"
@@ -308,7 +311,7 @@ fn given_a_failed_group_when_rerun_after_redeploy_then_only_unfinished_nodes_ret
                     "{}",
                     execution.description
                 );
-                let runs = list_runs(store, scope, 20).await.expect("list reruns");
+                let runs = list_runs(store, scope, 20).await.expect("list reruns").runs;
                 assert!(
                     runs.iter()
                         .filter(|run| {
@@ -363,7 +366,8 @@ fn given_a_failed_group_when_rerun_after_redeploy_then_only_unfinished_nodes_ret
                     .expect("finish rerun");
                 let listed = list_runs(store, scope, 20)
                     .await
-                    .expect("list finished reruns");
+                    .expect("list finished reruns")
+                    .runs;
                 let finished = listed
                     .iter()
                     .find(|run| run.run_id == request.run_id)
@@ -569,6 +573,7 @@ fn given_cancelled_nodes_when_rerunning_from_failure_then_every_unfinished_node_
                 let ended = RunChange::Finished {
                     outcome: test_case.run_outcome,
                     reason: "synthetic worker exit".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 };
                 change_run(store, worker(), &change(claimed, ended))
@@ -675,6 +680,7 @@ fn given_a_janitor_run_when_rerun_then_the_rerun_claims_its_whole_target_again()
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "synthetic worker exit".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {

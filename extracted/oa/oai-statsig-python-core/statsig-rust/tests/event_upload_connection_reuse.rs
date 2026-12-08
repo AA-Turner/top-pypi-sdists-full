@@ -257,3 +257,69 @@ async fn event_uploads_never_reuse_a_connection_driven_by_another_runtime() {
     stop.send(()).unwrap();
     first_runtime.join().unwrap();
 }
+
+#[tokio::test]
+#[serial_test::serial(event_upload_transport)]
+async fn config_polls_share_the_opt_in_pool_for_matching_ca_contents() {
+    use statsig_rust::networking::{NetworkClient, RequestArgs};
+
+    let mut recorder = ConnectionRecorder::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&recorder.server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("ca.pem");
+    let pem = include_bytes!("data/event_upload_test_ca.pem");
+    std::fs::write(&ca_path, pem).unwrap();
+    let mut options = StatsigOptions {
+        proxy_config: Some(ProxyConfig {
+            proxy_host: None,
+            proxy_port: None,
+            proxy_auth: None,
+            proxy_protocol: None,
+            ca_cert_path: Some(ca_path.to_str().unwrap().to_owned()),
+        }),
+        disable_disk_access: Some(true),
+        log_event_url: Some(format!("http://{}/v1/log_event", recorder.address)),
+        ..Default::default()
+    };
+    let poll = async |client: &NetworkClient, route: &str, connections: usize| {
+        let response = client
+            .get(RequestArgs {
+                url: format!("http://{}/{route}/secret-test.json", recorder.address),
+                ..RequestArgs::new()
+            })
+            .await
+            .unwrap();
+        assert_eq!(response.status_code, Some(200));
+        assert_eq!(
+            recorder.accepted.load(Ordering::SeqCst),
+            connections,
+            "{route}"
+        );
+    };
+    let specs = "v2/download_config_specs";
+    for (reuse, connections) in [(None, [1, 2]), (Some(false), [3, 4]), (Some(true), [5, 5])] {
+        options.log_event_connection_reuse = reuse;
+        let client = NetworkClient::new("secret-test", None, Some(&options));
+        for count in connections {
+            poll(&client, specs, count).await;
+        }
+    }
+
+    recorder.upload("secret-other", options.clone(), 5).await;
+    let client = NetworkClient::new("secret-test", None, Some(&options));
+    poll(&client, "v1/get_id_lists", 5).await;
+    poll(&client, "v1/unrelated", 6).await;
+
+    // A new instance at the same path must pick up the new bundle.
+    std::fs::write(&ca_path, pem.repeat(2)).unwrap();
+    let rotated = NetworkClient::new("secret-test", None, Some(&options));
+    poll(&rotated, specs, 7).await;
+    poll(&client, specs, 7).await;
+
+    StatsigGlobal::reset();
+    recorder.wait_for_close(5).await;
+}

@@ -104,17 +104,12 @@ struct reb_simulation* reb_simulation_create(){
     r->G                    = 1;
     r->dt                   = 0.001;
     r->gravity              = REB_GRAVITY_BASIC;
-    r->root_size            = -1;
-    r->opening_angle2       = 0.25;
-    r->OMEGAZ               = -1.0;
     r->N_root_x             = 1;
     r->N_root_y             = 1;
     r->N_root_z             = 1;
     r->N_active             = SIZE_MAX; 
     r->N_targets            = SIZE_MAX; 
     r->exact_finish_time    = 1;
-    r->output_timing_last   = -1;
-    r->simulationarchive_version = 5;
     r->is_synchronized = 1;
     reb_simulation_set_integrator(r, "ias15");
 

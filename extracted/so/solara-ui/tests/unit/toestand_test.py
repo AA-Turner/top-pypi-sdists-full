@@ -1,6 +1,7 @@
 import dataclasses
 import gc
 import logging
+import sys
 import threading
 import time
 import unittest.mock
@@ -1966,3 +1967,997 @@ def test_unregistered_singleton_and_computed_are_freed_without_gc(cls, kernel_co
         assert ref() is None
     finally:
         gc.enable()
+
+
+class _NeverEqualRow:
+    """Mimics an ORM row loaded in a fresh session (identity equality, never compares equal)."""
+
+    def __init__(self, row_id: int = 0):
+        self.id = row_id
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    __hash__ = object.__hash__
+
+
+def test_computed_listener_reading_value_does_not_self_subscribe(kernel_context):
+    """Computed.on_change must exit its auto-subscriber before calling s.set(value)."""
+    source = Reactive(0)
+    calls = 0
+
+    @solara.lab.computed
+    def derived():
+        nonlocal calls
+        calls += 1
+        return _NeverEqualRow(source.value)
+
+    unsub = derived.subscribe_change(lambda _new, _old: derived.value)
+    try:
+        assert derived.value.id == 0
+        source.value = 1  # listener reads derived.value during fire()
+        source.value = 2  # would hit RecursionError if derived subscribed to itself
+    finally:
+        unsub()
+
+    assert calls == 3
+    manager = cast(toestand.Computed, derived)._auto_subscriber.peek()
+    assert derived not in manager.subscribed
+
+
+def test_computed_recompute_effect_reading_value_does_not_recurse(kernel_context):
+    """A Computed initialized outside render must not subscribe to reads in a synchronous Reacton effect."""
+    auth_user = Reactive(1)
+    items = Reactive(["item-1"])
+    loaded_for = Reactive(1)
+    effect_errors: List[BaseException] = []
+
+    @solara.lab.computed
+    def current_user():
+        return _NeverEqualRow(auth_user.value)
+
+    @solara.lab.computed
+    def viewer_id():
+        return current_user.value.id
+
+    # First evaluation outside any RenderContext -> auth_user -> current_user captures rc=None.
+    assert current_user.value.id == 1
+
+    @solara.component
+    def Page():
+        vid = viewer_id.value
+
+        def sync_items():
+            try:
+                user = current_user.value
+                has_items = bool(items.value)
+                if loaded_for.value != user.id and has_items:
+                    loaded_for.set(user.id)
+                    items.set([])
+            except BaseException as exc:
+                effect_errors.append(exc)
+                raise
+
+        solara.use_effect(sync_items, dependencies=[vid])
+        return solara.Text(f"viewer={vid}")
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        # Triggers current_user.on_change -> fire -> Context(rc).__exit__ -> rc.render -> sync_items.
+        auth_user.value = 2
+        assert effect_errors == []
+        assert items.value == []
+    finally:
+        rc.close()
+
+
+def test_computed_dropped_dependency_unsubscribed_before_fire(kernel_context):
+    """When a Computed drops a dependency, a listener notified by that update must not re-trigger via it."""
+    use_b = Reactive(True)
+    b = Reactive(10)
+    calls = 0
+
+    @solara.lab.computed
+    def derived():
+        nonlocal calls
+        calls += 1
+        return b.value if use_b.value else 0
+
+    def on_derived_change(new, _old):
+        if new == 0:
+            b.value = 99
+
+    unsub = derived.subscribe_change(on_derived_change)
+    try:
+        assert derived.value == 10
+        assert calls == 1
+        use_b.value = False
+        assert derived.value == 0
+        assert calls == 2
+    finally:
+        unsub()
+
+
+def _run_in_threads(context, **targets):
+    """Run each target in a thread named after its keyword, in the given kernel context."""
+    errors = []
+
+    def run(target):
+        try:
+            with context:
+                target()
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=run, args=(target,), name=name) for name, target in targets.items()]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+        assert not thread.is_alive()
+    if errors:
+        raise errors[0]
+
+
+def test_computed_concurrent_recompute_does_not_leak_reactive_watch(kernel_context):
+    # https://github.com/widgetti/solara/issues/1256
+    # t2 enters the same context manager as t1 with the watch of `outer`, and t1 exits first
+    x = Reactive(0)
+    t1_inside_inner = threading.Event()
+    t2_inside_inner = threading.Event()
+    t1_exited_inner = threading.Event()
+    t2_recomputed_x = threading.Event()
+
+    @solara.lab.computed
+    def inner():
+        value = x.value
+        name = threading.current_thread().name
+        if name == "t1":
+            t1_inside_inner.set()
+            assert t2_inside_inner.wait(5)
+        elif name == "t2":
+            t2_inside_inner.set()
+            assert t1_exited_inner.wait(5)
+        return value
+
+    class Row:
+        """A value that never compares equal to another instance, like a fresh ORM row."""
+
+    @solara.lab.computed
+    def outer():
+        if threading.current_thread().name == "t2" and not t2_recomputed_x.is_set():
+            t2_recomputed_x.set()
+            x.set(x.peek() + 1)  # recomputes inner on t2, while t2's watch is the one of outer
+        inner.value
+        return Row()
+
+    assert isinstance(outer.value, Row)
+    watch_after_recompute = []
+
+    def t1():
+        x.set(1)
+        t1_exited_inner.set()
+        watch_after_recompute.append(toestand.thread_local.reactive_watch)
+        outer.value
+        # with the watch of outer leaked into this thread, outer subscribes to itself, and
+        # since it never compares equal, this set would never stop firing (RecursionError)
+        x.set(100)
+
+    def t2():
+        assert t1_inside_inner.wait(5)
+        cast(toestand.Computed, outer)._auto_subscriber.value.on_change()
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    assert watch_after_recompute == [None]
+
+
+def test_auto_subscribe_concurrent_runs_restore_their_own_thread(kernel_context):
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+    t1_inside = threading.Event()
+    t2_inside = threading.Event()
+    t1_exited = threading.Event()
+    t2_used: Set[toestand.ValueBase] = set()
+    t2_watch = unittest.mock.Mock()
+    restored = {}
+
+    def t1():
+        with manager:
+            t1_inside.set()
+            assert t2_inside.wait(5)
+        restored["t1"] = (toestand.thread_local.reactive_used, toestand.thread_local.reactive_watch)
+        t1_exited.set()
+
+    def t2():
+        toestand.thread_local.reactive_used = t2_used
+        toestand.thread_local.reactive_watch = t2_watch
+        assert t1_inside.wait(5)
+        with manager:
+            t2_inside.set()
+            assert t1_exited.wait(5)
+        restored["t2"] = (toestand.thread_local.reactive_used, toestand.thread_local.reactive_watch)
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    assert restored["t1"] == (None, None)
+    assert restored["t2"][0] is t2_used
+    assert restored["t2"][1] is t2_watch
+
+
+def test_auto_subscribe_reentrant_run_restores_outer_state():
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+    used: Set[toestand.ValueBase] = set()
+    watch = unittest.mock.Mock()
+    toestand.thread_local.reactive_used = used
+    toestand.thread_local.reactive_watch = watch
+    try:
+        with manager:
+            inner_used = toestand.thread_local.reactive_used
+            with manager:
+                pass
+            assert toestand.thread_local.reactive_used is inner_used
+            assert toestand.thread_local.reactive_watch == manager.add
+        assert toestand.thread_local.reactive_used is used
+        assert toestand.thread_local.reactive_watch is watch
+        assert toestand.thread_local.auto_subscribe_stack == []
+    finally:
+        toestand.thread_local.reactive_used = None
+        toestand.thread_local.reactive_watch = None
+
+
+def test_auto_subscribe_concurrent_runs_share_subscriptions(kernel_context):
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    x = Reactive(1)
+    y = Reactive(2)
+    t1_read = threading.Event()
+    t2_read = threading.Event()
+    t1_exited = threading.Event()
+
+    def t1():
+        with manager:
+            x.value
+            t1_read.set()
+            assert t2_read.wait(5)
+        t1_exited.set()
+
+    def t2():
+        assert t1_read.wait(5)
+        with manager:
+            x.value
+            y.value
+            t2_read.set()
+            assert t1_exited.wait(5)
+            # t1 did not read y, but this run did and is still in progress
+            assert _listener_count(y, kernel_context.id) == 1
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    # both runs read x, but there should only be one subscription
+    assert _listener_count(x, kernel_context.id) == 1
+    assert _listener_count(y, kernel_context.id) == 1
+    x.value = 10
+    assert on_change.call_count == 1
+
+    # a later run that only reads x removes what the previous runs did read
+    with manager:
+        x.value
+    assert _listener_count(x, kernel_context.id) == 1
+    assert _listener_count(y, kernel_context.id) == 0
+
+    manager.unsubscribe_all()
+    assert _listener_count(x, kernel_context.id) == 0
+
+
+def test_auto_subscribe_root_covers_field():
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    root = Reactive(Bears(type="brown", count=1))
+    count = Ref(root.fields.count)
+
+    with manager:
+        assert count.value == 1
+        assert root.value.count == 1
+    assert list(manager.subscribed) == [root]
+
+    root.value = Bears(type="brown", count=2)
+    assert on_change.call_count == 1
+    manager.unsubscribe_all()
+
+
+def test_auto_subscribe_survives_replaced_thread_local_reactive_used(kernel_context):
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    x = Reactive(1)
+    y = Reactive(2)
+
+    with manager:
+        x.value
+        # Mimic callers like solara.website.components.notebook that swap thread_local.reactive_used
+        toestand.thread_local.reactive_used = set()
+        y.value
+
+    assert manager._runs == {}
+    assert _listener_count(x, kernel_context.id) == 1
+    assert _listener_count(y, kernel_context.id) == 1
+
+    # A subsequent run that drops y must be able to unsubscribe it cleanly.
+    with manager:
+        x.value
+    assert _listener_count(x, kernel_context.id) == 1
+    assert _listener_count(y, kernel_context.id) == 0
+
+    manager.unsubscribe_all()
+    assert _listener_count(x, kernel_context.id) == 0
+
+
+def test_auto_subscribe_exception_keeps_previous_subscriptions(kernel_context):
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    a = Reactive(1)
+    b = Reactive(2)
+
+    with manager:
+        a.value
+        b.value
+    assert _listener_count(a, kernel_context.id) == 1
+    assert _listener_count(b, kernel_context.id) == 1
+
+    # A run that fails before reading b must not drop b's subscription.
+    with pytest.raises(RuntimeError, match="boom"):
+        with manager:
+            a.value
+            raise RuntimeError("boom")
+
+    assert manager._runs == {}
+    assert _listener_count(a, kernel_context.id) == 1
+    assert _listener_count(b, kernel_context.id) == 1
+    b.value = 20
+    assert on_change.call_count == 1
+
+    manager.unsubscribe_all()
+    assert _listener_count(a, kernel_context.id) == 0
+    assert _listener_count(b, kernel_context.id) == 0
+
+
+def test_auto_subscribe_unsubscribe_all_prevents_concurrent_resubscribe(kernel_context):
+    entered_subscribe = threading.Event()
+    allow_subscribe_return = threading.Event()
+
+    class SlowSubscribeReactive(Reactive[int]):
+        def subscribe_change(self, listener, scope=None):
+            entered_subscribe.set()
+            assert allow_subscribe_return.wait(5)
+            return super().subscribe_change(listener, scope=scope)
+
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+    x = SlowSubscribeReactive(1)
+
+    def t_read():
+        with manager:
+            x.value
+
+    def t_close():
+        assert entered_subscribe.wait(5)
+        manager.unsubscribe_all()
+        allow_subscribe_return.set()
+
+    _run_in_threads(kernel_context, t_read=t_read, t_close=t_close)
+    assert manager.subscribed == {}
+    assert manager._runs == {}
+    assert manager.reactive_used is None
+    assert _listener_count(x, kernel_context.id) == 0
+
+
+def test_auto_subscribe_add_does_not_hold_lock_during_subscribe_change(kernel_context):
+    store_lock = threading.Lock()
+    t1_in_subscribe = threading.Event()
+    t2_holding_store_lock = threading.Event()
+
+    class LockingReactive(Reactive[int]):
+        def subscribe_change(self, listener, scope=None):
+            t1_in_subscribe.set()
+            assert t2_holding_store_lock.wait(5)
+            with store_lock:
+                return super().subscribe_change(listener, scope=scope)
+
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+    x = LockingReactive(1)
+    y = Reactive(2)
+
+    def t1():
+        with manager:
+            x.value
+
+    def t2():
+        assert t1_in_subscribe.wait(5)
+        with store_lock:
+            t2_holding_store_lock.set()
+            # Acquires manager._lock while holding store_lock; would deadlock if t1 held manager._lock
+            with manager:
+                y.value
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    manager.unsubscribe_all()
+    assert _listener_count(x, kernel_context.id) == 0
+    assert _listener_count(y, kernel_context.id) == 0
+
+
+def test_auto_subscribe_root_then_field_keeps_field_subscription(kernel_context):
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    root = Reactive(Bears(type="brown", count=1))
+    count = Ref(root.fields.count)
+
+    # Sequential: run 1 reads root, run 2 reads only the field.
+    with manager:
+        assert root.value.count == 1
+    assert list(manager.subscribed) == [root]
+
+    with manager:
+        assert count.value == 1
+    assert list(manager.subscribed) == [count]
+
+    root.value = Bears(type="brown", count=2)
+    assert on_change.call_count == 1
+
+    # Concurrent: t1 reads root and exits first; t2 reads only count and exits second.
+    t1_read_root = threading.Event()
+    t2_read_count = threading.Event()
+    t1_exited = threading.Event()
+
+    def t1():
+        with manager:
+            root.value
+            t1_read_root.set()
+            assert t2_read_count.wait(5)
+        t1_exited.set()
+
+    def t2():
+        assert t1_read_root.wait(5)
+        with manager:
+            count.value
+            t2_read_count.set()
+            assert t1_exited.wait(5)
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    assert list(manager.subscribed) == [count]
+    root.value = Bears(type="brown", count=3)
+    assert on_change.call_count == 2
+
+    manager.unsubscribe_all()
+    assert _listener_count(root, kernel_context.id) == 0
+
+
+def test_auto_subscribe_repeated_exceptions_do_not_leak_field_subscriptions(kernel_context):
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    fallback = Reactive(0)
+    root = Reactive(Bears(type="brown", count=1))
+
+    with manager:
+        fallback.value
+
+    for _ in range(4):
+        with pytest.raises(RuntimeError, match="retry"):
+            with manager:
+                Ref(root.fields.count).value
+                raise RuntimeError("retry")
+        # Keeps last successful dependency (fallback) plus only the current attempt's field ref.
+        assert _listener_count(fallback, kernel_context.id) == 1
+        assert _listener_count(root, kernel_context.id) == 1
+
+    manager.unsubscribe_all()
+    assert _listener_count(fallback, kernel_context.id) == 0
+    assert _listener_count(root, kernel_context.id) == 0
+
+
+def test_valuebase_concurrent_subscribe_unsubscribe_and_fire(kernel_context, monkeypatch):
+    """Concurrent subscribe, cleanup, and fire must not raise KeyError or RuntimeError."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    store = get_storage(Reactive(0))
+    errors: List[BaseException] = []
+    barrier = threading.Barrier(6)
+
+    def subscriber_worker(use_change: bool):
+        try:
+            with kernel_context:
+                barrier.wait(timeout=5)
+                for _ in range(300):
+                    if use_change:
+                        unsub = store.subscribe_change(lambda _new, _old: None)
+                    else:
+                        unsub = store.subscribe(lambda _new: None)
+                    unsub()
+        except BaseException as exc:
+            errors.append(exc)
+
+    def writer_worker(worker_id: int):
+        try:
+            with kernel_context:
+                barrier.wait(timeout=5)
+                for step in range(300):
+                    store.set(worker_id * 1000 + step)
+        except BaseException as exc:
+            errors.append(exc)
+
+    old_interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-5)
+    try:
+        threads = [
+            threading.Thread(target=subscriber_worker, args=(False,)),
+            threading.Thread(target=subscriber_worker, args=(False,)),
+            threading.Thread(target=subscriber_worker, args=(True,)),
+            threading.Thread(target=subscriber_worker, args=(True,)),
+            threading.Thread(target=writer_worker, args=(1,)),
+            threading.Thread(target=writer_worker, args=(2,)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+            assert not thread.is_alive()
+    finally:
+        sys.setswitchinterval(old_interval)
+
+    assert errors == []
+    assert _listener_count(store, kernel_context.id) == 0
+
+
+def test_valuebase_listener_reentrant_subscribe_unsubscribe_during_fire(kernel_context, monkeypatch):
+    """Listeners invoked by fire() must be able to subscribe, unsubscribe, and fire nested updates."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    x = Reactive(0)
+    seen: List[tuple] = []
+    unsub_first_holder: List[Callable[[], None]] = []
+    unsub_second_holder: List[Callable[[], None]] = []
+
+    def second_listener(new, old):
+        seen.append(("second", old, new))
+
+    def first_listener(new, old):
+        seen.append(("first", old, new))
+        unsub_first_holder[0]()
+        unsub_second_holder.append(x.subscribe_change(second_listener))
+        if new == 1:
+            x.set(2)
+
+    unsub_first_holder.append(x.subscribe_change(first_listener))
+    try:
+        x.set(1)
+        x.set(3)
+    finally:
+        for unsub in unsub_second_holder:
+            unsub()
+
+    assert seen == [("first", 0, 1), ("second", 1, 2), ("second", 2, 3)]
+    assert _listener_count(x, kernel_context.id) == 0
+
+
+def test_valuebase_subscribe_and_cleanup_do_not_call_listener_hash_or_eq(kernel_context, monkeypatch):
+    """subscribe() and cleanup() must never call user listener __hash__ or __eq__ under _listeners_lock."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    x = Reactive({"id": 1})
+    # Subscribe directly on the underlying ValueBase store so listener objects are stored
+    # directly even when SOLARA_STORAGE_MUTATION_DETECTION=1 wraps Reactive.subscribe.
+    store = get_storage(x)
+    fired: List[object] = []
+
+    class LockingHashListener:
+        def __call__(self, *args):
+            fired.append(args[0])
+
+        def __hash__(self):
+            raise AssertionError("listener __hash__ must not be called by subscribe or cleanup")
+
+        def __eq__(self, other):
+            raise AssertionError("listener __eq__ must not be called by subscribe or cleanup")
+
+    l1 = LockingHashListener()
+    l2 = LockingHashListener()
+    unsub1 = store.subscribe(l1)
+    unsub2 = store.subscribe_change(l2)
+    try:
+        assert _listener_count(store, kernel_context.id) == 2
+        store.set({"id": 2})
+        assert len(fired) == 2
+
+        # Cross-thread check: holding store.lock during fire() while another thread runs cleanup()
+        # cannot deadlock on _listeners_lock <-> store.lock.
+        in_update = threading.Event()
+        allow_fire = threading.Event()
+        errors: List[BaseException] = []
+
+        def t_update():
+            try:
+                with kernel_context:
+                    with store.lock:
+                        in_update.set()
+                        assert allow_fire.wait(5)
+                        store.set({"id": 3})
+            except BaseException as exc:
+                errors.append(exc)
+
+        def t_cleanup():
+            try:
+                with kernel_context:
+                    assert in_update.wait(5)
+                    unsub1()
+                    allow_fire.set()
+            except BaseException as exc:
+                errors.append(exc)
+
+        th1 = threading.Thread(target=t_update)
+        th2 = threading.Thread(target=t_cleanup)
+        th1.start()
+        th2.start()
+        th1.join(timeout=10)
+        th2.join(timeout=10)
+        assert not th1.is_alive()
+        assert not th2.is_alive()
+        assert errors == []
+        assert _listener_count(store, kernel_context.id) == 1
+    finally:
+        unsub1()
+        unsub2()
+    assert _listener_count(store, kernel_context.id) == 0
+
+
+def test_valuebase_fire_suspends_caller_reactive_watch(kernel_context, monkeypatch):
+    """A .set() during render must not subscribe the component to reactives read by listeners."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    trigger = Reactive(0)
+    unrelated = Reactive("a")
+    tracked = Reactive(10)
+    renders = 0
+
+    def read_unrelated(_new, _old):
+        _ = unrelated.value
+
+    unsub = trigger.subscribe_change(read_unrelated)
+    try:
+
+        @solara.component
+        def Page():
+            nonlocal renders
+            renders += 1
+            if renders == 1:
+                trigger.set(1)
+            return solara.Text(f"tracked={tracked.value}")
+
+        _, rc = solara.render(Page(), handle_error=False)
+        try:
+            assert renders == 1
+            unrelated.value = "b"
+            assert renders == 1
+            tracked.value = 11
+            assert renders == 2
+        finally:
+            rc.close()
+    finally:
+        unsub()
+
+
+def test_valuebase_fire_restores_watch_after_listener_exception(kernel_context, monkeypatch):
+    """If a listener raises during fire(), the caller's reactive_watch and reactive_used are still restored."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    x = Reactive(0)
+    y = Reactive(1)
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+
+    def boom(_new, _old):
+        raise RuntimeError("listener failed")
+
+    unsub = x.subscribe_change(boom)
+    try:
+        with manager:
+            watch_before = toestand.thread_local.reactive_watch
+            used_before = toestand.thread_local.reactive_used
+            with pytest.raises(RuntimeError, match="listener failed"):
+                x.set(1)
+            assert toestand.thread_local.reactive_watch == watch_before
+            assert toestand.thread_local.reactive_used is used_before
+            # Reads after the failed fire() must still subscribe normally.
+            assert y.value == 1
+        assert _listener_count(y, kernel_context.id) == 1
+    finally:
+        unsub()
+        manager.unsubscribe_all()
+        assert _listener_count(y, kernel_context.id) == 0
+
+
+def test_valuebase_fire_nested_computed_still_tracks_own_dependencies(kernel_context, monkeypatch):
+    """A Computed recomputing inside fire() still tracks its own dependencies, without leaking to the caller."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    source = Reactive(0)
+    dep = Reactive(10)
+    renders = 0
+    computed_calls = 0
+
+    @solara.lab.computed
+    def derived():
+        nonlocal computed_calls
+        computed_calls += 1
+        return source.value + dep.value
+
+    assert derived.value == 10
+    assert computed_calls == 1
+
+    @solara.component
+    def Page():
+        nonlocal renders
+        renders += 1
+        if renders == 1:
+            source.set(1)
+        return solara.Text("ok")
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        assert renders == 1
+        assert derived.value == 11
+        assert computed_calls == 2
+        # dep changes must recompute derived, but must NOT re-render Page.
+        dep.value = 20
+        assert derived.value == 21
+        assert computed_calls == 3
+        assert renders == 1
+    finally:
+        rc.close()
+
+
+def test_valuebase_fire_releases_listener_snapshot_outside_lock(kernel_context, monkeypatch):
+    """Releasing a previous context's listener snapshot must not run __del__ while holding _listeners_lock."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    store = get_storage(Reactive(0))
+    finalized = 0
+
+    class SelfUnsubscribingListener:
+        def __init__(self):
+            self.unsub: Optional[Callable[[], None]] = None
+
+        def __call__(self, _new):
+            unsub = self.unsub
+            self.unsub = None
+            if unsub is not None:
+                unsub()
+
+        def __del__(self):
+            nonlocal finalized
+            finalized += 1
+            # Re-enters store._listeners_lock; would deadlock if triggered while holding _listeners_lock.
+            u = store.subscribe(lambda _v: None)
+            u()
+
+    def register_listener():
+        listener = SelfUnsubscribingListener()
+        listener.unsub = store.subscribe(listener)
+
+    # Register two listeners in each of two distinct contexts so the first listener's
+    # last reference is held only by listeners_for_ctx (not the loop variable) when
+    # ValueBase.fire() advances to the next context.
+    register_listener()
+    register_listener()
+
+    @solara.component
+    def Page():
+        register_listener()
+        register_listener()
+        return solara.Text("ok")
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        store.set(1)
+        gc.collect()
+    finally:
+        rc.close()
+
+    assert finalized == 4
+    assert _listener_count(store, kernel_context.id) == 0
+
+
+def test_valuebase_fire_finalizer_unsubscribe_during_context_hash(kernel_context, monkeypatch):
+    """A finalizer unsubscribing during Context.__hash__ in fire() must not deadlock or mutate an iterated set."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    store = get_storage(Reactive(0))
+    dropped = unittest.mock.Mock()
+    kept = unittest.mock.Mock()
+    kept2 = unittest.mock.Mock()
+    unsub_dropped = store.subscribe(dropped)
+    unsub_kept = store.subscribe(kept)
+    unsub_kept2 = store.subscribe_change(kept2)
+
+    original_hash = toestand.Context.__hash__
+    triggered = False
+
+    def hash_with_finalizer(self):
+        nonlocal triggered
+        if not triggered:
+            triggered = True
+            unsub_dropped()
+        return original_hash(self)
+
+    monkeypatch.setattr(toestand.Context, "__hash__", hash_with_finalizer)
+    _run_in_threads(kernel_context, fire=lambda: store.fire(1, 0))
+
+    assert triggered
+    dropped.assert_not_called()
+    kept.assert_called_once_with(1)
+    kept2.assert_called_once_with(1, 0)
+    unsub_kept()
+    unsub_kept2()
+    assert _listener_count(store, kernel_context.id) == 0
+
+
+def test_valuebase_gc_finalizer_unsubscribe_during_fire_does_not_deadlock(kernel_context, monkeypatch):
+    """Cyclic garbage whose __del__ unsubscribes, collected during fire(), must not deadlock."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    store = Reactive(0)
+    finalized = 0
+
+    class Watcher:
+        def __init__(self):
+            self.unsub = store.subscribe(lambda _v: None)
+            self.cycle = self  # only the cyclic GC frees it
+
+        def __del__(self):
+            nonlocal finalized
+            finalized += 1
+            self.unsub()
+
+    def fire_with_gc():
+        unsubs = [store.subscribe(lambda _v: None) for _ in range(20)]
+        threshold = gc.get_threshold()
+        gc.set_threshold(1)
+        try:
+            for i in range(1, 25):
+                Watcher()
+                store.value = i
+        finally:
+            gc.set_threshold(*threshold)
+            for unsub in unsubs:
+                unsub()
+
+    _run_in_threads(kernel_context, fire=fire_with_gc)
+    gc.collect()
+    assert finalized == 24
+    assert _listener_count(store, kernel_context.id) == 0
+
+
+def test_computed_older_overlapping_run_does_not_drop_newer_dependency(kernel_context, monkeypatch):
+    """An older overlapping Computed run exiting last must not prune the newer run's dependencies."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    flag, x, y = Reactive(True), Reactive(0), Reactive(0)
+    in_f, release = threading.Event(), threading.Event()
+
+    @solara.lab.computed
+    def c():
+        if flag.value:
+            value = ("x", x.value)
+            if threading.current_thread().name == "slow":
+                in_f.set()
+                assert release.wait(5)
+            return value
+        return ("y", y.value)
+
+    assert c.value == ("x", 0)
+
+    def slow():
+        x.value = 1  # recompute 1 reads flag=True and x, blocks inside c
+
+    def fast():
+        assert in_f.wait(5)
+        flag.value = False  # recompute 2 reads flag=False and y, exits first
+        release.set()
+
+    _run_in_threads(kernel_context, slow=slow, fast=fast)
+    y.value = 42
+    assert c.value == ("y", 42)
+    # after a newer run completes on the y branch, the outdated x dependency is pruned
+    assert _listener_count(x, kernel_context.id) == 0
+    assert _listener_count(y, kernel_context.id) == 1
+
+
+def test_auto_subscribe_reentrant_run_keeps_outer_and_inner_dependencies(kernel_context, monkeypatch):
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    manager = toestand.AutoSubscribeContextManager(lambda: None)
+    a, b, c = Reactive(1), Reactive(2), Reactive(3)
+    with manager:
+        a.value
+        with manager:
+            b.value
+        c.value
+    for reactive in (a, b, c):
+        assert _listener_count(reactive, kernel_context.id) == 1
+    manager.unsubscribe_all()
+    for reactive in (a, b, c):
+        assert _listener_count(reactive, kernel_context.id) == 0
+
+
+def test_auto_subscribe_older_success_keeps_newer_failed_run_dependencies(kernel_context, monkeypatch):
+    """An older run that succeeds after a newer run raised must not prune what the newer run read."""
+    monkeypatch.setattr(toestand, "_using_solara_server", lambda: True)
+    on_change = unittest.mock.Mock()
+    manager = toestand.AutoSubscribeContextManager(on_change)
+    x, y, z = Reactive(1), Reactive(2), Reactive(3)
+    t1_read = threading.Event()
+    t2_exited = threading.Event()
+
+    def t1():
+        with manager:
+            x.value  # seq 1, outdated
+            t1_read.set()
+            assert t2_exited.wait(5)
+
+    def t2():
+        assert t1_read.wait(5)
+        with pytest.raises(ValueError):
+            with manager:
+                y.value  # seq 2, newer, raises
+                raise ValueError("boom")
+        t2_exited.set()
+
+    _run_in_threads(kernel_context, t1=t1, t2=t2)
+    assert _listener_count(y, kernel_context.id) == 1
+    y.value = 20
+    assert on_change.call_count == 1
+
+    with manager:
+        z.value  # seq 3 succeeds and is newer than the failed run
+    assert _listener_count(x, kernel_context.id) == 0
+    assert _listener_count(y, kernel_context.id) == 0
+    assert _listener_count(z, kernel_context.id) == 1
+    manager.unsubscribe_all()
+    assert _listener_count(z, kernel_context.id) == 0
+
+
+def test_reactive_fast_paths_and_context_cache(no_kernel_context):
+    import weakref
+
+    from solara.server import kernel as kernel_mod
+    from solara.server import kernel_context as kc_mod
+
+    ctx1 = kc_mod.VirtualKernelContext(id="fp-1", kernel=kernel_mod.Kernel(), session_id="fp-s1")
+    ctx2 = kc_mod.VirtualKernelContext(id="fp-2", kernel=kernel_mod.Kernel(), session_id="fp-s2")
+    r = solara.reactive(10)
+
+    # Global / non-context fast path
+    assert r.value == 10
+    assert r.peek() == 10
+    r.value = 15
+    assert r.value == 15
+    assert r.peek() == 15
+
+    # Per-kernel scope isolation and without_context fallback
+    with ctx1:
+        assert r.value == 10
+        r.value = 11
+        assert r.value == 11
+        assert r.peek() == 11
+        with ctx2:
+            assert r.value == 10
+            r.value = 22
+            assert r.value == 22
+        assert r.value == 11
+        with kc_mod.without_context():
+            assert r.value == 15
+        assert r.value == 11
+
+    # Subclass overriding get() must not be bypassed by Reactive.value fast path
+    class DoubleReactive(solara.Reactive[int]):
+        def get(self, add_watch=None) -> int:
+            return super().get(add_watch=add_watch) * 2
+
+    dr = DoubleReactive(5)
+    with ctx1:
+        assert dr.value == 10
+
+    # Cached Context on RenderContext must not retain a strong ref to a closed kernel
+    rc_dummy = type("DummyRC", (), {})()
+    c_cached = solara.toestand._get_or_create_context(rc_dummy, ctx2)
+    assert solara.toestand._get_or_create_context(rc_dummy, ctx2) is c_cached
+    ctx2_ref = weakref.ref(ctx2)
+    with ctx1:
+        ctx1.close()
+    with ctx2:
+        ctx2.close()
+    del ctx2
+    del c_cached
+    gc.collect()
+    assert ctx2_ref() is None

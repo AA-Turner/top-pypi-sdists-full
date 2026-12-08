@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-homeassistant
-Version: 2026.12.0
+Version: 2026.12.1
 Summary: Pytest fixtures and test helpers for Home Assistant.
 Author-email: The Home Assistant Authors <hello@home-assistant.io>
 License-Expression: Apache-2.0
@@ -9,7 +9,7 @@ Project-URL: Documentation, https://contributors.home-assistant.io
 Requires-Python: >=3.14.2
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
-Requires-Dist: homeassistant==2026.12.0
+Requires-Dist: homeassistant==2026.12.1
 Requires-Dist: bleak-retry-connector==4.7.1
 Requires-Dist: freezegun==1.5.5
 Requires-Dist: paho-mqtt==2.1.0
@@ -31,7 +31,7 @@ Requires-Dist: bluetooth-data-tools==1.29.24; extra == "bluetooth"
 Requires-Dist: habluetooth==7.2.1; extra == "bluetooth"
 Requires-Dist: serialx==1.15.1; extra == "bluetooth"
 Provides-Extra: infrared
-Requires-Dist: infrared-protocols==10.8.0; extra == "infrared"
+Requires-Dist: infrared-protocols==10.9.0; extra == "infrared"
 Provides-Extra: radio-frequency
 Requires-Dist: rf-protocols==4.3.0; extra == "radio-frequency"
 Dynamic: license-file

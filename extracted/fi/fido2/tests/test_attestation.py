@@ -26,8 +26,14 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import unittest
+from datetime import datetime, timedelta
+from importlib.metadata import version
 
+import pytest
+from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm, _Reasons
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, rsa
 from fido2 import cbor
 from fido2.attestation import (
     AndroidSafetynetAttestation,
@@ -45,7 +51,85 @@ from fido2.attestation import (
     verify_x509_chain,
 )
 from fido2.ctap2.base import AttestationResponse
-from fido2.webauthn import AuthenticatorData
+from fido2.webauthn import AttestationObject, AuthenticatorData
+
+
+def test_attestation_object_requires_mapping_statement():
+    auth_data = AuthenticatorData.create(bytes(32), AuthenticatorData.FLAG.UP, 0)
+    with pytest.raises(ValueError, match="Attestation statement must be a mapping"):
+        AttestationObject.create("none", auth_data, [])
+
+
+def _certificate_chain(key, algorithm, issuer_name=None):
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Test CA")])
+    now = datetime(2026, 1, 1)
+    builder = (
+        x509.CertificateBuilder()
+        .public_key(key.public_key())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=365))
+    )
+    root = (
+        builder.subject_name(name)
+        .issuer_name(name)
+        .serial_number(1)
+        .sign(key, algorithm)
+    )
+    leaf = (
+        builder.subject_name(
+            x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Test leaf")])
+        )
+        .issuer_name(issuer_name or name)
+        .serial_number(2)
+        .sign(key, algorithm)
+    )
+    return [c.public_bytes(serialization.Encoding.DER) for c in (leaf, root)]
+
+
+@pytest.mark.parametrize("key_type", ["rsa", "ec"])
+def test_certificate_chain_verification(key_type):
+    key = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        if key_type == "rsa"
+        else ec.generate_private_key(ec.SECP256R1())
+    )
+    chain = _certificate_chain(key, hashes.SHA256())
+    verify_x509_chain(chain)
+
+    tampered = chain[0][:-1] + bytes([chain[0][-1] ^ 1])
+    with pytest.raises(InvalidSignature):
+        verify_x509_chain([tampered, chain[1]])
+
+
+def test_certificate_chain_issuer_mismatch():
+    key = ec.generate_private_key(ec.SECP256R1())
+    issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Wrong CA")])
+    with pytest.raises(InvalidData):
+        verify_x509_chain(_certificate_chain(key, hashes.SHA256(), issuer))
+
+
+@pytest.mark.parametrize("key_type", [ed25519.Ed25519PrivateKey, ed448.Ed448PrivateKey])
+def test_eddsa_certificate_chain(key_type):
+    key = key_type.generate()
+    chain = _certificate_chain(key, None)
+    verify_x509_chain(chain)
+    tampered = chain[0][:-1] + bytes([chain[0][-1] ^ 1])
+    with pytest.raises(InvalidSignature):
+        verify_x509_chain([tampered, chain[1]])
+
+
+def test_mldsa_certificate_chain():
+    if int(version("cryptography").split(".")[0]) < 49:
+        pytest.skip("ML-DSA certificates require cryptography 49 or newer")
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    key = mldsa.MLDSA87PrivateKey.generate()
+    chain = _certificate_chain(key, None)
+    verify_x509_chain(chain)
+    tampered = chain[0][:-1] + bytes([chain[0][-1] ^ 1])
+    with pytest.raises(InvalidSignature):
+        verify_x509_chain([tampered, chain[1]])
+
 
 # GS Root R2 (https://pki.goog/)
 _GSR2_DER = bytes.fromhex(
@@ -285,6 +369,9 @@ ee18128ed50dd7a855e54d2459db005""".replace("\n", "")
         res = attestation.verify(statement, auth_data, client_param)
         self.assertEqual(res.attestation_type, AttestationType.BASIC)
         self.assertEqual(len(res.trust_path), 1)
+
+        with pytest.raises(InvalidData, match="Expected an RSA public key"):
+            attestation.verify(dict(statement, alg=-257), auth_data, client_param)
 
         statement["sig"] = b"a" * len(statement["sig"])
         with self.assertRaises(InvalidSignature):

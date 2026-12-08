@@ -16,6 +16,10 @@ pub(crate) const RETRY_ACTOR: &str = "system:retry";
 pub(crate) const ACCEPTS_HEADER: &str = "x-sqlbuild-accepts";
 /// The `ACCEPTS_HEADER` value of a server that takes a node's warnings on `node_finished`.
 pub(crate) const NODE_WARNINGS_CAPABILITY: &str = "node-warnings";
+/// The `ACCEPTS_HEADER` value of a server that takes a reason code on `finished`.
+pub(crate) const REASON_CODES_CAPABILITY: &str = "reason-codes";
+/// The `ACCEPTS_HEADER` value this server sends: every capability above.
+pub(crate) const SERVER_CAPABILITIES: &str = "node-warnings, reason-codes";
 
 pub(crate) const HEARTBEAT_TIMEOUT_SECONDS: i64 = 45;
 pub(crate) const MONITOR_BATCH_SIZE: usize = 100;
@@ -93,6 +97,8 @@ pub(crate) const RETRY_NARROWED_EVENT: &str = "run_retry_narrowed";
 pub(crate) const CANCEL_REQUESTED_EVENT: &str = "run_cancel_requested";
 /// The scheduler's launch fact, which names the container a worker started in, if any.
 pub(crate) const RUN_LAUNCHED_EVENT: &str = "run_launched";
+/// The event a run's end is recorded as, holding its outcome, reason and reason code.
+pub(crate) const RUN_TERMINATED_EVENT: &str = "run_terminated";
 /// A run's report of what its lifecycle event sinks delivered.
 pub(crate) const SINK_DELIVERIES_EVENT: &str = "run_sink_deliveries";
 /// The group run event recorded when a retried member succeeds.
@@ -117,7 +123,7 @@ pub(crate) const LOADER_KEY_PREFIX: &str = "loader:";
 /// A followed run's repeated output reads are audited at most once per person, run and kind in this window, on each server.
 pub(crate) const REPEATED_READ_AUDIT: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// The code a node fails with when its worker stopped or vanished while building it, after the worker's own execution codes `R001` to `R012`.
+/// The code a node fails with when its worker stopped or vanished while building it; the worker's own execution codes are `R001` to `R012` and `R014`.
 pub(crate) const WORKER_LOST_ERROR_CODE: &str = "R013";
 
 /// The code a node fails with when its provider is missing secrets.
@@ -150,6 +156,3 @@ pub(crate) const ADHOC_GROUP_CODE: &str = "S028";
 /// A clone check's note: it lists what the published version selects, not what the origin holds.
 pub(crate) const CLONE_CHECK_NOTE: &str =
     "Planned from the published version; relations missing from the origin show when it runs.";
-
-/// A janitor check's note: the janitor reads the warehouse to find what to clean up.
-pub(crate) const JANITOR_CHECK_NOTE: &str = "Finds what to clean up when it runs. To preview it, run `sqb janitor` on this target: it shows the plan and asks before changing anything.";

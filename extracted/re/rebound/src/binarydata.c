@@ -53,7 +53,6 @@ const struct reb_binarydata_field_descriptor reb_binarydata_field_descriptor_lis
     { "", REB_INT,          "exact_finish_time",            offsetof(struct reb_simulation, exact_finish_time), 0, 0, 0},
     { "", REB_UINT,         "force_is_velocity_dependent",  offsetof(struct reb_simulation, force_is_velocity_dependent), 0, 0, 0},
     { "", REB_UINT,         "gravity_ignore_terms",         offsetof(struct reb_simulation, gravity_ignore_terms), 0, 0, 0},
-    { "", REB_DOUBLE,       "output_timing_last",           offsetof(struct reb_simulation, output_timing_last), 0, 0, 0},
     { "", REB_INT,          "save_messages",                offsetof(struct reb_simulation, save_messages), 0, 0, 0},
     { "", REB_DOUBLE,       "exit_max_distance",            offsetof(struct reb_simulation, exit_max_distance), 0, 0, 0},
     { "", REB_DOUBLE,       "exit_min_distance",            offsetof(struct reb_simulation, exit_min_distance), 0, 0, 0},
@@ -93,7 +92,6 @@ const struct reb_binarydata_field_descriptor reb_binarydata_field_descriptor_lis
     { "", REB_POINTER,      "particles",                    offsetof(struct reb_simulation, particles), offsetof(struct reb_simulation, N), sizeof(struct reb_particle), 0},
     { "", REB_POINTER,      "particles_var",                offsetof(struct reb_simulation, particles_var), offsetof(struct reb_simulation, N_var), sizeof(struct reb_particle), 0},
     { "", REB_POINTER,      "var_config",                   offsetof(struct reb_simulation, var_config), offsetof(struct reb_simulation, N_var_config), sizeof(struct reb_variational_configuration), 0},
-    { "", REB_INT,          "simulationarchive_version",    offsetof(struct reb_simulation, simulationarchive_version), 0, 0, 0},
     { "", REB_DOUBLE,       "walltime",                     offsetof(struct reb_simulation, walltime), 0, 0, 0},
     { "", REB_DOUBLE,       "walltime_last_steps",          offsetof(struct reb_simulation, walltime_last_steps), 0, 0, 0},
     { "", REB_UINT32,       "python_unit_l",                offsetof(struct reb_simulation, python_unit_l), 0, 0, 0},
@@ -627,9 +625,6 @@ static void output_fields_from_list(char** bufp, size_t* current_pos, size_t* al
 
 // Serializes a simulation to a buffer
 void reb_binarydata_simulation_to_stream(struct reb_simulation* r, char** bufp, size_t* current_pos){
-    if (r->simulationarchive_version<5){
-        reb_simulation_error(r, "Simulationarchives with version < 5 are no longer supported.\n");
-    }
     size_t allocatedsize = 0;
     *bufp = NULL;
     *current_pos = 0;

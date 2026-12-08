@@ -9,7 +9,8 @@ queue. `cmpnd admin user …` is the operator's user-lifecycle surface (list,
 inspect, create, approve/reject the pending-signup queue, promote/demote admin,
 disable/enable, reset a password, and manage a user's API-key scopes). `cmpnd
 admin org plan …` and `cmpnd admin org overrides …` move an org between plans
-and override one of its limits, `cmpnd admin org plan-payer update` names the user
+and override one of its limits, `cmpnd admin org comp` gives an org a plan until a
+date and `--end` ends it, `cmpnd admin org plan-payer update` names the user
 whose subscription sets an org's plan, `cmpnd admin user billing …` shows a user's
 subscription and, outside production, simulates one, `cmpnd admin user personal-org create`
 gives a user who pays for no org one they pay for, `cmpnd admin org flags …` pins a feature flag
@@ -154,6 +155,20 @@ def _register_org(sub: _SubParsersAction[ArgumentParser]) -> None:
     _org_id_arg(plan_update)
     plan_update.add_argument("plan", help=PLAN_HELP)
     plan_update.set_defaults(func=handle_org_plan_update)
+
+    comp = osub.add_parser(
+        "comp",
+        help="Comp the org a plan until a date or for some days; the user it displaces pays for the org again "
+        "when it ends, on Free until they upgrade. --end ends it now",
+    )
+    _org_id_arg(comp)
+    comp.add_argument("--plan", help=PLAN_HELP)
+    comp_end = comp.add_mutually_exclusive_group()
+    comp_end.add_argument("--until", help="The day the comp ends, YYYY-MM-DD (at 00:00 UTC), or an RFC 3339 time")
+    comp_end.add_argument("--days", type=int, help="How many days the comp lasts, from now; one or more")
+    comp.add_argument("--reason", help="Why the org gets the comp, recorded with it")
+    comp.add_argument("--end", action="store_true", help="End the org's comp now")
+    comp.set_defaults(func=handle_org_comp)
 
     plan_payer = osub.add_parser("plan-payer", help="The user whose subscription sets an org's plan")
     ppsub = plan_payer.add_subparsers(dest="org_plan_payer_action")
@@ -539,6 +554,25 @@ def handle_org_plan_show(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_org_plan_update(client: api_client.ApiClient, args: Any) -> Any:
     return client.put(f"/api/v1/admin/organizations/{args.org_id}/plan", json={"plan": args.plan})
+
+
+def handle_org_comp(client: api_client.ApiClient, args: Any) -> Any:
+    path = f"/api/v1/admin/organizations/{args.org_id}"
+    if args.end:
+        if args.plan or args.until or args.days is not None or args.reason:
+            raise SystemExit("cmpnd admin org comp --end: give no --plan, --until, --days or --reason")
+        return client.delete(f"{path}/plan-comp")
+    if not args.plan or (args.until is None and args.days is None) or not args.reason:
+        raise SystemExit("cmpnd admin org comp: give --plan, --until or --days, and --reason (or --end)")
+    if args.days is not None and args.days < 1:
+        raise SystemExit(f"cmpnd admin org comp: --days is one or more, not {args.days}")
+    body: dict[str, Any] = {"plan": args.plan}
+    if args.until is not None:
+        body["until"] = args.until
+    else:
+        body["days"] = args.days
+    body["reason"] = args.reason
+    return client.put(f"{path}/plan", json=body)
 
 
 def handle_org_plan_payer_update(client: api_client.ApiClient, args: Any) -> Any:

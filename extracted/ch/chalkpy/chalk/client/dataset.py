@@ -1432,8 +1432,10 @@ class DatasetRevisionImpl(DatasetRevision):
     def get_iceberg_metadata_location(self) -> DatasetIcebergConversionResponse:
         """Look up this revision's Iceberg table and its ``metadata_location``.
 
-        This read-only lookup can recover the table after a promotion request times out.
-        Raises if the revision has not been promoted (HTTP 404).
+        This read-only lookup recovers the table after a :meth:`promote_to_iceberg` request
+        times out: the promotion may still finish on the server, so poll this method rather than
+        promoting again. Raises (HTTP 404) until a promotion has finished, including while one is
+        still running.
         """
         return self._client.get_revision_iceberg_table(
             revision_id=str(self.revision_id),
@@ -2024,8 +2026,10 @@ class DatasetImpl(Dataset):
     def get_iceberg_metadata_location(self) -> DatasetIcebergConversionResponse:
         """Look up the most recent revision's Iceberg table and its ``metadata_location``.
 
-        This read-only lookup can recover the table after a promotion request times out.
-        Raises if the most recent revision has not been promoted (HTTP 404).
+        This read-only lookup recovers the table after a :meth:`promote_to_iceberg` request
+        times out: the promotion may still finish on the server, so poll this method rather than
+        promoting again. Raises (HTTP 404) until a promotion has finished, including while one is
+        still running.
         See :meth:`DatasetRevision.get_iceberg_metadata_location`.
         """
         return self.revisions[-1].get_iceberg_metadata_location()

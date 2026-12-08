@@ -24,7 +24,7 @@ import time
 import uuid
 import weakref
 from collections.abc import AsyncIterator
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from .. import events
@@ -85,13 +85,14 @@ from .sse import (
     approval_data,
     event_to_sse,
     frame,
+    tool_call_frame,
     usage_dict,
 )
 from ..types import JsonObject
 from ..workspace.remote import RemoteWorkspace
 from ..workspace.workspace import LocalWorkspace, WorkspaceSessionBinding
 from .run_deps import RUN_CLIENT, RUN_PROJECT, RUN_SERVER
-from .store import RunRow, grant_context
+from .store import ApprovalOutcome, ApprovalRow, RunRow, grant_context
 from .subagents import as_fork, is_fork_run
 from .waiting import (
     CHATS_OWN,
@@ -335,6 +336,9 @@ class _Attachment:
     buffered: list[events.Event | LegFrame]
     subscription: _Subscription
     status: LiveStatus
+    # When each running call began (``time.monotonic()``), so the replayed
+    # card can say how long it has run.
+    started: dict[str, float] = field(default_factory=dict)
 
 
 class RunController:
@@ -457,6 +461,11 @@ class RunController:
         self._admitted = False
         self.current_turn_entries: list[TranscriptEntry] = []
         self.in_flight_buffer: list[events.Event | LegFrame] = []
+        # Calls whose progress may be in the buffer: the rest skip its scan.
+        self._reporting: set[str] = set()
+        # When each call in the buffer began (``time.monotonic()``), until
+        # its result: a re-attach tells the card how long it has run.
+        self._call_started: dict[str, float] = {}
         self.pending_approval: ApprovalAsked | None = None
         # The call id a mode switch settled (recheck_pending): its card says
         # the permission mode decided, not a person.
@@ -548,7 +557,11 @@ class RunController:
         if self.pending_approval is not None and self.pending_approval not in buffered:
             buffered = [*buffered, self.pending_approval]
         return _Attachment(
-            snapshot=snapshot, buffered=buffered, subscription=sub, status=self.status
+            snapshot=snapshot,
+            buffered=buffered,
+            subscription=sub,
+            status=self.status,
+            started=dict(self._call_started),
         )
 
     def inject(
@@ -695,7 +708,43 @@ class RunController:
         )
         # Spent: a provider may reuse the call id for a later request.
         self._policy_settled = None
-        return ApprovalResolved(ev.call.id, approval.approved, cause)
+        return ApprovalResolved(ev.call.id, approval.approved, cause, approval.reason)
+
+    async def _settled(
+        self,
+        ev: events.ApprovalRequired,
+        frame: ApprovalResolved | ApprovalAsked,
+    ) -> None:
+        """Publish how ``ev`` was settled (``frame``: a decision, or remembered
+        approvals' note), and keep it for the chat's history (best effort)."""
+        self._publish_frame(frame)
+        outcome: ApprovalOutcome = "auto"
+        cause = None
+        reason = ""
+        if isinstance(frame, ApprovalResolved):
+            cause = frame.cause
+            if frame.approved:
+                outcome = "approve"
+            elif cause == "cancel":
+                outcome = "cancel"
+            else:
+                outcome = "deny"
+                # Only a person's reason is shown: a mode's is ours.
+                reason = frame.reason if cause == "user" else ""
+        row = ApprovalRow(
+            call_id=ev.call.id,
+            name=ev.call.name,
+            arguments=ev.call.arguments,
+            outcome=outcome,
+            cause=cause,
+            reason=reason,
+            scopes=tuple(ev.scopes),
+            decided_at=time.time(),
+        )
+        try:
+            await self.deps.store.record_approval(self.session_id, row)
+        except Exception as exc:  # noqa: BLE001 — a badge lost on reload, not the run
+            log.warning("approval outcome not kept for %s: %s", self.session_id, exc)
 
     def freeze(self) -> None:
         """Fold what the user has seen of this leg into the durable Session.
@@ -895,6 +944,31 @@ class RunController:
             self.turns = ev.turn
             self.in_flight_buffer = []
             self.current_turn_entries = []
+        # A call's progress is current only until the next one, its result,
+        # or the run's end: a re-attach replays the latest per running call.
+        if isinstance(ev, (events.ToolCallProgress, events.ToolCallCompleted)):
+            self._drop_progress(ev.call.id)
+        elif isinstance(ev, (events.RunCompleted, events.RunFailed)):
+            self._drop_progress()
+        if isinstance(ev, events.ToolCallProgress):
+            self.in_flight_buffer.append(ev)
+            self._reporting.add(ev.call.id)
+        # A call's start, kept as long as its card is current (to its result,
+        # which settles the card; a ToolCallFailed comes before that).
+        if isinstance(ev, events.ToolCallStarted):
+            self._call_started[ev.call.id] = time.monotonic()
+        elif isinstance(ev, events.ToolCallCompleted):
+            self._call_started.pop(ev.call.id, None)
+        elif isinstance(
+            ev,
+            (
+                events.TurnStarted,
+                events.TurnEnded,
+                events.RunCompleted,
+                events.RunFailed,
+            ),
+        ):
+            self._call_started.clear()
         if isinstance(
             ev,
             (
@@ -948,6 +1022,24 @@ class RunController:
                 if not isinstance(e, (events.TextDelta, events.ReasoningDelta))
             ]
 
+    def _drop_progress(self, call_id: str | None = None) -> None:
+        """Take a call's buffered progress out (every call's, without one).
+        A new list, never an edit in place: an attach holds a copy of it."""
+        if call_id is None:
+            if not self._reporting:
+                return
+            self._reporting.clear()
+        elif call_id in self._reporting:
+            self._reporting.discard(call_id)
+        else:
+            return
+        self.in_flight_buffer = [
+            e
+            for e in self.in_flight_buffer
+            if not isinstance(e, events.ToolCallProgress)
+            or (call_id is not None and e.call.id != call_id)
+        ]
+
     def open_call(self) -> ToolCall | None:
         """The tool call under way, the newest of several; None between calls."""
         started: list[ToolCall] = []
@@ -972,6 +1064,8 @@ class RunController:
         self.hub.publish(ev)
 
     def _publish_frame(self, frame: LegFrame) -> None:
+        if isinstance(frame, Suspended):
+            self._drop_progress(frame.call_id)  # the call waits: not running
         # Buffered like the run's own events: a re-attach replays the card
         # and how it was settled, so it never shows a decided card as open.
         self.in_flight_buffer.append(frame)
@@ -1116,6 +1210,7 @@ class RunController:
                 self._mirror_run_id = self.run_id
                 self.current_turn_entries = []
                 self.in_flight_buffer = []
+                self._call_started.clear()
                 budget = (
                     replace(own.budget)
                     if own.budget is not None
@@ -1168,8 +1263,11 @@ class RunController:
                                 ev.approve()
                             else:
                                 ev.reject(answer.reason)
-                            self._publish_frame(
-                                ApprovalResolved(ev.call.id, answer.approved, "user")
+                            await self._settled(
+                                ev,
+                                ApprovalResolved(
+                                    ev.call.id, answer.approved, "user", answer.reason
+                                ),
                             )
                             continue
                         if await self._granted(ev):
@@ -1177,7 +1275,7 @@ class RunController:
                             # the card's place. Never for a deny — a verdict
                             # with a scope is an ask by construction.
                             ev.approve()
-                            self._publish_frame(ApprovalAsked(ev, granted=True))
+                            await self._settled(ev, ApprovalAsked(ev, granted=True))
                             continue
                         if self.cancel.is_cancelled:
                             # A stop landed during the grant lookup, before the
@@ -1208,7 +1306,7 @@ class RunController:
                             self._suspended = asked
                             self._publish_frame(Suspended(ev.call.id))
                         else:
-                            self._publish_frame(resolved)
+                            await self._settled(ev, resolved)
                         continue
                     if isinstance(ev, events.RunFailed):
                         error_seen = True
@@ -1313,7 +1411,11 @@ class RunController:
             # A terminal failure (MaxTurnsExceeded, provider error, …) that the
             # loop didn't already surface as an `error` event: synthesize one so
             # subscribers see a clear notice, mirroring the old drive_stream.
-            log.warning("supervised run %s ended: %s", sid, exc)
+            # Said once: a run that surfaced it (RunFailed) logged it too, as
+            # ``run.<status>`` — one that failed before it ran did not.
+            (log.debug if error_seen else log.warning)(
+                "supervised run %s ended: %s", sid, exc
+            )
             final_error = str(exc) or exc.__class__.__name__
             self.final_exception = exc
             if not error_seen:
@@ -2294,7 +2396,12 @@ async def forward(
             ),
         )
         for ev in source.buffered:
-            payload = event_to_sse(ev)
+            if isinstance(ev, events.ToolCallStarted) and ev.call.id in source.started:
+                # Timed as it goes out, after the snapshot: that can take a while.
+                elapsed = time.monotonic() - source.started[ev.call.id]
+                payload: dict[str, str] | None = tool_call_frame(ev, elapsed)
+            else:
+                payload = event_to_sse(ev)
             if payload is not None:
                 yield payload
     else:

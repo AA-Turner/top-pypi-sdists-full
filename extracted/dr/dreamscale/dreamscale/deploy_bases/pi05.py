@@ -25,7 +25,6 @@ from dreamscale.deploy_bases import (
     Base,
     CheckpointImport,
     DeployBase,
-    Fact,
     Presentation,
     Session,
     SessionBase,
@@ -97,33 +96,6 @@ def pi05_robot_line(checkpoint: dict) -> str:
         f"{cmd.hz_text(embodiment.get('action_hz'))} Hz · cameras "
         f"{cmd.cameras_line(embodiment.get('cameras') or [])} · RTC {_pi05_rtc(checkpoint)}"
     )
-
-
-def _pi05_facts(checkpoint: dict) -> list[Fact]:
-    embodiment = checkpoint.get("embodiment") or {}
-    executed, horizon = embodiment.get("executed_actions"), embodiment.get("action_horizon")
-    geometry = f"executes {executed} of {horizon} actions" if horizon else (
-        f"executes {executed} actions"
-    )
-    geometry += f" at {cmd.hz_text(embodiment.get('action_hz'))} Hz"
-    if embodiment.get("token_length"):
-        geometry += f" · prompt {embodiment['token_length']} tokens"
-    if embodiment.get("state_in_prompt") is not None:
-        geometry += ", state in prompt" if embodiment["state_in_prompt"] else ", no state"
-    fmt = checkpoint.get("source_format")
-    runs = cmd.non_joint_line(embodiment.get("state_dim"), embodiment.get("action_dim"))
-    facts = [
-        Fact("cameras", "cameras", cmd.cameras_line(embodiment.get("cameras") or [])),
-        Fact("geometry", "geometry", geometry),
-        *([Fact("runs", "runs", runs)] if runs else []),
-        *([Fact("format", "format", fmt)] if fmt else []),
-    ]
-    validation = checkpoint.get("validation") or {}
-    if validation.get("mean_std") is not None:
-        facts.append(Fact(
-            "validated", "validated", f"matches LeRobot · {validation['mean_std']:.3f} std "
-            f"average difference (limit {validation.get('limit_std', 0.05):g})"))
-    return facts
 
 
 def is_pi05_inspect(found: dict) -> bool:
@@ -685,7 +657,6 @@ BASE = DeployBase(
     adapter=Adapter(
         presentation=Presentation(
             robot_line=robot_line,
-            facts=_pi05_facts,
             describe_rtc=_pi05_rtc,
             row_steps=row_steps,
             found_lines=pi05_inspect_lines,

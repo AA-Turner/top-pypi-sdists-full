@@ -3,6 +3,7 @@ Implements the client that interacts with Customer.io's App API using app keys.
 """
 
 import base64
+import json
 from urllib.parse import quote, urlencode
 
 from .client_base import ClientBase, CustomerIOException
@@ -38,6 +39,48 @@ def _query_string(params):
         if value is not None
     }
     return f"?{urlencode(query)}" if query else ""
+
+
+def _snippet_body(name, value):
+    """Return the ``{"name": ..., "value": ...}`` body for a snippet create or update.
+
+    Raises :class:`CustomerIOException` when either is not a non-empty string.
+    """
+    for field, given in (("name", name), ("value", value)):
+        if not isinstance(given, str) or given == "":
+            raise CustomerIOException(f"{field} is required")
+    return {"name": name, "value": value}
+
+
+def _json_lines(content):
+    """Parse a JSON Lines body, one JSON value per line, into a list.
+
+    Blank lines and ``null`` values are skipped, so an empty body or ``null`` gives
+    ``[]``.
+    """
+    rows = []
+    for line in content.splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if row is not None:
+                rows.append(row)
+    return rows
+
+
+_ASSET_CONTENT_TYPES = {
+    "bmp": "image/bmp",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "pdf": "application/pdf",
+}
+
+
+def _asset_content_type(filename):
+    """Return the accepted asset MIME type for ``filename``'s extension, or ``None``."""
+    _, dot, extension = filename.rpartition(".")
+    return _ASSET_CONTENT_TYPES.get(extension.lower()) if dot else None
 
 
 COMMON_MESSAGE_FIELD_MAP = {
@@ -107,6 +150,33 @@ INBOX_FIELD_MAP = COMMON_MESSAGE_FIELD_MAP | {
 
 IN_APP_FIELD_MAP = COMMON_MESSAGE_FIELD_MAP | {
     "auto_create": "auto_create",
+}
+
+# The ways to give a broadcast trigger its audience; a request may use one at most.
+TRIGGER_BROADCAST_AUDIENCE_FIELDS = (
+    "recipients",
+    "ids",
+    "emails",
+    "phones",
+    "per_user_data",
+    "data_file_url",
+)
+
+TRIGGER_BROADCAST_FIELD_MAP = {
+    field: field
+    for field in TRIGGER_BROADCAST_AUDIENCE_FIELDS
+    + (
+        "data",
+        "id_ignore_missing",
+        "email_ignore_missing",
+        "email_add_duplicates",
+        "phone_ignore_missing",
+        "phone_add_duplicates",
+        "scheduled_at",
+        "expires_after",
+        "rate_limit",
+        "filter",
+    )
 }
 
 
@@ -1018,6 +1088,1492 @@ class APIClient(ClientBase):
     def _message_url(self, message_id):
         return f"{self.url}/v1/messages/{_path_segment('message_id', message_id)}"
 
+    def list_snippets(self):
+        """Return the snippets in the workspace (``{"snippets": [...]}``).
+
+        Snippets are pieces of reusable content, like a common footer for your emails.
+        Each snippet has its ``name``, ``value`` and ``updated_at`` (a Unix timestamp).
+        """
+        resp = self.send_request("GET", self.url + "/v1/snippets")
+        return resp.json()
+
+    def create_snippet(self, name, value):
+        """Create a snippet and return it (``{"snippet": {...}}``).
+
+        ``name`` is the snippet's unique name and ``value`` its content, in plain text
+        or Liquid; both are required strings, and the API trims leading and trailing
+        whitespace from them. The API answers 422 when a snippet with that name
+        already exists, when either is blank, or when the Liquid in ``value`` doesn't
+        validate.
+        """
+        body = _snippet_body(name, value)
+        resp = self.send_request("POST", self.url + "/v1/snippets", body)
+        return resp.json()
+
+    def update_snippet(self, name, value):
+        """Create or update the snippet with that name and return it (``{"snippet": {...}}``).
+
+        When no snippet has ``name``, this creates one; otherwise the existing snippet
+        gets the new ``value``. Takes ``name`` and ``value`` like :meth:`create_snippet`.
+        """
+        body = _snippet_body(name, value)
+        resp = self.send_request("PUT", self.url + "/v1/snippets", body)
+        return resp.json()
+
+    def delete_snippet(self, name):
+        """Delete a snippet by its name.
+
+        Only a snippet that is not in use can be deleted: the API answers 400 for a
+        snippet that is in use, and 404 for one that doesn't exist. Returns ``None``:
+        the API answers 204 No Content.
+        """
+        self.send_request("DELETE", self._snippet_url(name))
+
+    def _snippet_url(self, name):
+        return f"{self.url}/v1/snippets/{_path_segment('name', name)}"
+
+    def list_reporting_webhooks(self):
+        """Return the reporting webhooks in the workspace (``{"reporting_webhooks": [...]}``).
+
+        Reporting webhooks post message and subscription events, like ``email_sent`` or
+        ``customer_unsubscribed``, to a URL of yours. Each webhook has its numeric
+        ``id``, ``name``, ``endpoint``, ``events`` and settings. ``reporting_webhooks``
+        is ``None`` when there are none.
+        """
+        resp = self.send_request("GET", self.url + "/v1/reporting_webhooks")
+        return resp.json()
+
+    def create_reporting_webhook(self, webhook):
+        """Create a reporting webhook and return it (``{"id": ..., "name": ..., ...}``).
+
+        ``webhook`` is a dict sent as given, like ``{"name": "Deliveries",
+        "endpoint": "https://example.com/hook", "events": ["email_delivered"]}``:
+
+        * ``endpoint``: the URL to post events to; a non-empty string, required.
+        * ``events``: the event types to post, like ``"email_sent"`` or
+          ``"customer_unsubscribed"``; an enabled webhook needs at least one.
+        * ``name``: the webhook's name.
+        * ``disabled``: ``True`` to create the webhook without posting events.
+        * ``full_resolution``: ``True`` to post every open and click, ``False`` (the
+          default) to post only unique ones.
+        * ``with_content``: ``True`` to add the message content to ``sent`` events, and
+          more detail to some subscription and consent events.
+
+        Unless ``disabled`` is ``True``, the webhook starts posting events to the
+        endpoint as soon as it is created.
+        """
+        if not isinstance(webhook, dict):
+            raise CustomerIOException("webhook is required")
+        endpoint = webhook.get("endpoint")
+        if not isinstance(endpoint, str) or endpoint == "":
+            raise CustomerIOException("endpoint is required")
+        resp = self.send_request("POST", self.url + "/v1/reporting_webhooks", webhook)
+        return resp.json()
+
+    def get_reporting_webhook(self, webhook_id):
+        """Return the reporting webhook with the given numeric id (``{"id": ..., ...}``)."""
+        resp = self.send_request("GET", self._reporting_webhook_url(webhook_id))
+        return resp.json()
+
+    def update_reporting_webhook(self, webhook_id, updates):
+        """Update a reporting webhook by its numeric id and return it (``{"id": ..., ...}``).
+
+        ``updates`` is a dict of the fields to change, sent as given, like
+        ``{"disabled": True}`` or ``{"events": ["email_sent", "email_bounced"]}``; it
+        takes the fields :meth:`create_reporting_webhook` takes. Only those fields
+        change, and ``events`` replaces the whole list.
+        """
+        if not isinstance(updates, dict):
+            raise CustomerIOException("updates is required")
+        url = self._reporting_webhook_url(webhook_id)
+        resp = self.send_request("PUT", url, updates)
+        return resp.json()
+
+    def delete_reporting_webhook(self, webhook_id):
+        """Delete a reporting webhook by its numeric id, which stops its events.
+
+        Returns ``None``: the API answers with no content.
+        """
+        self.send_request("DELETE", self._reporting_webhook_url(webhook_id))
+
+    def _reporting_webhook_url(self, webhook_id):
+        return f"{self.url}/v1/reporting_webhooks/{_path_segment('webhook_id', webhook_id)}"
+
+    def list_campaigns(self):
+        """Return the campaigns (automations) in the workspace (``{"campaigns": [...]}``)."""
+        resp = self.send_request("GET", self.url + "/v1/campaigns")
+        return resp.json()
+
+    def get_campaign(self, campaign_id):
+        """Return the campaign with the given numeric id (``{"campaign": {...}}``)."""
+        resp = self.send_request("GET", self._campaign_url(campaign_id))
+        return resp.json()
+
+    def get_campaign_actions(self, campaign_id, *, start=None, limit=None, sort=None):
+        """Return the actions (messages and other steps) of a campaign.
+
+        The response is ``{"actions": [...]}``, plus ``"next"`` when there are more
+        actions. A message with translations has one action per language. All filters
+        are optional and keyword-only: ``start`` is the ``next`` cursor from a previous
+        page, ``limit`` is the page size (the API defaults to 10), and ``sort`` is
+        ``"asc"`` (the default) or ``"desc"``.
+        """
+        query = _query_string({"start": start, "limit": limit, "sort": sort})
+        resp = self.send_request("GET", self._campaign_url(campaign_id) + "/actions" + query)
+        return resp.json()
+
+    def get_campaign_action(self, campaign_id, action_id):
+        """Return one action of a campaign (``{"action": {...}}``)."""
+        resp = self.send_request("GET", self._campaign_action_url(campaign_id, action_id))
+        return resp.json()
+
+    def get_campaign_action_language(self, campaign_id, action_id, language):
+        """Return the translation of a campaign action for a language.
+
+        ``language`` is a language tag such as ``"fr"``. An empty string selects the
+        default language.
+        """
+        url = self._campaign_action_language_url(campaign_id, action_id, language)
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_action_metrics(
+        self, campaign_id, action_id, *, version=None, start=None, end=None, res=None, tz=None
+    ):
+        """Return delivery metrics for one campaign action over time.
+
+        All options are optional and keyword-only. Send ``version="2"`` with ``start``
+        and ``end`` (Unix timestamps) and ``res`` (``"hours"``, ``"days"``, ``"weeks"``
+        or ``"months"``) to choose the window, in the time zone ``tz`` (such as
+        ``"America/New_York"``; UTC by default). Without ``version``, the API answers
+        with its version 1 window, in Eastern time. The reference marks version 1's
+        ``period`` and ``steps`` deprecated here, so unlike
+        :meth:`get_broadcast_action_metrics` this method doesn't take them.
+
+        For a message with translations, pass the action's
+        ``multi_language_branch_action_id`` as ``action_id`` to get the total across
+        languages plus a ``language_variants`` breakdown.
+        """
+        query = _query_string(
+            {"version": version, "start": start, "end": end, "res": res, "tz": tz}
+        )
+        url = self._campaign_action_url(campaign_id, action_id) + "/metrics" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_action_metrics_links(
+        self, campaign_id, action_id, *, period=None, steps=None, unique=None
+    ):
+        """Return link click metrics for one campaign action over time.
+
+        All options are optional and keyword-only: ``period`` is ``"hours"``,
+        ``"days"``, ``"weeks"`` or ``"months"``, ``steps`` is the number of periods to
+        return, and ``unique=True`` counts each person once per link.
+        """
+        query = _query_string({"period": period, "steps": steps, "unique": unique})
+        url = self._campaign_action_url(campaign_id, action_id) + "/metrics/links" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_metrics(
+        self, campaign_id, *, version=None, start=None, end=None, res=None, tz=None, type=None
+    ):
+        """Return delivery metrics for a campaign over time.
+
+        ``version``, ``start``, ``end``, ``res`` and ``tz`` work as in
+        :meth:`get_campaign_action_metrics`. ``type`` limits the report to one channel,
+        such as ``"email"`` or ``"push"``. All are optional and keyword-only.
+        """
+        query = _query_string(
+            {
+                "version": version,
+                "start": start,
+                "end": end,
+                "res": res,
+                "tz": tz,
+                "type": type,
+            }
+        )
+        url = self._campaign_url(campaign_id) + "/metrics" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_metrics_links(self, campaign_id, *, period=None, steps=None, unique=None):
+        """Return link click metrics for a campaign over time.
+
+        ``period``, ``steps`` and ``unique`` work as in
+        :meth:`get_campaign_action_metrics_links`. All are optional and keyword-only.
+        """
+        query = _query_string({"period": period, "steps": steps, "unique": unique})
+        url = self._campaign_url(campaign_id) + "/metrics/links" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_journey_metrics(self, campaign_id, start, end, resolution):
+        """Return the journey metrics of a campaign (``{"journey_metric": {...}}``).
+
+        Each metric, such as ``started`` or ``converted``, is a list with one count per
+        ``resolution`` step: the journeys that started in that step and went on to reach
+        the metric. ``start`` and ``end`` are Unix timestamps and ``resolution`` is
+        ``"hours"``, ``"days"``, ``"weeks"`` or ``"months"``. All three are required.
+        """
+        for name, value in (("start", start), ("end", end), ("resolution", resolution)):
+            if value is None or value == "":
+                raise CustomerIOException(f"{name} is required")
+        query = _query_string({"start": start, "end": end, "resolution": resolution})
+        url = self._campaign_url(campaign_id) + "/journey_metrics" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_campaign_messages(
+        self,
+        campaign_id,
+        *,
+        start=None,
+        limit=None,
+        type=None,
+        metric=None,
+        drafts=None,
+        start_ts=None,
+        end_ts=None,
+        get_tracked_responses=None,
+    ):
+        """Return the deliveries (individual messages) sent by a campaign, a page at a time.
+
+        The response is ``{"messages": [...], "next": "..."}``. All filters are
+        optional and keyword-only: ``start`` is the ``next`` cursor from a previous
+        page, ``limit`` is the page size (the API defaults to 50 and allows up to
+        1000), ``type`` is a channel such as ``"email"``, and ``metric`` (such as
+        ``"delivered"``) keeps the deliveries with that metric. ``drafts=True`` returns
+        drafts instead of sent messages. ``start_ts`` and ``end_ts`` are Unix
+        timestamps; the API searches six months at most, the most recent six months by
+        default. ``get_tracked_responses=True`` adds in-app survey responses to each
+        delivery.
+        """
+        query = _query_string(
+            {
+                "start": start,
+                "limit": limit,
+                "type": type,
+                "metric": metric,
+                "drafts": drafts,
+                "start_ts": start_ts,
+                "end_ts": end_ts,
+                "get_tracked_responses": get_tracked_responses,
+            }
+        )
+        url = self._campaign_url(campaign_id) + "/messages" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def update_campaign_action(self, campaign_id, action_id, content):
+        """Change the content of a campaign action and return it (``{"action": {...}}``).
+
+        ``content`` is a dict of the fields to change, such as ``subject``, ``body``,
+        ``preheader_text`` or ``sending_state`` (``"automatic"``, ``"draft"`` or
+        ``"off"``); a webhook action also takes ``url``, ``method`` and ``headers``. Only
+        the fields you send change. Content made with Design Studio, other than SMS, is
+        managed through the Design Studio API instead. The campaign's next sends use the
+        new content, so test it first.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._campaign_action_url(campaign_id, action_id)
+        resp = self.send_request("PUT", url, content)
+        return resp.json()
+
+    def update_campaign_action_language(self, campaign_id, action_id, language, content):
+        """Change the translation of a campaign action for a language and return it.
+
+        ``language`` works as in :meth:`get_campaign_action_language` and ``content``
+        as in :meth:`update_campaign_action`. Only the fields you send change.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._campaign_action_language_url(campaign_id, action_id, language)
+        resp = self.send_request("PUT", url, content)
+        return resp.json()
+
+    def trigger_broadcast(self, broadcast_id, request=None):
+        """Trigger an API-triggered broadcast and return the trigger (``{"id": ...}``).
+
+        ``request`` is a :class:`TriggerBroadcastRequest` or a dict with the same keys,
+        sent as the request body. Leave it out, or give no audience, to send to the
+        recipients saved on the broadcast. Give at most one of ``recipients``, ``ids``,
+        ``emails``, ``phones``, ``per_user_data`` and ``data_file_url``; more than one
+        raises :class:`CustomerIOException` before anything is sent. The returned
+        ``id`` is the trigger id for :meth:`get_broadcast_trigger_status`,
+        :meth:`get_broadcast_trigger_errors` and :meth:`cancel_broadcast_trigger`.
+
+        The API accepts one trigger request every 10 seconds across the workspace and
+        answers 429 to the next one; a 422 names a trigger id whose errors you can read
+        with :meth:`get_broadcast_trigger_errors`.
+        """
+        if request is None:
+            request = {}
+        elif isinstance(request, TriggerBroadcastRequest):
+            request = request._to_dict()
+        elif not isinstance(request, dict):
+            raise CustomerIOException("request must be a dict or a TriggerBroadcastRequest")
+        audience = [
+            field for field in TRIGGER_BROADCAST_AUDIENCE_FIELDS if request.get(field) is not None
+        ]
+        if len(audience) > 1:
+            raise CustomerIOException(
+                "only one of " + ", ".join(TRIGGER_BROADCAST_AUDIENCE_FIELDS) + " can be given"
+            )
+        resp = self.send_request("POST", self._broadcast_triggers_url(broadcast_id), request)
+        return resp.json()
+
+    def get_broadcast_trigger_status(self, broadcast_id, trigger_id):
+        """Return a broadcast trigger and its progress (``{"trigger": {...}}``).
+
+        ``trigger_id`` is the ``id`` that :meth:`trigger_broadcast` returned, or one
+        from :meth:`get_broadcast_triggers`.
+        """
+        resp = self.send_request("GET", self._broadcast_trigger_url(broadcast_id, trigger_id))
+        return resp.json()
+
+    def get_broadcast_trigger_errors(self, broadcast_id, trigger_id, *, start=None, limit=None):
+        """Return the audience errors of a broadcast trigger, a page at a time.
+
+        The response is ``{"errors": [...], "next": ...}``, each error a string like
+        ``"line 2: ..."`` about one entry of the audience or data file. Both options
+        are optional and keyword-only: ``start`` is the ``next`` value from the previous
+        page and ``limit`` is the page size. Stop when ``next`` is ``0`` or missing.
+        """
+        query = _query_string({"start": start, "limit": limit})
+        url = self._broadcast_trigger_url(broadcast_id, trigger_id) + "/errors" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def cancel_broadcast_trigger(self, broadcast_id, trigger_id):
+        """Cancel a broadcast trigger scheduled with ``scheduled_at`` before it fires.
+
+        Returns the trigger with ``cancelled_at`` set (``{"trigger": {...}}``). A trigger
+        with a ``rate_limit`` can also be cancelled while it sends: no more people enter
+        the broadcast, and people who already entered continue through the workflow.
+        The API answers 409, raised as :class:`CustomerIOException`, when the trigger is
+        resolving its audience, sending without a ``rate_limit``, or already sent.
+        Cancelling a trigger doesn't cancel the broadcast, so you can trigger it again.
+        """
+        url = self._broadcast_trigger_url(broadcast_id, trigger_id) + "/cancel"
+        resp = self.send_request("POST", url)
+        return resp.json()
+
+    def _campaign_url(self, campaign_id):
+        return f"{self.url}/v1/campaigns/{_path_segment('campaign_id', campaign_id)}"
+
+    def _campaign_action_url(self, campaign_id, action_id):
+        action = _path_segment("action_id", action_id)
+        return f"{self._campaign_url(campaign_id)}/actions/{action}"
+
+    def _campaign_action_language_url(self, campaign_id, action_id, language):
+        if language is None:
+            raise CustomerIOException("language is required")
+        language_segment = quote(str(language), safe="")
+        return f"{self._campaign_action_url(campaign_id, action_id)}/language/{language_segment}"
+
+    def _broadcast_triggers_url(self, broadcast_id):
+        # Checked here first so a missing id is reported as broadcast_id.
+        _path_segment("broadcast_id", broadcast_id)
+        return self._campaign_url(broadcast_id) + "/triggers"
+
+    def _broadcast_trigger_url(self, broadcast_id, trigger_id):
+        triggers_url = self._broadcast_triggers_url(broadcast_id)
+        return f"{triggers_url}/{_path_segment('trigger_id', trigger_id)}"
+
+    def list_newsletters(self, *, start=None, limit=None, sort=None):
+        """Return the one-time sends (newsletters) in the workspace.
+
+        The response is ``{"newsletters": [...]}``, plus ``"next"`` when there are
+        more. All filters are optional and keyword-only: ``start`` is the ``next``
+        cursor from a previous page, ``limit`` is the page size (up to 100), and
+        ``sort`` is ``"asc"`` or ``"desc"``.
+        """
+        query = _query_string({"start": start, "limit": limit, "sort": sort})
+        resp = self.send_request("GET", self.url + "/v1/newsletters" + query)
+        return resp.json()
+
+    def get_newsletter(self, newsletter_id):
+        """Return the one-time send with the given numeric id (``{"newsletter": {...}}``)."""
+        resp = self.send_request("GET", self._newsletter_url(newsletter_id))
+        return resp.json()
+
+    def get_newsletter_contents(self, newsletter_id):
+        """Return the content variants of a one-time send (``{"contents": [...]}``).
+
+        A one-time send has one variant per language in a multi-language message, or
+        per message in an A/B test.
+        """
+        resp = self.send_request("GET", self._newsletter_url(newsletter_id) + "/contents")
+        return resp.json()
+
+    def get_newsletter_content(self, newsletter_id, content_id):
+        """Return one content variant of a one-time send (``{"content": {...}}``)."""
+        resp = self.send_request("GET", self._newsletter_content_url(newsletter_id, content_id))
+        return resp.json()
+
+    def get_newsletter_language(self, newsletter_id, language):
+        """Return the content variant of a one-time send for a language.
+
+        ``language`` is a language tag such as ``"fr"``. An empty string selects the
+        default language. The API answers 400 when the one-time send has no variant
+        in that language.
+        """
+        url = self._newsletter_language_url(newsletter_id, language)
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_newsletter_metrics(self, newsletter_id, *, period=None, steps=None):
+        """Return delivery metrics for a one-time send over time.
+
+        Both options are optional and keyword-only: ``period`` is ``"hours"``,
+        ``"days"``, ``"weeks"`` or ``"months"`` and ``steps`` is the number of periods
+        to return.
+        """
+        query = _query_string({"period": period, "steps": steps})
+        url = self._newsletter_url(newsletter_id) + "/metrics" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_newsletter_metrics_links(self, newsletter_id, *, period=None, steps=None, unique=None):
+        """Return link click metrics for a one-time send over time.
+
+        ``period`` and ``steps`` work as in :meth:`get_newsletter_metrics`.
+        ``unique=True`` counts each person once per link. All are optional and
+        keyword-only.
+        """
+        query = _query_string({"period": period, "steps": steps, "unique": unique})
+        url = self._newsletter_url(newsletter_id) + "/metrics/links" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_newsletter_content_metrics(self, newsletter_id, content_id, *, period=None, steps=None):
+        """Return delivery metrics for one content variant of a one-time send.
+
+        ``period`` and ``steps`` work as in :meth:`get_newsletter_metrics`. Both are
+        optional and keyword-only.
+        """
+        query = _query_string({"period": period, "steps": steps})
+        url = self._newsletter_content_url(newsletter_id, content_id) + "/metrics" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_newsletter_content_metrics_links(
+        self, newsletter_id, content_id, *, period=None, steps=None, unique=None
+    ):
+        """Return link click metrics for one content variant of a one-time send.
+
+        ``period`` and ``steps`` work as in :meth:`get_newsletter_metrics`.
+        ``unique=True`` counts each person once per link, like
+        :meth:`get_newsletter_metrics_links`. All are optional and keyword-only.
+        """
+        query = _query_string({"period": period, "steps": steps, "unique": unique})
+        url = self._newsletter_content_url(newsletter_id, content_id) + "/metrics/links"
+        resp = self.send_request("GET", url + query)
+        return resp.json()
+
+    def get_newsletter_messages(
+        self,
+        newsletter_id,
+        *,
+        start=None,
+        limit=None,
+        metric=None,
+        start_ts=None,
+        end_ts=None,
+        get_tracked_responses=None,
+    ):
+        """Return the deliveries (individual messages) of a one-time send, a page at a time.
+
+        The response is ``{"messages": [...], "next": "..."}``. All filters are
+        optional and keyword-only: ``start`` is the ``next`` cursor from a previous
+        page, ``limit`` is the page size, and ``metric`` (such as ``"delivered"``)
+        keeps the deliveries with that metric. ``start_ts`` and ``end_ts`` are Unix
+        timestamps; without them the API returns the whole send, and a range longer
+        than six months returns the six months up to the later timestamp.
+        ``get_tracked_responses=True`` adds in-app survey responses to each delivery.
+        """
+        query = _query_string(
+            {
+                "start": start,
+                "limit": limit,
+                "metric": metric,
+                "start_ts": start_ts,
+                "end_ts": end_ts,
+                "get_tracked_responses": get_tracked_responses,
+            }
+        )
+        url = self._newsletter_url(newsletter_id) + "/messages" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_newsletter_test_groups(self, newsletter_id):
+        """Return the A/B test groups of a one-time send (``{"test_groups": [...]}``).
+
+        Each group has its ``id`` and the ``content_ids`` of its variants.
+        """
+        resp = self.send_request("GET", self._newsletter_url(newsletter_id) + "/test_groups")
+        return resp.json()
+
+    def get_newsletter_test_group_language(self, newsletter_id, test_group_id, language):
+        """Return the content variant of a one-time send A/B test group for a language.
+
+        The response is ``{"content": {...}}``. ``test_group_id`` is an ``id`` from
+        :meth:`get_newsletter_test_groups`. ``language`` works as in
+        :meth:`get_newsletter_language`: an empty string selects the group's default
+        language, and the API answers 400 when the group has no variant in that language.
+        """
+        url = self._newsletter_test_group_language_url(newsletter_id, test_group_id, language)
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def update_newsletter_content(self, newsletter_id, content_id, content):
+        """Change one content variant of a one-time send and return it (``{"content": {...}}``).
+
+        ``content`` is a dict of the fields to change, such as ``subject``, ``body``,
+        ``preheader_text``, ``from_id`` or ``reply_to_id``. Only the fields you send
+        change. Content made with the drag-and-drop editor, and Design Studio emails,
+        can't be changed through this request.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._newsletter_content_url(newsletter_id, content_id)
+        resp = self.send_request("PUT", url, content)
+        return resp.json()
+
+    def create_newsletter_language(self, newsletter_id, content):
+        """Add a translation to a one-time send and return the one-time send.
+
+        The response is ``{"newsletter": {...}}``, with the new variant in
+        ``content_ids``. ``content`` is a dict with the new variant's ``language``, such
+        as ``"fr"``, and its content. Send the content the one-time send's channel
+        requires, or the API answers 422: an email needs ``subject`` and ``body``, an SMS
+        ``body``. Optional fields you leave out, such as ``preheader_text``, are copied
+        from the default variant untranslated. You can't add a translation to a
+        one-time send that has been sent. For a one-time send with A/B test groups, use
+        :meth:`create_newsletter_test_group_language`.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._newsletter_url(newsletter_id) + "/language"
+        resp = self.send_request("POST", url, content)
+        return resp.json()
+
+    def update_newsletter_language(self, newsletter_id, language, content):
+        """Change the variant of a one-time send in one language and return it.
+
+        The response is ``{"content": {...}}``. ``language`` works as in
+        :meth:`get_newsletter_language` (an empty string updates the default language)
+        and ``content`` as in :meth:`update_newsletter_content`: only the fields you
+        send change. For a one-time send with A/B test groups, use
+        :meth:`update_newsletter_test_group_language`.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._newsletter_language_url(newsletter_id, language)
+        resp = self.send_request("PUT", url, content)
+        return resp.json()
+
+    def delete_newsletter_language(self, newsletter_id, language):
+        """Delete the translation of a one-time send in one language, such as ``"fr"``.
+
+        The default language can't be deleted, so ``language`` can't be empty. You
+        can't delete a translation of a one-time send that has been sent. For a
+        one-time send with A/B test groups, use
+        :meth:`delete_newsletter_test_group_language`. Returns ``None``: the API answers
+        204 No Content.
+        """
+        newsletter_url = self._newsletter_url(newsletter_id)
+        language_segment = _path_segment("language", language)
+        self.send_request("DELETE", f"{newsletter_url}/language/{language_segment}")
+
+    def create_newsletter_test_group(self, newsletter_id):
+        """Add an A/B test group to a one-time send and return the one-time send.
+
+        The new group is a copy of the one-time send's current content. The request
+        has no body. The response is ``{"newsletter": {...}}``, with the new group's
+        variants in ``content_ids``. You can't add a test group to a one-time send that
+        has been sent.
+        """
+        url = self._newsletter_url(newsletter_id) + "/test_groups"
+        resp = self.send_request("POST", url)
+        return resp.json()
+
+    def create_newsletter_test_group_language(self, newsletter_id, test_group_id, content):
+        """Add a translation to one A/B test group of a one-time send.
+
+        Returns the one-time send (``{"newsletter": {...}}``), with the new variant in
+        ``content_ids``. ``test_group_id`` is an ``id`` from
+        :meth:`get_newsletter_test_groups`, and ``content`` works as in
+        :meth:`create_newsletter_language`, including the content the channel requires.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._newsletter_test_group_url(newsletter_id, test_group_id) + "/language"
+        resp = self.send_request("POST", url, content)
+        return resp.json()
+
+    def update_newsletter_test_group_language(
+        self, newsletter_id, test_group_id, language, content
+    ):
+        """Change the variant of a one-time send A/B test group in one language.
+
+        Returns the variant (``{"content": {...}}``). ``language`` works as in
+        :meth:`get_newsletter_test_group_language` (an empty string updates the group's
+        default language) and ``content`` as in :meth:`update_newsletter_content`: only
+        the fields you send change.
+        """
+        if not isinstance(content, dict):
+            raise CustomerIOException("content must be a dict")
+        url = self._newsletter_test_group_language_url(newsletter_id, test_group_id, language)
+        resp = self.send_request("PUT", url, content)
+        return resp.json()
+
+    def delete_newsletter_test_group_language(self, newsletter_id, test_group_id, language):
+        """Delete the translation of a one-time send A/B test group in one language.
+
+        As in :meth:`delete_newsletter_language`, the default language can't be
+        deleted, so ``language`` can't be empty. Returns ``None``: the API answers 204
+        No Content.
+        """
+        test_group_url = self._newsletter_test_group_url(newsletter_id, test_group_id)
+        language_segment = _path_segment("language", language)
+        self.send_request("DELETE", f"{test_group_url}/language/{language_segment}")
+
+    def create_newsletter(self, newsletter):
+        """Create a one-time send (newsletter) and return it (``{"newsletter": {...}}``).
+
+        ``newsletter`` is a dict sent as given, like ``{"name": "Weekly update",
+        "type": "email", "recipients": {...}, "subject": "This week", "body": "..."}``.
+        The new one-time send's numeric ``id`` is in the response.
+
+        * ``name``: a non-empty string, required.
+        * ``type``: the channel, ``"email"``, ``"twilio"`` (SMS), ``"push"``,
+          ``"web_push"``, ``"in_app"``, ``"inbox"`` or ``"webhook"``.
+        * The audience, either ``recipients``, a filter of segment and attribute
+          conditions, or ``recipient_file_url``, the URL of a CSV of recipients, not
+          both. ``recipients`` is one outer ``and`` list with segment conditions inside
+          an ``or`` list, like ``{"and": [{"or": [{"segment": {"id": 7}}]}]}``. The
+          audience can't be changed later.
+        * ``send_now``: ``True`` to send right away, or ``scheduled_at``: a Unix
+          timestamp in the future to send at. With neither, it's created as a draft.
+        * ``subscription_topic_id`` (required when the subscription center is
+          enabled), ``tag_ids``, ``deduped``, ``expires_after`` and the rate limit
+          settings :meth:`send_newsletter` takes.
+        * The content the channel requires: an email needs ``subject`` and ``body``
+          (and takes ``preheader_text``, ``body_plain``, ``layout_id`` and ``from`` or
+          ``from_id``), an SMS or web push message ``body``, an in-app or inbox
+          message ``body_json``, and a webhook ``body``, ``request_method`` and ``url``.
+
+        Only ``name`` is checked before sending; the API refuses the rest with the
+        reason. With ``send_now`` or ``scheduled_at``, the one-time send goes to real
+        people: its whole audience.
+        """
+        if not isinstance(newsletter, dict):
+            raise CustomerIOException("newsletter must be a dict")
+        name = newsletter.get("name")
+        if not isinstance(name, str) or name == "":
+            raise CustomerIOException("name is required")
+        resp = self.send_request("POST", self.url + "/v1/newsletters", newsletter)
+        return resp.json()
+
+    def delete_newsletter(self, newsletter_id):
+        """Delete a one-time send by its numeric id, with its content, settings and metrics.
+
+        Deleting an in-app one-time send also cancels its undelivered messages. Returns
+        ``None``: the API answers 204 No Content.
+        """
+        self.send_request("DELETE", self._newsletter_url(newsletter_id))
+
+    def send_newsletter(self, newsletter_id, options=None):
+        """Send a draft one-time send now and return it (``{"newsletter": {...}}``).
+
+        It goes to real people: the audience set when it was created. ``options`` is
+        an optional dict of send settings, sent as given, like
+        ``{"rate_limit_email_rate": 1000, "rate_limit_time_period": 3600}`` or
+        ``{"expires_after": 21600}``; without it the request body is ``{}``.
+
+        * ``rate_limit_email_rate`` and ``rate_limit_time_period`` (``60``, ``3600`` or
+          ``86400`` seconds), set together: at most that many messages per period, on
+          any channel. ``rate_limit_spread``: ``True`` to spread them evenly across
+          each period.
+        * ``expires_after``: seconds from the start of the send after which
+          Customer.io stops delivering it, up to 2592000 (30 days), or ``0`` for no
+          expiry.
+
+        The API answers 400 when the one-time send has already been sent.
+        """
+        if options is None:
+            options = {}
+        elif not isinstance(options, dict):
+            raise CustomerIOException("options must be a dict")
+        url = self._newsletter_url(newsletter_id) + "/send"
+        resp = self.send_request("POST", url, options)
+        return resp.json()
+
+    def schedule_newsletter(self, newsletter_id, options):
+        """Schedule a draft one-time send, or move its scheduled time, and return it.
+
+        The response is ``{"newsletter": {...}}``, with ``send_state`` and
+        ``scheduled_at``. At that time it goes to real people: the audience set when
+        it was created. ``options`` is a dict sent as given, like
+        ``{"scheduled_at": 1719849600, "timezone": "America/New_York"}``:
+
+        * ``scheduled_at``: an integer Unix timestamp in the future, required. ``0``
+          deschedules the one-time send.
+        * ``timezone``: an IANA timezone name, required when ``scheduled_at`` is
+          greater than ``0``.
+        * ``tz_match_enabled``: ``True`` to send at the same local time in each
+          recipient's timezone.
+        * ``expires_after`` (measured from the scheduled time) and the rate limit
+          settings :meth:`send_newsletter` takes.
+
+        A missing or non-integer ``scheduled_at``, or a missing ``timezone`` with a
+        ``scheduled_at`` greater than ``0``, raises :class:`CustomerIOException` before
+        anything is sent. The API answers 400 when the one-time send has already been
+        sent, or when descheduling one that isn't scheduled.
+        """
+        if not isinstance(options, dict):
+            raise CustomerIOException("options must be a dict")
+        scheduled_at = options.get("scheduled_at")
+        if scheduled_at is None:
+            raise CustomerIOException("scheduled_at is required")
+        if not isinstance(scheduled_at, int) or isinstance(scheduled_at, bool):
+            raise CustomerIOException("scheduled_at must be an integer")
+        timezone = options.get("timezone")
+        if scheduled_at > 0 and (not isinstance(timezone, str) or timezone == ""):
+            raise CustomerIOException("timezone is required")
+        url = self._newsletter_url(newsletter_id) + "/schedule"
+        resp = self.send_request("POST", url, options)
+        return resp.json()
+
+    def _newsletter_url(self, newsletter_id):
+        return f"{self.url}/v1/newsletters/{_path_segment('newsletter_id', newsletter_id)}"
+
+    def _newsletter_content_url(self, newsletter_id, content_id):
+        content = _path_segment("content_id", content_id)
+        return f"{self._newsletter_url(newsletter_id)}/contents/{content}"
+
+    def _newsletter_language_url(self, newsletter_id, language):
+        if language is None:
+            raise CustomerIOException("language is required")
+        language_segment = quote(str(language), safe="")
+        return f"{self._newsletter_url(newsletter_id)}/language/{language_segment}"
+
+    def _newsletter_test_group_url(self, newsletter_id, test_group_id):
+        test_group = _path_segment("test_group_id", test_group_id)
+        return f"{self._newsletter_url(newsletter_id)}/test_group/{test_group}"
+
+    def _newsletter_test_group_language_url(self, newsletter_id, test_group_id, language):
+        if language is None:
+            raise CustomerIOException("language is required")
+        language_segment = quote(str(language), safe="")
+        test_group_url = self._newsletter_test_group_url(newsletter_id, test_group_id)
+        return f"{test_group_url}/language/{language_segment}"
+
+    def list_collections(self):
+        """Return the collections in the workspace (``{"collections": [...]}``).
+
+        Collections are tables of data, like a product catalog, that messages can
+        use. Each one has its numeric ``id``, ``name`` and ``schema``; read its rows
+        with :meth:`get_collection_content`. ``collections`` is ``None`` when there
+        are none.
+        """
+        resp = self.send_request("GET", self.url + "/v1/collections")
+        return resp.json()
+
+    def get_collection(self, collection_id):
+        """Return a collection by its numeric id (``{"collection": {...}}``).
+
+        The response has the collection's ``name`` and ``schema``, without its rows.
+        """
+        resp = self.send_request("GET", self._collection_url(collection_id))
+        return resp.json()
+
+    def get_collection_content(self, collection_id, *, keys=None, cursor=None, limit=None):
+        """Return a collection's rows as ``{"rows": [...], "next_cursor": "..."}``.
+
+        All options are optional and keyword-only:
+
+        * ``keys``: a non-empty list of the keys (strings) of the rows to read, for a
+          collection with a key field. Rows come back in the order of ``keys``, and
+          keys that match no row are left out. With ``keys`` the API ignores
+          ``cursor`` and ``limit``: a read by key returns every matching row in one
+          response, with no ``next_cursor``. Each key is sent as its own ``keys``
+          query parameter, so a key may hold a comma when you pass more than one; a
+          single key holding a comma is read by the API as a comma-separated list of
+          keys.
+        * ``limit``: the most rows in a page, 1 to 1000 (the API's default). A page
+          holds up to 4 MB of rows, so it can hold fewer.
+        * ``cursor``: the ``next_cursor`` from the previous page; leave it out to
+          read the first page.
+
+        ``next_cursor`` is absent on the last page and on reads by key. The API
+        answers 409 when the collection's rows were replaced since the cursor was
+        read; start again without one.
+
+        Without options it reads the whole collection, which the API answers as JSON
+        Lines, one row per line, not as one JSON document. This method parses those
+        lines and returns them in the same shape, ``{"rows": [...]}`` without
+        ``next_cursor``, so ``rows`` is ``[]`` for a collection with no rows. The API
+        answers 400 when the collection is too large to read whole; page through it
+        with ``limit`` and ``cursor`` instead.
+
+        An empty ``keys`` list, or a key that isn't a non-empty string, raises
+        :class:`CustomerIOException` before anything is sent: leaving ``keys`` out
+        reads the whole collection instead of no rows.
+        """
+        url = self._collection_url(collection_id) + "/content"
+        if keys is not None and (
+            not isinstance(keys, (list, tuple))
+            or not keys
+            or not all(isinstance(key, str) and key != "" for key in keys)
+        ):
+            raise CustomerIOException("keys must be a non-empty list of non-empty strings")
+        query = _query_string({"cursor": cursor, "limit": limit})
+        if keys is not None:
+            keys_query = urlencode([("keys", key) for key in keys])
+            query = f"?{keys_query}&{query[1:]}" if query else f"?{keys_query}"
+        resp = self.send_request("GET", url + query)
+        if query:
+            return resp.json()
+        return {"rows": _json_lines(resp.content)}
+
+    def get_collection_write(self, collection_id, write_id):
+        """Return the result of a write to a collection (``{"write": {...}}``).
+
+        ``write_id`` is the write's ``id``, a string, as returned when the write was
+        submitted. The result has the write's ``state`` and, when it failed, why.
+        Each result is kept for 24 hours; the API answers 404 after that, or for an
+        id it doesn't know.
+        """
+        write_segment = _path_segment("write_id", write_id)
+        url = f"{self._collection_url(collection_id)}/writes/{write_segment}"
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def get_collection_sync(self, collection_id):
+        """Return a collection's sync from a collection source (``{"sync": {...}}``).
+
+        The sync includes the last file loaded and the last error. The API answers
+        404 when the collection has no sync.
+        """
+        resp = self.send_request("GET", self._collection_url(collection_id) + "/sync")
+        return resp.json()
+
+    def get_collection_sync_rejects(self, collection_id, *, cursor=None, limit=None):
+        """Return the rows of a collection's synced files that couldn't be loaded.
+
+        The response is ``{"rejects": [...], "next_cursor": "..."}``, sorted by file
+        and then by row, with ``next_cursor`` absent on the last page. Rejected rows
+        are kept for 90 days. Both options are optional and keyword-only: ``cursor``
+        is the ``next_cursor`` from the previous page, and ``limit`` is the most rows
+        in a page, 1 to 1000 (default 100). The API answers 404 when the collection
+        has no sync.
+        """
+        query = _query_string({"cursor": cursor, "limit": limit})
+        url = self._collection_url(collection_id) + "/sync/rejects" + query
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def list_collection_sources(self):
+        """Return the collection sources in the workspace (``{"sources": [...]}``).
+
+        A source is a cloud storage bucket connected to load collection rows from. A
+        source's credentials are never returned.
+        """
+        resp = self.send_request("GET", self.url + "/v1/collections/sources")
+        return resp.json()
+
+    def get_collection_source(self, source_id):
+        """Return a collection source by its ``id``, a string (``{"source": {...}}``).
+
+        The source comes without its credentials. The API answers 404 when the
+        workspace has no source with that id.
+        """
+        source_segment = _path_segment("source_id", source_id)
+        resp = self.send_request("GET", f"{self.url}/v1/collections/sources/{source_segment}")
+        return resp.json()
+
+    def create_collection(self, collection):
+        """Create a collection and return it (``{"collection": {...}}``).
+
+        ``collection`` is a dict sent as given, like ``{"name": "products", "data":
+        [{"sku": "A-100", "price": 19}], "key_field": "sku"}``. The new collection's
+        numeric ``id`` is in the response.
+
+        * ``name``: the name messages use to reference the collection; a non-empty
+          string, required.
+        * The rows, either ``data``, a list of row dicts, or ``url``, the URL of a CSV
+          or JSON file of rows, not both.
+        * ``key_field``: the field that holds each row's unique key, like ``"sku"``;
+          a collection needs one to write, delete or read rows by key.
+        * ``delete_field``: a field that marks a row for deletion, like
+          ``"deleted"``; it can't be the same as ``key_field``.
+
+        A collection sent in a request can be up to 10 MB. Only ``name`` is checked
+        before sending; the API refuses the rest with the reason.
+        """
+        if not isinstance(collection, dict):
+            raise CustomerIOException("collection must be a dict")
+        name = collection.get("name")
+        if not isinstance(name, str) or name == "":
+            raise CustomerIOException("name is required")
+        resp = self.send_request("POST", self.url + "/v1/collections", collection)
+        return resp.json()
+
+    def update_collection(self, collection_id, updates):
+        """Update a collection by its numeric id and return it (``{"collection": {...}}``).
+
+        ``updates`` is a dict of the fields to change, sent as given; it takes the
+        fields :meth:`create_collection` takes. ``name`` renames the collection, and
+        ``data`` or ``url`` replaces all of its rows. ``key_field`` or
+        ``delete_field`` sent without ``data`` or ``url`` changes only that field,
+        and an empty string removes it.
+
+        A change to ``key_field`` or ``delete_field`` is queued: the API answers 202
+        with ``{"collection": {...}, "write": {"id": ..., "state": "queued"}}``, the
+        collection as it was before the change, and :meth:`get_collection_write`
+        reads the result. Sending a field that's already set answers 200. Either
+        response is returned as the API's JSON dict. Renaming a collection that
+        messages reference by name makes those references come back empty.
+        """
+        if not isinstance(updates, dict):
+            raise CustomerIOException("updates must be a dict")
+        resp = self.send_request("PUT", self._collection_url(collection_id), updates)
+        return resp.json()
+
+    def delete_collection(self, collection_id):
+        """Delete a collection and its rows by its numeric id.
+
+        The API refuses (422) to delete a collection that an automation or broadcast
+        queries, even an archived one. Returns ``None``: the API answers 204 No
+        Content.
+        """
+        self.send_request("DELETE", self._collection_url(collection_id))
+
+    def update_collection_content(self, collection_id, content):
+        """Replace all of a collection's rows and return it (``{"collection": {...}}``).
+
+        ``content`` is a list of row dicts, sent as a JSON array, like
+        ``[{"sku": "A-100", "price": 19}]``; include every row to keep. The response
+        has the collection's updated ``schema``. A replace that doesn't finish in time
+        is queued: the API answers 202 with
+        ``{"collection": {...}, "write": {"id": ..., "state": ...}}``, returned as
+        given, and :meth:`get_collection_write` reads the result. A ``content`` that
+        isn't a list raises :class:`CustomerIOException` before anything is sent.
+        """
+        if not isinstance(content, list):
+            raise CustomerIOException("content must be a list")
+        url = self._collection_url(collection_id) + "/content"
+        resp = self._send_json("PUT", url, content, self._sanitize_value)
+        return resp.json()
+
+    def submit_collection_write(self, collection_id, write):
+        """Add, update or delete rows by key, without replacing the whole collection.
+
+        The collection needs a key field. ``write`` is a dict sent as given, with the
+        rows in one of three ways:
+
+        * ``data``: a list of row dicts, each holding the key field.
+        * ``url``: the ``http`` or ``https`` URL of a CSV or JSON file of rows.
+        * ``source_id`` and ``path``: a file in a collection source, its path
+          relative to the source's ``prefix``.
+
+        A row whose key exists replaces that row, and a new key adds one. A row that
+        sets the collection's delete field to ``True`` deletes the row with its key.
+        The API queues the write and answers 202 with ``{"write": {"id": ...,
+        "state": "queued"}}``; :meth:`get_collection_write` reads the result. It
+        answers 422 when it can't queue the write.
+        """
+        if not isinstance(write, dict):
+            raise CustomerIOException("write must be a dict")
+        url = self._collection_url(collection_id) + "/writes"
+        resp = self.send_request("POST", url, write)
+        return resp.json()
+
+    def set_collection_sync(self, collection_id, sync):
+        """Make a collection load new or changed files from a collection source folder.
+
+        Rows are saved and deleted by key, as with :meth:`submit_collection_write`, so
+        the collection needs a key field. ``sync`` is a dict sent as given, like
+        ``{"source_id": "...", "prefix": "daily/", "poll_hours": 1}``:
+
+        * ``source_id``: the ``id`` of the source to read files from; a non-empty
+          string, required.
+        * ``prefix``: the folder to watch, relative to the source's own ``prefix``;
+          leave it out to watch every file the source can read.
+        * ``poll_hours``: how often the folder is checked, in hours, 1 to 24
+          (default 1).
+
+        A collection has one sync, and sending it again replaces it: changing only
+        ``poll_hours`` keeps its place, and a different source or ``prefix`` starts
+        over from the first file. Returns ``{"sync": {...}}``. The API answers 422
+        when the collection has no key field or the source doesn't exist.
+        """
+        if not isinstance(sync, dict):
+            raise CustomerIOException("sync must be a dict")
+        source_id = sync.get("source_id")
+        if not isinstance(source_id, str) or source_id == "":
+            raise CustomerIOException("source_id is required")
+        url = self._collection_url(collection_id) + "/sync"
+        resp = self.send_request("PUT", url, sync)
+        return resp.json()
+
+    def poll_collection_sync(self, collection_id):
+        """Check a collection's sync folder for new or changed files now.
+
+        The request has no body. If a check is already running, another doesn't
+        start. The API answers 202 before the check finishes, and 404 when the
+        collection has no sync; :meth:`get_collection_sync` shows the result. Returns
+        the API's JSON as a dict.
+        """
+        url = self._collection_url(collection_id) + "/sync/poll"
+        resp = self.send_request("POST", url)
+        return resp.json()
+
+    def delete_collection_sync(self, collection_id):
+        """Stop a collection's sync and delete its rejected rows.
+
+        Rows the sync already loaded stay in the collection. The API answers 404 when
+        the collection has no sync. Returns ``None``: the API answers 204 No Content.
+        """
+        self.send_request("DELETE", self._collection_url(collection_id) + "/sync")
+
+    def create_collection_source(self, source):
+        """Connect a cloud storage bucket as a collection source and return it.
+
+        ``source`` is a dict sent as given:
+
+        * ``name``: a name for the source; a non-empty string, required.
+        * ``provider``: ``"s3"``, ``"gcs"`` or ``"azure"``.
+        * ``bucket``: the S3 or Cloud Storage bucket. An ``"azure"`` source takes its
+          container from the SAS URL instead.
+        * ``prefix``: a folder in the bucket; only files in it are read.
+        * ``region``: the bucket's AWS region (``"s3"`` only).
+        * ``credentials``: a dict, with ``access_key_id`` and ``secret_access_key``
+          for ``"s3"``, ``service_account_key`` (the JSON key file, as a string) for
+          ``"gcs"``, or ``sas_url`` (a container SAS URL that grants read and list)
+          for ``"azure"``.
+
+        Before saving the source, the API lists the bucket and reads the first file
+        under ``prefix``, and answers 422 when it can't. The response is
+        ``{"source": {...}}``, with the new source's ``id`` and without the
+        credentials.
+        """
+        if not isinstance(source, dict):
+            raise CustomerIOException("source must be a dict")
+        name = source.get("name")
+        if not isinstance(name, str) or name == "":
+            raise CustomerIOException("name is required")
+        resp = self.send_request("POST", self.url + "/v1/collections/sources", source)
+        return resp.json()
+
+    def check_collection_source(self, source_id):
+        """Check that a collection source's credentials can still read its bucket.
+
+        ``source_id`` is the source's ``id``, a string. The request has no body, and
+        the check is the one run when the source was connected. Returns
+        ``{"readable": True}``; the API answers 422 when the bucket can't be read.
+        """
+        source_segment = _path_segment("source_id", source_id)
+        url = f"{self.url}/v1/collections/sources/{source_segment}/check"
+        resp = self.send_request("POST", url)
+        return resp.json()
+
+    def delete_collection_source(self, source_id):
+        """Delete a collection source by its ``id``, a string.
+
+        Collections already written from it keep their rows. A write queued before
+        the delete fails, and a sync that reads from it stops with the ``state``
+        ``"failed"``. Returns ``None``: the API answers 204 No Content.
+        """
+        source_segment = _path_segment("source_id", source_id)
+        self.send_request("DELETE", f"{self.url}/v1/collections/sources/{source_segment}")
+
+    def _collection_url(self, collection_id):
+        return f"{self.url}/v1/collections/{_path_segment('collection_id', collection_id)}"
+
+    def list_assets(
+        self, *, parent_folder_id=None, direct_descendants_only=None, page=None, limit=None
+    ):
+        """Return a page of the workspace's file assets (``{"assets": [...], "meta": {...}}``).
+
+        Assets are the images and PDFs in the workspace's asset library. Each asset
+        has its numeric ``id``, ``name``, ``parent_folder_id`` (``None`` at the root),
+        ``path`` (the URL the file is served from), ``size`` in bytes and
+        ``created`` and ``updated`` Unix timestamps. ``meta`` has the ``pagination``
+        (``page``, ``limit``, ``total``) and the ``filters`` applied.
+
+        The options are keyword-only, left out of the request when ``None``:
+
+        * ``parent_folder_id``: only the assets in this folder and its subfolders;
+          ``0`` or ``None`` lists every asset.
+        * ``direct_descendants_only``: ``True`` lists only the assets directly in
+          the folder (at the root when there's no ``parent_folder_id``).
+        * ``page``: the page to read, from 1 (the default).
+        * ``limit``: assets per page, 1 to 10000; the default is 1000.
+        """
+        query = _query_string(
+            {
+                "parent_folder_id": parent_folder_id,
+                "direct_descendants_only": direct_descendants_only,
+                "page": page,
+                "limit": limit,
+            }
+        )
+        resp = self.send_request("GET", f"{self.url}/v1/assets{query}")
+        return resp.json()
+
+    def get_asset(self, asset_id):
+        """Return the file asset with the given numeric id (``{"asset": {...}}``).
+
+        The API answers 404 when the id is a folder's.
+        """
+        resp = self.send_request("GET", self._asset_url(asset_id))
+        return resp.json()
+
+    def create_asset(self, data, filename, *, content_type=None, name=None, parent_folder_id=None):
+        """Upload a file to the asset library and return it (``{"asset": {...}}``).
+
+        The file is sent as ``multipart/form-data``. The API accepts images
+        (``image/bmp``, ``image/jpeg``, ``image/jpg``, ``image/png``, ``image/gif``)
+        and ``application/pdf``, up to 2 MB, and images up to 4096px on a side.
+
+        * ``data``: the file's contents, as ``bytes`` or a file opened in binary
+          mode; required.
+        * ``filename``: the file's name, like ``"banner.png"``; required. It is the
+          asset's ``name`` unless ``name`` is set.
+        * ``content_type``: the file's MIME type. When ``None``, it comes from the
+          extension of ``filename`` for the accepted types (``.bmp``, ``.jpg``,
+          ``.jpeg``, ``.png``, ``.gif``, ``.pdf``); for any other extension the
+          part is sent without a type.
+        * ``name``: the asset's name, when it should differ from ``filename``.
+        * ``parent_folder_id``: the folder to put the asset in; ``None`` or ``0``
+          puts it at the root.
+
+        The API answers 409 when the folder already has an asset with that name. A
+        ``data`` of ``None`` or a missing ``filename`` raises
+        :class:`CustomerIOException` before anything is sent.
+        """
+        if data is None:
+            raise CustomerIOException("data is required")
+        if not isinstance(filename, str) or filename == "":
+            raise CustomerIOException("filename is required")
+        content_type = content_type or _asset_content_type(filename)
+        file_part = (filename, data, content_type) if content_type else (filename, data)
+        fields = {}
+        if name is not None:
+            fields["name"] = name
+        if parent_folder_id is not None:
+            fields["parent_folder_id"] = str(parent_folder_id)
+        resp = self._send_multipart(
+            "POST", self.url + "/v1/assets/files", fields, {"file": file_part}
+        )
+        return resp.json()
+
+    def update_asset(self, asset_id, updates):
+        """Rename a file asset or move it to another folder.
+
+        ``updates`` is a dict sent as given, with ``name``, ``parent_folder_id`` or
+        both; at least one is required. A ``parent_folder_id`` of ``None`` moves the
+        asset to the root. The file itself can't be changed.
+        Returns ``None``: the API answers 204 No Content.
+        """
+        if not isinstance(updates, dict):
+            raise CustomerIOException("updates must be a dict")
+        self.send_request("PUT", self._asset_url(asset_id), updates)
+
+    def delete_asset(self, asset_id):
+        """Delete a file asset by its numeric id.
+
+        An asset that is in use can't be deleted. Returns ``None``: the API answers
+        204 No Content.
+        """
+        self.send_request("DELETE", self._asset_url(asset_id))
+
+    def list_asset_folders(
+        self, *, parent_folder_id=None, direct_descendants_only=None, page=None, limit=None
+    ):
+        """Return a page of the asset library's folders (``{"folders": [...], "meta": {...}}``).
+
+        Each folder has its numeric ``id``, ``name``, ``parent_folder_id``
+        (``None`` at the root) and ``created`` and ``updated`` Unix timestamps.
+        Takes the keyword-only options :meth:`list_assets` takes, applied to folders.
+        """
+        query = _query_string(
+            {
+                "parent_folder_id": parent_folder_id,
+                "direct_descendants_only": direct_descendants_only,
+                "page": page,
+                "limit": limit,
+            }
+        )
+        resp = self.send_request("GET", f"{self.url}/v1/assets/folders{query}")
+        return resp.json()
+
+    def get_asset_folder(self, folder_id):
+        """Return the asset folder with the given numeric id (``{"folder": {...}}``)."""
+        resp = self.send_request("GET", self._asset_folder_url(folder_id))
+        return resp.json()
+
+    def create_asset_folder(self, folder):
+        """Create an asset folder and return it (``{"folder": {...}}``).
+
+        ``folder`` is a dict sent as given: ``name``, a non-empty string, required,
+        and ``parent_folder_id``, the folder to create it in (``None`` or ``0`` for
+        the root). Folder names are unique within a parent folder; the API answers
+        409 for a name that's taken.
+        """
+        if not isinstance(folder, dict):
+            raise CustomerIOException("folder must be a dict")
+        name = folder.get("name")
+        if not isinstance(name, str) or name == "":
+            raise CustomerIOException("name is required")
+        resp = self.send_request("POST", self.url + "/v1/assets/folders", folder)
+        return resp.json()
+
+    def update_asset_folder(self, folder_id, updates):
+        """Rename an asset folder or move it into another folder.
+
+        ``updates`` is a dict sent as given, with ``name``, ``parent_folder_id`` or
+        both; at least one is required. A ``parent_folder_id`` of ``None`` moves the
+        folder to the root; it can't be the folder itself or one
+        of its subfolders. Returns ``None``: the API answers 204 No Content.
+        """
+        if not isinstance(updates, dict):
+            raise CustomerIOException("updates must be a dict")
+        self.send_request("PUT", self._asset_folder_url(folder_id), updates)
+
+    def delete_asset_folder(self, folder_id):
+        """Delete an empty asset folder by its numeric id.
+
+        A folder that still holds files or folders can't be deleted. Returns
+        ``None``.
+        """
+        self.send_request("DELETE", self._asset_folder_url(folder_id))
+
+    def _asset_url(self, asset_id):
+        return f"{self.url}/v1/assets/files/{_path_segment('asset_id', asset_id)}"
+
+    def _asset_folder_url(self, folder_id):
+        return f"{self.url}/v1/assets/folders/{_path_segment('folder_id', folder_id)}"
+
+    def list_sender_identities(self, *, start=None, limit=None, sort=None, hidden=None):
+        """Return a page of the workspace's senders (``{"sender_identities": [...], "next": ...}``).
+
+        Senders are who messages are "from". Each has its numeric ``id``, ``name``,
+        ``email``, ``address`` (``name <email>``), ``template_type`` (``"email"`` or
+        ``"phone"``), ``phone`` (for SMS senders), ``auto_generated``, ``hidden`` and
+        ``deduplicate_id``.
+
+        The options are keyword-only, left out of the request when ``None``:
+
+        * ``start``: the ``next`` cursor from a previous page.
+        * ``limit``: senders per page, up to 100; the default is 10.
+        * ``sort``: ``"asc"`` (the default) or ``"desc"``, by ``id``.
+        * ``hidden``: a filter, not an "include hidden" switch. ``True`` returns only
+          the hidden senders, ``False`` only the ones that aren't hidden, and
+          ``None`` returns both.
+
+        ``next`` is set on every page that has senders, the last one too, so paging
+        ends on a page with no senders.
+        """
+        query = _query_string({"start": start, "limit": limit, "sort": sort, "hidden": hidden})
+        resp = self.send_request("GET", f"{self.url}/v1/sender_identities{query}")
+        return resp.json()
+
+    def get_sender_identity(self, sender_id):
+        """Return the sender with the given numeric id (``{"sender_identity": {...}}``).
+
+        The sender has the fields :meth:`list_sender_identities` describes. The API
+        answers 404 for an unknown id, raised as :class:`CustomerIOException` with
+        ``status_code`` 404.
+        """
+        resp = self.send_request("GET", self._sender_identity_url(sender_id))
+        return resp.json()
+
+    def get_sender_identity_used_by(self, sender_id):
+        """Return what uses a sender, as lists of ids.
+
+        The response is ``{"campaigns": [...], "sent_newsletters": [...],
+        "draft_newsletters": [...]}``:
+
+        * ``campaigns``: one id for each campaign (automation) or API-triggered
+          broadcast message that uses the sender. These ids identify the message,
+          not the campaign, and they aren't action ids either.
+        * ``sent_newsletters`` and ``draft_newsletters``: the content ids of the
+          variants of sent and draft one-time sends that use the sender (a one-time
+          send's ``content_ids``, the ``id`` of each item
+          :meth:`get_newsletter_contents` returns), not newsletter ids.
+
+        A list with nothing in it may be ``None`` (JSON ``null``) rather than empty.
+        The API answers 404 both for an unknown sender and for a sender that nothing
+        uses, raised as :class:`CustomerIOException` with ``status_code`` 404.
+        """
+        resp = self.send_request("GET", self._sender_identity_url(sender_id) + "/used_by")
+        return resp.json()
+
+    def _sender_identity_url(self, sender_id):
+        return f"{self.url}/v1/sender_identities/{_path_segment('sender_id', sender_id)}"
+
+    def list_subscription_topics(self):
+        """Return the workspace's subscription topics (``{"topics": [...]}``).
+
+        Topics are the kinds of message people can opt in to or out of on their
+        subscription center. Each topic has its numeric ``id`` (ids count up from 1),
+        ``identifier`` (the topic's key, ``"topic_<id>"``), ``name``,
+        ``description`` and ``subscribed_by_default`` (``True`` when people are opted
+        in by default, ``False`` when they are opted out until they opt in).
+
+        The list is empty when the workspace has no topics.
+        """
+        resp = self.send_request("GET", f"{self.url}/v1/subscription_topics")
+        return resp.json()
+
+    def list_subscription_channels(self):
+        """Return the channels on the workspace's subscription center (``{"channels": [...]}``).
+
+        Channels are the delivery methods (email, SMS, push and so on) people can
+        subscribe to or unsubscribe from. Each channel has its numeric ``id``,
+        ``type`` (such as ``"email"``, ``"twilio"`` for SMS, ``"push"``,
+        ``"web_push"`` for web browsers, ``"in_app"``, ``"inbox"`` or
+        ``"whatsapp"``), ``name``, ``description`` and ``subscribed_by_default``
+        (``True`` when people are subscribed by default, ``False`` when they are
+        unsubscribed until they opt in).
+
+        The list is empty when the subscription center has no channel options set up.
+        """
+        resp = self.send_request("GET", f"{self.url}/v1/subscription_channels")
+        return resp.json()
+
+    def get_subscription_center_token(self, customer_id):
+        """Return a signed link to a person's standalone subscription center page.
+
+        The response is ``{"token": ..., "url": ...}``: ``url`` is the full link to
+        the page where the person manages their subscription preferences, ready to
+        use, and ``token`` is the signed token in it. Both are valid for 24 hours. To
+        use a custom link tracking domain, link to
+        ``https://<your-tracking-domain>/u/i/<token>``, optionally followed by
+        ``/<language-code>``.
+
+        ``customer_id`` is the person's id (their ``id`` attribute) or their
+        ``cio_id`` without a ``cio_`` prefix. The API answers 400 when it matches
+        nobody in the workspace, raised as :class:`CustomerIOException` with
+        ``status_code`` 400. The API doesn't look people up by email address or by a
+        ``cio_``-prefixed ``cio_id``: those get the same 400.
+        """
+        url = f"{self.url}/v1/subscription_center/{_path_segment('customer_id', customer_id)}/token"
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def list_ip_addresses(self):
+        """Return the IP addresses Customer.io sends from (``{"ip_addresses": [...]}``), for allowlisting.
+
+        Each item is an IP address as a plain string, such as ``"35.188.196.183"``.
+        The call takes no parameters.
+        """
+        resp = self.send_request("GET", f"{self.url}/v1/info/ip_addresses")
+        return resp.json()
+
+    def search_suppression(self, email):
+        """Look up whether, and why, the email service provider (ESP) suppressed an address.
+
+        The address is checked against the bounces and spam reports on all of the
+        workspace's sending domains. A match returns ``{"category": ...,
+        "suppressions": [...]}``, ``category`` being ``"bounces"`` or
+        ``"spam_reports"``; each suppression has its ``created`` Unix timestamp,
+        ``email``, ``reason`` and ``status``. When the address isn't suppressed,
+        ``suppressions`` is ``None`` and there is no ``category``.
+        """
+        url = f"{self.url}/v1/esp/search_suppression/{_path_segment('email', email)}"
+        resp = self.send_request("GET", url)
+        return resp.json()
+
+    def list_suppressions(self, suppression_type, *, limit=None, offset=None, domain=None):
+        """Return the addresses the ESP suppressed for one reason (``{"category": ..., "suppressions": [...]}``).
+
+        ``suppression_type`` is ``"bounces"``, ``"spam_reports"``, ``"blocks"`` or
+        ``"invalid_emails"``; only ``"bounces"`` and ``"spam_reports"`` return
+        addresses. Each suppression has the fields :meth:`search_suppression`
+        describes. When nothing matches, ``suppressions`` is ``None`` and there is no
+        ``category``.
+
+        The options are keyword-only, left out of the request when ``None``:
+
+        * ``limit``: addresses per request, up to 1000; the default is 100.
+        * ``offset``: the number of addresses to skip, to read past the first page.
+        * ``domain``: only the addresses suppressed on this sending domain.
+
+        An address can be suppressed on more than one sending domain, so with several
+        domains, read one at a time with ``domain``. For a large list,
+        :meth:`list_domain_suppressions` is faster.
+        """
+        query = _query_string({"limit": limit, "offset": offset, "domain": domain})
+        resp = self.send_request("GET", self._suppression_url(suppression_type) + query)
+        return resp.json()
+
+    def list_domain_suppressions(
+        self, domain, suppression_type, *, limit=None, email=None, start=None
+    ):
+        """Return a page of the addresses the ESP suppressed for one reason on one sending domain.
+
+        The response is ``{"category": ..., "suppressions": [...], "next": ...}``.
+        ``suppression_type`` is ``"bounces"`` or ``"spam_reports"``. Each suppression
+        has the fields :meth:`search_suppression` describes. A domain with no such
+        addresses returns an empty ``suppressions`` list, with no ``category`` or
+        ``next``.
+
+        The options are keyword-only, left out of the request when ``None``:
+
+        * ``limit``: addresses per page, up to 1000; the default is 100.
+        * ``email``: only this address; at most one result, and no paging.
+        * ``start``: the ``next`` value from the previous page. A page with no
+          addresses, or no ``next``, is the end.
+
+        The API answers 400 for another ``suppression_type`` and 404 for a domain that
+        isn't one of the workspace's sending domains, raised as
+        :class:`CustomerIOException` with that ``status_code``.
+        """
+        url = (
+            f"{self.url}/v1/esp/domains/{_path_segment('domain', domain)}/suppression/"
+            f"{_path_segment('suppression_type', suppression_type)}"
+        )
+        query = _query_string({"limit": limit, "email": email, "start": start})
+        resp = self.send_request("GET", url + query)
+        return resp.json()
+
+    def create_suppression(self, suppression_type, email):
+        """Suppress an address at the ESP, on every sending domain, and return ``{}``.
+
+        ``suppression_type`` is ``"bounces"`` or ``"spam_reports"``; the API answers 400,
+        raised as :class:`CustomerIOException`, for another type. The address is
+        suppressed only at the ESP, not in Customer.io: the person stays in the
+        workspace, but the ESP blocks email to the address.
+        """
+        resp = self.send_request("POST", self._suppressed_address_url(suppression_type, email))
+        return resp.json()
+
+    def delete_suppression(self, suppression_type, email):
+        """Remove an address from one of the ESP's suppression lists.
+
+        ``suppression_type`` is ``"bounces"`` or ``"spam_reports"``; the API answers 400,
+        raised as :class:`CustomerIOException`, for another type. Removing an address
+        that isn't on the list succeeds too. Returns ``None``: the API answers 204 No
+        Content.
+        """
+        self.send_request("DELETE", self._suppressed_address_url(suppression_type, email))
+
+    def _suppression_url(self, suppression_type):
+        return (
+            f"{self.url}/v1/esp/suppression/{_path_segment('suppression_type', suppression_type)}"
+        )
+
+    def _suppressed_address_url(self, suppression_type, email):
+        return f"{self._suppression_url(suppression_type)}/{_path_segment('email', email)}"
+
     def _build_session(self):
         session = super()._build_session()
         session.headers["Authorization"] = f"Bearer {self.key}"
@@ -1297,3 +2853,90 @@ class SendInAppRequest:
     def _to_dict(self):
         """Build a request payload from the object."""
         return _payload_from_fields(self, IN_APP_FIELD_MAP)
+
+
+class TriggerBroadcastRequest:
+    """The options for triggering an API-triggered broadcast with
+    :meth:`APIClient.trigger_broadcast`. Every option is keyword-only and optional, and
+    only the ones you set are sent.
+
+    The audience, at most one of these; with none, the broadcast sends to the
+    recipients saved on it:
+
+    * ``recipients``: a filter of segment and attribute conditions, combined with
+      ``and``, ``or`` and ``not``, evaluated when the send fires.
+    * ``ids``, ``emails``: lists of people's ids or email addresses.
+    * ``phones``: a list of phone numbers, matched to the ``phone`` attribute of people
+      in the workspace; include the country code.
+    * ``per_user_data``: a list of dicts, each with an ``id``, ``email`` or ``phone``
+      and that person's ``data``.
+    * ``data_file_url``: the URL of a file with one ``per_user_data`` entry per line.
+
+    The people must already exist: a trigger doesn't create anyone. ``ids``,
+    ``emails``, ``phones`` and ``per_user_data`` take up to 10,000 people each.
+
+    The other options:
+
+    * ``data``: a dict for the broadcast's Liquid, as ``{{trigger.<key>}}``.
+    * ``id_ignore_missing``, ``email_ignore_missing``, ``phone_ignore_missing``:
+      ``True`` skips ids, addresses or numbers that match no one instead of failing
+      the trigger.
+    * ``email_add_duplicates``, ``phone_add_duplicates``: ``True`` sends to every
+      person who holds an address or number instead of failing the trigger. The phone
+      flags apply to ``phones`` and to the ``phone`` key in ``per_user_data`` and
+      ``data_file_url`` entries.
+    * ``scheduled_at``: a Unix timestamp in seconds to send at; ``0`` or unset sends
+      now. A scheduled trigger can be cancelled with
+      :meth:`APIClient.cancel_broadcast_trigger` until it fires.
+    * ``expires_after``: seconds after the send starts past which unsent messages are
+      discarded, up to 2592000 (30 days); a send with ``rate_limit`` expires after 30
+      days when it's unset.
+    * ``rate_limit``: a dict like ``{"rate": 1000, "period": "hour"}`` (``period`` is
+      ``"minute"``, ``"hour"`` or ``"day"``; optional ``spread``, ``True`` by default)
+      that lets people enter the broadcast at that rate instead of all at once.
+    * ``filter``: segment, attribute and device attribute conditions that narrow the
+      audience to the people who also match them. It needs ``recipients`` or a
+      non-empty list or data file to narrow; the recipients saved on the broadcast
+      can't be narrowed.
+    """
+
+    def __init__(
+        self,
+        *,
+        recipients=None,
+        ids=None,
+        emails=None,
+        phones=None,
+        per_user_data=None,
+        data_file_url=None,
+        data=None,
+        id_ignore_missing=None,
+        email_ignore_missing=None,
+        email_add_duplicates=None,
+        phone_ignore_missing=None,
+        phone_add_duplicates=None,
+        scheduled_at=None,
+        expires_after=None,
+        rate_limit=None,
+        filter=None,
+    ):
+        self.recipients = recipients
+        self.ids = ids
+        self.emails = emails
+        self.phones = phones
+        self.per_user_data = per_user_data
+        self.data_file_url = data_file_url
+        self.data = data
+        self.id_ignore_missing = id_ignore_missing
+        self.email_ignore_missing = email_ignore_missing
+        self.email_add_duplicates = email_add_duplicates
+        self.phone_ignore_missing = phone_ignore_missing
+        self.phone_add_duplicates = phone_add_duplicates
+        self.scheduled_at = scheduled_at
+        self.expires_after = expires_after
+        self.rate_limit = rate_limit
+        self.filter = filter
+
+    def _to_dict(self):
+        """Build a request payload from the object."""
+        return _payload_from_fields(self, TRIGGER_BROADCAST_FIELD_MAP)

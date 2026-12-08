@@ -57,6 +57,8 @@ class RealtorSearchInput(TypedDict, total=False):
         ]
     ]
     """Filter by one or more property types; omit for all types (e.g. ["single_family", "townhomes"])."""
+    requireFields: NotRequired[list[Literal["taxAmount", "taxAssessedValue"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `taxAssessedValue`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a listing that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     searchMode: NotRequired[Literal["for_sale", "sold"]]
     """Listing type to search: for_sale or sold (e.g. for_sale). Default: for_sale."""
     searchStatuses: NotRequired[

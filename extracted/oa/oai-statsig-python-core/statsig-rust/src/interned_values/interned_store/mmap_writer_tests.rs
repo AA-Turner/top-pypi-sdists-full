@@ -39,8 +39,8 @@ fn write_mmap_v2_specs(
     Ok(())
 }
 
-pub(crate) fn acquire_mmap_write_lock_for_test(path: &Path) -> Result<File, StatsigErr> {
-    acquire_mmap_write_lock_blocking(path)
+pub(crate) async fn acquire_mmap_write_lock_for_test(path: &Path) -> Result<File, StatsigErr> {
+    acquire_mmap_write_lock(path).await
 }
 
 pub(crate) fn write_mmap_v2_for_test(data: &[u8], path: &Path) -> Result<(), StatsigErr> {

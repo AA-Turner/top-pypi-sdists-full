@@ -40,6 +40,11 @@ class TicketForm(UniversalBaseModel):
     The name of the ticket form.
     """
 
+    portal_domain_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The preferred portal domain ID, if configured.
+    """
+
     slug: str = pydantic.Field()
     """
     The slug of the ticket form.

@@ -97,9 +97,15 @@ def init(
     (:mod:`probe.sdk.capture.lineage`).
 
     RETRIES FOR UP TO ``PROBE_INIT_TIMEOUT_SEC`` (default 90 s) when the API is
-    unreachable or failing, then raises (plan 2.5, D9). ``0`` keeps the old
+    unreachable or failing (plan 2.5, D9). ``0`` keeps the old
     few-quick-retries behaviour. A run create whose answer was lost is sent
     again only where the server replays it (``creation_key``), never twice.
+    When Probe still has not answered (unreachable, a 5xx, 408 or 429), the run
+    opens DEFERRED (outbox T9.8): ``run.id`` is ``local:<key>``, everything it
+    records waits in the outbox, and the outbox creates it and sends the rest
+    once Probe answers (``run.landed_id`` is then its id). It still raises for
+    a refusal, a create that landed, an `on_conflict` only the server can
+    settle, or a join of ``PROBE_RUN_ID``.
 
     ``config_file=`` (or ``PROBE_CONFIG_FILE``): a YAML, JSON or TOML file (at most 1 MiB) whose values
     become the run's config, ``config=`` keys winning; its text is kept on the run, secrets scrubbed.
@@ -113,7 +119,7 @@ def init(
     (plan 2.12), which records the run with NO network call into a queue of its
     own for ``probe sync`` to deliver later (:mod:`probe.sdk.delivery.offline`).
     ``PROBE_INIT_FALLBACK=offline`` goes offline when an online init runs out
-    of its budget, instead of raising.
+    of its budget, instead of opening deferred.
 
     A SECOND ``init()`` while a run is open in this scope (this thread, or this
     task's context) does what ``reinit`` says, with W&B's values:

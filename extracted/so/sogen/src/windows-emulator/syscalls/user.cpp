@@ -52,6 +52,7 @@ namespace sogen
         constexpr DWORD k_error_global_only_hook = 1429;
         constexpr DWORD k_error_access_denied = 5;
         constexpr DWORD k_error_hook_not_installed = 1431;
+        constexpr DWORD k_error_invalid_show_window_command = 1449;
         constexpr DWORD k_error_not_enough_memory = 8;
         constexpr uint64_t k_hook_index_mask = 0xFFFF;
         constexpr uint64_t k_hook_uniqueness_mask = 0x7FFF;
@@ -484,6 +485,44 @@ namespace sogen
             {
                 activate_window_of_calling_thread(c, win);
             }
+        }
+
+        constexpr uint8_t k_shell_no_show_action = 0xFF;
+        constexpr uint8_t k_first_arrangement_command = 17;
+        constexpr uint8_t k_first_arrangement_command_26100 = 15;
+        constexpr uint8_t k_arrangement_command_count = 4;
+
+        struct arrangement_command
+        {
+            LONG min_max_command{};
+            bool keeps_z_order{};
+        };
+
+        // win32kfull's xxxShowWindowEx and xxxMinMaximizeEx: the shell's window arrangement commands maximize and restore a
+        // window without activating it, the second pair without changing its z-order either.
+        std::optional<arrangement_command> get_arrangement_command(const syscall_context& c, const uint8_t command)
+        {
+            const auto first = c.win_emu.version.is_build_after_or_equal(WINDOWS_VERSION::WINDOWS_11_24H2)
+                                   ? k_first_arrangement_command_26100
+                                   : k_first_arrangement_command;
+            if (command < first || command - first >= k_arrangement_command_count)
+            {
+                return std::nullopt;
+            }
+
+            const auto index = command - first;
+            return arrangement_command{.min_max_command = index % 2 == 0 ? SW_SHOWMAXIMIZED : SW_RESTORE, .keeps_z_order = index >= 2};
+        }
+
+        // win32kfull's xxxShowWindowEx: SW_FORCEMINIMIZE minimizes only a visible window.
+        bool command_shows_hidden_window(const syscall_context& c, const uint8_t command)
+        {
+            return (command >= SW_SHOWNORMAL && command <= SW_SHOWDEFAULT) || get_arrangement_command(c, command).has_value();
+        }
+
+        bool is_known_show_command(const syscall_context& c, const uint8_t command)
+        {
+            return command <= SW_FORCEMINIMIZE || command == k_shell_no_show_action || get_arrangement_command(c, command).has_value();
         }
 
         // xxxShowWindowEx: SW_SHOWDEFAULT is SW_SHOWNORMAL for a process started without a show command in its STARTUPINFO.
@@ -1655,6 +1694,136 @@ namespace sogen
             dispatch_window_message(c, callback_id::NtUserShowWindow, std::move(state), *win, step->message.message, step->message.wParam,
                                     step->message.lParam);
             return {};
+        }
+
+        bool show_window(const syscall_context& c, window& win, const LONG cmd_show, const bool activate_window, const bool keeps_z_order,
+                         const window_show_orchestrator& orchestrator)
+        {
+            const bool want_visible = cmd_show != SW_HIDE;
+            const bool was_visible = (win.style & WS_VISIBLE) != 0;
+            const bool is_child = (win.style & WS_CHILD) != 0 && (win.style & WS_POPUP) == 0;
+
+            if (want_visible == was_visible)
+            {
+                const bool counted = counts_as_visible_window(c, win);
+                const auto min_max = win.style & (WS_MINIMIZE | WS_MAXIMIZE);
+                const bool activates = activate_window && !win.message_only;
+                update_min_max_style(win, cmd_show);
+                win.guest.access([&](USER_WINDOW& guest_win) { guest_win.dwStyle = win.style; });
+                if (!counted)
+                {
+                    clear_foreground_activation_if_visible_foreground(c, win);
+                }
+                if ((win.style & (WS_MINIMIZE | WS_MAXIMIZE)) != min_max)
+                {
+                    const bool restored = (min_max & WS_MINIMIZE) != 0 && (win.style & WS_MINIMIZE) == 0 && !is_child;
+                    activate_after_min_max_change(c, win, restored, activates);
+                }
+                return false;
+            }
+
+            uint32_t visibility_flags{};
+            if (want_visible)
+            {
+                visibility_flags = SWP_SHOWWINDOW;
+                if (!activate_window)
+                {
+                    visibility_flags |= SWP_NOACTIVATE;
+                }
+                if (is_child || keeps_z_order)
+                {
+                    visibility_flags |= SWP_NOZORDER;
+                }
+            }
+            else
+            {
+                visibility_flags = SWP_HIDEWINDOW | SWP_NOZORDER | SWP_NOACTIVATE;
+            }
+
+            if (win.host_surface_window)
+            {
+                if (want_visible && win.is_dialog())
+                {
+                    sync_child_control_titles_from_guest(c, win);
+                }
+                c.win_emu.ui().set_window_visible(win.handle, want_visible);
+            }
+
+            if (want_visible)
+            {
+                // xxxSwpActivate and xxxLocalActivateWindow return at once for the queue's active window.
+                const bool activates = activate_window && !win.message_only && c.thread().active_window != win.handle;
+                const bool activates_first = activates && activates_before_visible(c, win, cmd_show);
+                orchestrator.start_show(win, visibility_flags, activates, !is_child, activates && !is_application_active(c));
+
+                if (is_child && win.parent_handle != 0)
+                {
+                    // A combo box moves its drop-down list under the desktop window, whose window procedure lives outside
+                    // the process, so the process can neither repaint nor erase it. Any other parent is repainted, and
+                    // erased right away only when its procedure runs on this thread.
+                    if (auto* parent_win = c.proc.windows.get(win.parent_handle); parent_win && parent_win->wnd_proc != 0)
+                    {
+                        invalidate_window(c, *parent_win, std::nullopt, true);
+                        if (parent_win->thread_id == c.thread().id)
+                        {
+                            orchestrator.set_parent_erase_window(parent_win->handle);
+                        }
+                    }
+                }
+
+                if (activates_first)
+                {
+                    activate_window_of_calling_thread(c, win);
+                }
+
+                update_min_max_style(win, cmd_show);
+                win.style |= WS_VISIBLE;
+                clear_foreground_activation_if_visible_foreground(c, win);
+                if (activates && !activates_first)
+                {
+                    activate_window_of_calling_thread(c, win);
+                }
+            }
+            else
+            {
+                const bool held_foreground_with_visible_window = holds_foreground_with_visible_window(c);
+                orchestrator.start_hide(win, visibility_flags);
+                win.style &= ~WS_VISIBLE;
+                allow_foreground_activation_if_all_hidden(c, held_foreground_with_visible_window);
+            }
+
+            win.guest.access([&](USER_WINDOW& guest_win) { //
+                guest_win.dwStyle = win.style;
+            });
+
+            if (want_visible)
+            {
+                // Now that this window is visible, repaint it and any visible child controls that
+                // were created (and skipped painting) while their ancestor chain was still hidden.
+                invalidate_window_tree(c, win);
+            }
+
+            return true;
+        }
+
+        // win32kfull's xxxCreateWindowEx: a window created with WS_VISIBLE is shown by xxxShowWindowEx once its creation
+        // messages ran, from the state they left it in.
+        void show_created_window(const syscall_context& c, window& win, const uint8_t command, const window_show_orchestrator& orchestrator)
+        {
+            if (!is_known_show_command(c, command))
+            {
+                set_guest_last_error(c, k_error_invalid_show_window_command);
+                return;
+            }
+
+            if ((win.style & WS_VISIBLE) == 0 && !command_shows_hidden_window(c, command))
+            {
+                return;
+            }
+
+            const auto arrangement = get_arrangement_command(c, command);
+            (void)show_window(c, win, arrangement ? arrangement->min_max_command : command, show_activates_window(win, command),
+                              arrangement && arrangement->keeps_z_order, orchestrator);
         }
 
         uint64_t ensure_win32_thread_info(const syscall_context& c)
@@ -4922,7 +5091,6 @@ namespace sogen
 
             update_window_geometry(c, win, win.x, win.y, size.width, size.height, (win.style & WS_VISIBLE) != 0);
             refresh_geometry_messages(win, state.message_queue);
-            refresh_geometry_messages(win, state.show_data.message_queue);
         }
 
         hwnd handle_NtUserCreateWindowEx(const syscall_context& c, const DWORD ex_style, const emulator_object<LARGE_STRING> class_name,
@@ -4931,8 +5099,22 @@ namespace sogen
                                          const hmenu menu, const hinstance instance, const pointer l_param, const DWORD /*flags*/,
                                          const pointer /*acbi_buffer*/)
         {
-            const auto style = created_window_style(requested_style);
+            const auto created_style = created_window_style(requested_style);
             constexpr int cw_usedefault = static_cast<int>(0x80000000);
+            constexpr int cw_usedefault16 = 0x8000;
+
+            // win32kfull's xxxCreateWindowEx, whose xxxShowWindowEx takes only the command's low byte.
+            const bool y_is_show_command = (created_style & (WS_CHILD | WS_POPUP)) == 0 && (x == cw_usedefault || x == cw_usedefault16) &&
+                                           y != cw_usedefault && y != cw_usedefault16;
+            const auto show_command = static_cast<uint8_t>(y_is_show_command ? y : SW_SHOW);
+            // xxxCreateWindowEx gives the window WS_VISIBLE only when it shows it, after the creation messages.
+            const bool shown_after_creation = (created_style & (WS_CHILD | WS_POPUP)) != WS_CHILD && (created_style & WS_VISIBLE) != 0;
+            auto style = created_style;
+            if (shown_after_creation)
+            {
+                style &= ~WS_VISIBLE;
+            }
+
             if (x == cw_usedefault)
             {
                 x = 64;
@@ -5245,7 +5427,7 @@ namespace sogen
             cs.cx = width;
             cs.y = y;
             cs.x = x;
-            cs.style = static_cast<LONG>(style);
+            cs.style = static_cast<LONG>(created_style);
             cs.lpszName =
                 window_name && window_name.value() > std::numeric_limits<uint16_t>::max() ? window_name.read().Buffer : window_name.value();
             cs.lpszClass =
@@ -5306,11 +5488,9 @@ namespace sogen
                 child_messages.push_back({.message = WM_SIZE, .wParam = 0, .lParam = size_lparam});
                 state.message_queue.insert(state.message_queue.begin(), child_messages.begin(), child_messages.end());
             }
-            else if (initially_visible)
+            else if (shown_after_creation)
             {
-                invalidate_window(c, win);
-                window_show_orchestrator{state.show_data, c}.start_show(win, SWP_SHOWWINDOW, true, true,
-                                                                        !win.message_only && !is_application_active(c));
+                state.show_command = show_command;
             }
 
             if (c.win_emu.callbacks.on_generic_activity)
@@ -5425,6 +5605,11 @@ namespace sogen
 
                 dispatch_next_message(c, callback_id::NtUserCreateWindowEx, std::move(s), *win, s.message_queue);
                 return {};
+            }
+
+            if (const auto command = std::exchange(s.show_command, std::nullopt))
+            {
+                show_created_window(c, *win, *command, show_orchestrator);
             }
 
             while (const auto step = show_orchestrator.advance())
@@ -5582,116 +5767,13 @@ namespace sogen
                 return FALSE;
             }
 
-            const bool want_visible = (cmd_show != 0); // SW_HIDE
-            const bool was_visible = (win->style & WS_VISIBLE) != 0;
             const bool is_child = (win->style & WS_CHILD) != 0 && (win->style & WS_POPUP) == 0;
-            const bool command_allows_activation = cmd_show != SW_SHOWNOACTIVATE && cmd_show != SW_SHOWMINNOACTIVE && cmd_show != SW_SHOWNA;
-            const bool activate_window = command_allows_activation && !is_child && c.thread().active_window != hwnd;
-
-            if (want_visible == was_visible)
-            {
-                const bool counted = counts_as_visible_window(c, *win);
-                const auto min_max = win->style & (WS_MINIMIZE | WS_MAXIMIZE);
-                const bool activates = activate_window && !win->message_only && show_activates_window(*win, cmd_show);
-                update_min_max_style(*win, cmd_show);
-                win->guest.access([&](USER_WINDOW& guest_win) { guest_win.dwStyle = win->style; });
-                if (!counted)
-                {
-                    clear_foreground_activation_if_visible_foreground(c, *win);
-                }
-                if ((win->style & (WS_MINIMIZE | WS_MAXIMIZE)) != min_max)
-                {
-                    const bool restored = (min_max & WS_MINIMIZE) != 0 && (win->style & WS_MINIMIZE) == 0 && !is_child;
-                    activate_after_min_max_change(c, *win, restored, activates);
-                }
-                return was_visible ? TRUE : FALSE;
-            }
-
             window_show_state state{};
-            state.was_visible = was_visible;
-            auto orchestrator = window_show_orchestrator{state.data, c};
-
-            uint32_t visibility_flags{};
-            if (want_visible)
+            state.was_visible = (win->style & WS_VISIBLE) != 0;
+            if (!show_window(c, *win, cmd_show, !is_child && show_activates_window(*win, cmd_show), false,
+                             window_show_orchestrator{state.data, c}))
             {
-                visibility_flags = SWP_SHOWWINDOW;
-                if (is_child || !command_allows_activation)
-                {
-                    visibility_flags |= SWP_NOACTIVATE;
-                }
-                if (is_child)
-                {
-                    visibility_flags |= SWP_NOZORDER;
-                }
-            }
-            else
-            {
-                visibility_flags = SWP_HIDEWINDOW | SWP_NOZORDER | SWP_NOACTIVATE;
-            }
-
-            if (win->host_surface_window)
-            {
-                if (want_visible && win->is_dialog())
-                {
-                    sync_child_control_titles_from_guest(c, *win);
-                }
-                c.win_emu.ui().set_window_visible(hwnd, want_visible);
-            }
-
-            if (want_visible)
-            {
-                const bool activates = activate_window && !win->message_only && show_activates_window(*win, cmd_show);
-                const bool activates_first = activates && activates_before_visible(c, *win, cmd_show);
-                const bool emit_activate_app = activate_window && !win->message_only && !is_application_active(c);
-
-                if (activates_first)
-                {
-                    activate_window_of_calling_thread(c, *win);
-                }
-
-                orchestrator.start_show(*win, visibility_flags, activate_window, !is_child, emit_activate_app);
-
-                if (is_child && win->parent_handle != 0)
-                {
-                    // A combo box moves its drop-down list under the desktop window, whose window procedure lives outside
-                    // the process, so the process can neither repaint nor erase it. Any other parent is repainted, and
-                    // erased right away only when its procedure runs on this thread.
-                    if (auto* parent_win = c.proc.windows.get(win->parent_handle); parent_win && parent_win->wnd_proc != 0)
-                    {
-                        invalidate_window(c, *parent_win, std::nullopt, true);
-                        if (parent_win->thread_id == c.thread().id)
-                        {
-                            orchestrator.set_parent_erase_window(parent_win->handle);
-                        }
-                    }
-                }
-
-                update_min_max_style(*win, cmd_show);
-                win->style |= WS_VISIBLE;
-                clear_foreground_activation_if_visible_foreground(c, *win);
-
-                if (activates && !activates_first && c.thread().active_window != win->handle)
-                {
-                    activate_window_of_calling_thread(c, *win);
-                }
-            }
-            else
-            {
-                const bool held_foreground_with_visible_window = holds_foreground_with_visible_window(c);
-                orchestrator.start_hide(*win, visibility_flags);
-                win->style &= ~WS_VISIBLE;
-                allow_foreground_activation_if_all_hidden(c, held_foreground_with_visible_window);
-            }
-
-            win->guest.access([&](USER_WINDOW& guest_win) { //
-                guest_win.dwStyle = win->style;
-            });
-
-            if (want_visible)
-            {
-                // Now that this window is visible, repaint it and any visible child controls that
-                // were created (and skipped painting) while their ancestor chain was still hidden.
-                invalidate_window_tree(c, *win);
+                return state.was_visible ? TRUE : FALSE;
             }
 
             return advance_window_show(c, state);
@@ -6284,6 +6366,7 @@ namespace sogen
             }
 
             auto& t = c.thread();
+            c.win_emu.apply_input_activation(t);
 
             if (auto pending_msg = t.peek_pending_message(c.win_emu, hwnd, msg_filter_min, msg_filter_max, message_retrieval_mode::get))
             {
@@ -6340,6 +6423,7 @@ namespace sogen
             }
 
             auto& t = c.thread();
+            c.win_emu.apply_input_activation(t);
 
             const bool should_remove = (remove_message & PM_REMOVE) != 0;
             const auto mode = should_remove ? message_retrieval_mode::remove : message_retrieval_mode::peek;
@@ -7530,6 +7614,7 @@ namespace sogen
             const auto previous = c.proc.foreground_window;
             if (previous == window_handle)
             {
+                c.win_emu.cancel_input_activations();
                 return TRUE;
             }
 
@@ -8476,7 +8561,7 @@ namespace sogen
             } internal_path{};
 
             internal_path.flags = 0x2000000000020003ULL;
-            internal_path.adapterId = {.LowPart = 0x1000, .HighPart = 0};
+            internal_path.adapterId = dxgk_state::warp_adapter_luid;
             internal_path.sourceId = 0;
             internal_path.targetId = 0;
             internal_path.targetSignalInfo.pixelRate = 148500000;
@@ -8565,7 +8650,7 @@ namespace sogen
                 const emulator_object<EMU_DISPLAYCONFIG_GET_SOURCE_FROM_HASH> source_from_hash{c.emu, packet};
 
                 source_from_hash.access([](EMU_DISPLAYCONFIG_GET_SOURCE_FROM_HASH& req) {
-                    req.adapterId = {.LowPart = 0x1000, .HighPart = 0}; // Must match k_dxgk_adapter_luid!
+                    req.adapterId = dxgk_state::warp_adapter_luid;
                     req.sourceId = 0;
                 });
 
@@ -8581,8 +8666,7 @@ namespace sogen
                 const emulator_object<EMU_GET_DISPLAY_INFO> display_info{c.emu, packet};
 
                 display_info.access([](EMU_GET_DISPLAY_INFO& info) {
-                    const bool known_adapter =
-                        info.adapterId.LowPart == 0x1000 && info.adapterId.HighPart == 0; // Must match k_dxgk_adapter_luid!
+                    const bool known_adapter = dxgk_state::is_warp_adapter_luid(info.adapterId);
 
                     if (!known_adapter)
                     {
@@ -8618,9 +8702,8 @@ namespace sogen
                 const emulator_object<EMU_GET_DISPLAY_INFO_EX> display_info{c.emu, packet};
 
                 display_info.access([&](EMU_GET_DISPLAY_INFO_EX& info) {
-                    const bool known_adapter =
-                        info.adapterId.LowPart == 0x1000 && info.adapterId.HighPart == 0; // Must match k_dxgk_adapter_luid!
-                    const bool known_source = info.sourceId == 0;
+                    const bool known_adapter = dxgk_state::is_warp_adapter_luid(info.adapterId);
+                    const bool known_source = info.sourceId == 0 || info.sourceId == std::numeric_limits<UINT32>::max();
 
                     info.FailurePoint = 0;
 
@@ -8629,14 +8712,21 @@ namespace sogen
                         return;
                     }
 
-                    info.VendorID = emulated_display::vendor_id;
-                    info.DeviceID = emulated_display::device_id;
-                    info.SubSysID0 = 0;
-                    info.SubSysID1 = 0;
-                    info.RevisionID = emulated_display::revision_id;
-                    info.WddmVersion = 2700;
+                    const auto fill_block = [](EMU_DISPLAY_INFO_DEVICE_BLOCK& block) {
+                        block.Valid = 3;
+                        block.VendorID = emulated_display::vendor_id;
+                        block.DeviceID = emulated_display::device_id;
+                        block.SubSystemVendorID = 0;
+                        block.SubSystemID = 0;
+                        block.RevisionID = emulated_display::revision_id;
+                        block.WddmVersion = 3200;
 
-                    utils::string::copy(info.AdapterDesc, emulated_display::description);
+                        utils::string::copy(block.AdapterDesc, emulated_display::description);
+                        utils::string::copy(block.AdapterDevicePath, emulated_display::interface_path);
+                    };
+
+                    fill_block(info.DisplayAdapter);
+                    fill_block(info.RenderAdapter);
 
                     info.DisplayLeft = 0;
                     info.DisplayTop = 0;
@@ -11065,9 +11155,51 @@ namespace sogen
             return FALSE;
         }
 
-        BOOL handle_NtUserHwndQueryRedirectionInfo()
+        BOOL handle_NtUserHwndQueryRedirectionInfo(const syscall_context& c, const hwnd window, const uint32_t flags,
+                                                   const emulator_pointer info_pointer, const emulator_pointer size_pointer)
         {
-            return FALSE;
+            struct redirection_info
+            {
+                uint32_t format;
+                uint32_t flags;
+                uint64_t surface_context;
+                uint64_t surface_id;
+                uint64_t shared_surface_handle;
+            };
+
+            static_assert(sizeof(redirection_info) == 32);
+
+            const auto* win = c.proc.windows.get(window);
+            if (flags != 0 || !win || !win->host_surface_window || !c.proc.is_window_effectively_visible(window))
+            {
+                return FALSE;
+            }
+
+            const emulator_object<uint32_t> size(c.emu, size_pointer);
+            const emulator_object<redirection_info> info(c.emu, info_pointer);
+            const auto requested_size = size.try_read();
+            if (!requested_size || *requested_size < sizeof(redirection_info) || !info)
+            {
+                return FALSE;
+            }
+
+            constexpr uint32_t kDxgiFormatB8G8R8A8Unorm = 87;
+            constexpr uint32_t kSharedSurfaceHandleTag = 0x80000000;
+            const auto surface_id = static_cast<uint32_t>(window);
+            const auto shared_surface_handle = static_cast<uint64_t>(kSharedSurfaceHandleTag | (surface_id & 0x7FFFFFFFu));
+
+            if (!info.try_write({
+                    .format = kDxgiFormatB8G8R8A8Unorm,
+                    .flags = 8,
+                    .surface_context = 0,
+                    .surface_id = window,
+                    .shared_surface_handle = shared_surface_handle,
+                }))
+            {
+                return FALSE;
+            }
+
+            return static_cast<BOOL>(size.try_write(sizeof(redirection_info)));
         }
 
         BOOL handle_NtUserEnableNonClientDpiScaling()

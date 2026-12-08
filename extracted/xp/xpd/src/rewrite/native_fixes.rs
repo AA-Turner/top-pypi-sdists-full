@@ -17,6 +17,7 @@ pub(crate) fn optimize_fix(
     src: &str,
     lines: &[usize],
     spans: &[Range<usize>],
+    used_names: &mut BTreeSet<String>,
 ) -> Option<Fix> {
     if language != SupportLang::Python {
         return None;
@@ -24,13 +25,24 @@ pub(crate) fn optimize_fix(
     let primary_line = *lines.first()?;
     let replacements = match rule {
         "materialized-for-one" => fix_materialized_for_one(root, src, primary_line, spans)?,
-        "linear-scan-in-loop" => fix_linear_scan_in_loop(root, src, primary_line, spans)?,
-        "loop-invariant-call" => fix_loop_invariant_call(root, src, spans)?,
-        "repeated-call" => fix_repeated_expr(root, src, spans, RepeatKind::Call)?,
-        "repeated-mask" => fix_repeated_expr(root, src, spans, RepeatKind::Mask)?,
+        "linear-scan-in-loop" => {
+            fix_linear_scan_in_loop(root, src, primary_line, spans, used_names)?
+        }
+        "loop-invariant-call" => fix_loop_invariant_call(root, src, spans, used_names)?,
+        "repeated-call" => fix_repeated_expr(root, src, spans, RepeatKind::Call, used_names)?,
+        "repeated-mask" => fix_repeated_expr(root, src, spans, RepeatKind::Mask, used_names)?,
         _ => return None,
     };
     build_fix(Applicability::Unsafe, replacements)
+}
+
+/// Collects every identifier name appearing anywhere in `root`.
+pub(crate) fn collect_identifiers(root: &Root) -> BTreeSet<String> {
+    root.root()
+        .dfs()
+        .filter(|n| n.kind() == "identifier")
+        .map(|n| n.text().into_owned())
+        .collect()
 }
 
 /// Builds a native single-file fix for a `harden/*` finding when a deterministic rewrite exists.
@@ -244,13 +256,14 @@ fn fix_linear_scan_in_loop(
     src: &str,
     line: usize,
     spans: &[Range<usize>],
+    used_names: &mut BTreeSet<String>,
 ) -> Option<Vec<Replacement>> {
     if let Some(span) = spans.first() {
         let node = root
             .root()
             .dfs()
             .find(|n| n.kind() == "comparison_operator" && n.range() == *span)?;
-        return rewrite_linear_scan_comparison(&node, src);
+        return rewrite_linear_scan_comparison(&node, src, used_names);
     }
     let span = line_range(src, line)?;
     for node in root.root().dfs() {
@@ -260,14 +273,74 @@ fn fix_linear_scan_in_loop(
         {
             continue;
         }
-        if let Some(reps) = rewrite_linear_scan_comparison(&node, src) {
+        if let Some(reps) = rewrite_linear_scan_comparison(&node, src, used_names) {
             return Some(reps);
         }
     }
     None
 }
 
-fn rewrite_linear_scan_comparison(node: &Node<'_>, src: &str) -> Option<Vec<Replacement>> {
+fn is_hashable_literal(node: &Node<'_>) -> bool {
+    match node.kind().as_ref() {
+        "string" | "concatenated_string" | "integer" | "float" | "true" | "false" | "none" => true,
+        "unary_operator" => node
+            .named_children()
+            .next()
+            .is_some_and(|c| matches!(c.kind().as_ref(), "integer" | "float")),
+        "tuple" => node
+            .named_children()
+            .filter(|c| c.kind() != "comment")
+            .all(|c| is_hashable_literal(&c)),
+        _ => false,
+    }
+}
+
+fn enclosing_unconditional_for_loop<'t>(node: &Node<'t>) -> Option<Node<'t>> {
+    for above in node.ancestors() {
+        match above.kind().as_ref() {
+            "for_statement" => {
+                if in_repeating_header(node, &above) {
+                    return None;
+                }
+                return Some(above);
+            }
+            "if_statement" => {
+                if !above
+                    .field("condition")
+                    .is_some_and(|cond| within(node, &cond))
+                {
+                    return None;
+                }
+            }
+            "function_definition"
+            | "class_definition"
+            | "lambda"
+            | "module"
+            | "while_statement"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+            | "generator_expression"
+            | "elif_clause"
+            | "else_clause"
+            | "conditional_expression"
+            | "boolean_operator"
+            | "try_statement"
+            | "except_clause"
+            | "except_group_clause"
+            | "with_statement"
+            | "match_statement" => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn rewrite_linear_scan_comparison(
+    node: &Node<'_>,
+    src: &str,
+    used_names: &mut BTreeSet<String>,
+) -> Option<Vec<Replacement>> {
     let text = node.text();
     if !text.contains(" in ") {
         return None;
@@ -278,8 +351,12 @@ fn rewrite_linear_scan_comparison(node: &Node<'_>, src: &str) -> Option<Vec<Repl
     }
     let rhs = &children[1];
     if rhs.kind() == "list" {
+        let items: Vec<Node<'_>> = rhs
+            .named_children()
+            .filter(|c| c.kind() != "comment")
+            .collect();
         let inner = &src[rhs.range().start + 1..rhs.range().end - 1];
-        if !inner.trim().is_empty() {
+        if !items.is_empty() && !inner.trim().is_empty() && items.iter().all(is_hashable_literal) {
             return Some(vec![Replacement {
                 range: rhs.range(),
                 text: format!("{{{inner}}}"),
@@ -287,11 +364,14 @@ fn rewrite_linear_scan_comparison(node: &Node<'_>, src: &str) -> Option<Vec<Repl
         }
     }
     if rhs.kind() == "identifier"
-        && let Some(loop_node) = node.ancestors().find(|a| a.kind() == "for_statement")
+        && let Some(loop_node) = enclosing_unconditional_for_loop(node)
     {
-        let indent = line_indent(src, loop_node.range().start);
         let var = rhs.text();
-        let set_name = fresh_local(src, &format!("{var}_set"));
+        if loop_written_names(&loop_node).contains(var.as_ref()) {
+            return None;
+        }
+        let indent = line_indent(src, loop_node.range().start);
+        let set_name = fresh_local(used_names, &format!("{var}_set"));
         return Some(vec![
             Replacement {
                 range: loop_node.range().start..loop_node.range().start,
@@ -321,16 +401,40 @@ fn bound_names_before(container: &Node<'_>, limit: usize) -> BTreeSet<String> {
     names
 }
 
-fn loop_bound_names(loop_node: &Node<'_>) -> BTreeSet<String> {
+fn loop_written_names(loop_node: &Node<'_>) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for node in loop_node.dfs() {
-        if node.kind() == "identifier"
-            && (crate::names::is_bound(&node) || crate::names::is_parameter_name(&node))
-        {
-            names.insert(node.text().into_owned());
+        match node.kind().as_ref() {
+            "identifier"
+                if crate::names::is_bound(&node) || crate::names::is_parameter_name(&node) =>
+            {
+                names.insert(node.text().into_owned());
+            }
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                if let Some(left) = node.field("left")
+                    && let Some(root_ident) = crate::python_ast::root_name(&left)
+                {
+                    names.insert(root_ident);
+                }
+            }
+            "expression_statement" => {
+                if let Some(call) = node.child(0).filter(|c| c.kind() == "call")
+                    && let Some(func) = call.field("function").filter(|f| f.kind() == "attribute")
+                    && let Some(root_ident) = crate::python_ast::root_name(&func)
+                {
+                    names.insert(root_ident);
+                }
+            }
+            _ => {}
         }
     }
     names
+}
+
+fn within(inner: &Node<'_>, outer: &Node<'_>) -> bool {
+    let ir = inner.range();
+    let or = outer.range();
+    or.start <= ir.start && ir.end <= or.end
 }
 
 fn uses_any_name(expr: &Node<'_>, forbidden: &BTreeSet<String>) -> bool {
@@ -347,42 +451,203 @@ fn uses_any_name(expr: &Node<'_>, forbidden: &BTreeSet<String>) -> bool {
     })
 }
 
+fn in_repeating_header(call: &Node<'_>, repeating: &Node<'_>) -> bool {
+    match repeating.kind().as_ref() {
+        "for_statement" => repeating
+            .field("right")
+            .is_some_and(|right| within(call, &right)),
+        "list_comprehension"
+        | "dictionary_comprehension"
+        | "set_comprehension"
+        | "generator_expression" => repeating
+            .children()
+            .find(|child| child.kind() == "for_in_clause")
+            .and_then(|clause| clause.field("right"))
+            .is_some_and(|iter| within(call, &iter)),
+        _ => false,
+    }
+}
+
+fn outermost_invariant_loop<'t>(call: &Node<'t>) -> Option<Node<'t>> {
+    let mut best: Option<Node<'t>> = None;
+    for above in call.ancestors() {
+        match above.kind().as_ref() {
+            "function_definition"
+            | "class_definition"
+            | "lambda"
+            | "module"
+            | "while_statement" => break,
+            "if_statement"
+            | "if_clause"
+            | "elif_clause"
+            | "else_clause"
+            | "conditional_expression"
+            | "try_statement"
+            | "except_clause"
+            | "except_group_clause"
+            | "with_statement"
+            | "match_statement"
+            | "boolean_operator" => {
+                best.as_ref()?;
+                break;
+            }
+            "for_statement"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+            | "generator_expression" => {
+                if in_repeating_header(call, &above) {
+                    continue;
+                }
+                let written = loop_written_names(&above);
+                if uses_any_name(call, &written) {
+                    break;
+                }
+                best = Some(above);
+            }
+            _ => {}
+        }
+    }
+    best
+}
+
+const PURE_NUMPY_FUNCS: &[&str] = &[
+    "abs",
+    "arccos",
+    "arcsin",
+    "arctan",
+    "arctan2",
+    "argmax",
+    "argmin",
+    "ceil",
+    "clip",
+    "cos",
+    "dot",
+    "exp",
+    "expm1",
+    "fabs",
+    "floor",
+    "isfinite",
+    "isinf",
+    "isnan",
+    "linalg.norm",
+    "log",
+    "log10",
+    "log1p",
+    "log2",
+    "matmul",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "percentile",
+    "prod",
+    "quantile",
+    "round",
+    "sin",
+    "sinh",
+    "sqrt",
+    "std",
+    "sum",
+    "tan",
+    "tanh",
+    "unique",
+    "var",
+    "where",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoistSite {
+    ForIterable,
+    General,
+}
+
+fn hoist_site(call: &Node<'_>) -> HoistSite {
+    if call.parent().is_some_and(|p| {
+        p.kind() == "for_statement" && p.field("right").is_some_and(|r| r.range() == call.range())
+    }) {
+        HoistSite::ForIterable
+    } else {
+        HoistSite::General
+    }
+}
+
+fn file_imports(root: &Root) -> std::collections::HashMap<String, String> {
+    let mut imports = std::collections::HashMap::new();
+    for node in root.root().dfs() {
+        if matches!(
+            node.kind().as_ref(),
+            "import_statement" | "import_from_statement"
+        ) {
+            for (bound, module) in crate::python_ast::imports_of(&node) {
+                imports.insert(bound, module);
+            }
+        }
+    }
+    imports
+}
+
+fn is_safe_auto_hoist(root: &Root, call: &Node<'_>, site: HoistSite) -> bool {
+    let Some(func) = call.field("function") else {
+        return false;
+    };
+    let text = func.text();
+    if !text
+        .split('.')
+        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_'))
+    {
+        return false;
+    }
+    let imports = file_imports(root);
+    if func.kind() == "identifier" {
+        if let Some(resolved) = imports.get(text.as_ref()) {
+            return is_pure_symbol(resolved);
+        }
+        return match text.as_ref() {
+            "sorted" => site == HoistSite::ForIterable,
+            "frozenset" | "tuple" | "bytes" => true,
+            _ => false,
+        };
+    }
+    if func.kind() == "attribute"
+        && let Some(root_ident) = crate::python_ast::root_name(&func)
+        && let Some(module) = imports.get(&root_ident)
+    {
+        let rest = text.strip_prefix(root_ident.as_str()).unwrap_or("");
+        let resolved = format!("{module}{rest}");
+        return is_pure_symbol(&resolved);
+    }
+    false
+}
+
+fn is_pure_symbol(symbol: &str) -> bool {
+    if symbol == "re.compile" {
+        return true;
+    }
+    if symbol.starts_with("math.") || symbol.starts_with("cmath.") {
+        return true;
+    }
+    if let Some(rest) = symbol.strip_prefix("numpy.") {
+        return PURE_NUMPY_FUNCS.contains(&rest);
+    }
+    false
+}
+
 fn fix_loop_invariant_call(
     root: &Root,
     src: &str,
     spans: &[Range<usize>],
+    used_names: &mut BTreeSet<String>,
 ) -> Option<Vec<Replacement>> {
     let span = spans.first()?;
     let call = root
         .root()
         .dfs()
         .find(|n| n.kind() == "call" && n.range() == *span)?;
-    let repeating = call.ancestors().find(|a| {
-        matches!(
-            a.kind().as_ref(),
-            "for_statement"
-                | "list_comprehension"
-                | "dictionary_comprehension"
-                | "set_comprehension"
-                | "generator_expression"
-        )
-    })?;
-    if call
-        .ancestors()
-        .take_while(|a| a.range() != repeating.range())
-        .any(|a| {
-            matches!(
-                a.kind().as_ref(),
-                "if_statement" | "if_clause" | "conditional_expression" | "try_statement"
-            )
-        })
-    {
+    if !is_safe_auto_hoist(root, &call, hoist_site(&call)) {
         return None;
     }
-    let bound_in_loop = loop_bound_names(&repeating);
-    if uses_any_name(&call, &bound_in_loop) {
-        return None;
-    }
+    let repeating = outermost_invariant_loop(&call)?;
     let anchor = if repeating.kind() == "for_statement" {
         repeating
     } else {
@@ -396,7 +661,7 @@ fn fix_loop_invariant_call(
         stmt
     };
     let indent = line_indent(src, anchor.range().start);
-    let var = fresh_local(src, "invariant_val");
+    let var = fresh_local(used_names, "invariant_val");
     let raw_expr = &src[call.range()];
     Some(vec![
         Replacement {
@@ -421,6 +686,7 @@ fn fix_repeated_expr(
     src: &str,
     spans: &[Range<usize>],
     kind: RepeatKind,
+    used_names: &mut BTreeSet<String>,
 ) -> Option<Vec<Replacement>> {
     if spans.len() < 2 {
         return None;
@@ -444,6 +710,9 @@ fn fix_repeated_expr(
     if hits.len() < 2 {
         return None;
     }
+    if matches!(kind, RepeatKind::Call) && !is_safe_auto_hoist(root, &hits[0], HoistSite::General) {
+        return None;
+    }
     let common_block = hits[0]
         .ancestors()
         .filter(|a| a.kind() == "block")
@@ -456,6 +725,28 @@ fn fix_repeated_expr(
         a.parent()
             .is_some_and(|p| p.range() == common_block.range())
     })?;
+    if hits[0]
+        .ancestors()
+        .take_while(|a| a.range() != common_block.range())
+        .any(|a| {
+            matches!(
+                a.kind().as_ref(),
+                "if_statement"
+                    | "elif_clause"
+                    | "else_clause"
+                    | "try_statement"
+                    | "except_clause"
+                    | "except_group_clause"
+                    | "conditional_expression"
+                    | "boolean_operator"
+                    | "for_statement"
+                    | "while_statement"
+                    | "lambda"
+            )
+        })
+    {
+        return None;
+    }
     if uses_any_name(
         &hits[0],
         &bound_names_before(&first_stmt, hits[0].range().start),
@@ -467,7 +758,7 @@ fn fix_repeated_expr(
         RepeatKind::Call => "cached_val",
         RepeatKind::Mask => "mask_val",
     };
-    let var = fresh_local(src, base);
+    let var = fresh_local(used_names, base);
     let raw_expr = &src[hits[0].range()];
     let rhs = if raw_expr.contains('\n')
         && matches!(
@@ -577,7 +868,8 @@ fn fix_flaky_python(root: &Root, src: &str, line: usize) -> Option<Vec<Replaceme
                     }]);
                 }
             }
-            let var = fresh_local(src, "rng");
+            let mut used = collect_identifiers(root);
+            let var = fresh_local(&mut used, "rng");
             if let Some(edits) = crate::rewrite::rng_migrate::migrate_scope_rng_with_params(
                 &node,
                 src,
@@ -602,15 +894,16 @@ fn line_indent(src: &str, offset: usize) -> &str {
     &prefix[..n]
 }
 
-fn fresh_local(src: &str, base: &str) -> String {
-    if !src.contains(base) {
+fn fresh_local(used: &mut BTreeSet<String>, base: &str) -> String {
+    if used.insert(base.to_owned()) {
         return base.to_owned();
     }
-    for idx in 1..100 {
+    let mut idx = 1usize;
+    loop {
         let candidate = format!("{base}_{idx}");
-        if !src.contains(&candidate) {
+        if used.insert(candidate.clone()) {
             return candidate;
         }
+        idx += 1;
     }
-    format!("{base}_xpd")
 }

@@ -40,6 +40,13 @@ pub(super) enum UntangleKind {
     DefaultArgument,
     OrphanedModule,
     SingleUseModule,
+    SingleUseWrapper,
+    DuplicateDefinition,
+}
+
+/// Whether `(callee_leaf, kw_name)` is exempt from `untangle/default-argument`.
+pub(crate) fn is_explicit_default_kwarg(callee_leaf: &str, kw_name: &str) -> bool {
+    redundancy::is_explicit_default_kwarg(callee_leaf, kw_name)
 }
 
 /// Cached per-file syntax and graph facts for Stage B `xpd check` workspace rules.
@@ -50,6 +57,8 @@ pub(crate) struct WorkspaceFileFacts {
     pub(crate) absolute: PathBuf,
     python: Option<python_facts::ModuleFacts>,
     defaults: Option<redundancy::DefaultArgFacts>,
+    #[serde(default)]
+    lookalikes: Vec<crate::lookalikes::Definition>,
     javascript: Option<javascript_graph::Module>,
     go: Option<go_graph::GoFile>,
     rust: Option<rust_graph::RustModule>,
@@ -77,6 +86,11 @@ pub(crate) fn extract_workspace_file(
     });
     let defaults =
         (language == SupportLang::Python).then(|| redundancy::extract_default_arg_facts(&root));
+    let lookalikes = if language == SupportLang::Python {
+        crate::lookalikes::definitions(&root.root())
+    } else {
+        Vec::new()
+    };
     let javascript = javascript::is_js_ts(language).then(|| {
         javascript_graph::Module::read(
             shown.clone(),
@@ -107,6 +121,7 @@ pub(crate) fn extract_workspace_file(
         absolute,
         python,
         defaults,
+        lookalikes,
         javascript,
         go,
         rust,
@@ -147,6 +162,8 @@ pub(crate) fn evaluate_workspace_graph(
                 UntangleKind::DefaultArgument => "default-argument",
                 UntangleKind::OrphanedModule => "orphaned-module",
                 UntangleKind::SingleUseModule => "single-use-module",
+                UntangleKind::SingleUseWrapper => "single-use-wrapper",
+                UntangleKind::DuplicateDefinition => "duplicate-definition",
             };
             let places = finding
                 .places
@@ -183,6 +200,32 @@ fn collect_workspace_findings(
             .collect();
         if !default_inputs.is_empty() {
             findings.extend(redundancy::default_arguments_from_facts(&default_inputs)?);
+        }
+    }
+
+    let clone_inputs: Vec<(&str, &[crate::lookalikes::Definition])> = files
+        .iter()
+        .filter(|file| {
+            !file.lookalikes.is_empty()
+                && file
+                    .python
+                    .as_ref()
+                    .is_some_and(|py| py.zone == crate::zones::Zone::Production)
+        })
+        .map(|file| (file.shown.as_str(), file.lookalikes.as_slice()))
+        .collect();
+    if !clone_inputs.is_empty() {
+        for clone in crate::lookalikes::workspace_duplicate_findings(&clone_inputs) {
+            findings.push(Finding {
+                kind: UntangleKind::DuplicateDefinition,
+                places: clone
+                    .places
+                    .into_iter()
+                    .map(|(path, line)| FindingPlace::line(&path, line))
+                    .collect(),
+                evidence: clone.message,
+                symbol: Some(clone.symbol),
+            });
         }
     }
 
@@ -244,4 +287,164 @@ fn collect_workspace_findings(
         findings.extend(rust_graph::rust_findings(&rust_graph));
     }
     Ok(findings)
+}
+
+/// Structural metadata for one mapped Python module.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PythonMapFile {
+    pub(crate) path: String,
+    pub(crate) zone: &'static str,
+    pub(crate) lines: usize,
+    pub(crate) statements: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) doc: Option<String>,
+    pub(crate) run: bool,
+    pub(crate) facade: bool,
+    pub(crate) imports: Vec<String>,
+    pub(crate) importers: Vec<String>,
+}
+
+/// Snapshot of Python modules, resolved import edges, and untangle cleanup leads for `xpd map`.
+#[derive(Debug, Clone)]
+pub(crate) struct PythonMapSnapshot {
+    pub(crate) files: Vec<PythonMapFile>,
+    pub(crate) orphaned: Vec<String>,
+    pub(crate) single_use: Vec<String>,
+    pub(crate) cycles: Vec<Vec<String>>,
+    pub(crate) duplicates: Vec<String>,
+}
+
+/// Builds a deterministic structural map and lead summary from extracted workspace file facts.
+pub(crate) fn python_map_snapshot(
+    files: Vec<WorkspaceFileFacts>,
+    listing: &Listing,
+) -> PythonMapSnapshot {
+    let duplicates = duplicate_clone_messages(&files);
+    let mut python_modules: Vec<python_facts::SurveyedModule> = files
+        .into_iter()
+        .filter_map(|file| {
+            let facts = file.python?;
+            Some(python_facts::SurveyedModule {
+                shown: file.shown,
+                file: file.absolute,
+                tracked: file.tracked,
+                facts,
+            })
+        })
+        .collect();
+    python_modules.sort_by(|a, b| a.shown.cmp(&b.shown));
+
+    let entry_points = python_entry_points(&python_modules, listing);
+    let graph = module_graph::ModuleImportGraph::new(&python_modules);
+    let project = symbol_reach::ProjectSymbolIndex::new(&python_modules);
+    let mapped = collect_mapped_files(&python_modules, &graph);
+
+    let mut orphaned: Vec<String> = graph
+        .orphaned(&entry_points, &project)
+        .into_iter()
+        .filter_map(|finding| finding.places.into_iter().next().map(|place| place.path))
+        .collect();
+    orphaned.sort();
+
+    let mut single_use: Vec<String> = graph
+        .single_use(&entry_points)
+        .into_iter()
+        .filter_map(|finding| finding.places.into_iter().next().map(|place| place.path))
+        .collect();
+    single_use.sort();
+
+    let mut cycles: Vec<Vec<String>> = graph
+        .cycle_groups()
+        .into_iter()
+        .map(|group| {
+            let mut paths: Vec<String> = group
+                .into_iter()
+                .map(|idx| python_modules[idx].shown.clone())
+                .collect();
+            paths.sort();
+            paths
+        })
+        .collect();
+    cycles.sort();
+
+    PythonMapSnapshot {
+        files: mapped,
+        orphaned,
+        single_use,
+        cycles,
+        duplicates,
+    }
+}
+
+fn duplicate_clone_messages(files: &[WorkspaceFileFacts]) -> Vec<String> {
+    let clone_refs: Vec<(&str, &[crate::lookalikes::Definition])> = files
+        .iter()
+        .filter(|file| {
+            !file.lookalikes.is_empty()
+                && file
+                    .python
+                    .as_ref()
+                    .is_some_and(|py| py.zone == crate::zones::Zone::Production)
+        })
+        .map(|file| (file.shown.as_str(), file.lookalikes.as_slice()))
+        .collect();
+    crate::lookalikes::workspace_duplicate_findings(&clone_refs)
+        .into_iter()
+        .map(|clone| clone.message)
+        .collect()
+}
+
+fn python_entry_points(
+    python_modules: &[python_facts::SurveyedModule],
+    listing: &Listing,
+) -> crate::zones::EntryPoints {
+    let mut entry_points = crate::zones::EntryPoints::registered_for(
+        python_modules
+            .iter()
+            .map(|module| module.tracked.as_deref().unwrap_or(&module.shown)),
+        |path| listing.repo_file(path),
+    );
+    let surveyed: HashSet<&str> = python_modules
+        .iter()
+        .map(|module| module.tracked.as_deref().unwrap_or(&module.shown))
+        .collect();
+    for (path, text) in listing.repo_texts(crate::zones::names_code_from_outside) {
+        if !surveyed.contains(path.as_str()) {
+            entry_points.name_outside(&text);
+        }
+    }
+    entry_points
+}
+
+fn collect_mapped_files(
+    python_modules: &[python_facts::SurveyedModule],
+    graph: &module_graph::ModuleImportGraph<'_>,
+) -> Vec<PythonMapFile> {
+    let mut mapped = Vec::with_capacity(python_modules.len());
+    for (nth, module) in python_modules.iter().enumerate() {
+        let mut imports: Vec<String> = graph
+            .imported_indices(nth)
+            .into_iter()
+            .map(|idx| python_modules[idx].shown.clone())
+            .collect();
+        imports.sort();
+        let mut importers: Vec<String> = graph
+            .importer_indices(nth)
+            .iter()
+            .map(|&idx| python_modules[idx].shown.clone())
+            .collect();
+        importers.sort();
+        mapped.push(PythonMapFile {
+            path: module.shown.clone(),
+            zone: module.facts.zone.as_str(),
+            lines: module.facts.loc,
+            statements: module.facts.statements,
+            doc: module.facts.doc.clone(),
+            run: module.facts.has_main_guard,
+            facade: module.facts.is_facade,
+            imports,
+            importers,
+        });
+    }
+    mapped
 }

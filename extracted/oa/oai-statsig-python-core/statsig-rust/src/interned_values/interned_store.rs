@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, hash_map::Entry},
+    future::Future,
     marker::PhantomData,
     path::{Path, PathBuf},
     sync::{
@@ -51,7 +52,10 @@ use crate::{
     },
 };
 
-use super::mmap_data_v2::{ArchivedMmapEvaluatorValue, MmapDataV2};
+use super::{
+    MmapFormat,
+    mmap_data_v2::{ArchivedMmapEvaluatorValue, MmapDataV2},
+};
 
 mod mmap_artifact;
 mod mmap_manifest;
@@ -257,6 +261,13 @@ impl<T, M: Copy> MutableStore<T, M> {
             }
         }
         values
+    }
+
+    fn sweep_dead(&self) {
+        self.table
+            .write()
+            .entries
+            .retain(|_, (value, _)| value.strong_count() > 0);
     }
 
     fn maybe_sweep(table: &mut MutableTable<T, M>) {
@@ -474,24 +485,70 @@ impl InternedStore {
         Ok(())
     }
 
-    /// Publishes a V2 mmap artifact selected by `sdk_key`.
+    /// Publishes the enabled mmap formats for `sdk_key` (V2 by default).
     ///
-    /// On Unix, the finalized artifact is atomically published with mode `0644`
-    /// so readers with unrelated UIDs can consume a read-only shared mount.
+    /// Set `STATSIG_ENABLE_MMAP_V3_WRITE=1` in a dedicated writer process
+    /// without an interned preload to also write V3. Set
+    /// `STATSIG_DISABLE_MMAP_V2_WRITE=1` alongside it for V3 only.
+    /// On Unix the V2 archive is published with mode `0644`, and V3 with mode `0600`.
     pub async fn fetch_and_write_mmap(sdk_key: &str) -> Result<(), StatsigErr> {
-        Self::fetch_and_write_mmap_with_options(sdk_key, None).await
+        Self::prepare_mmap_write(sdk_key, None, None)?.await
+    }
+
+    /// Prepare a full fetch and require a particular format if specified.
+    ///
+    /// The rollout flags select the files to publish, as in [`Self::fetch_and_write_mmap`].
+    /// A dual publication satisfies either requirement. A disabled format
+    /// returns an error before the caller needs to start a runtime.
+    /// Await the returned future to fetch specs and commit the manifest.
+    pub fn prepare_mmap_write(
+        sdk_key: impl AsRef<str>,
+        specs_url: Option<&str>,
+        required: Option<MmapFormat>,
+    ) -> Result<impl Future<Output = Result<(), StatsigErr>>, StatsigErr> {
+        use mmap_writer::WriteFormats;
+
+        let formats = WriteFormats::from_env()?;
+        match (required, formats) {
+            (Some(MmapFormat::V3), WriteFormats::V2) => {
+                return Err(StatsigErr::InvalidOperation(
+                    "Publishing an evaluator mmap requires STATSIG_ENABLE_MMAP_V3_WRITE=1".into(),
+                ));
+            }
+            (Some(MmapFormat::V2), WriteFormats::V3) => {
+                return Err(StatsigErr::InvalidOperation(
+                    "STATSIG_DISABLE_MMAP_V2_WRITE=1 disables the required interned mmap".into(),
+                ));
+            }
+            _ => {}
+        }
+        let options = specs_url.map(|url| StatsigOptions {
+            specs_url: Some(url.to_owned()),
+            ..StatsigOptions::default()
+        });
+        Ok(async move {
+            match mmap_writer::fetch_and_write_mmap(
+                sdk_key.as_ref(),
+                options.as_ref(),
+                None,
+                formats,
+            )
+            .await?
+            {
+                MmapWriteOutcome::Published(_) => Ok(()),
+                MmapWriteOutcome::NoUpdate => Err(StatsigErr::InvalidOperation(
+                    "An unconditional mmap fetch did not return a publishable config snapshot"
+                        .into(),
+                )),
+            }
+        })
     }
 
     pub async fn fetch_and_write_mmap_with_specs_url(
         sdk_key: &str,
         specs_url: &str,
     ) -> Result<(), StatsigErr> {
-        let options = StatsigOptions {
-            specs_url: Some(specs_url.to_string()),
-            ..StatsigOptions::default()
-        };
-
-        Self::fetch_and_write_mmap_with_options(sdk_key, Some(&options)).await
+        Self::prepare_mmap_write(sdk_key, Some(specs_url), None)?.await
     }
 
     pub async fn fetch_and_write_mmap_with_specs_url_if_changed(
@@ -499,33 +556,12 @@ impl InternedStore {
         specs_url: &str,
         previous: Option<&MmapSyncCursor>,
     ) -> Result<MmapWriteOutcome, StatsigErr> {
+        let formats = mmap_writer::WriteFormats::from_env()?;
         let options = StatsigOptions {
-            specs_url: Some(specs_url.to_string()),
+            specs_url: Some(specs_url.to_owned()),
             ..StatsigOptions::default()
         };
-
-        Self::fetch_and_write_mmap_with_options_if_changed(sdk_key, Some(&options), previous).await
-    }
-
-    pub(crate) async fn fetch_and_write_mmap_with_options(
-        sdk_key: &str,
-        options: Option<&StatsigOptions>,
-    ) -> Result<(), StatsigErr> {
-        match Self::fetch_and_write_mmap_with_options_if_changed(sdk_key, options, None).await? {
-            MmapWriteOutcome::Published(_) => Ok(()),
-            MmapWriteOutcome::NoUpdate => Err(StatsigErr::InvalidOperation(
-                "An unconditional mmap fetch did not return a publishable config snapshot"
-                    .to_string(),
-            )),
-        }
-    }
-
-    pub(crate) async fn fetch_and_write_mmap_with_options_if_changed(
-        sdk_key: &str,
-        options: Option<&StatsigOptions>,
-        previous: Option<&MmapSyncCursor>,
-    ) -> Result<MmapWriteOutcome, StatsigErr> {
-        mmap_writer::fetch_and_write_mmap(sdk_key, options, previous).await
+        mmap_writer::fetch_and_write_mmap(sdk_key, Some(&options), previous, formats).await
     }
 
     /// Reports memory accounting for the currently loaded mmap reader.
@@ -576,7 +612,11 @@ impl InternedStore {
     ///
     /// Callers must not treat an installed reader for another project as a match.
     pub fn has_preloaded_mmap_project(sdk_key: &str) -> bool {
-        mmap_reader::has_project(MmapProjectId::for_sdk_key(sdk_key))
+        Self::has_mapped_specs(MmapProjectId::for_sdk_key(sdk_key))
+    }
+
+    pub(crate) fn has_mapped_specs(project: MmapProjectId) -> bool {
+        mmap_reader::has_project(project)
     }
 
     fn preload_mmap_from_directory(
@@ -645,7 +685,7 @@ fn add_committed_mmap_project(
     // use a 32-bit hash, so colliding keys can overwrite each other's artifact.
     let (manifest, current) = committed_mmap_paths(sdk_key, directory);
     let (publication, proofs, version) =
-        mmap_manifest::select_publication(&manifest, &current, sdk_key, Some(id))?;
+        mmap_manifest::select_publication(&manifest, &current, sdk_key, Some(id), |_| Ok(()))?;
     let (file, session_update_modes) =
         mmap_manifest::committed_file(publication)?.ok_or_else(|| {
             StatsigErr::InvalidOperation(
@@ -655,7 +695,7 @@ fn add_committed_mmap_project(
     builder.add_file_with_remote_values(id, file, proofs, version, session_update_modes)
 }
 
-fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, PathBuf) {
+pub(super) fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, PathBuf) {
     match directory {
         Some(directory) => {
             let root = directory.join(MMAP_DIRECTORY);
@@ -756,7 +796,7 @@ pub(crate) fn mmap_v2_path_for_sdk_key(sdk_key: &str) -> PathBuf {
 pub(crate) fn mmap_manifest_path_for_sdk_key(sdk_key: &str) -> PathBuf {
     std::env::temp_dir().join(MMAP_DIRECTORY).join(format!(
         "{}_interned_store_manifest.json",
-        hashing::djb2(sdk_key),
+        hashing::djb2(sdk_key)
     ))
 }
 
@@ -824,6 +864,20 @@ impl InternedStore {
         }
 
         get_returnable_from_local(hash, raw_string)
+    }
+
+    /// Decode every wire value before publishing a snapshot. The SDK's ordinary
+    /// interner substitutes an empty object for unsupported returnables.
+    pub(crate) fn parse_snapshot_returnable(raw: &str) -> serde_json::Result<DynamicReturnable> {
+        match raw {
+            "true" => Ok(DynamicReturnable::from_bool(true)),
+            "false" => Ok(DynamicReturnable::from_bool(false)),
+            "null" => Ok(DynamicReturnable::empty()),
+            _ => Ok(intern_owned_returnable(
+                hashing::hash_one(raw.as_bytes()),
+                serde_json::from_str(raw)?,
+            )),
+        }
     }
 
     pub fn get_or_intern_evaluator_value(value: Cow<'_, RawValue>) -> EvaluatorValue {
@@ -915,64 +969,49 @@ impl InternedStore {
     }
 
     pub fn try_get_preloaded_dynamic_config(name: &InternedString) -> Option<SpecPointer> {
-        if let Some(spec) = get_mmap_spec(MmapSpecKind::DynamicConfig, name.hash) {
-            return Some(SpecPointer::from_mmap(spec));
-        }
-
-        match IMMORTAL_DATA.get() {
-            Some(shared) => shared
-                .dynamic_configs
-                .get(&name.hash)
-                .map(|s| SpecPointer::Static(s)),
-            None => None,
-        }
+        Self::preloaded_spec(MmapSpecKind::DynamicConfig, name)
     }
 
     pub fn try_get_preloaded_layer_config(name: &InternedString) -> Option<SpecPointer> {
-        if let Some(spec) = get_mmap_spec(MmapSpecKind::LayerConfig, name.hash) {
-            return Some(SpecPointer::from_mmap(spec));
-        }
-
-        match IMMORTAL_DATA.get() {
-            Some(shared) => shared
-                .layer_configs
-                .get(&name.hash)
-                .map(|s| SpecPointer::Static(s)),
-            None => None,
-        }
+        Self::preloaded_spec(MmapSpecKind::LayerConfig, name)
     }
 
     pub fn try_get_preloaded_feature_gate(name: &InternedString) -> Option<SpecPointer> {
-        if let Some(spec) = get_mmap_spec(MmapSpecKind::FeatureGate, name.hash) {
-            return Some(SpecPointer::from_mmap(spec));
-        }
-
-        match IMMORTAL_DATA.get() {
-            Some(shared) => shared
-                .feature_gates
-                .get(&name.hash)
-                .map(|s| SpecPointer::Static(s)),
-            None => None,
-        }
+        Self::preloaded_spec(MmapSpecKind::FeatureGate, name)
     }
 
-    pub(crate) fn try_get_preloaded_spec(
+    fn preloaded_spec(kind: MmapSpecKind, name: &InternedString) -> Option<SpecPointer> {
+        if let Some(spec) = get_mmap_spec(kind, name.hash) {
+            return Some(SpecPointer::from_mmap(spec));
+        }
+        let shared = IMMORTAL_DATA.get()?;
+        let specs = match kind {
+            MmapSpecKind::FeatureGate => &shared.feature_gates,
+            MmapSpecKind::DynamicConfig => &shared.dynamic_configs,
+            MmapSpecKind::LayerConfig => &shared.layer_configs,
+        };
+        specs.get(&name.hash).map(|spec| SpecPointer::Static(spec))
+    }
+
+    /// Look up mapped candidates by name. The decoder checks the entity,
+    /// metadata and any verified values before accepting a candidate.
+    pub(crate) fn try_reuse_spec(
         name: &InternedString,
-        entity: &str,
+        accept: impl Fn(&SpecPointer) -> Option<SpecPointer>,
     ) -> Option<SpecPointer> {
+        if !mmap_reader::has_v2() {
+            return None;
+        }
         [
             MmapSpecKind::FeatureGate,
             MmapSpecKind::DynamicConfig,
             MmapSpecKind::LayerConfig,
         ]
         .into_iter()
-        .find_map(|kind| {
-            let spec = get_mmap_spec(kind, name.hash)?;
-            (get_string_from_mmap(spec.entity().to_native()) == Some(entity))
-                .then(|| SpecPointer::from_mmap(spec))
-        })
+        .find_map(|kind| accept(&SpecPointer::from_mmap(get_mmap_spec(kind, name.hash)?)))
     }
 
+    #[cfg(test)]
     pub(crate) fn has_preloaded_mmap_v2() -> bool {
         mmap_reader::has_v2()
     }
@@ -1080,6 +1119,10 @@ fn get_returnable_from_local(hash: u64, raw_string: &str) -> DynamicReturnable {
         }
     };
 
+    intern_owned_returnable(hash, owned)
+}
+
+fn intern_owned_returnable(hash: u64, owned: HashMap<String, RkyvValue>) -> DynamicReturnable {
     let stable_hash = owned_returnable_stable_hash(&owned);
     let (returnable, stable_hash) =
         MUTABLE_RETURNABLES.get_or_insert_with_metadata(hash, Arc::new(owned), stable_hash);

@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.list_apps_response_200_item_draft_users_item import ListAppsResponse200ItemDraftUsersItem
     from ..models.list_apps_response_200_item_extra_perms import ListAppsResponse200ItemExtraPerms
+    from ..models.list_apps_response_200_item_icon import ListAppsResponse200ItemIcon
 
 
 T = TypeVar("T", bound="ListAppsResponse200Item")
@@ -31,6 +32,13 @@ class ListAppsResponse200Item:
         starred (Union[Unset, bool]):
         raw_app (Union[Unset, bool]):
         labels (Union[Unset, List[str]]):
+        icon (Union[Unset, ListAppsResponse200ItemIcon]): The icon an app's author picks: a Lucide icon on a color, or
+            an uploaded image.
+            An image carries `src` where the image itself is sent or read whole (create, update,
+            the full get) and `hash` where it is not (the app list, the lite get): the image is
+            then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+            set the image the app stores under it: setting a Lucide icon keeps the stored image,
+            and removing the icon (`null`) deletes it.
         is_draft (Union[Unset, bool]): True when the authed user has a draft for this app — either no
             deployed row exists at this path (draft-only) or the user has
             saved a per-user draft on top of the deployed row.
@@ -61,6 +69,7 @@ class ListAppsResponse200Item:
     starred: Union[Unset, bool] = UNSET
     raw_app: Union[Unset, bool] = UNSET
     labels: Union[Unset, List[str]] = UNSET
+    icon: Union[Unset, "ListAppsResponse200ItemIcon"] = UNSET
     is_draft: Union[Unset, bool] = UNSET
     draft_only: Union[Unset, bool] = UNSET
     draft_path: Union[Unset, str] = UNSET
@@ -85,6 +94,10 @@ class ListAppsResponse200Item:
         labels: Union[Unset, List[str]] = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels
+
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
 
         is_draft = self.is_draft
         draft_only = self.draft_only
@@ -121,6 +134,8 @@ class ListAppsResponse200Item:
             field_dict["raw_app"] = raw_app
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if icon is not UNSET:
+            field_dict["icon"] = icon
         if is_draft is not UNSET:
             field_dict["is_draft"] = is_draft
         if draft_only is not UNSET:
@@ -138,6 +153,7 @@ class ListAppsResponse200Item:
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.list_apps_response_200_item_draft_users_item import ListAppsResponse200ItemDraftUsersItem
         from ..models.list_apps_response_200_item_extra_perms import ListAppsResponse200ItemExtraPerms
+        from ..models.list_apps_response_200_item_icon import ListAppsResponse200ItemIcon
 
         d = src_dict.copy()
         id = d.pop("id")
@@ -161,6 +177,13 @@ class ListAppsResponse200Item:
         raw_app = d.pop("raw_app", UNSET)
 
         labels = cast(List[str], d.pop("labels", UNSET))
+
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, ListAppsResponse200ItemIcon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = ListAppsResponse200ItemIcon.from_dict(_icon)
 
         is_draft = d.pop("is_draft", UNSET)
 
@@ -189,6 +212,7 @@ class ListAppsResponse200Item:
             starred=starred,
             raw_app=raw_app,
             labels=labels,
+            icon=icon,
             is_draft=is_draft,
             draft_only=draft_only,
             draft_path=draft_path,

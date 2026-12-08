@@ -82,7 +82,7 @@ VOLUME_KIND_UNSPECIFIED: VolumeKind
 VOLUME_KIND_SOURCE_CODE: VolumeKind
 
 class VolumeInfo(_message.Message):
-    __slots__ = ("volume_id", "name", "created_at", "access_mode", "ref", "object_store_uri", "parent_id")
+    __slots__ = ("volume_id", "name", "created_at", "access_mode", "ref", "object_store_uri", "parent_id", "created_by")
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
@@ -90,6 +90,7 @@ class VolumeInfo(_message.Message):
     REF_FIELD_NUMBER: _ClassVar[int]
     OBJECT_STORE_URI_FIELD_NUMBER: _ClassVar[int]
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     volume_id: str
     name: str
     created_at: _timestamp_pb2.Timestamp
@@ -97,6 +98,7 @@ class VolumeInfo(_message.Message):
     ref: str
     object_store_uri: str
     parent_id: str
+    created_by: str
     def __init__(
         self,
         volume_id: _Optional[str] = ...,
@@ -106,6 +108,7 @@ class VolumeInfo(_message.Message):
         ref: _Optional[str] = ...,
         object_store_uri: _Optional[str] = ...,
         parent_id: _Optional[str] = ...,
+        created_by: _Optional[str] = ...,
     ) -> None: ...
 
 class VolumeRef(_message.Message):
@@ -805,19 +808,21 @@ class ListVolumesFilters(_message.Message):
     ) -> None: ...
 
 class ListedVolume(_message.Message):
-    __slots__ = ("name", "created_at", "volume_id", "state", "volume_kind", "parent_id")
+    __slots__ = ("name", "created_at", "volume_id", "state", "volume_kind", "parent_id", "created_by")
     NAME_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     VOLUME_KIND_FIELD_NUMBER: _ClassVar[int]
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     name: str
     created_at: _timestamp_pb2.Timestamp
     volume_id: str
     state: str
     volume_kind: VolumeKind
     parent_id: str
+    created_by: str
     def __init__(
         self,
         name: _Optional[str] = ...,
@@ -826,6 +831,7 @@ class ListedVolume(_message.Message):
         state: _Optional[str] = ...,
         volume_kind: _Optional[_Union[VolumeKind, str]] = ...,
         parent_id: _Optional[str] = ...,
+        created_by: _Optional[str] = ...,
     ) -> None: ...
 
 class ListVolumesResponse(_message.Message):
@@ -1161,19 +1167,21 @@ class GetVolumeCredentialsRequest(_message.Message):
     ) -> None: ...
 
 class GetVolumeCredentialsResponse(_message.Message):
-    __slots__ = ("volume", "storage", "prefixes", "expires_at", "aws", "gcp")
+    __slots__ = ("volume", "storage", "prefixes", "expires_at", "aws", "gcp", "azure")
     VOLUME_FIELD_NUMBER: _ClassVar[int]
     STORAGE_FIELD_NUMBER: _ClassVar[int]
     PREFIXES_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     AWS_FIELD_NUMBER: _ClassVar[int]
     GCP_FIELD_NUMBER: _ClassVar[int]
+    AZURE_FIELD_NUMBER: _ClassVar[int]
     volume: VolumeRef
     storage: ObjectStoreConfig
     prefixes: _containers.RepeatedScalarFieldContainer[str]
     expires_at: _timestamp_pb2.Timestamp
     aws: AwsSessionCredentials
     gcp: GcpAccessToken
+    azure: AzureSasCredentials
     def __init__(
         self,
         volume: _Optional[_Union[VolumeRef, _Mapping]] = ...,
@@ -1182,6 +1190,7 @@ class GetVolumeCredentialsResponse(_message.Message):
         expires_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         aws: _Optional[_Union[AwsSessionCredentials, _Mapping]] = ...,
         gcp: _Optional[_Union[GcpAccessToken, _Mapping]] = ...,
+        azure: _Optional[_Union[AzureSasCredentials, _Mapping]] = ...,
     ) -> None: ...
 
 class ObjectStoreConfig(_message.Message):
@@ -1231,3 +1240,17 @@ class GcpAccessToken(_message.Message):
     ACCESS_TOKEN_FIELD_NUMBER: _ClassVar[int]
     access_token: str
     def __init__(self, access_token: _Optional[str] = ...) -> None: ...
+
+class AzureSasCredentials(_message.Message):
+    __slots__ = ("sas_tokens",)
+    class SasTokensEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
+    SAS_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    sas_tokens: _containers.ScalarMap[str, str]
+    def __init__(self, sas_tokens: _Optional[_Mapping[str, str]] = ...) -> None: ...

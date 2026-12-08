@@ -18,7 +18,7 @@ else:
     from warnings import deprecated
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, ItemsView, Iterable, KeysView, ValuesView
+    from collections.abc import Callable, ItemsView, Iterable, Iterator, KeysView, ValuesView
 
     from git_changelog._internal.providers import ProviderRefParser, Ref
     from git_changelog._internal.versioning import ParsedVersion
@@ -188,6 +188,17 @@ class Commit:
         """The commit subject."""
         self.body: list[str] = _clean_body(body) if body else []
         """The commit body."""
+        self.revert_hash: str | None = next(
+            (
+                match[1]
+                for line in self.body
+                if (match := re.fullmatch(r"This reverts commit ([0-9a-f]{40}|[0-9a-f]{64})\.", line))
+            ),
+            None,
+        )
+        """The hash reverted by this commit, as recorded by `git revert`."""
+        self.reverted: bool = False
+        """Whether this commit belongs to a canceled revert pair within its version."""
         self.url: str = url
         """The commit URL."""
 
@@ -214,6 +225,8 @@ class Commit:
         """The commit text references."""
         self.convention: dict[str, Any] = {}
         """The commit message convention."""
+        self.breaking_changes: list[str] = []
+        """Breaking change descriptions, populated when a convention is applied."""
 
         # YORE: Bump 3: Replace `_Trailers()` with `[]` within line.
         self.trailers: list[tuple[str, str]] = _Trailers()
@@ -240,6 +253,9 @@ class Commit:
             convention: The convention to use.
         """
         self.convention.update(convention.parse_commit(self))
+        self.breaking_changes = convention.parse_breaking_changes(self)
+        if self.revert_hash and not self.convention.get("type") and "revert" in convention.TYPES:
+            self.convention["type"] = convention.TYPES["revert"]
 
     def update_with_provider(
         self,
@@ -296,14 +312,26 @@ class Commit:
 class CommitConvention(ABC):
     """A base class for a convention of commit messages."""
 
-    TYPES: ClassVar[dict[str, str]]
+    TYPES: dict[str, str]
     """The commit message types."""
-    TYPE_REGEX: ClassVar[Pattern]
+    TYPE_REGEX: Pattern
     """The commit message type regex."""
     BREAK_REGEX: ClassVar[Pattern]
     """The commit message breaking change regex."""
+    BREAKING_CHANGE_REGEX: ClassVar[Pattern] = re.compile(r"^BREAKING CHANGE: (?P<description>\S.*)$", re.MULTILINE)
+    """The singular, space-separated marker used to extract breaking change descriptions."""
+    TRAILER_REGEX: ClassVar[Pattern] = re.compile(r"^[A-Za-z0-9-]+[ \t]*(?::(?!//)[^\r\n]*| #[^\r\n]+)$")
+    """The trailer token and value regex, also accepting Conventional Commits reference footers."""
     DEFAULT_RENDER: ClassVar[list[str]]
     """The sections rendered by default."""
+
+    def add_types(self, types: dict[str, str]) -> None:
+        """Add or override commit types without changing other convention instances.
+
+        Parameters:
+            types: Commit prefixes mapped to changelog section titles.
+        """
+        self.TYPES = {**self.TYPES, **types}
 
     @abstractmethod
     def parse_commit(self, commit: Commit) -> dict[str, str | bool]:
@@ -316,6 +344,60 @@ class CommitConvention(ABC):
             A dictionary containing the parsed data.
         """
         raise NotImplementedError
+
+    def _breaking_change_matches(self, message: str) -> Iterator[re.Match[str]]:
+        return self.BREAKING_CHANGE_REGEX.finditer(message)
+
+    def parse_breaking_changes(self, commit: Commit) -> list[str]:
+        """Extract breaking change sections, or use the subject of a major commit.
+
+        Sections end at another breaking change marker or the final Git trailer block.
+        Markdown code fences protect their contents from section delimiters.
+        """
+        if not commit.convention.get("is_major"):
+            return []
+
+        message = commit.subject + "\n\n" + "\n".join(commit.body)
+        matches = {match.start(): match for match in self._breaking_change_matches(message)}
+        if not matches:
+            return [commit.convention.get("subject", commit.subject)]
+
+        lines = message.splitlines(keepends=True)
+        trailer_start = next(index + 1 for index in reversed(range(len(lines))) if not lines[index].strip())
+        trailer_lines = [line.rstrip("\r\n") for line in lines[trailer_start:]]
+        # Only a final, blank-separated block is metadata; colon-bearing prose remains description text.
+        has_trailers = bool(trailer_lines and self.TRAILER_REGEX.match(trailer_lines[0])) and all(
+            self.TRAILER_REGEX.match(line) or line.startswith((" ", "\t")) for line in trailer_lines
+        )
+
+        sections: list[list[str]] = []
+        current: list[str] | None = None
+        fence = ""
+        offset = 0
+        for index, raw_line in enumerate(lines):
+            if not fence and has_trailers and index == trailer_start:
+                break
+            line = raw_line.rstrip("\r\n")
+            match = matches.get(offset)
+            if not fence and match:
+                first_line = match.group("description")
+                current = [first_line.strip()]
+                sections.append(current)
+            elif current is not None:
+                current.append(line)
+
+            stripped = line.lstrip()
+            if stripped.startswith(("```", "~~~")):
+                marker = stripped[:3]
+                if fence == marker:
+                    fence = ""
+                elif not fence:
+                    fence = marker
+            offset += len(raw_line)
+
+        return ["\n".join(cleaned) for section in sections if (cleaned := _clean_body(section))] or [
+            commit.convention.get("subject", commit.subject)
+        ]
 
     @classmethod
     def _format_sections_help(cls) -> str:
@@ -347,7 +429,7 @@ class CommitConvention(ABC):
 class BasicConvention(CommitConvention):
     """Basic commit message convention."""
 
-    TYPES: ClassVar[dict[str, str]] = {
+    TYPES: dict[str, str] = {  # noqa: RUF012
         "add": "Added",
         "fix": "Fixed",
         "change": "Changed",
@@ -357,7 +439,7 @@ class BasicConvention(CommitConvention):
     }
     """The commit message types."""
 
-    TYPE_REGEX: ClassVar[Pattern] = re.compile(rf"^(?P<type>({'|'.join(TYPES.keys())}))", re.IGNORECASE)
+    TYPE_REGEX: Pattern = re.compile(rf"^(?P<type>({'|'.join(TYPES.keys())}))", re.IGNORECASE)
     """The commit message type regex."""
     BREAK_REGEX: ClassVar[Pattern] = re.compile(
         r"^break(s|ing changes?)?[ :].+$",
@@ -371,6 +453,15 @@ class BasicConvention(CommitConvention):
         TYPES["remove"],
     ]
     """The default sections to render."""
+
+    def add_types(self, types: dict[str, str]) -> None:
+        """Add commit types and update the prefix regex."""
+        super().add_types(types)
+        # Match longer prefixes first so an alias such as 'added' can override 'add'.
+        prefixes = sorted(self.TYPES, key=len, reverse=True)
+        self.TYPE_REGEX = re.compile(
+            rf"^(?P<type>({'|'.join(re.escape(prefix) for prefix in prefixes)}))", re.IGNORECASE
+        )
 
     def parse_commit(self, commit: Commit) -> dict[str, str | bool]:
         """Parse the commit to extract information.
@@ -434,7 +525,7 @@ class BasicConvention(CommitConvention):
 class AngularConvention(CommitConvention):
     """Angular commit message convention."""
 
-    TYPES: ClassVar[dict[str, str]] = {
+    TYPES: dict[str, str] = {  # noqa: RUF012
         "build": "Build",
         "chore": "Chore",
         "ci": "Continuous Integration",
@@ -452,9 +543,8 @@ class AngularConvention(CommitConvention):
         "tests": "Tests",
     }
     """The commit message types."""
-    SUBJECT_REGEX: ClassVar[Pattern] = re.compile(
-        rf"^(?P<type>({'|'.join(TYPES.keys())}))(?:\((?P<scope>.+)\))?: (?P<subject>.+)$",
-    )
+    _SUBJECT_PATTERN: ClassVar[str] = r"^(?P<type>({types}))(?:\((?P<scope>.+)\))?: (?P<subject>.+)$"
+    SUBJECT_REGEX: Pattern = re.compile(_SUBJECT_PATTERN.format(types="|".join(TYPES)))
     """The commit message subject regex."""
     BREAK_REGEX: ClassVar[Pattern] = re.compile(
         r"^break(s|ing changes?)?[ :].+$",
@@ -469,6 +559,14 @@ class AngularConvention(CommitConvention):
         TYPES["perf"],
     ]
     """The default sections to render."""
+
+    def add_types(self, types: dict[str, str]) -> None:
+        """Add commit types and update the subject regex."""
+        super().add_types(types)
+        self.SUBJECT_REGEX = re.compile(
+            self._SUBJECT_PATTERN.format(types="|".join(re.escape(commit_type) for commit_type in self.TYPES)),
+            self.SUBJECT_REGEX.flags,
+        )
 
     def parse_commit(self, commit: Commit) -> dict[str, str | bool]:
         """Parse the commit to extract information.
@@ -536,13 +634,12 @@ class AngularConvention(CommitConvention):
 class ConventionalCommitConventionV0(AngularConvention):
     """Original Conventional Commit convention, including patch bumps for other commit types."""
 
-    TYPES: ClassVar[dict[str, str]] = AngularConvention.TYPES
+    TYPES: dict[str, str] = AngularConvention.TYPES
     """The commit message types."""
     DEFAULT_RENDER: ClassVar[list[str]] = AngularConvention.DEFAULT_RENDER
     """The default sections to render."""
-    SUBJECT_REGEX: ClassVar[Pattern] = re.compile(
-        rf"^(?P<type>({'|'.join(TYPES.keys())}))(?:\((?P<scope>.+)\))?(?P<breaking>!)?: (?P<subject>.+)$",
-    )
+    _SUBJECT_PATTERN: ClassVar[str] = r"^(?P<type>({types}))(?:\((?P<scope>.+)\))?(?P<breaking>!)?: (?P<subject>.+)$"
+    SUBJECT_REGEX: Pattern = re.compile(_SUBJECT_PATTERN.format(types="|".join(TYPES)))
     """The commit message subject regex."""
 
     def parse_commit(self, commit: Commit) -> dict[str, str | bool]:
@@ -578,12 +675,12 @@ ConventionalCommitConvention = ConventionalCommitConventionV0
 class ConventionalCommitConventionV1(ConventionalCommitConventionV0):
     """Conventional Commits 1.0.0, with version bumps only for features, fixes, and breaking changes."""
 
-    SUBJECT_REGEX: ClassVar[Pattern] = re.compile(
-        r"^(?P<type>[^\s():!]+)(?:\((?P<scope>[^()\r\n]+)\))?(?P<breaking>!)?: (?P<subject>\S.*)$",
-        re.IGNORECASE,
+    _SUBJECT_PATTERN: ClassVar[str] = (
+        r"^(?P<type>[^\s():!]+)(?:\((?P<scope>[^()\r\n]+)\))?(?P<breaking>!)?: (?P<subject>\S.*)$"
     )
+    SUBJECT_REGEX: Pattern = re.compile(_SUBJECT_PATTERN, re.IGNORECASE)
     """The commit subject regex, including custom types and case-insensitive matching."""
-    BREAK_REGEX: ClassVar[Pattern] = re.compile(r"^BREAKING(?: CHANGE|-CHANGE): .+$", re.MULTILINE)
+    BREAK_REGEX: ClassVar[Pattern] = CommitConvention.BREAKING_CHANGE_REGEX
     """The case-sensitive breaking change footer regex."""
     FOOTER_REGEX: ClassVar[Pattern] = re.compile(r"^(?:BREAKING CHANGE|[\w-]+)(?:: | #).+$")
     """The footer token and separator regex."""
@@ -598,17 +695,22 @@ class ConventionalCommitConventionV1(ConventionalCommitConventionV0):
             return subject
         return {"type": "", "scope": "", "subject": commit_subject}
 
-    def is_major(self, commit_message: str) -> bool:
-        """Tell whether the message contains an uppercase breaking change footer."""
-        lines = commit_message.splitlines()
+    def _breaking_change_matches(self, message: str) -> Iterator[re.Match[str]]:
+        lines = message.splitlines(keepends=True)
         in_footers = False
+        offset = 0
         for index, line in enumerate(lines):
             # The first footer follows a blank line; later footers can follow multiline values.
             if index > 0 and not lines[index - 1].strip() and self.FOOTER_REGEX.match(line):
                 in_footers = True
-            if in_footers and self.BREAK_REGEX.match(line):
-                return True
-        return False
+            match = self.BREAK_REGEX.match(message, offset) if in_footers else None
+            if match:
+                yield match
+            offset += len(line)
+
+    def is_major(self, commit_message: str) -> bool:
+        """Tell whether the message contains an uppercase breaking change footer."""
+        return next(self._breaking_change_matches(commit_message), None) is not None
 
     def is_patch(self, commit_type: str) -> bool:
         """Tell whether the parsed commit type warrants a patch bump."""

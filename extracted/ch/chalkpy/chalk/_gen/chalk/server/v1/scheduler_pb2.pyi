@@ -4,6 +4,7 @@ from chalk._gen.chalk.common.v1 import offline_query_pb2 as _offline_query_pb2
 from chalk._gen.chalk.common.v1 import resources_pb2 as _resources_pb2
 from chalk._gen.chalk.server.v1 import batch_pb2 as _batch_pb2
 from chalk._gen.chalk.server.v1 import scheduled_query_run_pb2 as _scheduled_query_run_pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
@@ -521,3 +522,68 @@ class GetLatestHighWaterMarkResponse(_message.Message):
     HIGH_WATER_MARK_FIELD_NUMBER: _ClassVar[int]
     high_water_mark: HighWaterMark
     def __init__(self, high_water_mark: _Optional[_Union[HighWaterMark, _Mapping]] = ...) -> None: ...
+
+class ScheduledJobDefinition(_message.Message):
+    __slots__ = ("name", "kind", "schedule", "status", "created_at", "workflow_schedule_id", "resource_group")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    kind: str
+    schedule: str
+    status: _scheduled_query_run_pb2.CronControlStatus
+    created_at: _timestamp_pb2.Timestamp
+    workflow_schedule_id: str
+    resource_group: str
+    def __init__(
+        self,
+        name: _Optional[str] = ...,
+        kind: _Optional[str] = ...,
+        schedule: _Optional[str] = ...,
+        status: _Optional[_Union[_scheduled_query_run_pb2.CronControlStatus, str]] = ...,
+        created_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        workflow_schedule_id: _Optional[str] = ...,
+        resource_group: _Optional[str] = ...,
+    ) -> None: ...
+
+class ListScheduledJobsRequest(_message.Message):
+    __slots__ = ("name", "filter")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    filter: str
+    def __init__(self, name: _Optional[str] = ..., filter: _Optional[str] = ...) -> None: ...
+
+class ListScheduledJobsResponse(_message.Message):
+    __slots__ = ("jobs",)
+    JOBS_FIELD_NUMBER: _ClassVar[int]
+    jobs: _containers.RepeatedCompositeFieldContainer[ScheduledJobDefinition]
+    def __init__(self, jobs: _Optional[_Iterable[_Union[ScheduledJobDefinition, _Mapping]]] = ...) -> None: ...
+
+class SetScheduledJobStateRequest(_message.Message):
+    __slots__ = ("name", "status", "if_exists", "resource_group")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    IF_EXISTS_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    status: _scheduled_query_run_pb2.CronControlStatus
+    if_exists: bool
+    resource_group: str
+    def __init__(
+        self,
+        name: _Optional[str] = ...,
+        status: _Optional[_Union[_scheduled_query_run_pb2.CronControlStatus, str]] = ...,
+        if_exists: bool = ...,
+        resource_group: _Optional[str] = ...,
+    ) -> None: ...
+
+class SetScheduledJobStateResponse(_message.Message):
+    __slots__ = ("job",)
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    job: ScheduledJobDefinition
+    def __init__(self, job: _Optional[_Union[ScheduledJobDefinition, _Mapping]] = ...) -> None: ...

@@ -23,7 +23,7 @@ import httpx
 # `httpx` attribute, and an exception class reached through it would not be one.
 from httpx import HTTPStatusError
 
-from . import _http, configuration
+from . import _http, configuration, provider_failures
 from . import labels as trace_labels
 
 _now = time.monotonic
@@ -337,6 +337,8 @@ def failure_summary(run: dict[str, Any]) -> str:
         line += f": {detail}"
     if isinstance(provider_status, int) and not isinstance(provider_status, bool):
         line += f" (provider status {provider_status})"
+    if (cause := provider_failures.cause_message(result)) is not None:
+        line += f". {cause}"
     return line
 
 

@@ -188,6 +188,77 @@ mod test {
 		parse::<()>(&*s, options(1_000)).expect("a unit per candidate should be enough");
 	}
 
+	/// A masked link's destination is validated whole, and one written inside another is validated
+	/// again when the outer one fails, so validation costs fuel by the byte rather than a unit a
+	/// time.
+	#[test]
+	fn overlapping_masked_destinations_pay_for_each_validation() {
+		let options = Options {
+			syntaxes: Syntax::MaskedLink.into(),
+			fuel: 100,
+			..Default::default()
+		};
+		// 64 units' worth of URL
+		let inner = format!("[inner](https://example.org/{})", "x".repeat(64 * 1024));
+		parse::<()>(&*inner, options).expect("one destination fits the budget");
+
+		// An invalid outer host makes the parser retry the inner destination.
+		let nested = format!("[outer](https://^/{inner})");
+		assert_eq!(parse::<()>(&*nested, options), Err(Error::OutOfFuel));
+		parse::<()>(
+			&*nested,
+			Options {
+				fuel: DEFAULT_FUEL,
+				..options
+			},
+		)
+		.expect("both attempts fit the default budget");
+	}
+
+	/// Where every nested destination closes and none is a URL, each one is validated in turn,
+	/// which is quadratic in how many there are, and so is the fuel: a tenth of the default budget
+	/// covers a message of them, and not a run three times as long. At a few units per destination
+	/// it would.
+	#[test]
+	fn nested_masked_destinations_outgrow_their_fuel() {
+		let nested = |n| "[](dev://x/".repeat(n) + &")".repeat(n);
+		let ten_percent = Options {
+			fuel: DEFAULT_FUEL / 10,
+			..Default::default()
+		};
+
+		// Discord's message limit is 4000 characters.
+		let s = nested(333);
+		assert!(s.len() <= 4_000);
+		parse::<()>(&*s, ten_percent).expect("a message fits in a tenth of the default budget");
+
+		assert_eq!(
+			parse::<()>(&*nested(1_000), ten_percent),
+			Err(Error::OutOfFuel)
+		);
+	}
+
+	/// A destination that never closes is not validated at all. Every `](` in a destination opens
+	/// another that reads on to the same place, so without a `)` for each, nearly every opener
+	/// here has most of the message as its destination. Charged for by the byte, as validation
+	/// is, those would cost thousands of units; unvalidated, they cost a few units per opener.
+	#[test]
+	fn unclosed_masked_destinations_are_not_validated() {
+		// The message limit counts characters and validation reads bytes, so the tail is 4-byte
+		// characters.
+		let s = "[](tel:".repeat(326) + &"\u{1D4B3}".repeat(1_717) + ")";
+		assert_eq!(s.chars().count(), 4_000);
+
+		parse::<()>(
+			&*s,
+			Options {
+				fuel: 1_000,
+				..Default::default()
+			},
+		)
+		.expect("a few units per opener should be enough");
+	}
+
 	/// The worst 4000-character inputs the timeout tests know about stay far inside
 	/// [`DEFAULT_FUEL`], which is what makes that default safe to ship. If this starts failing,
 	/// a rule change has made backtracking much more expensive.
@@ -199,6 +270,16 @@ mod test {
 			"**".repeat(1_000) + "x" + &"*".repeat(1_998),
 			// every line opens a delimiter before block syntax that only the last lines close
 			"**a\n__a\n~~a\n||a\n".repeat(249) + "a||\na~~\na__\na**",
+			// Masked links nested in one another's destinations. They all end at the same space,
+			// so the one title closes every one of them and each is validated, and fails on the
+			// zero-width space, so the next one in is tried: every destination pays for the
+			// 4-byte tail they share. The delimiters after the last URL each send the parse
+			// through another round, which pays for all of it again.
+			format!(
+				"{}\u{200b}{} 't') https://a.b/c_*~~",
+				"[](tel:".repeat(325),
+				"\u{1D4B3}".repeat(1_700)
+			),
 		] {
 			assert_eq!(s.chars().count(), 4_000 - 1);
 
@@ -784,6 +865,63 @@ mod test {
 			"a>b<".to_string() + &"@(".repeat(1_995),
 		] {
 			assert!(s.len() <= 4_000);
+			let _ = parse::<()>(&*s, Options::default()).expect("unable to parse");
+		}
+	}
+
+	/// Every `](` inside a masked link's destination opens a destination of its own, which reads on
+	/// to wherever the outer one ends. A run of openers therefore used to scan, and then validate,
+	/// most of the input at each one: 84ms for a 4000-character run of `[](` in a release build,
+	/// and quadratic from there, so these runs are several times the message limit to show it.
+	///
+	/// A destination that cannot begin a URL is now turned away before it is scanned, a scan
+	/// shares where it ended with the destinations inside it, and a link that does not close is
+	/// never validated. Whether it closes is shared too: one of these has a title that never
+	/// ends, which every opener before it would otherwise read to the end of the input.
+	///
+	/// The last nests the other way round, as `[[](tel:](tel:`: the innermost destination is
+	/// tried first and each one after it holds the ones already read, so a scan shares its end
+	/// with the destinations around it as well. It has a long tail, which every destination
+	/// reads.
+	#[test]
+	#[cfg_attr(debug_assertions, timeout(3000))]
+	#[cfg_attr(not(debug_assertions), timeout(1000))]
+	fn masked_destination_repeats() {
+		for s in [
+			"[](".repeat(6_666) + ")",
+			// a scheme gets each destination past the first check
+			"[](tel:".repeat(5_000) + ")",
+			// so does a schemaless domain
+			"[](discord.gg/".repeat(4_000) + ")",
+			// the run ends at a space, which could begin a title but does not
+			"[](tel:".repeat(5_000) + " )",
+			"[](tel:".repeat(5_000) + " \"t)",
+			"[](tel:".repeat(10_000) + "1 \"" + &"x".repeat(400_000) + ")",
+			"[".repeat(1_000) + &"](tel:".repeat(1_000) + &"\u{1D4B3}".repeat(100_000) + " )",
+		] {
+			let _ = parse::<()>(&*s, Options::default()).expect("unable to parse");
+		}
+	}
+
+	/// Inside a masked link's text a `[` begins a bracket pair, which is skipped whole. Every `[`
+	/// in a run of them is tried as a masked link, whose text begins with the pair the next one
+	/// opens, and each used to look for where that pair closes on its own: to its `]` far past
+	/// the rest of the run, or to the end of the input when it has none. That was 33ms for a
+	/// 4000-character run in a release build and 3.9s for the first of these. The pairs of the
+	/// whole input are now matched once.
+	#[test]
+	#[cfg_attr(debug_assertions, timeout(3000))]
+	#[cfg_attr(not(debug_assertions), timeout(1000))]
+	fn bracket_pair_repeats() {
+		let link = "[a](tel:1)";
+		for s in [
+			"[".repeat(30_000) + link + &"]".repeat(30_000),
+			// no pair closes, so each one read to the end
+			"[".repeat(30_000) + link,
+			// lines of a list and of a quote share the one reading
+			"- [[a\n".repeat(5_000) + link,
+			"> [[a\n".repeat(5_000) + link,
+		] {
 			let _ = parse::<()>(&*s, Options::default()).expect("unable to parse");
 		}
 	}

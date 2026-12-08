@@ -1,13 +1,20 @@
 [project]
 name = "rebulk"
-version = "6.0.3"
+version = "6.0.4"
 description = "Rebulk - Define simple search patterns in bulk to perform advanced matching on any string."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Rémi Alvergnat", email = "toilal.dev@gmail.com" }]
-keywords = ["re", "regexp", "regular expression", "search", "pattern", "string", "match"]
+keywords = [
+    "re",
+    "regexp",
+    "regular expression",
+    "search",
+    "pattern",
+    "string",
+    "match",
+]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Operating System :: OS Independent",
@@ -22,25 +29,27 @@ classifiers = [
 ]
 dependencies = []
 
+[[project.authors]]
+name = "Rémi Alvergnat"
+email = "toilal.dev@gmail.com"
+
 [project.urls]
-Homepage = "https://github.com/Toilal/rebulk/"
+Homepage = "https://toilal.github.io/rebulk/"
+Documentation = "https://toilal.github.io/rebulk/"
+Repository = "https://github.com/Toilal/rebulk"
 
 [project.optional-dependencies]
-# `regex` backend, enabled at runtime via REBULK_REGEX_ENABLED=1 (see rebulk/remodule.py)
 native = ["regex"]
 
 [dependency-groups]
-# Dev tooling only — the distributed package itself has no dependencies.
-# `test` is the minimal set needed to run the suite (kept free of heavy,
-# native deps so it installs on every interpreter, incl. PyPy 3.10).
 test = [
     "pytest",
     "coverage",
 ]
 docs = ["zensical"]
 dev = [
-    {include-group = "test"},
-    {include-group = "docs"},
+    { include-group = "test" },
+    { include-group = "docs" },
     "pre-commit",
     "ruff",
     "mypy",
@@ -55,21 +64,15 @@ requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-# Flat layout: the `rebulk` package lives at the project root, not under src/.
 module-name = "rebulk"
 module-root = ""
 
 [tool.commitizen]
-# Conventional Commits ruleset, used by `cz check` (local pre-commit + CI).
 name = "cz_conventional_commits"
 
 [tool.semantic_release]
 version_toml = ["pyproject.toml:project.version"]
 version_variables = ["rebulk/__version__.py:__version__"]
-# `uv lock` re-stamps the bumped version into uv.lock (which pins rebulk's own
-# version); `assets` then includes it in the release commit so the lockfile never
-# drifts behind the released version (a stale lock dirties the tree and broke the
-# automated main->develop back-merge).
 build_command = "uv lock && uv build"
 assets = ["uv.lock"]
 commit_message = "chore(release): release v{version}"
@@ -81,26 +84,24 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = [
-    "E",    # pycodestyle errors
-    "W",    # pycodestyle warnings
-    "F",    # pyflakes
-    "I",    # isort
-    "UP",   # pyupgrade
-    "B",    # flake8-bugbear
-    "C4",   # flake8-comprehensions
-    "SIM",  # flake8-simplify
-    "PIE",  # flake8-pie
-    "RET",  # flake8-return
-    "ISC",  # flake8-implicit-str-concat
-    "TC",   # flake8-type-checking
-    "FA",   # flake8-future-annotations
-    "PT",   # flake8-pytest-style
-    "RUF",  # ruff-specific rules
+    "E",
+    "W",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "C4",
+    "SIM",
+    "PIE",
+    "RET",
+    "ISC",
+    "TC",
+    "FA",
+    "PT",
+    "RUF",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Test rule fixtures set list/dict consequences/properties; the base class already
-# declares these as ClassVar, so the mutable-default warning is a false positive here.
 "rebulk/test/*_rules_module.py" = ["RUF012"]
 
 [tool.mypy]
@@ -109,10 +110,8 @@ files = ["rebulk"]
 strict = true
 
 [[tool.mypy.overrides]]
-# `regex` (the optional `native` extra) ships no type information; scope the
-# relaxation to it instead of silencing missing imports across the whole project.
 module = ["regex.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--ignore=build --doctest-modules --doctest-glob='README.md'"
+addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md'"

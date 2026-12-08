@@ -1,3 +1,4 @@
+pub(super) use crate::hashing::lowercase_hex;
 use crate::networking::retry::RetryPolicy;
 use crate::networking::{HttpMethod, NetworkError, ReadKind};
 use std::collections::HashMap;
@@ -526,14 +527,4 @@ pub(super) fn read_body_with_limit(
     }
 
     Ok(bytes)
-}
-
-pub(super) fn lowercase_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        result.push(HEX[(byte >> 4) as usize] as char);
-        result.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    result
 }

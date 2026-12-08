@@ -1427,8 +1427,15 @@ class PostV31LogsToolExecutionFilters_(BaseModel):
 
 class PostV31LogsToolExecutionTimeRange(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    from_: Union[int, float] = Field(..., alias="from", description="Start time in epoch milliseconds")
+    from_: Union[int, float] = Field(..., alias="from", description="Start time in epoch milliseconds. Composio cloud keeps logs for one year, so an earlier `from` returns nothing older.")
     to: Union[int, float] = Field(..., description="End time in epoch milliseconds")
+
+
+class PostV31LogsToolExecutionOrderDirection(str, Enum):
+    """Order by when each log was written: `desc` newest first, `asc` oldest first. An `asc` first page, the one sent without a `cursor`, needs `time_range`, so the list knows where to start. A cursor is valid only with the order it was issued under."""
+
+    ASC = "asc"
+    DESC = "desc"
 
 
 class PostV31LogsToolExecutionBody(BaseModel):
@@ -1437,6 +1444,7 @@ class PostV31LogsToolExecutionBody(BaseModel):
     cursor: Optional[str] = Field(default=None, description="The `next_cursor` from the previous page. Omit it for the first page.")
     filters: Optional[list[Union[PostV31LogsToolExecutionFilters, PostV31LogsToolExecutionFilters_]]] = Field(default_factory=list)
     time_range: Optional[PostV31LogsToolExecutionTimeRange] = None
+    order_direction: Optional[PostV31LogsToolExecutionOrderDirection] = Field(default=None, description="Order by when each log was written: `desc` newest first, `asc` oldest first. An `asc` first page, the one sent without a `cursor`, needs `time_range`, so the list knows where to start. A cursor is valid only with the order it was issued under.")
 
 
 class PostV31LogsToolExecutionLogsStatus(str, Enum):
@@ -3067,6 +3075,65 @@ class RecommendToolkitScopesResponse(BaseModel):
     toolkit_version: str = Field(..., description="Concrete toolkit version the answer was computed from; pass it back as toolkit_version to pin.")
     grant_context: dict[str, str] = Field(..., description="The effective grant_context the recommendation was computed with - the toolkit default overlaid with your overrides; {} when none applies.")
     scopes: RecommendToolkitScopesScopes
+
+
+class GetToolkitScopeCoverageAuthScheme(str, Enum):
+    """Auth scheme the connection will use. Defaults to OAUTH2."""
+
+    OAUTH2 = "OAUTH2"
+    OAUTH1 = "OAUTH1"
+    API_KEY = "API_KEY"
+    BASIC = "BASIC"
+    BILLCOM_AUTH = "BILLCOM_AUTH"
+    BEARER_TOKEN = "BEARER_TOKEN"
+    GOOGLE_SERVICE_ACCOUNT = "GOOGLE_SERVICE_ACCOUNT"
+    NO_AUTH = "NO_AUTH"
+    BASIC_WITH_JWT = "BASIC_WITH_JWT"
+    CALCOM_AUTH = "CALCOM_AUTH"
+    SERVICE_ACCOUNT = "SERVICE_ACCOUNT"
+    SAML = "SAML"
+    DCR_OAUTH = "DCR_OAUTH"
+    CIMD_OAUTH = "CIMD_OAUTH"
+    S2S_OAUTH2 = "S2S_OAUTH2"
+
+
+class GetToolkitScopeCoverageBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    scopes: Annotated[list[str], Field(max_length=500)] = Field(..., description="Scopes to evaluate, matched exactly by name: a scope the toolkit does not define unlocks nothing. An empty list returns the tools that need no scopes.")
+    auth_scheme: Optional[GetToolkitScopeCoverageAuthScheme] = Field(default=None, description="Auth scheme the connection will use. Defaults to OAUTH2.")
+    toolkit_version: Optional[Annotated[str, Field(min_length=1)]] = Field(default="latest", description="Toolkit version to compute from; defaults to the latest published version. Pass a concrete version to pin.")
+
+
+class GetToolkitScopeCoveragePath(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    toolkit_slug: Annotated[str, Field(min_length=1)] = Field(..., description="Toolkit to evaluate the scopes against.")
+
+
+class GetToolkitScopeCoveragePartiallyCoveredToolsLimitationsMissing(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    any_of: list[str] = Field(..., description="Scopes that each satisfy this requirement; adding any one of them removes it.")
+
+
+class GetToolkitScopeCoveragePartiallyCoveredToolsLimitations(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    when: dict[str, list[str]] = Field(..., description="Condition under which the tool still needs more scopes: input field name to qualifying values.")
+    missing: list[GetToolkitScopeCoveragePartiallyCoveredToolsLimitationsMissing] = Field(..., description="Requirements the given scopes leave unmet under this condition; each needs one of its scopes.")
+
+
+class GetToolkitScopeCoveragePartiallyCoveredTools(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    slug: str = Field(..., description="Tool slug.")
+    limitations: list[GetToolkitScopeCoveragePartiallyCoveredToolsLimitations] = Field(..., description="Conditions under which the tool does not work with the given scopes, and what each needs.")
+
+
+class GetToolkitScopeCoverageResponse(BaseModel):
+    """Successfully evaluated which tools the scopes unlock"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    auth_scheme: str = Field(..., description="Auth scheme the coverage was computed under.")
+    toolkit_version: str = Field(..., description="Concrete toolkit version the answer was computed from; pass it back as toolkit_version to pin.")
+    covered_tools: list[str] = Field(..., description="Tools that work with the given scopes for every input.")
+    partially_covered_tools: list[GetToolkitScopeCoveragePartiallyCoveredTools] = Field(..., description="Tools that work with the given scopes except for some inputs, listed in limitations.")
 
 
 class RecommendToolkitScopesGrantContextPath(BaseModel):

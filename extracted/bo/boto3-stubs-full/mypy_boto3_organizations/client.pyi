@@ -142,6 +142,8 @@ from .type_defs import (
     PutResourcePolicyResponseTypeDef,
     RegisterDelegatedAdministratorRequestTypeDef,
     RemoveAccountFromOrganizationRequestTypeDef,
+    ResendOneTimePasscodeRequestTypeDef,
+    ResendOneTimePasscodeResponseTypeDef,
     TagResourceRequestTypeDef,
     TerminateResponsibilityTransferRequestTypeDef,
     TerminateResponsibilityTransferResponseTypeDef,
@@ -193,6 +195,7 @@ class Exceptions(BaseClientExceptions):
     InvalidResponsibilityTransferTransitionException: type[BotocoreClientError]
     MalformedPolicyDocumentException: type[BotocoreClientError]
     MasterCannotLeaveOrganizationException: type[BotocoreClientError]
+    OneTimePasscodeResendCooldownException: type[BotocoreClientError]
     OrganizationNotEmptyException: type[BotocoreClientError]
     OrganizationalUnitNotEmptyException: type[BotocoreClientError]
     OrganizationalUnitNotFoundException: type[BotocoreClientError]
@@ -830,6 +833,16 @@ class OrganizationsClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/organizations/client/remove_account_from_organization.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_organizations/client/#remove_account_from_organization)
+        """
+
+    def resend_one_time_passcode(
+        self, **kwargs: Unpack[ResendOneTimePasscodeRequestTypeDef]
+    ) -> ResendOneTimePasscodeResponseTypeDef:
+        """
+        Sends a new one-time passcode for a resource that requires one.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/organizations/client/resend_one_time_passcode.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_organizations/client/#resend_one_time_passcode)
         """
 
     def tag_resource(

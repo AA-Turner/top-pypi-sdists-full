@@ -16,6 +16,10 @@ RUNS_DIRNAME = "runs"
 FLOCK_SUFFIX = ".flock"
 LEASE_SUFFIX = ".lease"
 
+#: A lease key: revived from expired with no answer from Probe, so its ``write_epoch`` pin may be stale
+#: (`renew_lease_if_stale`). Cleared by any touch an answer backs.
+UNCONFIRMED_KEY = "unconfirmed"
+
 #: Seconds a bare-bracket lease lives unrenewed: ordinary logging renews it (free, on writes the
 #: run makes); a run killed between `start` and `end` frees the box within the hour.
 LEASE_SECONDS = 1800
@@ -126,7 +130,12 @@ def acquire(run_id: str) -> RunLock | None:
 
 
 def touch_lease(
-    run_id: str, *, seconds: int = LEASE_SECONDS, write_epoch: int | None = None
+    run_id: str,
+    *,
+    seconds: int = LEASE_SECONDS,
+    write_epoch: int | None = None,
+    is_unconfirmed: bool = False,
+    answered_epoch: int | None = None,
 ) -> None:
     """Start or renew the lease for `run_id` (`probe run start`, then every run-scoped write).
     Never raises.
@@ -134,6 +143,12 @@ def touch_lease(
     ``write_epoch`` (0185) pins the writer generation `run start` opened the bracket under, so
     later CLI writes stamp THAT epoch and a bracket superseded by a reopen elsewhere is refused
     instead of splicing. Renewals pass ``None``; the pin survives them.
+
+    ``is_unconfirmed``: an expired lease brought back with no answer from Probe
+    (`renew_lease_if_stale`), so its pin may name an attempt reopened elsewhere since. Every other
+    touch writes the lease without the mark, which clears it. ``answered_epoch``: the run's current
+    attempt as Probe answered it; when it is newer than a kept pin (a reopen elsewhere), the lease
+    is marked instead.
     """
     try:
         path = runs_dir() / f"{_to_safe_name(run_id)}{LEASE_SUFFIX}"
@@ -147,16 +162,26 @@ def touch_lease(
                 pass
         else:
             payload["write_epoch"] = int(write_epoch)
+        pin = payload.get("write_epoch")
+        if answered_epoch is not None and pin is not None and int(answered_epoch) > int(pin):
+            is_unconfirmed = True  # a reopen elsewhere since the pin: the answer confirms nothing
+        if is_unconfirmed:
+            payload[UNCONFIRMED_KEY] = True
         version_policy.atomic_write_json(path, payload)
     except Exception:  # noqa: BLE001
         pass
 
 
-def lease_write_epoch(run_id: str) -> int | None:
+def lease_write_epoch(run_id: str, *, must_be_confirmed: bool = False) -> int | None:
     """The epoch `run start` pinned for this run's bracket, if a LIVE lease
     carries one. Never raises; an expired or absent lease answers None and the
     caller falls back to the row's current epoch (best-effort, like the lease
-    tier itself)."""
+    tier itself).
+
+    ``must_be_confirmed``: None too for a lease revived with no answer from Probe
+    (``is_unconfirmed``). A write the server fences (metrics, logs, spans) can
+    carry a revived pin: a reopen elsewhere refuses it. A sample is filed under
+    its epoch unfenced, so an offline `trial add` asks for this."""
     try:
         path = runs_dir() / f"{_to_safe_name(run_id)}{LEASE_SUFFIX}"
         data = json.loads(path.read_text())
@@ -164,18 +189,31 @@ def lease_write_epoch(run_id: str) -> int | None:
             return None
         if float(data.get("expires_at", 0)) < time.time():
             return None
+        if must_be_confirmed and data.get(UNCONFIRMED_KEY):
+            return None
         epoch = data.get("write_epoch")
         return int(epoch) if epoch is not None else None
     except Exception:  # noqa: BLE001
         return None
 
 
-def renew_lease_if_stale(run_id: str, *, seconds: int = LEASE_SECONDS) -> None:
+def renew_lease_if_stale(
+    run_id: str, *, seconds: int = LEASE_SECONDS, did_probe_answer: bool = False, answered_epoch: int | None = None
+) -> None:
     """Extend an EXISTING lease once it is half spent (the CLI's run-handle path). Never raises.
 
     Only an existing lease: an flock-tier run (SDK, `probe exec`) must not sprout a lease it
     never clears. Only past halfway: `probe log` in a tight loop would write on every call, on
     the every-command path a perf review held to O(1).
+
+    An expired lease is revived, pin and all: a quiet bracket's next write keeps its epoch (a
+    reopen elsewhere fences it, 0185) and its auto-update hold. ``did_probe_answer``: the caller
+    read the run (`_run_handle`). Without that answer the revival is marked unconfirmed, and the
+    mark stays on later renewals until one with an answer clears it (`lease_write_epoch`'s
+    ``must_be_confirmed``, outbox T9.10 review). ``answered_epoch``: the run's current attempt as
+    Probe answered it. An answer naming a newer attempt than the pin (a reopen elsewhere) confirms
+    nothing: it marks the lease, live or expired, so an offline `trial add` never files under the
+    superseded pin.
     """
     try:
         path = runs_dir() / f"{_to_safe_name(run_id)}{LEASE_SUFFIX}"
@@ -186,9 +224,15 @@ def renew_lease_if_stale(run_id: str, *, seconds: int = LEASE_SECONDS) -> None:
         if not isinstance(data, dict):
             return
         expires_at = float(data.get("expires_at", 0))
-        if expires_at - time.time() > (seconds / 2):
-            return  # still comfortably valid; skip the write
-        touch_lease(run_id, seconds=seconds)
+        now = time.time()
+        is_marked = bool(data.get(UNCONFIRMED_KEY))
+        pin = data.get("write_epoch")
+        is_superseded = answered_epoch is not None and pin is not None and int(answered_epoch) > int(pin)
+        is_confirmed = did_probe_answer and not is_superseded
+        is_unconfirmed = is_superseded or (not is_confirmed and (is_marked or expires_at < now))
+        if expires_at - now > (seconds / 2) and is_unconfirmed == is_marked:
+            return  # still comfortably valid, and the mark is already right; skip the write
+        touch_lease(run_id, seconds=seconds, is_unconfirmed=is_unconfirmed)
     except Exception:  # noqa: BLE001
         pass
 

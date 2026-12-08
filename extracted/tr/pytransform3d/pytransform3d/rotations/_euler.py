@@ -1,18 +1,21 @@
 """Euler angles."""
 
+from __future__ import annotations
+
 import math
 
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._angle import norm_angle, active_matrix_from_angle
-from ._constants import half_pi, unitx, unity, unitz, eps
+from ._constants import half_pi, unitx, unity, unitz, numerical_tolerance
 from ._matrix import check_matrix
 from ._quaternion import check_quaternion
 from ._utils import check_axis_index
 
 
-def norm_euler(e, i, j, k):
+def norm_euler(e: npt.ArrayLike, i: int, j: int, k: int) -> np.ndarray:
     """Normalize Euler angle range.
 
     Parameters
@@ -57,7 +60,9 @@ def norm_euler(e, i, j, k):
     return norm_angle([alpha, beta, gamma])
 
 
-def euler_near_gimbal_lock(e, i, j, k, tolerance=1e-6):
+def euler_near_gimbal_lock(
+    e: npt.ArrayLike, i: int, j: int, k: int, tolerance: float = 1e-6
+) -> bool:
     """Check if Euler angles are close to gimbal lock.
 
     Parameters
@@ -91,7 +96,15 @@ def euler_near_gimbal_lock(e, i, j, k, tolerance=1e-6):
         return abs(abs(beta) - half_pi) < tolerance
 
 
-def assert_euler_equal(e1, e2, i, j, k, *args, **kwargs):
+def assert_euler_equal(
+    e1: npt.ArrayLike,
+    e2: npt.ArrayLike,
+    i: int,
+    j: int,
+    k: int,
+    *args,
+    **kwargs,
+):
     """Raise an assertion if two Euler angles are not approximately equal.
 
     Parameters
@@ -124,7 +137,9 @@ def assert_euler_equal(e1, e2, i, j, k, *args, **kwargs):
     assert_array_almost_equal(e1, e2, *args, **kwargs)
 
 
-def matrix_from_euler(e, i, j, k, extrinsic):
+def matrix_from_euler(
+    e: npt.ArrayLike, i: int, j: int, k: int, extrinsic: bool
+) -> np.ndarray:
     """General method to compute active rotation matrix from any Euler angles.
 
     Parameters
@@ -171,8 +186,13 @@ def matrix_from_euler(e, i, j, k, extrinsic):
 
 
 def general_intrinsic_euler_from_active_matrix(
-    R, n1, n2, n3, proper_euler, strict_check=True
-):
+    R: npt.ArrayLike,
+    n1: np.ndarray,
+    n2: np.ndarray,
+    n3: np.ndarray,
+    proper_euler: bool,
+    strict_check: bool = True,
+) -> np.ndarray:
     """General algorithm to extract intrinsic euler angles from a matrix.
 
     The implementation is based on SciPy's implementation:
@@ -241,8 +261,8 @@ def general_intrinsic_euler_from_active_matrix(
     #   gimbal lock
     beta = lmbda + np.arctan2(np.hypot(O[0, 2], O[1, 2]), O[2, 2])
 
-    safe1 = abs(beta - lmbda) >= eps
-    safe2 = abs(beta - lmbda - np.pi) >= eps
+    safe1 = abs(beta - lmbda) >= numerical_tolerance
+    safe2 = abs(beta - lmbda - np.pi) >= numerical_tolerance
     if safe1 and safe2:  # Default case, no gimbal lock
         # Step 5
         # - Equation 10b
@@ -274,7 +294,14 @@ def general_intrinsic_euler_from_active_matrix(
     return euler_angles
 
 
-def euler_from_matrix(R, i, j, k, extrinsic, strict_check=True):
+def euler_from_matrix(
+    R: npt.ArrayLike,
+    i: int,
+    j: int,
+    k: int,
+    extrinsic: bool,
+    strict_check: bool = True,
+) -> np.ndarray:
     """General method to extract any Euler angles from active rotation matrix.
 
     Parameters
@@ -341,7 +368,9 @@ def euler_from_matrix(R, i, j, k, extrinsic, strict_check=True):
     return e
 
 
-def euler_from_quaternion(q, i, j, k, extrinsic):
+def euler_from_quaternion(
+    q: npt.ArrayLike, i: int, j: int, k: int, extrinsic: bool
+) -> np.ndarray:
     """General method to extract any Euler angles from quaternions.
 
     Parameters
@@ -416,9 +445,9 @@ def euler_from_quaternion(q, i, j, k, extrinsic):
     angle_j = 2.0 * math.atan2(math.hypot(c, d), math.hypot(a, b))
 
     # Check for singularities
-    if abs(angle_j) <= eps:
+    if abs(angle_j) <= numerical_tolerance:
         singularity = 1
-    elif abs(angle_j - math.pi) <= eps:
+    elif abs(angle_j - math.pi) <= numerical_tolerance:
         singularity = 2
     else:
         singularity = 0

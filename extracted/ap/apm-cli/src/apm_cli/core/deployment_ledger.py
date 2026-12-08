@@ -35,7 +35,7 @@ from apm_cli.utils.path_security import (
     PathTraversalError,
     ensure_path_within,
     has_symlink_component,
-    resolve_for_containment,
+    resolve_root_for_containment,
     resolved_relative_within,
 )
 from apm_cli.utils.realpath import resolve_path
@@ -83,6 +83,16 @@ def _unrecorded_local(lockfile: Any, path: str) -> bool:
 
 UNATTRIBUTED_TARGET = "legacy"
 _SHA256_PREFIX = "sha256:"
+_MCP_MASKED_PREFIX = "sha256r:"
+
+
+def _is_mcp_entry_hash(value: object) -> bool:
+    """A canonical MCP entry fingerprint: ``sha256:`` or masked ``sha256r:`` plus 64 hex."""
+    if isinstance(value, str) and value.startswith(_MCP_MASKED_PREFIX):
+        value = _SHA256_PREFIX + value.removeprefix(_MCP_MASKED_PREFIX)
+    return is_canonical_bundle_hash(value)
+
+
 DEPLOYMENT_OWNER_REMEDIATION = DEPLOYMENT_OWNERS_INVALID.sentence()
 LOCAL_STATE_DIR = ".apm-local"
 """Per-deployment-root directory for local, never-shared APM state."""
@@ -1448,7 +1458,7 @@ class DeploymentLedgerCodec(RowProjection):
         """Project retained MCP URI content hashes keyed by ``runtime → server → hash``.
 
         Returns only rows whose ``content_hash`` is a well-formed
-        ``sha256:<64-lowercase-hex>`` envelope.  Malformed or absent
+        ``sha256:<64-lowercase-hex>`` (or masked ``sha256r:``) envelope.  Malformed or absent
         hashes are silently excluded (fail closed).
         """
         ledger = DeploymentLedgerCodec.from_lockfile(lockfile)
@@ -1460,7 +1470,7 @@ class DeploymentLedgerCodec(RowProjection):
                 or locator.target != "mcp"
                 or locator.runtime is None
                 or record.content_hash is None
-                or not is_canonical_bundle_hash(record.content_hash)
+                or not _is_mcp_entry_hash(record.content_hash)
             ):
                 continue
             result.setdefault(locator.runtime, {})[locator.value] = record.content_hash
@@ -1527,7 +1537,7 @@ class DeploymentLedgerCodec(RowProjection):
             ):
                 continue
             supplied = (native_hashes.get(locator.runtime) or {}).get(locator.value)
-            new_hash = supplied if is_canonical_bundle_hash(supplied) else None
+            new_hash = supplied if _is_mcp_entry_hash(supplied) else None
             if new_hash != record.content_hash:
                 records[key] = DeploymentRecord(
                     locator=locator,
@@ -1710,7 +1720,9 @@ class DeploymentLedgerCodec(RowProjection):
                 scope=scope_value,
             )
 
-        root = resolve_for_containment(project_root) if resolved_root is None else resolved_root
+        root = (
+            resolve_root_for_containment(project_root) if resolved_root is None else resolved_root
+        )
         candidate = Path(path) if candidate_resolved else _deployment_queries.locator_path(path)
         relative = resolved_relative_within(candidate, root)
         if relative is not None:
@@ -1724,7 +1736,9 @@ class DeploymentLedgerCodec(RowProjection):
 
         deploy_root = target.managed_deploy_root
         if deploy_root is not None:
-            relative = resolved_relative_within(candidate, resolve_for_containment(deploy_root))
+            relative = resolved_relative_within(
+                candidate, resolve_root_for_containment(deploy_root)
+            )
             if relative is not None:
                 return DeploymentLocator(
                     kind=LocatorKind.TARGET_RELATIVE,

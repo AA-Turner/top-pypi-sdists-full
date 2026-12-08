@@ -25,7 +25,7 @@ from pydantic_core import to_jsonable_python
 
 class CommandStreamFrame(BaseModel):
     """
-    One line of a streamed command. `started` first, then `stdout`/`stderr` chunks, then exactly one `exit` (the synchronous result, without stdout/stderr) or `error`.
+    One line of a streamed command. `started` first, then `stdout`/`stderr` chunks, then exactly one `exit` (the synchronous result, without stdout/stderr) or `error`. A `heartbeat` line comes after 15 s with no other line. Ignore it.
     """ # noqa: E501
     type: StrictStr
     command_id: Optional[StrictStr] = Field(default=None, description="started: the command's record in the command history.", alias="commandId")
@@ -41,8 +41,8 @@ class CommandStreamFrame(BaseModel):
     @field_validator('type')
     def type_validate_enum(cls, value):
         """Validates the enum"""
-        if value not in set(['started', 'stdout', 'stderr', 'exit', 'error']):
-            raise ValueError("must be one of enum values ('started', 'stdout', 'stderr', 'exit', 'error')")
+        if value not in set(['started', 'stdout', 'stderr', 'heartbeat', 'exit', 'error']):
+            raise ValueError("must be one of enum values ('started', 'stdout', 'stderr', 'heartbeat', 'exit', 'error')")
         return value
 
     model_config = ConfigDict(

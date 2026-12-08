@@ -240,7 +240,7 @@ struct reb_simulation {
     double  G;                      // Gravitational constant. Default: 1.
     double  softening;              // Gravitational softening. Default: 0.
     double  OMEGA;                  // Epicyclic frequency
-    double  OMEGAZ;                 // Epicyclic frequency in z direction (if not set, use OMEGA)
+    double  OMEGAZ;                 // Epicyclic frequency in z direction (if 0 then OMEGA is used as  OMEGAZ)
     double  dt;                     // Timestep. Default: 0.001.
     double  dt_last_done;           // Last successful timestep.
     uint64_t steps_done;            // Number of timesteps done.
@@ -273,7 +273,7 @@ struct reb_simulation {
     struct reb_vec3d* gravity_cs; 
     size_t N_allocated_gravity_cs;
     struct reb_treecell** tree_root;// Pointer to the temporary tree structure.
-    double opening_angle2;          // Opening angle for tree-based gravity calculation. Default 0.25.
+    double opening_angle2;          // Opening angle squared for tree-based gravity calculation. If not set (=0), then a default of 0.25 is used.
     enum REB_STATUS status;         // Current simulation status
     int     exact_finish_time;      // 1 (default): integrate exactly to the time requested and adjust timestep if needed, 0: may overshoot by one timestep
 
@@ -360,7 +360,6 @@ struct reb_simulation {
     unsigned int rand_seed; // seed for random number generator, used by MEGNO and other random number generators in REBOUND.
 
     // Simulationarchive. These variables should not be accessed directly. Use functions provided instead. 
-    int    simulationarchive_version;               // Version of the SA binary format (1,2=legacy format, 3=modern format)
     double simulationarchive_auto_interval;         // Current sampling cadence, in code units
     double simulationarchive_auto_walltime;         // Current sampling cadence, in wall time
     uint64_t simulationarchive_auto_step;           // Current sampling cadence, in time steps

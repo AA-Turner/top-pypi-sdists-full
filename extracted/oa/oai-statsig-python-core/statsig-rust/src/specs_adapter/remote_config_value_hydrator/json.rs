@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use crate::interned_string::InternedString;
 use crate::interned_values::InternedStore;
 use crate::networking::ResponseData;
-use crate::specs_response::parse_options::{SpecsResponseParseOptions, with_parse_options};
+use crate::specs_response::parse_options::with_parse_options;
 use crate::specs_response::proto_specs::VerifiedRemoteConfigValues;
 use crate::specs_response::spec_types::{
     Spec, SpecsResponseFull, SpecsResponseNoUpdates, UnavailableValues,
@@ -152,13 +152,12 @@ pub(super) async fn hydrate_response_for_store(
         return Ok(None);
     };
     let started_at = Instant::now();
-    let parse_options = SpecsResponseParseOptions::for_store(options.preserve_session_update_mode);
     // No thread-local mmap or decode scope crosses an await. The same parsed
     // returnable is installed in both the candidate spec and its provenance.
     let (reference_count, total_bytes) = (input.reference_count, input.total_bytes);
     let (candidate, spec_decode_stats) = track_spec_decodes(|| {
         InternedStore::with_mmap_project(options.mmap_project_id, || {
-            with_parse_options(parse_options, || {
+            with_parse_options(options.parse_options, || {
                 build_hydrated_json_snapshot(
                     input,
                     data,
@@ -524,7 +523,10 @@ fn hydrate_remote_json_spec(
         .map(|(name, value)| (name.as_str(), value.as_ref()));
     let mut spec = match Spec::deserialize(MapDeserializer::new(fields)) {
         Ok(spec) => spec,
-        Err(error) if !unavailable_slots.is_empty() => {
+        Err(error)
+            if !unavailable_slots.is_empty()
+                || crate::specs_response::parse_options::is_strict_full() =>
+        {
             // A per-config blob failure can be isolated only after its rules and dependencies parse.
             return Err(StatsigErr::JsonParseError(
                 TAG.to_string(),
@@ -582,24 +584,32 @@ fn matching_preloaded_json_spec(
     remote_default_value: &Option<Arc<VerifiedRemoteValue>>,
     remote_rule_values: &[(usize, Arc<VerifiedRemoteValue>)],
 ) -> Option<SpecPointer> {
-    let preloaded = InternedStore::try_get_preloaded_spec(key, spec.entity.as_str())?
-        .with_session_update_mode(spec.session_update_mode.as_deref())?;
-    let view = preloaded.view();
-    // The producer checksum alone also matches old URL placeholders. Require
-    // the complete hydrated content and the actual verified remote backing;
-    // equal parsed JSON with different original bytes cannot inherit a proof.
-    if view.checksum().map(|value| value.as_str()) != spec.checksum.as_deref()
-        || !preloaded.matches_owned_spec(spec)
-        || remote_default_value
-            .as_ref()
-            .is_some_and(|value| !value.matches_backing_value(&view.default_value().to_owned()))
-        || remote_rule_values.iter().any(|(rule_index, value)| {
-            !value.matches_backing_value(&view.rule(*rule_index).return_value().to_owned())
-        })
-    {
+    if crate::specs_response::parse_options::is_strict_full() {
         return None;
     }
-    Some(preloaded)
+    InternedStore::try_reuse_spec(key, |candidate| {
+        let preloaded = candidate.matching_metadata(
+            spec.checksum.as_deref(),
+            spec.served_version,
+            spec.session_update_mode.as_deref(),
+        )?;
+        let view = preloaded.view();
+        // The producer checksum alone also matches old URL placeholders. Require
+        // the complete hydrated content and the actual verified remote backing;
+        // equal parsed JSON with different original bytes cannot inherit a proof.
+        if view.entity().as_str() != spec.entity.as_str()
+            || !preloaded.matches_owned_spec(spec)
+            || remote_default_value
+                .as_ref()
+                .is_some_and(|value| !value.matches_backing_value(&view.default_value().to_owned()))
+            || remote_rule_values.iter().any(|(rule_index, value)| {
+                !value.matches_backing_value(&view.rule(*rule_index).return_value().to_owned())
+            })
+        {
+            return None;
+        }
+        Some(preloaded)
+    })
 }
 
 pub(super) async fn hydrate_response(

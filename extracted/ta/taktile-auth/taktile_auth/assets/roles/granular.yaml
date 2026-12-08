@@ -127,6 +127,14 @@ chart_viewer_sandbox/org_id,ws_id:
 chart_viewer_live/org_id,ws_id:
     - chart_viewer_sandbox/org_id,ws_id
     - r:aggregate_decision_history/org_id,ws_id,{env=live}
+chart_explorer_sandbox/org_id,ws_id:
+    - chart_viewer_sandbox/org_id,ws_id
+    - r:redacted_decision_history/org_id,ws_id,{env=sandbox}
+    - r:redacted_decision_history/org_id,ws_id,{env=test}
+chart_explorer_live/org_id,ws_id:
+    - chart_explorer_sandbox/org_id,ws_id
+    - chart_viewer_live/org_id,ws_id
+    - r:redacted_decision_history/org_id,ws_id,{env=live}
 chart_editor_sandbox/org_id,ws_id:
     - chart_viewer_sandbox/org_id,ws_id
     - dh_viewer_sandbox/org_id,ws_id

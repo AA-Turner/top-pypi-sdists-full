@@ -1,5 +1,7 @@
 """Modify transformations visually."""
 
+from __future__ import annotations
+
 qt_available = False
 qt_version = None
 try:
@@ -114,8 +116,15 @@ if qt_available:
 
         frameChanged = QtCore.pyqtSignal()
 
-        def __init__(self, base_frame, xlim, ylim, zlim, parent=None):
-            super(PositionEulerEditor, self).__init__(parent)
+        def __init__(
+            self,
+            base_frame: str,
+            xlim: tuple[float, float],
+            ylim: tuple[float, float],
+            zlim: tuple[float, float],
+            parent: QWidget | None = None,
+        ):
+            super().__init__(parent)
 
             self.dim_labels = ["x", "y", "z", "X", "Y'", "Z''"]
             self.limits = [
@@ -164,7 +173,7 @@ if qt_available:
                 slider_group.addWidget(slider, 2, i)
                 slider_group.addWidget(self.spinboxes[i], 3, i)
             slider_groupbox = QGroupBox(
-                "Transformation in frame '%s'" % base_frame
+                f"Transformation in frame '{base_frame}'"
             )
             slider_groupbox.setLayout(slider_group)
             layout = QHBoxLayout()
@@ -172,7 +181,7 @@ if qt_available:
             layout.addStretch(1)
             return layout
 
-        def set_frame(self, A2B):
+        def set_frame(self, A2B: np.ndarray) -> None:
             """Set pose of frame.
 
             Parameters
@@ -244,7 +253,7 @@ if qt_available:
         transform_manager : TransformManager
             All nodes that are reachable from the base frame will be editable
 
-        frame : string
+        base_frame : string
             Name of the base frame
 
         xlim : tuple, optional (-1, 1)
@@ -268,6 +277,9 @@ if qt_available:
         dpi : integer, optional (default: 100)
             Resolution of the figure.
 
+        window_size : tuple of integers, optional (default: (500, 600))
+            Width, height of the window in pixels.
+
         parent : QWidget, optional (default: None)
             Parent widget.
 
@@ -279,20 +291,20 @@ if qt_available:
 
         def __init__(
             self,
-            transform_manager,
-            base_frame,
-            xlim=(-1.0, 1.0),
-            ylim=(-1.0, 1.0),
-            zlim=(-1.0, 1.0),
-            s=1.0,
-            figsize=(10, 10),
-            dpi=100,
-            window_size=(500, 600),
-            parent=None,
+            transform_manager: TransformManager,
+            base_frame: str,
+            xlim: tuple[float, float] = (-1.0, 1.0),
+            ylim: tuple[float, float] = (-1.0, 1.0),
+            zlim: tuple[float, float] = (-1.0, 1.0),
+            s: float = 1.0,
+            figsize: tuple[int, int] = (10, 10),
+            dpi: int = 100,
+            window_size: tuple[int, int] = (500, 600),
+            parent: QWidget | None = None,
         ):
             self.app = QApplication(sys.argv)
 
-            super(TransformEditor, self).__init__(parent)
+            super().__init__(parent)
             self.transform_manager = self._init_transform_manager(
                 transform_manager, base_frame
             )
@@ -317,7 +329,7 @@ if qt_available:
             """Transform all nodes into the reference frame."""
             tm = TransformManager()
             if frame not in transform_manager.nodes:
-                raise KeyError("Unknown frame '%s'" % frame)
+                raise KeyError(f"Unknown frame '{frame}'")
 
             for node in transform_manager.nodes:
                 try:
@@ -415,7 +427,7 @@ if qt_available:
 
             self.canvas.draw()
 
-        def show(self):
+        def show(self) -> None:
             """Start GUI."""
-            super(TransformEditor, self).show()
+            super().show()
             self.app.exec_()

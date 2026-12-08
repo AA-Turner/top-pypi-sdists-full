@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: experiential
-Version: 0.7.275
+Version: 0.7.276
 Summary: Build simulations and optimize model routing from agent traces.
 License:                                  Apache License
                                    Version 2.0, January 2004
@@ -199,10 +199,10 @@ Requires-Dist: botocore==1.43.72
 Requires-Dist: brotli==1.2.1; python_version >= '3.13'
 Requires-Dist: click==8.4.2
 Requires-Dist: cryptography==50.0.1; python_version >= '3.13'
-Requires-Dist: exp-gateway-native==0.3.215
+Requires-Dist: exp-gateway-native==0.3.218
 Requires-Dist: exp-mitmproxy-rs==0.12.11.post1; python_version >= '3.13'
 Requires-Dist: exp-mitmproxy==12.2.3.post5; python_version >= '3.13'
-Requires-Dist: filelock==4.2.1
+Requires-Dist: filelock==4.3.0
 Requires-Dist: google-auth==2.57.0
 Requires-Dist: google-re2==1.1.20251105
 Requires-Dist: httpx2==2.13.1
@@ -232,13 +232,15 @@ Requires-Dist: packaging==26.2; extra == 'dev'
 Requires-Dist: pytest-xdist==3.8.0; extra == 'dev'
 Requires-Dist: pytest==9.1.1; extra == 'dev'
 Requires-Dist: ruff==0.15.20; extra == 'dev'
-Requires-Dist: tinker-cookbook==0.4.3; extra == 'dev'
-Requires-Dist: tinker==0.23.4; extra == 'dev'
+Requires-Dist: tinker-cookbook==0.5.9; extra == 'dev'
+Requires-Dist: tinker==0.35.0; extra == 'dev'
+Requires-Dist: transformers==5.17.0; extra == 'dev'
 Requires-Dist: ty==0.0.56; extra == 'dev'
 Requires-Dist: websockets==15.0.1; extra == 'dev'
 Provides-Extra: sft
-Requires-Dist: tinker-cookbook==0.4.3; extra == 'sft'
-Requires-Dist: tinker==0.23.4; extra == 'sft'
+Requires-Dist: tinker-cookbook==0.5.9; extra == 'sft'
+Requires-Dist: tinker==0.35.0; extra == 'sft'
+Requires-Dist: transformers==5.17.0; extra == 'sft'
 Description-Content-Type: text/markdown
 
 # Experiential
@@ -251,15 +253,16 @@ Experiential is an open source gateway and router for agent workflows:
 2. Control which users and agents can use which models, for which use cases, and how much they can spend.
 3. Turn production traffic into a custom router or model optimized for quality, speed, and cost.
 
-![Experiential workspace usage dashboard showing model traffic, identities, and spend](https://raw.githubusercontent.com/experientiallabs/experiential/main/assets/experiential-workflow.png)
-
 <p align="center">
+  <a href="#exp-code-desktop">Desktop app</a> |
   🌐 <a href="https://platform.experientiallabs.ai">Platform</a> |
   📚 <a href="https://platform.experientiallabs.ai/docs">Docs</a> |
   <a href="https://discord.gg/B6sM8xTVwU"><img src="https://cdn.simpleicons.org/discord/5865F2" alt="" width="16" height="16"> Discord</a>
 </p>
 
 ## Getting Started
+
+![Experiential workspace usage dashboard showing model traffic, identities, and spend](https://raw.githubusercontent.com/experientiallabs/experiential/main/assets/experiential-workflow.png)
 
 Start a local OpenAI-compatible gateway. On first run, the setup wizard uses the shared provider,
 model, and reasoning-effort selectors, persists every selected provider connection, then shows
@@ -279,6 +282,26 @@ curl http://127.0.0.1:8000/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"opus-5","messages":[{"role":"user","content":"Help me"}]}'
 ```
+
+### EXP Code desktop
+
+Work with the open-source EXP Code agent in a desktop app. Choose a folder, ask it to read
+files, write code, or create documents, and follow its work in chat.
+
+**[Desktop downloads](https://github.com/experientiallabs/experiential/releases?q=EXP+Code+desktop&expanded=true)** · **[Installation guide](./docs/reference/exp-code-desktop.md#download-and-install)**
+
+| Platform | Installer |
+| --- | --- |
+| macOS, Apple Silicon | `.dmg` (recommended) or `.zip` |
+| Linux, x64 | `.deb` for Debian/Ubuntu or `.AppImage` |
+
+Install the app, open **EXP Code**, and choose **Sign in with Experiential**. Then choose a
+folder, select a model, and start a conversation. The app includes its runtime; no source
+checkout or separate Node.js or Python installation is needed to launch it. Tools your project
+uses may need their own installation. Files and commands run on your computer; model requests use the remote
+Experiential gateway.
+
+Prefer a terminal? See [the EXP Code CLI](#coding-agent).
 
 ## Setup / get started with the hosted gateway
 

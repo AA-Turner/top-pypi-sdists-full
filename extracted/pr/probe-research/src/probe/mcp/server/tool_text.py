@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from typing import Any
+from ..source.sessions import _TRANSCRIPT_AGENTS
 from ..tools.view import VIEW_PURPOSE, _VIEWS, View, _supported_views
 
 
@@ -64,6 +65,14 @@ _BR_KIND_DOC = """mode=sources: what the source is."""
 def _none_as_empty(value: Any) -> Any:
     """An explicit `null` for a string filter whose absent value is ""."""
     return "" if value is None else value
+
+
+def set_session_agents_doc(function: Any) -> Any:
+    """Write every captured agent into `function`'s `{session_agents}` slot, from the same registry
+    rows the session reader accepts, so a new harness is named without editing the text."""
+    if function.__doc__:  # None under `python -OO`
+        function.__doc__ = function.__doc__.replace("{session_agents}", "|".join(_TRANSCRIPT_AGENTS))
+    return function
 
 
 _BR_PREFIX_DOC = """mode=files only: a FOLDER path -- everything inside it, at any depth. Not a match on the file's name: `checkpoints` finds checkpoints/step-2000.pt, `checkpoints/step` finds nothing."""

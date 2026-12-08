@@ -231,6 +231,7 @@ class ScalingGroupResponse(_message.Message):
         "status_details",
         "created_by",
         "cluster_id",
+        "traffic",
     )
     class MetadataEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -258,6 +259,7 @@ class ScalingGroupResponse(_message.Message):
     STATUS_DETAILS_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     CLUSTER_ID_FIELD_NUMBER: _ClassVar[int]
+    TRAFFIC_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     revision_id: str
@@ -274,6 +276,7 @@ class ScalingGroupResponse(_message.Message):
     status_details: str
     created_by: str
     cluster_id: str
+    traffic: ScalingGroupTraffic
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -292,6 +295,7 @@ class ScalingGroupResponse(_message.Message):
         status_details: _Optional[str] = ...,
         created_by: _Optional[str] = ...,
         cluster_id: _Optional[str] = ...,
+        traffic: _Optional[_Union[ScalingGroupTraffic, _Mapping]] = ...,
     ) -> None: ...
 
 class CreateScalingGroupRequest(_message.Message):
@@ -643,6 +647,7 @@ class UpdateScalingGroupStatusRequest(_message.Message):
         "available_replicas",
         "observed_at",
         "status_details",
+        "host_type",
     )
     SCALING_GROUP_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
@@ -653,6 +658,7 @@ class UpdateScalingGroupStatusRequest(_message.Message):
     AVAILABLE_REPLICAS_FIELD_NUMBER: _ClassVar[int]
     OBSERVED_AT_FIELD_NUMBER: _ClassVar[int]
     STATUS_DETAILS_FIELD_NUMBER: _ClassVar[int]
+    HOST_TYPE_FIELD_NUMBER: _ClassVar[int]
     scaling_group_id: str
     status: str
     status_message: str
@@ -662,6 +668,7 @@ class UpdateScalingGroupStatusRequest(_message.Message):
     available_replicas: int
     observed_at: _timestamp_pb2.Timestamp
     status_details: str
+    host_type: _service_pb2.HostType
     def __init__(
         self,
         scaling_group_id: _Optional[str] = ...,
@@ -673,6 +680,7 @@ class UpdateScalingGroupStatusRequest(_message.Message):
         available_replicas: _Optional[int] = ...,
         observed_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         status_details: _Optional[str] = ...,
+        host_type: _Optional[_Union[_service_pb2.HostType, str]] = ...,
     ) -> None: ...
 
 class BatchUpdateScalingGroupStatusRequest(_message.Message):

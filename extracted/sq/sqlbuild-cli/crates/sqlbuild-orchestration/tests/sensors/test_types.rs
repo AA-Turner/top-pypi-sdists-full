@@ -1,4 +1,4 @@
-use crate::runs::models::{NodeOutcome, RunOutcome, RunStatus};
+use crate::runs::models::{NodeOutcome, RunOutcome, RunReasonCode, RunStatus};
 use crate::sensors::models::{RunEventKind, SensorFunctionOutcome};
 use crate::store::tests::store_test_types::Backend;
 
@@ -39,7 +39,8 @@ pub(crate) struct GroupMemberSensorTestCase {
 pub(crate) struct SkippedMemberSensorTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
-    pub(crate) expected_marts_status: RunStatus,
+    /// The marts member's status and reason code.
+    pub(crate) expected_marts_status: (RunStatus, Option<RunReasonCode>),
     /// Sensors that fire, with how many runs each requested.
     pub(crate) expected_fired: &'static [(&'static str, usize)],
 }
@@ -51,7 +52,8 @@ pub(crate) struct BlockedMemberStatusTestCase {
     pub(crate) audit: Option<NodeOutcome>,
     /// The exit code of the marts worker's own command; None when its supervisor ended the run.
     pub(crate) exit_code: Option<i64>,
-    pub(crate) expected_marts_status: RunStatus,
+    /// The marts member's status and reason code: a blocked member reads as held back upstream, and an older worker's failure keeps no code.
+    pub(crate) expected_marts_status: (RunStatus, Option<RunReasonCode>),
     /// The members whose runs raised a run failure alert, sorted.
     pub(crate) expected_alerts: &'static [&'static str],
     /// The marts member's run_blocked event as (root job, root node, failed, skipped and upstream-skipped node counts); None when it raises none.
@@ -123,8 +125,10 @@ pub(crate) struct SensorPermissionTestCase {
     /// The member's permissions, and the nodes of the target they cover.
     pub(crate) permissions: &'static [&'static str],
     pub(crate) nodes: &'static [&'static str],
-    /// Pause, reset-cursor and skip-event: applied, or why each was refused.
-    pub(crate) expected_outcomes: [Result<bool, &'static str>; 3],
+    /// Pause, reset-cursor, skip-event and enable with a skip: applied, or why each was refused.
+    pub(crate) expected_outcomes: [Result<bool, &'static str>; 4],
+    /// Whether the sensor read, once an administrator pauses it, says the member may choose to skip; `None` when they can't read the sensor.
+    pub(crate) expected_can_skip: Option<bool>,
 }
 
 pub(crate) struct SkipInFlightTestCase {
@@ -160,4 +164,44 @@ pub(crate) struct PartialOutcomeUpgradeTestCase {
     pub(crate) expected_outcomes: [&'static str; 3],
     /// Each sensor's watched kinds after the upgrade, in its snapshot document and its trigger row.
     pub(crate) expected_watched: &'static [(&'static str, &'static [RunEventKind])],
+}
+
+/// A paused sensor turned back on by an operator, with `paused_events` of the stand-in stream appended while it was paused.
+pub(crate) struct OperatorResumeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The sensor's `on_resume`.
+    pub(crate) on_resume: Option<&'static str>,
+    /// The earlier events appended before the pause; a tick on the first is still out when it's paused.
+    pub(crate) in_flight: std::ops::Range<u128>,
+    pub(crate) paused_events: std::ops::Range<u128>,
+    pub(crate) resume: Option<crate::sensors::models::SensorResume>,
+    /// The refusal to turn it on, up to the time it was paused, when it's refused.
+    pub(crate) expected_refusal: Option<&'static str>,
+    /// The events the sensor is called with after it's turned on, in order; each starts one run.
+    pub(crate) expected_events: &'static [&'static str],
+}
+
+/// A sensor first published paused, then turned on by a deployment, with events from before its publish and from while it was paused.
+pub(crate) struct DeployResumeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The sensor's `on_resume`.
+    pub(crate) on_resume: Option<&'static str>,
+    /// The sensor's status at its first publish.
+    pub(crate) first_status: &'static str,
+    /// Its `when` at the first publish when it differs from the deploy's; null polls.
+    pub(crate) first_when: Option<serde_json::Value>,
+    /// The events the sensor is called with, in order; each starts one run.
+    pub(crate) expected_events: &'static [&'static str],
+}
+
+/// Several paused sensors turned on in one batch, one of them with missed events and neither a `resume` nor an `on_resume`.
+pub(crate) struct BatchResumeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The change for the sensor in the middle of the batch, which has no `on_resume`.
+    pub(crate) middle: crate::declarations::models::TriggerChange,
+    /// The sensor the refusal names as needing a choice.
+    pub(crate) expected_needed: &'static str,
 }

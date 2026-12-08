@@ -3,6 +3,9 @@ from __future__ import annotations
 from ..operation import OperationSpec
 
 OPERATIONS: dict[str, OperationSpec] = {
+    "createCustomEndpointTest": OperationSpec(
+        method="POST", path="/accounts/{accountId}/custom-endpoint-tests"
+    ),
     "discoverImapSettings": OperationSpec(
         method="POST", path="/connections/imap/discovery"
     ),
@@ -707,8 +710,14 @@ OPERATIONS: dict[str, OperationSpec] = {
     "askManagedAdsOwners": OperationSpec(
         method="POST", path="/ads/managed-owner-requests"
     ),
+    "listManagedAdAccounts": OperationSpec(
+        method="GET", path="/ads/managed-ad-accounts", cursor="query"
+    ),
     "openManagedAdAccount": OperationSpec(
         method="POST", path="/ads/managed-ad-accounts", idempotency_required=True
+    ),
+    "getManagedAdAccount": OperationSpec(
+        method="GET", path="/ads/managed-ad-accounts/{managedAdAccountId}"
     ),
     "getManagedAdBudget": OperationSpec(method="GET", path="/ads/managed-budget"),
     "getManagedAdSpendStatement": OperationSpec(
@@ -913,6 +922,90 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "updateKeyword": OperationSpec(method="PATCH", path="/keywords/{keywordId}"),
     "deleteKeyword": OperationSpec(method="DELETE", path="/keywords/{keywordId}"),
+    "listAdAccountExtensionAssets": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/extension-assets", cursor="query"
+    ),
+    "createAdAccountExtensionAssets": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/extension-assets",
+        idempotency_required=True,
+    ),
+    "updateAdAccountExtensionAssets": OperationSpec(
+        method="PATCH", path="/ad-accounts/{adAccountId}/extension-assets"
+    ),
+    "deleteAdAccountExtensionAsset": OperationSpec(
+        method="DELETE", path="/ad-accounts/{adAccountId}/extension-assets/{assetId}"
+    ),
+    "listAdAccountLabels": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/labels", cursor="query"
+    ),
+    "createAdAccountLabel": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/labels",
+        idempotency_required=True,
+    ),
+    "updateAdAccountLabel": OperationSpec(
+        method="PATCH", path="/ad-accounts/{adAccountId}/labels/{labelId}"
+    ),
+    "deleteAdAccountLabel": OperationSpec(
+        method="DELETE", path="/ad-accounts/{adAccountId}/labels/{labelId}"
+    ),
+    "createAdAccountLabelAssignments": OperationSpec(
+        method="POST", path="/ad-accounts/{adAccountId}/labels/{labelId}/assignments"
+    ),
+    "deleteAdAccountLabelAssignments": OperationSpec(
+        method="DELETE", path="/ad-accounts/{adAccountId}/labels/{labelId}/assignments"
+    ),
+    "listAdAccountNegativeKeywordLists": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/negative-keyword-lists",
+        cursor="query",
+    ),
+    "createAdAccountNegativeKeywordList": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/negative-keyword-lists",
+        idempotency_required=True,
+    ),
+    "getAdAccountNegativeKeywordList": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/negative-keyword-lists/{listId}"
+    ),
+    "updateAdAccountNegativeKeywordList": OperationSpec(
+        method="PATCH",
+        path="/ad-accounts/{adAccountId}/negative-keyword-lists/{listId}",
+    ),
+    "deleteAdAccountNegativeKeywordList": OperationSpec(
+        method="DELETE",
+        path="/ad-accounts/{adAccountId}/negative-keyword-lists/{listId}",
+    ),
+    "listAdAccountUserInvitations": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/user-invitations", cursor="query"
+    ),
+    "createAdAccountUserInvitation": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/user-invitations",
+        idempotency_required=True,
+    ),
+    "deleteAdAccountUserInvitation": OperationSpec(
+        method="DELETE",
+        path="/ad-accounts/{adAccountId}/user-invitations/{invitationId}",
+    ),
+    "listAdAccountUserInvitationApprovals": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/user-invitation-approvals",
+        cursor="query",
+    ),
+    "deleteAdAccountUserInvitationApproval": OperationSpec(
+        method="DELETE",
+        path="/ad-accounts/{adAccountId}/user-invitation-approvals/{multiPartyAuthReviewId}",
+    ),
+    "createAdAccountManagerLink": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/manager-links",
+        idempotency_required=True,
+    ),
+    "updateAdAccountManagerLink": OperationSpec(
+        method="PATCH", path="/ad-accounts/{adAccountId}/manager-links/{managerLinkId}"
+    ),
     "validateAdAccountAd": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/ads/validations"
     ),
@@ -1069,11 +1162,23 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getCampaign": OperationSpec(method="GET", path="/campaigns/{campaignId}"),
     "updateCampaign": OperationSpec(method="PATCH", path="/campaigns/{campaignId}"),
     "deleteCampaign": OperationSpec(method="DELETE", path="/campaigns/{campaignId}"),
+    "getCampaignTargeting": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/targeting"
+    ),
+    "updateCampaignTargeting": OperationSpec(
+        method="PATCH", path="/campaigns/{campaignId}/targeting"
+    ),
     "getAdSet": OperationSpec(method="GET", path="/ad-sets/{adSetId}"),
     "updateAdSet": OperationSpec(method="PATCH", path="/ad-sets/{adSetId}"),
     "deleteAdSet": OperationSpec(method="DELETE", path="/ad-sets/{adSetId}"),
     "validateAdSetUpdate": OperationSpec(
         method="POST", path="/ad-sets/{adSetId}/validations"
+    ),
+    "getAdSetAudiences": OperationSpec(
+        method="GET", path="/ad-sets/{adSetId}/audiences"
+    ),
+    "updateAdSetAudiences": OperationSpec(
+        method="PATCH", path="/ad-sets/{adSetId}/audiences"
     ),
     "getAd": OperationSpec(method="GET", path="/ads/{adId}"),
     "updateAd": OperationSpec(method="PATCH", path="/ads/{adId}"),
@@ -1103,6 +1208,16 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "queryGoogleAnalytics": OperationSpec(
         method="POST", path="/metrics/platform-queries/google-analytics", cursor="body"
+    ),
+    "getGoogleAnalyticsMetadata": OperationSpec(
+        method="GET", path="/metrics/platform-queries/google-analytics/metadata"
+    ),
+    "listSearchConsoleSitemaps": OperationSpec(
+        method="GET", path="/metrics/platform-queries/google-search-console/sitemaps"
+    ),
+    "createSearchConsoleUrlInspection": OperationSpec(
+        method="POST",
+        path="/metrics/platform-queries/google-search-console/url-inspections",
     ),
     "createMetricReport": OperationSpec(
         method="POST", path="/metrics/jobs", idempotency_required=True, job=True
@@ -2813,6 +2928,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "deleteTrackingEvent": OperationSpec(
         method="DELETE", path="/tracking/events/{eventId}"
     ),
+    "createTrackingAgenticOrder": OperationSpec(
+        method="POST", path="/tracking/agentic-orders", idempotency_required=True
+    ),
     "listForwardingRules": OperationSpec(
         method="GET", path="/tracking/forwarding-rules", cursor="query"
     ),
@@ -2851,6 +2969,35 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listTrackingSiteRecentHits": OperationSpec(
         method="GET", path="/tracking/sites/{siteId}/recent-hits"
+    ),
+    "createTrackingSiteCheck": OperationSpec(
+        method="POST", path="/tracking/sites/{siteId}/checks"
+    ),
+    "createTrackingSiteTagManagerInstall": OperationSpec(
+        method="POST",
+        path="/tracking/sites/{siteId}/tag-manager-installs",
+        idempotency_required=True,
+    ),
+    "createTrackingSiteInstallRetry": OperationSpec(
+        method="POST", path="/tracking/sites/{siteId}/install-retries"
+    ),
+    "createTrackingSiteInstallEmail": OperationSpec(
+        method="POST",
+        path="/tracking/sites/{siteId}/install-emails",
+        idempotency_required=True,
+    ),
+    "listTrackingSiteSeenEvents": OperationSpec(
+        method="GET", path="/tracking/sites/{siteId}/seen-events"
+    ),
+    "listTrackingSiteAdClicks": OperationSpec(
+        method="GET", path="/tracking/sites/{siteId}/ad-clicks"
+    ),
+    "listTrackingAdAccounts": OperationSpec(method="GET", path="/tracking/ad-accounts"),
+    "createTrackingAdAccountLink": OperationSpec(
+        method="POST", path="/tracking/ad-account-links", idempotency_required=True
+    ),
+    "listTrackingTagManagerContainers": OperationSpec(
+        method="GET", path="/tracking/tag-manager-containers"
     ),
     "listTrackingLinks": OperationSpec(
         method="GET", path="/tracking/links", cursor="query"
@@ -3001,6 +3148,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "assignTrackingTagUser": OperationSpec(
         method="PATCH", path="/tracking/tags/{tagId}/users/{userId}"
+    ),
+    "removeTrackingTagUser": OperationSpec(
+        method="DELETE", path="/tracking/tags/{tagId}/users/{userId}"
     ),
     "listTrackingTagSharedAccounts": OperationSpec(
         method="GET", path="/tracking/tags/{tagId}/shared-accounts"

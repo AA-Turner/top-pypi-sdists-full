@@ -1,6 +1,9 @@
 """Spherical linear interpolation (SLERP)."""
 
+from __future__ import annotations
+
 import numpy as np
+import numpy.typing as npt
 
 from ._axis_angle import check_axis_angle, matrix_from_compact_axis_angle
 from ._matrix import compact_axis_angle_from_matrix
@@ -9,7 +12,9 @@ from ._rotors import check_rotor
 from ._utils import angle_between_vectors
 
 
-def matrix_slerp(start, end, t):
+def matrix_slerp(
+    start: npt.ArrayLike, end: npt.ArrayLike, t: float
+) -> np.ndarray:
     r"""Spherical linear interpolation (SLERP) for rotation matrices.
 
     We compute the difference between two orientations
@@ -54,7 +59,7 @@ def matrix_slerp(start, end, t):
     return np.dot(start, matrix_power(end2start, t))
 
 
-def matrix_power(R, t):
+def matrix_power(R: npt.ArrayLike, t: float) -> np.ndarray:
     r"""Compute power of a rotation matrix with respect to scalar.
 
     .. math::
@@ -78,7 +83,9 @@ def matrix_power(R, t):
     return matrix_from_compact_axis_angle(a * t)
 
 
-def axis_angle_slerp(start, end, t):
+def axis_angle_slerp(
+    start: npt.ArrayLike, end: npt.ArrayLike, t: float
+) -> np.ndarray:
     """Spherical linear interpolation.
 
     Parameters
@@ -120,7 +127,12 @@ def axis_angle_slerp(start, end, t):
     return w1 * start + w2 * end
 
 
-def quaternion_slerp(start, end, t, shortest_path=False):
+def quaternion_slerp(
+    start: npt.ArrayLike,
+    end: npt.ArrayLike,
+    t: float,
+    shortest_path: bool = False,
+) -> np.ndarray:
     """Spherical linear interpolation.
 
     Parameters
@@ -143,6 +155,13 @@ def quaternion_slerp(start, end, t, shortest_path=False):
     q : array, shape (4,)
         Interpolated unit quaternion to represent rotation: (w, x, y, z)
 
+    Raises
+    ------
+    ValueError
+        If the two quaternions are antipodal and ``shortest_path`` is False.
+        Antipodal quaternions describe the same rotation, so the path to
+        interpolate along is not unique.
+
     See Also
     --------
     matrix_slerp :
@@ -162,11 +181,23 @@ def quaternion_slerp(start, end, t, shortest_path=False):
     if shortest_path:
         end = pick_closest_quaternion_impl(end, start)
     angle = angle_between_vectors(start, end)
+    antipodal = np.pi - angle < np.finfo(float).eps
+    if antipodal:
+        raise ValueError(
+            "Cannot interpolate antipodal quaternions with "
+            "shortest_path=False, because the rotation path is not unique. "
+            "Pass shortest_path=True to interpolate along the shorter path."
+        )
     w1, w2 = slerp_weights(angle, t)
     return w1 * start + w2 * end
 
 
-def rotor_slerp(start, end, t, shortest_path=False):
+def rotor_slerp(
+    start: npt.ArrayLike,
+    end: npt.ArrayLike,
+    t: float,
+    shortest_path: bool = False,
+) -> np.ndarray:
     """Spherical linear interpolation.
 
     Parameters
@@ -208,7 +239,7 @@ def rotor_slerp(start, end, t, shortest_path=False):
     return quaternion_slerp(start, end, t, shortest_path)
 
 
-def slerp_weights(angle, t):
+def slerp_weights(angle: float, t: float | npt.ArrayLike) -> float | np.ndarray:
     """Compute weights of start and end for spherical linear interpolation.
 
     Parameters

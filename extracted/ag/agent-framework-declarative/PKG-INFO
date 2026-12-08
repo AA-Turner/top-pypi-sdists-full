@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agent-framework-declarative
-Version: 1.5.1
+Version: 2.0.0
 Summary: Declarative specification support for Microsoft Agent Framework.
 Author-email: Microsoft <af-support@microsoft.com>
 Requires-Python: >=3.11
@@ -14,7 +14,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Typing :: Typed
 License-File: LICENSE
-Requires-Dist: agent-framework-core>=1.25.0,<2
+Requires-Dist: agent-framework-core>=1.27.0,<2
 Requires-Dist: httpx>=0.27,<0.29
 Requires-Dist: httpx2>=2.0.0,<3
 Requires-Dist: powerfx>=0.0.32,<0.0.35; python_version < '3.14'
@@ -67,6 +67,14 @@ agent loading.
 ## Declarative features
 
 The declarative packages provides support for building agents based on a declarative yaml specification.
+
+## Agent loading diagnostics
+
+When workflow agent creation fails, the error log identifies the agent and exception
+type without including the raw exception message, which can contain referenced-file
+content. The raised `DeclarativeWorkflowError` retains the original error details and
+exception cause for application diagnostics. Applications must not expose those details
+to callers who are not authorized to read the referenced configuration.
 
 ## HTTP request client ownership and cookies
 

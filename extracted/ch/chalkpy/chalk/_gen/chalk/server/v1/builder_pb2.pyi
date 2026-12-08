@@ -206,6 +206,14 @@ class VectorEncodingCodec(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VECTOR_ENCODING_CODEC_UNSPECIFIED: _ClassVar[VectorEncodingCodec]
     VECTOR_ENCODING_CODEC_OTLP: _ClassVar[VectorEncodingCodec]
 
+class TelemetryManagementMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TELEMETRY_MANAGEMENT_MODE_UNSPECIFIED: _ClassVar[TelemetryManagementMode]
+    TELEMETRY_MANAGEMENT_MODE_IMPERATIVE: _ClassVar[TelemetryManagementMode]
+    TELEMETRY_MANAGEMENT_MODE_SHADOW: _ClassVar[TelemetryManagementMode]
+    TELEMETRY_MANAGEMENT_MODE_APPLY: _ClassVar[TelemetryManagementMode]
+    TELEMETRY_MANAGEMENT_MODE_CLICKHOUSE_OPERATOR: _ClassVar[TelemetryManagementMode]
+
 SOURCE_MODE_UNSPECIFIED: SourceMode
 SOURCE_MODE_ARCHIVE: SourceMode
 SOURCE_MODE_SOURCELESS: SourceMode
@@ -297,6 +305,11 @@ TELEMETRY_DEPLOYMENT_AVAILABILITY_STATUS_NOT_CONFIGURED: TelemetryDeploymentAvai
 TELEMETRY_DEPLOYMENT_AVAILABILITY_STATUS_SUSPENDED: TelemetryDeploymentAvailabilityStatus
 VECTOR_ENCODING_CODEC_UNSPECIFIED: VectorEncodingCodec
 VECTOR_ENCODING_CODEC_OTLP: VectorEncodingCodec
+TELEMETRY_MANAGEMENT_MODE_UNSPECIFIED: TelemetryManagementMode
+TELEMETRY_MANAGEMENT_MODE_IMPERATIVE: TelemetryManagementMode
+TELEMETRY_MANAGEMENT_MODE_SHADOW: TelemetryManagementMode
+TELEMETRY_MANAGEMENT_MODE_APPLY: TelemetryManagementMode
+TELEMETRY_MANAGEMENT_MODE_CLICKHOUSE_OPERATOR: TelemetryManagementMode
 
 class ActivateDeploymentTarget(_message.Message):
     __slots__ = ("service_kind", "resource_group_name")
@@ -2463,6 +2476,8 @@ class BackgroundPersistenceDeploymentSpecs(_message.Message):
         "cluster_manager_config",
         "autodiscover_key",
         "observability_daemon_scheduling",
+        "chalk_kafka_kerberos_principal",
+        "chalk_kafka_kerberos_service_name",
     )
     COMMON_PERSISTENCE_SPECS_FIELD_NUMBER: _ClassVar[int]
     API_SERVER_HOST_FIELD_NUMBER: _ClassVar[int]
@@ -2482,6 +2497,8 @@ class BackgroundPersistenceDeploymentSpecs(_message.Message):
     CLUSTER_MANAGER_CONFIG_FIELD_NUMBER: _ClassVar[int]
     AUTODISCOVER_KEY_FIELD_NUMBER: _ClassVar[int]
     OBSERVABILITY_DAEMON_SCHEDULING_FIELD_NUMBER: _ClassVar[int]
+    CHALK_KAFKA_KERBEROS_PRINCIPAL_FIELD_NUMBER: _ClassVar[int]
+    CHALK_KAFKA_KERBEROS_SERVICE_NAME_FIELD_NUMBER: _ClassVar[int]
     common_persistence_specs: BackgroundPersistenceCommonSpecs
     api_server_host: str
     kafka_sasl_secret: str
@@ -2500,6 +2517,8 @@ class BackgroundPersistenceDeploymentSpecs(_message.Message):
     cluster_manager_config: ClusterManagerConfig
     autodiscover_key: str
     observability_daemon_scheduling: ObservabilityDaemonSchedulingSpec
+    chalk_kafka_kerberos_principal: str
+    chalk_kafka_kerberos_service_name: str
     def __init__(
         self,
         common_persistence_specs: _Optional[_Union[BackgroundPersistenceCommonSpecs, _Mapping]] = ...,
@@ -2520,6 +2539,8 @@ class BackgroundPersistenceDeploymentSpecs(_message.Message):
         cluster_manager_config: _Optional[_Union[ClusterManagerConfig, _Mapping]] = ...,
         autodiscover_key: _Optional[str] = ...,
         observability_daemon_scheduling: _Optional[_Union[ObservabilityDaemonSchedulingSpec, _Mapping]] = ...,
+        chalk_kafka_kerberos_principal: _Optional[str] = ...,
+        chalk_kafka_kerberos_service_name: _Optional[str] = ...,
     ) -> None: ...
 
 class CreateClusterBackgroundPersistenceResponse(_message.Message):
@@ -3882,6 +3903,7 @@ class TelemetryDeploymentSpec(_message.Message):
         "trace_exports",
         "ai_trace_export",
         "streaming_spec",
+        "management_mode",
     )
     NAMESPACE_FIELD_NUMBER: _ClassVar[int]
     CLICK_HOUSE_FIELD_NUMBER: _ClassVar[int]
@@ -3905,6 +3927,7 @@ class TelemetryDeploymentSpec(_message.Message):
     TRACE_EXPORTS_FIELD_NUMBER: _ClassVar[int]
     AI_TRACE_EXPORT_FIELD_NUMBER: _ClassVar[int]
     STREAMING_SPEC_FIELD_NUMBER: _ClassVar[int]
+    MANAGEMENT_MODE_FIELD_NUMBER: _ClassVar[int]
     namespace: str
     click_house: ClickHouseSpec
     otel: OtelCollectorSpec
@@ -3927,6 +3950,7 @@ class TelemetryDeploymentSpec(_message.Message):
     trace_exports: TraceExportSpec
     ai_trace_export: AiTraceExportSpec
     streaming_spec: VectorSpanStreamingSpec
+    management_mode: TelemetryManagementMode
     def __init__(
         self,
         namespace: _Optional[str] = ...,
@@ -3951,6 +3975,7 @@ class TelemetryDeploymentSpec(_message.Message):
         trace_exports: _Optional[_Union[TraceExportSpec, _Mapping]] = ...,
         ai_trace_export: _Optional[_Union[AiTraceExportSpec, _Mapping]] = ...,
         streaming_spec: _Optional[_Union[VectorSpanStreamingSpec, _Mapping]] = ...,
+        management_mode: _Optional[_Union[TelemetryManagementMode, str]] = ...,
     ) -> None: ...
 
 class TelemetryDeployment(_message.Message):
@@ -4390,6 +4415,49 @@ class ChalkMachineTypeMapping(_message.Message):
         default_fallbacks: _Optional[_Iterable[_Union[ChalkMachineTypeFallback, _Mapping]]] = ...,
         allowed_instance_types: _Optional[_Iterable[_Union[ChalkMachineTypeInstanceOption, _Mapping]]] = ...,
     ) -> None: ...
+
+class ListSqlResourceGroupsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class SqlResourceGroupSizing(_message.Message):
+    __slots__ = ("cpu", "memory", "chalk_machine_type", "instance_type")
+    CPU_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_FIELD_NUMBER: _ClassVar[int]
+    CHALK_MACHINE_TYPE_FIELD_NUMBER: _ClassVar[int]
+    INSTANCE_TYPE_FIELD_NUMBER: _ClassVar[int]
+    cpu: str
+    memory: str
+    chalk_machine_type: str
+    instance_type: str
+    def __init__(
+        self,
+        cpu: _Optional[str] = ...,
+        memory: _Optional[str] = ...,
+        chalk_machine_type: _Optional[str] = ...,
+        instance_type: _Optional[str] = ...,
+    ) -> None: ...
+
+class SqlResourceGroup(_message.Message):
+    __slots__ = ("name", "sync_sizing", "async_sizing")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SYNC_SIZING_FIELD_NUMBER: _ClassVar[int]
+    ASYNC_SIZING_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    sync_sizing: SqlResourceGroupSizing
+    async_sizing: SqlResourceGroupSizing
+    def __init__(
+        self,
+        name: _Optional[str] = ...,
+        sync_sizing: _Optional[_Union[SqlResourceGroupSizing, _Mapping]] = ...,
+        async_sizing: _Optional[_Union[SqlResourceGroupSizing, _Mapping]] = ...,
+    ) -> None: ...
+
+class ListSqlResourceGroupsResponse(_message.Message):
+    __slots__ = ("resource_groups",)
+    RESOURCE_GROUPS_FIELD_NUMBER: _ClassVar[int]
+    resource_groups: _containers.RepeatedCompositeFieldContainer[SqlResourceGroup]
+    def __init__(self, resource_groups: _Optional[_Iterable[_Union[SqlResourceGroup, _Mapping]]] = ...) -> None: ...
 
 class GetAvailableChalkMachineTypesRequest(_message.Message):
     __slots__ = ()
@@ -5478,3 +5546,24 @@ class KerberosServicePrincipal(_message.Message):
     host: str
     service_principal: str
     def __init__(self, host: _Optional[str] = ..., service_principal: _Optional[str] = ...) -> None: ...
+
+class SetTelemetryDeploymentManagementModeRequest(_message.Message):
+    __slots__ = ("telemetry_deployment_id", "management_mode", "release_ownership")
+    TELEMETRY_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    MANAGEMENT_MODE_FIELD_NUMBER: _ClassVar[int]
+    RELEASE_OWNERSHIP_FIELD_NUMBER: _ClassVar[int]
+    telemetry_deployment_id: str
+    management_mode: TelemetryManagementMode
+    release_ownership: bool
+    def __init__(
+        self,
+        telemetry_deployment_id: _Optional[str] = ...,
+        management_mode: _Optional[_Union[TelemetryManagementMode, str]] = ...,
+        release_ownership: bool = ...,
+    ) -> None: ...
+
+class SetTelemetryDeploymentManagementModeResponse(_message.Message):
+    __slots__ = ("deployment",)
+    DEPLOYMENT_FIELD_NUMBER: _ClassVar[int]
+    deployment: TelemetryDeployment
+    def __init__(self, deployment: _Optional[_Union[TelemetryDeployment, _Mapping]] = ...) -> None: ...

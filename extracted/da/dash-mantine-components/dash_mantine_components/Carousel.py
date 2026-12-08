@@ -32,7 +32,7 @@ Keyword arguments:
 - id (string; optional):
     Unique ID to identify this component in Dash callbacks.
 
-- active (number; default 0):
+- active (number; optional):
     The index of the current slide. Read only.  Use initialSlide to
     set the current slide.
 
@@ -142,7 +142,7 @@ Keyword arguments:
     Determines whether gap between slides should be treated as part of
     the slide size, `True` by default.
 
-- initialSlide (number; default 0):
+- initialSlide (number; optional):
     Index of initial slide.
 
 - inset (string | number | dict; optional):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pivot
-Version: 0.13.2
+Version: 0.13.5
 Summary: High-performance Python pipeline tool with automatic code change detection
 Author: Sami Jawhar
 Author-email: Sami Jawhar <sami@metr.org>
@@ -59,6 +59,7 @@ Requires-Dist: ruff>=0.8.0 ; extra == 'dev'
 Requires-Dist: setuptools>=64 ; extra == 'dev'
 Requires-Dist: types-aioboto3[all]>=13.0.0 ; extra == 'dev'
 Requires-Dist: types-psutil>=7.0 ; extra == 'dev'
+Requires-Dist: wrapt>=1.17 ; extra == 'dev'
 Requires-Dist: mkdocs>=1.6.0 ; extra == 'docs'
 Requires-Dist: mkdocs-material>=9.5.0 ; extra == 'docs'
 Requires-Dist: mkdocstrings[python]>=0.26.0 ; extra == 'docs'

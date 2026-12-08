@@ -4,11 +4,14 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ... import routes
+from ....foundation.idempotency import idempotency as idempotency_routes
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
@@ -20,9 +23,71 @@ SCHEMA = "probe.outbox/1"
 #: op of another kind (a newer SDK's) is held in its run's lane, never attempted or dead-lettered.
 #: Why each kind is here, and where it is queued: DESIGN.md.
 CATALOG_MANIFEST = "catalog_manifest"
+#: A note append, edit or checked-out push queued while Probe was unreachable (`op_handlers/note_change.py`).
+NOTE_CHANGE = "note_change"
+#: On a `note_change` dead letter: why it was refused (`note_change.NoteRefusal`, or a 403's code). Such a
+#: letter is never sent again by itself (`auto_retries.get_next_retry_at`): it could apply long after the
+#: person saw it fail and did the change by hand. `probe outbox retry` sends it again.
+NOTE_REFUSAL_KEY = "note_refusal"
+#: An http op that carries its own `idempotency_key` (T9.1, E4): every attempt, the live send's included,
+#: sends that one key. A kind of its own so a drain from before keys holds it in its run's order
+#: instead of sending it unkeyed (`journal/contract.py`). Read both kinds through `is_http_op`.
+KEYED_HTTP = "keyed_http"
+#: A debug log `probe doctor --bundle --send` could not send: the zip in `blobs/`, sent by the drain
+#: (`op_handlers/diagnostic_bundle.py`, outbox T9.23).
+DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
+#: On a `diagnostic_bundle` op: the id of the bundle whose zip is stored, so a retry completes it, never a second.
+BUNDLE_UPLOADED_KEY = "uploaded"
+#: On a dead letter set aside past the server's key life (`errors.KeyExpired`): never retried by itself.
+KEY_EXPIRED_KEY = "key_expired"
+#: An op's `tag` (never sent) for a write a CLI command queued (`decision add`, `queue_failed_write`):
+#: its 403 is about this write, a dead letter naming why, never a parked login (`_send_http_request`).
+COMMAND_WRITE_TAG = "command_write"
+#: An op's `tag` for a write the daemon kept from a jailed command (`daemon/.../handoff`): a command write too.
+HANDOFF_TAG = "daemon_handoff"
+#: On a command write's dead letter: the 403 refusal code of a team setting only an admin changes
+#: (`classify.SETTING_REFUSALS`, `decisions_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
+#: the same 403 would come back until the setting changes. `probe outbox retry` sends it again.
+SETTING_REFUSAL_KEY = "setting_refusal"
+#: On a dead letter set aside because the deferred run it needs was refused (`create_run.RunNeverCreated`): that
+#: run's `local:` ref. Its create landing requeues every letter naming it (`retry_failed(waits_for_run=)`), any run's.
+WAITS_FOR_RUN_KEY = "waits_for_run"
+#: When an attempt of this op first may have reached the server (T9.1, D2; epoch seconds). Never
+#: cleared by an automatic retry: the server's key life runs from that send. On a `note_change` op,
+#: when its latest `note_sent` went (I2).
+FIRST_SENT_KEY = "first_sent_at"
+#: How long after that send the client still counts on the server replaying the key (I4): the server
+#: keeps it `KEY_TTL_SECONDS` from its claim, while the stamp may trail the claim by a slow attempt and
+#: the two clocks differ, so the client gives up an hour sooner.
+KEY_TRUSTED_SECONDS = idempotency_routes.KEY_TTL_SECONDS - 3600
+#: The create of a deferred `run child`/`run fork` (T9.8): it names its parent (`home_of_run`, a `local:` parent)
+#: in fields no `create_run` reader before 0.803 knows, so an older drain holds it in order (plan 1.11) instead of
+#: refusing it for want of a project.
+CHILD_CREATE_KIND = "create_child_run"
 OP_KINDS = frozenset(
-    {"http", "upload", "rejected_http", "create_run", "multipart_upload", CATALOG_MANIFEST}
+    {"http", "upload", "rejected_http", "create_run", "multipart_upload", CATALOG_MANIFEST, NOTE_CHANGE, KEYED_HTTP,
+     DIAGNOSTIC_BUNDLE, CHILD_CREATE_KIND}
 )
+
+
+@dataclass(frozen=True)
+class SentWrite:
+    """A write sent live under the op id and key it is queued with if it falls back (T9.1, D1):
+    `Sender.land` mints both before the send, so the drain's retry replays on the server."""
+
+    op_id: str
+    key: str
+    #: The send may have been stored (`is_possibly_landed`): the op counts it as its first attempt.
+    is_possibly_landed: bool = False
+    #: When it was sent (epoch seconds, taken just before): the op's `first_sent_at` when it may have landed (E18).
+    sent_at: float | None = None
+    #: Its failure, as an op's `last_error` keeps it.
+    error: str | None = None
+
+
+def is_http_op(op: Any) -> bool:
+    """Whether ``op`` is one HTTP request, keyed or not (kind `http` or `keyed_http`)."""
+    return isinstance(op, dict) and op.get("kind") in ("http", KEYED_HTTP)
 DELIVERY_NAMESPACE = "delivery-v1"
 #: Where a client that stamps its credential (#2035) queues, one directory per credential
 #: fingerprint: `<outbox>/credential-v1/<fingerprint>/`. No earlier release looks here, so
@@ -110,7 +175,7 @@ def _is_run_close(op: dict) -> bool:
     writer's lease release, from which the server closes the run (#2041 round 6: a release
     went out ahead of the run's writes queued under another credential; the run read
     completed without them)."""
-    if op.get("kind") != "http":
+    if not is_http_op(op):
         return False
     write = routes.classify(str(op.get("method") or ""), str(op.get("path") or "")).op
     if op.get("method") == "PATCH" and write is routes.WriteOp.RUN_PATCH:
@@ -195,3 +260,20 @@ def delivery_client() -> Any:
     """The class `DELIVERY_CLIENT` names, looked up on every call (a patch on it is seen)."""
     module, _, name = DELIVERY_CLIENT.partition(":")
     return getattr(importlib.import_module(module), name)
+
+
+def is_key_past_life(op: dict) -> bool:
+    """Whether this op's first possibly-landed send is older than the client trusts its key (I4):
+    a resend could then run a second time, so the op is set aside instead."""
+    first_sent = op.get(FIRST_SENT_KEY)
+    if isinstance(first_sent, bool) or not isinstance(first_sent, (int, float)):
+        return False
+    return time.time() - float(first_sent) > KEY_TRUSTED_SECONDS
+
+
+def get_set_aside_text(op_id: object, cause: str) -> str:
+    """Why a write that may have landed is kept and not resent, with what to do FIRST, so no cut of the
+    text (a notice's 200 characters, a dead letter's 300) drops it. A bare `probe outbox retry` skips
+    such a write: only a retry naming its op id sends it."""
+    return (f"may already be in Probe, so not resent ({cause}): check it is not there, then "
+            f"`probe outbox retry {op_id}` sends it, or `probe outbox discard {op_id}`")

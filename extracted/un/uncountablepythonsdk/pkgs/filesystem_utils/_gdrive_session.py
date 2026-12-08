@@ -161,7 +161,7 @@ def upload_file_gdrive(
     file_metadata = {"name": dest_filename, "parents": [dest_folder_id]}
     if not isinstance(src_file, IOBase):
         raise TypeError("GDrive uploads require an IOBase stream")
-    media = MediaIoBaseUpload(src_file, mimetype=mime_type)
+    media = MediaIoBaseUpload(src_file, mimetype=mime_type, resumable=True)
     try:
         gdrive_connection.files().create(
             body=file_metadata, media_body=media, fields="id", supportsAllDrives=True

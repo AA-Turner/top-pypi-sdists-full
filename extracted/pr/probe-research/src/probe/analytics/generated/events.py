@@ -90,8 +90,10 @@ class Event(StrEnum):
     WIZARD_RECORDER_CHANGED = "wizard.recorder_changed"
     #: Session transcripts were switched on or off (`probe capture`, the wizard row,
     #: `--no-capture`): `state` (`on`/`off`), `by` (`SwitchedBy`: person/agent; `app` came from an
-    #: old desktop app), `agents`, `outcome` (`done`/`failed`/`cancelled`). A chosen off, so nobody
-    #: reads it as a fault.
+    #: old desktop app), `agents`, `outcome` (`done`/`failed`/`cancelled`), and `basis` when nobody
+    #: was at the screen: `imported_tap` (an update paired Antigravity because the person's own `agy
+    #: plugin import claude` brought Probe's capture plugin). A chosen off, so nobody reads it as a
+    #: fault.
     CAPTURE_SWITCHED = "capture.switched"
     #: `probe repair` ended (the re-paste menu's Reinstall or repair, `no_service`'s fix, a
     #: terminal): `outcome` (`RepairOutcome`: complete, incomplete, refused), `problems` (how many),
@@ -199,6 +201,12 @@ class Event(StrEnum):
     #: network, extract_failed, bad_version, toml_unreadable, other), `uv_version`, `index` (pypi |
     #: configured). At most one try per 6 h per machine. Confirms the zero-touch fix per machine.
     UPDATES_PRIVATE_UV = "updates.private_uv"
+    #: Probe replaced copies of its Claude Code plugins another agent imported (`agy plugin import
+    #: claude`, `probe.shared.harness.harnesses.antigravity.imported_copies`): `agent`, `trigger`
+    #: (`install`, `update`), `copies` (folders set aside), `kept_files` (the person's own files
+    #: kept beside them) and `outcome` (`replaced`, `stage_failed`, `move_failed`,
+    #: `install_failed`).
+    AGENT_IMPORTED_COPIES_REPLACED = "agent.imported_copies_replaced"
 
     # --- Hosted MCP ---
     #: The hosted MCP's per-tool accounting event (`probe.mcp.delivery.accounting`, its own sender).

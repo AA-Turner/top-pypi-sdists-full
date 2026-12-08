@@ -178,7 +178,7 @@ impl ResponseLimitClientKey {
             .then(|| Self::from_request_args(args))
     }
 
-    fn for_event_http2(args: &RequestArgs) -> Option<Self> {
+    fn for_pooled_http2(args: &RequestArgs) -> Option<Self> {
         let mut key = Self::for_http2(args)?;
         key.runtime = Some(tokio::runtime::Handle::try_current().ok()?.id());
         Some(key)
@@ -186,7 +186,7 @@ impl ResponseLimitClientKey {
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-struct EventUploadClientKey {
+struct PooledClientKey {
     runtime: tokio::runtime::Id,
     auto_decode_gzip: bool,
     proxy_url: Option<[u8; 32]>,
@@ -194,7 +194,7 @@ struct EventUploadClientKey {
     ca_cert_pem: Option<[u8; 32]>,
 }
 
-impl EventUploadClientKey {
+impl PooledClientKey {
     fn from_request_args(args: &RequestArgs) -> Option<Self> {
         let proxy_url = args
             .proxy_config
@@ -280,9 +280,9 @@ pub struct NetworkProviderReqwest {
     shared_client: reqwest::Client,
 }
 
-pub(crate) struct EventUploadTransport {
+pub(crate) struct PooledTransport {
     transport: ReqwestTransport,
-    clients: Mutex<ClientCache<EventUploadClientKey>>,
+    clients: Mutex<ClientCache<PooledClientKey>>,
 }
 
 type Http2OriginKey = (String, Option<tokio::runtime::Id>);
@@ -306,7 +306,7 @@ impl NetworkProviderReqwest {
     }
 }
 
-impl EventUploadTransport {
+impl PooledTransport {
     pub(super) fn new() -> Self {
         Self {
             transport: ReqwestTransport::new(OnceLock::new()),
@@ -322,7 +322,7 @@ impl EventUploadTransport {
                 || {
                     self.transport.get_http2_client(
                         request.args,
-                        ResponseLimitClientKey::for_event_http2(request.args),
+                        ResponseLimitClientKey::for_pooled_http2(request.args),
                     )
                 },
             )
@@ -337,7 +337,7 @@ impl EventUploadTransport {
         if !args.log_event_connection_reuse {
             return ReqwestTransport::build_client(args, false);
         }
-        let Some(key) = EventUploadClientKey::from_request_args(args) else {
+        let Some(key) = PooledClientKey::from_request_args(args) else {
             return ReqwestTransport::build_client(args, false);
         };
         let mut clients = self.clients.lock();
@@ -1177,6 +1177,13 @@ fn is_log_event_endpoint(url: &str) -> bool {
 
 fn is_sdk_exception_endpoint(url: &str) -> bool {
     url_path_has_suffix(url, SDK_EXCEPTION_REUSE_PATH)
+}
+
+pub(in crate::networking) fn should_pool_config_sync(request: NetworkRequest<'_>) -> bool {
+    // Default and redirect-disabled requests already have dedicated clients.
+    !request.redirects_disabled()
+        && (request.args.proxy_config.is_some() || request.args.ca_cert_pem.is_some())
+        && is_config_sync_endpoint(&request.args.url)
 }
 
 fn is_config_sync_endpoint(url: &str) -> bool {

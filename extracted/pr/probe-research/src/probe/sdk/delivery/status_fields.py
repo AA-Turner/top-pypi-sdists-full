@@ -31,6 +31,7 @@ class StatusField(StrEnum):
     TORN = "torn"
     DISCARDED = "discarded"
     DISCARDED_AT = "discarded_at"
+    GENERATION = "generation"
     # Added by `read_status`, never on disk.
     BLOCKED_OLDEST_PENDING = "blocked_oldest_pending"
     BLOCKED_REASON = "blocked_reason"
@@ -70,6 +71,9 @@ class WrittenStatus(TypedDict, total=False):
     #: one; read back as 0 once that day is over (`count_recent_discards`, B-7).
     discarded: int
     discarded_at: str | None
+    #: New on every write of this file: a drain that recounted outside the append lock publishes its count only
+    #: when nothing wrote since (T20).
+    generation: str
 
 
 class QueueStatus(WrittenStatus, total=False):

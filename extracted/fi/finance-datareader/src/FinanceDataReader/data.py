@@ -15,7 +15,7 @@ from FinanceDataReader.nasdaq.listing import (NasdaqStockListing)
 from FinanceDataReader.wikipedia.listing import (WikipediaStockListing)
 from FinanceDataReader.investing.data import (InvestingDailyReader)
 from FinanceDataReader.investing.listing import (InvestingEtfListing)
-from FinanceDataReader.naver.data import (NaverDailyReader)
+from FinanceDataReader.naver.data import (NaverDailyReader, NaverBondReader, NaverMarketIndexReader, is_bond_symbol, is_marketindex_symbol)
 from FinanceDataReader.naver.snap import (NaverSnapReader)
 from FinanceDataReader.naver.listing import (NaverStockListing, NaverEtfListing)
 from FinanceDataReader.fred.data import (FredReader)
@@ -33,7 +33,7 @@ def DataReader(symbol:str, start=None, end=None, exchange=None, data_source=None
 
     usage:
         - fdr.DataReader('KRX:KOSPI', '2020')
-        - fdr.DataReader('ECOS:한국은행기준금리', '1990-01-01')
+        - fdr.DataReader('ECOS:722Y001/0101000', '1990-01-01') # 한국은행 기준금리 (통계표코드/항목코드)
     '''
 
     if data_source or exchange:
@@ -57,6 +57,14 @@ def DataReader(symbol:str, start=None, end=None, exchange=None, data_source=None
 
     source, codes = symbol.split(':') if ':' in symbol else (None, symbol)
 
+    # 국채 수익률 ('KR10YT=RR', 'INVESTING:KR10YT=RR', 'NAVER:KR10YT=RR')
+    if source in (None, 'INVESTING', 'NAVER') and is_bond_symbol(codes):
+        return NaverBondReader(codes, start, end).read()
+
+    # 국내 금 원/g ('KRX:04020000', 'NAVER:M04020000'), 휘발유, 경유 원/L ('NAVER:OIL_GSL', 'NAVER:OIL_LO')
+    if source in ('KRX', 'NAVER') and is_marketindex_symbol(codes, source):
+        return NaverMarketIndexReader(codes, start, end).read()
+
     ## major symbols (data source NOT specified)
     if not source: # source not specified -> stocks
         # 1) major symbols (data source NOT specified)
@@ -79,6 +87,14 @@ def DataReader(symbol:str, start=None, end=None, exchange=None, data_source=None
         # if symbol in krx_index_symbol_map:
         #     symbol = krx_index_symbol_map[symbol]
         #     return KrxIndexReader(symbol, start, end).read()
+
+        # 1-1-1) '^KS200': Yahoo 에 과거 데이터가 없어(당일 시세만 제공) KRX 기준 'KS200' 데이터를 반환합니다
+        # Yahoo 결과와 같은 이름의 'Adj Close' 컬럼을 함께 둡니다 (지수라 Close 와 동일)
+        if symbol == '^KS200':
+            df = KrxIndexReaderCache('ks200', start, end).read()
+            if len(df):
+                df['Adj Close'] = df['Close']
+            return df
 
         # 1-2) yahoo major indices
         yahoo_index_symbol_map = { 
@@ -143,9 +159,8 @@ def SnapDataReader(ticker: str) -> pd.DataFrame:
         - fdr.SnapDataReader('ECOS/KEYSTAT/LIST') # 100대 경제지표 
         - fdr.SnapDataReader('KRX/INDEX/LIST') # KRX 지수목록(KRX index list)
         - fdr.SnapDataReader('KRX/INDEX/STOCK/1001') # 지수구성종목 (1001: 코스피)
-        - fdr.SnapDataReader('NAVER/STOCK/005930/FINSTATE') # 재무제표
-        - fdr.SnapDataReader('NAVER/STOCK/005930/FOREIGN') # 외국인소진율
-        - fdr.SnapDataReader('NAVER/STOCK/005930/INVSTORS') # 투자자별종합매매동향
+        - fdr.SnapDataReader('NAVER/FINSTATE/005930') # 재무제표
+        - fdr.SnapDataReader('NAVER/INVESTORS/005930') # 투자자별종합매매동향
         - fdr.SnapDataReader('DART/CORP_CODES')
     '''
     ticker = ticker.upper()

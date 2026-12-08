@@ -21,7 +21,9 @@ use std::sync::Arc;
 use http::StatusCode;
 use log::debug;
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::Signer;
 use opendal_core::*;
+use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 
 use super::UPYUN_SCHEME;
 use super::config::UpyunConfig;
@@ -131,43 +133,30 @@ impl Builder for UpyunBuilder {
                 .with_context("service", UPYUN_SCHEME)),
         }?;
 
-        let signer = UpyunSigner {
-            operator: operator.clone(),
-            password: password.clone(),
-        };
+        let signer = Signer::new(
+            reqsign_context(),
+            StaticCredentialProvider::new(operator.clone(), password),
+            RequestSigner::new(),
+        );
 
         Ok(UpyunBackend {
             core: Arc::new(UpyunCore {
                 info: ServiceInfo::new(UPYUN_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    create_dir: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_with_cache_control: true,
-                    write_with_content_type: true,
-
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_create_dir(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
                     // https://help.upyun.com/knowledge-base/rest_api/#e5b9b6e8a18ce5bc8fe696ade782b9e7bbade4bca0
-                    write_multi_min_size: Some(1024 * 1024),
-                    write_multi_max_size: Some(50 * 1024 * 1024),
-
-                    delete: true,
-                    rename: true,
-                    copy: true,
-
-                    list: true,
-                    list_with_limit: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                    .with_write_multi_min_size(Some(1024 * 1024))
+                    .with_write_multi_max_size(Some(50 * 1024 * 1024))
+                    .with_delete(true)
+                    .with_rename(true)
+                    .with_copy(true)
+                    .with_list(true),
                 root,
                 operator,
                 bucket: self.config.bucket.clone(),
@@ -197,6 +186,10 @@ impl Service for UpyunBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -291,25 +284,33 @@ impl Service for UpyunBackend {
         let to = to.to_string();
         let source_content_length_hint = args.source_content_length_hint();
 
-        Ok(oio::OneShotCopier::new(async move {
-            let source_size = match source_content_length_hint {
-                Some(size) => size,
-                None => backend
-                    .stat(&ctx, &from, OpStat::default())
-                    .await?
-                    .into_metadata()
-                    .content_length(),
-            };
+        Ok(oio::OneShotCopier::new_with(move || {
+            let backend = backend.clone();
+            let core = core.clone();
+            let ctx = ctx.clone();
+            let from = from.clone();
+            let to = to.clone();
 
-            let resp = core.copy(&ctx, &from, &to).await?;
-            let status = resp.status();
+            async move {
+                let source_size = match source_content_length_hint {
+                    Some(size) => size,
+                    None => backend
+                        .stat(&ctx, &from, OpStat::default())
+                        .await?
+                        .into_metadata()
+                        .content_length(),
+                };
 
-            match status {
-                StatusCode::OK => Ok(MetadataBuilder::file(source_size).build()),
-                _ => Err(parse_error(
-                    ErrorContext::new(ServiceOperation("CopyFile")),
-                    resp,
-                )),
+                let resp = core.copy(&ctx, &from, &to).await?;
+                let status = resp.status();
+
+                match status {
+                    StatusCode::OK => Ok(MetadataBuilder::file(source_size).build()),
+                    _ => Err(parse_error(
+                        ErrorContext::new(ServiceOperation("CopyFile")),
+                        resp,
+                    )),
+                }
             }
         }))
     }
@@ -344,5 +345,87 @@ impl Service for UpyunBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use futures::stream;
+    use http::{Method, Request, Response, StatusCode};
+    use opendal_core::raw::oio::Copy;
+
+    use super::*;
+    use crate::core::constants::{X_UPYUN_FILE_SIZE, X_UPYUN_FILE_TYPE};
+
+    #[derive(Clone, Default)]
+    struct RetryCopyTransport {
+        put_attempts: Arc<AtomicUsize>,
+    }
+
+    impl HttpTransport for RetryCopyTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            if req.method() == Method::HEAD {
+                return Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header(X_UPYUN_FILE_TYPE, "file")
+                    .header(X_UPYUN_FILE_SIZE, "9")
+                    .body(HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(0)))
+                    .unwrap());
+            }
+
+            let attempt = self.put_attempts.fetch_add(1, Ordering::SeqCst);
+            let (status, body) = if attempt == 0 {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    r#"{"code": 50300001, "msg": "temporarily unavailable", "id": "id1"}"#,
+                )
+            } else {
+                (StatusCode::OK, "")
+            };
+            let len = body.len() as u64;
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    stream::iter([Ok(Buffer::from(body))]),
+                    Some(len),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn copy_retries_after_transient_error() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let transport = RetryCopyTransport::default();
+            let backend = UpyunBuilder::default()
+                .bucket("test-bucket")
+                .operator("op")
+                .password("secret")
+                .build()
+                .unwrap();
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(transport.clone()));
+
+            let mut copier = backend
+                .copy(&ctx, "src/测试.txt", "dst/目标.txt", OpCopy::default())
+                .unwrap();
+
+            let first_err = copier
+                .close()
+                .await
+                .expect_err("first attempt must return transient 503");
+            assert!(first_err.is_temporary());
+
+            let meta = copier
+                .close()
+                .await
+                .expect("retry on same OneShotCopier must succeed");
+            assert_eq!(meta.content_length(), 9);
+            assert_eq!(transport.put_attempts.load(Ordering::SeqCst), 2);
+        })
+        .await
+        .expect("test timed out");
     }
 }

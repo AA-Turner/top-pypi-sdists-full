@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: openhands-tools
-Version: 1.66.0
+Version: 1.67.0
 Summary: OpenHands Tools - Runtime tools for AI agents
 Project-URL: Source, https://github.com/OpenHands/software-agent-sdk
 Project-URL: Homepage, https://github.com/OpenHands/software-agent-sdk
@@ -9,12 +9,12 @@ Project-URL: Bug Tracker, https://github.com/OpenHands/software-agent-sdk/issues
 Requires-Python: >=3.12
 Requires-Dist: openhands-sdk
 Requires-Dist: certifi>=2026.10.19
-Requires-Dist: tree-sitter>=0.26.1
+Requires-Dist: tree-sitter>=0.27.0
 Requires-Dist: tree-sitter-bash>=0.23
 Requires-Dist: binaryornot>=0.6.0
 Requires-Dist: cachetools
-Requires-Dist: filelock>=4.3.1
-Requires-Dist: libtmux>=0.67.0
+Requires-Dist: filelock>=4.3.2
+Requires-Dist: libtmux>=0.68.0
 Requires-Dist: psutil>=7.2.2
 Requires-Dist: pydantic>=2.14.4
 Requires-Dist: browser-use>=0.8.0

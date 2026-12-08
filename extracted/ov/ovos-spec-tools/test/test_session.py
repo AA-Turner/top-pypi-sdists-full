@@ -10,6 +10,7 @@ import unittest
 from ovos_spec_tools import (
     DEFAULT_CONVERSE_HANDLERS_CAP, DEFAULT_SESSION_ID, MalformedSession,
     SESSION1_OWNED_FIELDS, SESSION1_REGISTERED_FIELDS, Session)
+from ovos_spec_tools.session import parse_session_payload
 
 
 # --- §2 wire shape ---------------------------------------------------------
@@ -878,6 +879,74 @@ class TestMalformedHandlerSkillId(unittest.TestCase):
 
 
 
+class TestHandlerFieldTypes(unittest.TestCase):
+    """OVOS-SESSION-1 §2 / OVOS-CONVERSE-1 §2.1, §2.2: a wrong-typed field reads as omitted."""
+
+    # 10 ** 400 is a JSON integer that no float holds
+    BAD_ACTIVATED_AT = ("yesterday", {"a": 1}, True, None,
+                        float("nan"), float("inf"), float("-inf"),
+                        10 ** 400, -(10 ** 400))
+
+    def _assert_dropped(self, payload, field, empty):
+        payload = {"session_id": "s1", "lang": "en-US", **payload}
+        with self.assertLogs("ovos_spec_tools.session", level="WARNING") as logs:
+            sess = Session.from_dict(payload)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("`%s`" % field, logs.records[0].getMessage())
+        self.assertEqual(sess.session_id, "s1")
+        self.assertEqual(sess.lang, "en-US")
+        self.assertEqual(getattr(sess, field), empty)
+
+    def test_bad_activated_at_drops_field(self):
+        for field in ("active_handlers", "converse_handlers"):
+            for bad in self.BAD_ACTIVATED_AT:
+                for entry in ({"skill_id": "a", "activated_at": bad},
+                              ["a", bad]):
+                    with self.subTest(field=field, bad=bad, entry=entry):
+                        self._assert_dropped({field: [entry]}, field, [])
+
+    def test_good_activated_at_kept(self):
+        for field in ("active_handlers", "converse_handlers"):
+            sess = Session.from_dict({field: [
+                {"skill_id": "a", "activated_at": 5},
+                {"skill_id": "b", "activated_at": 2.5},
+                ["c", 7]]})
+            self.assertEqual(getattr(sess, field), [
+                {"skill_id": "a", "activated_at": 5},
+                {"skill_id": "b", "activated_at": 2.5},
+                {"skill_id": "c", "activated_at": 7}])
+
+    def test_missing_activated_at_defaults_to_now(self):
+        before = time.time()
+        sess = Session.from_dict({"converse_handlers": [{"skill_id": "a"}, ["b"]]})
+        for entry in sess.converse_handlers:
+            self.assertGreaterEqual(entry["activated_at"], before)
+
+    def test_constructor_raises_on_bad_activated_at(self):
+        with self.assertRaises(MalformedSession):
+            Session(converse_handlers=[{"skill_id": "a", "activated_at": "x"}])
+
+    def test_bad_response_mode_drops_field(self):
+        for bad in ({"skill_id": 5, "expires_at": 10},
+                    {"skill_id": "a", "expires_at": "soon"},
+                    {"skill_id": "a", "expires_at": True},
+                    {"skill_id": "a", "expires_at": float("nan")},
+                    {"skill_id": "a", "expires_at": 10 ** 400}):
+            with self.subTest(bad=bad):
+                self._assert_dropped({"response_mode": bad},
+                                     "response_mode", None)
+
+    def test_good_response_mode_kept(self):
+        for expires_at in (10, 10.5):
+            sess = Session.from_dict({"response_mode": {
+                "skill_id": "a", "expires_at": expires_at}})
+            self.assertEqual(sess.response_mode,
+                             {"skill_id": "a", "expires_at": expires_at})
+        sess = Session.from_dict({"response_mode": {"skill_id": "a"}})
+        self.assertEqual(sess.response_mode,
+                         {"skill_id": "a", "expires_at": -1})
+
+
 class TestPropagateKeepsClass(unittest.TestCase):
     """OVOS-SESSION-1 §4: the derived session is a copy of the same class."""
 
@@ -910,3 +979,45 @@ class TestPropagateKeepsClass(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- §5 finite, UTF-8, parsable payloads -----------------------------------
+
+class TestUnparsablePayload(unittest.TestCase):
+    def test_non_finite_number_is_malformed(self):
+        for constant in ("NaN", "Infinity", "-Infinity", "1e999"):
+            for text in ('{"x":%s}', '{"intent_context":{"k":[%s]}}'):
+                text = text % constant
+                for payload in (text, text.encode()):
+                    with self.subTest(payload=payload):
+                        with self.assertRaises(MalformedSession):
+                            Session.deserialize(payload)
+
+    def test_constant_named_string_round_trips(self):
+        wire = '{"session_id":"s","Infinity":"NaN"}'
+        for payload in (wire, wire.encode()):
+            self.assertEqual(parse_session_payload(payload),
+                             {"session_id": "s", "Infinity": "NaN"})
+            self.assertEqual(Session.deserialize(payload).session_id, "s")
+
+    def test_large_finite_number_is_kept(self):
+        d = parse_session_payload(
+            '{"session_id":"s","big":12345678901234567890,"f":1e308,"g":-1e308}')
+        self.assertEqual(d["big"], 12345678901234567890)
+        self.assertEqual((d["f"], d["g"]), (1e308, -1e308))
+
+    def test_bytes_that_are_not_utf8_are_malformed(self):
+        with self.assertRaises(MalformedSession):
+            Session.deserialize(b"\xff\xfe")
+
+    def test_deep_nesting_never_raises_recursion_error(self):
+        """The depth that the parser refuses differs between interpreters."""
+        n = 100000
+        for deep in ("[" * n + "]" * n, '{"a":' * n + "1" + "}" * n):
+            for payload in (deep, deep.encode()):
+                with self.subTest(deep=deep[:6], kind=type(payload).__name__):
+                    try:
+                        parse_session_payload(payload)
+                    except MalformedSession:
+                        pass
+        self.assertEqual(Session.deserialize('{"session_id":"s"}').session_id, "s")

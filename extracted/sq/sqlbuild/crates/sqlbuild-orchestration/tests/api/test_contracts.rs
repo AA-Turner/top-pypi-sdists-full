@@ -88,6 +88,8 @@ mod test_external_sessions;
 mod test_group_freezes;
 #[path = "test_ingestion_turns.rs"]
 mod test_ingestion_turns;
+#[path = "test_job_plans.rs"]
+mod test_job_plans;
 #[path = "test_location_health.rs"]
 mod test_location_health;
 #[path = "test_location_health_feed.rs"]
@@ -160,6 +162,8 @@ mod test_trigger_upcoming;
 mod test_types;
 #[path = "test_ui_assets.rs"]
 mod test_ui_assets;
+#[path = "test_unreadable_run_listing.rs"]
+mod test_unreadable_run_listing;
 #[path = "test_warehouse_metadata.rs"]
 mod test_warehouse_metadata;
 #[path = "test_worker.rs"]
@@ -178,3 +182,5 @@ mod warehouse_preview_copy_helpers;
 mod warehouse_reconciliation_helpers;
 #[path = "work/helpers.rs"]
 mod work_helpers;
+#[path = "worker_outcomes/helpers.rs"]
+mod worker_outcomes_helpers;

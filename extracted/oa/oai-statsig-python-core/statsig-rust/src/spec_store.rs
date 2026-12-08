@@ -110,7 +110,7 @@ struct ConfigSyncCursor {
 }
 
 impl SpecStoreData {
-    fn protobuf_parse_base(&self) -> ProtobufStoreParseBase<'_> {
+    fn protobuf_parse_base(&self, reuse_layer_map: bool) -> ProtobufStoreParseBase<'_> {
         let mut base = ProtobufStoreParseBase::new(
             &self.snapshot,
             self.spec_decode_stats,
@@ -118,6 +118,7 @@ impl SpecStoreData {
             &self.verified_remote_values,
         );
         base.unavailable = self.partial_hydration().map(|repair| &repair.unavailable);
+        base.reuse_layer_map = reuse_layer_map;
         base.pending_producer_configs = self.partial_blobs().map(|p| p.producer_configs());
         base
     }
@@ -520,6 +521,7 @@ impl SpecStore {
     ) -> SpecStore {
         let output_policy = crate::output_policy::OutputPolicy::from_options(options);
         let _output_scope = output_policy.enter();
+        let enable_dcs_deltas = options.and_then(|options| options.enable_dcs_deltas) == Some(true);
         let mut data_store = None;
         if let Some(options) = options {
             data_store = options.data_store.clone();
@@ -588,7 +590,7 @@ impl SpecStore {
                     .as_deref()
                     .unwrap_or(sdk_key),
             ),
-            enable_dcs_deltas: options.and_then(|options| options.enable_dcs_deltas) == Some(true),
+            enable_dcs_deltas,
             enable_partial_blob_publication: matches!(
                 std::env::var("STATSIG_ENABLE_PARTIAL_BLOB_PUBLICATION").as_deref(),
                 Ok("true" | "1")
@@ -628,6 +630,20 @@ impl SpecStore {
 
     pub(crate) fn readiness_specs_info(&self) -> SpecsInfo {
         self.load_data().readiness_specs_info()
+    }
+
+    pub(crate) fn experiment_to_layer_sha256(&self, cursor: &SpecsInfo) -> Option<[u8; 32]> {
+        if !self.enable_dcs_deltas {
+            return None;
+        }
+        let data = self.load_data();
+        if data.lcut() == 0
+            || Some(data.lcut()) != cursor.lcut
+            || data.checksum() != cursor.checksum.as_deref()
+        {
+            return None;
+        }
+        data.field_checksums.experiment_to_layer_sha256
     }
 
     pub fn get_current_values(&self) -> Option<SpecsResponseFull> {
@@ -821,6 +837,9 @@ impl RemoteValueState {
     }
 }
 
+// This short-lived result carries the prepared checksums inline to avoid
+// another heap allocation on each materialized update.
+#[allow(clippy::large_enum_variant)]
 enum PrepResult {
     HasUpdates {
         values: Box<SpecsResponseFull>,
@@ -833,6 +852,7 @@ enum PrepResult {
     CursorOnly {
         lcut: u64,
         checksum: String,
+        field_checksums: SpecsFieldChecksums,
         response_type: ConfigResponseType,
     },
     Duplicate,
@@ -857,6 +877,7 @@ enum DeserializedSpecs {
     CursorOnly {
         lcut: u64,
         checksum: String,
+        field_checksums: SpecsFieldChecksums,
     },
 }
 
@@ -901,7 +922,9 @@ impl SpecStore {
     ) -> StoreHydrationOptions<'a> {
         let mut options = StoreHydrationOptions::new(&hydration.source_url, self.mmap_project_id)
             .with_sync_trigger(hydration.sync_trigger)
-            .with_session_update_mode(self.preserve_session_update_mode)
+            .with_parse_options(SpecsResponseParseOptions::for_store(
+                self.preserve_session_update_mode,
+            ))
             .with_data_store_capture(
                 self.writable_data_store_for_update(&update.source, &update.data)
                     .is_some(),
@@ -1083,7 +1106,7 @@ impl SpecStore {
         .then(|| {
             PartialBlobRefresh::new(parse_base.partial_blobs().map(|p| p.incomplete.as_ref()))
         });
-        let mut base = parse_base.protobuf_parse_base();
+        let mut base = parse_base.protobuf_parse_base(self.enable_dcs_deltas);
         base.partial_delta = partial.as_ref();
         let options = self.hydration_options(&specs_update, hydration, &parse_base);
         let hydrated = match prepare_protobuf_store_update(
@@ -1162,13 +1185,18 @@ impl SpecStore {
                     PrepResult::NoUpdates
                 }
             }
-            ProtobufUpdate::CursorOnly { lcut, checksum } => {
+            ProtobufUpdate::CursorOnly {
+                lcut,
+                checksum,
+                field_checksums,
+            } => {
                 if cursor_is_stale_or_duplicate(&parse_base, lcut, &checksum) {
                     PrepResult::CurrentValuesNewer
                 } else {
                     PrepResult::CursorOnly {
                         lcut,
                         checksum,
+                        field_checksums,
                         response_type: ConfigResponseType::Delta,
                     }
                 }
@@ -1282,6 +1310,7 @@ impl SpecStore {
             PrepResult::CursorOnly {
                 lcut,
                 checksum,
+                field_checksums,
                 response_type,
             } => {
                 Self::validate_scoped_expected_metadata(
@@ -1292,6 +1321,7 @@ impl SpecStore {
                 self.specs_cursor_update_apply(
                     lcut,
                     checksum,
+                    field_checksums,
                     specs_update.source.clone(),
                     specs_update.source_api.clone(),
                 );
@@ -1558,7 +1588,14 @@ impl SpecStore {
 
                 None
             }
-            Ok((DeserializedSpecs::CursorOnly { lcut, checksum }, _)) => {
+            Ok((
+                DeserializedSpecs::CursorOnly {
+                    lcut,
+                    checksum,
+                    field_checksums,
+                },
+                _,
+            )) => {
                 if cursor_is_stale_or_duplicate(&read_data, lcut, &checksum) {
                     return Ok(PrepResult::CurrentValuesNewer);
                 }
@@ -1566,6 +1603,7 @@ impl SpecStore {
                 return Ok(PrepResult::CursorOnly {
                     lcut,
                     checksum,
+                    field_checksums,
                     response_type: ConfigResponseType::Delta,
                 });
             }
@@ -1755,6 +1793,7 @@ impl SpecStore {
         &self,
         lcut: u64,
         checksum: String,
+        field_checksums: SpecsFieldChecksums,
         source: SpecsSource,
         source_api: Option<String>,
     ) {
@@ -1767,6 +1806,7 @@ impl SpecStore {
             lcut,
             checksum: Some(checksum),
         };
+        next_data.field_checksums = field_checksums;
         self.publish_data(next_data);
     }
 
@@ -1833,7 +1873,7 @@ impl SpecStore {
                     SpecsFormat::Protobuf => {
                         let update = deserialize_protobuf_for_store_with_options(
                             &self.ops_stats,
-                            current_data.protobuf_parse_base(),
+                            current_data.protobuf_parse_base(self.enable_dcs_deltas),
                             next_values.as_mut(),
                             response_data,
                             SpecsResponseParseOptions::for_store(self.preserve_session_update_mode),
@@ -1847,9 +1887,15 @@ impl SpecStore {
                                 field_checksums,
                                 is_delta,
                             }),
-                            ProtobufUpdate::CursorOnly { lcut, checksum } => {
-                                Ok(DeserializedSpecs::CursorOnly { lcut, checksum })
-                            }
+                            ProtobufUpdate::CursorOnly {
+                                lcut,
+                                checksum,
+                                field_checksums,
+                            } => Ok(DeserializedSpecs::CursorOnly {
+                                lcut,
+                                checksum,
+                                field_checksums,
+                            }),
                         }
                     }
                     SpecsFormat::Json => {
@@ -2055,6 +2101,7 @@ impl SpecStore {
             return Some(PrepResult::CursorOnly {
                 lcut: next_values.time,
                 checksum: new_checksum.to_string(),
+                field_checksums: data.field_checksums,
                 response_type: if is_delta {
                     ConfigResponseType::Delta
                 } else {
@@ -2299,7 +2346,7 @@ impl SpecStore {
             ("mmap", "preloaded")
         } else if stats.mmap > 0 {
             ("mixed", "partial_match")
-        } else if InternedStore::has_preloaded_mmap_v2() {
+        } else if InternedStore::has_mapped_specs(self.mmap_project_id) {
             ("owned", "no_match")
         } else {
             ("owned", "spec_preload_unavailable")
@@ -2477,6 +2524,7 @@ impl SpecsUpdateListener for SpecStore {
         self.specs_cursor_update_apply(
             update.lcut,
             update.checksum,
+            data.field_checksums,
             update.source,
             update.source_api,
         );

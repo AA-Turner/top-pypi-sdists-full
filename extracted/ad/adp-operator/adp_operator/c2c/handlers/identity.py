@@ -16,7 +16,7 @@ def handle_identify(
         connection,
         {
             "type": "identify_ack",
-            "service": "adp-operator",
+            "service": "adp_operator",
             "protocol": f"c2c-v{C2C_HANDSHAKE_VERSION}",
             "node_id": node_id,
             "instance_id": instance_id,

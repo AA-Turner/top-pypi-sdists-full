@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from threading import Lock, Timer
+from threading import Lock
 from typing import Any
 
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidHandshake, InvalidStatus
@@ -13,8 +13,11 @@ from azure.containerapps.sandbox._port_forward_helpers import (
     PortForwardError,
     _binary_payload,
     _check_control_message,
-    _connection_options,
     _start_message,
+)
+from azure.containerapps.sandbox._websocket_helpers import (
+    _close_sync_websocket,
+    _connection_options,
     _validate_timeout,
 )
 
@@ -94,25 +97,7 @@ class PortForwardSession:
                 return
             self._closed = True
 
-        deadline = None
-        if self._connection.close_timeout is not None:
-            # A blocked send can hold the protocol lock before close's own timeout.
-            deadline = Timer(self._connection.close_timeout, self._connection.close_socket)
-            deadline.daemon = True
-            try:
-                deadline.start()
-            except RuntimeError:
-                self._connection.close_socket()
-                raise
-        try:
-            self._connection.close()
-        except BaseException:
-            self._connection.close_socket()
-            raise
-        finally:
-            if deadline is not None:
-                deadline.cancel()
-                deadline.join()
+        _close_sync_websocket(self._connection)
 
     def __enter__(self) -> PortForwardSession:
         if self._closed:

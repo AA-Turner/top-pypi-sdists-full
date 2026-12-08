@@ -92,7 +92,7 @@ fn given_operator_changes_when_retried_and_republished_then_facts_and_effective_
             );
             let enable = TriggerChangeRequest {
                 event_id: Uuid::now_v7(),
-                change: TriggerChange::Enable,
+                change: TriggerChange::Enable { resume: None },
                 ..pause.clone()
             };
             for fault in [
@@ -142,7 +142,7 @@ fn given_operator_changes_when_retried_and_republished_then_facts_and_effective_
                     .expect("retry old pause is inert")
             );
             let conflict = TriggerChangeRequest {
-                change: TriggerChange::ResetDefault,
+                change: TriggerChange::ResetDefault { resume: None },
                 ..pause.clone()
             };
             assert!(
@@ -167,7 +167,7 @@ fn given_operator_changes_when_retried_and_republished_then_facts_and_effective_
             );
             let reset = TriggerChangeRequest {
                 event_id: Uuid::now_v7(),
-                change: TriggerChange::ResetDefault,
+                change: TriggerChange::ResetDefault { resume: None },
                 ..pause.clone()
             };
             change_trigger(store, &audit, &reset)
@@ -336,6 +336,7 @@ fn given_a_calendar_with_unprocessed_due_times_when_refreshed_then_due_ticks_sur
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("coalesced run")
+                    .runs
                     .len(),
                 test_case.expected_runs
             );

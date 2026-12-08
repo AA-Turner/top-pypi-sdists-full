@@ -51,6 +51,7 @@ from tkv.runtime.sparse_index import (
     SparseIndexPlan,
     plan_sparse_index,
     score_select,
+    score_workspace_numel,
 )
 from tkv.runtime.sparse_selection import sparse_topk_ids
 
@@ -96,5 +97,6 @@ __all__ = [
     "SparseIndexPlan",
     "plan_sparse_index",
     "score_select",
+    "score_workspace_numel",
     "autotune",
 ]

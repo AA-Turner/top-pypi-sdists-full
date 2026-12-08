@@ -57,7 +57,8 @@ def propagate(
         y is the result of fn(x).
         ycov is the propagated covariance matrix.
         ycov is a matrix, unless y is a number. In that case, ycov is also
-        reduced to a number.
+        reduced to a number. If cov is one-dimensional and the Jacobi matrix is
+        diagonal, ycov is also one-dimensional and holds the diagonal elements.
 
     Notes
     -----
@@ -268,9 +269,7 @@ def _try_reduce_jacobian(jac: NDArray[Any]) -> NDArray[Any]:
     # if jacobian contains only off-diagonal elements
     # that are zero or NaN, we reduce it to diagonal form
     ndv = _nodiag_view(jac)
-    m = np.isnan(ndv)
-    ndv[m] = 0
-    if np.count_nonzero(ndv) == 0:
+    if np.all((ndv == 0) | np.isnan(ndv)):
         return np.diag(jac)
     return jac
 

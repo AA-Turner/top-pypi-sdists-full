@@ -7,12 +7,12 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::category::{Categories, Category, IndexCategories};
-use crate::embed::Model;
+use crate::embed::{Model, data_folder};
 use crate::pack_names::{TransformerMethods, public_module, transformer_methods};
 use crate::python_outline::{self as outline, Callable, ParameterText};
 use crate::search::{
     DIMENSIONS, TAG_ARRAY, TAG_FALSE, TAG_NULL, TAG_OBJECT, TAG_STRING, TAG_TRUE, VECTORS_HEADER,
-    tokens,
+    parse_vectors_map, text_hash, tokens,
 };
 use crate::workflow_role::WorkflowRole;
 use crate::{pack, venv};
@@ -39,7 +39,9 @@ impl CallableKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, clap::ValueEnum,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
     Symbol,
@@ -399,16 +401,44 @@ struct LibraryLayer {
     package: String,
     entries: Vec<Entry>,
     categories: IndexCategories,
+    vectors: Vec<[u8; DIMENSIONS]>,
 }
 
 impl LibraryLayer {
-    fn from_index(index: Index) -> Self {
+    fn from_index(index: Index, vectors: Vec<[u8; DIMENSIONS]>) -> Self {
         Self {
             package: index.package,
             entries: index.entries,
             categories: index.categories,
+            vectors,
         }
     }
+}
+
+/// Returns the companion `.vectors.bin` path beside a sidecar `.json` index file.
+pub(crate) fn sidecar_vectors_path(index_path: &Path) -> PathBuf {
+    index_path.with_extension("vectors.bin")
+}
+
+/// Reads companion sidecar vectors aligned to `entries` by name and text hash, or all zeros when absent.
+fn read_sidecar_vectors(index_path: &Path, entries: &[Entry]) -> Result<Vec<[u8; DIMENSIONS]>> {
+    let mut aligned = vec![[0_u8; DIMENSIONS]; entries.len()];
+    let vectors_path = sidecar_vectors_path(index_path);
+    if !vectors_path.is_file() {
+        return Ok(aligned);
+    }
+    let bytes = std::fs::read(&vectors_path)
+        .with_context(|| format!("cannot read sidecar vectors {}", vectors_path.display()))?;
+    let label = vectors_path.display().to_string();
+    let map = parse_vectors_map(&bytes, &label)?;
+    for (entry, slot) in entries.iter().zip(&mut aligned) {
+        if let Some((hash, vector)) = map.get(entry.name.as_str())
+            && *hash == text_hash(&entry.name, &entry.summary)
+        {
+            *slot = **vector;
+        }
+    }
+    Ok(aligned)
 }
 
 #[derive(Debug)]
@@ -444,18 +474,13 @@ impl Library {
     }
 
     fn effective_layers(&self) -> Vec<usize> {
-        let mut latest_by_package = BTreeMap::new();
-        for (index, layer) in self.layers.iter().enumerate() {
-            latest_by_package.insert(layer.package.as_str(), index);
-        }
-        let mut active: Vec<usize> = latest_by_package.into_values().collect();
-        active.sort_unstable();
-        active
+        (0..self.layers.len()).collect()
     }
 
     fn shadowed_packages(&self) -> BTreeSet<&str> {
         self.layers
             .iter()
+            .filter(|layer| layer.entries.iter().any(|entry| entry.kind == Kind::Symbol))
             .map(|layer| layer.package.as_str())
             .collect()
     }
@@ -624,23 +649,96 @@ fn validate_index(index: &Index, label: &str) -> Result<()> {
 
 /// Load a candidate index without bundled symbols or semantic ranking.
 pub(crate) fn coverage_layer(candidate: &Index) -> Library {
+    let vector_count = candidate.entries.len();
     Library {
         include_bundled: false,
         layers: vec![LibraryLayer {
             package: candidate.package.clone(),
             entries: candidate.entries.clone(),
             categories: candidate.categories.clone(),
+            vectors: vec![[0_u8; DIMENSIONS]; vector_count],
         }],
         embed_mode: EmbedMode::KeywordsOnly,
         model: OnceCell::from(None),
     }
 }
 
-pub(crate) fn load(extra: Option<&Path>) -> Result<Library> {
+/// Expands explicit index files and directories into a deterministic ordered list of `.json` files.
+pub(crate) fn expand_index_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let mut dir_files = Vec::new();
+            for entry in std::fs::read_dir(path)
+                .with_context(|| format!("cannot read index directory {}", path.display()))?
+            {
+                let child = entry?.path();
+                if child.is_file() && child.extension().is_some_and(|ext| ext == "json") {
+                    dir_files.push(child);
+                }
+            }
+            dir_files.sort();
+            files.extend(dir_files);
+        } else {
+            files.push(path.clone());
+        }
+    }
+    Ok(files)
+}
+
+/// Discovers installed sidecar index files or directories from nearest `.xpd/indexes`,
+/// `$XDG_DATA_HOME/xpd/indexes.d`, and `XPD_EXTRA_INDEXES` unless `XPD_NO_EXTRA_INDEXES` is set.
+pub(crate) fn discover_sidecar_paths() -> Vec<PathBuf> {
+    if std::env::var_os("XPD_NO_EXTRA_INDEXES")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        let bound = crate::project::boundary();
+        for dir in cwd
+            .ancestors()
+            .take_while(|dir| bound.as_deref().is_none_or(|root| dir.starts_with(root)))
+        {
+            let local_dir = dir.join(".xpd").join("indexes");
+            if local_dir.is_dir() && !paths.contains(&local_dir) {
+                paths.push(local_dir);
+            }
+        }
+    }
+    if let Ok(data) = data_folder() {
+        let dir = data.join("indexes.d");
+        if dir.is_dir() && !paths.contains(&dir) {
+            paths.push(dir);
+        }
+    }
+    if let Some(raw) = std::env::var_os("XPD_EXTRA_INDEXES") {
+        for path in std::env::split_paths(&raw) {
+            if !path.as_os_str().is_empty()
+                && (path.is_file() || path.is_dir())
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+/// Loads bundled records, auto-discovered sidecar indexes, and explicit `--index` layers.
+pub(crate) fn load_with_discovered(extras: &[PathBuf]) -> Result<Library> {
+    let mut combined = discover_sidecar_paths();
+    combined.extend_from_slice(extras);
+    load(&combined)
+}
+
+pub(crate) fn load(extras: &[PathBuf]) -> Result<Library> {
     let mut layers = Vec::new();
-    if let Some(path) = extra {
-        let index = read_index_file(path)?;
-        layers.push(LibraryLayer::from_index(index));
+    for path in expand_index_paths(extras)? {
+        let index = read_index_file(&path)?;
+        let vectors = read_sidecar_vectors(&path, &index.entries)?;
+        layers.push(LibraryLayer::from_index(index, vectors));
     }
     Ok(Library {
         include_bundled: true,
@@ -1065,6 +1163,16 @@ pub(crate) fn find_with_filters(
                             .map(|(index, score)| (Candidate::Bundled(index), score)),
                     );
                 }
+                for &layer_idx in &active_layers {
+                    meaning.extend(layer_meaning_ranking(
+                        &library.layers[layer_idx],
+                        layer_idx,
+                        &query_vectors[0],
+                        package,
+                        kind,
+                        role,
+                    ));
+                }
                 sort_candidates(library, &mut meaning);
                 ranked = fuse_candidates(library, &ranked, &meaning);
                 prioritize_rule_candidates(
@@ -1092,10 +1200,15 @@ fn collect_candidates(
     role: Option<WorkflowRole>,
 ) -> Matches {
     let mut counts = [0; 3];
+    let mut seen_names = BTreeSet::new();
     Matches::collect(
         ranked
             .into_iter()
             .filter(|&(candidate, _)| {
+                if !seen_names.insert((candidate.kind(library), candidate.name(library).to_owned()))
+                {
+                    return false;
+                }
                 if let Some(wanted_role) = role {
                     let matches_role = match candidate {
                         Candidate::Bundled(index) => {
@@ -1426,6 +1539,44 @@ fn keyword_ranking(query: &str, passes: impl Fn(&Stored) -> bool) -> Vec<(usize,
     ranked
 }
 
+/// Every sidecar layer entry with a non-zero vector, by cosine similarity to `meaning`.
+fn layer_meaning_ranking(
+    layer: &LibraryLayer,
+    layer_idx: usize,
+    meaning: &[f32],
+    package: Option<&str>,
+    kind: Option<Kind>,
+    role: Option<WorkflowRole>,
+) -> Vec<(Candidate, f64)> {
+    layer
+        .entries
+        .iter()
+        .zip(&layer.vectors)
+        .enumerate()
+        .filter(|(_, (entry, _))| {
+            package.is_none_or(|pkg| entry.package == pkg)
+                && kind.is_none_or(|wanted| entry.kind == wanted)
+                && role.is_none_or(|wanted| entry.workflow_role == Some(wanted))
+        })
+        .filter_map(|(entry_idx, (_, vector))| {
+            let (dot, norm) =
+                vector
+                    .iter()
+                    .zip(meaning)
+                    .fold((0.0, 0.0), |(dot, norm), (&v, &m)| {
+                        let v = f32::from(v.cast_signed());
+                        (dot + v * m, norm + v * v)
+                    });
+            (norm > 0.0).then(|| {
+                (
+                    Candidate::Layer(layer_idx, entry_idx),
+                    f64::from(dot / norm.sqrt()),
+                )
+            })
+        })
+        .collect()
+}
+
 /// Every record with a vector, by its cosine similarity to the query's vector, best first.
 fn meaning_ranking(meaning: &[f32], passes: impl Fn(&Stored) -> bool) -> Vec<(usize, f64)> {
     let mut ranked: Vec<_> = VECTORS
@@ -1460,6 +1611,22 @@ pub(crate) fn records_without_vector() -> Vec<&'static str> {
         .collect()
 }
 
+/// Quantizes a float embedding vector into signed 8-bit coordinates scaled to `[-127, 127]`.
+fn quantize_vector(vector: &[f32]) -> [u8; DIMENSIONS] {
+    let largest = vector.iter().fold(f32::EPSILON, |m, v| m.max(v.abs()));
+    let mut out = [0_u8; DIMENSIONS];
+    for (slot, v) in out.iter_mut().zip(vector) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::as_conversions,
+            reason = "clamped and rounded value within -127..=127"
+        )]
+        let byte = (v / largest * 127.0).round().clamp(-127.0, 127.0) as i8;
+        *slot = byte.cast_unsigned();
+    }
+    out
+}
+
 /// Writes the vector of every embedded record to `path`, as build.rs reads it. A record keeps
 /// the vector that this build holds for it. build.rs drops the vector of a record whose text
 /// changed, so only new and changed records are embedded, and a new rule costs one text. Each vector is scaled so its largest value is 127. Search
@@ -1489,16 +1656,7 @@ pub(crate) fn write_vectors(path: &Path) -> Result<()> {
         let vector = embedded
             .next()
             .context("every missing record was embedded")?;
-        let largest = vector.iter().fold(f32::EPSILON, |m, v| m.max(v.abs()));
-        data.extend(vector.iter().map(|v| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::as_conversions,
-                reason = "rounded value within -127..=127"
-            )]
-            let byte = (v / largest * 127.0).round() as i8;
-            byte.cast_unsigned()
-        }));
+        data.extend(quantize_vector(&vector));
     }
     eprintln!(
         "xpd: embedded {} records and kept {}",
@@ -1506,6 +1664,70 @@ pub(crate) fn write_vectors(path: &Path) -> Result<()> {
         RECORDS.len() - missing.len()
     );
     std::fs::write(path, data).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Embeds entries from sidecar index files into a `VECTORS_HEADER` binary table at `output_path`.
+pub(crate) fn write_sidecar_vectors(extras: &[PathBuf], output_path: &Path) -> Result<()> {
+    let mut entries = Vec::new();
+    for index_path in expand_index_paths(extras)? {
+        entries.extend(read_index_file(&index_path)?.entries);
+    }
+    let existing_bytes = if output_path.is_file() {
+        Some(
+            std::fs::read(output_path)
+                .with_context(|| format!("cannot read {}", output_path.display()))?,
+        )
+    } else {
+        None
+    };
+    let label = output_path.display().to_string();
+    let existing = match existing_bytes.as_deref() {
+        Some(bytes) => parse_vectors_map(bytes, &label)?,
+        None => BTreeMap::new(),
+    };
+    let mut aligned: Vec<Option<[u8; DIMENSIONS]>> = Vec::with_capacity(entries.len());
+    let mut missing: Vec<(&str, &str)> = Vec::new();
+    for entry in &entries {
+        let hash = text_hash(&entry.name, &entry.summary);
+        if let Some((stored_hash, vector)) = existing.get(entry.name.as_str())
+            && *stored_hash == hash
+            && vector.iter().any(|&v| v != 0)
+        {
+            aligned.push(Some(**vector));
+        } else {
+            aligned.push(None);
+            missing.push((entry.name.as_str(), entry.summary.as_str()));
+        }
+    }
+    let mut embedded = if missing.is_empty() {
+        Vec::new()
+    } else {
+        let model = Model::open().context("the embedding model is needed to write vectors")?;
+        model.documents(&missing)?
+    }
+    .into_iter();
+    let mut data = VECTORS_HEADER.to_vec();
+    for (entry, cached) in entries.iter().zip(aligned) {
+        let hash = text_hash(&entry.name, &entry.summary);
+        data.extend(u16::try_from(entry.name.len())?.to_le_bytes());
+        data.extend(entry.name.as_bytes());
+        data.extend(hash.to_le_bytes());
+        if let Some(vector) = cached {
+            data.extend(vector);
+        } else {
+            let vector = embedded
+                .next()
+                .context("every missing sidecar record was embedded")?;
+            data.extend(quantize_vector(&vector));
+        }
+    }
+    eprintln!(
+        "xpd: embedded {} sidecar records and kept {}",
+        missing.len(),
+        entries.len() - missing.len()
+    );
+    std::fs::write(output_path, data)
+        .with_context(|| format!("cannot write {}", output_path.display()))
 }
 
 fn rank_score(

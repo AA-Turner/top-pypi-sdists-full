@@ -43,11 +43,10 @@ def get_failure_kind(exc: Exception) -> str:
 
 def _get_proxy_mounts(env: dict) -> dict:
     """httpx's mounts for `env`'s proxy variables, as httpx reads its own environment
-    (`httpx._utils.get_environment_proxies`): lower case first, NO_PROXY hosts go direct."""
-    proxies: dict[str, str] = {}
-    for name, value in sorted(env.items(), key=lambda item: item[0].islower()):
-        if value and name.lower().endswith("_proxy"):
-            proxies[name.lower()[: -len("_proxy")]] = value
+    (`httpx._utils.get_environment_proxies`, by `relay.get_env_proxies`), NO_PROXY hosts going direct."""
+    from probe.sdk.delivery.transport.relay import get_env_proxies
+
+    proxies = get_env_proxies(env)
     mounts: dict[str, str | None] = {}
     for scheme in ("http", "https", "all"):
         url = proxies.get(scheme)

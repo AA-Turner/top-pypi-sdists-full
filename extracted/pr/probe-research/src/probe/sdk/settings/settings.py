@@ -26,9 +26,11 @@ Env vars:
                       `offline` (record with no network, `probe sync` later;
                       see sdk/delivery/offline/offline.py)
   PROBE_INIT_FALLBACK `offline`: when an online probe.init() runs out of its
-                      budget, record offline instead of raising
+                      budget, record offline (`probe sync`) instead of opening
+                      the run deferred in the outbox (T9.8)
   PROBE_INIT_TIMEOUT_SEC  how long probe.init() retries an unreachable or failing
-                      API before raising (default 90; 0 = a few quick retries only)
+                      API before it opens the run deferred, created by the outbox
+                      once Probe answers (default 90; 0 = a few quick retries only)
 
 Config file: $XDG_CONFIG_HOME/probe/config.json (default ~/.config/probe/config.json),
 written by the Probe wizard's sign-in (``npx probe-research``), which captures the token

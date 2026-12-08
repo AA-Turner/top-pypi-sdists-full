@@ -195,6 +195,8 @@ DOMAIN_VERBS: dict[str, str] = {
     "deploy": "creates the version that runs one candidate of a run from the program the run started from; "
     "create would hide that it uploads nothing and answers the version the candidate already has",
     "move": "puts orgs on another version of their plan; the version and its values stay as they are",
+    "comp": "gives an org a plan it does not pay for, until a date an operator sets; update would hide "
+    "who grants it and that it ends",
     "acknowledge": "records which admin has read a submission and keeps the submission; update would hide who read it",
     "install": "writes files on the local machine and creates no server record",
     "uninstall": "removes files the CLI wrote on the local machine; delete would read as a server record",

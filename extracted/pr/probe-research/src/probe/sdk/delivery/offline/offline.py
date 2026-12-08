@@ -9,7 +9,7 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -37,9 +37,11 @@ MANIFEST_NAME = "offline.json"
 MANIFEST_SCHEMA = "probe.offline/1"
 MANIFEST_LOCK_NAME = ".offline.lock"
 LOCAL_PREFIX = "local:"
-#: The journal op kind that opens an offline run. Only offline queues carry it and only
-#: `probe sync` drains them, so no older worker meets it.
+#: The journal op kind that opens a `local:` run: an offline run's (`probe sync` drains it) or a deferred one's
+#: (T9.8, the outbox's drain; an older worker that knows the kind delivers it too, single by its creation key).
 CREATE_KIND = "create_run"
+#: Every kind that opens a `local:` run: `CREATE_KIND`, and a deferred child's, which older drains hold (`ops.py`).
+CREATE_KINDS = frozenset({CREATE_KIND, "create_child_run"})
 #: The manifest field noting the last close queued for the run: status, summary and the handle
 #: (`session_id`) that queued it (`OfflineRun._close_by_another`).
 CLOSE_NOTE_FIELD = "close"
@@ -136,7 +138,8 @@ class OfflineRun(Run):
             current = self._recorded_status()
             if current in _TERMINAL_STATUSES and current != "crashed":
                 return None
-            only_if_running = False
+        # `only_if_running` goes through: the base re-reads the same note, and a guarded finalizer names no end, so
+        # the server never takes it over a close it keeps for the job (I15d).
         data = super().set_status(status, only_if_running=only_if_running, **kw)
         if status in _TERMINAL_STATUSES and getattr(self, "_sends_terminal_status", True):
             self._note_close(status, _one_summary(kw.get("summary_metrics"), kw.get("summary")))
@@ -264,6 +267,9 @@ class OfflineRun(Run):
         return result
 
 
+    def _get_close_notice(self, status: str) -> str:
+        return f"probe: offline run {self.id} closed {status}; it is queued in {self.offline_dir} -- deliver it with `probe sync`"
+
     def _queue_close(self, status: str, summary: dict | None, marker: dict, result: dict) -> None:
         """Queue the run's verdict behind its writes, into ``result``; warns, never raises. A close
         another process queued since (a child `execute()` ran) keeps its verdict, and its summary
@@ -285,11 +291,7 @@ class OfflineRun(Run):
             self._closed_status = status
             self._note_close(status, summary)
             result["finish_queued"] = True
-            print(
-                f"probe: offline run {self.id} closed {status}; it is queued in "
-                f"{self.offline_dir} -- deliver it with `probe sync`",
-                flush=True,
-            )
+            print(self._get_close_notice(status), flush=True)
         except Exception as exc:  # noqa: BLE001 -- see `finish`
             result["finish_queued"] = False
             _diagnostics.warn(
@@ -362,10 +364,14 @@ def open_offline_run(
     if kw.get("project") is FROM_ENV:
         # Resolved now, never queued (D32): `probe sync` files it where it would have gone today.
         kw["project"], kw["experiment"] = run_home.project, run_home.experiment
+
+    def make_body(body: dict) -> dict:
+        return _offline_body(body, started_at=started_at, owner=owner)
+
     if sent is not None:
-        key, body, create, home, skipped = _create_from_sent(kw, sent, sent_body, on_conflict, started_at, owner)
+        key, body, create, home, skipped = _create_from_sent(kw, sent, sent_body, on_conflict, make_body)
     else:
-        key, body, create, home, skipped = _create_from_init(kw, on_conflict, started_at, owner, run_home)
+        key, body, create, home, skipped = _create_from_init(kw, on_conflict, make_body, run_home)
     ref = local_ref(key)
     directory = offline_root(base) / key
     journal = _start_offline_queue(directory, settings, identity, key, ref, started_at, body, home, fallback)
@@ -402,6 +408,13 @@ def attach_offline_run(
     key = ref[len(LOCAL_PREFIX):]
     directory = offline_root(base) / key
     manifest = read_manifest(directory) if key and Path(key).name == key and key != ".." else None
+    if manifest is None:
+        # A run opened while Probe was unreachable (T9.8) queues in the outbox itself.
+        from .deferred import attach_deferred_run
+
+        deferred = attach_deferred_run(ref, settings=settings or resolve_settings(), base=base)
+        if deferred is not None:
+            return deferred
     if manifest is None or manifest.get("run_ref") != ref:
         raise errors.ValidationError(
             f"PROBE_RUN_ID={ref} names an offline run, but there is no offline queue for it in "
@@ -427,7 +440,7 @@ def _read_create(journal: Journal) -> dict | None:
         op = json.loads(first.read_text()) if first is not None else None
     except (OSError, ValueError):
         return None
-    return op.get("create") if isinstance(op, dict) and op.get("kind") == CREATE_KIND else None
+    return op.get("create") if isinstance(op, dict) and op.get("kind") in CREATE_KINDS else None
 
 
 def _check_offline_conflict(kw: dict, sent: dict | None, fallback: bool) -> tuple[str | None, dict]:
@@ -457,15 +470,15 @@ def _check_offline_conflict(kw: dict, sent: dict | None, fallback: bool) -> tupl
 
 
 def _create_from_sent(
-    kw: dict, sent: dict, sent_body: dict, on_conflict: str | None, started_at: str, owner: str
+    kw: dict, sent: dict, sent_body: dict, on_conflict: str | None, make_body: Callable[[dict], dict]
 ) -> tuple[str, dict, dict, dict, list[str]]:
     """The create an online init already SENT: arguments checked, home resolved online. Nothing
     else in `kw` is re-validated (an online-only argument must not turn the fallback into a
-    failure)."""
+    failure). ``make_body`` makes the queued body from the sent one (offline, or deferred)."""
     home = {k: kw.get(k) for k in _HOME_FIELDS}
     skipped: list[str] = []
     key = str(sent_body["creation_key"])
-    body = _offline_body(sent_body, started_at=started_at, owner=owner)
+    body = make_body(sent_body)
     create: dict[str, Any] = {
         "creation_key": key,
         "body": body,
@@ -478,11 +491,14 @@ def _create_from_sent(
 
 
 def _create_from_init(
-    kw: dict, on_conflict: str | None, started_at: str, owner: str, run_home: RunHome
+    kw: dict, on_conflict: str | None, make_body: Callable[[dict], dict], run_home: RunHome,
+    home_of_run: str | None = None,
 ) -> tuple[str, dict, dict, dict, list[str]]:
     """The create built from ``probe.init()``'s keywords, refusing ones an offline run cannot take.
     With no project or experiment named it takes ``run_home`` (`resolve_run_home`, as online;
-    a `FROM_ENV` default), else refuses with the fix."""
+    a `FROM_ENV` default), else refuses with the fix. ``make_body`` makes the queued body (offline, or deferred).
+    ``home_of_run``: a run id (or `local:<key>`) whose home the run takes when its create is delivered (a deferred
+    `run child`/`run fork`, T9.8: the parent's row is not readable while Probe is down)."""
     intent = kw.pop("intent", None)
     skipped = sorted(k for k in _SKIPPED_FIELDS if kw.pop(k, None) is not None)
     home = {k: kw.pop(k, None) for k in _HOME_FIELDS}
@@ -497,9 +513,9 @@ def _create_from_init(
         )
     if home["experiment_name"] is not None and home["question"] is None:
         raise errors.ValidationError("experiment_name only titles an experiment question= creates")
-    if not home["experiment"] and not home["project"]:
+    if not home["experiment"] and not home["project"] and home_of_run is None:
         home["project"], home["experiment"] = run_home.project, run_home.experiment
-    if not home["experiment"] and not home["project"]:
+    if not home["experiment"] and not home["project"] and home_of_run is None:
         # Offline: no daemon pick to wait for and no projects to list; the fix for this case.
         raise build_missing_home_error(is_from_env=run_home.is_from_env)
     # After the home, as online: a session home is only a project, so a group needs the run to name its experiment.
@@ -536,13 +552,15 @@ def _create_from_init(
         stage=_to_offline_stage(create_kw.pop("stage", None)),
     )
     body["creation_key"] = key
-    body = _offline_body(body, started_at=started_at, owner=owner)
+    body = make_body(body)
     create = {
         "creation_key": key,
         "body": body,
         "on_conflict": on_conflict or "error",
         **{k: v for k, v in home.items() if v is not None},
     }
+    if home_of_run is not None:
+        create["home_of_run"] = home_of_run
     return key, body, create, home, skipped
 
 
@@ -587,10 +605,12 @@ def _start_offline_queue(
 
 
 def _open_offline_handle(
-    settings: Settings, journal: Journal, ref: str, key: str, body: dict, started_at: str
+    settings: Settings, journal: Journal, ref: str, key: str, body: dict, started_at: str, *,
+    client: OfflineClient | None = None, run_class: type[OfflineRun] = OfflineRun, liveness_mode: str | None = "offline",
 ) -> OfflineRun:
-    """The OfflineRun the caller writes through, holding the run lock and counted as open."""
-    client = OfflineClient(settings, journal)
+    """The run the caller writes through (``run_class``, over ``client``: an `OfflineClient` on ``journal``
+    by default), holding the run lock and counted as open."""
+    client = client or OfflineClient(settings, journal)
     data = {
         "id": ref,
         "slug": None,
@@ -605,9 +625,9 @@ def _open_offline_handle(
         "experiment_id": None,
         "write_epoch": 1,
         "started_at": body.get("started_at") or started_at,
-        "liveness_mode": "offline",
+        "liveness_mode": liveness_mode,
     }
-    run = OfflineRun(client, data)
+    run = run_class(client, data)
     run._hold_run_lock(process_bound=True)
     from ...run.launch import open_runs as _open_runs
 

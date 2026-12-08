@@ -9,6 +9,7 @@ from yookassa.domain.models.deal import PaymentDealInfo
 from yookassa.domain.models.payment_data.payment_data import PaymentData
 from yookassa.domain.models.payment_data.payment_data_factory import PaymentDataFactory
 from yookassa.domain.models.payment_data.payment_order.payment_order import PaymentOrder
+from yookassa.domain.models.payment_data.payment_order.payment_order_class_map import PaymentOrderClassMap
 from yookassa.domain.models.payment_data.payment_order.payment_order_factory import PaymentOrderFactory
 from yookassa.domain.models.payment_data.recipient import Recipient
 from yookassa.domain.models.payment_data.request.airline import Airline
@@ -540,6 +541,12 @@ class PaymentRequest(RequestObject):
         :type value: PaymentOrder
         """
         if isinstance(value, dict):
+            if 'type' not in value:
+                raise ValueError('Parameter type not specified in PaymentOrderFactory.create()')
+            if value['type'] not in PaymentOrderClassMap().request:
+                raise ValueError(
+                    "Invalid value for `type` in PaymentOrderFactory.create(): `{}`".format(value['type'])
+                )
             self.__payment_order = PaymentOrderFactory().create(value, self.context())
         elif isinstance(value, PaymentOrder):
             self.__payment_order = value

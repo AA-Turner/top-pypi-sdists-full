@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pydata-sphinx-theme
-Version: 0.24.0
+Version: 0.25.0
 Summary: Bootstrap-based Sphinx theme from the PyData community
 Maintainer-Email: Joris Van den Bossche <jorisvandenbossche@gmail.com>
 License-File: LICENSE
@@ -41,7 +41,7 @@ Requires-Dist: matplotlib; extra == "doc"
 Requires-Dist: numpy; extra == "doc"
 Requires-Dist: xarray; extra == "doc"
 Requires-Dist: sphinx-copybutton; extra == "doc"
-Requires-Dist: sphinx-design; extra == "doc"
+Requires-Dist: sphinx-design>=0.8; extra == "doc"
 Requires-Dist: sphinx-togglebutton; extra == "doc"
 Requires-Dist: jupyterlite-sphinx; extra == "doc"
 Requires-Dist: sphinxcontrib-mermaid; extra == "doc"
@@ -66,7 +66,7 @@ Requires-Dist: pytest-cov; extra == "test"
 Requires-Dist: pytest-regressions; extra == "test"
 Requires-Dist: sphinx[test]; extra == "test"
 Requires-Dist: pytest-playwright; extra == "test"
-Requires-Dist: playwright==1.63.0; extra == "test"
+Requires-Dist: playwright==1.64.1; extra == "test"
 Requires-Dist: typing-extensions; extra == "test"
 Provides-Extra: a11y
 Requires-Dist: pydata-sphinx-theme[test]; extra == "a11y"

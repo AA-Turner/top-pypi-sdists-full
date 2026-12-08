@@ -48,29 +48,42 @@ const TAG: &str = stringify!(NetworkClient);
 enum RequestTransport {
     Provider(Weak<dyn NetworkProvider>),
     #[cfg(not(feature = "custom_network_provider"))]
+    PooledConfigSync(Weak<dyn NetworkProvider>),
+    #[cfg(not(feature = "custom_network_provider"))]
     PooledEventUpload,
     #[cfg(not(feature = "custom_network_provider"))]
     FreshEventUpload(Weak<super::providers::net_provider_reqwest::NetworkProviderReqwest>),
 }
 
 impl RequestTransport {
-    fn does_not_follow_redirects(&self) -> bool {
+    fn provider(&self) -> Option<Arc<dyn NetworkProvider>> {
         match self {
-            Self::Provider(provider) => provider
-                .upgrade()
-                .is_some_and(|p| p.does_not_follow_redirects()),
+            Self::Provider(provider) => provider.upgrade(),
             #[cfg(not(feature = "custom_network_provider"))]
-            _ => false,
+            Self::PooledConfigSync(provider) => provider.upgrade(),
+            #[cfg(not(feature = "custom_network_provider"))]
+            _ => None,
         }
+    }
+
+    fn does_not_follow_redirects(&self) -> bool {
+        self.provider()
+            .is_some_and(|p| p.does_not_follow_redirects())
     }
 
     async fn send(&self, request: NetworkRequest<'_>) -> Option<(Response, bool, bool)> {
         let provider = match self {
             Self::Provider(provider) => provider.upgrade()?,
             #[cfg(not(feature = "custom_network_provider"))]
-            Self::PooledEventUpload => {
+            Self::PooledConfigSync(provider)
+                if !super::providers::net_provider_reqwest::should_pool_config_sync(request) =>
+            {
+                provider.upgrade()?
+            }
+            #[cfg(not(feature = "custom_network_provider"))]
+            Self::PooledConfigSync(_) | Self::PooledEventUpload => {
                 return Some(
-                    super::providers::get_event_upload_transport()
+                    super::providers::get_pooled_transport()
                         .send(request)
                         .await
                         .into_parts(),
@@ -137,13 +150,9 @@ pub struct NetworkClient {
 
 impl NetworkClient {
     pub(crate) fn supports_response_headers_without_redirects(&self) -> bool {
-        match &self.transport {
-            RequestTransport::Provider(provider) => provider
-                .upgrade()
-                .is_some_and(|p| p.supports_response_headers_without_redirects()),
-            #[cfg(not(feature = "custom_network_provider"))]
-            _ => false,
-        }
+        self.transport
+            .provider()
+            .is_some_and(|p| p.supports_response_headers_without_redirects())
     }
 
     #[cfg(test)]
@@ -158,6 +167,10 @@ impl NetworkClient {
         options: Option<&StatsigOptions>,
     ) -> Self {
         Self::new_with_transport(sdk_key, headers, options, || {
+            #[cfg(not(feature = "custom_network_provider"))]
+            if options.is_some_and(|opts| opts.log_event_connection_reuse == Some(true)) {
+                return RequestTransport::PooledConfigSync(get_network_provider());
+            }
             RequestTransport::Provider(get_network_provider())
         })
     }

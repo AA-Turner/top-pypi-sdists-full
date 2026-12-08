@@ -60,27 +60,28 @@ class BusinessProcessEndpoint:
         self.operator_name = config["name"]
         self.operator_class = _RemoteOperatorClass(self.descriptor)
         source = Path(config["module_file"]).expanduser().resolve()
-        self._staging = None
+        self._staging = tempfile.TemporaryDirectory(
+            prefix="c2c-operator-process-"
+        )
+        self.working_directory = Path(self._staging.name)
         module_file = source
         if config.get("generation_isolated_workspace", True):
-            self._staging = tempfile.TemporaryDirectory(
-                prefix="c2c-operator-process-"
-            )
-            staged_root = Path(self._staging.name) / source.parent.name
             shutil.copytree(
                 source.parent,
-                staged_root,
+                self.working_directory,
                 ignore=shutil.ignore_patterns(
                     "__pycache__", "*.pyc", ".git", ".c2c-env"
                 ),
+                dirs_exist_ok=True,
             )
-            module_file = staged_root / source.name
-            extract_operator_frontend(
-                module_file, staged_root, config["name"]
-            )
+            module_file = self.working_directory / source.name
+        extract_operator_frontend(
+            module_file, self.working_directory, config["name"]
+        )
         self.config = {
             **config,
             "module_file": str(module_file),
+            "working_directory": str(self.working_directory),
             "module_name": (
                 f"{config['module_name']}.__process_{self.instance_id}"
             ),
@@ -201,6 +202,7 @@ class BusinessProcessEndpoint:
             return
 
     def _register(self) -> None:
+        runtime_info = self.get_runtime_info()
         self.parent_runtime.registry.register_internal_peer(
             self.instance_id,
             {
@@ -210,6 +212,9 @@ class BusinessProcessEndpoint:
                 "port": self.port,
                 "started_at": self.started_at,
                 "connection_count": self.connection_count,
+                "running_tasks": runtime_info.get("running_tasks", 0),
+                "run_started_at": runtime_info.get("run_started_at"),
+                "run_finished_at": runtime_info.get("run_finished_at"),
             },
         )
 
@@ -347,42 +352,42 @@ class BusinessProcessEndpoint:
                         "session": True,
                         "peers": peers,
                     })
-                    previous_timeout = connection.gettimeout()
-                    connection.settimeout(5)
-                    try:
-                        while True:
-                            response = read_json_response_line(connection)
-                            if response.get("type") != "generation_parent_request":
-                                break
-                            request_id = response.get("request_id")
-                            command = response.get("command")
-                            if command == "topology_route_lookup":
-                                routes = C2CNodeTransport(
-                                    self.parent_runtime,
-                                    self._startup_cancel.is_set,
-                                )._topology_route_group(
-                                    response.get("target_identifier")
-                                )
-                                control_response = {
-                                    "type": "generation_parent_response",
-                                    "request_id": request_id,
-                                    "status": (
-                                        "ok" if routes is not None
-                                        else "unavailable"
-                                    ),
-                                    "routes": routes or [],
-                                    "complete": routes is not None,
-                                }
-                            else:
-                                control_response = {
-                                    "type": "generation_parent_response",
-                                    "request_id": request_id,
-                                    "status": "unsupported",
-                                    "error": f"不支持的父层控制指令: {command}",
-                                }
-                            send_json(connection, control_response)
-                    finally:
-                        connection.settimeout(previous_timeout)
+                    while True:
+                        response = read_json_response_line(connection)
+                        if response.get("type") == "generation_parent_event":
+                            self._receive_generation_event(
+                                response.get("envelope")
+                            )
+                            continue
+                        if response.get("type") != "generation_parent_request":
+                            break
+                        request_id = response.get("request_id")
+                        command = response.get("command")
+                        if command == "topology_route_lookup":
+                            routes = C2CNodeTransport(
+                                self.parent_runtime,
+                                self._startup_cancel.is_set,
+                            )._topology_route_group(
+                                response.get("target_identifier")
+                            )
+                            control_response = {
+                                "type": "generation_parent_response",
+                                "request_id": request_id,
+                                "status": (
+                                    "ok" if routes is not None
+                                    else "unavailable"
+                                ),
+                                "routes": routes or [],
+                                "complete": routes is not None,
+                            }
+                        else:
+                            control_response = {
+                                "type": "generation_parent_response",
+                                "request_id": request_id,
+                                "status": "unsupported",
+                                "error": f"不支持的父层控制指令: {command}",
+                            }
+                        send_json(connection, control_response)
                     if (
                         response.get("type")
                         != "generation_parent_sync_ack"
@@ -397,7 +402,21 @@ class BusinessProcessEndpoint:
                             directory_changed = runtime_info.get(
                                 "remote_services"
                             ) != self._runtime_info.get("remote_services")
+                            execution_changed = any(
+                                runtime_info.get(key)
+                                != self._runtime_info.get(key)
+                                for key in (
+                                    "running_tasks",
+                                    "run_started_at",
+                                    "run_finished_at",
+                                )
+                            )
                             self._runtime_info = runtime_info
+                        if execution_changed:
+                            self._activity_changed()
+                            on_change = self._on_change
+                            if on_change is not None:
+                                on_change(self)
                         if directory_changed:
                             logging.info(
                                 "[Bridge目录] Generation 回传远端目录: "
@@ -421,6 +440,41 @@ class BusinessProcessEndpoint:
             on_change = self._on_change
         if on_change is not None:
             on_change(self)
+
+    def _receive_generation_event(self, envelope) -> None:
+        event = (
+            envelope.get("event") if isinstance(envelope, dict) else None
+        )
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("node_id") != self.node_id
+            or envelope.get("sender_instance_id") != self.instance_id
+            or not isinstance(event, dict)
+        ):
+            logging.warning(
+                "[事件] 忽略来源身份无效的 Generation 事件: "
+                "node_id=%s instance_id=%s",
+                self.node_id,
+                self.instance_id,
+            )
+            return
+        try:
+            self.parent_runtime.event_bus.receive(
+                {
+                    **envelope,
+                    "sender_node_id": self.node_id,
+                    "sender_instance_id": self.instance_id,
+                },
+                mark_received=False,
+            )
+        except (TypeError, ValueError):
+            logging.warning(
+                "[事件] 忽略格式无效的 Generation 事件: "
+                "node_id=%s instance_id=%s",
+                self.node_id,
+                self.instance_id,
+                exc_info=True,
+            )
 
     def disconnect(self) -> None:
         with self._connection_lock:
@@ -610,7 +664,8 @@ def _business_process_main(
         from adp_operator.c2c.node_context import C2CNodeContext
         from adp_operator.c2c.connection import C2CConnectionContext
 
-        os.chdir(Path(config["module_file"]).parent)
+        working_directory = Path(config["working_directory"])
+        os.chdir(working_directory)
         package_path = config.get("generation_package_path")
         if isinstance(package_path, str) and Path(package_path).is_dir():
             sys.path.insert(0, package_path)
@@ -628,7 +683,7 @@ def _business_process_main(
             node_id,
         )
         executor.operator_config = config
-        executor.working_directory = Path(config["module_file"]).parent
+        executor.working_directory = working_directory
         def start_business_thread(
             runtime_self, target, *, args=(), kwargs=None,
             name=None, daemon=True,
@@ -671,7 +726,6 @@ def _business_process_main(
             "instance_id": parent_instance_id,
             "started_at": parent_started_at,
             "last_seen": time.time(),
-            "internal_parent": True,
         })
         parent_context = C2CConnectionContext(
             "127.0.0.1", parent_port, client=runtime,

@@ -186,6 +186,17 @@ class ReceiptRequestBuilder(object):
         self.__request.additional_user_props = value
         return self
 
+    def set_fiscalization_process_options(self, value):
+        """
+        Устанавливает fiscalization_process_options модели ReceiptRequestBuilder.
+
+        :param value: fiscalization_process_options модели ReceiptRequestBuilder.
+        :type value: FiscalizationProcessOptions
+        :rtype: ReceiptRequestBuilder
+        """
+        self.__request.fiscalization_process_options = value
+        return self
+
     def build(self):
         """
         Возвращает request модели ReceiptRequestBuilder.

@@ -1,4 +1,4 @@
-"""Portable (non-CDP) perception for Firefox: Playwright's AI snapshot
+"""Portable (non-CDP) perception for Firefox/WebKit: Playwright's AI snapshot
 plus ``aria-ref`` locators, emitted as the same ``AxNode`` / ``FrameForest``
 structures the Chrome CDP path produces.
 

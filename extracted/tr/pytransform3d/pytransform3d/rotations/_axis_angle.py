@@ -1,16 +1,19 @@
 """Axis-angle representation."""
 
+from __future__ import annotations
+
 import math
 
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._angle import norm_angle
-from ._constants import eps
+from ._constants import numerical_tolerance
 from ._utils import norm_vector, perpendicular_to_vector
 
 
-def check_axis_angle(a):
+def check_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Input validation of axis-angle representation.
 
     Parameters
@@ -32,12 +35,12 @@ def check_axis_angle(a):
     if a.ndim != 1 or a.shape[0] != 4:
         raise ValueError(
             "Expected axis and angle in array with shape (4,), "
-            "got array-like object with shape %s" % (a.shape,)
+            f"got array-like object with shape {a.shape}"
         )
     return norm_axis_angle(a)
 
 
-def check_compact_axis_angle(a):
+def check_compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Input validation of compact axis-angle representation.
 
     Parameters
@@ -59,12 +62,12 @@ def check_compact_axis_angle(a):
     if a.ndim != 1 or a.shape[0] != 3:
         raise ValueError(
             "Expected axis and angle in array with shape (3,), "
-            "got array-like object with shape %s" % (a.shape,)
+            f"got array-like object with shape {a.shape}"
         )
     return norm_compact_axis_angle(a)
 
 
-def norm_axis_angle(a):
+def norm_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Normalize axis-angle representation.
 
     Parameters
@@ -102,7 +105,7 @@ def norm_axis_angle(a):
     return res
 
 
-def norm_compact_axis_angle(a):
+def norm_compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Normalize compact axis-angle representation.
 
     Parameters
@@ -123,7 +126,9 @@ def norm_compact_axis_angle(a):
     return axis * norm_angle(angle)
 
 
-def compact_axis_angle_near_pi(a, tolerance=1e-6):
+def compact_axis_angle_near_pi(
+    a: npt.ArrayLike, tolerance: float = 1e-6
+) -> bool:
     r"""Check if angle of compact axis-angle representation is near pi.
 
     When the angle :math:`\theta = \pi`, both :math:`\hat{\boldsymbol{\omega}}`
@@ -147,7 +152,9 @@ def compact_axis_angle_near_pi(a, tolerance=1e-6):
     return abs(theta - np.pi) < tolerance
 
 
-def assert_axis_angle_equal(a1, a2, *args, **kwargs):
+def assert_axis_angle_equal(
+    a1: npt.ArrayLike, a2: npt.ArrayLike, *args, **kwargs
+):
     """Raise an assertion if two axis-angle are not approximately equal.
 
     Usually we assume that the rotation axis is normalized to length 1 and
@@ -181,7 +188,9 @@ def assert_axis_angle_equal(a1, a2, *args, **kwargs):
     assert_array_almost_equal(a1, a2, *args, **kwargs)
 
 
-def assert_compact_axis_angle_equal(a1, a2, *args, **kwargs):
+def assert_compact_axis_angle_equal(
+    a1: npt.ArrayLike, a2: npt.ArrayLike, *args, **kwargs
+):
     """Raise an assertion if two axis-angle are not approximately equal.
 
     Usually we assume that the angle is within [0, pi). However, this function
@@ -219,7 +228,9 @@ def assert_compact_axis_angle_equal(a1, a2, *args, **kwargs):
     assert_array_almost_equal(a1, a2, *args, **kwargs)
 
 
-def axis_angle_from_two_directions(a, b):
+def axis_angle_from_two_directions(
+    a: npt.ArrayLike, b: npt.ArrayLike
+) -> np.ndarray:
     """Compute axis-angle representation from two direction vectors.
 
     The rotation will transform direction vector a to direction vector b.
@@ -245,7 +256,7 @@ def axis_angle_from_two_directions(a, b):
     axis = np.cross(a, b)
     sin_angle = np.linalg.norm(axis)
     cos_angle = a.dot(b)
-    if abs(-1.0 - cos_angle) < eps:
+    if abs(-1.0 - cos_angle) < numerical_tolerance:
         # For 180 degree rotations we have an infinite number of solutions,
         # but we have to pick one axis.
         axis = perpendicular_to_vector(a)
@@ -256,7 +267,7 @@ def axis_angle_from_two_directions(a, b):
     return norm_axis_angle(aa)
 
 
-def matrix_from_axis_angle(a):
+def matrix_from_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     r"""Compute rotation matrix from axis-angle.
 
     This is called exponential map or Rodrigues' formula.
@@ -312,7 +323,7 @@ def matrix_from_axis_angle(a):
     return R
 
 
-def matrix_from_compact_axis_angle(a):
+def matrix_from_compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     r"""Compute rotation matrix from compact axis-angle.
 
     This is called exponential map or Rodrigues' formula.
@@ -346,7 +357,7 @@ def matrix_from_compact_axis_angle(a):
     return matrix_from_axis_angle(a)
 
 
-def axis_angle_from_compact_axis_angle(a):
+def axis_angle_from_compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Compute axis-angle from compact axis-angle representation.
 
     We usually assume active rotations.
@@ -372,7 +383,7 @@ def axis_angle_from_compact_axis_angle(a):
     return np.hstack((axis, (angle,)))
 
 
-def compact_axis_angle(a):
+def compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     r"""Compute 3-dimensional axis-angle from a 4-dimensional one.
 
     In the 3-dimensional axis-angle representation, the 4th dimension (the
@@ -398,7 +409,7 @@ def compact_axis_angle(a):
     return a[:3] * a[3]
 
 
-def quaternion_from_axis_angle(a):
+def quaternion_from_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Compute quaternion from axis-angle.
 
     This operation is called exponential map.
@@ -424,7 +435,7 @@ def quaternion_from_axis_angle(a):
     return q
 
 
-def quaternion_from_compact_axis_angle(a):
+def quaternion_from_compact_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     """Compute quaternion from compact axis-angle (exponential map).
 
     We usually assume active rotations.
@@ -443,7 +454,7 @@ def quaternion_from_compact_axis_angle(a):
     return quaternion_from_axis_angle(a)
 
 
-def mrp_from_axis_angle(a):
+def mrp_from_axis_angle(a: npt.ArrayLike) -> np.ndarray:
     r"""Compute modified Rodrigues parameters from axis-angle representation.
 
     .. math::

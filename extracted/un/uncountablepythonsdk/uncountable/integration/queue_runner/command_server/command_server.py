@@ -63,6 +63,7 @@ async def serve(
     command_queue: CommandQueue,
     datastore: Datastore,
     scheduler_stopped: asyncio.Event,
+    job_processes_exited: asyncio.Event,
 ) -> None:
     server = grpc_aio.server()
 
@@ -241,5 +242,5 @@ async def serve(
     server.add_insecure_port(listen_addr)
 
     await server.start()
-    await scheduler_stopped.wait()
+    await job_processes_exited.wait()
     await server.stop(COMMAND_SERVER_STOP_GRACE_SECS)

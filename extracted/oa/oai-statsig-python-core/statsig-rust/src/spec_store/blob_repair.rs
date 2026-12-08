@@ -446,7 +446,9 @@ impl SpecStore {
     ) -> Result<(), StatsigErr> {
         let options = StoreHydrationOptions::new(&hydration.source_url, self.mmap_project_id)
             .with_sync_trigger(hydration.sync_trigger)
-            .with_session_update_mode(self.preserve_session_update_mode);
+            .with_parse_options(SpecsResponseParseOptions::for_store(
+                self.preserve_session_update_mode,
+            ));
         let repaired = repair_pending_blob_configs(
             &hydration.hydrator,
             options,

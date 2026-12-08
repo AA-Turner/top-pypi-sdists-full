@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.get_public_app_by_custom_path_response_200_extra_perms import (
         GetPublicAppByCustomPathResponse200ExtraPerms,
     )
+    from ..models.get_public_app_by_custom_path_response_200_icon import GetPublicAppByCustomPathResponse200Icon
     from ..models.get_public_app_by_custom_path_response_200_policy import GetPublicAppByCustomPathResponse200Policy
 
 
@@ -39,6 +40,13 @@ class GetPublicAppByCustomPathResponse200:
         custom_path (Union[Unset, str]):
         bundle_secret (Union[Unset, str]):
         labels (Union[Unset, List[str]]):
+        icon (Union[Unset, GetPublicAppByCustomPathResponse200Icon]): The icon an app's author picks: a Lucide icon on a
+            color, or an uploaded image.
+            An image carries `src` where the image itself is sent or read whole (create, update,
+            the full get) and `hash` where it is not (the app list, the lite get): the image is
+            then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+            set the image the app stores under it: setting a Lucide icon keeps the stored image,
+            and removing the icon (`null`) deletes it.
     """
 
     id: int
@@ -56,6 +64,7 @@ class GetPublicAppByCustomPathResponse200:
     custom_path: Union[Unset, str] = UNSET
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
+    icon: Union[Unset, "GetPublicAppByCustomPathResponse200Icon"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -82,6 +91,10 @@ class GetPublicAppByCustomPathResponse200:
         if not isinstance(self.labels, Unset):
             labels = self.labels
 
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -106,6 +119,8 @@ class GetPublicAppByCustomPathResponse200:
             field_dict["bundle_secret"] = bundle_secret
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if icon is not UNSET:
+            field_dict["icon"] = icon
 
         return field_dict
 
@@ -114,6 +129,7 @@ class GetPublicAppByCustomPathResponse200:
         from ..models.get_public_app_by_custom_path_response_200_extra_perms import (
             GetPublicAppByCustomPathResponse200ExtraPerms,
         )
+        from ..models.get_public_app_by_custom_path_response_200_icon import GetPublicAppByCustomPathResponse200Icon
         from ..models.get_public_app_by_custom_path_response_200_policy import GetPublicAppByCustomPathResponse200Policy
 
         d = src_dict.copy()
@@ -147,6 +163,13 @@ class GetPublicAppByCustomPathResponse200:
 
         labels = cast(List[str], d.pop("labels", UNSET))
 
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, GetPublicAppByCustomPathResponse200Icon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = GetPublicAppByCustomPathResponse200Icon.from_dict(_icon)
+
         get_public_app_by_custom_path_response_200 = cls(
             id=id,
             workspace_id=workspace_id,
@@ -163,6 +186,7 @@ class GetPublicAppByCustomPathResponse200:
             custom_path=custom_path,
             bundle_secret=bundle_secret,
             labels=labels,
+            icon=icon,
         )
 
         get_public_app_by_custom_path_response_200.additional_properties = d

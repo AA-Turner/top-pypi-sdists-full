@@ -1,5 +1,43 @@
 use super::*;
 
+#[test]
+fn publication_rejects_incompatible_pointer_formats() {
+    let directory = tempfile::tempdir().unwrap();
+    let manifest_path = directory.path().join("manifest.json");
+    let (path, file) = artifact(directory.path());
+    write_mmap_manifest(&manifest_path, &file).unwrap();
+    let original: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    assert!(original.get("format_version").is_none());
+    let project = MmapProjectId::for_sdk_key("secret-format-compatibility");
+
+    for format in [None, Some(2), Some(3), Some(4), Some(99)] {
+        let mut manifest = original.clone();
+        if let Some(version) = format {
+            manifest["format_version"] = version.into();
+        } else {
+            manifest.as_object_mut().unwrap().remove("format_version");
+        }
+        std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        for proofs in [None, Some(project)] {
+            let (publication, _) = inspect_mmap_v2_publication_with_remote_values(
+                &manifest_path,
+                &path,
+                MmapDataV2::FORMAT_VERSION,
+                proofs,
+                |_| Ok(()),
+            )
+            .unwrap();
+            if format.is_none_or(|v| v == MmapDataV2::FORMAT_VERSION) {
+                assert!(matches!(publication, MmapV2Publication::Committed { .. }));
+            } else {
+                assert!(matches!(publication, MmapV2Publication::Invalid(message)
+                    if message.contains("Unsupported interned mmap format version")));
+            }
+        }
+    }
+}
+
 fn proof(index: u64) -> MmapRemoteValueProof {
     MmapRemoteValueProof {
         sha256: format!("{index:064x}"),

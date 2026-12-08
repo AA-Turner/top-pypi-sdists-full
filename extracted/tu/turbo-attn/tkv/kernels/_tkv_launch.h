@@ -41,12 +41,10 @@ inline KernelGetParamInfo kernel_param_info()
     return fn;
 }
 
-// The kernel's parameters must be exactly `sizes`, in order.
-inline void check_params(const void* func, bool stub, const char* file, int role,
-                         const size_t* sizes, size_t n)
+// The driver's handle of `func` (a host stub resolves to its cudaKernel_t).
+inline void* kernel_handle(const void* func, bool stub)
 {
-    const KernelGetParamInfo info = kernel_param_info();
-    TORCH_CHECK(info != nullptr,
+    TORCH_CHECK(kernel_param_info() != nullptr,
                 "tkv launch: the driver has no cuKernelGetParamInfo (CUDA 12.4+ driver needed)");
     void* kernel = const_cast<void*>(func);
     if (stub) {
@@ -54,6 +52,22 @@ inline void check_params(const void* func, bool stub, const char* file, int role
         TORCH_CHECK(cudaGetKernel(&kk, func) == cudaSuccess, "tkv launch: cudaGetKernel");
         kernel = kk;
     }
+    return kernel;
+}
+
+// Bytes of the kernel's parameter `index`, or 0 when it has no such parameter.
+inline size_t param_size(const void* func, bool stub, size_t index)
+{
+    size_t off = 0, size = 0;
+    return kernel_param_info()(kernel_handle(func, stub), index, &off, &size) == 0 ? size : 0;
+}
+
+// The kernel's parameters must be exactly `sizes`, in order.
+inline void check_params(const void* func, bool stub, const char* file, int role,
+                         const size_t* sizes, size_t n)
+{
+    const KernelGetParamInfo info = kernel_param_info();
+    void* kernel = kernel_handle(func, stub);
     for (size_t i = 0; i <= n; ++i) {
         size_t off = 0, size = 0;
         const int rc = info(kernel, i, &off, &size);

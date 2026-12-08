@@ -79,6 +79,27 @@ impl StatsigGrpcClient {
             .map(|s| s.into_inner())
     }
 
+    pub async fn get_deltas_stream(
+        &self,
+        lcut: u64,
+        checksum: String,
+        max_encoded_bytes: usize,
+    ) -> Result<Streaming<ConfigSpecResponse>, StatsigGrpcErr> {
+        let mut request = create_config_spec_request(&self.sdk_key, Some(lcut));
+        request.checksum = Some(checksum);
+        request.accept_deltas = Some(true);
+        let mut client = self
+            .get_or_setup_grpc_client()
+            .await?
+            .max_decoding_message_size(max_encoded_bytes);
+
+        client
+            .stream_config_spec(request)
+            .await
+            .map_err(StatsigGrpcErr::ErrorGrpcStatus)
+            .map(|s| s.into_inner())
+    }
+
     fn setup_tls_client(
         authentication_mode: Option<String>,
         ca_cert_path: Option<String>,

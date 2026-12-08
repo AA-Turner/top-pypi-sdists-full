@@ -1,8 +1,12 @@
 """Plotting functions for geometries."""
 
+from __future__ import annotations
+
 import warnings
+from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
 
 from ._layout import make_3d_axis
@@ -11,16 +15,20 @@ from .._mesh_loader import load_mesh
 from ..transformations import transform
 
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mpl_toolkits.mplot3d import Axes3D
+
+
 def plot_box(
-    ax=None,
-    size=np.ones(3),
-    A2B=np.eye(4),
-    ax_s=1,
-    wireframe=True,
-    color="k",
-    alpha=1.0,
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    size: npt.ArrayLike | None = None,
+    A2B: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    color: str = "k",
+    alpha: float = 1.0,
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot box.
 
     Parameters
@@ -54,6 +62,10 @@ def plot_box(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if size is None:
+        size = np.ones(3)
+    if A2B is None:
+        A2B = np.eye(4)
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -112,16 +124,16 @@ def plot_box(
 
 
 def plot_sphere(
-    ax=None,
-    radius=1.0,
-    p=np.zeros(3),
-    ax_s=1,
-    wireframe=True,
-    n_steps=20,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    radius: float = 1.0,
+    p: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 20,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot sphere.
 
     Parameters
@@ -158,6 +170,8 @@ def plot_sphere(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if p is None:
+        p = np.zeros(3)
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -184,16 +198,16 @@ def plot_sphere(
 
 
 def plot_spheres(
-    ax=None,
-    radius=np.ones(1),
-    p=np.zeros((1, 3)),
-    ax_s=1,
-    wireframe=True,
-    n_steps=20,
-    alpha=np.ones(1),
-    color=np.zeros((1, 3)),
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    radius: npt.ArrayLike | None = None,
+    p: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 20,
+    alpha: npt.ArrayLike | None = None,
+    color: npt.ArrayLike | None = None,
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot multiple spheres.
 
     Parameters
@@ -230,6 +244,14 @@ def plot_spheres(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if radius is None:
+        radius = np.ones(1)
+    if p is None:
+        p = np.zeros((1, 3))
+    if alpha is None:
+        alpha = np.ones(1)
+    if color is None:
+        color = np.zeros((1, 3))
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -250,7 +272,7 @@ def plot_spheres(
     colors = np.resize(color, (len(verts), 3))
     alphas = np.resize(alpha, len(verts))
 
-    for verts_i, color_i, alpha_i in zip(verts, colors, alphas):
+    for verts_i, color_i, alpha_i in zip(verts, colors, alphas, strict=True):
         if wireframe:
             ax.plot_wireframe(
                 *verts_i,
@@ -267,18 +289,18 @@ def plot_spheres(
 
 
 def plot_cylinder(
-    ax=None,
-    length=1.0,
-    radius=1.0,
-    thickness=0.0,
-    A2B=np.eye(4),
-    ax_s=1,
-    wireframe=True,
-    n_steps=100,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    length: float = 1.0,
+    radius: float = 1.0,
+    thickness: float = 0.0,
+    A2B: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 100,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot cylinder.
 
     A cylinder is the volume covered by a disk moving along a line segment.
@@ -330,6 +352,8 @@ def plot_cylinder(
     ValueError
         If thickness is <= 0
     """
+    if A2B is None:
+        A2B = np.eye(4)
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -337,7 +361,7 @@ def plot_cylinder(
     if inner_radius <= 0.0:
         raise ValueError(
             "Thickness of cylindrical shell results in "
-            "invalid inner radius: %g" % inner_radius
+            f"invalid inner radius: {inner_radius:g}"
         )
 
     if wireframe:
@@ -379,17 +403,17 @@ def plot_cylinder(
 
 
 def plot_mesh(
-    ax=None,
-    filename=None,
-    A2B=np.eye(4),
-    s=np.array([1.0, 1.0, 1.0]),
-    ax_s=1,
-    wireframe=False,
-    convex_hull=False,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    filename: str | None = None,
+    A2B: npt.ArrayLike | None = None,
+    s: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = False,
+    convex_hull: bool = False,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot mesh.
 
     Note that this function requires the additional library to load meshes
@@ -433,6 +457,10 @@ def plot_mesh(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if A2B is None:
+        A2B = np.eye(4)
+    if s is None:
+        s = np.array([1.0, 1.0, 1.0])
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -466,16 +494,16 @@ def plot_mesh(
 
 
 def plot_ellipsoid(
-    ax=None,
-    radii=np.ones(3),
-    A2B=np.eye(4),
-    ax_s=1,
-    wireframe=True,
-    n_steps=20,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    radii: npt.ArrayLike | None = None,
+    A2B: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 20,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot ellipsoid.
 
     Parameters
@@ -512,6 +540,10 @@ def plot_ellipsoid(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if radii is None:
+        radii = np.ones(3)
+    if A2B is None:
+        A2B = np.eye(4)
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -542,17 +574,17 @@ def plot_ellipsoid(
 
 
 def plot_capsule(
-    ax=None,
-    A2B=np.eye(4),
-    height=1.0,
-    radius=1.0,
-    ax_s=1,
-    wireframe=True,
-    n_steps=20,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    A2B: npt.ArrayLike | None = None,
+    height: float = 1.0,
+    radius: float = 1.0,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 20,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot capsule.
 
     A capsule is the volume covered by a sphere moving along a line segment.
@@ -594,6 +626,8 @@ def plot_capsule(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if A2B is None:
+        A2B = np.eye(4)
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -624,17 +658,17 @@ def plot_capsule(
 
 
 def plot_cone(
-    ax=None,
-    height=1.0,
-    radius=1.0,
-    A2B=np.eye(4),
-    ax_s=1,
-    wireframe=True,
-    n_steps=20,
-    alpha=1.0,
-    color="k",
-    linewidth=1.0,
-):
+    ax: Axes3D | None = None,
+    height: float = 1.0,
+    radius: float = 1.0,
+    A2B: npt.ArrayLike | None = None,
+    ax_s: float = 1,
+    wireframe: bool = True,
+    n_steps: int = 20,
+    alpha: float = 1.0,
+    color: str = "k",
+    linewidth: float = 1.0,
+) -> Axes3D:
     """Plot cone.
 
     Parameters
@@ -674,6 +708,8 @@ def plot_cone(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if A2B is None:
+        A2B = np.eye(4)
     if ax is None:
         ax = make_3d_axis(ax_s)
 

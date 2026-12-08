@@ -1,3 +1,5 @@
+from chalk._gen.chalk.kubernetes.v1 import nodes_pb2 as _nodes_pb2
+from chalk._gen.chalk.kubernetes.v1 import pods_pb2 as _pods_pb2
 from chalk._gen.chalk.server.v1 import incident_pb2 as _incident_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
@@ -20,8 +22,18 @@ class MetricIncidentBody(_message.Message):
     def __init__(self, groups: _Optional[_Iterable[_Union[_incident_pb2.IncidentGroup, _Mapping]]] = ...) -> None: ...
 
 class HealthcheckIncidentBody(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("metadata",)
+    class MetadataEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
+    METADATA_FIELD_NUMBER: _ClassVar[int]
+    metadata: _containers.ScalarMap[str, str]
+    def __init__(self, metadata: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class LogsIncidentBody(_message.Message):
     __slots__ = ()
@@ -32,12 +44,78 @@ class SqlBadRowsIncidentBody(_message.Message):
     def __init__(self) -> None: ...
 
 class DataSourceIncidentBody(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("summary", "failing_findings")
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    FAILING_FINDINGS_FIELD_NUMBER: _ClassVar[int]
+    summary: str
+    failing_findings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, summary: _Optional[str] = ..., failing_findings: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class FeatureDriftIncidentBody(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class IncidentSnapshot(_message.Message):
+    __slots__ = (
+        "metric_monitor",
+        "healthcheck_monitor",
+        "data_source_monitor",
+        "active_deployment_id",
+        "cluster_snapshot",
+        "items",
+    )
+    METRIC_MONITOR_FIELD_NUMBER: _ClassVar[int]
+    HEALTHCHECK_MONITOR_FIELD_NUMBER: _ClassVar[int]
+    DATA_SOURCE_MONITOR_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    CLUSTER_SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    metric_monitor: MetricIncidentBody
+    healthcheck_monitor: HealthcheckIncidentBody
+    data_source_monitor: DataSourceIncidentBody
+    active_deployment_id: str
+    cluster_snapshot: IncidentClusterSnapshot
+    items: _containers.RepeatedCompositeFieldContainer[IncidentSnapshotItem]
+    def __init__(
+        self,
+        metric_monitor: _Optional[_Union[MetricIncidentBody, _Mapping]] = ...,
+        healthcheck_monitor: _Optional[_Union[HealthcheckIncidentBody, _Mapping]] = ...,
+        data_source_monitor: _Optional[_Union[DataSourceIncidentBody, _Mapping]] = ...,
+        active_deployment_id: _Optional[str] = ...,
+        cluster_snapshot: _Optional[_Union[IncidentClusterSnapshot, _Mapping]] = ...,
+        items: _Optional[_Iterable[_Union[IncidentSnapshotItem, _Mapping]]] = ...,
+    ) -> None: ...
+
+class IncidentSnapshotItem(_message.Message):
+    __slots__ = ("external_function",)
+    EXTERNAL_FUNCTION_FIELD_NUMBER: _ClassVar[int]
+    external_function: IncidentExternalFunctionSnapshotItem
+    def __init__(
+        self, external_function: _Optional[_Union[IncidentExternalFunctionSnapshotItem, _Mapping]] = ...
+    ) -> None: ...
+
+class IncidentExternalFunctionSnapshotItem(_message.Message):
+    __slots__ = ("version_id", "function_name")
+    VERSION_ID_FIELD_NUMBER: _ClassVar[int]
+    FUNCTION_NAME_FIELD_NUMBER: _ClassVar[int]
+    version_id: str
+    function_name: str
+    def __init__(self, version_id: _Optional[str] = ..., function_name: _Optional[str] = ...) -> None: ...
+
+class IncidentClusterSnapshot(_message.Message):
+    __slots__ = ("nodes", "pods", "total_pods")
+    NODES_FIELD_NUMBER: _ClassVar[int]
+    PODS_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_PODS_FIELD_NUMBER: _ClassVar[int]
+    nodes: _containers.RepeatedCompositeFieldContainer[_nodes_pb2.KubernetesNodeData]
+    pods: _containers.RepeatedCompositeFieldContainer[_pods_pb2.KubernetesPodData]
+    total_pods: int
+    def __init__(
+        self,
+        nodes: _Optional[_Iterable[_Union[_nodes_pb2.KubernetesNodeData, _Mapping]]] = ...,
+        pods: _Optional[_Iterable[_Union[_pods_pb2.KubernetesPodData, _Mapping]]] = ...,
+        total_pods: _Optional[int] = ...,
+    ) -> None: ...
 
 class MonitorIncident(_message.Message):
     __slots__ = (
@@ -85,7 +163,7 @@ class MonitorIncident(_message.Message):
     data_source_incident: DataSourceIncidentBody
     feature_drift_incident: FeatureDriftIncidentBody
     name: str
-    snapshot: _incident_pb2.IncidentSnapshot
+    snapshot: IncidentSnapshot
     archived_at: _timestamp_pb2.Timestamp
     def __init__(
         self,
@@ -102,6 +180,6 @@ class MonitorIncident(_message.Message):
         data_source_incident: _Optional[_Union[DataSourceIncidentBody, _Mapping]] = ...,
         feature_drift_incident: _Optional[_Union[FeatureDriftIncidentBody, _Mapping]] = ...,
         name: _Optional[str] = ...,
-        snapshot: _Optional[_Union[_incident_pb2.IncidentSnapshot, _Mapping]] = ...,
+        snapshot: _Optional[_Union[IncidentSnapshot, _Mapping]] = ...,
         archived_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
     ) -> None: ...

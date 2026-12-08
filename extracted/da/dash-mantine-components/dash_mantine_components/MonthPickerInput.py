@@ -649,6 +649,12 @@ Keyword arguments:
         is hidden, `display: none` styles will be added instead,
         `False` by default.
 
+    - keepMountedMode (a value equal to: 'activity', 'display-none'; optional):
+        Controls how the element is hidden when `keepMounted` is set:
+        `'activity'` – hidden with React 19 `Activity` component,
+        `'display-none'` – hidden with `display: none` default
+        'display-none'.
+
     - transitionProps (dict; optional):
         Props added to the `Transition` component that used to animate
         overlay and body, use to configure duration and animation
@@ -1475,6 +1481,12 @@ Keyword arguments:
         If set dropdown will not be unmounted from the DOM when it is
         hidden, `display: none` styles will be added instead.
 
+    - keepMountedMode (a value equal to: 'activity', 'display-none'; optional):
+        Controls how the element is hidden when `keepMounted` is set:
+        `'activity'` – hidden with React 19 `Activity` component,
+        `'display-none'` – hidden with `display: none` default
+        'display-none'.
+
     - transitionProps (dict; optional):
         Props passed down to the `Transition` component that used to
         animate dropdown presence, use to configure duration and
@@ -1950,6 +1962,7 @@ Keyword arguments:
             "position": NotRequired[Literal["top", "left", "bottom", "right", "top-end", "top-start", "left-end", "left-start", "bottom-end", "bottom-start", "right-end", "right-start"]],
             "offset": NotRequired[typing.Union[NumberType]],
             "keepMounted": NotRequired[bool],
+            "keepMountedMode": NotRequired[Literal["activity", "display-none"]],
             "transitionProps": NotRequired["PopoverPropsTransitionProps"],
             "width": NotRequired[typing.Union[str, NumberType]],
             "middlewares": NotRequired["PopoverPropsMiddlewares"],
@@ -2220,6 +2233,7 @@ Keyword arguments:
             "trapFocus": NotRequired[bool],
             "closeOnEscape": NotRequired[bool],
             "keepMounted": NotRequired[bool],
+            "keepMountedMode": NotRequired[Literal["activity", "display-none"]],
             "transitionProps": NotRequired["ModalPropsTransitionProps"],
             "withinPortal": NotRequired[bool],
             "portalProps": NotRequired[dict],

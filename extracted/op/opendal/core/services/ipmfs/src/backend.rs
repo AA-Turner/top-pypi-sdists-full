@@ -124,31 +124,23 @@ impl Builder for IpmfsBuilder {
         let endpoint = self
             .config
             .endpoint
-            .clone()
             .unwrap_or_else(|| "http://localhost:5001".to_string());
 
         let info = ServiceInfo::new(IPMFS_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            delete: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_create_dir(true)
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_list(true);
 
         let accessor_info = info;
         let core = Arc::new(IpmfsCore {
             info: accessor_info,
             capability,
-            root: root.to_string(),
-            endpoint: endpoint.to_string(),
+            root,
+            endpoint,
         });
 
         Ok(IpmfsBackend { core })
@@ -174,6 +166,10 @@ impl Service for IpmfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -270,7 +266,7 @@ impl Service for IpmfsBackend {
 
     fn list(&self, ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
         let output: oio::PageLister<IpmfsLister> = {
-            let l = IpmfsLister::new(self.core.clone(), ctx.clone(), &self.core.root, path);
+            let l = IpmfsLister::new(self.core.clone(), ctx.clone(), path);
             Ok(oio::PageLister::new(l))
         }?;
 

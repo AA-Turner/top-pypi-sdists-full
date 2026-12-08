@@ -317,8 +317,8 @@ class Client(
         # to 5 s (review of #2016). An exporter still running is abandoned as
         # after any timed-out join; its ops are on disk, and the worker kicked
         # below delivers them.
-        # Writes still held for a busy append lock die with this client's process: wait briefly, then count the
-        # rest as dropped, never a silent loss (B-3; `release_held_writes`).
+        # Writes still held for a busy append lock are on disk: wait briefly, then hand the rest to the drainer
+        # kicked below (B-3, T20; `release_held_writes`).
         try:
             self.journal.release_held_writes()
         except Exception:  # noqa: BLE001 -- a close may never raise
@@ -453,9 +453,10 @@ class Client(
     #: How many undelivered writes a hooked client keeps (`undelivered_writes`).
     UNDELIVERED_KEPT = 32
 
-    def _note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool) -> None:
+    def _note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool,
+                          set_aside_op: str | None = None) -> None:
         """`Delivery.note_undelivered`; never raises."""
-        self._delivery.note_undelivered(method, path, exc, queued=queued)
+        self._delivery.note_undelivered(method, path, exc, queued=queued, set_aside_op=set_aside_op)
 
     #: How long a direct send (below the free-space floor, plan 1.5) may hold
     #: the training thread, and how long after a failed one none is tried:
@@ -483,12 +484,17 @@ class Client(
         prepared: bool = False,
         admitted: bool = False,
         direct_ok: bool = False,
+        sent: Any = None,
     ) -> bool:
         """`QueuedSink.enqueue`: whether the op landed; never raises for a failure of ours."""
         return self._delivery.queued.enqueue(
             method, path, body, blocking=blocking, validation_error=validation_error, prepared=prepared,
-            admitted=admitted, direct_ok=direct_ok,
+            admitted=admitted, direct_ok=direct_ok, sent=sent,
         )
+
+    def _set_aside(self, method: str, path: str, body: dict | None, *, sent: Any, exc: BaseException) -> str | None:
+        """`QueuedSink.set_aside`: the op id of the set-aside dead letter, or None; never raises for ours."""
+        return self._delivery.queued.set_aside(method, path, body, sent=sent, exc=exc)
 
     def _enqueue_upload(self, **kwargs) -> dict | None:
         """`QueuedSink.enqueue_upload`: the journal's result, or None; never raises for ours."""

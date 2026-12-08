@@ -68,7 +68,7 @@ def _layout(preset: str, label: str, helper: str, command: str | None, startup: 
 
 
 # A preset fixes the robot's wire: the same robots, units and helpers as the shared π0.5
-# models (dreamscale_transport.pi05_rtc). Blank ("custom") has no layout.
+# models (dreamscale_core.pi05_rtc). Blank ("custom") has no layout.
 PRESET_LAYOUTS: dict[str, PresetLayout] = {
     "bimanual_yam": _layout(
         "bimanual_yam", "Bimanual YAM", "dreamscale.yam.observation", "dreamscale run yam", 0.1

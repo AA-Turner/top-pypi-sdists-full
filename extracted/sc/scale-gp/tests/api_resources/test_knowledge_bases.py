@@ -327,7 +327,7 @@ class TestKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         )
         assert_matches_type(CreateKnowledgeBaseUploadsFromFilesResponse, knowledge_base, path=["response"])
@@ -339,7 +339,7 @@ class TestKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
             custom_metadata="custom_metadata",
             tagging_information="tagging_information",
@@ -353,7 +353,7 @@ class TestKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         )
 
@@ -369,7 +369,7 @@ class TestKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         ) as response:
             assert not response.is_closed
@@ -388,7 +388,7 @@ class TestKnowledgeBases:
                 knowledge_base_id="",
                 chunking_strategy_config="chunking_strategy_config",
                 data_source_config="data_source_config",
-                files=["string"],
+                files=[b"Example data"],
                 force_reupload=True,
             )
 
@@ -700,7 +700,7 @@ class TestAsyncKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         )
         assert_matches_type(CreateKnowledgeBaseUploadsFromFilesResponse, knowledge_base, path=["response"])
@@ -712,7 +712,7 @@ class TestAsyncKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
             custom_metadata="custom_metadata",
             tagging_information="tagging_information",
@@ -726,7 +726,7 @@ class TestAsyncKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         )
 
@@ -742,7 +742,7 @@ class TestAsyncKnowledgeBases:
             knowledge_base_id="knowledge_base_id",
             chunking_strategy_config="chunking_strategy_config",
             data_source_config="data_source_config",
-            files=["string"],
+            files=[b"Example data"],
             force_reupload=True,
         ) as response:
             assert not response.is_closed
@@ -761,6 +761,6 @@ class TestAsyncKnowledgeBases:
                 knowledge_base_id="",
                 chunking_strategy_config="chunking_strategy_config",
                 data_source_config="data_source_config",
-                files=["string"],
+                files=[b"Example data"],
                 force_reupload=True,
             )

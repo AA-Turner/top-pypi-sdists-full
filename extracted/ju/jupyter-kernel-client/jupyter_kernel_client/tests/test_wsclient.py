@@ -3,14 +3,51 @@
 # BSD 3-Clause License
 
 import queue
-from threading import Event
+import time
+from threading import Event, Timer
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from jupyter_kernel_client import wsclient
+from jupyter_kernel_client import KernelState, wsclient
 from jupyter_kernel_client.wsclient import KernelWebSocketClient
+
+
+def test_status_message_updates_kernel_state(monkeypatch):
+    client = KernelWebSocketClient(endpoint="ws://example.test")
+    message = {
+        "channel": "iopub",
+        "msg_type": "status",
+        "content": {"execution_state": "busy"},
+    }
+    monkeypatch.setattr(wsclient, "deserialize_msg_from_ws_default", lambda _: message)
+
+    client._on_message(Mock(), b"message")
+
+    assert client.state is KernelState.BUSY
+    assert client._iopub_msg_queue.get_nowait() == message
+
+
+def test_wait_for_state_and_state_change():
+    client = KernelWebSocketClient(endpoint="ws://example.test")
+    busy = Timer(0.01, client.set_state, args=(KernelState.BUSY,))
+    idle = Timer(0.02, client.set_state, args=(KernelState.IDLE,))
+    busy.start()
+    idle.start()
+
+    assert client.wait_for_state_change(timeout=1) is KernelState.BUSY
+    assert client.wait_for_state(KernelState.IDLE, timeout=1) is KernelState.IDLE
+
+    busy.join()
+    idle.join()
+
+
+def test_wait_for_state_times_out():
+    client = KernelWebSocketClient(endpoint="ws://example.test")
+
+    with pytest.raises(TimeoutError, match="did not reach state idle"):
+        client.wait_for_state("idle", timeout=0)
 
 
 def test_execute_interactive_raises_when_output_wait_times_out(monkeypatch):
@@ -157,3 +194,27 @@ def test_start_channels_ignores_reserved_extra_token_when_kernel_token_is_none(m
     parsed = parse_qs(urlparse(captured["url"]).query)
     assert "token" not in parsed
     assert parsed["extra"] == ["x"]
+
+
+def test_wait_for_ready_heartbeat_float_timeout(monkeypatch):
+    client = KernelWebSocketClient(endpoint="ws://example.test")
+    monkeypatch.setattr(client, "is_alive", Mock(return_value=False))
+
+    with pytest.raises(RuntimeError, match=r"heartbeats in 0\.3 seconds"):
+        client.wait_for_ready(timeout=0.3)
+
+
+def test_wait_for_ready_kernel_info_float_timeout(monkeypatch):
+    client = KernelWebSocketClient(endpoint="ws://example.test")
+    monkeypatch.setattr(client, "is_alive", Mock(return_value=True))
+    monkeypatch.setattr(client, "kernel_info", Mock(return_value="message-id"))
+
+    def empty_after_pause(timeout=1):
+        time.sleep(0.05)
+        raise queue.Empty
+
+    client._shell_channel = Mock()
+    client._shell_channel.get_msg.side_effect = empty_after_pause
+
+    with pytest.raises(TimeoutError, match=r"respond in 0\.5 seconds"):
+        client.wait_for_ready(timeout=0.5)

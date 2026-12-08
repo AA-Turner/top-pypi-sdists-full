@@ -1,23 +1,22 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: environs
-Version: 15.2.0
+Version: 15.3.0
 Summary: simplified environment variable parsing
 Author-email: Steven Loria <oss@stevenloria.com>
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-Expression: MIT
 Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 License-File: LICENSE
 Requires-Dist: python-dotenv
 Requires-Dist: marshmallow>=4.0.0
-Requires-Dist: typing-extensions; python_version < '3.11'
 Requires-Dist: dj-database-url ; extra == "django"
 Requires-Dist: dj-email-url ; extra == "django"
 Requires-Dist: django-cache-url ; extra == "django"
@@ -25,6 +24,7 @@ Project-URL: Changelog, https://github.com/sloria/environs/blob/main/CHANGELOG.m
 Project-URL: Issues, https://github.com/sloria/environs/issues
 Project-URL: Source, https://github.com/sloria/environs
 Provides-Extra: django
+Import-Name: environs
 
 # environs: simplified environment variable parsing
 
@@ -49,6 +49,7 @@ It allows you to store configuration separate from your code, as per
   - [Reading a specific file](#reading-a-specific-file)
 - [Handling prefixes](#handling-prefixes)
 - [Variable expansion](#variable-expansion)
+- [Ignoring empty values](#ignoring-empty-values)
 - [Validation](#validation)
 - [Deferred validation](#deferred-validation)
 - [URL schemes](#url-schemes)
@@ -273,6 +274,21 @@ env = Env(expand_vars=True)
 
 connection_url = env("CONNECTION_URL")  # =>'https://sloria:secret@localhost'
 year = env.int("YEAR")  # =>2020
+```
+
+## Ignoring empty values
+
+By default, a variable set to an empty string (`FOO=`) is read as `""`. Pass `ignore_empty=True` to treat empty and whitespace-only values as unset, so defaults apply and required variables raise.
+
+```python
+# export PORT=
+# export SENTRY_DSN=
+
+from environs import Env
+
+env = Env(ignore_empty=True)
+port = env.int("PORT", 8000)  # => 8000
+sentry_dsn = env.str("SENTRY_DSN", None)  # => None
 ```
 
 ## Validation

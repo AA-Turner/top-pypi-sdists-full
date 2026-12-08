@@ -8,6 +8,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import json
+import logging
 import os
 import random
 import shutil
@@ -257,10 +258,35 @@ def file_lock(path: str | Path, *, timeout: float | None = None) -> Iterator[Non
             oscompat.flock(handle.fileno(), oscompat.LOCK_EX)
         else:
             _poll_lock(handle.fileno(), path, timeout)
+        taken_at = time.monotonic() if path.name == WATCHED_LOCK_NAME else None
         try:
             yield
         finally:
             oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
+            if taken_at is not None and time.monotonic() - taken_at > LONG_HOLD_SECONDS:
+                _report_long_hold(time.monotonic() - taken_at)
+
+
+#: The outbox's append lock: every `log()` of every process on the machine waits on it, and an SDK 0.687-0.744
+#: drops a write after 10 s of it, so a hold over `LONG_HOLD_SECONDS` logs its call site (T20).
+WATCHED_LOCK_NAME = ".append.lock"
+LONG_HOLD_SECONDS = 1.0
+_log = logging.getLogger("probe.outbox")
+
+
+def _report_long_hold(seconds: float) -> None:
+    """Log `outbox.append_lock_held_long` with the first caller outside this module and contextlib. Never raises."""
+    try:
+        frame = sys._getframe(1)
+        while frame is not None and frame.f_code.co_filename.endswith(("contextlib.py", os.sep + "durable.py")):
+            frame = frame.f_back
+        site = (
+            f"{frame.f_globals.get('__name__', '?')}:{frame.f_code.co_name}:{frame.f_lineno}"
+            if frame is not None else "?"
+        )
+        _log.warning("outbox.append_lock_held_long seconds=%.2f site=%s pid=%d", seconds, site, os.getpid())
+    except Exception:  # noqa: BLE001 -- a report never breaks the lock's caller
+        pass
 
 
 class AppendLockBusy(TimeoutError):

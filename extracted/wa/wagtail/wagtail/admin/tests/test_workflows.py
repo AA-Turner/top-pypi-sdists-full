@@ -1662,12 +1662,12 @@ class BasePageWorkflowTests(AdminTemplateTestUtils, WagtailTestUtils, TestCase):
             workflow=self.workflow, task=self.task_2, sort_order=2
         )
 
-    def setup_object(self):
+    def setup_object(self, alternate=False):
         # Create a page
         root_page = Page.objects.get(id=2)
         self.object = SimplePage(
-            title="Hello world!",
-            slug="hello-world",
+            title="Goodbye world!" if alternate else "Hello world!",
+            slug="goodbye-world" if alternate else "hello-world",
             content="hello",
             live=False,
             has_unpublished_changes=True,
@@ -1745,16 +1745,16 @@ class BaseSnippetWorkflowTests(BasePageWorkflowTests):
     def model_name(self):
         return self.model._meta.verbose_name
 
-    def setup_object(self):
+    def setup_object(self, alternate=False):
         self.object = self.model.objects.create(
-            text="Hello world!",
+            text="Goodbye world!" if alternate else "Hello world!",
             live=False,
             has_unpublished_changes=True,
         )
         self.object_class = type(self.object)
 
         # Assign to workflow
-        WorkflowContentType.objects.create(
+        WorkflowContentType.objects.get_or_create(
             workflow=self.workflow,
             content_type=ContentType.objects.get_for_model(self.model),
         )
@@ -3293,6 +3293,24 @@ class TestApproveRejectPageWorkflow(BasePageWorkflowTests):
                 )
                 self.object.refresh_from_db()
                 self.assertFalse(self.object.live)
+
+    def test_approve_workflow_for_incorrect_object(self):
+        original_object = self.object
+
+        self.setup_object(alternate=True)
+
+        task_state = original_object.current_workflow_task_state
+
+        response = self.client.post(
+            self.get_url(
+                "workflow_action",
+                args=(self.object.pk, "approve", task_state.id),
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+        task_state.refresh_from_db()
+        self.assertEqual(task_state.status, TaskState.STATUS_IN_PROGRESS)
 
 
 class TestApproveRejectSnippetWorkflow(

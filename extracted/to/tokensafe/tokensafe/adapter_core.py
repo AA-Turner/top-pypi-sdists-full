@@ -53,7 +53,8 @@ TOKENSAFE_DIRECTIVES = (
     "• Before large multi-step tasks: call 'tokensafe:session_context(action=\"budget\", model=...)' to check context headroom and Quality Score (Grade S-F).\n"
     "• When context budget reports warning/critical or Grade C/F: call 'tokensafe:session_context(action=\"compact\", transcript_path=...)' to fold history before continuing.\n"
     "• Prohibited File Edits: NEVER use 'sed -i', 'perl -i', or stream editors to modify source files, and NEVER suppress errors with '2>/dev/null'. Use apply_edits for multi-hunk/multi-file edits; 'edit_file' for single exact-string replacements.\n"
-    "• OUMV (use it when the SessionStart routing brief marks this workspace OUMV-supported): first call oumv(action='status'); then oumv(action='brief', target='<file|symbol>') before a first file read, and oumv(action='understand', query='impact', target='<file>') before edits. Read actions work offline via the static graph; verify/mutate/preview/build need Solo or higher. Stacks without an adapter (Nest/Hono/Koa, Svelte, Go/Echo; Flask/Django mount explicitly as WSGI) use repo_map/smart_read_file/scoped_search.\n"
+    "• OUMV (use it when the SessionStart routing brief marks this workspace OUMV-supported): when the file/symbol is known, call oumv(action='brief', target='<file|symbol>') before a first file read; call oumv(action='status') only when the root/stack is unknown. A DISCONNECTED live runtime does not mean OUMV is unavailable: brief/observe/understand/graph/index work offline. Call oumv(action='understand', query='impact', target='<file>') before edits. Read actions work offline via the static graph; verify/mutate/preview/build need Solo or higher. Stacks without an adapter (Nest/Hono/Koa, Svelte, Go/Echo; Flask/Django mount explicitly as WSGI) use repo_map/smart_read_file/scoped_search.\n"
+    "• Proof-of-Savings Footer: on tool-using turns call session_context(action='turn') last and append its footer verbatim; never print \"MCP not attached\" unless session_context is absent from your advertised tool list.\n"
     "• Multi-Root Sessions: the OUMV routing brief is classified PER workspace root (hosts that report several folders get every root listed). A single-root verdict never describes another repo — before editing a repo outside the listed roots, call 'oumv' with workspace_dir='<that repo>'; never conclude 'OUMV is unavailable' from one root's line. For ANY tool call outside the session root pass root='<absolute repo>' (scoped_search/smart_read_file/repo_map/apply_edits accept it; session_context(action='turn') too); a 0-match or partial search means the root is wrong or too wide — re-run with the correct root/narrower project_path before concluding. The 'tokensafe:<tool>' spelling is shorthand, NOT a callable name; call the exact MCP tool name from your tool list.\n"
     "• Cross-Session Memory: For prior-session context or why a choice was made, query 'session_context(action=\"recall_transcript\", query=...)' (or drill down with id='<session>:<index>') and 'session_context(action=\"recall\")'; record lasting architectural decisions/preferences via 'session_context(action=\"remember\", kind=\"decision\"|\"preference\", text=..., files=[...])' and check 'mistakes' before retrying failed approaches.\n"
     "• String Catalogs (i18n): NEVER read a whole messages/<locale>/*.ts catalog, and never spawn one subagent per locale that each re-reads the English files. Run 'tokensafe dict lint --locale <l> --base en' (MCP: run_helper(action='dict', command='lint --locale <l>')) to get only the suspect keys, then patch them with 'tokensafe dict apply --locale <l> --patch patch.json' (add --dry-run first). smart_read_file on a catalog returns a digest by design; 'dict show --keys a.b' returns exact values."
@@ -1478,9 +1479,11 @@ def record_turn_start(tracker, session_id: str, root: str = "", agent: str = "",
 def record_turn_end(tracker, session_id: str, agent: str = "", **details) -> None:
     """Write the zero-value TURN_END marker when an execution loop finishes.
 
-    Hooks like Antigravity PreInvocation fire on every LLM step inside one user
-    turn rather than once per prompt; pairing TURN_END with TURN_START lets the
-    next user prompt open a fresh turn even if the prompt text repeats.
+    Antigravity PreInvocation fires on every LLM step inside one user turn, and
+    the host also stops the loop for background tasks and budget nudges. Only a
+    final Stop (fullyIdle=True) should pair with TURN_START; otherwise the next
+    step is a continuation of the same turn. A changed prompt opens a new turn
+    with or without TURN_END.
     """
     if tracker is None:
         return

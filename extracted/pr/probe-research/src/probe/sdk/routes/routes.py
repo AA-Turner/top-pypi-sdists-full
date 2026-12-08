@@ -160,6 +160,7 @@ def is_foreign_run(own_run: str | None, target: object) -> bool:
 #: Every literal word of a route the SDK sends (its writes, uploads and reads). A route's shape
 #: keeps only these; anything else in a path (a project slug, a pane or dataset name) is a name.
 ROUTE_WORDS = frozenset("""
+    by-creation-key
     v1 ingest runs projects experiments artifacts uploads multipart parts confirm complete batch
     many points samples steps spans span metrics metric key-metrics chart-title chart-settings
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware

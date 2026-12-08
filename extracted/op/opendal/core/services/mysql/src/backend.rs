@@ -18,7 +18,6 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use asyncband::once::OnceCell;
 use sqlx::mysql::MySqlConnectOptions;
 
 use super::MYSQL_SCHEME;
@@ -102,6 +101,17 @@ impl MysqlBuilder {
     }
 }
 
+fn validate_identifier(name: &str, value: &str) -> Result<()> {
+    if value.contains('\0') {
+        return Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!("{name} must not contain NUL bytes"),
+        )
+        .with_context("service", MYSQL_SCHEME));
+    }
+    Ok(())
+}
+
 impl Builder for MysqlBuilder {
     type Config = MysqlConfig;
 
@@ -129,24 +139,21 @@ impl Builder for MysqlBuilder {
                     .with_context("service", MYSQL_SCHEME));
             }
         };
+        validate_identifier("table", &table)?;
 
         let key_field = self.config.key_field.unwrap_or_else(|| "key".to_string());
+        validate_identifier("key_field", &key_field)?;
 
         let value_field = self
             .config
             .value_field
             .unwrap_or_else(|| "value".to_string());
+        validate_identifier("value_field", &value_field)?;
 
         let root = normalize_root(self.config.root.unwrap_or_else(|| "/".to_string()).as_str());
 
-        Ok(MysqlBackend::new(MysqlCore {
-            pool: OnceCell::new(),
-            config,
-            table,
-            key_field,
-            value_field,
-        })
-        .with_normalized_root(root))
+        let core = MysqlCore::new(config, &table, &key_field, &value_field);
+        Ok(MysqlBackend::new(core, &table).with_normalized_root(root))
     }
 }
 
@@ -160,19 +167,17 @@ pub struct MysqlBackend {
 }
 
 impl MysqlBackend {
-    pub fn new(core: MysqlCore) -> Self {
-        let info = ServiceInfo::new(MYSQL_SCHEME, "/", &core.table);
-        let capability = Capability {
-            read: true,
-            list: true,
-            list_with_recursive: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+    pub fn new(core: MysqlCore, table: &str) -> Self {
+        let info = ServiceInfo::new(MYSQL_SCHEME, "/", table);
+        let capability = Capability::new()
+            .with_read(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -205,29 +210,36 @@ impl Service for MysqlBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-        if p == build_abs_path(&self.root, "") {
+        if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.get_length(&p).await? {
-                Some(length) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(length as u64);
-                    metadata.build()
-                })),
+                Some(length) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(length as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in mysql")),
             }
         }
@@ -246,7 +258,7 @@ impl Service for MysqlBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: MysqlWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(MysqlWriter::new(self.core.clone(), p))
         }?;
 
@@ -311,5 +323,49 @@ impl Service for MysqlBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_config() -> MysqlConfig {
+        MysqlConfig {
+            connection_string: Some("mysql://root:password@127.0.0.1:3306/testdb".to_string()),
+            table: Some("data".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn build_rejects_nul_in_identifiers() {
+        for config in [
+            MysqlConfig {
+                table: Some("data\0bad".to_string()),
+                ..valid_config()
+            },
+            MysqlConfig {
+                key_field: Some("key\0bad".to_string()),
+                ..valid_config()
+            },
+            MysqlConfig {
+                value_field: Some("val\0bad".to_string()),
+                ..valid_config()
+            },
+        ] {
+            let err = config.into_builder().build().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+    }
+
+    #[test]
+    fn build_preserves_unquoted_table_name_in_service_info() {
+        let config = MysqlConfig {
+            table: Some("my`table".to_string()),
+            ..valid_config()
+        };
+        let service = config.into_builder().build().unwrap();
+        assert_eq!(service.info().name().as_ref(), "my`table");
     }
 }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: customerio
-Version: 3.7.0
+Version: 3.11.0
 Summary: Customer.io Python bindings.
 Author-email: "Peaberry Software Inc." <support@customerio.com>
 License-Expression: MIT
@@ -698,6 +698,497 @@ archived = client.get_archived_message(message["id"])["archived_message"]
 * `get_archived_message` returns the copy of what was sent. The API allows 100 of these calls a day by default.
 
 With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Manage snippets
+
+Snippets are pieces of reusable content, like a common footer for your emails. The `APIClient` lists, creates, updates and deletes them with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+for snippet in client.list_snippets()["snippets"]:
+    print(snippet["name"], snippet["updated_at"])
+
+client.create_snippet("footer", "<p>Thanks for reading, {{ customer.first_name }}</p>")
+client.update_snippet("footer", "<p>Thanks for reading</p>")
+client.delete_snippet("footer")
+```
+
+* A snippet's `name` is unique in the workspace, and its `value` is plain text or Liquid. Both are required strings; the API trims leading and trailing whitespace from them and refuses blank ones.
+* `create_snippet(name, value)` returns `{"snippet": {...}}`. The API answers 422 when a snippet with that name already exists.
+* `update_snippet(name, value)` creates the snippet with that name, or updates its value when it exists, and returns `{"snippet": {...}}`.
+* `delete_snippet(name)` returns `None`. Only a snippet that is not in use can be deleted; the API answers 400 for one that is.
+
+With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Manage reporting webhooks
+
+Reporting webhooks post message and subscription events, like `email_sent` or `customer_unsubscribed`, to a URL of yours. The `APIClient` lists, gets, creates, updates and deletes them with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+for webhook in client.list_reporting_webhooks()["reporting_webhooks"] or []:
+    print(webhook["id"], webhook["name"], webhook["disabled"])
+
+webhook = client.create_reporting_webhook(
+    {
+        "name": "Deliveries",
+        "endpoint": "https://example.com/hook",
+        "events": ["email_delivered", "email_bounced"],
+    }
+)
+client.update_reporting_webhook(webhook["id"], {"disabled": True})
+print(client.get_reporting_webhook(webhook["id"])["disabled"])
+client.delete_reporting_webhook(webhook["id"])
+```
+
+* A webhook takes `endpoint` (the URL to post to; required), `events` (the event types to post), `name`, `disabled`, `full_resolution` (`True` posts every open and click, not only unique ones) and `with_content` (`True` adds the message content to `sent` events). The dict is sent as given.
+* An enabled webhook needs at least one event, and starts posting events as soon as it is created; pass `"disabled": True` to create it without posting.
+* `update_reporting_webhook(webhook_id, updates)` changes only the fields in `updates`, and a new `events` list replaces the old one.
+* `list_reporting_webhooks()` has `None` for `reporting_webhooks` when there are none. `delete_reporting_webhook(webhook_id)` returns `None`.
+
+With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Read and update campaigns
+
+You can look up your campaigns (automations), their actions, metrics and messages, and change their actions, using the `APIClient` with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Ids are the numeric ids of the campaign and of its actions. A `language` is a code like `"fr"`; an empty string means the default language.
+
+* `list_campaigns()`: every campaign in the workspace.
+* `get_campaign(campaign_id)`: one campaign.
+* `get_campaign_actions(campaign_id, ...)`: the campaign's actions (messages and other steps), 10 at a time. It takes `start` (the `next` cursor from the previous page), `limit` and `sort` (`"asc"`, the default, or `"desc"`).
+* `get_campaign_action(campaign_id, action_id)`: one action.
+* `get_campaign_action_language(campaign_id, action_id, language)`: an action's translation in one language.
+* `get_campaign_messages(campaign_id, ...)`: the messages the campaign sent. It takes `start` (the `next` cursor from the previous page), `limit`, `type` (a channel, like `"email"`), `metric`, `drafts` (`True` for drafts instead of sent messages), `start_ts`, `end_ts` and `get_tracked_responses`.
+* `get_campaign_metrics(campaign_id, ...)`: delivery metrics over time. Send `version="2"` with `start` and `end` (Unix timestamps), `res` (`"hours"`, `"days"`, `"weeks"` or `"months"`) and optionally `tz` (UTC by default); `type` limits the report to one channel. Without `version`, the API answers with its older version 1 window, in Eastern time.
+* `get_campaign_action_metrics(campaign_id, action_id, ...)`: the same for one action, without `type`. For a message with translations, pass its `multi_language_branch_action_id` to get every language at once.
+* `get_campaign_metrics_links(campaign_id, ...)` and `get_campaign_action_metrics_links(campaign_id, action_id, ...)`: link clicks over time. They take `period`, `steps` and `unique`, `True` to count each person's clicks once.
+* `get_campaign_journey_metrics(campaign_id, start, end, resolution)`: how many journeys started in each `resolution` step (`"hours"`, `"days"`, `"weeks"` or `"months"`) and went on to reach each stage, like `messaged` or `converted`. `start` and `end` are Unix timestamps; all three are required.
+
+Except for the journey metrics, the filters are optional keyword-only arguments, left out of the request when `None`. Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+campaign = client.list_campaigns()["campaigns"][0]
+print(campaign["id"], campaign["name"])
+
+metrics = client.get_campaign_metrics(
+    campaign["id"], version="2", start=1735718400, end=1736323200, res="days"
+)
+print(metrics["metric"]["series"])
+
+journeys = client.get_campaign_journey_metrics(campaign["id"], 1735718400, 1736323200, "days")
+print(journeys["journey_metric"]["converted"])
+
+page = client.get_campaign_messages(campaign["id"], limit=10, type="email")
+print(len(page["messages"]), page.get("next"))
+```
+
+To change an action, `update_campaign_action(campaign_id, action_id, content)` and `update_campaign_action_language(campaign_id, action_id, language, content)` take a dict of the fields to change and return the updated action, `{"action": {...}}`. Only the fields you send change, and the campaign's next sends use the updated action, so test it first. They take the same fields as the broadcast action updates above.
+
+```python
+action = client.update_campaign_action(
+    campaign_id,
+    action_id,
+    {"subject": "Welcome aboard", "preheader_text": "Here's how to get started"},
+)["action"]
+
+client.update_campaign_action_language(
+    campaign_id, action_id, "fr", {"subject": "Bienvenue parmi nous"}
+)
+```
+
+With the one key `Client`, the same calls are on `cio.api_client`, for example `cio.api_client.list_campaigns()`.
+
+## Trigger broadcasts
+
+You can send an API-triggered broadcast, follow it, and cancel a scheduled one using the `APIClient` with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Ids are the numeric ids of the broadcast and of the trigger.
+
+* `trigger_broadcast(broadcast_id, request=None)`: sends the broadcast and returns `{"id": ...}`, the trigger id. `request` is a `TriggerBroadcastRequest` or a dict with the same keys. Without one, or without an audience in it, the broadcast goes to the recipients saved on it.
+* `get_broadcast_trigger_status(broadcast_id, trigger_id)`: the trigger and its progress, `{"trigger": {...}}`.
+* `get_broadcast_trigger_errors(broadcast_id, trigger_id, ...)`: the problems found in the trigger's audience, like people who don't exist, as `{"errors": [...], "next": ...}`. It takes `start` (the `next` value from the previous page) and `limit`; stop when `next` is `0` or missing.
+* `cancel_broadcast_trigger(broadcast_id, trigger_id)`: cancels a trigger scheduled with `scheduled_at` before it fires, and returns it with `cancelled_at` set. A trigger with a `rate_limit` can also be cancelled while it sends. The API answers 409 when the trigger is resolving its audience, sending without a `rate_limit`, or already sent. The broadcast itself isn't cancelled, so you can trigger it again.
+
+`TriggerBroadcastRequest` takes keyword arguments, and only the ones you set are sent:
+
+* The audience, at most one of: `recipients` (a filter of segment and attribute conditions, evaluated when the send fires), `ids`, `emails`, `phones` (matched to the `phone` attribute; include the country code), `per_user_data` (a list of dicts with an `id`, `email` or `phone` and that person's `data`) and `data_file_url` (a file with one such entry per line). Passing more than one raises `CustomerIOException`. The people must already exist in your workspace, and the lists take up to 10,000 people.
+* `data`: values for the broadcast's Liquid, as `{{trigger.<key>}}`.
+* `id_ignore_missing`, `email_ignore_missing`, `phone_ignore_missing`: `True` skips people who don't exist instead of failing the trigger. `email_add_duplicates`, `phone_add_duplicates`: `True` sends to every person who holds an address or number instead of failing the trigger. The phone flags also apply to the `phone` key in `per_user_data` and `data_file_url` entries.
+* `scheduled_at`: a Unix timestamp in seconds to send at, instead of now. `expires_after`: seconds after the send starts past which unsent messages are discarded, up to 30 days. `rate_limit`: a dict like `{"rate": 1000, "period": "hour"}` that lets people in at that rate instead of all at once.
+* `filter`: conditions, including device attributes, that narrow the audience to the people who also match them. It needs `recipients` or a non-empty list or data file; the recipients saved on the broadcast can't be narrowed.
+
+```python
+import time
+
+from customerio import APIClient, Regions, TriggerBroadcastRequest
+
+client = APIClient("your API key", region=Regions.US)
+
+trigger = client.trigger_broadcast(
+    broadcast_id,
+    TriggerBroadcastRequest(
+        phones=["+12065550101", "+14155550102"],
+        phone_ignore_missing=True,
+        data={"headline": "Our spring sale starts today"},
+        scheduled_at=int(time.time()) + 3600,
+    ),
+)
+
+print(client.get_broadcast_trigger_status(broadcast_id, trigger["id"])["trigger"])
+print(client.get_broadcast_trigger_errors(broadcast_id, trigger["id"], limit=50)["errors"])
+
+client.cancel_broadcast_trigger(broadcast_id, trigger["id"])
+```
+
+The API accepts one trigger request every 10 seconds across the workspace and answers 429 to the next one.
+
+With the one key `Client`, the same calls are on `cio.api_client`, for example `cio.api_client.trigger_broadcast(broadcast_id)`.
+
+## Read and update one-time sends
+
+You can look up your one-time sends (called newsletters in the API), their content variants, metrics and messages, change their variants, translations and A/B test groups, and create, send, schedule and delete them, using the `APIClient` with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Ids are the numeric ids of the one-time send and of its content variants. A `language` is a code like `"fr"`; an empty string means the default language.
+
+* `list_newsletters(...)`: the one-time sends in the workspace. It takes `start` (the `next` cursor from the previous page), `limit` (up to 100) and `sort` (`"asc"` or `"desc"`).
+* `get_newsletter(newsletter_id)`: one one-time send.
+* `get_newsletter_contents(newsletter_id)`: its content variants, one per language in a multi-language message or per message in an A/B test.
+* `get_newsletter_content(newsletter_id, content_id)`: one variant.
+* `get_newsletter_language(newsletter_id, language)`: the variant in one language. The API answers 400 when there is none.
+* `get_newsletter_messages(newsletter_id, ...)`: the messages it sent. It takes `start` (the `next` cursor from the previous page), `limit`, `metric`, `start_ts`, `end_ts` and `get_tracked_responses`.
+* `get_newsletter_metrics(newsletter_id, ...)`: delivery metrics over time. It takes `period` (`"hours"`, `"days"`, `"weeks"` or `"months"`) and `steps`.
+* `get_newsletter_metrics_links(newsletter_id, ...)`: link clicks over time. It takes `period`, `steps` and `unique`, `True` to count each person's clicks once.
+* `get_newsletter_content_metrics(newsletter_id, content_id, ...)` and `get_newsletter_content_metrics_links(newsletter_id, content_id, ...)`: the same for one variant. Both take `period` and `steps`, and `get_newsletter_content_metrics_links` also takes `unique`.
+
+The filters are optional keyword-only arguments, left out of the request when `None`. Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+newsletter = client.list_newsletters(limit=10, sort="desc")["newsletters"][0]
+print(newsletter["id"], newsletter["name"])
+
+for content in client.get_newsletter_contents(newsletter["id"])["contents"]:
+    print(content["id"], content["language"])
+
+metrics = client.get_newsletter_metrics(newsletter["id"], period="days", steps=7)
+print(metrics["metric"]["series"])
+
+page = client.get_newsletter_messages(newsletter["id"], limit=10, metric="opened")
+print(len(page["messages"]), page.get("next"))
+```
+
+To change a one-time send before it's sent, these take a dict of content fields, such as `subject`, `body` and `preheader_text`:
+
+* `update_newsletter_content(newsletter_id, content_id, content)`: change one variant. Only the fields you send change. Returns `{"content": {...}}`.
+* `create_newsletter_language(newsletter_id, content)`: add a translation. `content` holds the new variant's `language` and the content its channel requires, or the API answers 422: an email needs `subject` and `body`. Optional fields you leave out are copied from the default variant untranslated. Returns `{"newsletter": {...}}`, with the new variant in `content_ids`.
+* `update_newsletter_language(newsletter_id, language, content)`: change the variant in one language, like `update_newsletter_content`. An empty `language` updates the default language. Returns `{"content": {...}}`.
+* `delete_newsletter_language(newsletter_id, language)`: remove a translation. The default language can't be removed, so `language` can't be empty. Returns `None`.
+* `get_newsletter_test_groups(newsletter_id)`: the A/B test groups, each with its `id` and `content_ids`.
+* `create_newsletter_test_group(newsletter_id)`: add a test group, a copy of the current content. Returns `{"newsletter": {...}}`.
+* `get_newsletter_test_group_language(newsletter_id, test_group_id, language)`, `create_newsletter_test_group_language(newsletter_id, test_group_id, content)`, `update_newsletter_test_group_language(newsletter_id, test_group_id, language, content)` and `delete_newsletter_test_group_language(newsletter_id, test_group_id, language)`: the same translation calls for one test group. Use these once a one-time send has A/B test groups.
+
+```python
+client.create_newsletter_language(
+    newsletter_id,
+    {"language": "fr", "subject": "Quoi de neuf", "body": "<p>Bonjour</p>"},
+)
+
+client.update_newsletter_language(newsletter_id, "fr", {"subject": "Quoi de neuf cette semaine"})
+
+group = client.get_newsletter_test_groups(newsletter_id)["test_groups"][0]
+client.update_newsletter_test_group_language(
+    newsletter_id, group["id"], "", {"subject": "What's new this week"}
+)
+```
+
+To create, send, schedule and delete one-time sends, these take a dict sent as given. `send_newsletter` and `schedule_newsletter` deliver messages to real people, the one-time send's whole audience, and so does `create_newsletter` with `send_now` or `scheduled_at`. Try them in a test workspace first.
+
+* `create_newsletter(newsletter)`: create a one-time send. `newsletter` holds a `name` (required), the channel `type` (like `"email"`), the audience in either `recipients` (segment and attribute conditions, one outer `and` list with segments inside an `or` list) or `recipient_file_url` (a CSV of recipients), and the content its channel requires: an email needs `subject` and `body`. The audience can't change later. Without `send_now: True` or a future `scheduled_at` it's created as a draft. Returns `{"newsletter": {...}}` with the new one-time send's `id`.
+* `send_newsletter(newsletter_id, options=None)`: send a draft now. `options` takes optional send settings, like `{"rate_limit_email_rate": 1000, "rate_limit_time_period": 3600}` or `{"expires_after": 21600}`. The API answers 400 when it has already been sent. Returns `{"newsletter": {...}}`.
+* `schedule_newsletter(newsletter_id, options)`: send a draft later, or move its scheduled time. `options` needs `scheduled_at`, an integer Unix timestamp in the future, and `timezone`, like `"America/New_York"`; it also takes `tz_match_enabled` (send at the same local time in each recipient's timezone), `expires_after` and the rate limit settings. `{"scheduled_at": 0}` deschedules it. Returns `{"newsletter": {...}}`.
+* `delete_newsletter(newsletter_id)`: delete a one-time send with its content, settings and metrics. Returns `None`.
+
+A missing `name`, a missing or non-integer `scheduled_at`, or a future `scheduled_at` without a `timezone` raises `CustomerIOException` before anything is sent.
+
+```python
+import time
+
+created = client.create_newsletter(
+    {
+        "name": "Weekly update",
+        "type": "email",
+        "recipients": {"and": [{"or": [{"segment": {"id": 7}}]}]},
+        "subject": "This week",
+        "body": "<p>Here's what's new.</p>",
+    }
+)
+newsletter_id = created["newsletter"]["id"]
+
+# Sends to everyone in segment 7 at that time.
+scheduled = client.schedule_newsletter(
+    newsletter_id, {"scheduled_at": int(time.time()) + 3600, "timezone": "America/New_York"}
+)
+print(scheduled["newsletter"]["send_state"])
+
+client.schedule_newsletter(newsletter_id, {"scheduled_at": 0})
+client.delete_newsletter(newsletter_id)
+```
+
+With the one key `Client`, the same calls are on `cio.api_client`, for example `cio.api_client.list_newsletters()`.
+
+## Read collections
+
+Collections are tables of data, like a product catalog, that your messages can use. The `APIClient` reads them with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). A `collection_id` is the collection's numeric id; write and source ids are strings.
+
+* `list_collections()`: the collections in the workspace, each with its `id`, `name` and `schema`.
+* `get_collection(collection_id)`: one collection, without its rows.
+* `get_collection_content(collection_id, ...)`: the collection's rows, as `{"rows": [...], "next_cursor": "..."}`. It takes `limit` (rows per page, up to 1000) and `cursor` (the `next_cursor` from the previous page) to read a page, or `keys`, a list of the keys of the rows to read, for a collection with a key field. With `keys` the API ignores `limit` and `cursor`, and reads a single key holding a comma as a comma-separated list of keys. `next_cursor` is absent on the last page and on reads by key. Without options it reads the whole collection: the API answers that as JSON Lines, one row per line, and the call returns those rows in the same `{"rows": [...]}` shape, `[]` when there are none. The API answers 400 when a collection is too large to read whole.
+* `get_collection_write(collection_id, write_id)`: the result of a write to the collection, kept for 24 hours.
+* `get_collection_sync(collection_id)`: the collection's sync from a collection source, with the last file loaded and the last error. The API answers 404 when the collection has no sync.
+* `get_collection_sync_rejects(collection_id, ...)`: the rows of synced files that couldn't be loaded. It takes `limit` (up to 1000) and `cursor`.
+* `list_collection_sources()` and `get_collection_source(source_id)`: the cloud storage buckets connected as collection sources, without their credentials.
+
+The options are keyword-only, left out of the request when `None`. An empty `keys` list raises `CustomerIOException` before anything is sent. Each call returns the API's JSON as a dict.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+collection = next(c for c in client.list_collections()["collections"] if c["name"] == "products")
+
+# A small collection, read whole.
+for row in client.get_collection_content(collection["id"])["rows"]:
+    print(row["sku"])
+
+# Any collection, a page at a time.
+cursor = None
+while True:
+    page = client.get_collection_content(collection["id"], limit=500, cursor=cursor)
+    for row in page["rows"]:
+        print(row["sku"])
+    cursor = page.get("next_cursor")
+    if cursor is None:
+        break
+
+# Rows by key, when the collection has a key field.
+rows = client.get_collection_content(collection["id"], keys=["A-100", "A-101"])["rows"]
+```
+
+With the one key `Client`, the same calls are on `cio.api_client`, for example `cio.api_client.list_collections()`.
+
+### Create and update collections
+
+These take a dict sent as given (a list of row dicts for `update_collection_content`) and return the API's JSON as a dict:
+
+* `create_collection(collection)`: create a collection. `collection` holds a `name` (required), the rows in either `data` (a list of row dicts) or `url` (a CSV or JSON file), and optionally `key_field`, the field that holds each row's unique key, and `delete_field`, a field that marks a row for deletion. Returns `{"collection": {...}}` with the new collection's `id`.
+* `update_collection(collection_id, updates)`: rename a collection, replace its rows with `data` or `url`, or change `key_field` or `delete_field` (an empty string removes one). A change to `key_field` or `delete_field` is queued: the API answers 202 with `{"collection": {...}, "write": {...}}`, and `get_collection_write` reads how it ends.
+* `update_collection_content(collection_id, content)`: replace all of a collection's rows with `content`, a list of row dicts, sent as a JSON array. A replace that doesn't finish in time is queued: the API answers 202 with `{"collection": {...}, "write": {...}}`, and `get_collection_write` reads how it ends.
+* `submit_collection_write(collection_id, write)`: add, update or delete rows by key, for a collection with a key field. `write` holds the rows in `data`, a file at a `url`, or a file in a collection source as `source_id` and `path`. A row that sets the delete field to `True` deletes the row with its key. The API queues the write and answers 202 with `{"write": {"id": ..., "state": "queued"}}`.
+* `delete_collection(collection_id)`: delete a collection and its rows. Returns `None`.
+* `create_collection_source(source)`: connect an Amazon S3, Google Cloud Storage or Azure Blob Storage bucket as a collection source, with `name` (required), `provider` (`"s3"`, `"gcs"` or `"azure"`), `bucket`, `prefix`, `region` and `credentials`. The API reads the bucket before saving the source.
+* `check_collection_source(source_id)`: check that a source's credentials can still read its bucket. `delete_collection_source(source_id)` deletes a source and returns `None`.
+* `set_collection_sync(collection_id, sync)`: load new or changed files from a source folder on a schedule. `sync` holds `source_id` (required), `prefix` and `poll_hours` (1 to 24). `poll_collection_sync(collection_id)` checks the folder now, and `delete_collection_sync(collection_id)` stops the sync and returns `None`.
+
+A body that isn't a dict, `content` that isn't a list, or a missing `name` or `source_id` raises `CustomerIOException` before anything is sent.
+
+```python
+created = client.create_collection(
+    {"name": "products", "key_field": "sku", "data": [{"sku": "A-100", "price": 19}]}
+)
+collection_id = created["collection"]["id"]
+
+client.update_collection_content(
+    collection_id, [{"sku": "A-100", "price": 21}, {"sku": "A-101", "price": 24}]
+)
+
+write = client.submit_collection_write(collection_id, {"data": [{"sku": "A-102", "price": 30}]})
+print(client.get_collection_write(collection_id, write["write"]["id"])["write"]["state"])
+
+client.delete_collection(collection_id)
+```
+
+## Manage assets
+
+Assets are the images and PDFs in your workspace's asset library, organized in folders. The `APIClient` uploads, reads, renames, moves and deletes them with an [app key](https://customer.io/docs/managing-credentials#app-api-keys). Asset and folder ids are numeric.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+folder = client.create_asset_folder({"name": "Banners"})["folder"]
+
+with open("banner.png", "rb") as f:
+    asset = client.create_asset(f, "banner.png", parent_folder_id=folder["id"])["asset"]
+print(asset["path"])
+
+client.update_asset(asset["id"], {"name": "hero.png"})
+for item in client.list_assets(parent_folder_id=folder["id"])["assets"]:
+    print(item["id"], item["name"], item["size"])
+
+client.delete_asset(asset["id"])
+client.delete_asset_folder(folder["id"])
+```
+
+* `create_asset(data, filename, ...)` uploads a file as `multipart/form-data` and returns `{"asset": {...}}`, with its `id` and `path`, the URL it's served from. `data` is `bytes` or a file opened in binary mode. The API accepts BMP, JPEG, PNG and GIF images and PDFs, up to 2 MB, and images up to 4096px on a side. It takes the keyword-only `name` (defaults to `filename`), `parent_folder_id` (the root when `None`) and `content_type`, which otherwise comes from the extension of `filename`.
+* `list_assets(...)` and `list_asset_folders(...)` return a page of assets or folders with `meta.pagination` (`page`, `limit`, `total`). They take the keyword-only `parent_folder_id` (that folder and its subfolders), `direct_descendants_only` (`True` for only the direct children), `page` (from 1) and `limit` (1 to 10000, default 1000).
+* `get_asset(asset_id)` returns `{"asset": {...}}` and `get_asset_folder(folder_id)` returns `{"folder": {...}}`.
+* `create_asset_folder(folder)` takes a dict with `name` (required) and `parent_folder_id`, and returns `{"folder": {...}}`.
+* `update_asset(asset_id, updates)` and `update_asset_folder(folder_id, updates)` take a dict with `name`, `parent_folder_id` or both; a `parent_folder_id` of `None` moves it to the root. The file itself can't be changed. Both return `None`.
+* `delete_asset(asset_id)` and `delete_asset_folder(folder_id)` return `None`. An asset in use can't be deleted, and a folder only when it's empty.
+
+A missing `data`, `filename` or folder `name`, or a body that isn't a dict, raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Read sender identities
+
+Senders are who your messages are "from". The `APIClient` reads them with an [app key](https://customer.io/docs/managing-credentials#app-api-keys); sender ids are numeric.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+# Every sender that isn't hidden, newest first, 50 at a time.
+start = None
+while True:
+    page = client.list_sender_identities(start=start, limit=50, sort="desc", hidden=False)
+    if not page["sender_identities"]:
+        break
+    for sender in page["sender_identities"]:
+        print(sender["id"], sender["address"], sender["template_type"])
+    start = page["next"]
+```
+
+* `list_sender_identities(...)` returns `{"sender_identities": [...], "next": ...}`. It takes the keyword-only `start` (the `next` cursor from a previous page), `limit` (up to 100, default 10), `sort` (`"asc"`, the default, or `"desc"`, by id) and `hidden`. `hidden` is a filter: `True` returns only hidden senders, `False` only the ones that aren't hidden, and leaving it out returns both. Every page that has senders carries a `next`, so paging ends on an empty page.
+* `get_sender_identity(sender_id)` returns `{"sender_identity": {...}}`.
+* `get_sender_identity_used_by(sender_id)` returns `{"campaigns": [...], "sent_newsletters": [...], "draft_newsletters": [...]}`. `campaigns` holds one id for each campaign or API-triggered broadcast message that uses the sender (not campaign or action ids); `sent_newsletters` and `draft_newsletters` hold the content ids of the one-time send variants that use it (a one-time send's `content_ids`), not newsletter ids. A list with nothing in it may be `None`.
+
+The API answers 404 for an unknown sender, and `get_sender_identity_used_by` also answers 404 for a sender nothing uses; both raise `CustomerIOException` with `status_code` 404. A missing `sender_id` raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Read the subscription center
+
+The `APIClient` reads your subscription center's topics and channels with an [app key](https://customer.io/docs/managing-credentials#app-api-keys), and creates links to a person's standalone subscription center page.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+for topic in client.list_subscription_topics()["topics"]:
+    print(topic["identifier"], topic["name"], topic["subscribed_by_default"])
+
+for channel in client.list_subscription_channels()["channels"]:
+    print(channel["type"], channel["name"], channel["subscribed_by_default"])
+
+# A link to person 5's subscription center, valid for 24 hours.
+link = client.get_subscription_center_token("5")
+print(link["url"])
+```
+
+* `list_subscription_topics()` returns `{"topics": [...]}`, each with `id`, `identifier` (`topic_<id>`), `name`, `description` and `subscribed_by_default`.
+* `list_subscription_channels()` returns `{"channels": [...]}`, each with `id`, `type` (such as `email`, `twilio` for SMS, `push` or `web_push`), `name`, `description` and `subscribed_by_default`.
+* `get_subscription_center_token(customer_id)` returns `{"token": ..., "url": ...}`; `url` is the link, ready to use.
+
+Both lists are empty when the workspace has no topics or no channel options. `get_subscription_center_token` takes the person's id or their `cio_id` without a `cio_` prefix. The API doesn't look people up by email address or by a `cio_`-prefixed `cio_id`; those, and an id that matches nobody, answer 400, raised as `CustomerIOException` with `status_code` 400. A missing `customer_id` raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
+
+## List Customer.io's IP addresses
+
+The `APIClient` lists the IP addresses Customer.io sends from, for allowlisting.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+for address in client.list_ip_addresses()["ip_addresses"]:
+    print(address)
+```
+
+`list_ip_addresses()` returns `{"ip_addresses": [...]}`, each item an IP address as a plain string, such as `"35.188.196.183"`. It takes no parameters. With the one key `Client`, the same call is on `cio.api_client`.
+
+## Manage ESP suppressions
+
+The `APIClient` looks up, lists, adds and removes the addresses your email service provider (ESP) suppressed because of bounces or spam reports.
+
+```python
+from customerio import APIClient, Regions
+
+client = APIClient("your API key", region=Regions.US)
+
+found = client.search_suppression("person@example.com")
+if found["suppressions"]:
+    print(found["category"], found["suppressions"][0]["reason"])
+
+# Every bounced address on one sending domain, 1000 at a time.
+start = None
+while True:
+    page = client.list_domain_suppressions("mail.example.com", "bounces", limit=1000, start=start)
+    for suppression in page["suppressions"]:
+        print(suppression["email"], suppression["created"])
+    start = page.get("next")
+    if not page["suppressions"] or not start:
+        break
+
+client.create_suppression("bounces", "person@example.com")
+client.delete_suppression("bounces", "person@example.com")
+```
+
+* `search_suppression(email)` checks the bounces and spam reports on all of your sending domains. A match returns `{"category": ..., "suppressions": [...]}`; when the address isn't suppressed, `suppressions` is `None` and there is no `category`.
+* `list_suppressions(suppression_type, ...)` returns `{"category": ..., "suppressions": [...]}` for `"bounces"`, `"spam_reports"`, `"blocks"` or `"invalid_emails"`; only bounces and spam reports return addresses. It takes the keyword-only `limit` (up to 1000, default 100), `offset` and `domain` (one sending domain).
+* `list_domain_suppressions(domain, suppression_type, ...)` returns one page of `"bounces"` or `"spam_reports"` on one sending domain, `{"category": ..., "suppressions": [...], "next": ...}`. It takes the keyword-only `limit` (up to 1000, default 100), `email` (one address, no paging) and `start` (the previous page's `next`); a page with no addresses, or no `next`, is the end. It's faster than `list_suppressions` for a large list.
+* `create_suppression(suppression_type, email)` suppresses an address at the ESP on every sending domain and returns `{}`. The person stays in your workspace; only the ESP blocks email to the address.
+* `delete_suppression(suppression_type, email)` removes it and returns `None`; removing an address that isn't on the list succeeds too.
+
+Each suppression has `created` (a Unix timestamp), `email`, `reason` and `status`, and `category` is `"bounces"` or `"spam_reports"`. Only `"bounces"` and `"spam_reports"` can be added or removed. The API answers 400 for a write to another type or a domain list of another type, and 404 for a domain that isn't one of your sending domains, raised as `CustomerIOException` with that `status_code`. A missing argument raises `CustomerIOException` before anything is sent. With the one key `Client`, the same calls are on `cio.api_client`.
+
+## Send data to the Pipelines API
+
+The `PipelinesClient` sends identify, track, page, screen, group and alias calls to the [Pipelines API](https://docs.customer.io/integrations/api/cdp/), at `cdp.customer.io` (`cdp-eu.customer.io` in the EU). It sends one request per call, with no queue or background flush.
+
+Create it with the secret key (`sk_…`) of your [Customer.io API integration](https://docs.customer.io/integrations/data-in/connections/http-api/); the region comes from the key. A secret key created without a source is refused by the Pipelines API until you attach one. A legacy Data Pipelines source write key works too, and defaults to `Regions.US`; pass `region=Regions.EU` for an EU workspace.
+
+```python
+import os
+
+from customerio import PipelinesClient
+
+cdp = PipelinesClient(os.environ["CIO_API_KEY"])
+
+cdp.identify({"userId": "1", "traits": {"email": "customer@example.com", "plan": "pro"}})
+cdp.track({"userId": "1", "event": "Order Completed", "properties": {"price": 23.45}})
+cdp.page({"userId": "1", "name": "Pricing", "properties": {"path": "/pricing"}})
+cdp.screen({"userId": "1", "name": "Settings"})
+cdp.group({"userId": "1", "groupId": "acme-co", "traits": {"plan": "enterprise"}})
+cdp.alias({"userId": "1", "previousId": "anon-abc-123"})
+cdp.batch(
+    [
+        {"type": "identify", "userId": "1", "traits": {"plan": "pro"}},
+        {"type": "track", "userId": "1", "event": "Subscribed"},
+    ]
+)
+```
+
+* Each call takes a dict sent as given, with the Pipelines field names, which are camelCase (`userId`, `anonymousId`, `groupId`, `previousId`, `messageId`), unlike the rest of this package.
+* `identify`, `page` and `screen` need a `userId` or an `anonymousId`. `track` needs a `userId`, an `anonymousId` or a `groupId`, and an `event`. `group` needs a `groupId`, and adds the person to the group when you pass a `userId` or an `anonymousId`. `alias` needs a `userId` or an `anonymousId`, and a `previousId`. A missing field raises `CustomerIOException` before anything is sent.
+* `batch` takes a non-empty list of these dicts, each with a `type` (`"identify"`, `"track"`, `"page"`, `"screen"`, `"group"` or `"alias"`), up to 500 KB in all. Each item is checked like its single call before anything is sent, and a bad item raises `CustomerIOException` naming its index, like `items[2]: groupId is required`.
+* Each call, and each batch item, gets a `messageId` (a UUID), a `timestamp` (now, as an ISO-8601 string) and `context.library` when you don't set them. Set your own `messageId` to make a call idempotent, or `timestamp` to backfill; a `datetime` `timestamp` is sent as an ISO-8601 string.
+* Each call returns the API's JSON as a dict and raises `CustomerIOException` on a status outside 2xx.
+
+The constructor also takes:
+
+* `strict_mode=True`: sends `X-Strict-Mode: 1`, so the API checks each payload and answers with an error status instead of accepting and dropping a malformed one.
+* `default_context`: a dict of `context` values, like `{"ip": "...", "locale": "en-US"}`, sent with every call. A call's own `context` wins on a conflict.
+* `url`: a base URL to use instead of the region's, including `/v1`, like `"https://cdp.example.com/v1"`. With an API key it must start with `https://`. A custom `Region` needs it.
+* `retries`, `timeout`, `backoff_factor` and `use_connection_pooling`, as on the other clients.
 
 ## Notes
 - The Customer.io Python SDK depends on the [`Requests`](https://pypi.org/project/requests/) library which includes [`urllib3`](https://pypi.org/project/urllib3/) as a transitive dependency.  The [`Requests`](https://pypi.org/project/requests/) library leverages connection pooling defined in [`urllib3`](https://pypi.org/project/urllib3/).  [`urllib3`](https://pypi.org/project/urllib3/) only attempts to retry invocations of `HTTP` methods which are understood to be idempotent (See: [`Retry.DEFAULT_ALLOWED_METHODS`](https://github.com/urllib3/urllib3/blob/main/src/urllib3/util/retry.py#L184)).  Since the `POST` method is not considered to be idempotent, any invocations which require `POST` are not retried.

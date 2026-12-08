@@ -101,6 +101,129 @@ function requestWidget(mountId) {
     return widgetPromises[mountId];
 }
 
+function installSolaraBatchDecoder(kernel) {
+    if (!kernel || kernel._solaraBatchInstalled) {
+        return;
+    }
+    kernel._solaraBatchInstalled = true;
+    const schemas = Object.create(null);
+    const origHandle = kernel._handleMessage.bind(kernel);
+    let msgSeq = 0;
+
+    function cloneJson(v) {
+        if (Array.isArray(v)) {
+            return v.map(cloneJson);
+        }
+        if (v && typeof v === 'object') {
+            const out = {};
+            for (const k in v) {
+                out[k] = cloneJson(v[k]);
+            }
+            return out;
+        }
+        return v;
+    }
+
+    kernel._handleMessage = async (msg) => {
+        if (!msg || !msg.header || msg.header.msg_type !== 'solara_batch') {
+            return origHandle(msg);
+        }
+        const content = msg.content || {};
+        const session = msg.header.session || '';
+        const username = msg.header.username || 'solara';
+        const date = msg.header.date || '';
+        if (content.schemas) {
+            const s = content.schemas;
+            for (const k in s) {
+                schemas[k] = s[k];
+            }
+        }
+        const ops = content.ops || [];
+        let pendingOpens = [];
+        for (let i = 0; i < ops.length; i++) {
+            const op = ops[i];
+            const kind = op[0];
+            if (kind === 'o') {
+                // ['o', comm_id, schema_id, props_dict]
+                const mid = 'sb' + (++msgSeq);
+                const base = schemas[op[2]];
+                const state = base ? Object.assign(cloneJson(base), op[3]) : Object.assign({}, op[3]);
+                pendingOpens.push(
+                    Promise.resolve()
+                        .then(() => origHandle({
+                            header: { msg_id: mid, msg_type: 'comm_open', username, session, date, version: '5.3' },
+                            msg_id: mid,
+                            msg_type: 'comm_open',
+                            parent_header: {},
+                            metadata: { version: '2.1.0' },
+                            channel: 'iopub',
+                            content: {
+                                comm_id: op[1],
+                                target_name: 'jupyter.widget',
+                                data: { state, buffer_paths: [] },
+                            },
+                            buffers: [],
+                        }))
+                        .catch((err) => {
+                            console.error('solara_batch comm_open failed:', err);
+                        })
+                );
+                continue;
+            }
+            // Wait for preceding comm_open handlers to finish registering comm.onMsg
+            // before dispatching any update, close, or raw message.
+            if (pendingOpens.length > 0) {
+                await Promise.all(pendingOpens);
+                pendingOpens = [];
+            }
+            let sub;
+            if (kind === 'u') {
+                const mid = 'sb' + (++msgSeq);
+                sub = {
+                    header: { msg_id: mid, msg_type: 'comm_msg', username, session, date, version: '5.3' },
+                    msg_id: mid,
+                    msg_type: 'comm_msg',
+                    parent_header: {},
+                    metadata: {},
+                    channel: 'iopub',
+                    content: {
+                        comm_id: op[1],
+                        data: { method: 'update', state: op[2], buffer_paths: [] },
+                    },
+                    buffers: [],
+                };
+            } else if (kind === 'c') {
+                const mid = 'sb' + (++msgSeq);
+                sub = {
+                    header: { msg_id: mid, msg_type: 'comm_close', username, session, date, version: '5.3' },
+                    msg_id: mid,
+                    msg_type: 'comm_close',
+                    parent_header: {},
+                    metadata: {},
+                    channel: 'iopub',
+                    content: { comm_id: op[1], data: {} },
+                    buffers: [],
+                };
+            } else if (kind === 'r') {
+                sub = op[1];
+                if (sub && !sub.buffers) {
+                    sub.buffers = [];
+                }
+            } else {
+                continue;
+            }
+            try {
+                await origHandle(sub);
+            } catch (err) {
+                console.error('solara_batch op failed:', err);
+            }
+        }
+        if (pendingOpens.length > 0) {
+            await Promise.all(pendingOpens);
+        }
+    };
+}
+
 function injectDebugMessageInterceptor(kernel) {
     const _original_handle_message = kernel._handleMessage.bind(kernel)
     kernel._handleMessage = ((msg) => {
@@ -186,7 +309,12 @@ async function solaraInit(mountId, appName) {
     // Keep in sync with SESSION_LOST_CLOSE_CODE in solara/server/kernel_context.py.
     const SESSION_LOST_CLOSE_CODE = 4001;
     let sessionLost = false;
+    // monotonic counter for view mounts; incremented on teardown/rebuild/give-up and each new
+    // solaraMount so a slow create_view() from an earlier generation never overwrites a newer
+    // mount slot or loader state
+    let mountGeneration = 0;
     function onSessionLost() {
+        mountGeneration++;
         // like fallbackToDialog, but without shutdownKernel: the kernel is disposed already
         app.$data.remounting = false;
         // a pinned ?kernelid= page can lose its session on the first connect, before solaraMount:
@@ -213,6 +341,7 @@ async function solaraInit(mountId, appName) {
     if (!kernel) {
         return;
     }
+    installSolaraBatchDecoder(kernel);
     const close_url = `${solara.rootPath}/_solara/api/close/${kernelId}?session_id=${kernel.clientId}`;
     let skipReconnectedCheck = true;
     // reconnect state machine state (see the block comment above connectionStatusChanged):
@@ -325,6 +454,7 @@ async function solaraInit(mountId, appName) {
     }
 
     async function fallbackToDialog() {
+        mountGeneration++;
         // the GIVE-UP verdict (recovery disabled, bundle changed, bailout, popout, consistent
         // probe failure, or a failed rebuild). shutdownKernel lives ONLY here, and this is only
         // ever called by the latest live cycle (see the state machine comment).
@@ -458,6 +588,7 @@ async function solaraInit(mountId, appName) {
         // the view is going away NOW: if this rebuild never completes (socket drop mid-way,
         // lost run() reply), the next cycle sees viewMounted == false and REPAIRs (invariant 2)
         viewMounted = false;
+        mountGeneration++;
         try {
             // work with OUR generation's manager from here on (never re-read the shared
             // binding after an await: a newer cycle's rebuild may have replaced it)
@@ -479,7 +610,8 @@ async function solaraInit(mountId, appName) {
                 // abort quietly; the next cycle detects viewMounted == false and repairs
                 return;
             }
-            await solaraMount(manager, mountId, modelId);
+            const mountGen = ++mountGeneration;
+            await solaraMount(manager, mountId, modelId, () => mountGen !== mountGeneration);
             viewMounted = true;
             solara.debug.remountCount++;
         } catch (e) {
@@ -663,30 +795,50 @@ async function solaraInit(mountId, appName) {
     } else {
         widgetModelId = await widgetManager.run(appName, {path, dark: inDarkMode(), themes: widgetThemes()});
     }
-    await solaraMount(widgetManager, mountId, widgetModelId);
+    const mountGen = ++mountGeneration;
+    await solaraMount(widgetManager, mountId, widgetModelId, () => mountGen !== mountGeneration);
     viewMounted = true;
     skipReconnectedCheck = false;
     solara.renderKatex();
 }
 
-async function solaraMount(widgetManager, mountId, modelId) {
+async function solaraMount(widgetManager, mountId, modelId, isStale = () => false) {
     console.log(`will mount widget with id ${modelId} at mount id ${mountId}`)
 
     async function init() {
-        await Promise.all(Object.values(widgetManager._models).map(async (modelPromise) => {
+        if (isStale()) {
+            return;
+        }
+        await Promise.allSettled(Object.values(widgetManager._models).map(async (modelPromise) => {
             const model = await modelPromise;
             if (model.model_id == modelId) {
+                if (isStale()) {
+                    return;
+                }
                 const view = await widgetManager.create_view(model);
+                if (isStale()) {
+                    if (view && typeof view.remove === 'function') {
+                        try {
+                            view.remove();
+                        } catch (e) {
+                            console.warn('solara mount: stale view.remove() failed', e);
+                        }
+                    }
+                    return;
+                }
                 provideWidget(mountId, view);
             }
         }));
+        if (isStale()) {
+            return;
+        }
         app.$data.loadingPercentage = 0;
         app.$data.loading_text = 'Done';
         app.$data.loading = false;
     }
-    if (document.readyState === 'complete') {
-        init()
+    if (document.readyState !== 'loading') {
+        init();
     } else {
-        window.addEventListener('load', init);
+        document.addEventListener('DOMContentLoaded', init, { once: true });
     }
 }

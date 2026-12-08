@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ada-py
-Version: 0.197.0
+Version: 0.198.0
 Summary: Advanced Design & Analysis - A python library and 'ada' command line tool for structural analysis and design
 Author-email: "Kristoffer H. Andersen" <kristoffer_andersen@outlook.com>
 License-Expression: GPL-3.0-or-later

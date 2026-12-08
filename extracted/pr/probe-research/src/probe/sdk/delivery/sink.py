@@ -61,8 +61,10 @@ def _touch_run_lease(
 ) -> None:
     """Renew the auto-update lease of the run this write targets.
 
-    Uses the journal's own `routes.run_ref_of`, so the lease run is the barrier run.
-    Never raises: instrumentation must not break the write it rides on.
+    Uses the journal's own `routes.run_ref_of`, so the lease run is the barrier run. This runs
+    before any answer from Probe, so an expired lease it revives (a detached run's quiet hour)
+    is marked unconfirmed (`renew_lease_if_stale`); it still holds the box. Never raises:
+    instrumentation must not break the write it rides on.
     """
     try:
         run_ref = routes.run_ref_of(path)

@@ -1,0 +1,163 @@
+"""The routes that honour `Idempotency-Key` (0243), defined once. The server's middleware
+(`app/core/http/idempotency.py`) keys them; the CLI and SDK read a byte copy
+(`agent/src/probe/foundation/idempotency/idempotency.py`) to decide which failed write may be queued
+again after its reply was lost (outbox plan T9.1, rules D1-D3). Stdlib only.
+
+APPEND-ONLY: a route never leaves the list and the key life is never lowered, since a released
+client may already have queued a write that relies on both. Each entry names the list version
+that added it; the server declares every version up to `LIST_VERSION` in `/v1/server/features`
+(`get_feature_names`), so a client trusts an entry only on a server that keys it."""
+
+from __future__ import annotations
+
+import re
+from typing import NamedTuple
+
+#: The newest list version. Bump it when appending; the new entries take it as `since`.
+LIST_VERSION = 1
+#: How long the server keeps a key's receipt: past it, the same key runs the write again. Covers the
+#: client's longest resend path (a day's transient budget plus a day's dead-letter retry), 5 days spare.
+KEY_TTL_SECONDS = 7 * 24 * 3600
+#: The largest request body the server keys; a bigger one passes through unkeyed (`MAX_BODY_BYTES`).
+MAX_KEYED_BODY_BYTES = 1024 * 1024
+#: `/v1/server/features` names a list version as this prefix plus its number.
+FEATURE_PREFIX = "idempotency_routes_v"
+
+
+class KeyedRoute(NamedTuple):
+    """A route whose writes the server keys: a resend with the same key gets the stored answer."""
+
+    method: str
+    pattern: re.Pattern[str]
+    #: The list version that added it.
+    since: int
+
+
+class ReplaySafeRoute(NamedTuple):
+    """A route that is safe to send twice with no key, and why."""
+
+    method: str
+    pattern: re.Pattern[str]
+    why: str
+
+
+def _make_keyed(method: str, pattern: str, since: int = 1) -> KeyedRoute:
+    return KeyedRoute(method, re.compile(pattern), since)
+
+
+_EXPERIMENT = r"^/v1/projects/[^/]+/experiments/[^/]+"
+
+ALLOWLIST: tuple[KeyedRoute, ...] = (
+    # The daemon's `probe` writes (0243, R12/T3). Not groups' or artifacts' notes: gone 2026-10-16 (410).
+    _make_keyed("POST", r"^/v1/(?:projects|runs)/[^/]+/sub-notes$"),
+    _make_keyed("PATCH", r"^/v1/(?:projects|runs)/[^/]+/sub-notes$"),
+    _make_keyed("PATCH", r"^/v1/sub-notes/[^/]+$"),
+    _make_keyed("POST", r"^/v1/projects$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/groups$"),
+    _make_keyed("PATCH", r"^/v1/runs/[^/]+$"),
+    _make_keyed("PATCH", r"^/v1/projects/[^/]+$"),
+    _make_keyed("PATCH", r"^/v1/groups/[^/]+$"),
+    _make_keyed("POST", r"^/v1/artifacts/[^/]+/move$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/papers$"),
+    _make_keyed("PATCH", r"^/v1/papers/[^/]+$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/references$"),
+    _make_keyed("POST", r"^/v1/edges$"),
+    # A run's data use: an upsert, but a replay must not add its evidence entry twice.
+    _make_keyed("POST", r"^/v1/runs/[^/]+/uses$"),
+    _make_keyed("POST", r"^/v1/runs/[^/]+/views$"),
+    _make_keyed("PATCH", r"^/v1/views/[^/]+$"),
+    # The move-to-trash deletes (0261) only.
+    _make_keyed("DELETE", r"^/v1/(?:runs|groups|projects)/[^/]+$"),
+    # The experiment API's twins of the writes above (X21).
+    _make_keyed("POST", r"^/v1/projects/[^/]+/experiments$"),
+    _make_keyed("POST", _EXPERIMENT + r"/fork$"),
+    _make_keyed("PATCH", _EXPERIMENT + r"$"),
+    _make_keyed("DELETE", _EXPERIMENT + r"$"),
+    _make_keyed("POST", _EXPERIMENT + r"/groups$"),
+    _make_keyed("POST", _EXPERIMENT + r"/sub-notes$"),
+    _make_keyed("PATCH", _EXPERIMENT + r"/sub-notes$"),
+    # 0548: a plan's stage links and stage updates. Not the plan save: REPLAY_SAFE.
+    _make_keyed("PUT", r"^/v1/projects/[^/]+/plan/links$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/decisions$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/plan/stages/[^/]+/updates$"),
+    # T9.1: every other route a queued CLI or daemon write sends (D3).
+    _make_keyed("POST", r"^/v1/(?:projects|workspaces)/[^/]+/best$"),
+    _make_keyed("POST", r"^/v1/sources$"),
+    _make_keyed("POST", r"^/v1/evals$"),
+    _make_keyed("POST", r"^/v1/catalog/datasets$"),
+    _make_keyed("POST", r"^/v1/artifacts/[^/]+/versions$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/code-sources$"),
+    _make_keyed("POST", r"^/v1/projects/[^/]+/commits/[^/]+/mark$"),
+    _make_keyed("POST", r"^/v1/runs/[^/]+/edits$"),
+    _make_keyed("POST", r"^/v1/edits/[^/]+/revert$"),
+    _make_keyed("POST", r"^/v1/compute/directives/[^/]+/replies$"),
+    _make_keyed("POST", r"^/v1/sessions/[^/]+/messages$"),
+    _make_keyed("POST", r"^/v1/runs/[^/]+/commands/[^/]+$"),
+    _make_keyed("POST", r"^/v1/runs/[^/]+/samples/evidence/documents/[^/]+$"),
+    # Whole-value PUTs a second person can edit (E15): resent after a newer edit, a keyed one
+    # replays its answer instead of putting the old value back. Summary and visuals carry
+    # `expected_version`: unkeyed, a resend of one that landed would 409 and dead-letter.
+    _make_keyed("PUT", r"^/v1/projects/[^/]+/summary$"),
+    _make_keyed("PUT", r"^/v1/projects/[^/]+(?:/experiments/[^/]+)?/visuals$"),
+    _make_keyed("PUT", r"^/v1/projects/[^/]+/panes/[^/]+$"),
+    _make_keyed("PUT", r"^/v1/projects/[^/]+/preview$"),
+    _make_keyed("PUT", r"^/v1/chart-settings$"),
+    _make_keyed("PUT", r"^/v1/runs/[^/]+/(?:chart-title|key-metrics)$"),
+    # T9.1 (E1): the SDK's fail-open writes, so a 5xx still queues them.
+    _make_keyed("POST", r"^/v1/(?:runs|projects|experiments)/[^/]+/artifacts$"),
+    _make_keyed("POST", _EXPERIMENT + r"/artifacts$"),
+    _make_keyed("POST", _EXPERIMENT + r"/versions$"),
+    _make_keyed("POST", r"^/v1/runs/[^/]+/(?:inputs|outputs|delivery-stalled|writer-gone)$"),
+    _make_keyed("DELETE", r"^/v1/edges/[^/]+$"),
+)
+
+
+def _make_safe(method: str, pattern: str, why: str) -> ReplaySafeRoute:
+    return ReplaySafeRoute(method, re.compile(pattern), why)
+
+
+#: Routes off the list on purpose, each safe to send twice: the drain resends them after a lost
+#: reply as it always has. Hot telemetry stays off the list (a key costs a row per request).
+REPLAY_SAFE: tuple[ReplaySafeRoute, ...] = (
+    _make_safe("POST", r"^/v1/runs/[^/]+/(?:metrics|steps|steps/batch|spans|samples/batch|samples/points)$",
+          "points, steps, spans and samples are stored by their own identity (ON CONFLICT DO NOTHING)"),
+    _make_safe("POST", r"^/ingest/", "the ingest queue stores each item by its own identity (ON CONFLICT DO NOTHING)"),
+    _make_safe("POST", r"^/v1/runs/[^/]+/writers/[^/]+/release$", "releasing a released lease changes nothing"),
+    _make_safe("POST", r"^/v1/runs$", "a create carries its creation key (0268): a resend answers the same run"),
+    _make_safe("POST", r"^/v1/projects/[^/]+/pins$", "pinning a pinned view answers the existing pin (200)"),
+    _make_safe("PUT", r"^/v1/projects/[^/]+/plan$", "a resend is the same plan on the same base version"),
+    _make_safe("POST", r"^/v1/team-note/sync$", "it merges against `base_version`; a resend merges nothing new"),
+    _make_safe("PUT", r"^/v1/catalog/manifests/[^/]+$", "content-addressed: the path is the body's hash"),
+)
+
+
+def _strip_query(path: str) -> str:
+    """The path the server matches: no query string."""
+    return path.split("?", 1)[0]
+
+
+def find_keyed_route(method: str, path: str) -> KeyedRoute | None:
+    """The list entry keying this request, or None."""
+    method, path = method.upper(), _strip_query(path)
+    return next((route for route in ALLOWLIST if route.method == method and route.pattern.match(path)), None)
+
+
+def is_covered(method: str, path: str) -> bool:
+    """Does this request honour `Idempotency-Key`?"""
+    return find_keyed_route(method, path) is not None
+
+
+def is_replay_safe(method: str, path: str) -> bool:
+    """Is this request safe to send twice with no key?"""
+    method, path = method.upper(), _strip_query(path)
+    return any(route.method == method and route.pattern.match(path) for route in REPLAY_SAFE)
+
+
+def get_feature_name(version: int) -> str:
+    """The `/v1/server/features` name of one list version."""
+    return f"{FEATURE_PREFIX}{version}"
+
+
+def get_feature_names(version: int = LIST_VERSION) -> list[str]:
+    """Every list version a server at `version` keys, as feature names: a version only adds routes."""
+    return [get_feature_name(n) for n in range(1, version + 1)]

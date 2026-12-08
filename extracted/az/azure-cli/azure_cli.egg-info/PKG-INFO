@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-cli
-Version: 2.94.0
+Version: 2.94.1
 Summary: Microsoft Azure Command-Line Tools
 Author-email: Microsoft Corporation <azpycli@microsoft.com>
 License-Expression: MIT
@@ -22,7 +22,7 @@ Requires-Dist: antlr4-python3-runtime~=4.13.1
 Requires-Dist: azure-appconfiguration==1.10.0b1
 Requires-Dist: azure-ai-projects~=1.0.0
 Requires-Dist: azure-batch==15.0.0b1
-Requires-Dist: azure-cli-core==2.94.0
+Requires-Dist: azure-cli-core==2.94.1
 Requires-Dist: azure-cosmos>=3.0.2,~=3.0
 Requires-Dist: azure-data-tables==12.4.0
 Requires-Dist: azure-datalake-store~=1.0.1
@@ -123,7 +123,7 @@ Requires-Dist: semver~=3.0
 Requires-Dist: six>=1.10.0
 Requires-Dist: sshtunnel~=0.1.4
 Requires-Dist: tabulate
-Requires-Dist: urllib3
+Requires-Dist: urllib3>=2.8.0
 Requires-Dist: websocket-client~=1.8.0
 Requires-Dist: xmltodict~=0.12
 Dynamic: license-file

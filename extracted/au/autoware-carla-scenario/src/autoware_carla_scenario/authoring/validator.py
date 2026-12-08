@@ -10,10 +10,12 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 
 from __future__ import annotations
 
+import functools
+import keyword
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, get_args, get_origin
 
 from .models import (
     AUTO_MODEL,
@@ -1553,7 +1555,7 @@ def _check_spans(out: _Collector, path: str, node: ActionNode) -> None:
 def _report(
     out: _Collector, found: "list[tuple[str, str, str]]", object_id: str
 ) -> None:
-    """Turn a checked module's ``(severity, path, message)`` triples into
+    """Turn a split-out check's ``(severity, path, message)`` triples into
     issues of *object_id*, in the order they were found."""
     for severity, where, message in found:
         if severity == "error":
@@ -2283,7 +2285,7 @@ def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
     walks them: a waypoint condition holds its entity at a vertex once its
     action has fired, so it never keeps an action from firing.
 
-    The cycles, and their messages, are the checked
+    The cycles, and their messages, are
     :func:`~.trigger_order.trigger_cycle_findings`', over the references and
     the stuck actions read off the document here.
     """
@@ -2791,6 +2793,12 @@ def _check_parameters(out: _Collector, document: ScenarioDocument) -> None:
                 f"{path}.name",
                 f"Parameter name {name!r} is the name of an expression constant.",
             )
+        elif keyword.iskeyword(name):
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is a Python keyword, which no "
+                "expression can read.",
+            )
         if name in seen:
             out.error(
                 f"{path}.name",
@@ -2872,10 +2880,12 @@ def _check_document_sweep(
     """
     from ..sweeper.expand import check_constraint_keys  # noqa: PLC0415
     from ..sweeper.distributions import (  # noqa: PLC0415
+        NormalDistribution,
         ValuesDistribution,
         parse_distribution,
     )
     from ..sweeper.grid import parse_grid  # noqa: PLC0415
+    from ..sweeper.grid_text import number_text  # noqa: PLC0415
     from ..sweeper.relations import (  # noqa: PLC0415
         Relation,
         parse_relation,
@@ -2926,6 +2936,29 @@ def _check_document_sweep(
                 path,
                 f"{', '.join(f'{v:g}' for v in outside)} is outside {name}'s "
                 f"range {_range_shown(parameter)}.",
+            )
+        # A normal without a bound draws past it, so on a parameter with a
+        # range it is truncated to that range: a finite low under a min, a
+        # finite high under a max (#3124).  A uniform's bounds are required
+        # and a values list is finite, so only a normal can be unbounded.
+        unbounded = (
+            [
+                side
+                for side, bound, limit in (
+                    ("low", parsed.low, parameter.min),
+                    ("high", parsed.high, parameter.max),
+                )
+                if limit is not None and not math.isfinite(bound)
+            ]
+            if isinstance(parsed, NormalDistribution)
+            else []
+        )
+        if unbounded:
+            out.error(
+                path,
+                f"A normal has no {' or '.join(unbounded)}, so it draws values "
+                f"outside {name}'s range {_range_shown(parameter)}; truncate it "
+                f"to that range with {' and '.join(unbounded)}.",
             )
     derived_reads: set[str] = set()
     for name, text in sweep.derived.items():
@@ -2996,6 +3029,12 @@ def _check_document_sweep(
     except ValueError as exc:
         out.error("sweep.derived", str(exc))
         return [], derived_reads
+    # A derived key reads only enumerated values, earlier derived keys and
+    # the defaults -- never a drawn one, which parse_grid refuses -- so the
+    # combinations hold every value it takes: each, as the case writes it,
+    # is checked against its parameter's range, as a constraint's values
+    # are, once per key.
+    outside_derived: set[str] = set()
     for pairs in combos:
         point = dict(defaults)
         point.update(pairs)
@@ -3005,6 +3044,22 @@ def _check_document_sweep(
             continue
         label = ", ".join(f"{k}={v:g}" for k, v in pairs) or "the defaults"
         points.append(_GridPoint(f"At {label}", point))
+        inputs = ", ".join(f"{k}={v:g}" for k, v in pairs if k not in grid.derived)
+        for key, value in pairs:
+            if key not in grid.derived or key in outside_derived:
+                continue
+            parameter = document.parameter(key)
+            # The value the case's override writes, rounded to 1e-9: 3.3,
+            # not 3.3000000000000003 (sweeper.expand).
+            written = number_text(value)
+            if parameter is None or _in_range(parameter, float(written)):
+                continue
+            outside_derived.add(key)
+            out.error(
+                f"sweep.derived.{key}",
+                f"At {inputs or 'the defaults'}: {written} is outside {key}'s "
+                f"range {_range_shown(parameter)}.",
+            )
     if grid.enumerated and not points:
         out.error(
             "sweep.relations",
@@ -3087,13 +3142,85 @@ def _resolved(
             if error["type"] == "string_type":
                 # The expression branch of a number-or-expression field.
                 continue
-            path = ".".join(
-                f"[{part}]" if isinstance(part, int) else str(part)
-                for part in error["loc"]
-                if part not in ("constrained-float", "str")
-            ).replace(".[", "[")
-            out.error(path, f"{label}: {error['msg']}.")
+            out.error(_loc_path(error["loc"]), f"{label}: {error['msg']}.")
         return None
+
+
+@functools.cache
+def _union_tags() -> dict[str, frozenset[str]]:
+    """The tags pydantic puts in an error's ``loc`` for a discriminated
+    union, by the field holding it: each member's discriminator value --
+    ``segments`` to ``lane`` and ``junction``.  Read off the models
+    reachable from :class:`ScenarioDocument`, so a new union or member
+    needs no change here."""
+    from pydantic import BaseModel  # noqa: PLC0415
+    from pydantic.fields import FieldInfo  # noqa: PLC0415
+
+    unions: dict[str, frozenset[str]] = {}
+    seen: set[type[BaseModel]] = set()
+    pending: list[type[BaseModel]] = [ScenarioDocument]
+
+    def tags(annotation: Any) -> frozenset[str]:
+        # The members' discriminator values of a discriminated union in
+        # *annotation*, at any depth (``list[Annotated[Union[...], ...]]``).
+        found: set[str] = set()
+        args = get_args(annotation)
+        if get_origin(annotation) is Annotated:
+            infos = [a for a in args[1:] if isinstance(a, FieldInfo)]
+            key = next((i.discriminator for i in infos if i.discriminator), None)
+            if isinstance(key, str):
+                for member in get_args(args[0]):
+                    if isinstance(member, type) and issubclass(member, BaseModel):
+                        literal = member.model_fields[key].annotation
+                        found.update(str(v) for v in get_args(literal))
+        for arg in args:
+            if isinstance(arg, type) and issubclass(arg, BaseModel):
+                pending.append(arg)
+            elif get_args(arg):
+                found.update(tags(arg))
+        return frozenset(found)
+
+    while pending:
+        model = pending.pop()
+        if model in seen:
+            continue
+        seen.add(model)
+        for name, info in model.model_fields.items():
+            annotation: Any = info.annotation
+            if info.discriminator is not None:
+                annotation = Annotated[annotation, info]
+            if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                pending.append(annotation)
+                continue
+            found = tags(annotation)
+            if found:
+                unions[info.alias or name] = found
+    return unions
+
+
+def _loc_path(loc: tuple[int | str, ...]) -> str:
+    """The issue path of a pydantic error at *loc*: without the tags pydantic
+    adds for a union's member -- a discriminated union's (``lane`` in
+    ``route.segments[0].lane.length``) and a number-or-expression field's
+    (``constrained-float``, ``str``) -- as every other check names the
+    field."""
+    unions = _union_tags()
+    parts: list[int | str] = []
+    holder: Optional[str] = None  # the field the last indices are under
+    for part in loc:
+        if isinstance(part, int):
+            parts.append(part)
+            continue
+        if part in ("constrained-float", "str"):
+            continue
+        if holder is not None and part in unions.get(holder, ()):
+            holder = None
+            continue
+        parts.append(part)
+        holder = part
+    return ".".join(
+        f"[{part}]" if isinstance(part, int) else part for part in parts
+    ).replace(".[", "[")
 
 
 def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
@@ -3411,14 +3538,21 @@ def _crossing_unasked(
             continue
         if entry.crosses == "yes":
             return None
-    turning = "" if turn is None else f", turn: {turn}"
+    # A paths entry needs its turn (_parse_paths); with none named here, ask
+    # for one, and for the same turn in the anchor or crossing vertex.
+    turning = ", turn: <left|right|straight>" if turn is None else f", turn: {turn}"
+    naming = (
+        ""
+        if turn is not None
+        else ", and name the same turn in the anchor or crossing vertex"
+    )
     which = "" if path is None else f", path: {path}"
     return (
         f"where the path from the {approach} through junction {junction} "
         "crosses the route is found on the map, and the route search does not "
         f"ask for one: a match whose path does not cross is refused when the "
         f"case runs. Add {{approach: {approach}{turning}{which}, crosses: "
-        f'"yes"}} to junction {junction}\'s paths'
+        f'"yes"}} to junction {junction}\'s paths{naming}'
     )
 
 
@@ -3607,7 +3741,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
 def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
     """``"start"`` when *anchor* is route s 0 on every match of *route*,
     ``"end"`` when it is the route's length on every match, else ``None``:
-    the checked :func:`~.route_progress_checks.route_bound`' (#2386), over
+    :func:`~.route_progress_checks.route_bound`' (#2386), over
     the anchor's text and the route's segment kinds."""
     return route_bound(
         "" if anchor is None else str(anchor),
@@ -3620,7 +3754,7 @@ def _check_route_progress_bounds(
 ) -> None:
     """Warn about a ``route_progress`` whose target lies off the route (#1385).
 
-    The warning is the checked
+    The warning is
     :func:`~.route_progress_checks.route_progress_warning`' (#2386): a
     target before the route's start or past its end, or on a bound with a
     strict rule pointing off the route, is one the rule always or never
@@ -3785,7 +3919,7 @@ def _check_signal_controllers(out: _Collector, document: ScenarioDocument) -> No
     checked against each other here, while the document is being written,
     rather than discovered as a run that timed out for no stated reason.
 
-    The groups and the controllers are checked by the checked
+    The groups and the controllers are checked by
     :func:`~.signal_checks.check_signal_table` (#2364), over plain copies of
     the document's models, and its findings reported in the order it found
     them; the actions and conditions naming a controller and a phase are

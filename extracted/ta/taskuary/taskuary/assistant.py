@@ -996,16 +996,16 @@ def just_handled(store, act: dict):
 
 def _open(store, cap: int = 20, brief: bool = False) -> str:
     """The open tasks, one line each; `brief` leaves out how each stands - for a reader that only needs to know they exist. How each stands is
-    the brief's one reading (evening.owed: its cards, what went and was made, what is left on him), never the title the agent gave it early on
+    the brief's one reading (evening.stands: its cards, what went and was made, what is left on him), never the title the agent gave it early on
     (walk 14: "Send the vendor spend sheet" told as owed after it went)."""
     from .context import asked
-    from .evening import owed
+    from .evening import stands
     ts, since = [t for t in store.list_tasks(active_only=True) if t.get('Status') in ('open', 'in_progress', 'waiting')], _since(1)
     def line(t):
         if brief: return f"- {task_ref(t['TaskId'])} {_short(t.get('Title'), 100)}"
         last = _dt(store.task_last_activity(t['TaskId']) or t.get('UpdatedAt') or t.get('CreatedAt'))
         age = f"{int((datetime.now() - last).total_seconds() // 3600)}h since anything happened" if last else ''
-        try: state = owed(store, t, since)
+        try: state = stands(store, t, since)
         except Exception as e: state = f"{t['Status']} (its state could not be read: {str(e)[:80]})"
         return f"- {task_ref(t['TaskId'])} [{t.get('Kind')}] asked: {_short(asked(t) or t.get('Title'), 80)} - {state}" + (f" - {age}" if age else '')
     return '\n'.join(line(t) for t in ts[:cap]) or '(nothing open)'
@@ -2189,7 +2189,9 @@ def idea_material(store, tid: int) -> str:
     for i in ideas:
         try: a = json.loads(i.get('ActionJson') or '{}')
         except ValueError: a = {}
-        x = f"ADVISOR IDEA, taken up by the owner: {str(a.get('title') or i.get('Text') or '').strip()}"
+        # ...WHO TOOK IT UP, AS IT HAPPENED (his live task, 2026-12-05: an idea the Advisor's own triage opened was told to its agent as his):
+        # his press stamps `took` (_make_task); one the Advisor opened from what it read has none
+        x = f"ADVISOR IDEA, {'taken up by the owner' if a.get('took') else 'opened by the Advisor itself - the owner has not asked for it'}: "             f"{str(a.get('title') or i.get('Text') or '').strip()}"
         if a.get('title') and i.get('Text') and i['Text'] != a['title']: x += f"\n{str(i['Text']).strip()}"
         if a.get('why'): x += f"\nWhy the Advisor raised it: {a['why']}"
         if a.get('suggest'): x += f"\nIts suggestion: {a['suggest']}"

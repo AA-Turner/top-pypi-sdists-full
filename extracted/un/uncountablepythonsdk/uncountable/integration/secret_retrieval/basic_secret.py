@@ -1,5 +1,6 @@
 import base64
 import functools
+import importlib.util
 import json
 import os
 from typing import Final, assert_never, override
@@ -9,6 +10,7 @@ from botocore import UNSIGNED
 from botocore.config import Config
 
 from pkgs.argument_parser import CachedParser
+from uncountable.core import environment
 from uncountable.types import overrides_t
 from uncountable.types.job_definition_t import ProfileMetadata
 from uncountable.types.secret_retrieval_t import (
@@ -57,10 +59,16 @@ def _get_aws_secret(*, secret_name: str, region_name: str, sub_key: str | None) 
 @functools.cache
 def _load_secret_overrides(profile_name: str) -> dict[SecretRetrieval, str]:
     overrides_parser = CachedParser(overrides_t.Overrides)
-    profiles_module = os.environ["UNC_PROFILES_MODULE"]
+    profiles_module = environment.get_profiles_module()
+    profile_package = f"{profiles_module}.{profile_name}"
+    if importlib.util.find_spec(profile_package) is None:
+        raise RuntimeError(
+            f"Profile package {profile_package} does not exist. ProfileMetadata.name"
+            f" must name a profile package in UNC_PROFILES_MODULE {profiles_module}"
+        )
     try:
         overrides = overrides_parser.parse_yaml_resource(
-            package=f"{profiles_module}.{profile_name}",
+            package=profile_package,
             resource="local_overrides.yaml",
         )
         return {
@@ -87,11 +95,16 @@ def retrieve_basic_secret(
         case SecretRetrievalEnv():
             env_name = f"UNC_{profile_metadata.name.upper()}_{secret_retrieval.env_key.upper()}"
             secret = os.environ.get(env_name)
-            if secret is None:
+            if secret is not None:
+                return secret
+            secret_file = os.environ.get(f"{env_name}_FILE")
+            if secret_file is None:
                 raise SecretRetrievalError(
-                    secret_retrieval, f"environment variable {env_name} missing"
+                    secret_retrieval,
+                    f"environment variable {env_name} or {env_name}_FILE missing",
                 )
-            return secret
+            with open(secret_file, encoding="utf-8") as file:
+                return file.read().rstrip("\n")
         case SecretRetrievalAWS():
             try:
                 return _get_aws_secret(

@@ -44,7 +44,7 @@ def test_the_source_tree_conforms(surface: dict[str, Any]) -> None:
 
 
 def test_every_covered_operation_is_callable(surface: dict[str, Any]) -> None:
-    """The forward direction, spelled out: all 117 covered operations resolve."""
+    """The forward direction, spelled out: all 118 covered operations resolve."""
     paths = {tuple(path) for path in surface["sync"]}
     assert ("tool_router", "session", "create") in paths
     assert ("tool_router", "session", "config_history") in paths
@@ -53,7 +53,7 @@ def test_every_covered_operation_is_callable(surface: dict[str, Any]) -> None:
     assert ("tools", "execute") in paths
     assert ("_internal", "logs", "tools", "list") in paths
     assert ("org", "owner", "project", "regenerate_api_key") in paths
-    assert len(paths) == 117
+    assert len(paths) == 118
 
 
 def test_a_missing_accessor_is_reported(surface: dict[str, Any]) -> None:

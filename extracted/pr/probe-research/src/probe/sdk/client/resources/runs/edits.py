@@ -136,16 +136,20 @@ class EditsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
     def create_edit(
-        self, run_id: str, edit: Edit, *, reason: str, should_replace: bool = False, is_dry_run: bool = False
-    ) -> dict:
+        self, run_id: str, edit: Edit, *, reason: str, should_replace: bool = False, is_dry_run: bool = False,
+        can_queue: bool = False,
+    ) -> dict | None:
         """Edit a run's data (`POST /v1/runs/{run}/edits`). A point edit answers `applying` and applies in the
         background; config and file edits answer `applied`. `is_dry_run` answers `{op, counts}` and changes
-        nothing. `should_replace` hides the points already where the edit's points land, instead of a refusal."""
+        nothing. `should_replace` hides the points already where the edit's points land, instead of a refusal.
+        `can_queue`: as `update_run`'s (outbox T9.12); never for a dry run, whose answer is the point."""
         if not isinstance(edit, Edit):
             raise TypeError("pass an Edit: Edit.hide(...), Edit.scale(...), Edit.set_config({...})")
         if not reason or not reason.strip():
             raise errors.ValidationError("an edit needs a reason: it is what History shows")
         body = {**edit.to_body(), "reason": reason, "replace": should_replace, "dry_run": is_dry_run}
+        if can_queue and not is_dry_run:
+            return self.write("POST", f"/v1/runs/{run_id}/edits", body)
         return self.transport.post(f"/v1/runs/{run_id}/edits", body)
 
     def list_edits(self, run_id: str) -> list[dict]:
@@ -155,10 +159,13 @@ class EditsMixin:
     def get_edit(self, edit_id: str) -> dict:
         return self.transport.get(f"/v1/edits/{edit_id}")
 
-    def revert_edit(self, edit_id: str, *, reason: str) -> dict:
-        """Undo an edit. Refused while a later edit changed the same data, or once the run wrote over it."""
+    def revert_edit(self, edit_id: str, *, reason: str, can_queue: bool = False) -> dict | None:
+        """Undo an edit. Refused while a later edit changed the same data, or once the run wrote over it.
+        `can_queue`: as `update_run`'s (outbox T9.12)."""
         if not reason or not reason.strip():
             raise errors.ValidationError("a revert needs a reason")
+        if can_queue:
+            return self.write("POST", f"/v1/edits/{edit_id}/revert", {"reason": reason})
         return self.transport.post(f"/v1/edits/{edit_id}/revert", {"reason": reason})
 
     def wait_for_edit(self, edit_id: str, *, timeout: float = 600.0, interval: float = 1.0) -> dict:

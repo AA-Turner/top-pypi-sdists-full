@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: snappi
-Version: 1.69.0
+Version: 1.71.0
 Summary: The Snappi Open Traffic Generator Python Package
 Author-email: Keysight Technologies <andy.balogh@keysight.com>
 License-Expression: MIT
@@ -24,7 +24,7 @@ Requires-Dist: grpcio~=1.80.0
 Requires-Dist: urllib3
 Requires-Dist: semantic_version
 Provides-Extra: ixnetwork
-Requires-Dist: snappi_ixnetwork==1.61.2; extra == "ixnetwork"
+Requires-Dist: snappi_ixnetwork==1.69.0; extra == "ixnetwork"
 Provides-Extra: trex
 Requires-Dist: snappi_trex; extra == "trex"
 Provides-Extra: testing

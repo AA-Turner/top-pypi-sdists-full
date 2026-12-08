@@ -100,6 +100,11 @@ class DiscoveredBucketRole(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     DISCOVERED_BUCKET_ROLE_STREAMING_LOG: _ClassVar[DiscoveredBucketRole]
     DISCOVERED_BUCKET_ROLE_OTHER: _ClassVar[DiscoveredBucketRole]
 
+class EnvironmentActivityType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    ENVIRONMENT_ACTIVITY_TYPE_UNSPECIFIED: _ClassVar[EnvironmentActivityType]
+    ENVIRONMENT_ACTIVITY_TYPE_JOB_QUEUE_POLLING: _ClassVar[EnvironmentActivityType]
+
 ENVIRONMENT_SUSPENSION_SOURCE_UNSPECIFIED: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_CUSTOMER: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_ADMIN: EnvironmentSuspensionSource
@@ -157,6 +162,8 @@ DISCOVERED_BUCKET_ROLE_MODEL_REGISTRY: DiscoveredBucketRole
 DISCOVERED_BUCKET_ROLE_INGESTER_SNAPSHOT: DiscoveredBucketRole
 DISCOVERED_BUCKET_ROLE_STREAMING_LOG: DiscoveredBucketRole
 DISCOVERED_BUCKET_ROLE_OTHER: DiscoveredBucketRole
+ENVIRONMENT_ACTIVITY_TYPE_UNSPECIFIED: EnvironmentActivityType
+ENVIRONMENT_ACTIVITY_TYPE_JOB_QUEUE_POLLING: EnvironmentActivityType
 
 class EnvironmentObjectStorageConfig(_message.Message):
     __slots__ = ("dataset_bucket", "plan_stages_bucket", "source_bundle_bucket", "model_registry_bucket")
@@ -686,3 +693,42 @@ class DiscoverEnvironmentBucketsResponse(_message.Message):
     BUCKETS_FIELD_NUMBER: _ClassVar[int]
     buckets: _containers.RepeatedCompositeFieldContainer[DiscoveredBucket]
     def __init__(self, buckets: _Optional[_Iterable[_Union[DiscoveredBucket, _Mapping]]] = ...) -> None: ...
+
+class ProbeCloudStorageRequest(_message.Message):
+    __slots__ = ("environment_id", "cluster_id", "uri", "cloud_storage_id")
+    ENVIRONMENT_ID_FIELD_NUMBER: _ClassVar[int]
+    CLUSTER_ID_FIELD_NUMBER: _ClassVar[int]
+    URI_FIELD_NUMBER: _ClassVar[int]
+    CLOUD_STORAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    environment_id: str
+    cluster_id: str
+    uri: str
+    cloud_storage_id: str
+    def __init__(
+        self,
+        environment_id: _Optional[str] = ...,
+        cluster_id: _Optional[str] = ...,
+        uri: _Optional[str] = ...,
+        cloud_storage_id: _Optional[str] = ...,
+    ) -> None: ...
+
+class ProbeCloudStorageResponse(_message.Message):
+    __slots__ = ("uri", "write", "read", "cleanup", "skip_reason")
+    URI_FIELD_NUMBER: _ClassVar[int]
+    WRITE_FIELD_NUMBER: _ClassVar[int]
+    READ_FIELD_NUMBER: _ClassVar[int]
+    CLEANUP_FIELD_NUMBER: _ClassVar[int]
+    SKIP_REASON_FIELD_NUMBER: _ClassVar[int]
+    uri: str
+    write: DiscoveredBucketProbe
+    read: DiscoveredBucketProbe
+    cleanup: DiscoveredBucketProbe
+    skip_reason: str
+    def __init__(
+        self,
+        uri: _Optional[str] = ...,
+        write: _Optional[_Union[DiscoveredBucketProbe, _Mapping]] = ...,
+        read: _Optional[_Union[DiscoveredBucketProbe, _Mapping]] = ...,
+        cleanup: _Optional[_Union[DiscoveredBucketProbe, _Mapping]] = ...,
+        skip_reason: _Optional[str] = ...,
+    ) -> None: ...

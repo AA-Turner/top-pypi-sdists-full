@@ -13,6 +13,21 @@ _krx_headers = {
     'Referer': 'https://data.krx.co.kr/contents/MDC/MDI/outerLoader/index.cmd',
 }
 
+# 별도 인증 없이 쓸 수 있도록 KRX 데이터는 fdr_krx_data_cache 저장소를 통해 제공한다
+# https://github.com/FinanceData/fdr_krx_data_cache
+_CACHE_REPO_URL = 'https://github.com/FinanceData/fdr_krx_data_cache'
+
+# 캐시에 있는 KRX 지수 (심볼 -> 캐시 이름)
+KRX_INDEX_CACHE_MAP = {
+    'KS11': 'ks11', 'KOSPI': 'ks11', '1001': 'ks11', # 코스피
+    'KQ11': 'kq11', 'KOSDAQ': 'kq11', '2001': 'kq11', # 코스닥
+    'KS200': 'ks200', 'KPI200': 'ks200', '1028': 'ks200', # 코스피 200
+}
+
+def _not_cached_error(symbol, what, alternative=''):
+    msg = f'"{symbol}": {what} is not available. KRX data is served from {_CACHE_REPO_URL}, which does not include it.'
+    return ValueError(msg + (f' {alternative}' if alternative else ''))
+
 def _krx_fullcode(code):
     global __KRX_CODES
     if len(__KRX_CODES) == 0:
@@ -61,14 +76,14 @@ def _krx_index_price_2years(idx1, idx2, from_date, to_date):
 def _krx_index_price(idx1, idx2, from_date, to_date):
     df_list = []
     _start = from_date
-    _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
+    _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
     while True: 
         df = _krx_index_price_2years(idx1, idx2, _start, _end)
         df_list.append(df)
         if to_date <= _end: 
             break
         _start = _end + timedelta(days=1)
-        _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
+        _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
 
     df = pd.concat(df_list)
     col_map = {'TRD_DD':'Date', 'CLSPRC_IDX':'Close', 'FLUC_TP_CD':'UpDown', 
@@ -134,14 +149,14 @@ def _krx_stock_price_2years(full_code, from_date, to_date):
 def _krx_stock_price(full_code, from_date, to_date):
     df_list = []
     _start = from_date
-    _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
+    _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
     while True: 
         df = _krx_stock_price_2years(full_code, _start, _end)
         df_list.append(df)
         if to_date <= _end: 
             break
         _start = _end + timedelta(days=1)
-        _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
+        _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
 
     df = pd.concat(df_list)
     if(len(df) == 0):
@@ -203,14 +218,14 @@ def _krx_delisting_price(code, from_date, to_date):
 
     df_list = []
     _start = from_date
-    _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
-    while True: 
+    _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
+    while True:
         df = _krx_delisting_price_2years(full_code, _start, _end)
         df_list.append(df)
-        if to_date <= _end: 
+        if to_date <= _end:
             break
         _start = _end + timedelta(days=1)
-        _end = datetime(_start.year+2, _start.month, _start.day) - timedelta(days=1)
+        _end = _start + pd.DateOffset(years=2) - timedelta(days=1)
 
     df = pd.concat(df_list)
     if(len(df) == 0):
@@ -234,13 +249,11 @@ class KrxDailyReader:
         #     self.start = datetime.today() - timedelta(days=365*2-1)
 
     def read(self):
-        full_code = _krx_fullcode(self.symbol)
-        if not full_code:
-            raise ValueError(f'"{self.symbol}" is not supported')
-
-        df = _krx_stock_price(full_code, from_date=self.start, to_date=self.end)
-        df.attrs = {'exchange':'KRX', 'source':'KRX', 'data':'PRICE'}
-        return df
+        # 'KRX:KS11', 'KRX:KOSPI' ... 주요 지수는 캐시에서
+        if self.symbol in KRX_INDEX_CACHE_MAP:
+            return KrxIndexReaderCache(KRX_INDEX_CACHE_MAP[self.symbol], self.start, self.end).read()
+        raise _not_cached_error(f'KRX:{self.symbol}', 'KRX stock price',
+            f'Use "{self.symbol}" (Naver, latest 3,000 trading days) or "YAHOO:{self.symbol}.KS" (KOSPI) / "YAHOO:{self.symbol}.KQ" (KOSDAQ) from 2000.')
 
 class KrxDailyDetailReader:
     def __init__(self, symbol, start=None, end=None):
@@ -249,13 +262,8 @@ class KrxDailyDetailReader:
         self.end = datetime.today() if end==None else pd.to_datetime(end)
 
     def read(self):
-        full_code = _krx_fullcode(self.symbol)
-        if not full_code:
-            raise ValueError(f'"{self.symbol}" is not supported')
-
-        df = _krx_stock_price(full_code, from_date=self.start, to_date=self.end)
-        df.attrs = {'exchange':'KRX', 'source':'KRX', 'data':'PRICE'}
-        return df
+        raise _not_cached_error(f'KRX-DETAIL:{self.symbol}', 'KRX detailed stock price',
+            f'Use "{self.symbol}" (Naver, latest 3,000 trading days) or "YAHOO:{self.symbol}.KS" (KOSPI) / "YAHOO:{self.symbol}.KQ" (KOSDAQ) from 2000.')
 
 class KrxIndexReaderCache:
     def __init__(self, symbol, start=None, end=None):
@@ -290,10 +298,10 @@ class KrxIndexReader:
         self.end = datetime.today() if end == None else pd.to_datetime(end)
 
     def read(self):
-        idx1, idx2 = self.symbol[0], self.symbol[1:]
-        df = _krx_index_price(idx1, idx2, self.start, self.end)
-        df.attrs = {'exchange':'KRX', 'source':'KRX', 'data':'INDEX'}
-        return df
+        if self.symbol in KRX_INDEX_CACHE_MAP:
+            return KrxIndexReaderCache(KRX_INDEX_CACHE_MAP[self.symbol], self.start, self.end).read()
+        cached = ', '.join(f'KRX-INDEX:{c}' for c in KRX_INDEX_CACHE_MAP if c.isdigit())
+        raise _not_cached_error(f'KRX-INDEX:{self.symbol}', 'this KRX index', f'Cached indices: {cached}.')
 
 
 class KrxDelistingReader:
@@ -303,6 +311,5 @@ class KrxDelistingReader:
         self.end = datetime(2100,1,1) if end==None else pd.to_datetime(end)
 
     def read(self):
-        df = _krx_delisting_price(self.symbol, self.start, self.end)
-        df.attrs = {'exchange':'KRX', 'source':'KRX', 'data':'LISTINGS'}
-        return df
+        raise _not_cached_error(f'KRX-DELISTING:{self.symbol}', 'Delisted stock price',
+            'The list of delisted stocks is still available: fdr.StockListing("KRX-DELISTING").')

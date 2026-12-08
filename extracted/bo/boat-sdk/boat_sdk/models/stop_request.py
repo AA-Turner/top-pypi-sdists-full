@@ -28,7 +28,8 @@ class StopRequest(BaseModel):
     Options for stopping a sandbox.
     """ # noqa: E501
     force: Optional[StrictBool] = Field(default=False, description="Stop the sandbox even if its disk cannot be snapshotted. It keeps its last successful snapshot and everything written since then is permanently LOST. Without this, a sandbox whose snapshot pipeline is failing is left running rather than discarding your work, and you are not billed for that time. Only use this after a stop has already been refused.")
-    __properties: ClassVar[List[str]] = ["force"]
+    exact: Optional[StrictBool] = Field(default=False, description="Save the files exactly as they are on disk at the stop. The sandbox's programs and containers are frozen first, so related files (a database and its write-ahead log) are saved from the same moment. The stop can take longer. The sandbox keeps this setting: every later stop and saved snapshot of it is exact too. Ignored with `force: true`.")
+    __properties: ClassVar[List[str]] = ["force", "exact"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -81,7 +82,8 @@ class StopRequest(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "force": obj.get("force") if obj.get("force") is not None else False
+            "force": obj.get("force") if obj.get("force") is not None else False,
+            "exact": obj.get("exact") if obj.get("exact") is not None else False
         })
         return _obj
 

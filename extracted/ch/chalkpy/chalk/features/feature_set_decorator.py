@@ -2425,6 +2425,7 @@ def _process_class(
                     object.__setattr__(f, "_decoder", f_i._decoder)
                     object.__setattr__(f, "_pyarrow_dtype", f_i._pyarrow_dtype)
                     f.is_deprecated = f_i.is_deprecated
+                    f.immutable = f_i.immutable
                     f.store_online = f_i.store_online
                     f.store_offline = f_i.store_offline
 

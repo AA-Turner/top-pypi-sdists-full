@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-cli-core
-Version: 2.94.0
+Version: 2.94.1
 Summary: Microsoft Azure Command-Line Tools Core Module
 Author-email: Microsoft Corporation <azpycli@microsoft.com>
 License-Expression: MIT
@@ -22,7 +22,7 @@ Requires-Dist: argcomplete~=3.5.2
 Requires-Dist: azure-cli-telemetry==1.1.0.*
 Requires-Dist: azure-core~=1.39.0
 Requires-Dist: azure-mgmt-core<2,>=1.2.0
-Requires-Dist: cryptography
+Requires-Dist: cryptography>=50.0.2
 Requires-Dist: distro; sys_platform == "linux"
 Requires-Dist: humanfriendly~=10.0
 Requires-Dist: jmespath
@@ -35,7 +35,7 @@ Requires-Dist: packaging>=20.9
 Requires-Dist: pkginfo>=1.12.0
 Requires-Dist: psutil>=5.9; sys_platform != "cygwin"
 Requires-Dist: PyJWT>=2.1.0
-Requires-Dist: pyopenssl>=17.1.0
+Requires-Dist: pyopenssl>=26.4.0
 Requires-Dist: py-deviceid
 Requires-Dist: requests[socks]
 Dynamic: license-file

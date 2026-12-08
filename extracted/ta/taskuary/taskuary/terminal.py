@@ -1018,7 +1018,6 @@ def agent_argv(profile: dict, model: str = None) -> list:
 # A theme the owner chose for themselves - a plugin's, through /theme - is theirs and is left alone; the daltonized and
 # ansi variants keep their kind and only swap light for dark.
 def claude_theme_args(store, own: str = None) -> list:
-    from . import config
     mode = 'dark' if str(store.get_setting('pane_theme') or '').strip() == 'dark' else 'light'
     if own is None:
         try: own = str(json.loads(open(os.path.join(os.path.expanduser('~'), '.claude', 'settings.json'), encoding='utf-8').read()).get('theme') or '')
@@ -1030,12 +1029,10 @@ def claude_theme_args(store, own: str = None) -> list:
     # its own in the same file - Claude takes one --settings, and its hooks ADD to the user's; on his real install the pane carries the
     # gate itself, failing closed (hooks.gate_hold) - the user-wide one stays his own Claude's, which must run with Taskuary down
     d['hooks'] = hooks.session_hooks() if not hooks.user_wide() else {'PreToolUse': [hooks.gate_hold()], 'PermissionRequest': [hooks.safety_hold()]}
-    f = config.home() / (f"claude-session-{d.get('theme') or 'own'}.json" if not hooks.user_wide() else f"{hooks.GATED_FILE}{d.get('theme') or 'own'}.json")
-    try:
-        if not f.exists() or f.read_text(encoding='utf-8') != json.dumps(d): f.write_text(json.dumps(d), encoding='utf-8')
-    except OSError as e:
-        logger.debug(f'claude settings file not written: {e}'); return []
-    return ['--settings', str(f)]
+    # ...KEPT WHERE THE WALL LETS ITS AGENT READ (hooks._session_file: sessions/, one of sandbox.AGENT_PARTS): at the root of Taskuary's home,
+    # which the wall denies, claude-agent-acp's own read of it failed every coding session's start - "session/new: Internal error" (EPERM)
+    f = hooks._session_file(f"claude-session-{d.get('theme') or 'own'}" if not hooks.user_wide() else f"{hooks.GATED_FILE}{d.get('theme') or 'own'}", d)
+    return ['--settings', f] if f else []
 
 
 def _take_settings(argv: list) -> tuple:
@@ -2562,7 +2559,7 @@ def stable_phase_of(t, now: float = None) -> str:
     if typing_into(t): return 'working'
     at = time.time() if now is None else float(now)
     raw = _observed_phase(t)
-    # ...and WHEN ITS SCREEN LAST SHOWED A TURN AT WORK (general.owed): a pane that showed his line's turn and is back at its prompt has answered
+    # ...and WHEN ITS SCREEN LAST SHOWED A TURN AT WORK (general.line_pending): a pane that showed his line's turn and is back at its prompt has answered
     if raw == 'working': t.worked_at = at
     # A PANE LAUNCHED ON ITS PROMPT IS AT WORK UNTIL ITS CLI SHOWS IT WORKING (the recorded flood, 2026-11-11): the prompt rides the command
     # line, so nothing is typed and nothing waits to be accepted - and while the CLI was still coming up its screen read as the bare prompt.

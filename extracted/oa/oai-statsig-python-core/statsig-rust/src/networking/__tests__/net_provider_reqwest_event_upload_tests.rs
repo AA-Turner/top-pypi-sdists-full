@@ -1,4 +1,4 @@
-use super::EventUploadTransport;
+use super::PooledTransport;
 use crate::StatsigOptions;
 use crate::networking::__tests__::http2_test_helpers::isolated_http2_test;
 use crate::networking::http_types::NetworkRequest;
@@ -19,7 +19,7 @@ async fn event_upload_does_not_probe_file_access_when_disk_is_disabled() {
         .mount(&server)
         .await;
 
-    let transport = EventUploadTransport::new();
+    let transport = PooledTransport::new();
     let response = transport
         .send(NetworkRequest::new(
             &HttpMethod::POST,

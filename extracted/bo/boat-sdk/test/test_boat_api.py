@@ -614,6 +614,13 @@ class TestBoatApi(unittest.TestCase):
         """
         pass
 
+    def test_metrics(self) -> None:
+        """Test case for metrics
+
+        Get boat metrics
+        """
+        pass
+
     def test_move_file(self) -> None:
         """Test case for move_file
 
@@ -947,6 +954,13 @@ class TestBoatApi(unittest.TestCase):
         """Test case for usage
 
         Get boat usage
+        """
+        pass
+
+    def test_usage_by_label(self) -> None:
+        """Test case for usage_by_label
+
+        Get usage by label
         """
         pass
 

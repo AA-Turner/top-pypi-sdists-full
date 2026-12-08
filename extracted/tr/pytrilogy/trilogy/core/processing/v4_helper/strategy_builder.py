@@ -1449,6 +1449,61 @@ def _may_cover(
     )
 
 
+def _drops_relation_side(
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    pgid: str,
+    node: StrategyNode,
+    other_pgid: str,
+    other: StrategyNode,
+) -> bool:
+    """A WHERE gate over a rowset boundary's rows stands in for it only
+    holding the boundary's join keys: one keyed by `t.city` pairs with no
+    other side of `t.k = r.k`, and in `t`'s place it was crossed with `r` on
+    nothing (`Rowsets.gate_keeps_its_relation`). A key's mate in a group that
+    does not coalesce (`subset`, `merge`) is the key on every row, so a gate
+    keyed by `t.k` holds `r.k` too; a `union` mate is NULL on the other
+    side's rows."""
+    if (
+        attrs[pgid].derivation != Derivation.ROWSET
+        or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
+    ):
+        return False
+    names = {
+        c.lineage.rowset.name
+        for c in node.output_concepts
+        if isinstance(c.lineage, BuildRowsetItem)
+    }
+    keys = {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
+    return bool(keys) and not _held_keys(environment, keys) & {
+        c.address for c in other.output_concepts
+    }
+
+
+def _rowsets_at(environment: BuildEnvironment, addresses: Iterable[str]) -> set[str]:
+    return {
+        c.lineage.rowset.name
+        for a in addresses
+        if (c := environment.concepts.get(a)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+    }
+
+
+def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    held = set(keys)
+    for group in environment.scoped_join_relations():
+        if group & keys and not group & coalescing:
+            held |= group
+    return held
+
+
 def _parent_nodes_for(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -1664,6 +1719,9 @@ def _parent_nodes_for(
                 row_feeder=not node.existence_concepts and not node.force_group,
             )
             and my_provides <= provides(other_pgid, other_node)
+            and not _drops_relation_side(
+                attrs, environment, pgid, node, other_pgid, other_node
+            )
             for other_pgid, other_node in candidates
         )
         if not covered_by_descendant:
@@ -6845,7 +6903,9 @@ def _atoms_of_groups_aggregated(
     `gid` reads is that ancestor's output or a function of its grain, `gid`
     holds only the groups the atom kept (`sum(sum(x) by city, species) by
     tree_form` under a WHERE placed on the `(city, species)` group). A row
-    value it read beside them would re-admit the rows the atom rejected."""
+    value it read beside them would re-admit the rows the atom rejected, as
+    would another rowset's column, reached through a join key: its rows were
+    joined past the atom (`rank t.w0 over r.v0` under `union join`)."""
     group = attrs[gid]
     if environment is None or group.derivation not in GROUPING_DERIVATIONS:
         return []
@@ -6857,7 +6917,9 @@ def _atoms_of_groups_aggregated(
         reach = set(a.output_concepts) | strict_fd_closure(
             environment, a.grain_components
         )
-        if set(group.input_concepts) <= reach:
+        if set(group.input_concepts) <= reach and _rowsets_at(
+            environment, group.input_concepts
+        ) <= _rowsets_at(environment, a.output_concepts):
             atoms.extend(x for x in a.condition_atoms if x not in atoms)
     return atoms
 
@@ -7317,8 +7379,10 @@ def _apply_final_conditions(
     row_concepts = [
         concept for concept in node.output_concepts if concept.address in row_arg_addrs
     ]
-    # a WHERE argument the contributor carries hidden is read by the WHERE
-    if hidden := [c for c in row_concepts if c.address in node.hidden_concepts]:
+    # a WHERE argument the contributor carries hidden is read by the WHERE, and
+    # a kept output it bridges hidden (`r.tag` beside its `union` mate `t.tag`)
+    # by the merge wrapping it
+    if hidden := [c for c in row_concepts + keep if c.address in node.hidden_concepts]:
         node = node.copy()
         node.unhide_output_concepts(hidden)
     # A membership (`x in <set>`) deferred onto FINAL is hosted on a merge

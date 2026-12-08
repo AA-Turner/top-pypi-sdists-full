@@ -9,7 +9,8 @@ from scale_gp.types.shared_params.result_schema_generation import ResultSchemaGe
 from scale_gp.types.shared_params.string_extra_info_schema import StringExtraInfoSchema
 
 from .._client import SGPClient
-from ..types.evaluation_datasets import FlexibleChunk, FlexibleMessage
+from ..types.shared import FlexibleChunk
+from ..types.evaluation_datasets import FlexibleMessage
 from ..types.evaluation_datasets.test_case import TestCase
 from ..types.application_test_case_output_batch_params import (
     Item as _ApplicationTestCaseOutputItem,

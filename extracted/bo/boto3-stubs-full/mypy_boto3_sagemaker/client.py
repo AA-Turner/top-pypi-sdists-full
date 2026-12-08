@@ -946,6 +946,8 @@ from .type_defs import (
     UpdateSpaceResponseTypeDef,
     UpdateTrainingJobRequestTypeDef,
     UpdateTrainingJobResponseTypeDef,
+    UpdateTrainingPlanRequestTypeDef,
+    UpdateTrainingPlanResponseTypeDef,
     UpdateTrialComponentRequestTypeDef,
     UpdateTrialComponentResponseTypeDef,
     UpdateTrialRequestTypeDef,
@@ -5549,6 +5551,16 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_training_job.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#update_training_job)
+        """
+
+    def update_training_plan(
+        self, **kwargs: Unpack[UpdateTrainingPlanRequestTypeDef]
+    ) -> UpdateTrainingPlanResponseTypeDef:
+        """
+        Use this operation to update a training plan.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_training_plan.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#update_training_plan)
         """
 
     def update_trial(

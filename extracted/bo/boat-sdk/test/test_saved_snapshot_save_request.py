@@ -36,7 +36,8 @@ class TestSavedSnapshotSaveRequest(unittest.TestCase):
         if include_optional:
             return SavedSnapshotSaveRequest(
                 sandbox_id = '',
-                name = 'wr1c2v7s6djuy1zmet'
+                name = 'wr1c2v7s6djuy1zmet',
+                exact = True
             )
         else:
             return SavedSnapshotSaveRequest(

@@ -1055,7 +1055,8 @@ class AsyncRemotePolicy:
                     wire_observation = dataclasses.replace(
                         wire_observation,
                         frame=wire_observation.frame.model_copy(update={"state_history": [
-                            [float(value) for value in previous.state] for previous in samples
+                            [float(value) for value in _state_vector(previous)]
+                            for previous in samples
                         ]}),
                     )
             if episode_context is not None:
@@ -1065,7 +1066,7 @@ class AsyncRemotePolicy:
                     # The joints and grippers of each executed step, as the robot held them.
                     states = [_hold_vector(seen) for seen in getattr(observation, "executed", ())]
                 else:
-                    states = [observation.previous.state]
+                    states = [_state_vector(observation.previous)]
                 if states:
                     wire_observation = dataclasses.replace(
                         wire_observation,
@@ -1078,7 +1079,8 @@ class AsyncRemotePolicy:
                 wire_observation = dataclasses.replace(
                     wire_observation,
                     frame=wire_observation.frame.model_copy(update={"state_history": [
-                        [float(value) for value in previous.state] for previous in older
+                        [float(value) for value in _state_vector(previous)]
+                        for previous in older
                     ]}),
                 )
             pad_commands = exported is not None and exported.pad_episode_start_commands
@@ -1086,7 +1088,9 @@ class AsyncRemotePolicy:
                     and getattr(observation, "state_samples", None)):
                 # Episode-start commands have not executed yet: upstream initializes its
                 # command window at the measured state, independently of past state ticks.
-                action_history = [list(observation.state)] * self._runtime_contract.action_history
+                action_history = (
+                    [list(_state_vector(observation))] * self._runtime_contract.action_history
+                )
             if action_history and self._runtime_contract.action_history:
                 history = [list(map(float, action)) for action in action_history]
                 if pad_commands:
@@ -2064,6 +2068,14 @@ def _hold_vector(observation: Any) -> Sequence[float]:
     if hold is None:
         raise ValueError("this observation has no measured joints to send")
     return hold
+
+
+def _state_vector(observation: Any) -> Sequence[float]:
+    """An observation's state as one vector: its ``state``, or, for a robot helper's observation
+    that keeps its joints in fields (``yam.YamObservation``: left joints, left gripper, right
+    joints, right gripper, the order ``with_vector_state`` sends), its measured hold."""
+    state = getattr(observation, "state", None)
+    return state if state is not None else _hold_vector(observation)
 
 
 def _with_capture_time(wire_observation: Observation, observation: Any) -> Observation:

@@ -2677,6 +2677,8 @@ class GetCustomerResponseTypedDict(TypedDict):
     r"""Whether to send email receipts to the customer."""
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
+    billing_account_id: str
+    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
     billing_controls: GetCustomerBillingControlsTypedDict
     r"""Billing controls for the customer (auto top-ups, etc.)"""
     subscriptions: List[GetCustomerSubscriptionTypedDict]
@@ -2743,6 +2745,9 @@ class GetCustomerResponse(BaseModel):
 
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
+
+    billing_account_id: str
+    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
 
     billing_controls: GetCustomerBillingControls
     r"""Billing controls for the customer (auto top-ups, etc.)"""

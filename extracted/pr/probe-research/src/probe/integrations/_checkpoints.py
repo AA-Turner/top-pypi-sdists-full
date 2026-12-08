@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from probe.sdk.run.launch import ephemeral
+from probe.generated.artifact_names import validate_artifact_name
 from probe.sdk.artifact.filetype import file_extension
 from probe.sdk.run.readback.readback import MEMBER_OF_KEY, MEMBERS_KEY, UPLOAD_KEY, UPLOAD_REQUESTED
 
@@ -212,13 +213,13 @@ def inventory(local: str) -> Inventory:
 
 
 def _server_takes(rel: str) -> bool:
-    """Whether the server would take ``rel`` inside a set's name: its rules
-    (``app/artifacts/schemas.py`` ``validate_artifact_name``) refuse a control,
-    format or surrogate character, a backslash, a segment padded with
-    whitespace or over 255 bytes. A file it refuses could never come back."""
-    if "\\" in rel or any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in rel):
+    """Whether the server would take ``rel`` inside a set's name: its own rule (probe-contracts
+    ``artifact_names.validate_artifact_name``, generated into the SDK). A file it refuses could never come back."""
+    try:
+        validate_artifact_name(rel)
+    except ValueError:
         return False
-    return all(seg and seg == seg.strip() and len(seg.encode("utf-8")) <= 255 for seg in rel.split("/"))
+    return True
 
 
 def _rel(full: str, local: str) -> str:

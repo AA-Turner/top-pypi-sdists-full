@@ -8,7 +8,7 @@ ROOT = os.path.dirname(__file__)
 
 setup(
     name='tencentcloud-sdk-python-cls',
-    install_requires=["tencentcloud-sdk-python-common>=3.1.222,<4.0.0"],
+    install_requires=["tencentcloud-sdk-python-common>=3.1.223,<4.0.0"],
     
     version=tencentcloud.__version__,
     description='Tencent Cloud Cls SDK for Python',

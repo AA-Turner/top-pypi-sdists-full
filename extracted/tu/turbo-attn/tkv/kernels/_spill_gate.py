@@ -692,8 +692,9 @@ if __name__ == "__main__":  # quick self-test / ad-hoc probe
             print(header)
             profs = probe_sparse_topk_entries(arch=arch, threads=args.threads)
             for name, p in sorted(profs.items()):
-                print(_row(f"t{args.threads}", name, p, 4))
-            print(_row(f"t{args.threads}", "<envelope>", worst_case(profs), 4))
+                # Shared memory holds the fused score-select to two CTAs/SM.
+                floor = 2 if name == "tq_sparse_index_score_kernel" else 4
+                print(_row(f"t{args.threads}", name, p, floor))
         raise SystemExit(0)
 
     for arch in args.arch:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..sanitizers import codex as codex_sanitize, kimi_code as kimi_sanitize, pi as pi_sanitize, claude_code as sanitize
+from ..sanitizers import antigravity as antigravity_sanitize, codex as codex_sanitize, kimi_code as kimi_sanitize, pi as pi_sanitize, claude_code as sanitize
 from ..sanitizers.claude_code import CallModels, call_models
 from ..pinned import open_transcript
 #: The sanitizer modules a registry row can name (`capture.sanitizer`). A new
@@ -14,6 +14,7 @@ _SANITIZER_MODULES = {
     "codex_sanitize": codex_sanitize,
     "pi_sanitize": pi_sanitize,
     "kimi_sanitize": kimi_sanitize,
+    "antigravity_sanitize": antigravity_sanitize,
 }
 
 
@@ -45,6 +46,12 @@ def _get_inherited_end_reader(source: str):
     """The harness's reader of where a session's own records start, past history copied in from
     another chat (`get_inherited_end`: a Codex sub-agent's), or None for a harness that copies none."""
     return getattr(_SANITIZER_MODULES[_harness(source).capture.sanitizer], "get_inherited_end", None)
+
+
+def _get_line_ordinal_reader(source: str):
+    """The harness's reader of the number `get_inherited_end` counts a line by (`get_line_ordinal`), or
+    None: a line's place in the file."""
+    return getattr(_SANITIZER_MODULES[_harness(source).capture.sanitizer], "get_line_ordinal", None)
 
 
 def _call_model_markers(source: str) -> tuple[bytes, ...]:

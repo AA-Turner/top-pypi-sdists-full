@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from operator import itemgetter
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from sarj_standards.libs.json_boundary import parse_json
 
@@ -18,7 +19,7 @@ from .contracts import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from pydantic import JsonValue
 
@@ -60,40 +61,35 @@ class DocumentedRule:
     spec: RuleSpec
     source: PurePosixPath
     test: PurePosixPath
-    status: RuleStatus = RuleStatus.ACTIVE
-
-    def __post_init__(self) -> None:
-        if self.status is not RuleStatus.ACTIVE:
-            msg = "documented live rules must have active status; lifecycle tombstones are separate"
-            raise ValueError(msg)
-        for path in (self.source, self.test):
-            if path.is_absolute() or ".." in path.parts or not path.name or "\\" in path.as_posix():
-                msg = "catalog source and test paths must be safe repository-relative paths"
-                raise ValueError(msg)
+    status: Literal[RuleStatus.ACTIVE] = RuleStatus.ACTIVE
 
 
 @dataclass(frozen=True, slots=True)
 class RuleCatalogDocument:
-    rules: tuple[DocumentedRule, ...]
-    schema_version: int = 1
+    rules: Mapping[str, DocumentedRule]
+    schema_version: Literal[1] = 1
 
-    def __post_init__(self) -> None:
-        if type(self.schema_version) is not int or self.schema_version != 1:
-            msg = "unsupported rule catalog schema version"
-            raise ValueError(msg)
-        keys = tuple(rule.spec.key for rule in self.rules)
-        if len(keys) != len(set(keys)):
+    @classmethod
+    def from_rules(cls, rules: Iterable[DocumentedRule]) -> Self:
+        collected = tuple(rules)
+        keyed = {rule.spec.key: rule for rule in collected}
+        if len(keyed) != len(collected):
             msg = "catalog rule keys must be unique"
             raise ValueError(msg)
-        aliases = tuple(f"{rule.spec.engine.value}:{alias}" for rule in self.rules for alias in rule.spec.aliases)
-        if len(aliases) != len(set(aliases)) or not set(aliases).isdisjoint(keys):
+        aliases = tuple(f"{rule.spec.engine.value}:{alias}" for rule in collected for alias in rule.spec.aliases)
+        if len(aliases) != len(set(aliases)) or not keyed.keys().isdisjoint(aliases):
             msg = "catalog aliases must be unique and must not shadow live rule keys"
             raise ValueError(msg)
+        paths = (path for rule in collected for path in (rule.source, rule.test))
+        if any(path.is_absolute() or ".." in path.parts or not path.name or "\\" in path.as_posix() for path in paths):
+            msg = "catalog source and test paths must be safe repository-relative paths"
+            raise ValueError(msg)
+        return cls(keyed)
 
     def as_public_dict(self) -> dict[str, JsonValue]:
         return {
             "schemaVersion": self.schema_version,
-            "rules": [self._rule_dict(rule) for rule in sorted(self.rules, key=lambda item: item.spec.key)],
+            "rules": [self._rule_dict(self.rules[key]) for key in sorted(self.rules)],
         }
 
     @staticmethod
@@ -102,11 +98,8 @@ class RuleCatalogDocument:
         capabilities: dict[str, JsonValue] = {}
         if isinstance(spec, TypeScriptRuleSpec):
             capabilities["requiresTypeInformation"] = spec.requires_type_information
-            capabilities["runtimeImports"] = list(spec.runtime_imports)
-        examples = sorted(
-            (example for example in spec.examples if example.public),
-            key=lambda example: example.example_id,
-        )
+            capabilities["runtimeImports"] = [*sorted(spec.runtime_imports)]
+        examples = sorted((item for item in spec.examples.items() if item[1].public), key=itemgetter(0))
         languages: list[JsonValue] = [
             language.value for language in sorted(spec.languages, key=lambda item: item.value)
         ]
@@ -136,15 +129,15 @@ class RuleCatalogDocument:
             "test": rule.test.as_posix(),
             "examples": [
                 {
-                    "id": example.example_id,
+                    "id": example_id,
                     "scenarioId": example.scenario,
                     "title": example.title,
                     "outcome": "reject" if example.outcome is ExpectedOutcome.MATCH else "accept",
-                    "focusPath": example.focus_path.as_posix(),
+                    "focusPath": example.focus_path,
                     "expectedCount": example.expected_count,
                     "files": [
-                        {"path": item.path.as_posix(), "source": item.source}
-                        for item in sorted(example.files, key=lambda item: item.path)
+                        {"path": path, "source": source}
+                        for path, source in sorted(example.files.items(), key=lambda item: PurePosixPath(item[0]))
                     ],
                     **(
                         {"ruleOptions": parse_json(example.rule_options_json)}
@@ -154,18 +147,18 @@ class RuleCatalogDocument:
                     **(
                         {
                             "installedDependencies": [
-                                {"module": item.module, "version": item.version}
-                                for item in example.installed_dependencies
+                                {"module": module, "version": version}
+                                for module, version in example.installed_dependencies.items()
                             ]
                         }
                         if example.installed_dependencies
                         else {}
                     ),
                     "fixedFiles": [
-                        {"path": item.path.as_posix(), "source": item.source}
-                        for item in sorted(example.fixed_files, key=lambda item: item.path)
+                        {"path": path, "source": source}
+                        for path, source in sorted(example.fixed_files.items(), key=lambda item: PurePosixPath(item[0]))
                     ],
                 }
-                for example in examples
+                for example_id, example in examples
             ],
         }

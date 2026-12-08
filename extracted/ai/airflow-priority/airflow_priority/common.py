@@ -1,5 +1,5 @@
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from functools import lru_cache
 from html import escape
@@ -7,6 +7,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import quote
+
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from airflow.models.dagrun import DagRun
@@ -21,6 +23,7 @@ __all__ = (
     "SendMetricFunction",
     "format_message",
     "get_config_option",
+    "get_priorities",
     "get_run_details",
     "has_priority_tag",
 )
@@ -32,15 +35,7 @@ DagContextIdentifier = tuple[str, int]  # (backend, dag_instance_id)
 BackendContext = dict[str, Any]
 SendMetricFunction = Callable[[str, int, DagStatus, BackendContext], None]
 
-PriorityTags = MappingProxyType(
-    {
-        "P1": 1,
-        "P2": 2,
-        "P3": 3,
-        "P4": 4,
-        "P5": 5,
-    }
-)
+PriorityTags = MappingProxyType({f"P{priority}{suffix}": priority for priority in range(1, 6) for suffix in ("", "F", "S")})
 
 
 class AirflowPriorityConfigurationOptionNotFound(RuntimeError): ...
@@ -97,7 +92,12 @@ def get_config_option(section, key="", required=True, default=None):
         try:
             # TODO rework
             config = Configuration.load("config", "config", basepath=str(Path(os.environ.get("AIRFLOW_HOME", "")) / "dags"), _offset=4)
-            ret = getattr(getattr((config.extensions or {}).get("priority", None), section, None), key, None)
+            priority = (config.extensions or {}).get("priority")
+            section_value = getattr(priority, section, None)
+            if key:
+                ret = getattr(section_value, key, None)
+            else:
+                ret = None if isinstance(section_value, BaseModel) else section_value
             if ret is not None:
                 return str(ret).lower() if isinstance(ret, bool) else ret
         except ConfigNotFoundError:
@@ -139,13 +139,33 @@ def get_config_option(section, key="", required=True, default=None):
     return config_option
 
 
+def priority_tags(tags: Iterable[str]):
+    for tag in tags:
+        name = tag.upper()
+        if name in PriorityTags:
+            yield name, PriorityTags[name]
+
+
 def has_priority_tag(dag_run: "DagRun") -> tuple[str, int | None]:
     dag = dag_run.dag
-    dag_id = cast(str, dag_run.dag_id)
-    tags = dag.tags if dag is not None else []
-    if tags:
-        for tag in tags:
-            priority = PriorityTags.get(tag.upper())
-            if priority:
-                return dag_id, priority
-    return dag_id, None
+    tags = (dag.tags or ()) if dag is not None else ()
+    return cast(str, dag_run.dag_id), next((priority for _, priority in priority_tags(tags)), None)
+
+
+def get_priorities(dag_run: "DagRun") -> dict[Literal["failed", "success"], int]:
+    """Return the first configured priority for each outcome."""
+    dag = dag_run.dag
+    return priorities_for_tags((dag.tags or ()) if dag is not None else ())
+
+
+def priorities_for_tags(tags: Iterable[str]) -> dict[Literal["failed", "success"], int]:
+    priorities: dict[Literal["failed", "success"], int] = {}
+    for name, priority in priority_tags(tags):
+        priorities.setdefault("success" if name.endswith("S") else "failed", priority)
+    return priorities
+
+
+def should_send_message(tag: DagStatus, context: BackendContext, *, send_running: bool = False, send_success: bool = False) -> bool:
+    if tag == "success":
+        return context.get("emit_success", send_success)
+    return tag == "failed" or send_running

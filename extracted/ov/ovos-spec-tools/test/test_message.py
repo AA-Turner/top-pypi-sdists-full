@@ -11,9 +11,15 @@ import pytest
 
 from ovos_spec_tools import (
     DEFAULT_SESSION_ID,
+    MIGRATION_MAP,
     MalformedMessage,
     Message,
+    SpecMessage,
 )
+import ovos_spec_tools.message as message_module
+from ovos_spec_tools import is_valid_type
+from ovos_spec_tools.message import _TYPE_SYNTAX_RE
+from ovos_spec_tools.session import MalformedSession, parse_session_payload
 
 
 # --- §2 envelope ------------------------------------------------------------
@@ -575,3 +581,187 @@ class TestHashable:
         h1 = hash(m)
         m.data["x"] = 2
         assert hash(m) != h1
+
+
+# --- §2.1 type syntax on the wire --------------------------------------------
+
+BAD_TYPES = ["", "a b", "a\tb", "a/b", "é.b", "a..b", "a.", ".a", "a::b",
+             "a.:b", "a:.b", ":a", "a:"]
+GOOD_TYPES = ["a", "a.b", "skill-id.author:IntentName", "recognizer_loop:utterance",
+              "speak:b64_audio.response", "ovos.utterance.handle", "A_b-1.c"]
+
+
+class TestTypeSyntax:
+    @pytest.mark.parametrize("t", BAD_TYPES)
+    def test_serialize_rejects(self, t):
+        with pytest.raises(MalformedMessage, match="§2.1"):
+            Message(t).serialize()
+
+    @pytest.mark.parametrize("t", BAD_TYPES)
+    def test_deserialize_rejects_json(self, t):
+        with pytest.raises(MalformedMessage, match="§2.1"):
+            Message.deserialize(json.dumps({"type": t}))
+
+    @pytest.mark.parametrize("t", BAD_TYPES)
+    def test_deserialize_rejects_dict(self, t):
+        with pytest.raises(MalformedMessage, match="§2.1"):
+            Message.deserialize({"type": t})
+
+    @pytest.mark.parametrize("t", [5, None, [], {}])
+    def test_deserialize_rejects_non_string(self, t):
+        with pytest.raises(MalformedMessage, match="§2.1"):
+            Message.deserialize({"type": t})
+        with pytest.raises(MalformedMessage, match="§2.1"):
+            Message.deserialize(json.dumps({"type": t}))
+
+    def test_deserialize_missing_type_keeps_its_error(self):
+        with pytest.raises(MalformedMessage, match="missing required key"):
+            Message.deserialize({"data": {}})
+
+    @pytest.mark.parametrize("t", GOOD_TYPES)
+    def test_round_trip(self, t):
+        assert Message.deserialize(Message(t).serialize()).msg_type == t
+        assert Message.deserialize({"type": t}).msg_type == t
+
+    def test_every_registered_topic_matches(self):
+        topics = list(MIGRATION_MAP) + [v.value for v in MIGRATION_MAP.values()] \
+            + [m.value for m in SpecMessage]
+        assert len(topics) > 100
+        bad = [t for t in topics if not _TYPE_SYNTAX_RE.fullmatch(t)]
+        assert bad == [], f"{len(bad)} of {len(topics)} topics break §2.1"
+
+    def test_constructor_and_derivations_accept_placeholder(self):
+        assert Message("").msg_type == ""
+        assert Message("").forward("a.b").serialize() == \
+            json.dumps({"type": "a.b", "data": {}, "context": {}})
+
+
+class TestIsValidType:
+    VALID = ["a", "a.b", "skill-id.author:IntentName", "recognizer_loop:utterance",
+             "ovos.utterance.handle", "A_b-1.c:d"]
+    INVALID = ["", "a..b", "a.", ".a", "a::b", "a.:b", ":a", "a b", "a/b",
+               "é.b", "a\n", "a.b\n", None, 5, b"a.b", ["a"]]
+
+    @pytest.mark.parametrize("t", VALID)
+    def test_valid(self, t):
+        assert is_valid_type(t) is True
+
+    @pytest.mark.parametrize("t", INVALID)
+    def test_invalid(self, t):
+        assert is_valid_type(t) is False
+
+    @pytest.mark.parametrize("t", [t for t in VALID + INVALID if isinstance(t, str)])
+    def test_agrees_with_serialize_and_deserialize(self, t):
+        def raises(fn):
+            try:
+                fn()
+            except MalformedMessage:
+                return True
+            return False
+        assert is_valid_type(t) is (not raises(Message(t).serialize))
+        assert is_valid_type(t) is (not raises(
+            lambda: Message.deserialize(json.dumps({"type": t}))))
+
+    def test_error_messages_unchanged(self):
+        expected = ("'type' 'a..b' violates OVOS-MSG-1 §2.1 syntax: "
+                    "non-empty segments of ASCII letters, digits, '_' and '-', "
+                    "joined by single '.' or ':'")
+        with pytest.raises(MalformedMessage) as ser:
+            Message("a..b").serialize()
+        with pytest.raises(MalformedMessage) as des:
+            Message.deserialize({"type": "a..b"})
+        assert str(ser.value) == expected
+        assert str(des.value) == expected
+
+    @pytest.mark.parametrize("value", [None, 5, ["a"]])
+    def test_serialize_refuses_a_type_that_is_not_a_string(self, value):
+        message = Message("a.b")
+        message.msg_type = value
+        with pytest.raises(MalformedMessage):
+            message.serialize()
+
+    def test_every_registered_topic_is_valid(self):
+        topics = list(MIGRATION_MAP) + [v.value for v in MIGRATION_MAP.values()] \
+            + [m.value for m in SpecMessage]
+        assert len(topics) > 100
+        assert [t for t in topics if not is_valid_type(t)] == []
+
+
+# --- §6 finite, UTF-8, parsable payloads ------------------------------------
+
+_NON_FINITE_FRAMES = [
+    '{"type":"a.b","data":{"x":%s}}',
+    '{"type":"a.b","context":{"x":%s}}',
+    '{"type":"a.b","data":{"x":[1,{"y":%s}]}}',
+]
+_NON_FINITE = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"]
+
+
+class TestUnparsablePayload:
+    @pytest.mark.parametrize("constant", _NON_FINITE)
+    @pytest.mark.parametrize("frame", _NON_FINITE_FRAMES)
+    def test_non_finite_number_is_malformed(self, frame, constant):
+        text = frame % constant
+        with pytest.raises(MalformedMessage):
+            Message.deserialize(text)
+        with pytest.raises(MalformedMessage):
+            Message.deserialize(text.encode())
+
+    def test_string_value_and_key_named_like_a_constant_round_trip(self):
+        wire = '{"type":"a.b","data":{"Infinity":"NaN"}}'
+        for payload in (wire, wire.encode()):
+            m = Message.deserialize(payload)
+            assert m.data == {"Infinity": "NaN"}
+            assert Message.deserialize(m.serialize()).data == {"Infinity": "NaN"}
+
+    @pytest.mark.parametrize("text, value", [
+        ("1e308", 1e308), ("-1e308", -1e308),
+        ("12345678901234567890", 12345678901234567890), ("1.5", 1.5)])
+    def test_large_finite_number_is_kept(self, text, value):
+        m = Message.deserialize('{"type":"a.b","data":{"x":%s}}' % text)
+        assert m.data["x"] == value
+        assert type(m.data["x"]) is type(value)
+
+    def test_bytes_that_are_not_utf8_are_malformed(self):
+        with pytest.raises(MalformedMessage):
+            Message.deserialize(b"\xff\xfe")
+
+    def test_utf8_bytes_are_decoded(self):
+        wire = '{"type":"a.b","data":{"x":"é"}}'.encode("utf-8")
+        assert Message.deserialize(wire).data == {"x": "é"}
+        assert Message.deserialize(bytearray(wire)).data == {"x": "é"}
+
+    @pytest.mark.parametrize("open_, close", [("[", "]"), ('{"a":', "}")])
+    def test_deep_nesting_never_raises_recursion_error(self, open_, close):
+        """The depth that the parser refuses differs between interpreters."""
+        n = 100000
+        deep = '{"type":"a.b","data":{"x":%s1%s}}' % (open_ * n, close * n)
+        for payload in (deep, deep.encode()):
+            try:
+                assert Message.deserialize(payload).msg_type == "a.b"
+            except MalformedMessage as exc:
+                assert "nested too deeply (§6)" in str(exc)
+        assert Message.deserialize('{"type":"a.b"}').msg_type == "a.b"
+
+    def test_parser_recursion_error_is_malformed(self, monkeypatch):
+        class _Refuses:
+            @staticmethod
+            def decode(text):
+                raise RecursionError("maximum recursion depth exceeded")
+        monkeypatch.setattr(message_module, "_FINITE_DECODER", _Refuses)
+        with pytest.raises(MalformedMessage, match="nested too deeply"):
+            Message.deserialize('{"type":"a.b"}')
+        with pytest.raises(MalformedSession, match="nested too deeply"):
+            parse_session_payload('{"session_id":"s"}')
+
+
+class TestWhitespaceAndBom:
+    def test_surrounding_whitespace_is_accepted(self):
+        assert Message.deserialize(' \n{"type":"a.b"}\t\n ').msg_type == "a.b"
+
+    @pytest.mark.parametrize("payload", [
+        '{"type":"a.b"} x', "", "   ", "﻿" + '{"type":"a.b"}',
+        b'\xef\xbb\xbf{"type":"a.b"}'])
+    def test_trailing_text_empty_and_bom_are_malformed(self, payload):
+        with pytest.raises(MalformedMessage):
+            Message.deserialize(payload)

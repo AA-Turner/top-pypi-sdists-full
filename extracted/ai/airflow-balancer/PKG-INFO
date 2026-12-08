@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-balancer
-Version: 0.7.14
+Version: 0.8.0
 Summary: Utilities for tracking hosts and ports and load balancing DAGs
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-balancer
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-balancer
@@ -29,6 +29,7 @@ Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow3'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow3'
 Requires-Dist: apache-airflow<3.5,>=3; extra == 'airflow3'
 Provides-Extra: develop
+Requires-Dist: airflow-supervisor<2,>=1.13.4; extra == 'develop'
 Requires-Dist: build; extra == 'develop'
 Requires-Dist: bump-my-version; extra == 'develop'
 Requires-Dist: check-dist; extra == 'develop'
@@ -44,13 +45,15 @@ Requires-Dist: mdformat; extra == 'develop'
 Requires-Dist: mdformat-myst; extra == 'develop'
 Requires-Dist: mdformat-tables>=1; extra == 'develop'
 Requires-Dist: pytest; extra == 'develop'
-Requires-Dist: pytest-cov; extra == 'develop'
+Requires-Dist: pytest-cov>=7; extra == 'develop'
 Requires-Dist: ruff; extra == 'develop'
 Requires-Dist: twine; extra == 'develop'
 Requires-Dist: ty; extra == 'develop'
 Requires-Dist: uv; extra == 'develop'
 Requires-Dist: uvicorn; extra == 'develop'
 Requires-Dist: wheel; extra == 'develop'
+Provides-Extra: supervisor
+Requires-Dist: airflow-supervisor<2,>=1.13.4; extra == 'supervisor'
 Description-Content-Type: text/markdown
 
 # airflow-balancer

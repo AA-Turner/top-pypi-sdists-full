@@ -185,7 +185,16 @@ class ModelScalingGroupSpec(_message.Message):
         "queue_policy",
         "weight_stream_id",
         "serving_config",
+        "metadata",
     )
+    class MetadataEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
     MODEL_VERSION_FIELD_NUMBER: _ClassVar[int]
     CONTAINER_SPEC_FIELD_NUMBER: _ClassVar[int]
     SCALING_SPEC_FIELD_NUMBER: _ClassVar[int]
@@ -195,6 +204,7 @@ class ModelScalingGroupSpec(_message.Message):
     QUEUE_POLICY_FIELD_NUMBER: _ClassVar[int]
     WEIGHT_STREAM_ID_FIELD_NUMBER: _ClassVar[int]
     SERVING_CONFIG_FIELD_NUMBER: _ClassVar[int]
+    METADATA_FIELD_NUMBER: _ClassVar[int]
     model_version: ModelVersionSelector
     container_spec: ModelContainerSpec
     scaling_spec: _service_pb2_1_1.ScalingSpec
@@ -204,6 +214,7 @@ class ModelScalingGroupSpec(_message.Message):
     queue_policy: _service_pb2_1.QueuePolicy
     weight_stream_id: str
     serving_config: ModelServingBootstrapConfig
+    metadata: _containers.ScalarMap[str, str]
     def __init__(
         self,
         model_version: _Optional[_Union[ModelVersionSelector, _Mapping]] = ...,
@@ -215,6 +226,7 @@ class ModelScalingGroupSpec(_message.Message):
         queue_policy: _Optional[_Union[_service_pb2_1.QueuePolicy, _Mapping]] = ...,
         weight_stream_id: _Optional[str] = ...,
         serving_config: _Optional[_Union[ModelServingBootstrapConfig, _Mapping]] = ...,
+        metadata: _Optional[_Mapping[str, str]] = ...,
     ) -> None: ...
 
 class ModelServingBootstrapConfig(_message.Message):
@@ -256,6 +268,7 @@ class ModelScalingGroup(_message.Message):
         "deleted_at",
         "web_url",
         "weight_target",
+        "traffic",
     )
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -273,6 +286,7 @@ class ModelScalingGroup(_message.Message):
     DELETED_AT_FIELD_NUMBER: _ClassVar[int]
     WEB_URL_FIELD_NUMBER: _ClassVar[int]
     WEIGHT_TARGET_FIELD_NUMBER: _ClassVar[int]
+    TRAFFIC_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     queue_name: str
@@ -289,6 +303,7 @@ class ModelScalingGroup(_message.Message):
     deleted_at: _timestamp_pb2.Timestamp
     web_url: str
     weight_target: ModelScalingGroupWeightTarget
+    traffic: ModelScalingGroupTraffic
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -307,6 +322,7 @@ class ModelScalingGroup(_message.Message):
         deleted_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         web_url: _Optional[str] = ...,
         weight_target: _Optional[_Union[ModelScalingGroupWeightTarget, _Mapping]] = ...,
+        traffic: _Optional[_Union[ModelScalingGroupTraffic, _Mapping]] = ...,
     ) -> None: ...
 
 class ModelScalingGroupWeightTarget(_message.Message):

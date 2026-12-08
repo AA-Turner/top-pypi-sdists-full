@@ -19,8 +19,9 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
-dependencies = ["redis"]
+dependencies = ["redis>=4.0"]
 
 [project.urls]
 Homepage = "https://github.com/AllianceAuth-Apps/redis-simple-mq"
@@ -28,18 +29,70 @@ Homepage = "https://github.com/AllianceAuth-Apps/redis-simple-mq"
 [tool.flit.module]
 name = "simple_mq"
 
-[tool.isort]
-profile = "black"
+[tool.ruff]
+line-length = 88
+target-version = "py310"
 
-[tool.pylint.'MASTER']
-ignore-patterns = ["__init__.py"]
-ignore-paths = ["^.*/tests/.*$"]
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+select = [
+    "E",    # pycodestyle
+    "W",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # isort
+    "PL",   # pylint
+    "ARG",  # flake8-unused-arguments
+    "A",    # flake8-builtins
+    "N",    # pep8-naming
+    "BLE",  # flake8-blind-except
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "RET",  # flake8-return
+    "RSE",  # flake8-raise
+    "RUF",  # ruff-specific rules
+    "S",    # flake8-bandit
+    "SIM",  # flake8-simplify
+    "T20",  # flake8-print
+    "UP",   # pyupgrade
+    "G",    # flake8-logging-format
+    "D1",   # pydocstyle: missing docstrings
+    "D3",   # pydocstyle: quotes
+    "DTZ",  # flake8-datetimez
+    "PERF", # perflint
+    "PGH",  # pygrep-hooks
+    "PIE",  # flake8-pie
+    # preview rules
+    "PLR0904", # too-many-public-methods
+    "PLR0914", # too-many-locals
+    "PLR0917", # too-many-positional-arguments
+    "PLR1702", # too-many-nested-blocks
+    "PLW1514", # unspecified-encoding
+]
+ignore = [
+    "D105",    # missing docstring in magic method
+    "D106",    # missing docstring in public nested class
+    "N818",    # exception names without Error suffix
+    "PERF203", # try-except-in-loop
+    "PGH003",  # blanket type: ignore (no type checker configured)
+    "PLC0415", # import-outside-toplevel
+    "PLR0911", # too-many-return-statements
+    "PLR0913", # too-many-arguments
+    "RET504",  # unnecessary assignment before return
+    "RUF012",  # mutable-class-default
+    "SIM108",  # if-else-block-instead-of-if-exp
+]
 
-[tool.pylint.'BASIC']
-good-names = ["i", "j", "k", "ex"]
+[tool.ruff.lint.flake8-unused-arguments]
+ignore-variadic-names = true
 
-[tool.pylint.'FORMAT']
+[tool.ruff.lint.pycodestyle]
 max-line-length = 120
 
-[tool.pylint.'MESSAGES CONTROL']
-disable = ["fixme"]
+[tool.ruff.lint.isort]
+known-first-party = ["simple_mq"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["PLR0914", "PLR0915", "PLR2004", "D", "ARG", "N", "S", "T20"]
+"docs/conf.py" = ["A", "D"]
+"examples/**" = ["D", "T20"]

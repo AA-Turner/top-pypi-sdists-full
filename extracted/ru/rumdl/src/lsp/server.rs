@@ -3,7 +3,7 @@
 //! This module implements the core LSP server following Ruff's architecture.
 //! It provides real-time markdown linting, diagnostics, and code actions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -103,6 +103,12 @@ pub(crate) struct ConfigResolver {
     pub(super) workspace_roots: Arc<RwLock<Vec<PathBuf>>>,
     pub(super) config_cache: Arc<RwLock<HashMap<PathBuf, ConfigCacheEntry>>>,
     pub(super) cli_config_path: Option<String>,
+    /// Whether the server was started with `rumdl server --no-config` (or
+    /// `--isolated`): no config file applies, neither a discovered one nor a
+    /// `configPath` from the client, and documents are linted with the built-in
+    /// defaults and the editor's settings, as `rumdl check --no-config` lints
+    /// them. Immutable, like `cli_config_path`.
+    pub(super) no_config: bool,
 }
 
 /// Main LSP server for rumdl
@@ -173,10 +179,48 @@ pub struct RumdlLanguageServer {
     /// it outranks both client-supplied `configPath` and per-file discovery, mirroring
     /// the CLI semantics where an explicit `--config` is standalone.
     pub(crate) cli_config_path: Option<String>,
+    /// The MkDocs/Zensical site config problems already logged to the client,
+    /// so a document linted on every keystroke reports its site once. Cleared
+    /// when the configuration reloads.
+    pub(crate) reported_site_problems: Arc<std::sync::Mutex<HashSet<String>>>,
 }
+
+/// The config files the client is asked to report changes to.
+///
+/// `.editorconfig` is subscribed to unconditionally: a project can opt in
+/// after the client registered these, and the handler decides whether an
+/// event counts.
+pub(super) const WATCHED_CONFIG_GLOBS: &[&str] = &[
+    "**/.rumdl.toml",
+    "**/rumdl.toml",
+    "**/pyproject.toml",
+    "**/.markdownlint.json",
+    "**/.markdownlint-cli2.yaml",
+    "**/.markdownlint-cli2.jsonc",
+    "**/.editorconfig",
+    // MkDocs/Zensical site configs decide the flavor of their pages.
+    // Any YAML file can be one a `mkdocs.yml` inherits from; the
+    // handler keeps only those flavor resolution read.
+    "**/zensical.toml",
+    "**/*.yml",
+    "**/*.yaml",
+];
 
 impl RumdlLanguageServer {
     pub fn new(client: Client, cli_config_path: Option<&str>) -> Self {
+        Self::with_config_files(client, cli_config_path, true)
+    }
+
+    /// A server that reads no config file, as `rumdl server --no-config`
+    /// starts it: neither a discovered config nor a `configPath` from the
+    /// client applies, and documents are linted with the built-in defaults and
+    /// the editor's settings.
+    pub fn without_config_files(client: Client) -> Self {
+        Self::with_config_files(client, None, false)
+    }
+
+    fn with_config_files(client: Client, cli_config_path: Option<&str>, read_config_files: bool) -> Self {
+        let no_config = !read_config_files;
         let initial_config = RumdlLspConfig::default();
         let cli_config_path = cli_config_path.map(str::to_string);
 
@@ -197,6 +241,7 @@ impl RumdlLanguageServer {
             workspace_roots: workspace_roots.clone(),
             config_cache: config_cache.clone(),
             cli_config_path: cli_config_path.clone(),
+            no_config,
         };
 
         // Create channels for index worker communication
@@ -219,6 +264,7 @@ impl RumdlLanguageServer {
             client_supports_pull_diagnostics: Arc::new(RwLock::new(false)),
             client_supports_hierarchical_symbols: Arc::new(RwLock::new(false)),
             cli_config_path,
+            reported_site_problems: Arc::default(),
         };
 
         // Spawn the background index worker after every shared configuration
@@ -395,12 +441,19 @@ impl RumdlLanguageServer {
             .unwrap_or_else(|| uri.clone())
     }
 
-    /// Resolve the Markdown flavor for a document, mirroring the per-file flavor
-    /// resolution used by diagnostics and formatting so symbol parsing matches.
+    /// Resolve the Markdown flavor for a document from the same effective
+    /// configuration, editor settings included, that its diagnostics use, so
+    /// its symbols parse as it is linted. That is also the flavor its workspace
+    /// index entry has, unless the editor opened it through a symlink into an
+    /// MkDocs docs directory its own path is outside of: the entry is the
+    /// file's, by its own path.
     pub(super) async fn resolve_flavor_for_uri(&self, uri: &Url) -> crate::config::MarkdownFlavor {
-        match super::resolve_uri(uri) {
-            Some(path) => self.resolve_config_for_file(&path).await.get_flavor_for_file(&path),
-            None => self.rumdl_config.read().await.markdown_flavor(),
+        let (path, config) = self.document_config(uri).await;
+        let lsp_config = self.config.read().await.clone();
+        let config = self.merge_lsp_settings(config, &lsp_config);
+        match path {
+            Some(path) => config.get_flavor_for_file(&path),
+            None => config.markdown_flavor(),
         }
     }
 }
@@ -604,21 +657,9 @@ impl LanguageServer for RumdlLanguageServer {
             "**/*.qmd",
             "**/*.rmd",
         ];
-        // `.editorconfig` is subscribed to unconditionally: a project can opt in
-        // after the client registered these, and the handler decides whether an
-        // event counts.
-        let config_patterns = [
-            "**/.rumdl.toml",
-            "**/rumdl.toml",
-            "**/pyproject.toml",
-            "**/.markdownlint.json",
-            "**/.markdownlint-cli2.yaml",
-            "**/.markdownlint-cli2.jsonc",
-            "**/.editorconfig",
-        ];
         let watchers: Vec<_> = markdown_patterns
             .iter()
-            .chain(config_patterns.iter())
+            .chain(WATCHED_CONFIG_GLOBS.iter())
             .map(|pattern| FileSystemWatcher {
                 glob_pattern: GlobPattern::String((*pattern).to_string()),
                 kind: Some(WatchKind::all()),
@@ -1212,6 +1253,7 @@ impl LanguageServer for RumdlLanguageServer {
         // An `.editorconfig` supplies settings only while a config opts into
         // reading it, so it is a config file here only in a workspace that did.
         let reads_editorconfig = self.reads_editorconfig().await;
+        let reads_no_config_file = self.config_resolver.reads_no_config_file().await;
 
         for change in &params.changes {
             // Resolved like every other path the server records, so a watch event
@@ -1220,11 +1262,22 @@ impl LanguageServer for RumdlLanguageServer {
             if let Some(path) = super::resolve_uri(&change.uri) {
                 let file_name = path.file_name().and_then(|f| f.to_str());
 
-                // Handle config file changes
-                if let Some(name) = file_name
-                    && (CONFIG_FILES.contains(&name) || (reads_editorconfig && name == ".editorconfig"))
+                // Handle config file changes. A MkDocs/Zensical site config
+                // decides the flavor of its pages, so it counts as one too.
+                // A server that reads no config file cannot have a result
+                // changed by one.
+                let is_config = !reads_no_config_file
                     && !config_changed
-                {
+                    && match file_name {
+                        Some(name) => {
+                            CONFIG_FILES.contains(&name)
+                                || crate::utils::docs_project::is_site_config_name(name)
+                                || (reads_editorconfig && name == ".editorconfig")
+                                || self.reads_site_config(&path).await
+                        }
+                        None => false,
+                    };
+                if is_config {
                     log::info!("Config file changed: {}, invalidating config cache", path.display());
 
                     // Clear the entire config cache when any config file changes.

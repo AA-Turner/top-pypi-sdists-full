@@ -98,9 +98,19 @@ TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, v_off);
 TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, k_dim_bytes);
 TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, v_dim_bytes);
 
+#if TQ_WINDOW_SPAN
+// The host passes TqHostMlaTensors with the span pointer after it
+// (tq_host::MlaSpanTensors in _turbo_attn_decode_host.h).
+static_assert(offsetof(MlaDecodeLoader::LoaderTensors, window_span) == sizeof(TqHostMlaTensors)
+                  && sizeof(MlaDecodeLoader::LoaderTensors)
+                         == sizeof(TqHostMlaTensors) + sizeof(const int32_t*)
+                  && alignof(MlaDecodeLoader::LoaderTensors) == alignof(TqHostMlaTensors),
+              "TqHostMlaTensors + span does not mirror MlaDecodeLoader::LoaderTensors");
+#else
 static_assert(sizeof(MlaDecodeLoader::LoaderTensors) == sizeof(TqHostMlaTensors)
                   && alignof(MlaDecodeLoader::LoaderTensors) == alignof(TqHostMlaTensors),
               "TqHostMlaTensors does not mirror MlaDecodeLoader::LoaderTensors");
+#endif
 TQ_MIRROR(MlaDecodeLoader::LoaderTensors, TqHostMlaTensors, k_centroids);
 TQ_MIRROR(MlaDecodeLoader::LoaderTensors, TqHostMlaTensors, k_packed_off);
 TQ_MIRROR(MlaDecodeLoader::LoaderTensors, TqHostMlaTensors, k_norm_off);

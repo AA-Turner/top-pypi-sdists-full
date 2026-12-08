@@ -17,13 +17,14 @@ Run: python -m pytest tests/test_vega.py -q
 import os
 import sys
 import tempfile
+import threading
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import laya  # noqa: E402
-from laya import vega as lv  # noqa: E402
+from laya import OptionStabilityHook, vega as lv  # noqa: E402
 
 VEGA = lv.is_available()
 MODEL_TESTS = VEGA and os.environ.get("LAYA_VEGA_TESTS") == "1"
@@ -468,6 +469,28 @@ def test_predict_runs_the_hook_lifecycle(monkeypatch):
     assert events[0][1] == "s" and events[0][2] == q, "the hook sees the call's state and questions"
     assert events[1][1] is answer, "the end hook sees the finished answer"
     assert calls == [("s", q)]
+
+
+def test_option_stability_hook_reads_vegas_single_answer(monkeypatch):
+    a = _hook_agent(monkeypatch, None, [])
+
+    def fake_decide(self, state, questions, **kw):
+        answers = {}
+        for qid, q in questions.items():
+            labels = list(q["criteria"])
+            # the same option wins in every order
+            probs = {lab: 0.9 if lab == "billing" else 0.1 for lab in labels}
+            answers[qid] = {"type": "choice", "choice": "billing", "probabilities": probs}
+        return {"answers": answers, "usage": {"input_tokens": 3, "output_tokens": 0}}
+
+    monkeypatch.setattr(lv.VegaAgent, "_decide", fake_decide)
+    q = {"dept": {"type": "choice", "instructions": "x", "criteria": ["billing", "technical"]}}
+    out = a.predict("s", q, hooks=OptionStabilityHook(
+        accept=0.85, escalate=0.60, n_shuffles=0, relabel=False))
+    assert list(out["answers"]) == ["dept"], "the probe answers must not reach the caller"
+    reliability = out["answers"]["dept"]["reliability"]
+    assert reliability["n_variants"] == 2
+    assert reliability["distinct_choices"] == ["billing"]
 
 
 def test_a_start_hook_can_short_circuit_and_rewrite_questions(monkeypatch):
@@ -1007,6 +1030,26 @@ def test_fit_refuses_fewer_rows_than_the_minimum():
         a.fit(rows, questions=ROUTING_Q)
     with pytest.raises(ValueError, match="at least 25 labelled rows"):
         a.fit(rows[:20], questions=ROUTING_Q, calibrate=False)
+
+
+def test_fit_takes_a_bare_yes_no_question_carried_by_its_rows():
+    q = {"ok": {"type": "noul", "instructions": "Did it succeed?"}}
+    rows = [{"state": "s%d" % i, "questions": q, "expected": {"ok": bool(i % 2)}} for i in range(20)]
+    a = object.__new__(lv.VegaAgent)
+    a.folds = 5
+    a._lock = threading.Lock()
+    seen = []
+
+    class Engine:
+        def fit(self, examples, sheet, folds):
+            seen.append((len(examples), folds))
+            return {"ok": {"fitted": True, "used_by_auto": True}}
+
+    a.vega = Engine()
+    assert a.fit(rows, calibrate=False)["n_rows"] == 20
+    assert seen == [(20, 5)]
+    with pytest.raises(ValueError, match="at least 20 labelled rows"):
+        a.fit(rows[:19])
 
 
 def test_an_unreachable_band_hands_the_route_to_the_conformal_rule():

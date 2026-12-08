@@ -11,6 +11,7 @@ from git_changelog import (
     AngularConvention,
     BasicConvention,
     Changelog,
+    Commit,
     ConventionalCommitConventionV0,
     ConventionalCommitConventionV1,
     Version,
@@ -21,6 +22,205 @@ from git_changelog import (
 
 if TYPE_CHECKING:
     from tests.helpers import GitRepo
+
+
+def test_version_breaking_changes() -> None:
+    """Aggregate descriptions for initial commits and commits added later, regardless of tag."""
+    first = Commit(
+        "aaaaaaa",
+        subject="feat!: Replace the API",
+        body=["BREAKING CHANGE: Rename the API.", "BREAKING CHANGE: Remove the old option."],
+    )
+    first.update_with_convention(ConventionalCommitConventionV1())
+    version = Version(tag="0.2.0", commits=[first])
+
+    assert version.breaking_changes == ["Rename the API.", "Remove the old option."]
+
+    # Adding ordinary commits contributes no descriptions; new major commits extend the list.
+    version.add_commit(Commit("bbbbbbb", subject="fix: Correct a typo"))
+    second = Commit("ccccccc", subject="fix!: Remove the legacy format")
+    second.update_with_convention(ConventionalCommitConventionV1())
+    version.add_commit(second)
+
+    assert version.breaking_changes == ["Rename the API.", "Remove the old option.", "Remove the legacy format"]
+    assert Version().breaking_changes == []
+
+
+@pytest.mark.parametrize("convention", ["basic", "linux", "angular", "conventional-v0", "conventional-v1"])
+@pytest.mark.parametrize("tagged", [False, True])
+def test_reverted_commits_cancel_within_version(repo: GitRepo, convention: str, tagged: bool) -> None:
+    """Canceled changes disappear from every rendered section and do not trigger a bump."""
+    repo.tag("1.0.0")
+    original = repo.commit("feat: Add a feature")
+    repo.git("revert", "--no-edit", original)
+    revert = repo.git("rev-parse", "HEAD").strip()
+    if tagged:
+        repo.tag("1.1.0")
+
+    changelog = Changelog(repo.path, convention=convention, sections=[":all:"], include_all=True, bump="auto")
+
+    latest = changelog.versions_list[0]
+    assert latest.sections_list == []
+    assert latest.sections_dict == {}
+    assert latest.planned_tag is None
+    assert latest.tag == ("1.1.0" if tagged else "")
+    assert latest.previous_version is not None
+    assert latest.previous_version.tag == "1.0.0"
+    assert latest.compare_url.endswith(f"1.0.0...{'1.1.0' if tagged else 'HEAD'}")
+
+    # Preserve the complete history for callers and for Git graph traversal.
+    assert {commit.hash for commit in latest.commits} == {original, revert}
+    assert all(commit.reverted for commit in latest.commits)
+
+    rendered = get_template("keepachangelog").render(changelog=changelog)
+    assert "Add a feature" not in rendered
+    assert "### Features" not in rendered
+    assert "### Reverts" not in rendered
+
+
+@pytest.mark.parametrize("convention", ["angular", "conventional-v0", "conventional-v1"])
+def test_revert_preserves_previous_release(repo: GitRepo, convention: str) -> None:
+    """Reverting a released change preserves its original entry and renders the new revert."""
+    original = repo.commit("feat: Add a feature")
+    repo.tag("1.0.0")
+    repo.git("revert", "--no-edit", original)
+
+    changelog = Changelog(repo.path, convention=convention)
+
+    latest, released = changelog.versions_list
+    assert len(latest.sections_dict["Reverts"].commits) == 1
+    assert released.sections_dict["Features"].commits[0].hash == original
+    assert not any(commit.reverted for commit in changelog.commits)
+
+    rendered = get_template("keepachangelog").render(changelog=changelog)
+    assert 'Revert "feat: Add a feature"' in rendered
+    assert "### Features" in rendered
+    assert "### Reverts" in rendered
+
+
+@pytest.mark.parametrize("revert_count", [1, 2, 3, 4])
+def test_reverting_reverts(repo: GitRepo, revert_count: int) -> None:
+    """An even number of reverts restores the original feature and its minor bump."""
+    repo.tag("1.0.0")
+    original = repo.commit("feat: Add a feature")
+    for _ in range(revert_count):
+        repo.git("revert", "--no-edit", "HEAD")
+
+    changelog = Changelog(repo.path, convention="conventional-v1", bump="auto")
+
+    latest = changelog.versions_list[0]
+    if revert_count % 2:
+        assert latest.sections_list == []
+        assert latest.planned_tag is None
+    else:
+        assert latest.sections_dict["Features"].commits[0].hash == original
+        assert "Reverts" not in latest.sections_dict
+        assert latest.planned_tag == "1.1.0"
+
+
+@pytest.mark.parametrize("convention", ["angular", "conventional-v0", "conventional-v1"])
+@pytest.mark.parametrize("subject", ["feat: Add a feature", "feat!: Change the API"])
+def test_reverted_changes_do_not_affect_remaining_bump(repo: GitRepo, convention: str, subject: str) -> None:
+    """A remaining fix triggers only a patch bump after a feature or breaking change is reverted."""
+    repo.tag("1.0.0")
+    original = repo.commit(subject)
+    repo.git("revert", "--no-edit", original)
+    fix = repo.commit("fix: Correct a bug")
+
+    changelog = Changelog(repo.path, convention=convention, bump="auto", zerover=False)
+
+    latest = changelog.versions_list[0]
+    assert latest.planned_tag == "1.0.1"
+    assert list(latest.sections_dict) == ["Bug Fixes"]
+    assert latest.sections_dict["Bug Fixes"].commits[0].hash == fix
+
+
+def test_revert_in_merged_branch(repo: GitRepo) -> None:
+    """Cancel reverts even when version graph traversal visits the original commit first."""
+    repo.tag("1.0.0")
+    original = repo.commit("feat: Add a feature")
+    repo.branch("revert-feature")
+    repo.checkout("revert-feature")
+    repo.git("revert", "--no-edit", original)
+    repo.checkout("main")
+    repo.merge("revert-feature")
+
+    changelog = Changelog(repo.path, convention="conventional-v1", bump="auto")
+
+    latest = changelog.versions_list[0]
+    assert "Features" not in latest.sections_dict
+    assert "Reverts" not in latest.sections_dict
+    assert latest.planned_tag is None
+
+
+def test_revert_chain_with_out_of_order_commit_dates(repo: GitRepo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restored feature survives even if Git lists the first revert before its own revert."""
+    repo.tag("1.0.0")
+    original = repo.commit("feat: Add a feature")
+    repo.git("revert", "--no-edit", original)
+    repo.branch("restore-feature")
+    repo.checkout("restore-feature")
+
+    # Simulate a contributor whose clock is behind the other branch's clock.
+    with monkeypatch.context() as context:
+        context.setenv("GIT_COMMITTER_DATE", "2000-01-01T00:00:00+00:00")
+        repo.git("revert", "--no-edit", "HEAD")
+
+    repo.checkout("main")
+    repo.commit("docs: Explain the feature")
+    repo.merge("restore-feature")
+
+    changelog = Changelog(repo.path, convention="conventional-v1", bump="auto")
+
+    latest = changelog.versions_list[0]
+    assert latest.sections_dict["Features"].commits[0].hash == original
+    assert "Reverts" not in latest.sections_dict
+    assert latest.planned_tag == "1.1.0"
+
+
+def test_revert_target_outside_revision_range(repo: GitRepo) -> None:
+    """Keep a revert whose original commit is excluded by the revision filter."""
+    original = repo.commit("feat: Add a feature")
+    repo.git("revert", "--no-edit", original)
+
+    changelog = Changelog(repo.path, convention="angular", filter_commits=f"{original}..HEAD")
+
+    latest = changelog.versions_list[0]
+    assert len(latest.commits) == 1
+    assert latest.sections_dict["Reverts"].commits == latest.commits
+    assert not latest.commits[0].reverted
+
+
+def test_conventional_revert_message(repo: GitRepo) -> None:
+    """Conventional revert subjects use the same cancellation as Git's default subject."""
+    repo.tag("1.0.0")
+    original = repo.commit("feat: Add a feature")
+    repo.git("revert", "--no-edit", original)
+    repo.git("commit", "--amend", "-m", f"revert: Undo a feature\n\nThis reverts commit {original}.")
+
+    changelog = Changelog(repo.path, convention="angular", bump="auto")
+
+    assert changelog.versions_list[0].sections_list == []
+    assert changelog.versions_list[0].planned_tag is None
+
+
+@pytest.mark.parametrize("convention", ["angular", AngularConvention, AngularConvention()])
+def test_changelog_custom_types(repo: GitRepo, convention: str | type[AngularConvention] | AngularConvention) -> None:
+    """Changelog mappings support convention names, classes, and reusable instances."""
+    repo.commit("enh: Add a feature")
+    repo.commit("fix: Correct a bug")
+
+    changelog = Changelog(
+        repo.path, convention=convention, types={"enh": "Features", "fix": "Corrections"}, sections=[":all:"]
+    )
+    unchanged = Changelog(repo.path, convention=convention, sections=[":all:"])
+
+    assert "Features" in changelog.versions_list[0].sections_dict
+    assert "Corrections" in changelog.versions_list[0].sections_dict
+    assert "Corrections" in changelog.sections
+    assert "enh" not in unchanged.convention.TYPES
+    assert "Corrections" not in unchanged.sections
+    assert "Bug Fixes" in unchanged.versions_list[0].sections_dict
 
 
 @pytest.mark.parametrize(
@@ -89,7 +289,8 @@ def test_no_bump_on_first_tag(repo: GitRepo, bump: str) -> None:
         (["fix: Correct a bug", "feat: Add a feature"], "1.3.0"),
         (["build!: Remove an API", "feat: Add a feature"], "2.0.0"),
         (["feat: Add a feature", "custom!: Remove an API"], "2.0.0"),
-        (["fix: Correct a bug\n\nBREAKING-CHANGE: Remove an API"], "2.0.0"),
+        (["fix: Correct a bug\n\nBREAKING CHANGE: Remove an API"], "2.0.0"),
+        (["fix: Correct a bug\n\nBREAKING-CHANGE: Remove an API"], "1.2.4"),
     ],
 )
 def test_conventional_v1_auto_bump(
@@ -349,6 +550,56 @@ def test_no_remote_url(repo: GitRepo) -> None:
         expected_prev_tag=None,
         expected_commits=[commit_a],
     )
+
+
+@pytest.mark.parametrize(
+    "remote_url",
+    [
+        "https://gitlab.com/myorg/myproject",
+        "https://gitlab.com/myorg/myproject.git",
+        "https://user:password@gitlab.com/myorg/myproject.git",
+        "git@gitlab.com:myorg/myproject.git",
+    ],
+)
+@pytest.mark.parametrize("has_remote", [True, False])
+def test_remote_url_override(repo: GitRepo, monkeypatch: pytest.MonkeyPatch, remote_url: str, has_remote: bool) -> None:
+    """Use the supplied URL for links, even without a configured remote."""
+    # Select a different remote to ensure the explicit URL takes precedence.
+    repo.git("remote", "add", "upstream", "https://github.com/other/project.git")
+    monkeypatch.setenv("GIT_CHANGELOG_REMOTE", "upstream")
+    if not has_remote:
+        repo.git("remote", "remove", "origin")
+        repo.git("remote", "remove", "upstream")
+    repo.tag("1.0.0")
+    commit_hash = repo.commit("fix: Resolve a bug\n\nFixes #12.")
+
+    changelog = Changelog(repo.path, remote_url=remote_url, parse_provider_refs=True)
+
+    # Normalization and provider detection apply to the supplied URL.
+    expected_url = "https://gitlab.com/myorg/myproject"
+    assert changelog.remote_url == expected_url
+    assert changelog.commits[0].url == f"{expected_url}/commit/{commit_hash}"
+    assert changelog.commits[0].text_refs["issues"][0].url == f"{expected_url}/issues/12"
+    assert changelog.versions_dict["1.0.0"].url == f"{expected_url}/tags/1.0.0"
+    assert changelog.versions_list[0].compare_url == f"{expected_url}/compare/1.0.0...HEAD"
+
+
+@pytest.mark.parametrize("remote", [None, "upstream"])
+def test_remote_url_discovery(repo: GitRepo, monkeypatch: pytest.MonkeyPatch, remote: str | None) -> None:
+    """Preserve remote discovery when no URL override is supplied."""
+    monkeypatch.delenv("GIT_CHANGELOG_REMOTE_URL", raising=False)
+    repo.git("remote", "add", "upstream", "https://gitlab.com/myorg/myproject.git")
+    if remote is None:
+        monkeypatch.delenv("GIT_CHANGELOG_REMOTE", raising=False)
+        expected_url = "https://github.com/example/example"
+    else:
+        monkeypatch.setenv("GIT_CHANGELOG_REMOTE", remote)
+        expected_url = "https://gitlab.com/myorg/myproject"
+
+    changelog = Changelog(repo.path)
+
+    assert changelog.remote_url == expected_url
+    assert changelog.commits[0].url == f"{expected_url}/commit/{repo.first_hash}"
 
 
 def test_merge_into_unreleased(repo: GitRepo) -> None:

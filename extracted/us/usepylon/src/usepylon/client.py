@@ -15,6 +15,7 @@ if typing.TYPE_CHECKING:
     from .article_feedback.client import ArticleFeedbackClient, AsyncArticleFeedbackClient
     from .attachments.client import AsyncAttachmentsClient, AttachmentsClient
     from .audit_logs.client import AsyncAuditLogsClient, AuditLogsClient
+    from .broadcasts.client import AsyncBroadcastsClient, BroadcastsClient
     from .call_recordings.client import AsyncCallRecordingsClient, CallRecordingsClient
     from .contacts.client import AsyncContactsClient, ContactsClient
     from .custom_fields.client import AsyncCustomFieldsClient, CustomFieldsClient
@@ -131,6 +132,7 @@ class Pylon:
         self._article_feedback: typing.Optional[ArticleFeedbackClient] = None
         self._attachments: typing.Optional[AttachmentsClient] = None
         self._audit_logs: typing.Optional[AuditLogsClient] = None
+        self._broadcasts: typing.Optional[BroadcastsClient] = None
         self._call_recordings: typing.Optional[CallRecordingsClient] = None
         self._contacts: typing.Optional[ContactsClient] = None
         self._custom_fields: typing.Optional[CustomFieldsClient] = None
@@ -196,6 +198,14 @@ class Pylon:
 
             self._audit_logs = AuditLogsClient(client_wrapper=self._client_wrapper)
         return self._audit_logs
+
+    @property
+    def broadcasts(self):
+        if self._broadcasts is None:
+            from .broadcasts.client import BroadcastsClient  # noqa: E402
+
+            self._broadcasts = BroadcastsClient(client_wrapper=self._client_wrapper)
+        return self._broadcasts
 
     @property
     def call_recordings(self):
@@ -508,6 +518,7 @@ class AsyncPylon:
         self._article_feedback: typing.Optional[AsyncArticleFeedbackClient] = None
         self._attachments: typing.Optional[AsyncAttachmentsClient] = None
         self._audit_logs: typing.Optional[AsyncAuditLogsClient] = None
+        self._broadcasts: typing.Optional[AsyncBroadcastsClient] = None
         self._call_recordings: typing.Optional[AsyncCallRecordingsClient] = None
         self._contacts: typing.Optional[AsyncContactsClient] = None
         self._custom_fields: typing.Optional[AsyncCustomFieldsClient] = None
@@ -573,6 +584,14 @@ class AsyncPylon:
 
             self._audit_logs = AsyncAuditLogsClient(client_wrapper=self._client_wrapper)
         return self._audit_logs
+
+    @property
+    def broadcasts(self):
+        if self._broadcasts is None:
+            from .broadcasts.client import AsyncBroadcastsClient  # noqa: E402
+
+            self._broadcasts = AsyncBroadcastsClient(client_wrapper=self._client_wrapper)
+        return self._broadcasts
 
     @property
     def call_recordings(self):

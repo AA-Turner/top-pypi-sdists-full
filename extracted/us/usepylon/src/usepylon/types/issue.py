@@ -10,7 +10,9 @@ from .csat_response import CsatResponse
 from .custom_field_value import CustomFieldValue
 from .external_incident import ExternalIncident
 from .external_issue import ExternalIssue
+from .google_chat_info import GoogleChatInfo
 from .issue_chat_widget_info import IssueChatWidgetInfo
+from .microsoft_teams_info import MicrosoftTeamsInfo
 from .mini_account import MiniAccount
 from .mini_contact import MiniContact
 from .mini_issue import MiniIssue
@@ -146,6 +148,7 @@ class Issue(UniversalBaseModel):
     """
 
     follow_up: typing.Optional[SlaTimes] = None
+    google_chat: typing.Optional[GoogleChatInfo] = None
     id: str = pydantic.Field()
     """
     The ID of the issue.
@@ -166,6 +169,7 @@ class Issue(UniversalBaseModel):
     The link to the issue in Pylon.
     """
 
+    microsoft_teams: typing.Optional[MicrosoftTeamsInfo] = None
     next_reply: typing.Optional[SlaTimes] = None
     number: int = pydantic.Field()
     """

@@ -20,7 +20,7 @@ import re
 import time
 
 from .. import fhem, generic, utils
-from . import checks
+from . import checks, history
 
 CHECK_INTERVAL = 3600
 GLOBAL_DELAY = 5
@@ -47,6 +47,7 @@ TOOL_FHEMPY = {
     "xiaomi_tokens",
 }
 LEVELS = ("error", "warning", "info")
+HISTORY_SAVE_DELAY = 60
 
 
 def decode(token):
@@ -68,14 +69,20 @@ class doctor(generic.FhemModule):
     def __init__(self, logger):
         super().__init__(logger)
         self.ignored = set()
+        # marked as read: hidden while the problem lasts, shown again when it
+        # is gone and comes back (log entries: when the message comes again)
+        self.read = set()
         self.log_groups = {}
         self.findings = []
+        self.history = history.new()
+        self._history_task = None
         self.checked = None
         self.logfile = ""
         self.version = 0
         self._global_task = None
         self._stopping = False
         self._lock = asyncio.Lock()
+        self._log_lock = asyncio.Lock()
 
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
@@ -90,6 +97,12 @@ class doctor(generic.FhemModule):
                     "help": "Hides a finding for good (id from get findings).",
                 },
                 "unignore_all": {"help": "Shows all hidden findings again."},
+                "mark_all_read": {
+                    "help": "Marks all errors, warnings and notes as read. They "
+                    "come back when the problem is gone and comes again (log "
+                    "entries when the message appears again)."
+                },
+                "unread_all": {"help": "Shows the findings marked as read again."},
                 "fix": {
                     "args": ["id"],
                     "text": True,
@@ -103,6 +116,17 @@ class doctor(generic.FhemModule):
             {
                 "findings": {"args": [], "help": "All findings as JSON."},
                 "page": {"args": [], "help": "The page (used by FHEMWEB)."},
+                "history": {
+                    "args": ["unit"],
+                    "options": "hour,day",
+                    "help": "Errors and warnings per hour (last 48 hours) or "
+                    "per day (last 30 days) as JSON.",
+                },
+                "history_detail": {
+                    "args": ["unit", "key"],
+                    "help": "What came in an hour (2026-12-05T10) or on a day "
+                    "(2026-12-05) as JSON.",
+                },
             }
         )
         await self.set_attr_config(
@@ -141,6 +165,7 @@ class doctor(generic.FhemModule):
         for name in ("global", self.hash["NAME"]):
             fhem.unregister_event_listener(name, self.handle_event)
         await self.log_hook(False)
+        await self.save_history()
         await super().Undefine(hash)
 
     async def FW_detailFn(self, hash, args, argsh):
@@ -165,18 +190,28 @@ class doctor(generic.FhemModule):
             os.getcwd(), ".fhempy", "doctor", f"{self.hash['NAME']}.json"
         )
 
-    def load(self):
+    def _read_json(self, path):
         try:
-            with open(self.data_path(), encoding="utf-8") as file:
+            with open(path, encoding="utf-8") as file:
                 data = json.load(file)
-            self.ignored = {str(i) for i in data.get("ignored", [])}
+            return data if isinstance(data, dict) else {}
         except FileNotFoundError:
-            pass
+            return {}
         except (OSError, ValueError):
-            self.logger.exception("Failed to read the hidden findings")
+            self.logger.exception(f"Failed to read {path}")
+            return {}
 
-    def _write(self, text):
-        path = self.data_path()
+    def load(self):
+        data = self._read_json(self.data_path())
+        self.ignored = {str(i) for i in data.get("ignored", [])}
+        self.read = {str(i) for i in data.get("read", [])}
+        self.history = history.clean(self._read_json(self.history_path()))
+
+    def history_path(self):
+        return self.data_path()[: -len(".json")] + "_history.json"
+
+    def _write(self, text, path=None):
+        path = path or self.data_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as file:
@@ -184,15 +219,42 @@ class doctor(generic.FhemModule):
         os.replace(tmp, path)
 
     async def save(self):
-        text = json.dumps({"ignored": sorted(self.ignored)}, ensure_ascii=False)
+        text = json.dumps(
+            {"ignored": sorted(self.ignored), "read": sorted(self.read)},
+            ensure_ascii=False,
+        )
         await utils.run_blocking(functools.partial(self._write, text))
+
+    async def save_history(self):
+        history.prune(self.history, datetime.datetime.now())
+        text = json.dumps(self.history, ensure_ascii=False, separators=(",", ":"))
+        await utils.run_blocking(
+            functools.partial(self._write, text, self.history_path())
+        )
+
+    def history_changed(self):
+        """stores the history at most once a minute"""
+        self._history_task = self.later(
+            self._history_task, HISTORY_SAVE_DELAY, self.save_history
+        )
+
+    def later(self, task, delay, func):
+        """runs func after delay unless task (the last one) still waits"""
+        if task is not None and not task.done():
+            return task
+
+        async def run():
+            await asyncio.sleep(delay)
+            await func()
+
+        return self.create_async_task(run())
 
     # --- start --------------------------------------------------------------
 
     async def start(self):
         if str(self._attr_read_log) == "1":
             await self.log_hook(True)
-            self.add_log(await self.log_tail())
+            await self.add_log(await self.log_tail())
         await self.check()
         self.create_async_task(self.check_loop())
 
@@ -263,15 +325,35 @@ class doctor(generic.FhemModule):
         )
         return self._json(await fhem.sendCommandHash(self.hash, cmd), [])
 
-    def add_log(self, lines):
-        checks.group_log(checks.parse_log(lines), self.log_groups)
+    async def add_log(self, lines):
+        """Groups the log lines in a thread: the regular expressions took
+        almost a second for the log tail on a Raspberry Pi."""
+        if not lines:
+            return
+        async with self._log_lock:
+            groups = self.log_groups
+            before = set(groups)
+            copy = {key: dict(group) for key, group in groups.items()}
+            result, entries = await utils.run_blocking(
+                functools.partial(checks.group_log_lines, lines, copy)
+            )
+            if history.add_log(self.history, entries):
+                self.history_changed()
+            if self.log_groups is groups:
+                # not reset meanwhile (attribute read_log 0); entries removed
+                # meanwhile (fix log:...) stay removed
+                self.log_groups = {
+                    key: group
+                    for key, group in result.items()
+                    if key in groups or key not in before
+                }
 
     # --- events -------------------------------------------------------------
 
     async def handle_event(self, device, reading, value):
         if device == self.hash["NAME"]:
             if reading == "log_new":
-                self.add_log(await self.log_new())
+                await self.add_log(await self.log_new())
                 await self.publish()
             return
         words = str(value).split(" ")
@@ -283,14 +365,7 @@ class doctor(generic.FhemModule):
             self.schedule_check()
 
     def schedule_check(self):
-        if self._global_task is not None and not self._global_task.done():
-            return
-
-        async def later():
-            await asyncio.sleep(GLOBAL_DELAY)
-            await self.check()
-
-        self._global_task = self.create_async_task(later())
+        self._global_task = self.later(self._global_task, GLOBAL_DELAY, self.check)
 
     # --- checks -------------------------------------------------------------
 
@@ -349,13 +424,21 @@ class doctor(generic.FhemModule):
             )
             findings += checks.global_findings(data, lang)
             self.findings = findings
+            history.add_open(self.history, findings, datetime.datetime.now())
+            self.history_changed()
+            # a problem which is gone is shown again when it comes back
+            current = {f["id"] for f in findings}
+            if self.read - current:
+                self.read &= current
+                await self.save()
             self.logfile = data.get("logfile", "")
             self.checked = time.time()
             await self.publish()
 
     def visible(self, lang):
         log = checks.log_findings(self.log_groups, lang) if self.log_groups else []
-        items = [f for f in self.findings + log if f["id"] not in self.ignored]
+        hidden = self.ignored | self.read
+        items = [f for f in self.findings + log if f["id"] not in hidden]
         return sorted(items, key=lambda f: LEVELS.index(f["level"]))
 
     async def publish(self):
@@ -395,12 +478,31 @@ class doctor(generic.FhemModule):
                 "lang": lang,
                 "findings": items,
                 "ignored": len(self.ignored),
+                "read": len(self.read - self.ignored),
                 "checked": checked,
                 "version": self.version,
                 "log": str(self._attr_read_log) == "1",
                 "logfile": self.logfile,
             }
         )
+
+    async def get_history(self, hash, params):
+        now = datetime.datetime.now()
+        unit = "day" if str(params.get("unit", "")) == "day" else "hour"
+        return dumps(
+            {
+                "unit": unit,
+                "buckets": history.series(self.history, unit, now),
+                "trend": history.trend(self.history, now),
+                "since": min(self.history["hours"], default=""),
+            }
+        )
+
+    async def get_history_detail(self, hash, params):
+        lang = await self.language()
+        unit = "day" if str(params.get("unit", "")) == "day" else "hour"
+        key = str(params.get("key", ""))
+        return dumps(history.detail(self.history, unit, key, lang))
 
     async def set_check(self, hash, params):
         await self.check()
@@ -414,6 +516,20 @@ class doctor(generic.FhemModule):
 
     async def set_unignore_all(self, hash, params):
         self.ignored = set()
+        await self.save()
+        await self.publish()
+        return ""
+
+    async def set_mark_all_read(self, hash, params):
+        self.read |= {f["id"] for f in self.findings}
+        # log entries are forgotten until the message comes again
+        self.log_groups = {}
+        await self.save()
+        await self.publish()
+        return ""
+
+    async def set_unread_all(self, hash, params):
+        self.read = set()
         await self.save()
         await self.publish()
         return ""

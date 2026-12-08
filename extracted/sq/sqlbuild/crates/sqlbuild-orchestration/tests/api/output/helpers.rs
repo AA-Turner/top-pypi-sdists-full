@@ -1,6 +1,6 @@
 //! Worker output contract helpers inspect durable bytes on both databases.
 
-use crate::runs::models::OutputPublication;
+use crate::run_output::models::OutputPublication;
 use crate::store::main::read_recall_view::read_recall_view;
 use crate::store::models::ControlStore;
 use crate::worker::errors::WorkerError;
@@ -150,7 +150,7 @@ pub(crate) async fn output_contract(store: &ControlStore, worker: &WorkerClient,
     ] {
         assert!(matches!(
             worker.publish_output(&rejected).await,
-            Err(WorkerError::Rejected(reqwest::StatusCode::BAD_REQUEST))
+            Err(WorkerError::Unreported(reason)) if reason.starts_with("API refused the request with HTTP 400 Bad Request: ")
         ));
     }
     assert_eq!(

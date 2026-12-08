@@ -131,10 +131,11 @@ class Attachment:
 
     def to_file(self, row: Any) -> dict | None:
         """The stored artifact row as a `TrialFile`; None when no bytes were stored (no row, or a reference row the
-        credential gate left in place of the bytes)."""
-        if not isinstance(row, dict) or not row.get("id") or row.get("is_reference"):
+        credential gate left in place of the bytes). A multipart upload's status names its row as `artifact_id`."""
+        artifact_id = (row.get("id") or row.get("artifact_id")) if isinstance(row, dict) else None
+        if not artifact_id or row.get("is_reference"):
             return None
-        found = {"artifact_id": str(row["id"]), "path": self.name, "role": self.role,
+        found = {"artifact_id": str(artifact_id), "path": self.name, "role": self.role,
                  "size_bytes": row.get("size_bytes"), "sha256": row.get("content_hash"),
                  "kind": get_file_kind(self.name), "is_log": self.is_log}  # fmt: skip
         return {key: value for key, value in found.items() if value is not None}

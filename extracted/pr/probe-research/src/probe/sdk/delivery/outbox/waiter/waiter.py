@@ -49,7 +49,9 @@ SERVER_STORING_FRESH_SECONDS = 60.0
 
 class DeliveryWaiter:
     """One wait on one run. ``own_queue`` is the queue its client writes to; ``kick_own`` starts
-    that queue's worker with the client's credential (a token passed in code rides it, R5)."""
+    that queue's worker with the client's credential (a token passed in code rides it, R5).
+    ``on_poll`` runs after each progress line and once when the wait ends, so the client says what
+    the drain met meanwhile (a slowed team, O5)."""
 
     def __init__(
         self,
@@ -59,6 +61,7 @@ class DeliveryWaiter:
         kick_own: Callable[[], None] | None = None,
         deadline: float | None = None,
         on_progress: Callable[[str], None] | None = None,
+        on_poll: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
@@ -71,6 +74,7 @@ class DeliveryWaiter:
         self.kick_own = kick_own
         self.deadline = deadline
         self.on_progress = on_progress or _print_progress
+        self.on_poll = on_poll
         self.clock, self.wall, self.sleep = clock, wall, sleep
         self.outage_limit, self.stall_limit = outage_limit, stall_limit
         #: This attempt's write epoch: an older attempt's writes are refused, never waited for.
@@ -100,6 +104,8 @@ class DeliveryWaiter:
             except KeyboardInterrupt:
                 self._kick_holding()
                 return self._result(WaitOutcome.STOPPED_WAITING, self._count_after_interrupt())
+            finally:
+                self._poll()
 
     def _loop(self, root) -> WaitResult:
         self.holding = queues_holding(self.queues, self.run_ref, min_epoch=self.min_epoch)
@@ -141,10 +147,19 @@ class DeliveryWaiter:
             if now - self.started >= PROGRESS_EVERY_SECONDS and now - said_at >= PROGRESS_EVERY_SECONDS:
                 said_at = now
                 self.on_progress(self.line.render(view, is_server_storing=self._is_server_storing(view)))
+                self._poll()
             if now - marked_at >= _MARK_EVERY_SECONDS:
                 marked_at = now
                 touch_mark(root, self.run_ref)
             self.sleep(POLL_SECONDS)
+
+    def _poll(self) -> None:
+        """``on_poll``, which may never end or change the wait."""
+        if self.on_poll is not None:
+            try:
+                self.on_poll()
+            except Exception:  # noqa: BLE001 -- see the docstring
+                pass
 
     def _count(self) -> RunView:
         return count_run(self.queues, self.run_ref, self._tallies, min_epoch=self.min_epoch)

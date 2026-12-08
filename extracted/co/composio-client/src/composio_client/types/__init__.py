@@ -103,6 +103,8 @@ from .toolkit_retrieve_multi_params import ToolkitRetrieveMultiParams
 from .toolkit_retrieve_multi_response import ToolkitRetrieveMultiResponse
 from .toolkit_retrieve_params import ToolkitRetrieveParams
 from .toolkit_retrieve_response import ToolkitRetrieveResponse
+from .toolkit_retrieve_scopes_coverage_params import ToolkitRetrieveScopesCoverageParams
+from .toolkit_retrieve_scopes_coverage_response import ToolkitRetrieveScopesCoverageResponse
 from .toolkit_retrieve_scopes_grant_context_params import ToolkitRetrieveScopesGrantContextParams
 from .toolkit_retrieve_scopes_grant_context_response import ToolkitRetrieveScopesGrantContextResponse
 from .trigger_instance_list_active_params import TriggerInstanceListActiveParams
@@ -235,6 +237,8 @@ __all__ = [
     "ToolkitRetrieveMultiResponse",
     "ToolkitRetrieveParams",
     "ToolkitRetrieveResponse",
+    "ToolkitRetrieveScopesCoverageParams",
+    "ToolkitRetrieveScopesCoverageResponse",
     "ToolkitRetrieveScopesGrantContextParams",
     "ToolkitRetrieveScopesGrantContextResponse",
     "TriggerInstanceListActiveParams",

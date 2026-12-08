@@ -1,15 +1,20 @@
 """Rotation matrices."""
 
+from __future__ import annotations
+
 import warnings
 
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._axis_angle import compact_axis_angle
 from ._utils import norm_vector, perpendicular_to_vectors, vector_projection
 
 
-def check_matrix(R, tolerance=1e-6, strict_check=True):
+def check_matrix(
+    R: npt.ArrayLike, tolerance: float = 2e-6, strict_check: bool = True
+) -> np.ndarray:
     r"""Input validation of a rotation matrix.
 
     We check whether R multiplied by its inverse is approximately the identity
@@ -30,9 +35,11 @@ def check_matrix(R, tolerance=1e-6, strict_check=True):
     R : array-like, shape (3, 3)
         Rotation matrix
 
-    tolerance : float, optional (default: 1e-6)
-        Tolerance threshold for checks. Default tolerance is the same as in
-        assert_rotation_matrix(R).
+    tolerance : float, optional (default: 2e-6)
+        Tolerance threshold for checks. The default accepts any rotation
+        matrix with entries rounded to 6 decimals: rounding each entry by at
+        most eps changes each entry of R R^T by at most
+        2 sqrt(3) eps + 3 eps^2, which is about 1.73e-6 for eps = 5e-7.
 
     strict_check : bool, optional (default: True)
         Raise a ValueError if the rotation matrix is not numerically close
@@ -59,14 +66,14 @@ def check_matrix(R, tolerance=1e-6, strict_check=True):
     if R.ndim != 2 or R.shape[0] != 3 or R.shape[1] != 3:
         raise ValueError(
             "Expected rotation matrix with shape (3, 3), got "
-            "array-like object with shape %s" % (R.shape,)
+            f"array-like object with shape {R.shape}"
         )
     RRT = np.dot(R, R.T)
-    if not np.allclose(RRT, np.eye(3), atol=tolerance):
+    if not np.allclose(RRT, np.eye(3), atol=tolerance, rtol=0.0):
         error_msg = (
             "Expected rotation matrix, but it failed the test "
             "for inversion by transposition. np.dot(R, R.T) "
-            "gives %r" % RRT
+            f"gives {RRT!r}"
         )
         if strict_check:
             raise ValueError(error_msg)
@@ -75,8 +82,8 @@ def check_matrix(R, tolerance=1e-6, strict_check=True):
     if R_det < 0.0:
         error_msg = (
             "Expected rotation matrix, but it failed the test "
-            "for the determinant, which should be 1 but is %g; "
-            "that is, it probably represents a rotoreflection" % R_det
+            f"for the determinant, which should be 1 but is {R_det:g}; "
+            "that is, it probably represents a rotoreflection"
         )
         if strict_check:
             raise ValueError(error_msg)
@@ -84,7 +91,9 @@ def check_matrix(R, tolerance=1e-6, strict_check=True):
     return R
 
 
-def matrix_requires_renormalization(R, tolerance=1e-6):
+def matrix_requires_renormalization(
+    R: npt.ArrayLike, tolerance: float = 2e-6
+) -> bool:
     r"""Check if a rotation matrix needs renormalization.
 
     This function will check if :math:`R R^T \approx I`.
@@ -94,7 +103,7 @@ def matrix_requires_renormalization(R, tolerance=1e-6):
     R : array-like, shape (3, 3)
         Rotation matrix that should be orthonormal.
 
-    tolerance : float, optional (default: 1e-6)
+    tolerance : float, optional (default: 2e-6)
         Tolerance for check.
 
     Returns
@@ -111,10 +120,10 @@ def matrix_requires_renormalization(R, tolerance=1e-6):
     """
     R = np.asarray(R, dtype=float)
     RRT = np.dot(R, R.T)
-    return not np.allclose(RRT, np.eye(3), atol=tolerance)
+    return not np.allclose(RRT, np.eye(3), atol=tolerance, rtol=0.0)
 
 
-def norm_matrix(R):
+def norm_matrix(R: npt.ArrayLike) -> np.ndarray:
     r"""Orthonormalize rotation matrix.
 
     A rotation matrix is defined as
@@ -168,7 +177,7 @@ def norm_matrix(R):
     return np.column_stack((c1, c2, c3))
 
 
-def assert_rotation_matrix(R, *args, **kwargs):
+def assert_rotation_matrix(R: npt.ArrayLike, *args, **kwargs):
     """Raise an assertion if a matrix is not a rotation matrix.
 
     The two properties :math:`\\boldsymbol{I} = \\boldsymbol{R R}^T` and
@@ -193,7 +202,7 @@ def assert_rotation_matrix(R, *args, **kwargs):
     assert_array_almost_equal(np.linalg.det(R), 1.0, *args, **kwargs)
 
 
-def matrix_from_two_vectors(a, b):
+def matrix_from_two_vectors(a: npt.ArrayLike, b: npt.ArrayLike) -> np.ndarray:
     """Compute rotation matrix from two vectors.
 
     We assume that the two given vectors form a plane so that we can compute
@@ -241,7 +250,9 @@ def matrix_from_two_vectors(a, b):
     return np.column_stack((a, b, c))
 
 
-def rotation_6d_from_matrix(R, strict_check=True):
+def rotation_6d_from_matrix(
+    R: npt.ArrayLike, strict_check: bool = True
+) -> np.ndarray:
     r"""Compute 6D rotation representation from rotation matrix.
 
     The 6D representation of Zhou et al. [1]_ is a continuous representation of
@@ -303,7 +314,7 @@ def rotation_6d_from_matrix(R, strict_check=True):
     return np.hstack((R[:, 0], R[:, 1]))
 
 
-def matrix_from_rotation_6d(rotation_6d):
+def matrix_from_rotation_6d(rotation_6d: npt.ArrayLike) -> np.ndarray:
     r"""Compute rotation matrix from 6D rotation representation.
 
     Recovers a rotation matrix from the continuous 6D representation of Zhou
@@ -363,12 +374,14 @@ def matrix_from_rotation_6d(rotation_6d):
     if rotation_6d.shape != (6,):
         raise ValueError(
             "Expected 6D rotation representation with shape (6,), got "
-            "array-like object with shape %s" % (rotation_6d.shape,)
+            f"array-like object with shape {rotation_6d.shape}"
         )
     return matrix_from_two_vectors(rotation_6d[:3], rotation_6d[3:])
 
 
-def quaternion_from_matrix(R, strict_check=True):
+def quaternion_from_matrix(
+    R: npt.ArrayLike, strict_check: bool = True
+) -> np.ndarray:
     """Compute quaternion from rotation matrix.
 
     We usually assume active rotations.
@@ -426,7 +439,9 @@ def quaternion_from_matrix(R, strict_check=True):
     return q
 
 
-def axis_angle_from_matrix(R, strict_check=True, check=True):
+def axis_angle_from_matrix(
+    R: npt.ArrayLike, strict_check: bool = True, check: bool = True
+) -> np.ndarray:
     """Compute axis-angle from rotation matrix.
 
     This operation is called logarithmic map. Note that there are two possible
@@ -508,7 +523,9 @@ def axis_angle_from_matrix(R, strict_check=True, check=True):
     return a
 
 
-def compact_axis_angle_from_matrix(R, check=True):
+def compact_axis_angle_from_matrix(
+    R: npt.ArrayLike, check: bool = True
+) -> np.ndarray:
     """Compute compact axis-angle from rotation matrix.
 
     This operation is called logarithmic map. Note that there are two possible

@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: stigg-api-client-v2
-Version: 6.28.1
+Version: 6.29.0
 Summary: 
 License: STIGG SDK LICENSE
 Author: Stigg
@@ -91,4 +91,23 @@ result = await client.get_customer_by_id(GetCustomerByRefIdInput(**{"customer_id
 print(result.get_customer_by_ref_id.name)
 
 ```
+
+## Retry a write with an idempotency key
+
+Pass `idempotency_key` to a mutation method such as `grant_credits`. The client sends it as the `Idempotency-Key` header.
+
+```python
+
+result = await client.grant_credits(input=grant_input, idempotency_key="grant-customer-42-order-7781")
+
+```
+
+On operations the API marks as idempotent, a repeat of the same call with the same key and the same input returns the first result instead of running the write again. Other operations ignore the header and run again.
+
+The key is 1 to 255 printable ASCII characters, with no spaces. The API rejects an invalid key.
+
+The API honors the key on credit grant create, update and void, and on sync credit consumption. A failed call raises `stigg.generated.exceptions.GraphQLClientGraphQLMultiError`, and the error code is in `e.errors[0].extensions["code"]`:
+
+- `IdempotencyKeyReused`: the key was used for a different operation or different input. Use a new key.
+- `IdempotencyConflictConcurrentRequest`: the first call with this key is still running. Retry the same call with the same key after a few seconds.
 

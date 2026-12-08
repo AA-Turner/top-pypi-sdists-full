@@ -5,7 +5,7 @@ from decimal import Decimal
 from yookassa.domain.common import BaseObject
 from yookassa.domain.models.amount import Amount
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
-from yookassa.domain.models.receipt_data.mark_code_info import MarkCodeInfo
+from yookassa.domain.models.receipt_data.marking_code_info import MarkingCodeInfo
 from yookassa.domain.models.receipt_data.mark_quantity import MarkQuantity
 from yookassa.domain.models.receipt_data.receipt_item_supplier import ReceiptItemSupplier
 
@@ -61,13 +61,13 @@ class ReceiptItem(BaseObject):
     """Режим обработки кода маркировки (тег в 54 ФЗ — 2102).  Обязательный параметр, если одновременно выполняются эти условия:  * вы используете Чеки от ЮKassa или онлайн-кассу Атол Онлайн или BusinessRu, обновленную до ФФД 1.2; * товар нужно [маркировать](http://docs.cntd.ru/document/902192509).  Должен принимать значение равное «0». """  # noqa: E501
 
     __payment_subject_industry_details = None
-    """Отраслевой реквизит предмета расчета  (тег в 54 ФЗ — 1260). Обязателен при использовании ФФД 1.2."""  # noqa: E501
+    """Отраслевой реквизит предмета расчета (тег в 54 ФЗ — 1260). Можно передавать, если используете Чеки от ЮKassa или онлайн-кассу, обновленную до ФФД 1.2. """  # noqa: E501
 
     __supplier = None
-    """Информация о поставщике товара или услуги (тег в 54 ФЗ — 1224)."""  # noqa: E501
+    """Информация о поставщике товара или услуги (тег в 54 ФЗ — 1224). Обязательный параметр, если передан `agent_type`. Можно передавать, если вы используете [стороннюю онлайн-кассу](/developers/payment-acceptance/receipts/54fz/other-services/basics). """  # noqa: E501
 
     __agent_type = None
-    """Тип посредника, реализующего товар или услугу."""  # noqa: E501
+    """Тип посредника, реализующего товар или услугу (тег в 54 ФЗ — 1222). %[Перечень возможных значений](/developers/payment-acceptance/receipts/54fz/other-services/parameters-values#agent-type) Можно передавать, если вы используете [стороннюю онлайн-кассу](/developers/payment-acceptance/receipts/54fz/other-services/basics) и она обновлена до ФФД 1.1. Обязательный параметр, если передан объект `supplier`. """  # noqa: E501
 
     @property
     def description(self):
@@ -343,7 +343,7 @@ class ReceiptItem(BaseObject):
         Возвращает mark_code_info модели ReceiptItem.
 
         :return: mark_code_info модели ReceiptItem.
-        :rtype: MarkCodeInfo
+        :rtype: MarkingCodeInfo
         """
         return self.__mark_code_info
 
@@ -353,11 +353,11 @@ class ReceiptItem(BaseObject):
         Устанавливает mark_code_info модели ReceiptItem.
 
         :param value: mark_code_info модели ReceiptItem.
-        :type value: MarkCodeInfo
+        :type value: MarkingCodeInfo
         """
         if isinstance(value, dict):
-            self.__mark_code_info = MarkCodeInfo(value)
-        elif isinstance(value, MarkCodeInfo):
+            self.__mark_code_info = MarkingCodeInfo(value)
+        elif isinstance(value, MarkingCodeInfo):
             self.__mark_code_info = value
         else:
             raise TypeError('Invalid mark_code_info data type in ReceiptItem.mark_code_info')

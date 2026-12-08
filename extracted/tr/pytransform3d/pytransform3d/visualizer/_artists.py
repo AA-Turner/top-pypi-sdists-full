@@ -1,9 +1,13 @@
 """Visualizer artists."""
 
+from __future__ import annotations
+
 import warnings
 from itertools import chain
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 import open3d as o3d
 
 from .. import rotations as pr
@@ -12,10 +16,15 @@ from .. import urdf
 from .._mesh_loader import load_mesh
 
 
+if TYPE_CHECKING:  # pragma: no cover
+    from ..transform_manager import TransformManager
+    from ._figure import Figure
+
+
 class Artist:
     """Abstract base class for objects that can be rendered."""
 
-    def add_artist(self, figure):
+    def add_artist(self, figure: Figure):
         """Add artist to figure.
 
         Parameters
@@ -27,7 +36,7 @@ class Artist:
             figure.add_geometry(g)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -52,11 +61,11 @@ class Line3D(Artist):
         0 and 1 indicate representing red, green, and blue respectively.
     """
 
-    def __init__(self, P, c=(0, 0, 0)):
+    def __init__(self, P: npt.ArrayLike, c: npt.ArrayLike = (0, 0, 0)):
         self.line_set = o3d.geometry.LineSet()
         self.set_data(P, c)
 
-    def set_data(self, P, c=None):
+    def set_data(self, P: npt.ArrayLike, c: npt.ArrayLike | None = None):
         """Update data.
 
         Parameters
@@ -90,7 +99,7 @@ class Line3D(Artist):
                 )
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -117,7 +126,9 @@ class PointCollection3D(Artist):
         representing red, green, and blue respectively.
     """
 
-    def __init__(self, P, s=0.05, c=None):
+    def __init__(
+        self, P: npt.ArrayLike, s: float = 0.05, c: npt.ArrayLike | None = None
+    ):
         self._points = []
         self._P = np.zeros_like(P)
 
@@ -140,7 +151,7 @@ class PointCollection3D(Artist):
 
         self.set_data(P)
 
-    def set_data(self, P):
+    def set_data(self, P: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -149,8 +160,8 @@ class PointCollection3D(Artist):
             Points
         """
         P = np.copy(P)
-        for i, point, p, previous_p in zip(
-            range(len(self._P)), self._points, P, self._P
+        for i, (point, p, previous_p) in enumerate(
+            zip(self._points, P, self._P, strict=True)
         ):
             if any(np.isnan(p)):
                 P[i] = previous_p
@@ -160,7 +171,7 @@ class PointCollection3D(Artist):
         self._P = P
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -188,8 +199,15 @@ class Vector3D(Artist):
     """
 
     def __init__(
-        self, start=np.zeros(3), direction=np.array([1, 0, 0]), c=(0, 0, 0)
+        self,
+        start: npt.ArrayLike | None = None,
+        direction: npt.ArrayLike | None = None,
+        c: npt.ArrayLike | None = (0, 0, 0),
     ):
+        if start is None:
+            start = np.zeros(3)
+        if direction is None:
+            direction = np.array([1, 0, 0])
         self.vector = o3d.geometry.TriangleMesh.create_arrow(
             cylinder_radius=0.035,
             cone_radius=0.07,
@@ -198,7 +216,12 @@ class Vector3D(Artist):
         )
         self.set_data(start, direction, c)
 
-    def set_data(self, start, direction, c=None):
+    def set_data(
+        self,
+        start: npt.ArrayLike,
+        direction: npt.ArrayLike,
+        c: npt.ArrayLike = None,
+    ):
         """Update data.
 
         Parameters
@@ -233,7 +256,7 @@ class Vector3D(Artist):
         self.vector.compute_vertex_normals()
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -259,7 +282,9 @@ class Frame(Artist):
         Length of basis vectors
     """
 
-    def __init__(self, A2B, label=None, s=1.0):
+    def __init__(
+        self, A2B: npt.ArrayLike, label: str | None = None, s: float = 1.0
+    ):
         self.A2B = None
         self.label = None
         self.s = s
@@ -270,7 +295,7 @@ class Frame(Artist):
 
         self.set_data(A2B, label)
 
-    def set_data(self, A2B, label=None):
+    def set_data(self, A2B: npt.ArrayLike, label: str | None = None):
         """Update data.
 
         Parameters
@@ -298,7 +323,7 @@ class Frame(Artist):
         self.frame.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -328,7 +353,13 @@ class Trajectory(Artist):
         representing red, green, and blue respectively.
     """
 
-    def __init__(self, H, n_frames=10, s=1.0, c=(0, 0, 0)):
+    def __init__(
+        self,
+        H: npt.ArrayLike,
+        n_frames: int = 10,
+        s: float = 1.0,
+        c: npt.ArrayLike = (0, 0, 0),
+    ):
         self.H = H
         self.n_frames = n_frames
         self.s = s
@@ -345,7 +376,7 @@ class Trajectory(Artist):
 
         self.set_data(H)
 
-    def set_data(self, H):
+    def set_data(self, H: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -358,7 +389,7 @@ class Trajectory(Artist):
             self.key_frames[i].set_data(H[key_frame_idx])
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -393,7 +424,15 @@ class Sphere(Artist):
         Color
     """
 
-    def __init__(self, radius=1.0, A2B=np.eye(4), resolution=20, c=None):
+    def __init__(
+        self,
+        radius: float = 1.0,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ):
+        if A2B is None:
+            A2B = np.eye(4)
         self.sphere = o3d.geometry.TriangleMesh.create_sphere(
             radius, resolution
         )
@@ -406,7 +445,7 @@ class Sphere(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -423,7 +462,7 @@ class Sphere(Artist):
         self.sphere.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -449,7 +488,16 @@ class Box(Artist):
         Color
     """
 
-    def __init__(self, size=np.ones(3), A2B=np.eye(4), c=None):
+    def __init__(
+        self,
+        size: npt.ArrayLike | None = None,
+        A2B: npt.ArrayLike | None = None,
+        c: npt.ArrayLike | None = None,
+    ):
+        if size is None:
+            size = np.ones(3)
+        if A2B is None:
+            A2B = np.eye(4)
         self.half_size = np.asarray(size) / 2.0
         width, height, depth = size
         self.box = o3d.geometry.TriangleMesh.create_box(width, height, depth)
@@ -462,7 +510,7 @@ class Box(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -482,7 +530,7 @@ class Box(Artist):
         self.box.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -522,13 +570,15 @@ class Cylinder(Artist):
 
     def __init__(
         self,
-        length=2.0,
-        radius=1.0,
-        A2B=np.eye(4),
-        resolution=20,
-        split=4,
-        c=None,
+        length: float = 2.0,
+        radius: float = 1.0,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        split: int = 4,
+        c: npt.ArrayLike | None = None,
     ):
+        if A2B is None:
+            A2B = np.eye(4)
         self.cylinder = o3d.geometry.TriangleMesh.create_cylinder(
             radius=radius, height=length, resolution=resolution, split=split
         )
@@ -541,7 +591,7 @@ class Cylinder(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -558,7 +608,7 @@ class Cylinder(Artist):
         self.cylinder.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -591,8 +641,17 @@ class Mesh(Artist):
     """
 
     def __init__(
-        self, filename, A2B=np.eye(4), s=np.ones(3), c=None, convex_hull=False
+        self,
+        filename: str,
+        A2B: npt.ArrayLike | None = None,
+        s: npt.ArrayLike | None = None,
+        c: npt.ArrayLike | None = None,
+        convex_hull: bool = False,
     ):
+        if A2B is None:
+            A2B = np.eye(4)
+        if s is None:
+            s = np.ones(3)
         mesh = load_mesh(filename)
         if convex_hull:
             mesh.convex_hull()
@@ -610,7 +669,7 @@ class Mesh(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -627,7 +686,7 @@ class Mesh(Artist):
         self.mesh.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -660,7 +719,15 @@ class Ellipsoid(Artist):
         Color
     """
 
-    def __init__(self, radii, A2B=np.eye(4), resolution=20, c=None):
+    def __init__(
+        self,
+        radii: npt.ArrayLike,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ):
+        if A2B is None:
+            A2B = np.eye(4)
         self.ellipsoid = o3d.geometry.TriangleMesh.create_sphere(
             1.0, resolution
         )
@@ -676,7 +743,7 @@ class Ellipsoid(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -693,7 +760,7 @@ class Ellipsoid(Artist):
         self.ellipsoid.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -733,8 +800,15 @@ class Capsule(Artist):
     """
 
     def __init__(
-        self, height=1, radius=1, A2B=np.eye(4), resolution=20, c=None
+        self,
+        height: float = 1,
+        radius: float = 1,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
     ):
+        if A2B is None:
+            A2B = np.eye(4)
         self.capsule = o3d.geometry.TriangleMesh.create_sphere(
             radius, resolution
         )
@@ -751,7 +825,7 @@ class Capsule(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -768,7 +842,7 @@ class Capsule(Artist):
         self.capsule.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -801,8 +875,15 @@ class Cone(Artist):
     """
 
     def __init__(
-        self, height=1, radius=1, A2B=np.eye(4), resolution=20, c=None
+        self,
+        height: float = 1,
+        radius: float = 1,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
     ):
+        if A2B is None:
+            A2B = np.eye(4)
         self.cone = o3d.geometry.TriangleMesh.create_cone(
             radius, height, resolution
         )
@@ -815,7 +896,7 @@ class Cone(Artist):
         self.A2B = None
         self.set_data(A2B)
 
-    def set_data(self, A2B):
+    def set_data(self, A2B: npt.ArrayLike):
         """Update data.
 
         Parameters
@@ -832,7 +913,7 @@ class Cone(Artist):
         self.cone.transform(self.A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -872,12 +953,14 @@ class Plane(Artist):
 
     def __init__(
         self,
-        normal=np.array([0.0, 0.0, 1.0]),
-        d=None,
-        point_in_plane=None,
-        s=1.0,
-        c=None,
+        normal: npt.ArrayLike | None = None,
+        d: float | None = None,
+        point_in_plane: npt.ArrayLike | None = None,
+        s: float = 1.0,
+        c: npt.ArrayLike | None = None,
     ):
+        if normal is None:
+            normal = np.array([0.0, 0.0, 1.0])
         self.triangles = np.array(
             [
                 [0, 1, 2],
@@ -894,7 +977,14 @@ class Plane(Artist):
 
         self.set_data(normal, d, point_in_plane, s, c)
 
-    def set_data(self, normal, d=None, point_in_plane=None, s=None, c=None):
+    def set_data(
+        self,
+        normal: npt.ArrayLike,
+        d: float | None = None,
+        point_in_plane: npt.ArrayLike | None = None,
+        s: float = None,
+        c: npt.ArrayLike | None = None,
+    ):
         """Update data.
 
         Parameters
@@ -944,7 +1034,7 @@ class Plane(Artist):
             self.plane.paint_uniform_color(c)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -988,11 +1078,11 @@ class Camera(Artist):
 
     def __init__(
         self,
-        M,
-        cam2world=None,
-        virtual_image_distance=1,
-        sensor_size=(1920, 1080),
-        strict_check=True,
+        M: npt.ArrayLike,
+        cam2world: npt.ArrayLike | None = None,
+        virtual_image_distance: float = 1,
+        sensor_size: npt.ArrayLike = (1920, 1080),
+        strict_check: bool = True,
     ):
         self.M = None
         self.cam2world = None
@@ -1009,10 +1099,10 @@ class Camera(Artist):
 
     def set_data(
         self,
-        M=None,
-        cam2world=None,
-        virtual_image_distance=None,
-        sensor_size=None,
+        M: npt.ArrayLike | None = None,
+        cam2world: npt.ArrayLike | None = None,
+        virtual_image_distance: float | None = None,
+        sensor_size: npt.ArrayLike | None = None,
     ):
         """Update camera parameters.
 
@@ -1107,7 +1197,7 @@ class Camera(Artist):
         )
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -1156,16 +1246,16 @@ class Graph(Artist):
 
     def __init__(
         self,
-        tm,
-        frame,
-        show_frames=False,
-        show_connections=False,
-        show_visuals=False,
-        show_collision_objects=False,
-        show_name=False,
-        whitelist=None,
-        convex_hull_of_collision_objects=False,
-        s=1.0,
+        tm: TransformManager,
+        frame: str,
+        show_frames: bool = False,
+        show_connections: bool = False,
+        show_visuals: bool = False,
+        show_collision_objects: bool = False,
+        show_name: bool = False,
+        whitelist: list[str] | None = None,
+        convex_hull_of_collision_objects: bool = False,
+        s: float = 1.0,
     ):
         self.tm = tm
         self.frame = frame
@@ -1178,7 +1268,7 @@ class Graph(Artist):
         self.s = s
 
         if self.frame not in self.tm.nodes:
-            raise KeyError("Unknown frame '%s'" % self.frame)
+            raise KeyError(f"Unknown frame '{self.frame}'")
 
         self.nodes = list(sorted(self.tm._whitelisted_nodes(whitelist)))
 
@@ -1194,7 +1284,7 @@ class Graph(Artist):
 
         self.connections = {}
         if self.show_connections:
-            for frame_names in self.tm.transforms.keys():
+            for frame_names in self.tm.transforms:
                 from_frame, to_frame = frame_names
                 if from_frame in self.tm.nodes and to_frame in self.tm.nodes:
                     try:
@@ -1217,7 +1307,7 @@ class Graph(Artist):
 
         self.set_data()
 
-    def set_data(self):
+    def set_data(self) -> None:
         """Indicate that data has been updated."""
         if self.show_frames:
             for node in self.nodes:
@@ -1253,7 +1343,7 @@ class Graph(Artist):
             obj.set_data(A2B)
 
     @property
-    def geometries(self):
+    def geometries(self) -> list[o3d.geometry.Geometry3D]:
         """Expose geometries.
 
         Returns
@@ -1274,7 +1364,9 @@ class Graph(Artist):
         return geometries
 
 
-def _objects_to_artists(objects, convex_hull=False):
+def _objects_to_artists(
+    objects: list[Any], convex_hull: bool = False
+) -> dict[str, Artist]:
     """Convert geometries from URDF to artists.
 
     Parameters

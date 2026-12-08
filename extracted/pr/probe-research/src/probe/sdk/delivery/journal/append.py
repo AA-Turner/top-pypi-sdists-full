@@ -39,6 +39,8 @@ from probe.sdk.values import unstorable
 #: terminal status always wait.
 APPEND_LOCK_TIMEOUT_ENV = "PROBE_OUTBOX_LOCK_TIMEOUT_SEC"
 APPEND_LOCK_TIMEOUT_SECONDS = 10.0
+#: (op kind, journal folder) pairs this process already asked a live worker to deliver (`_ask_worker_for`).
+_ASKED_FOR: set[tuple[str, str]] = set()
 #: After a bounded wait gives up, later ones wait at most `APPEND_LOCK_RETRY_SECONDS` for
 #: `APPEND_LOCK_BUSY_WINDOW_SECONDS`, or until a wait gets the lock: a wedged lock costs one full
 #: wait, not one per `log()`, a brief contention inside the window still gets the lock, and a
@@ -186,7 +188,8 @@ class AppendMixin:
             pass
 
     def _base_op(
-        self, kind: str, run_ref: str | None, *, anchor_run: str | None = None, path: str | None = None
+        self, kind: str, run_ref: str | None, *, anchor_run: str | None = None, path: str | None = None,
+        op_id: str | None = None,
     ) -> dict:
         """Every queued op starts here. ``anchor_run``: an upload's run anchor; ``path``: an http
         op's path. Raises `errors.ForeignRunWrite` for a write a per-run token may not make (A2):
@@ -197,7 +200,7 @@ class AppendMixin:
         session = queued_session()
         op = {
             "schema": SCHEMA,
-            "op_id": uuid.uuid4().hex,
+            "op_id": op_id or uuid.uuid4().hex,
             "kind": kind,
             "run_ref": run_ref,
             "context": self.context,
@@ -424,9 +427,19 @@ class AppendMixin:
         admitted: bool = False,
         tag: str | None = None,
         on_late_drop: Callable[[BaseException], None] | None = None,
+        should_wait_for_lock: bool = False,
+        sent: SentWrite | None = None,
         _prepared: bool = False,
     ) -> str:
         """Journal one HTTP op; returns its op id.
+
+        A write to a route the server keys (`foundation.idempotency.is_covered`) is kind `keyed_http`
+        with its own `idempotency_key`, sent by every attempt, so a retry after a lost reply replays
+        on the server instead of writing twice (T9.1, D3). ``sent``: the live send this op falls back
+        from (`Sender.land`): the op keeps its op id and key, and when that send may have landed, the
+        attempt and `first_sent_at`. ``should_wait_for_lock``: on disk before this returns, however
+        long the append lock is busy, never held in this process's backlog (a command that then says
+        `queued`); unlike ``admitted`` it keeps the cap and the free-space floor.
 
         ``tag``: what the op is, for a later reader (`"late_hash"`); never sent. ``_prepared``: the
         body was normalized, NUL-checked and scrubbed already (`Client.write`). ``admitted``: skips the
@@ -492,8 +505,25 @@ class AppendMixin:
         # An unknown kind makes older drainers refuse this too; a new field on kind=http would be
         # ignored and could upload a scrubbed identity alias.
         kind = "rejected_http" if validation_error is not None else "http"
-        op = self._base_op(kind, run_ref or routes.run_ref_of(path), path=path)
+        key = None
+        if validation_error is None and is_covered(method, path):
+            kind = KEYED_HTTP
+            self._ask_worker_for(KEYED_HTTP)
+        op = self._base_op(kind, run_ref or routes.run_ref_of(path), path=path,
+                           op_id=sent.op_id if sent is not None else None)
         op.update({"method": method, "path": path, "body": body})
+        if kind == KEYED_HTTP:
+            # Lazily: the transport package loads httpx and rich, and the machine service imports this
+            # module for its outbox look (`test_rss_after_a_hundred_requests_is_under_budget`).
+            from probe.sdk.delivery.transport.transport import make_idempotency_key
+
+            key = sent.key if sent is not None else make_idempotency_key(op["op_id"])
+            op["idempotency_key"] = key
+        if sent is not None and sent.is_possibly_landed:
+            # The live send was this op's first attempt (E17, E18): the key's life runs from it.
+            op["attempts"] = 1
+            op["last_error"] = sent.error
+            op[FIRST_SENT_KEY] = sent.sent_at
         if validation_error is not None:
             op["validation_error"] = validation_error
         if not blocking:
@@ -511,35 +541,78 @@ class AppendMixin:
         # and waits for the lock however long it takes.
         if admitted:
             return self._append(op, admitted=True, sync=SYNC_FULL)
+        if should_wait_for_lock:
+            return self._append(op, sync=SYNC_FULL)
         return self._append_or_park(op, on_late_drop)
 
+    def _ask_worker_for(self, kind: str) -> None:
+        """Once per journal and process: a live worker from before ``kind`` is asked to step aside after its
+        pass (`ready_for`), so the next kick starts one that sends it; meanwhile it holds such ops in order."""
+        if (kind, str(self.dir)) in _ASKED_FOR:
+            return
+        _ASKED_FOR.add((kind, str(self.dir)))
+        try:
+            from .. import outbox as outbox_worker
+
+            outbox_worker.ready_for(kind, str(self.dir))
+        except Exception:  # noqa: BLE001 -- a nudge, never a condition
+            pass
+
+    def append_note_change(self, note: dict, *, sent: SentWrite | None = None, note_sent: dict | None = None) -> str:
+        """Journal one note change whose send failed (`op_handlers/note_change.py`, `NoteChange.to_record`);
+        returns its op id. ``sent``/``note_sent``: the live replace it falls back from and what it sent
+        (`base_version`, `text`); when that may have landed, the op's first send is the same request under
+        the same key, which the server replays (T9.1, D1). Raises what the append raised: the caller says
+        the write was not kept."""
+        _refuse_after_removal()
+        # The checks every queued write meets (`append_http`): another run's note under a per-run token,
+        # and text Probe cannot store (a NUL), refused now rather than dead-lettered later.
+        if note.get("target") == "run":
+            self._refuse_foreign_run(str(note.get("ref") or "").removeprefix("id:"))
+        note = unstorable.normalize_json(note)
+        unstorable.validate_nuls(note, path="/v1/runs" if note.get("target") == "run" else "/v1/projects", method="PATCH")
+        op = self._base_op(NOTE_CHANGE, None, op_id=sent.op_id if sent is not None else None)
+        op["note"] = note
+        if sent is not None and sent.is_possibly_landed and note_sent is not None:
+            op["note_sent"] = {"n": 1, "key": sent.key, **note_sent}
+            op["attempts"] = 1
+            op["last_error"] = sent.error
+            # The key's life runs from the live send (I2), as a keyed http op's does.
+            op[FIRST_SENT_KEY] = sent.sent_at
+        try:
+            from .. import outbox as outbox_worker
+
+            # An older live worker holds the kind in its lane; this asks it to step aside.
+            outbox_worker.ready_for(NOTE_CHANGE, str(self.dir))
+        except Exception:  # noqa: BLE001 -- a nudge, never a condition
+            pass
+        return self._append(op)
+
     def _append_or_park(self, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> str:
-        """Append within the `log()` bound, or hold the op in this process's backlog when the lock stays busy
-        or earlier writes already wait there (order kept). Raises `AppendLockBusy` only once the backlog is full."""
+        """Append within the `log()` bound, or spill the op to disk for this process's backlog when the lock stays
+        busy or earlier writes already wait there (order kept): on disk before this returns, so never dropped for
+        a busy lock (T20). Raises OSError when the spill cannot be written, and `OutboxFull` when the queue and the
+        writes already spilled reach its ceiling or the disk its floor (spilled writes count as queued)."""
         backlog = get_backlog(self.dir)
         if backlog is None or not backlog.is_holding():
             try:
                 return self._append(op, sync=SYNC_FILE, should_bound_lock=True)
             except AppendLockBusy:
                 backlog = get_backlog(self.dir, should_create=True)
-                if backlog.hold(self, op, on_late_drop):
-                    return op["op_id"]
-                raise
-        if backlog.hold(self, op, on_late_drop):
-            return op["op_id"]
-        raise AppendLockBusy(
-            self.append_lock, 0, "the outbox's append lock stayed busy and its backlog of waiting writes is full"
-        )
+        else:
+            refusal = self._append_headroom(extra=backlog.count_held())
+            if refusal is not None:
+                raise OutboxFull(refusal)
+        backlog.hold(self, op, on_late_drop)
+        return op["op_id"]
 
     def release_held_writes(self) -> int:
         """At a close: wait up to `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` for this process's writes held for the lock
-        (B-3), then count the rest as dropped (their ``on_late_drop``) and return how many. A one-shot process (the
-        CLI) must never say queued for a write that dies with it; a running process keeps its backlog."""
+        (B-3), then hand what is left to the next drain; returns how many. They are on disk, never dropped (T20)."""
         backlog = get_backlog(self.dir)
         if backlog is None or not backlog.is_holding():
             return 0
-        timeout = get_lock_wait_seconds()
-        return backlog.release_waiting(time.monotonic() + timeout, attempt_seconds=timeout)
+        return backlog.release_waiting(time.monotonic() + get_lock_wait_seconds())
 
     def catalog_manifest_path(self, op_id: str) -> Path:
         """Where a queued catalog manifest's gzip bytes wait (`CATALOG_MANIFEST`)."""
@@ -574,6 +647,45 @@ class AppendMixin:
         except Exception:  # noqa: BLE001 -- a nudge, never a condition
             pass
         return self._append(op)
+
+    def append_diagnostic_bundle(self, zip_path: Path, slot: dict, *, stored_id: str | None = None) -> str:
+        """Queue a debug log (`DIAGNOSTIC_BUNDLE`): a copy of the zip at ``zip_path`` staged in `blobs/` under
+        its sha256, and ``slot``, the `POST /v1/diagnostics/bundles` body naming it; ``stored_id``, a bundle whose
+        zip is already stored (its complete's answer was lost), is completed first. The copy is published under
+        the append lock with the op, so gc never sees it unreferenced. Returns the op id; raises `OutboxFull`
+        when the disk has no room for the copy."""
+        digest = str(slot.get("sha256") or "")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise errors.ValidationError(f"not a debug log digest: {digest!r}", status=422)
+        refusal = self._staging_headroom(str(zip_path))
+        if refusal is not None:
+            raise OutboxFull(refusal)
+        from probe.sdk.delivery.journal.uploads import snapshot_file
+
+        self._ensure()  # the outbox's folders exist 0700 before a copy of the debug log lands in `blobs/`
+        op = self._base_op(DIAGNOSTIC_BUNDLE, None)
+        op["bundle"] = {"slot": dict(slot), **({BUNDLE_UPLOADED_KEY: stored_id} if stored_id else {})}
+        op["upload"] = {"staged": True, "blob": digest, "size_bytes": int(slot.get("bytes") or 0)}
+        staging, final = self.blobs_dir / f".staging-{op['op_id']}", self.blobs_dir / digest
+        try:
+            if snapshot_file(str(zip_path), staging) != digest:  # 0600, O_EXCL, fsynced
+                raise errors.ValidationError("the debug log changed after it was hashed", status=422)
+        except BaseException:
+            staging.unlink(missing_ok=True)
+            raise
+
+        def publish() -> None:
+            if final.exists():
+                staging.unlink(missing_ok=True)  # the same bytes are already staged
+            else:
+                os.replace(staging, final)
+            fsync_directory(self.blobs_dir)
+
+        self._ask_worker_for(DIAGNOSTIC_BUNDLE)
+        try:
+            return self._append(op, before_write=publish, headroom_checked=True)
+        finally:
+            staging.unlink(missing_ok=True)  # an append that failed leaves no copy behind
 
     # -- legacy spool import -------------------------------------------------
     def import_spool(self, spool=None) -> int:
@@ -621,10 +733,11 @@ class AppendMixin:
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)
         return imported
-from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import BUNDLE_UPLOADED_KEY, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, KEYED_HTTP, NOTE_CHANGE, SentWrite  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.flusher import get_journal_flusher  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.window import stamp_send_after  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.foundation.idempotency import is_covered  # noqa: E402 -- pieces need each other; the front door loads this one first

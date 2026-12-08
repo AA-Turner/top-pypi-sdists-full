@@ -1,6 +1,6 @@
 [project]
 name = "pivot"
-version = "0.13.2"
+version = "0.13.5"
 description = "High-performance Python pipeline tool with automatic code change detection"
 requires-python = ">=3.13,<3.14"
 readme = "README.md"
@@ -81,6 +81,7 @@ dev = [
   "setuptools>=64",
   "types-aioboto3[all]>=13.0.0",
   "types-psutil>=7.0",
+  "wrapt>=1.17",
 ]
 
 [project.scripts]

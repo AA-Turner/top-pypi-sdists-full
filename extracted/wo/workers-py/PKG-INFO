@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: workers-py
-Version: 1.17.9
+Version: 1.17.10
 Summary: A set of libraries and tools for Python Workers
 Project-URL: Homepage, https://github.com/cloudflare/workers-py
 Project-URL: Bug Tracker, https://github.com/cloudflare/workers-py/issues
@@ -15,9 +15,8 @@ Requires-Dist: pyjson5>=1.6.0
 Requires-Dist: pyodide-cli
 Requires-Dist: pyodide-py
 Requires-Dist: rich>=13.0.0
+Requires-Dist: uv<0.13.10,>=0.13.4
 Requires-Dist: workers-runtime-sdk>=0.1.0
-Provides-Extra: build
-Requires-Dist: uv~=0.5.23; extra == 'build'
 Description-Content-Type: text/markdown
 
 # workers-py

@@ -106,6 +106,11 @@ _HOMES = {
     "_IDEMPOTENCY_ENV": "probe.sdk.delivery.transport.transport",
     "_idempotency_count": "probe.sdk.delivery.transport.transport",
     "_idempotency_key": "probe.sdk.delivery.transport.transport",
+    "_idempotency_override": "probe.sdk.delivery.transport.transport",
+    "use_idempotency_key": "probe.sdk.delivery.transport.transport",
+    "make_idempotency_key": "probe.sdk.delivery.transport.transport",
+    "get_idempotency_override": "probe.sdk.delivery.transport.transport",
+    "is_own_key": "probe.sdk.delivery.transport.transport",
     # imported by the old module: the same objects, read through a piece that imports them
     "InspectionResult": "probe.sdk.delivery.transport.blobs",
     "freeze_stream": "probe.sdk.delivery.transport.blobs",

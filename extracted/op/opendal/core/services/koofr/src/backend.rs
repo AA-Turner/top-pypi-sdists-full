@@ -27,7 +27,6 @@ use log::debug;
 use super::KOOFR_SCHEME;
 use super::config::KoofrConfig;
 use super::core::File;
-use super::core::KoofrSigner;
 use super::core::parse_error;
 use super::core::{ErrorContext, KoofrCore};
 use super::deleter::KoofrDeleter;
@@ -36,7 +35,9 @@ use super::reader::*;
 use super::writer::KoofrWriter;
 use super::writer::KoofrWriters;
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::Context;
 use opendal_core::*;
+use reqsign_koofr::Credential;
 
 /// [Koofr](https://app.koofr.net/) services support.
 #[doc = include_str!("docs.md")]
@@ -139,40 +140,27 @@ impl Builder for KoofrBuilder {
                 .with_context("service", KOOFR_SCHEME)),
         }?;
 
-        let signer = Arc::new(Mutex::new(KoofrSigner::default()));
-
         Ok(KoofrBackend {
             core: Arc::new(KoofrCore {
                 info: ServiceInfo::new(KOOFR_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    create_dir: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-
-                    rename: true,
-
-                    copy: true,
-
-                    list: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_create_dir(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_rename(true)
+                    .with_copy(true)
+                    .with_list(true),
                 root,
                 endpoint: self.config.endpoint.clone(),
                 email: self.config.email.clone(),
                 password,
+                credential: Mutex::new(Credential::default()),
+                signing_context: Context::new(),
                 mount_id: OnceCell::new(),
-                signer,
             }),
         })
     }
@@ -200,6 +188,10 @@ impl Service for KoofrBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -208,13 +200,13 @@ impl Service for KoofrBackend {
     ) -> Result<RpCreateDir> {
         self.core.ensure_dir_exists(ctx, path).await?;
         self.core
-            .create_dir(ctx, &build_abs_path(&self.core.root, path))
+            .create_dir(ctx, &build_absolute_path(&self.core.root, path))
             .await?;
         Ok(RpCreateDir::default())
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {
-        let path = build_rooted_abs_path(&self.core.root, path);
+        let path = build_rooted_absolute_path(&self.core.root, path);
         let resp = self.core.info(ctx, &path).await?;
 
         let status = resp.status();

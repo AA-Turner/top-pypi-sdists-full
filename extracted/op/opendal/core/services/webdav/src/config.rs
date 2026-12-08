@@ -43,17 +43,24 @@ pub struct WebdavConfig {
         note = "WebDAV copy capability is enabled by default and this option is no longer needed."
     )]
     pub disable_copy: bool,
-    /// Disable automatic parent directory creation before write operations.
+    /// Disable automatic parent directory creation before writing files.
     ///
-    /// By default, OpenDAL creates parent directories using MKCOL before writing files.
-    /// This requires PROPFIND support to check directory existence.
+    /// By default, OpenDAL checks for parent directories using `PROPFIND` and creates
+    /// missing directories using `MKCOL` before writing files. Enable this option to
+    /// skip those checks and `MKCOL` calls for servers such as `bazel-remote`.
     ///
-    /// Some WebDAV-compatible servers (e.g., bazel-remote) don't support PROPFIND
-    /// or don't require explicit directory creation. Enable this option to skip
-    /// the MKCOL calls and write files directly.
+    /// Explicit `create_dir` calls are unaffected.
     ///
-    /// Default: false
+    /// Default: `false`
     pub disable_create_dir: bool,
+    /// Disable native recursive listing with WebDAV's `Depth: infinity`.
+    ///
+    /// Set this to `true` for servers that reject or ignore infinity depth.
+    /// With capability simulation enabled, OpenDAL walks the directory tree
+    /// using `Depth: 1` requests instead.
+    ///
+    /// The default is `false`.
+    pub disable_depth_infinity: bool,
     /// Deprecated: WebDAV user metadata capability is enabled by default.
     #[deprecated(
         since = "0.57.0",
@@ -94,6 +101,7 @@ impl Default for WebdavConfig {
             root: None,
             disable_copy: false,
             disable_create_dir: false,
+            disable_depth_infinity: false,
             enable_user_metadata: false,
             user_metadata_prefix: None,
             user_metadata_uri: None,
@@ -105,10 +113,10 @@ impl Default for WebdavConfig {
 impl Debug for WebdavConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WebdavConfig")
-            .field("endpoint", &self.endpoint)
             .field("username", &self.username)
             .field("root", &self.root)
             .field("disable_create_dir", &self.disable_create_dir)
+            .field("disable_depth_infinity", &self.disable_depth_infinity)
             .field("user_metadata_prefix", &self.user_metadata_prefix)
             .field("user_metadata_uri", &self.user_metadata_uri)
             .finish_non_exhaustive()
@@ -139,8 +147,25 @@ impl opendal_core::Configurator for WebdavConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opendal_core::Builder;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
+
+    #[test]
+    fn debug_omits_endpoint() {
+        let builder = WebdavBuilder::default()
+            .endpoint("https://dav-user-marker@dav.invalid/storage?view=dav-query-marker")
+            .root("/diagnostics/");
+        for rendered in [
+            format!("{:?}", builder.config),
+            format!("{builder:#?}"),
+            format!("{:#?}", builder.build().unwrap()),
+        ] {
+            assert!(rendered.contains("/diagnostics/"), "{rendered}");
+            assert!(!rendered.contains("dav-user-marker"), "{rendered}");
+            assert!(!rendered.contains("dav-query-marker"), "{rendered}");
+        }
+    }
 
     #[test]
     fn from_uri_sets_endpoint_and_root() {

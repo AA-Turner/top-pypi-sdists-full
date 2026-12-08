@@ -22,6 +22,9 @@ class PosLinkResponse(ResponseObject):
     __recipient = None
     """Идентификатор торговой точки, которая привязана к кассовой ссылке."""  # noqa: E501
 
+    __provider_pos_link_id = None
+    """Идентификатор кассовой ссылки на стороне провайдера. Провайдер указан в параметре `type`."""  # noqa: E501
+
     __payment = None
     """Данные о последнем платеже, который прошел по этой кассовой ссылке."""  # noqa: E501
 
@@ -112,6 +115,26 @@ class PosLinkResponse(ResponseObject):
             self.__recipient = value
         else:
             self.__recipient = value
+
+    @property
+    def provider_pos_link_id(self):
+        """
+        Возвращает provider_pos_link_id модели PosLinkResponse.
+
+        :return: provider_pos_link_id модели PosLinkResponse.
+        :rtype: str
+        """
+        return self.__provider_pos_link_id
+
+    @provider_pos_link_id.setter
+    def provider_pos_link_id(self, value):
+        """
+        Устанавливает provider_pos_link_id модели PosLinkResponse.
+
+        :param value: provider_pos_link_id модели PosLinkResponse.
+        :type value: str
+        """
+        self.__provider_pos_link_id = value
 
     @property
     def payment(self):

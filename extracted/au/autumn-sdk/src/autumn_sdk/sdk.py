@@ -753,6 +753,7 @@ class Autumn(BaseSDK):
         feature_id: Optional[str] = None,
         cache_read_tokens: Optional[int] = None,
         cache_write_tokens: Optional[int] = None,
+        cache_write_long_tokens: Optional[int] = None,
         audio_input_tokens: Optional[int] = None,
         audio_output_tokens: Optional[int] = None,
         reasoning_tokens: Optional[int] = None,
@@ -776,7 +777,8 @@ class Autumn(BaseSDK):
         :param entity_id: The ID of the entity for entity-scoped balances.
         :param feature_id: The ID of the AI credit system feature. Auto-detected from the customer's entitlements if omitted — only required when a customer has multiple AI credit systems.
         :param cache_read_tokens: Number of cached input tokens read.
-        :param cache_write_tokens: Number of input tokens written to the cache.
+        :param cache_write_tokens: Number of short-lived cache-write tokens. Excludes cache_write_long_tokens.
+        :param cache_write_long_tokens: Number of long-lived cache-write tokens (e.g. Anthropic 1 hour or OpenAI 12 hours). Uses the published long-lived rate or 2× the applicable input rate if none is listed.
         :param audio_input_tokens: Number of audio input tokens consumed.
         :param audio_output_tokens: Number of audio output tokens generated.
         :param reasoning_tokens: Number of reasoning tokens generated.
@@ -808,6 +810,7 @@ class Autumn(BaseSDK):
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
+            cache_write_long_tokens=cache_write_long_tokens,
             audio_input_tokens=audio_input_tokens,
             audio_output_tokens=audio_output_tokens,
             reasoning_tokens=reasoning_tokens,
@@ -889,6 +892,7 @@ class Autumn(BaseSDK):
         feature_id: Optional[str] = None,
         cache_read_tokens: Optional[int] = None,
         cache_write_tokens: Optional[int] = None,
+        cache_write_long_tokens: Optional[int] = None,
         audio_input_tokens: Optional[int] = None,
         audio_output_tokens: Optional[int] = None,
         reasoning_tokens: Optional[int] = None,
@@ -912,7 +916,8 @@ class Autumn(BaseSDK):
         :param entity_id: The ID of the entity for entity-scoped balances.
         :param feature_id: The ID of the AI credit system feature. Auto-detected from the customer's entitlements if omitted — only required when a customer has multiple AI credit systems.
         :param cache_read_tokens: Number of cached input tokens read.
-        :param cache_write_tokens: Number of input tokens written to the cache.
+        :param cache_write_tokens: Number of short-lived cache-write tokens. Excludes cache_write_long_tokens.
+        :param cache_write_long_tokens: Number of long-lived cache-write tokens (e.g. Anthropic 1 hour or OpenAI 12 hours). Uses the published long-lived rate or 2× the applicable input rate if none is listed.
         :param audio_input_tokens: Number of audio input tokens consumed.
         :param audio_output_tokens: Number of audio output tokens generated.
         :param reasoning_tokens: Number of reasoning tokens generated.
@@ -944,6 +949,7 @@ class Autumn(BaseSDK):
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
+            cache_write_long_tokens=cache_write_long_tokens,
             audio_input_tokens=audio_input_tokens,
             audio_output_tokens=audio_output_tokens,
             reasoning_tokens=reasoning_tokens,

@@ -4,7 +4,7 @@ import uuid
 from yookassa.client import ApiClient
 from yookassa.domain.common.http_verb import HttpVerb
 from yookassa.domain.request import CreatePosLinkRequest, RecipientPosLinkRequest
-from yookassa.domain.response import PosLinkResponse
+from yookassa.domain.response import PosLinkListResponse, PosLinkResponse
 
 
 class PosLink:
@@ -139,3 +139,19 @@ class PosLink:
 
         response = instance.client.request(HttpVerb.POST, path, None, headers, params_object)
         return PosLinkResponse(response)
+
+    @classmethod
+    def list(cls, params=None):
+        """
+        Возвращает список кассовых ссылок
+
+        :param params: Данные передаваемые в API (query-параметры: provider_pos_link_id, recipient.gateway_id, limit, cursor)
+        :return: PosLinkListResponse Объект ответа, возвращаемого API при запросе списка кассовых ссылок
+        """  # noqa: E501
+        if params is None:
+            params = {}
+        instance = cls()
+        path = cls.base_path
+
+        response = instance.client.request(HttpVerb.GET, path, params)
+        return PosLinkListResponse(response)

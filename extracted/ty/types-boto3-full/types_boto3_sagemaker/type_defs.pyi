@@ -310,6 +310,7 @@ from .literals import (
     ReservedCapacityInstanceTypeType,
     ReservedCapacityStatusType,
     ReservedCapacityTypeType,
+    ResourceAssociationStatusType,
     ResourceCatalogSortOrderType,
     ResourceSharingStrategyType,
     ResourceTypeType,
@@ -2149,6 +2150,7 @@ __all__ = (
     "ReservedCapacityOfferingTypeDef",
     "ReservedCapacitySummaryTypeDef",
     "ResolvedAttributesTypeDef",
+    "ResourceAssociationTypeDef",
     "ResourceCatalogTypeDef",
     "ResourceConfigForUpdateTypeDef",
     "ResourceConfigOutputTypeDef",
@@ -2461,6 +2463,8 @@ __all__ = (
     "UpdateTemplateProviderTypeDef",
     "UpdateTrainingJobRequestTypeDef",
     "UpdateTrainingJobResponseTypeDef",
+    "UpdateTrainingPlanRequestTypeDef",
+    "UpdateTrainingPlanResponseTypeDef",
     "UpdateTrialComponentRequestTypeDef",
     "UpdateTrialComponentResponseTypeDef",
     "UpdateTrialRequestTypeDef",
@@ -4680,6 +4684,10 @@ class ReservedCapacitySummaryTypeDef(TypedDict):
     StartTime: NotRequired[datetime]
     EndTime: NotRequired[datetime]
 
+class ResourceAssociationTypeDef(TypedDict):
+    TargetResource: SageMakerResourceNameType
+    Status: ResourceAssociationStatusType
+
 class DescribeTrainingSessionRequestTypeDef(TypedDict):
     TrainingSessionName: str
 
@@ -6130,6 +6138,7 @@ class ReservedCapacityOfferingTypeDef(TypedDict):
     UltraServerType: NotRequired[str]
     UltraServerCount: NotRequired[int]
     AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
     DurationHours: NotRequired[int]
     DurationMinutes: NotRequired[int]
     StartTime: NotRequired[datetime]
@@ -6414,6 +6423,10 @@ class UpdateMonitoringAlertRequestTypeDef(TypedDict):
     MonitoringAlertName: str
     DatapointsToAlert: int
     EvaluationPeriod: int
+
+class UpdateTrainingPlanRequestTypeDef(TypedDict):
+    TrainingPlanArn: str
+    TargetResources: Sequence[SageMakerResourceNameType]
 
 class UpdateTrialRequestTypeDef(TypedDict):
     TrialName: str
@@ -10248,6 +10261,7 @@ class DescribeReservedCapacityResponseTypeDef(TypedDict):
     ReservedCapacityType: ReservedCapacityTypeType
     Status: ReservedCapacityStatusType
     AvailabilityZone: str
+    AvailabilityZoneId: str
     DurationHours: int
     DurationMinutes: int
     StartTime: datetime
@@ -10288,6 +10302,24 @@ class ExtendTrainingPlanResponseTypeDef(TypedDict):
     TrainingPlanExtensions: list[TrainingPlanExtensionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class TrainingPlanSummaryTypeDef(TypedDict):
+    TrainingPlanArn: str
+    TrainingPlanName: str
+    Status: TrainingPlanStatusType
+    StatusMessage: NotRequired[str]
+    DurationHours: NotRequired[int]
+    DurationMinutes: NotRequired[int]
+    StartTime: NotRequired[datetime]
+    EndTime: NotRequired[datetime]
+    UpfrontFee: NotRequired[str]
+    CurrencyCode: NotRequired[str]
+    TotalInstanceCount: NotRequired[int]
+    AvailableInstanceCount: NotRequired[int]
+    InUseInstanceCount: NotRequired[int]
+    TotalUltraServerCount: NotRequired[int]
+    TargetResources: NotRequired[list[SageMakerResourceNameType]]
+    ReservedCapacitySummaries: NotRequired[list[ReservedCapacitySummaryTypeDef]]
+
 class DescribeTrainingPlanResponseTypeDef(TypedDict):
     TrainingPlanArn: str
     TrainingPlanName: str
@@ -10306,26 +10338,16 @@ class DescribeTrainingPlanResponseTypeDef(TypedDict):
     AvailableSpareInstanceCount: int
     TotalUltraServerCount: int
     TargetResources: list[SageMakerResourceNameType]
+    ResourceAssociations: list[ResourceAssociationTypeDef]
     ReservedCapacitySummaries: list[ReservedCapacitySummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
-class TrainingPlanSummaryTypeDef(TypedDict):
+class UpdateTrainingPlanResponseTypeDef(TypedDict):
     TrainingPlanArn: str
-    TrainingPlanName: str
     Status: TrainingPlanStatusType
-    StatusMessage: NotRequired[str]
-    DurationHours: NotRequired[int]
-    DurationMinutes: NotRequired[int]
-    StartTime: NotRequired[datetime]
-    EndTime: NotRequired[datetime]
-    UpfrontFee: NotRequired[str]
-    CurrencyCode: NotRequired[str]
-    TotalInstanceCount: NotRequired[int]
-    AvailableInstanceCount: NotRequired[int]
-    InUseInstanceCount: NotRequired[int]
-    TotalUltraServerCount: NotRequired[int]
-    TargetResources: NotRequired[list[SageMakerResourceNameType]]
-    ReservedCapacitySummaries: NotRequired[list[ReservedCapacitySummaryTypeDef]]
+    TargetResources: list[SageMakerResourceNameType]
+    ResourceAssociations: list[ResourceAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class TrialSummaryTypeDef(TypedDict):
     TrialArn: NotRequired[str]
@@ -11297,6 +11319,7 @@ class RenderUiTemplateResponseTypeDef(TypedDict):
 class TrainingPlanOfferingTypeDef(TypedDict):
     TrainingPlanOfferingId: str
     TargetResources: list[SageMakerResourceNameType]
+    EligibleResources: NotRequired[list[SageMakerResourceNameType]]
     RequestedStartTimeAfter: NotRequired[datetime]
     RequestedEndTimeBefore: NotRequired[datetime]
     DurationHours: NotRequired[int]

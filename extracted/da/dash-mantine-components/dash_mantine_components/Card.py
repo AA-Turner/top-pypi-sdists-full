@@ -215,7 +215,7 @@ Keyword arguments:
     Opacity – Accepts CSS values or a dict for responsive styles.
 
 - orientation (a value equal to: 'horizontal', 'vertical'; optional):
-    Card orientation @,default,'vertical'.
+    Card orientation default 'vertical'.
 
 - p (string | number | dict; optional):
     Padding – Accepts theme spacing keys, CSS values, or a dict for

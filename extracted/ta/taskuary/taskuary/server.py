@@ -21,7 +21,7 @@ from .mailfiles import att_row as _att_row, att_type as _att_type, attachment_pa
 from . import store as store_mod
 from .store import SQLiteStore, by_sentence, is_goal, request_reads, task_ref
 from .ingest import ingest_message, split_message, task_from_message
-from .reports import (PLANNED, REGISTRY, note_app_up, pair, render_report, resolve_cfg, run_due_reports, run_one)
+from .reports import (PLANNED, REGISTRY, note_app_up, pair, ran as system_ran, render_report, resolve_cfg, run_due_reports, run_one)
 from . import agents as hub_agents
 from . import workstreams as hub_ws
 from . import cli_connections, pathcache
@@ -38,13 +38,15 @@ from . import aisetup, assistant, demo, deps, learning, memory, operations, outb
 from . import live as live_bus
 from . import processing_all
 from . import shipped
+from . import frozen
+if frozen.enabled(): frozen.seal()          # a frozen copy reaches nothing from its first import on (frozen.py)
 
 # whatever the owner's Install button added lives beside their data, not in the build - and it has
 # to be importable BEFORE any card reaches for it (deps.py)
 deps.use_packages()
 cfg = config.load()
 from . import backups, __version__
-if not demo.enabled(): backups.before_open(config.db_path(), __version__)       # the schema changes on an upgrade: a copy to go back to first
+if not demo.enabled() and not frozen.enabled(): backups.before_open(config.db_path(), __version__)       # the schema changes on an upgrade: a copy to go back to first
 store = SQLiteStore(config.db_path())
 # the coding agent's row, in the CONFIG before the loop below copies it into the database
 try:
@@ -189,6 +191,18 @@ async def _lifespan(_app):
     if not instance.claim(_hooks.base_url()):
         at = instance.holder().get('url')
         raise RuntimeError(f"another Taskuary is already running on {config.home()}{f' at {at}' if at else ''} - open that one, or quit it first")
+    # A FROZEN COPY IS ONLY LOOKED AT (frozen.py): the store made readable and its rail built, and not one step more - no agent ended or
+    # resumed, no CLI looked at, no poller, clock, bridge or catch-up
+    if frozen.enabled():
+        frozen.seal()
+        from .processing_startup import initialize
+        initialize(store, live_state=[])
+        logger.info('frozen: started with nothing polling, running or reaching out')
+        try:
+            async with processing_all.membership_lifecycle(store):
+                yield
+        finally: instance.release()
+        return
     # ...and the agents a run of this folder that died left running are ended before any new one starts (spawn.close_left)
     try:
         if (n := spawn.close_left()): logger.info(f'ended {n} agent process(es) the last run left running')
@@ -272,6 +286,9 @@ async def _lifespan(_app):
     # ...and the browsers this folder's last run left open are its own to close (instance.claim made it the one live run) - off the
     # window's path, each close can take seconds
     threading.Thread(target=close_orphan_browsers, daemon=True, name='browser-orphans').start()
+    from . import sandboxsetup
+    try: sandboxsetup.build(store)           # ...the wall's missing ACEs on his folders, in the background at low priority
+    except Exception as e: logger.warning(f'the wall was not checked at launch: {e}')
     # ...and a batch whose close waited on a turn the restart ended (batch.TAG) closes now, its report from the saved transcript
     from . import batch as _batch
     try: _batch.recover_later(store)
@@ -530,6 +547,9 @@ async def token_gate(request: Request, call_next):
     # /api/health is the Docker / load-balancer pulse - it must work without the LAN token
     if request.url.path == '/api/health':
         return await call_next(request)
+    # ...a frozen copy takes reads only (frozen.py), shut at the same place
+    if (why := frozen.enabled() and frozen.refuse(request.method, request.url.path)):
+        return JSONResponse({'detail': why, 'frozen': True}, status_code=403)
     # the demo is the real app with every door to the outside world shut, and it is shut HERE:
     # over the method and the path, before a handler exists to be trusted (demo.py)
     if demo.enabled():
@@ -1334,6 +1354,7 @@ def processing_item_detail(item_id: str, kind: str = None, id: int = None, view_
 def _queued_info(q):
     """The card's hover text for a held-back dispatch: what it waits for, and why."""
     if not q: return None
+    from . import sandboxsetup
     from .general import RETRY_TURN
     b = q.get('BehindTaskId')
     return {'behind': task_ref(b) if b else None, 'value': q.get('Value'), 'why': q.get('Why'),
@@ -1345,7 +1366,9 @@ def _queued_info(q):
             # a setup error fails every Start the same way, so the card must not offer Start as the fix (blackboard.failed_line)
             'permanent': q.get('State') == 'failed' and blackboard.is_permanent(q.get('LastError')),
             # ...a turn Taskuary tries again by itself (general.queue_retry): its failed turn's own line in the chat says it, with Cancel there
-            'retryTurn': q.get('Turn') == RETRY_TURN}
+            'retryTurn': q.get('Turn') == RETRY_TURN,
+            # ...and every start here waits on Setup's Agent sandbox step while the wall is not up: the page lights the move to that step
+            'setup': sandboxsetup.waits()}
 
 
 def _skill_brief(task, books=None):
@@ -3425,8 +3448,7 @@ def continue_task(task_id: int, body: CodeBody):
         session = hub_term.start_on_task(store, task_id, agent, body.model, instruction, ACTOR,
                                          brain=getattr(body, 'brain', None),
                                          cwd=previous.get('Cwd') or None)
-    except (ValueError, RuntimeError, FileNotFoundError) as e:
-        raise HTTPException(422, str(e))
+    except (ValueError, RuntimeError, FileNotFoundError) as e: raise _not_started(e)
     store.audit('task', task_id, 'continue', ACTOR,
                 detail={'agent': agent, 'fromSid': previous.get('Sid'), 'cwd': previous.get('Cwd')})
     return {'continued': True, 'agent': agent, 'fromSession': previous.get('Sid'), 'session': session}
@@ -3464,8 +3486,7 @@ def continue_session(task_id: int, body: CodeBody = None):
     from . import general
     general.reopen(store, task_id, ACTOR)
     try: session = _reopen(task_id, row, (body.model if body else None), (body.instruction if body else None))
-    except (ValueError, RuntimeError, FileNotFoundError) as e:
-        raise HTTPException(422, str(e))
+    except (ValueError, RuntimeError, FileNotFoundError) as e: raise _not_started(e)
     store.audit('task', task_id, 'continue-session', ACTOR, detail={'agent': row['Agent'], 'fromSid': row['Sid']})
     from . import outcomes                           # the ledger: the owner's next move after a stop, in their words
     outcomes.record(store, 'agent.continued', 'task', task_id, ACTOR, next_move=(body.instruction if body else None) or '', facts={'door': 'continue-session'})
@@ -3573,6 +3594,10 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
         except HTTPException: hub_term.close(live.sid)       # nothing of it to save: it goes all the same
     store.audit('task', task_id, 'ai_switched', ACTOR, detail={'to': o['label'] + (f' ({model})' if model else ''), 'pick': pick, 'model': model or ''})
     brain = pick[4:] if coding and pick.startswith('cli:') else None
+    if brain:                       # ...kept as his choice, which every later start reads (general.picked_cli); a session of the old CLI that idled out is over
+        store.save_session(task_id, pick, model or '', '', '')
+        from . import acpcoding
+        acpcoding.IDLED.pop(task_id, None)
     if coding: general.on_card(store, task, None if brain else pick, brain)
     if coding and not brain:
         try: general.place_coding(store, task_id)
@@ -3660,10 +3685,11 @@ def continue_work(task_id: int, body: ContinueBody = None):
         return {'continued': True, 'taskId': task_id, 'kind': 'general'}
     # ...handed to another CLI, its conversation is the one CLI's it was made in: the new one starts fresh, seeded with the handover
     row, _why = (None, '') if brain else _resumable(task_id)
+    if row and (b := _g.picked_cli(store, task_id, row)) and b != row.get('Brain'): row, brain = None, b
     # CONTINUE IS THE SAME CLI (the owner, 2026-09-30: "it should start as codex if i hit continue of course"): the one that made
     # the conversation, else the one that last worked the task - never whatever the default happens to be today
     last = row or store.last_transcript(task_id) or {}
-    brain = brain or ((last.get('Brain') or None) if isinstance(last, dict) else None)
+    brain = brain or ((_g.picked_cli(store, task_id, last) or last.get('Brain') or None) if isinstance(last, dict) else None)
     # ...and a reply the owner has since SENT is said too: a fresh session told nothing drafted it again (2026-10-20)
     sent = continuity.sent_block(store, task_id, quote=0, cmd='`taskuary --follow-up --reply "<text>"`')
     fresh = lambda: continue_task(task_id, CodeBody(brain=brain, model=(body.model if body and body.pick else None) or None, instruction=continuity.RESUME_PROMPT + (f'\n\n{sent}' if sent else '')))
@@ -4938,6 +4964,21 @@ def ignore_sender(mid: int, body: IgnoreSenderBody, background: BackgroundTasks 
     return {'ok': True, 'how': 'rule', 'policyId': pid, 'affected': hidden, 'sender': em,
             'quieted': quieted}
 
+class StartWaits(HTTPException):
+    """A START THAT WAITS ON SETUP IS QUEUED, NEVER REFUSED (the owner, 2026-12-07: "nothing should work until setup no?"): the wall around
+    agents is not up, so the start is in the start queue (terminal.start_on_task -> general.queue_retry) and goes by itself once Setup's
+    Agent sandbox step is done. Every start door answers it the same - 202, the line, and `waits: setup`, the page's lit move to that step."""
+    def __init__(self, line: str): super().__init__(202, line)
+
+@app.exception_handler(StartWaits)
+async def _start_waits_answer(_request, e: StartWaits):
+    return JSONResponse(status_code=202, content={'queued': True, 'started': False, 'waits': 'setup', 'line': e.detail})
+
+def _not_started(e) -> HTTPException:
+    "A coding start that did not happen at a door: queued behind Setup's Agent sandbox step (StartWaits), else the door's 422."
+    from . import sandboxsetup
+    return StartWaits(str(e)) if sandboxsetup.held(e) else HTTPException(422, str(e))
+
 def start_session(store_, tid: int, agent: str = None, model: str = None, instruction: str = None,
                   brain: str = None) -> dict:
     try:
@@ -4945,8 +4986,7 @@ def start_session(store_, tid: int, agent: str = None, model: str = None, instru
         # `agent` is the ROLE, `brain` is which CLI runs it - two questions, two arguments
         return hub_term.start_on_task(store_, tid, agent or hub_agents.coding_role(store_), model, instruction,
                                       ACTOR, brain=brain)
-    except (ValueError, RuntimeError, FileNotFoundError) as e:
-        raise HTTPException(422, str(e))
+    except (ValueError, RuntimeError, FileNotFoundError) as e: raise _not_started(e)
 
 
 # ONE START AT A TIME PER TASK. A start takes seconds (a CLI booting in its checkout) and the live-session check below
@@ -6174,8 +6214,8 @@ def _owner_history(request: Request, tid: int):
     from . import origin
     _own_task_only(request, tid)
     if not store.get_task(tid): raise HTTPException(404, 'no such task')
-    o, why = origin.of_task(store, tid)
-    if o == 'stranger':
+    if origin.stranger(store, tid):
+        why = origin.of_task(store, tid)[1]
         # ...said with its reason and the way on, which the agent passes to the owner: "refused" alone left it nothing to say (2026-10-28)
         # ...and the way on is one this session can take (the truth judge, 2026-11-18): the task's own messages it may read - those the owner
         # vouched for (agenttools.unvouched) - and with none, "read_message opens the task's own messages" answered 403; with some, only those
@@ -6383,7 +6423,7 @@ def agent_browser(body: AgentBrowserBody, request: Request):
     road = s.road() if callable(getattr(s, 'road', None)) else (getattr(s, 'pick', '') or 'cli:')
     if not (browserview.wanted(t) or general.browser_offered(store, body.task_id, road)):
         from . import origin
-        if origin.of_task(store, body.task_id)[0] == 'stranger':
+        if origin.stranger(store, body.task_id):
             raise HTTPException(403, 'this task has no browser: it carries a message from someone the owner has not vouched for')
         raise HTTPException(403, general.browser_card(store, body.task_id, road))
     try: return {'ok': True, **browserview.ask_open(str(s.sid), body.url)}
@@ -6442,7 +6482,7 @@ def agent_new_task(body: AgentNewTaskBody, request: Request):
     from . import general, origin
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    if origin.of_task(store, body.task_id)[0] == 'stranger':
+    if origin.stranger(store, body.task_id):
         raise HTTPException(403, "not started: this task carries a message from someone the owner has not vouched for, and a stranger's words "
                                  'never start new work - say what you would start in your answer instead.')
     title, ask = ' '.join(str(body.title or '').split())[:120], str(body.ask or '').strip()
@@ -6511,7 +6551,7 @@ def _start_new_task(new: int, kind: str, ask: str, model: str) -> dict:
     except HTTPException as e:
         # ...kept on the new task, where the owner meets it: a refusal said only in this answer left it open with nothing said (StartRefused
         # is kept by the door that raised it)
-        if not isinstance(e, StartRefused): _start_failed(new, e)
+        if not isinstance(e, (StartRefused, StartWaits)): _start_failed(new, e)
         return {'started': False, 'why': str(e.detail), 'next': f'{task_ref(new)} is made but its agent did not start'}
     # ...its first turn runs off this call: the agent that asked goes on with its own turn meanwhile
     if bg.tasks: threading.Thread(target=lambda: asyncio.run(bg()), daemon=True, name=f'new-task-{new}').start()
@@ -6530,7 +6570,7 @@ def agent_remember(body: AgentRememberBody, request: Request):
     from . import general, memory, origin
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    if origin.of_task(store, body.task_id)[0] == 'stranger':
+    if origin.stranger(store, body.task_id):
         raise HTTPException(403, "not kept: this task carries a message from someone the owner has not vouched for, and nothing said on a "
                                  "stranger's task goes into the owner's memory. Carry on with the task.")
     if not general.owner_spoke(store, body.task_id):
@@ -6611,7 +6651,7 @@ def agent_note_lead(body: AgentLeadBody, request: Request):
     from . import lookout, origin
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    if origin.of_task(store, body.task_id)[0] == 'stranger':
+    if origin.stranger(store, body.task_id):
         raise HTTPException(403, "not kept: this task carries a message from someone the owner has not vouched for. Carry on with the task.")
     try: out = lookout.note_lead(store, body.task_id, body.text, body.refs)
     except ValueError as e: raise HTTPException(422, str(e))
@@ -7355,6 +7395,7 @@ def funnel_settle(body: SettleBody):
 
 def _warm_assistant():
     """The Assistant's CLI started before it is asked (concierge.warm) - on a thread of its own, so nothing here waits on it."""
+    if frozen.enabled(): return                # ...a frozen copy starts no CLI, asked or not (frozen.py)
     from . import concierge
     concierge.warm(store, ACTOR)
 
@@ -9499,7 +9540,8 @@ def tool_run(body: dict, request: Request):
     the executor needs - running PowerShell on a box is 'admin', reading a table is 'read'."""
     t = (body or {}).get('type')
     from . import databases
-    if t in databases.SQL: body = databases.with_statement(body)      # ...judged, proposed and run as the one statement its executor runs
+    try: body = databases.with_statement(body) if t in databases.RUNS else body      # ...judged, proposed and run as the one statement its executor runs
+    except ValueError as e: raise HTTPException(422, str(e))
     if t not in REGISTRY:
         from .docsync import not_a_tool
         raise HTTPException(422, not_a_tool(store, t, guard.session_tid(cfg['server'], request.headers)))
@@ -9612,12 +9654,13 @@ def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None,
         # The token decides who spoke. A tool payload cannot claim to be the owner or
         # another agent, even though the executor accepts an author for internal calls.
         if author: tool_cfg['author'] = actor
-        head, out = pair(REGISTRY[t](resolve_cfg(store, tool_cfg)))
+        head, out = pair(system_ran(t, resolve_cfg(store, tool_cfg)))
     except Exception as e:
         # ...in the words every Taskuary tool's failure takes (agenttools.failed): a field it needs and was not given is named, never "'query'"
         from .agenttools import failed
         store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run_failed', actor, detail={'type': t, 'error': str(e)[:300]})
-        return {'ok': False, 'error': failed('run_system', e, {**body, 'type': t, 'connector_id': (conn or {}).get('ConnectorId')})}     # ...its step a call that works
+        mine = {k: v for k, v in body.items() if k != 'task_id' and not k.startswith('_')}       # ...the call as its agent made it, nothing of the door's
+        return {'ok': False, 'error': failed('run_system', e, {**mine, 'type': t, 'connector_id': (conn or {}).get('ConnectorId')})}     # ...its step a call that works
     store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run', actor, detail={'type': t, 'headline': str(head)[:200]})
     from . import presspolicy
     presspolicy.spend(store, wtid, t, actor)               # ...what it spent, on its task (presspolicy.over reads it)
@@ -9683,8 +9726,8 @@ def _agent_proposes(request: Request, t: str, conn: dict, body: dict, why: str):
     # ...AND A CALL MADE FROM ITS SHELL (curl) WAITS AT ITS CARD AS A TOOL'S DOES (the design review, 2026-12-01): its agent at work in its turn
     # hears what came of his press as this call's answer - nothing of its own goes on under the card meanwhile
     from . import agenttools
-    if (s := agenttools.holder(store, tid, 'run_system')) and (said := agenttools.wait_for(store, tid, [q['reviewId']], lambda: not getattr(s, 'alive', False))) is not None:
-        return json.loads(agenttools.came(store, [q['reviewId']], said, {'ok': True, 'review': q['reviewId']}))
+    if (s := agenttools.holder(store, tid, 'run_system')):
+        return json.loads(agenttools.came(store, [q['reviewId']], agenttools.wait_for(store, tid, [q['reviewId']], lambda: not getattr(s, 'alive', False)), {'ok': True, 'review': q['reviewId']}))
     return JSONResponse({'ok': True, 'queued': True, 'review': q['reviewId'],
                          'says': q.get('says') or f"Waiting on the owner's press: this {why}. Nothing was sent; it runs only when they press Approve."},
                         status_code=202)

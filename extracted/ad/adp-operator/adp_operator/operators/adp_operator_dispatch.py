@@ -39,7 +39,6 @@ class AdpOperatorDispatch(
     enable_operator_upload = False
     generation_isolated_workspace = False
 
-    PIPELINE_LEASE_TIMEOUT_SECONDS = 7200
     operator_weight = "medium"
     def __init__(self, operator_directory: str | Path | list[str | Path] | None = None) -> None:
         import adp_operator
@@ -61,8 +60,6 @@ class AdpOperatorDispatch(
         self._client = None
         self._operator_start_locks: dict[str, threading.Lock] = {}
         self._operator_start_locks_lock = threading.Lock()
-        self._lease_lock = threading.Lock()
-        self._pipeline_generations: dict[str, dict[str, str]] = {}
         self._install_lock = threading.Lock()
         if not self.operator_config_path.is_file():
             self._write_operator_config()
@@ -101,7 +98,7 @@ class AdpOperatorDispatch(
         try:
             filename, content = self._read_uploaded_operator(request)
             with tempfile.TemporaryDirectory(
-                prefix="adp-operator-upload-"
+                prefix="adp_operator-upload-"
             ) as directory:
                 path = Path(directory) / filename
                 path.write_bytes(content)
@@ -180,7 +177,6 @@ class AdpOperatorDispatch(
             self._handle_install(message, send_event)
             return
         if method not in {
-            "release",
             "stop_operator",
             "terminate_generation",
             "upload_operator",
@@ -237,103 +233,24 @@ class AdpOperatorDispatch(
                 )
         return sources
 
-    def _acquire_generation_lease(
-        self,
-        operator_name: str,
-        generation_instance_id: str,
-        pipeline_id: str,
-    ) -> dict[str, Any]:
-        response = self._request_parent({
-            "type": "business_lease_acquire",
-            "operator_name": operator_name,
-            "generation_instance_id": generation_instance_id,
-            "pipeline_id": pipeline_id,
-            "ttl": self.PIPELINE_LEASE_TIMEOUT_SECONDS,
-        })
-        if (
-            response.get("type") != "business_lease_acquire_ack"
-            or response.get("status") != "ok"
-        ):
-            raise RuntimeError(response.get("error", "设置 Generation 租约失败"))
-        with self._lease_lock:
-            self._pipeline_generations.setdefault(pipeline_id, {})[
-                operator_name
-            ] = generation_instance_id
-        logger.info(
-            "[租约] Pipeline %s 锁定 Generation %s/%s，最长 %s 秒",
-            pipeline_id,
-            operator_name,
-            generation_instance_id,
-            self.PIPELINE_LEASE_TIMEOUT_SECONDS,
-        )
-        return response.get("business") or {}
-
-    def _release_lease(self, pipeline_id: str, reason: str) -> bool:
-        with self._lease_lock:
-            generations = self._pipeline_generations.pop(pipeline_id, None)
-        if not generations:
-            generations = {
-                operator_name: generation_instance_id
-                for operator_name in self._load_operator_configs()
-                if (
-                    generation_instance_id := self._find_pipeline_generation(
-                        operator_name, pipeline_id,
-                    )
-                ) is not None
-            }
-        if not generations:
-            return False
-        failed = {}
-        for operator_name, generation_instance_id in generations.items():
-            try:
-                response = self._request_parent({
-                    "type": "business_lease_release",
-                    "operator_name": operator_name,
-                    "generation_instance_id": generation_instance_id,
-                    "pipeline_id": pipeline_id,
-                })
-                if (
-                    response.get("type") != "business_lease_release_ack"
-                    or response.get("status") != "ok"
-                ):
-                    raise RuntimeError(response.get(
-                        "error", "释放 Generation 租约失败"
-                    ))
-            except Exception as error:
-                failed[operator_name] = generation_instance_id
-                logger.warning(
-                    "[租约] 释放 Generation 租约失败: "
-                    "pipeline=%s operator=%s instance_id=%s error=%s",
-                    pipeline_id,
-                    operator_name,
-                    generation_instance_id,
-                    error,
-                )
-        if failed:
-            with self._lease_lock:
-                self._pipeline_generations.setdefault(
-                    pipeline_id, {}
-                ).update(failed)
-        logger.info(
-            "[租约] Pipeline %s %s，释放 Generation %s",
-            pipeline_id,
-            reason,
-            sorted(set(generations.values()) - set(failed.values())),
-        )
-        return len(failed) != len(generations)
-
     def _request_node(self, peer_id: str, message: dict[str, Any]) -> dict[str, Any]:
-        from adp_operator.c2c.protocol import read_json_response, send_json
+        from adp_operator.c2c.protocol import send_json
+        from adp_operator.c2c.socket_channel import read_json_response_line
 
         if self._client is None:
             raise RuntimeError("调度器尚未绑定 C2CClient")
         with self._client.registry.open_connection(peer_id, timeout=2) as connection:
             connection.settimeout(2)
             send_json(connection, {**message, "identifier": peer_id})
-            return read_json_response(connection, limit=1024 * 1024)
+            expected_type = f"{message.get('type')}_ack"
+            while True:
+                response = read_json_response_line(connection)
+                if response.get("type") == expected_type:
+                    return response
 
     def _request_parent(self, message: dict[str, Any]) -> dict[str, Any]:
-        from adp_operator.c2c.protocol import read_json_response, send_json
+        from adp_operator.c2c.protocol import send_json
+        from adp_operator.c2c.socket_channel import read_json_response_line
 
         if self._client is None:
             raise RuntimeError("调度器尚未绑定 C2CClient")
@@ -348,13 +265,17 @@ class AdpOperatorDispatch(
                 **message,
                 "identifier": parent_instance_id,
             })
-            return read_json_response(connection, limit=1024 * 1024)
+            expected_type = f"{message.get('type')}_ack"
+            while True:
+                response = read_json_response_line(connection)
+                if response.get("type") == expected_type:
+                    return response
 
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
         if lang == "en":
-            return "Create and lease on-demand operator Generations from a directory."
-        return "从指定目录按需创建算子 Generation，并通过租约管理其生命周期。"
+            return "Create on-demand operator Generations from a directory."
+        return "从指定目录按需创建算子 Generation。"
 
     def run(
         self,
@@ -362,7 +283,7 @@ class AdpOperatorDispatch(
         pipeline_id: str,
         storage: Any = None,
     ) -> dict[str, Any]:
-        """确保指定算子正在运行，并为 Pipeline 锁定这些算子。
+        """按需创建指定算子的 Generation。
 
         ``storage`` 是普通 OperatorABC 的统一参数，调度器不读写其中的数据。
         """
@@ -375,14 +296,10 @@ class AdpOperatorDispatch(
         if unknown:
             raise ValueError(f"算子不存在: {', '.join(unknown)}")
 
-        try:
-            operators = {
-                name: self._ensure_operator_running(name, pipeline_id)
-                for name in names
-            }
-        except BaseException:
-            self._release_lease(pipeline_id, "startup_failed")
-            raise
+        operators = {
+            name: self._ensure_operator_running(name, pipeline_id)
+            for name in names
+        }
 
         return {
             "operators": operators,
@@ -391,6 +308,7 @@ class AdpOperatorDispatch(
     def _ensure_operator_running(
         self, operator_name: str, pipeline_id: str,
     ) -> dict[str, Any]:
+        del pipeline_id
         try:
             import fcntl
         except ImportError:  # Windows 依靠进程内锁和 C2C 二次确认。
@@ -401,25 +319,8 @@ class AdpOperatorDispatch(
                 operator_name, threading.Lock()
             )
         with start_lock:
-            with self._lease_lock:
-                existing_instance_id = self._pipeline_generations.get(
-                    pipeline_id, {}
-                ).get(operator_name)
-            if existing_instance_id is None:
-                existing_instance_id = self._find_pipeline_generation(
-                    operator_name, pipeline_id,
-                )
-            if existing_instance_id is not None:
-                business = self._acquire_generation_lease(
-                    operator_name, existing_instance_id, pipeline_id,
-                )
-                return {
-                    "status": "running",
-                    "operator_name": operator_name,
-                    "business": business,
-                }
             lock_directory = (
-                Path(tempfile.gettempdir()) / "adp-operator-start-locks"
+                Path(tempfile.gettempdir()) / "adp_operator-start-locks"
             )
             lock_directory.mkdir(mode=0o700, exist_ok=True)
             lock_name = hashlib.sha256(operator_name.encode()).hexdigest()
@@ -448,53 +349,7 @@ class AdpOperatorDispatch(
                 generation_instance_id = current.get("instance_id")
                 if not isinstance(generation_instance_id, str):
                     raise RuntimeError("创建算子后未返回 Generation instance_id")
-                try:
-                    result["business"] = self._acquire_generation_lease(
-                        operator_name, generation_instance_id, pipeline_id,
-                    )
-                except BaseException:
-                    try:
-                        self.terminate_generation(
-                            operator_name, generation_instance_id,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "[调度] 租约设置失败后清理 Generation 失败: %s/%s",
-                            operator_name,
-                            generation_instance_id,
-                        )
-                    raise
                 return result
-
-    def _find_pipeline_generation(
-        self, operator_name: str, pipeline_id: str,
-    ) -> str | None:
-        if self._client is None:
-            return None
-        try:
-            response = self._request_parent({
-                "type": "business_state",
-                "operator_name": operator_name,
-            })
-        except (ConnectionError, OSError, RuntimeError, ValueError):
-            return None
-        if response.get("status") != "ok":
-            return None
-        owner_instance_id = self._client.state.instance_id
-        for generation in (response.get("business") or {}).get(
-            "generations", ()
-        ):
-            for lease in (generation.get("lease") or {}).get("entries", ()):
-                if (
-                    lease.get("owner_instance_id") == owner_instance_id
-                    and lease.get("pipeline_id") == pipeline_id
-                ):
-                    return generation.get("instance_id")
-        return None
-
-    def release(self, pipeline_id: str) -> bool:
-        pipeline_id = self._validate_pipeline_id(pipeline_id)
-        return self._release_lease(pipeline_id, "released")
 
     @staticmethod
     def _validate_pipeline_id(pipeline_id: Any) -> str:

@@ -147,9 +147,9 @@ Keyword arguments:
 
 - keepMountedMode (a value equal to: 'activity', 'display-none'; optional):
     Controls how inactive panels content is hidden when `keepMounted`
-    is `True`, `'activity'` – hidden with `Activity` component,
-    `'display-none'` – hidden with `display: none` styles default
-    'activity'.
+    is `True`, `'activity'` – hidden with React 19 `Activity`
+    component, `'display-none'` – hidden with `display: none`.
+    default 'display-none'.
 
 - left (string | number | dict; optional):
     Left offset – Accepts CSS values or a dict for responsive styles.

@@ -13,6 +13,7 @@ import httpx
 from pydantic import ValidationError
 
 from ..._integration import BaseCfgModule
+from ...governance import admit
 from .errors import (
     VideoGenerationFailedError,
     VideoGenerationHTTPError,
@@ -147,10 +148,13 @@ class BytePlusSeedanceClient(BaseCfgModule):
         }
 
     def _client(self) -> httpx.AsyncClient:
+        from django_cfg.core import egress
+
         return httpx.AsyncClient(
             timeout=self.timeout,
             transport=self.transport,
             follow_redirects=False,
+            **({} if self.transport is not None else egress.httpx_kwargs()),
         )
 
     @staticmethod
@@ -189,8 +193,13 @@ class BytePlusSeedanceClient(BaseCfgModule):
     def _tasks_url(self) -> str:
         return f"{self.base_url}/contents/generations/tasks"
 
-    async def submit(self, request: SeedanceGenerationRequest) -> SeedanceJob:
-        """Submit exactly one paid generation request."""
+    async def submit(self, request: SeedanceGenerationRequest, *, purpose: str | None = None) -> SeedanceJob:
+        """Submit exactly one paid generation request.
+
+        ``purpose`` names who it is for (``governance``); a paused purpose raises ``LLMPurposePaused`` before the
+        request. Polling, waiting and downloading an already submitted task are never paused.
+        """
+        admission = admit(purpose)
         async with self._client() as client:
             response = await client.post(
                 self._tasks_url,
@@ -198,6 +207,7 @@ class BytePlusSeedanceClient(BaseCfgModule):
                 json=compile_byteplus_seedance_request(request),
             )
         self._raise_for_status(response, operation="submit")
+        admission.settle(None)  # submitted: one paid job, its price is not in this answer (unpriced)
         payload = self._response_object(response, operation="parse submitted task")
         if not isinstance(payload.get("id"), str):
             raise VideoGenerationHTTPError(

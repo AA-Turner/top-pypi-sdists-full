@@ -40,7 +40,7 @@ import cmpnd.optimizers.tracker
 from cmpnd.optimizers.gepa_callback import IterationFold
 from cmpnd_ingest.exporter_http import BatchExporter
 from tests.real_models import _provider, _readiness
-from tests.real_models._reliability import is_external_outage, tolerate_external_outage
+from tests.real_models._reliability import is_external_outage, is_search_timeout, tolerate_external_outage
 
 # ---------------------------------------------------------------------------
 # Environment
@@ -426,8 +426,17 @@ class TestMultiClientStress:
         _ensure_concurrent_run(stress_session, server_client)
 
         # A read timeout on this health query is staging latency, not a server
-        # that fell over — skip, don't gate (#318). A malformed/unexpected
-        # response is a real failure (AssertionError re-raises).
+        # that fell over — skip, don't gate (#318). Serve's own search time
+        # limit answers 422 search_timed_out for the same latency, and skips
+        # too. A malformed/unexpected response is a real failure
+        # (AssertionError re-raises).
         with tolerate_external_outage("post-run health query (staging under load)"):
-            result = server_client.search_traces(page_size=1)
+            try:
+                result = server_client.search_traces(page_size=1)
+            except httpx.HTTPStatusError as exc:
+                if is_search_timeout(exc):
+                    pytest.skip(
+                        f"post-run health query ran past serve's search time limit under load: {exc.response.text}"
+                    )
+                raise
             assert "traces" in result, f"Server returned unexpected response: {result}"

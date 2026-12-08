@@ -18,6 +18,7 @@ from testmu_helper.evaluation import _compare, apply_transforms
 from testmu._v4._helpers.textual_analyzer.extractor import evaluate_wrapped
 from testmu._v4._helpers.textual_analyzer.heal import run_heal
 from testmu._v4._helpers.textual_analyzer.variables import fill_code, fill_text
+from testmu._v4._vars import var
 
 _log = logging.getLogger("testmu")
 
@@ -123,6 +124,14 @@ async def textual_analyzer(
         query = fill_text(query, variables)
         condition = fill_text(condition, variables)
         expected_value = fill_text(expected_value, variables)
+    # A reference not given in ``variables`` (exported code passes none) is
+    # resolved from this run's variables, as an assertion resolves it. Otherwise
+    # heal is sent the bare '{{name}}' and the re-read loop compares the page
+    # value against it, which never matches, so every such read waits the
+    # whole settle budget.
+    query = _resolve_from_store(query)
+    condition = _resolve_from_store(condition)
+    expected_value = _resolve_from_store(expected_value)
     if reprobe:
         _log.info("[textual_analyzer] reprobe -> heal (query=%r)", query[:60])
         stale, handles = list(locators), []
@@ -167,6 +176,15 @@ async def textual_analyzer(
         return await _settle(page, outcome.value, outcome.wrapped_js, outcome.locators,
                              expected_value, operator, transforms, query)
     return outcome.value
+
+
+def _resolve_from_store(text):
+    """*text* with its ``{{name}}`` / ``${name}`` references resolved by ``var()``."""
+    if not isinstance(text, str) or ("{{" not in text and "${" not in text):
+        return text
+    value = var(text)
+    # var() renders a missing variable as "", so None is a stored JSON null.
+    return "null" if value is None else str(value)
 
 
 def _matches(value, expected: str, operator: str, transforms: list[str]) -> bool | None:

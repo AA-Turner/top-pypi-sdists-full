@@ -33,7 +33,7 @@ class PlanLimits:
     criterion: int = 1000
     source_path: int = 500
     repo: int = 300
-    stages: int = 6
+    stages: int = 10
     evidence: int = 20
     note: int = 2000
     body_bytes: int = 128 * 1024

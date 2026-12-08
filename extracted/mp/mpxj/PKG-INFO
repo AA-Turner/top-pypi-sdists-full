@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mpxj
-Version: 16.10.0
+Version: 16.12.0
 Summary: Python wrapper for the MPXJ Java library for manipulating project files
 Home-page: https://github.com/joniles/mpxj
 Author: Jon Iles
@@ -9,9 +9,10 @@ License: LGPL-2.0-or-later
 Project-URL: Bug Tracker, https://github.com/joniles/mpxj/issues
 Classifier: Programming Language :: Python :: 3
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.6
+Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: JPype1>=1.2.0
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -21,6 +22,7 @@ Dynamic: home-page
 Dynamic: license
 Dynamic: license-file
 Dynamic: project-url
+Dynamic: requires-dist
 Dynamic: requires-python
 Dynamic: summary
 

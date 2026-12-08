@@ -67,8 +67,8 @@ _config_data = {
     "accesskey": "",
     "session_id": "",
     "clipboard": False,
-    # Local-run browser engine: "chromium" (default when empty) or "firefox".
-    # Env override: TESTMU_BROWSER. Cloud runs ignore it.
+    # Local-run browser engine: "chromium" (default when empty), "firefox" or
+    # "webkit". Env override: TESTMU_BROWSER. Cloud runs ignore it.
     "browser": "",
 }
 

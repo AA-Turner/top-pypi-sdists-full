@@ -1,6 +1,7 @@
 """
 Test cases for ldaptor.protocols.pureber module.
 """
+
 from twisted.trial import unittest
 
 from ldaptor.protocols import pureber
@@ -34,7 +35,7 @@ class BerLengths(unittest.TestCase):
         (257, [0x80 | 2, 1, 1]),
         (65535, [0x80 | 2, 0xFF, 0xFF]),
         (65536, [0x80 | 3, 0x01, 0x00, 0x00]),
-        (256 ** 127 - 1, [0x80 | 127] + 127 * [0xFF]),
+        (256**127 - 1, [0x80 | 127] + 127 * [0xFF]),
     )
 
     def testToBER(self):
@@ -61,7 +62,7 @@ class BerLengths(unittest.TestCase):
             pureber.BERExceptionInsufficientData, pureber.berDecodeLength, m[:1]
         )
 
-        m = bytes(pureber.int2berlen(256 ** 100 - 1))
+        m = bytes(pureber.int2berlen(256**100 - 1))
         self.assertEqual(101, len(m))
         self.assertRaises(
             pureber.BERExceptionInsufficientData, pureber.berDecodeLength, m[:100]
@@ -560,4 +561,22 @@ class TestBERSequence(unittest.TestCase):
         )
         self.assertEqual(
             (None, 0), pureber.berDecodeObject(pureber.BERDecoderContext(), "")
+        )
+
+
+class BERUnknownTag(unittest.TestCase):
+    def test_unknownTagRaises(self):
+        """
+        Decoding a BER stream whose top-level tag is not registered raises
+        UnknownBERTag instead of silently returning ``None``. This lets the
+        transport tear down the connection (e.g. when a plaintext LDAP
+        server is spoken to over TLS) rather than hang.
+        """
+        # Tag 0x16 (BERIA5String) is not in the default LDAP decoder context.
+        m = s(0x16, 0x03, 0x66, 0x6F, 0x6F)
+        self.assertRaises(
+            pureber.UnknownBERTag,
+            pureber.berDecodeObject,
+            pureber.BERDecoderContext(),
+            m,
         )

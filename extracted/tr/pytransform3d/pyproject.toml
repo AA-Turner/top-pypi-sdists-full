@@ -1,11 +1,66 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytransform3d"
+dynamic = ["version"]
+description = "3D transformations for Python"
+readme = "README.md"
+authors = [{ name = "Alexander Fabisch", email = "afabisch@googlemail.com" }]
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = ["numpy", "scipy", "matplotlib", "lxml"]
+
+[project.optional-dependencies]
+all = ["pydot", "trimesh", "pycollada", "open3d"]
+doc = [
+    "numpydoc",
+    "sphinx",
+    "sphinx-gallery",
+    "pydata-sphinx-theme",
+    "sphinxcontrib.video",
+]
+test = ["pytest", "pytest-cov"]
+
+[project.urls]
+Homepage = "https://github.com/dfki-ric/pytransform3d"
+
+[tool.setuptools.dynamic]
+version = { attr = "pytransform3d.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["pytransform3d", "pytransform3d.*"]
+namespaces = false  # test directories are not packages
+
+[tool.setuptools.package-data]
+"*" = ["py.typed"]
+
+[tool.pytest.ini_options]
+addopts = "--cov-config=.coveragerc --cov=pytransform3d --cov-report html -W ignore::DeprecationWarning"
+testpaths = ["pytransform3d"]
+
 [tool.black]
 line-length = 80
-target-version = ["py38", "py39", "py310", "py311", "py312", "py313"]
+target-version = ["py310", "py311", "py312", "py313"]
 include = '''
 /(
       pytransform3d
     | examples
-)\/.*\.pyi?$
+)\/.*\.py$
 '''
 exclude = '''
 /(
@@ -20,7 +75,7 @@ exclude = '''
 
 [tool.ruff]
 line-length = 80
-target-version = "py38"
+target-version = "py310"
 include = [
     "pytransform3d/**/*.py",
     "examples//**/*.py",
@@ -43,16 +98,14 @@ select = [
 ]
 # all rules can be found here: https://beta.ruff.rs/docs/rules/
 ignore=[
-    "B008",  # Do not perform function calls in argument defaults
     "I001",  # isort found an import in the wrong position
     "SIM108",  # Use ternary operator
-    # old Python style, should be deprecated soon
-    "UP004",  # Class inherits from `object`
-    "UP008",  # Use `super()` instead of `super(__class__, self)`
-    "UP015",  # Unnecessary mode argument
-    "UP031",  # Use format specifiers instead of percent format
-    "SIM118",  # Use `key in dict` instead of `key in dict.keys()`
+    "UP038",  # `X | Y` in isinstance is slower than a tuple
 ]
+
+[tool.ruff.lint.flake8-bugbear]
+# np.finfo(float).eps and similar defaults are immutable floats
+extend-immutable-calls = ["numpy.finfo"]
 
 [tool.ruff.format]
 quote-style = "double"

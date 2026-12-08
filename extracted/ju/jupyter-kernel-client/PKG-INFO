@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jupyter_kernel_client
-Version: 1.0.4
+Version: 1.1.2
 Project-URL: Home, https://github.com/datalayer/jupyter-kernel-client
 Author-email: Datalayer <info@datalayer.io>
 License: BSD 3-Clause License
@@ -61,6 +61,7 @@ Requires-Dist: ipykernel>=7.4; (python_version >= '3.11') and extra == 'test'
 Requires-Dist: jupyter-server<3,>=2.10; extra == 'test'
 Requires-Dist: numpy; extra == 'test'
 Requires-Dist: pandas; extra == 'test'
+Requires-Dist: pyarrow; extra == 'test'
 Requires-Dist: pytest-asyncio; extra == 'test'
 Requires-Dist: pytest-cov; extra == 'test'
 Requires-Dist: pytest-timeout; extra == 'test'

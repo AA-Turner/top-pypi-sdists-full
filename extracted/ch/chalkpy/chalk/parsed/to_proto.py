@@ -1287,6 +1287,10 @@ class ToProtoConverter:
                 auxiliary_namespace=f.auxiliary_namespace,
             )
         )
+        # Keep the SDK compatible with released bindings until the proto carrying
+        # ScalarFeatureType.immutable is available to every supported version.
+        if "immutable" in pb.ScalarFeatureType.DESCRIPTOR.fields_by_name:
+            res.scalar.immutable = f.immutable
         return res
 
     @staticmethod

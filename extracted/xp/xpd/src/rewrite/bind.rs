@@ -4,6 +4,12 @@ use super::scope::fresh_name;
 use crate::names::FileIndex;
 use crate::syntax::Node;
 fn can_hoist_eager(expr: &Node<'_>, value: &Node<'_>) -> bool {
+    if matches!(
+        value.kind().as_ref(),
+        "boolean_operator" | "conditional_expression"
+    ) {
+        return false;
+    }
     let all_eager = expr
         .ancestors()
         .take_while(|a| a.range() != value.range())
@@ -43,6 +49,25 @@ fn direct_call_matches(value: &Node<'_>, call: &Node<'_>) -> Option<bool> {
     Some(receiver.range() == call.range())
 }
 
+fn needs_call_target_binding(callable: &Node<'_>, expr: &Node<'_>) -> bool {
+    if callable.kind() != "identifier" {
+        return true;
+    }
+    let name = callable.text();
+    expr.dfs().any(|n| {
+        n.kind() == "named_expression" && n.field("name").is_some_and(|id| id.text() == name)
+    })
+}
+
+fn is_simple_prior_arg(prior: &Node<'_>, expr: &Node<'_>) -> bool {
+    crate::syntax::python_string_literal(prior).is_some()
+        || matches!(
+            prior.kind().as_ref(),
+            "integer" | "float" | "true" | "false" | "none"
+        )
+        || (prior.kind() == "identifier" && !needs_call_target_binding(prior, expr))
+}
+
 pub(super) fn bind_call_arguments(
     index: &FileIndex<'_>,
     expr: &Node<'_>,
@@ -70,9 +95,11 @@ pub(super) fn bind_call_arguments(
             {
                 return None;
             }
-            let target = fresh_name(index, "call_target");
-            lines.push(format!("{target} = {}", callable.text()));
-            replacements.push((callable.range(), target));
+            if needs_call_target_binding(&callable, expr) {
+                let target = fresh_name(index, "call_target");
+                lines.push(format!("{target} = {}", callable.text()));
+                replacements.push((callable.range(), target));
+            }
         } else if !can_hoist_eager(expr, value) {
             return None;
         }
@@ -112,9 +139,11 @@ pub(super) fn bind_call_arguments(
     {
         return None;
     }
-    let target = fresh_name(index, "call_target");
-    lines.push(format!("{target} = {}", callable.text()));
-    replacements.push((callable.range(), target));
+    if needs_call_target_binding(&callable, expr) {
+        let target = fresh_name(index, "call_target");
+        lines.push(format!("{target} = {}", callable.text()));
+        replacements.push((callable.range(), target));
+    }
     for (position, earlier) in args
         .named_children()
         .take_while(|node| node.range() != argument.range())
@@ -133,9 +162,7 @@ pub(super) fn bind_call_arguments(
         } else {
             earlier
         };
-        if crate::syntax::string_literal(&prior).is_some()
-            || matches!(prior.kind().as_ref(), "integer" | "true" | "false" | "none")
-        {
+        if is_simple_prior_arg(&prior, expr) {
             continue;
         }
         let name = fresh_name(index, &format!("argument_{}", position + 1));

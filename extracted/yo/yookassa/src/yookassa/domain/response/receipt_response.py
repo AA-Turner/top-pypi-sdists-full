@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from yookassa.domain.common import ResponseObject
 from yookassa.domain.models import Settlement
+from yookassa.domain.models.receipt_data.fiscalization_process_options import FiscalizationProcessOptions
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
 from yookassa.domain.models.receipt_data.operational_details import OperationalDetails
 from yookassa.domain.response import ReceiptItemResponse
@@ -64,6 +65,8 @@ class ReceiptResponse(ResponseObject):
 
     __receipt_operational_details = None
     """Операционный реквизит чека (тег в 54 ФЗ — 1270)."""  # noqa: E501
+
+    __fiscalization_process_options = None
 
     @property
     def id(self):
@@ -456,3 +459,30 @@ class ReceiptResponse(ResponseObject):
             self.__receipt_operational_details = OperationalDetails(value)
         else:
             self.__receipt_operational_details = value
+
+    @property
+    def fiscalization_process_options(self):
+        """
+        Возвращает fiscalization_process_options модели ReceiptResponse.
+
+        :return: fiscalization_process_options модели ReceiptResponse.
+        :rtype: FiscalizationProcessOptions
+        """
+        return self.__fiscalization_process_options
+
+    @fiscalization_process_options.setter
+    def fiscalization_process_options(self, value):
+        """
+        Устанавливает fiscalization_process_options модели ReceiptResponse.
+
+        :param value: fiscalization_process_options модели ReceiptResponse.
+        :type value: FiscalizationProcessOptions
+        """
+        if value is None:
+            self.__fiscalization_process_options = None
+        elif isinstance(value, dict):
+            self.__fiscalization_process_options = FiscalizationProcessOptions(value)
+        elif isinstance(value, FiscalizationProcessOptions):
+            self.__fiscalization_process_options = value
+        else:
+            self.__fiscalization_process_options = value

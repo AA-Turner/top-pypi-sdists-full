@@ -8,11 +8,11 @@ use std::sync::{Arc, Weak};
 #[cfg(not(feature = "custom_network_provider"))]
 pub mod net_provider_reqwest;
 
-#[cfg(not(feature = "custom_network_provider"))]
-mod event_upload_registry;
 mod net_provider_global;
 #[cfg(feature = "custom_network_provider")]
 mod net_provider_noop;
+#[cfg(not(feature = "custom_network_provider"))]
+mod pooled_transport_registry;
 
 #[cfg(feature = "custom_network_provider")]
 lazy_static::lazy_static! {
@@ -40,13 +40,11 @@ pub(super) fn get_reqwest_network_provider() -> Weak<net_provider_reqwest::Netwo
 }
 
 #[cfg(not(feature = "custom_network_provider"))]
-pub(super) fn get_event_upload_transport() -> Arc<net_provider_reqwest::EventUploadTransport> {
-    event_upload_registry::get()
+pub(super) fn get_pooled_transport() -> Arc<net_provider_reqwest::PooledTransport> {
+    pooled_transport_registry::get()
 }
 
 #[cfg(not(feature = "custom_network_provider"))]
-pub(crate) fn reset_event_upload_transport(
-    previous_global: &Arc<crate::statsig_global::StatsigGlobal>,
-) {
-    event_upload_registry::reset(previous_global);
+pub(crate) fn reset_pooled_transport(previous_global: &Arc<crate::statsig_global::StatsigGlobal>) {
+    pooled_transport_registry::reset(previous_global);
 }

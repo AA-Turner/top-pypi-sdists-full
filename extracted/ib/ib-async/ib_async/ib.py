@@ -30,6 +30,7 @@ from ib_async._requests import (
     refusedAsNone,
 )
 from ib_async._subscriptions import (
+    AccountSummarySub,
     HistoricalBarsSub,
     MktDataSub,
     MktDepthSub,
@@ -366,6 +367,14 @@ class IB(Generic[EmptyT]):
         * ``orderModifyEvent`` (trade: :class:`.Trade`):
           Emits when order is modified.
 
+        * ``placeOrderEvent`` (trade: :class:`.Trade`, order: :class:`.Order`):
+          Emits on every :meth:`placeOrder`, new order or modification,
+          right after it is sent, with the exact order that was sent. A
+          modification leaves ``trade.order`` on the terms TWS last
+          acknowledged until TWS echoes the change, so ``order`` is the
+          only place the new terms can be read when the modification is
+          sent.
+
         * ``cancelOrderEvent`` (trade: :class:`.Trade`):
           Emits a trade directly after requesting for it to be cancelled.
 
@@ -461,6 +470,7 @@ class IB(Generic[EmptyT]):
         "barUpdateEvent",
         "newOrderEvent",
         "orderModifyEvent",
+        "placeOrderEvent",
         "cancelOrderEvent",
         "openOrderEvent",
         "orderStatusEvent",
@@ -525,6 +535,7 @@ class IB(Generic[EmptyT]):
         self.barUpdateEvent = Event("barUpdateEvent")
         self.newOrderEvent = Event("newOrderEvent")
         self.orderModifyEvent = Event("orderModifyEvent")
+        self.placeOrderEvent = Event("placeOrderEvent")
         self.cancelOrderEvent = Event("cancelOrderEvent")
         self.openOrderEvent = Event("openOrderEvent")
         self.orderStatusEvent = Event("orderStatusEvent")
@@ -693,25 +704,21 @@ class IB(Generic[EmptyT]):
         )
 
     def _onError(self, reqId, errorCode, errorString, contract):
-        if errorCode in (1101, 1102):
-            # 1101 - "Connectivity between IB and TWS has been restored -
-            #        data lost." Subscriptions on the TWS side were dropped;
-            #        the caller must resubscribe to get fresh values.
-            # 1102 - "Connectivity between IB and TWS has been restored -
-            #        data maintained." Subscriptions survived but the
-            #        account-summary feed is restarted regardless.
-            # Either way, resync the cached account summary so downstream
-            # consumers see a fresh snapshot.
-            #
-            # Store a strong reference to the spawned task in
-            # ``_backgroundTasks``: asyncio holds only a weak ref from
-            # the loop, so a bare ``ensure_future`` whose handle is
-            # discarded can be garbage-collected mid-run and the resync
-            # silently never happens. The done-callback removes the
-            # task once it settles so the set doesn't grow unbounded.
-            task = asyncio.ensure_future(self.reqAccountSummaryAsync())
-            self._backgroundTasks.add(task)
-            task.add_done_callback(self._backgroundTasks.discard)
+        # 1101 "Connectivity between IB and TWS has been restored - data
+        # lost": IBKR says the requests it was answering are lost and must
+        # be sent again. The account summary this connection holds is
+        # sent again; reqAccountSummaryAsync replaces it, so it stays one.
+        # One it does not hold is never started.
+        # 1102 "... data maintained": IBKR keeps the requests, and nothing
+        # is sent (https://interactivebrokers.github.io/tws-api/message_codes.html).
+        if errorCode != 1101 or self.wrapper.subscriptions.account_summary() is None:
+            return
+        # A strong reference to the task: the loop holds only a weak one,
+        # so a discarded task can be collected before it runs. The
+        # done-callback removes it once it settles.
+        task = asyncio.ensure_future(self.reqAccountSummaryAsync())
+        self._backgroundTasks.add(task)
+        task.add_done_callback(self._backgroundTasks.discard)
 
     run = staticmethod(util.run)
     schedule = staticmethod(util.schedule)
@@ -939,7 +946,13 @@ class IB(Generic[EmptyT]):
         List of account values for the given account,
         or of all accounts if account is left blank.
 
-        This method is blocking on first run, non-blocking after that.
+        The first call subscribes to IBKR's account summary and blocks
+        until it is in; IBKR then keeps it up to date (it sends changes
+        every three minutes), and later calls return at once. The
+        subscription is one per connection and lasts until
+        :meth:`cancelAccountSummary` or a disconnect. :meth:`accountValues`
+        needs no subscription of its own: connect keeps those values up to
+        date.
 
         Args:
             account: If specified, filter for this account name.
@@ -1358,6 +1371,7 @@ class IB(Generic[EmptyT]):
             self._logger.info(f"placeOrder: New order {trade}")
             self.newOrderEvent.emit(trade)
 
+        self.placeOrderEvent.emit(trade, order)
         return trade
 
     def cancelOrder(
@@ -1464,12 +1478,25 @@ class IB(Generic[EmptyT]):
         """
         It is recommended to use :meth:`.accountSummary` instead.
 
-        Request account values for all accounts and keep them updated.
-        Returns when account summary is filled.
+        Subscribe to the account summary of all accounts, which IBKR keeps
+        up to date until :meth:`cancelAccountSummary`. Returns when the
+        summary is filled.
+
+        IBKR allows two account summary subscriptions at a time; this
+        connection holds at most one. A call while one is live cancels it
+        and subscribes again, for a fresh summary.
 
         This method is blocking.
         """
         self._run(self.reqAccountSummaryAsync())
+
+    def cancelAccountSummary(self) -> None:
+        """Cancel the account summary subscription, if one is live. The
+        values stay in :meth:`accountSummary` without updates until its
+        next call, which subscribes again."""
+        held = self.wrapper.subscriptions.account_summary()
+        if held is not None:
+            held.close()
 
     def reqAutoOpenOrders(self, autoBind: bool = True) -> None:
         """
@@ -2671,9 +2698,9 @@ class IB(Generic[EmptyT]):
             timeout: Seconds to wait for the headlines; on timeout the
                 result is None. 0 waits for as long as it takes.
 
-        Note: users report, with IBKR's own clients too, that the server
-        does not reliably keep to the date range: results can run back
-        from ``startDateTime`` regardless of ``endDateTime``.
+        Note: IBKR's server does not reliably keep to the date range.
+        Results can run back from ``startDateTime`` regardless of
+        ``endDateTime``.
         """
         historicalNewsOptions = _tagValueList(historicalNewsOptions)
         return self._run(
@@ -3140,8 +3167,10 @@ class IB(Generic[EmptyT]):
 
     async def accountSummaryAsync(self, account: str = "") -> list[AccountValue]:
         """Async sibling of :meth:`accountSummary`."""
-        if not self.wrapper.acctSummary:
-            # loaded on demand since it takes ca. 250 ms
+        # Subscribed on demand, since the first summary takes ca. 250 ms;
+        # while the subscription is live its values are current.
+        held = self.wrapper.subscriptions.account_summary()
+        if held is None or self._accountSummaryOwed() is not None:
             await self.reqAccountSummaryAsync()
 
         if account:
@@ -3151,10 +3180,27 @@ class IB(Generic[EmptyT]):
 
         return list(self.wrapper.acctSummary.values())
 
+    def _accountSummaryOwed(self) -> asyncio.Future | None:
+        """The first summary the live account summary subscription still
+        owes, or None once it is in or when no subscription is live."""
+        held = self.wrapper.subscriptions.account_summary()
+        if held is None:
+            return None
+        req = self.wrapper.requests.get(ReqIdKey(held.reqId))
+        return None if req is None else req.future
+
     def reqAccountSummaryAsync(self) -> Awaitable[None]:
         """Async sibling of :meth:`reqAccountSummary`. Answers None when the
         summary is in, or when TWS refuses the request (with
         ``RaiseRequestErrors``, a refusal raises ``RequestError``)."""
+        if (owed := self._accountSummaryOwed()) is not None:
+            # Its first summary is still on the way: answer with it.
+            # Replacing the subscription would leave that caller waiting.
+            return asyncio.shield(owed)
+        if (held := self.wrapper.subscriptions.account_summary()) is not None:
+            # IBKR allows two at a time: cancel the live one first, so
+            # this connection holds one.
+            held.close()
         tags = (
             "AccountType,NetLiquidation,TotalCashValue,SettledCash,"
             "AccruedCash,BuyingPower,EquityWithLoanValue,"
@@ -3169,7 +3215,9 @@ class IB(Generic[EmptyT]):
             "DayTradesRemainingT+4,Leverage,$LEDGER:ALL"
         )
         with self._reqIdRequest(refusal=refusedAsNone) as opened:
-            self.client.reqAccountSummary(opened.reqId, "All", tags)
+            sub = AccountSummarySub(reqId=opened.reqId, contract=Contract())
+            with self.wrapper.subscriptions.sending(sub):
+                self.client.reqAccountSummary(opened.reqId, "All", tags)
         return opened.future
 
     def reqOpenOrdersAsync(self) -> Awaitable[list[Trade]]:

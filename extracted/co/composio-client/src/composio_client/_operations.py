@@ -413,6 +413,11 @@ OPERATIONS: tuple[Operation, ...] = (
     Operation("post", "/api/v3.1/toolkits/multi", ("toolkits", "retrieve_multi")),
     Operation(
         "post",
+        "/api/v3.1/toolkits/{toolkit_slug}/scopes/coverage",
+        ("toolkits", "retrieve_scopes_coverage"),
+    ),
+    Operation(
+        "post",
         "/api/v3.1/toolkits/{toolkit_slug}/scopes/recommended",
         ("toolkits", "recommend_scopes"),
     ),

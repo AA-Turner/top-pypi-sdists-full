@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -23,6 +24,29 @@ def _private_file(path, flags):
     return os.open(path, flags, 0o600)
 
 
+# aioquic's logger. A failed QUIC upgrade (the session stays on its WebSocket tunnel) logs a
+# warning there; with no handler, Python prints it mid-run ("[cid] Error: 296, reason:
+# Unsupported cipher suite, frame_type: 6"). Unless the program configured logging, the run
+# keeps it in its diagnostic log instead.
+_LIBRARY_LOGGERS = ("quic",)
+
+
+class _ToProgress(logging.Handler):
+    def __init__(self, printer):
+        super().__init__(logging.WARNING)
+        self._printer = printer
+
+    def emit(self, record):
+        try:
+            message = f"{record.name}: {record.getMessage()}"
+            if not self._printer._verbose:
+                self._printer.log(message)
+            if self._printer._verbose:  # asked for, or the log write just failed
+                self._printer(message)
+        except Exception:  # noqa: BLE001 - a log line never stops a run
+            self.handleError(record)
+
+
 class ProgressPrinter:
     def __init__(self, *, verbose=False, log_path=None, console=None, clock=time.monotonic,
                  robot="yam"):
@@ -42,6 +66,22 @@ class ProgressPrinter:
                                                opener=_private_file)
         except OSError:
             self._log_unavailable()
+        self._library_handler = _ToProgress(self)
+        self._library_propagate = {}
+        for name in _LIBRARY_LOGGERS:
+            logger = logging.getLogger(name)
+            if logger.hasHandlers():
+                continue  # the program configured logging; its records go where it said
+            self._library_propagate[name] = logger.propagate
+            logger.addHandler(self._library_handler)
+            logger.propagate = False
+
+    def _release_library_logs(self):
+        for name, propagate in self._library_propagate.items():
+            logger = logging.getLogger(name)
+            logger.removeHandler(self._library_handler)
+            logger.propagate = propagate
+        self._library_propagate = {}
 
     def _log_unavailable(self):
         self._verbose = True
@@ -139,6 +179,7 @@ class ProgressPrinter:
         self._printer.close()
 
     def close(self):
+        self._release_library_logs()
         self._printer.close()
         if self._log is not None:
             self._log.close()

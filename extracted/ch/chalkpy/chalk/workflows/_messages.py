@@ -57,6 +57,13 @@ async def wait_for_message(name: str, *, timeout: timedelta | None = None) -> Wo
     waiting is kept, and messages with the same name are returned in the order they arrived.
     Waiting is durable: the run can wait for days, across worker restarts and scale-to-zero.
 
+    A workflow receives messages at any point in its run, including while it awaits a task.
+    To act on a message while a task is still running, start the task with `task.submit(...)`
+    and wait for the message before awaiting the task's handle; a message that arrives while
+    the workflow awaits a task is kept until the workflow asks for it. A `timeout` of zero
+    takes a message that has already arrived and raises `WorkflowMessageTimeoutError`
+    otherwise, without waiting.
+
     Parameters
     ----------
     name
@@ -77,6 +84,21 @@ async def wait_for_message(name: str, *, timeout: timedelta | None = None) -> Wo
     ... async def review_flagged_account(account_id: str) -> str:
     ...     review = await wait_for_message("review", timeout=timedelta(days=2))
     ...     return "approved" if review.payload["approved"] else "rejected"
+
+    Taking a message while a task runs:
+
+    >>> @task
+    ... def score_account(account_id: str) -> float:
+    ...     return 0.5
+    >>> @task
+    ... def notify(account_id: str, note: str) -> None:
+    ...     pass
+    >>> @workflow
+    ... async def score_with_notes(account_id: str) -> float:
+    ...     scoring = score_account.submit(account_id)
+    ...     note = await wait_for_message("note")
+    ...     await notify(account_id, note.payload)
+    ...     return await scoring
     """
     orchestrator = current_orchestrator()
     if orchestrator is None:

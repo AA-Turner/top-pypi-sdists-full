@@ -1,10 +1,10 @@
 [build-system]
 build-backend = "uv_build"
-requires = ["uv-build>=0.12,<0.13"]
+requires = ["uv-build>=0.12,<0.14"]
 
 [project]
 name = "pytest-redis"
-version = "5.0.1"
+version = "5.1.1"
 description = "Redis fixtures and fixture factories for Pytest."
 readme = "README.rst"
 keywords = [
@@ -15,7 +15,7 @@ keywords = [
 ]
 license = "LGPL-3.0-or-later"
 license-files = ["COPYING.lesser"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Web Environment",
@@ -26,11 +26,11 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Software Development :: Testing",
 ]
@@ -52,25 +52,25 @@ async = ["pytest-asyncio>=1.0.0"]
 [project.urls]
 Source = "https://github.com/dbfixtures/pytest-redis"
 "Bug Tracker" = "https://github.com/dbfixtures/pytest-redis/issues"
-Changelog = "https://github.com/dbfixtures/pytest-redis/blob/v5.0.1/CHANGES.rst"
+Changelog = "https://github.com/dbfixtures/pytest-redis/blob/v5.1.1/CHANGES.rst"
 
 [project.entry-points.pytest11]
 pytest_redis = "pytest_redis.plugin"
 
 [dependency-groups]
 dev = [
-    "coverage==7.16.2",
-    "mirakuru==3.0.3",
+    "coverage==7.18.0",
+    "mirakuru==3.1.0",
     "mock==5.2.0",
-    "mypy==2.3.1; implementation_name=='cpython'",
-    "packaging==26.3",
-    "port-for==1.1.0",
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "mypy==2.4.1; implementation_name=='cpython'",
+    "packaging==26.4",
+    "port-for==1.1.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
     "pytest-xdist==3.8.0",
-    "redis==8.1.0",
+    "redis==8.2.0",
     "towncrier==26.9.0",
-    "types-mock==5.2.0.20260518",
+    "types-mock==5.2.0.20261122",
 ]
 release = ["tbump==6.11.0"]
 
@@ -80,6 +80,7 @@ module-root = ""
 source-include = ["CHANGES.rst"]
 
 [tool.ruff]
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
@@ -88,7 +89,13 @@ select = [
     "E",
     "F",
     "FBT",
+    "G",
     "I",
+    "LOG",
+    "PYI",
+    "SIM",
+    "T20",
+    "UP",
 ]
 
 [tool.ruff.lint.pydocstyle]
@@ -103,6 +110,27 @@ table_format = "long"
 sub_table_spacing = """
 
 """
+
+[tool.mypy]
+ignore_missing_imports = false
+follow_imports = "silent"
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_return_any = true
+warn_unreachable = true
+allow_untyped_globals = false
+allow_redefinition = false
+implicit_reexport = false
+strict_equality = true
+pretty = true
+no_implicit_optional = true
+show_error_codes = true
 
 [tool.pytest]
 addopts = [
@@ -136,7 +164,7 @@ message_template = "Release {new_version}"
 tag_template = "v{new_version}"
 
 [tool.tbump.version]
-current = "5.0.1"
+current = "5.1.1"
 regex = '''
   (?P<major>\d+)
   \.

@@ -172,22 +172,10 @@ def deployment_command(
 
 
 @dataclass(frozen=True)
-class Fact:
-    """One fact `deployments show` prints of a row: a stable key, its label and its text."""
-
-    key: str
-    label: str
-    text: str
-
-
-@dataclass(frozen=True)
 class Show:
     """``deploy_base.show``: how `deployments list` and `deployments show` read its rows."""
 
     robot_line: Callable[[dict], str] | None = None
-    # `deployments show`: the facts of a row its shared lines don't say, in order, after the
-    # robot line (None: use the control plane's details rows).
-    facts: Callable[[dict], list[Fact]] | None = None
     # `deployments show`: the rtc line of a row with an RTC method (None: the shared one), or
     # None for a method it can't describe (no line).
     describe_rtc: Callable[[dict], str | None] | None = None
@@ -203,7 +191,6 @@ class Presentation:
 
     robot_line: Callable[[dict], str]
     found_lines: Callable[[dict], list[str]] | None = None
-    facts: Callable[[dict], list[Fact]] | None = None
     describe_rtc: Callable[[dict], str | None] | None = None
     row_steps: Callable[[dict, tuple], tuple] | None = None
     lists_rtc: bool | None = None
@@ -375,7 +362,7 @@ class DeployBase:
         defaults = {
             "create": Create(command, adapter.official if "official" in sources else None),
             "show": Show(
-                robot_line=presentation.robot_line, facts=presentation.facts,
+                robot_line=presentation.robot_line,
                 describe_rtc=presentation.describe_rtc, row_steps=presentation.row_steps,
                 lists_rtc=trained if presentation.lists_rtc is None else presentation.lists_rtc,
             ),

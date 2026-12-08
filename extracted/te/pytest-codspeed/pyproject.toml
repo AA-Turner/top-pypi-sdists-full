@@ -38,6 +38,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+telemetry = [
+    "opentelemetry-sdk>=1.28.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.28.0",
+    "opentelemetry-instrumentation-logging>=0.49b0",
+]
 compat = [
     "pytest-benchmark ~= 5.0.0",
     "pytest-xdist ~= 3.6.1",
@@ -82,7 +87,7 @@ version = { attr = "pytest_codspeed.__version__" }
 
 
 [tool.bumpver]
-current_version = "5.0.4"
+current_version = "5.1.0"
 version_pattern = "MAJOR.MINOR.PATCH[-TAG[NUM]]"
 commit_message = "Release v{new_version} 🚀"
 tag_message = "Release v{new_version} 🚀"
@@ -105,7 +110,7 @@ push = false
 [tool.cibuildwheel]
 build = "cp*{manylinux,macosx}*"
 enable = ["cpython-prerelease"]
-test-extras = ["build", "test", "compat"]
+test-extras = ["build", "test", "compat", "telemetry"]
 test-command = "pytest -v --ignore={project}/tests/benchmarks {project}/tests"
 
 [tool.cibuildwheel.linux]

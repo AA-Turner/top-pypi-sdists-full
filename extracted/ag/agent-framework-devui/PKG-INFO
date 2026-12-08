@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agent-framework-devui
-Version: 1.0.0b261112
+Version: 1.0.0b261208
 Summary: Debug UI for Microsoft Agent Framework with OpenAI-compatible API server.
 Author-email: Microsoft <af-support@microsoft.com>
 Requires-Python: >=3.11
@@ -16,7 +16,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 License-File: LICENSE
-Requires-Dist: agent-framework-core>=1.23.0,<2
+Requires-Dist: agent-framework-core>=1.27.0,<2
 Requires-Dist: openai>=2.45.0,<4
 Requires-Dist: opentelemetry-sdk>=1.39.0,<2
 Requires-Dist: fastapi>=0.115.0,<0.163.0
@@ -408,6 +408,8 @@ Use it only in an isolated loopback development environment.
 - Only loads entities from local directories or in-memory registration
 - No remote code execution capabilities
 - Binds to localhost (127.0.0.1) by default
+- Responses include `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so other sites
+  cannot embed DevUI in a frame (clickjacking protection)
 
 **Best practices:**
 

@@ -6,6 +6,8 @@ import datetime  # noqa: ICN001
 import os
 import sys
 import warnings
+from copy import copy
+from graphlib import TopologicalSorter
 from subprocess import CalledProcessError, check_output
 from typing import TYPE_CHECKING, ClassVar, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -145,6 +147,11 @@ class Version:
 
         self._date = date
         self._version_parser = version_parser
+
+    @property
+    def breaking_changes(self) -> list[str]:
+        """Return breaking change descriptions from all commits in this version."""
+        return [change for commit in self.commits for change in commit.breaking_changes]
 
     @property
     def date(self) -> datetime.date | None:
@@ -289,6 +296,7 @@ class Changelog:
         versioning: Literal["semver", "pep440"] = "semver",
         remote: str | None = None,
         remote_url: str | None = None,
+        types: dict[str, str] | None = None,
     ):
         """Initialization method.
 
@@ -296,6 +304,7 @@ class Changelog:
             repository: The repository (directory) for which to build the changelog.
             provider: The provider to use (github.com, gitlab.com, etc.).
             convention: The commit convention to use (angular, etc.).
+            types: Additional or replacement commit prefixes mapped to section titles.
             parse_provider_refs: Whether to parse provider-specific references in the commit messages.
             parse_trailers: Whether to parse Git trailers in the commit messages.
             sections: The sections to render (features, bug fixes, etc.).
@@ -355,6 +364,10 @@ class Changelog:
             convention = BasicConvention()
         elif not isinstance(convention, CommitConvention) and issubclass(convention, CommitConvention):
             convention = convention()
+        if types:
+            # A supplied convention can be reused by callers for other changelogs.
+            convention = copy(convention)
+            convention.add_types(types)
         self.convention: CommitConvention = convention
         """The commit convention to use."""
 
@@ -399,6 +412,8 @@ class Changelog:
         self.versions_dict = v_dict
         """The dictionary of versions."""
 
+        self._cancel_reverted_commits()
+
         # YORE: Bump 3: Remove block.
         if bump_latest:
             warnings.warn(
@@ -434,8 +449,17 @@ class Changelog:
             remote = self._remote or os.environ.get("GIT_CHANGELOG_REMOTE", "origin")
             git_url = self.run_git("config", "--default", "", "--get", f"remote.{remote}.url")
         git_url = git_url.rstrip("\n")
-        if git_url.startswith("git@"):
+
+        if git_url.startswith(("ssh://", "git+ssh://", "ssh+git://")):
+            # ssh://[user@]host[:port]/path -> https://host/path
+            # The SSH port is dropped: it doesn't apply to the HTTPS web URL.
+            urlparts = urlsplit(git_url)
+            host = urlparts.hostname or ""
+            git_url = urlunsplit(("https", host, urlparts.path, "", ""))
+        elif git_url.startswith("git@"):
+            # scp-like syntax: git@host:path -> https://host/path
             git_url = git_url.replace(":", "/", 1).replace("git@", "https://", 1)
+
         git_url = git_url.removesuffix(".git")
 
         # Remove credentials from the URL.
@@ -458,7 +482,7 @@ class Changelog:
                 return self.run_git("log", "--date=raw", "--format=" + self.FORMAT, self.filter_commits)
             except CalledProcessError as e:
                 raise ValueError(
-                    f"An error ocurred. Maybe the provided git-log revision-range is not valid: '{self.filter_commits}'",
+                    f"An error occurred. Maybe the provided git-log revision-range is not valid: '{self.filter_commits}'",
                 ) from e
 
         # No revision-range provided. Call normally
@@ -569,6 +593,33 @@ class Changelog:
             version.url = self.provider.get_tag_url(tag=commit.version)
         return version
 
+    def _cancel_reverted_commits(self) -> None:
+        """Exclude revert pairs within each version from sections and automatic bumps.
+
+        Keep all commits in the history so tags, parent links, and comparison URLs remain available.
+        """
+        commits = {commit.hash: commit for commit in self.commits}
+        revert_order = TopologicalSorter[str]()
+        for commit in self.commits:
+            if commit.revert_hash and commit.revert_hash in commits:
+                revert_order.add(commit.revert_hash, commit.hash)
+
+        # Process reverts before their targets so reverting a revert restores the original change.
+        # Neither commit dates nor breadth-first version traversal guarantee this order after merges.
+        for commit_hash in revert_order.static_order():
+            commit = commits[commit_hash]
+            if commit.reverted or not commit.revert_hash:
+                continue
+            original = commits.get(commit.revert_hash)
+            if original and not original.reverted and original.version == commit.version:
+                commit.reverted = original.reverted = True
+
+        for version in self.versions_list:
+            for section in version.sections_list:
+                section.commits = [commit for commit in section.commits if not commit.reverted]
+            version.sections_list = [section for section in version.sections_list if section.commits]
+            version.sections_dict = {section.type: section for section in version.sections_list}
+
     def _assign_previous_versions(self, versions_dict: dict[str, Version], previous_versions: dict[str, str]) -> None:
         """Assign each version its previous version and create the compare URL.
 
@@ -606,6 +657,8 @@ class Changelog:
                 # Guess the next version number based on last version and recent commits.
                 version = ""
                 for commit in last_version.commits:
+                    if commit.reverted:
+                        continue
                     if commit.convention["is_major"]:
                         version = "major"
                         break

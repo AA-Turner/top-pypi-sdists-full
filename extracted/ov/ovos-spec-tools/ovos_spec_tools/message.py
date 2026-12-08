@@ -10,14 +10,22 @@ import json
 import logging
 import re
 from copy import deepcopy
+from math import isinf
 from typing import Any, Dict, List, Optional, Union
 
 _log = logging.getLogger(__name__)
 
-__all__ = ["Message", "MalformedMessage", "DEFAULT_SESSION_ID"]
+__all__ = ["Message", "MalformedMessage", "DEFAULT_SESSION_ID", "is_valid_type"]
 
-#: OVOS-MSG-1 §2.1 ``type`` syntax. Lowercase is only RECOMMENDED.
-_TYPE_SYNTAX_RE = re.compile(r"[A-Za-z0-9.:_-]+")
+#: OVOS-MSG-1 §2.1 ``type`` syntax: non-empty segments of ASCII letters,
+#: digits, ``_`` and ``-``, joined by single ``.`` or ``:``. Lowercase is only RECOMMENDED.
+_TYPE_SYNTAX_RE = re.compile(r"[A-Za-z0-9_-]+(?:[.:][A-Za-z0-9_-]+)*")
+
+
+def is_valid_type(msg_type: Any) -> bool:
+    """True when ``msg_type`` is a string that matches the OVOS-MSG-1 §2.1 ``type`` syntax."""
+    return isinstance(msg_type, str) and _TYPE_SYNTAX_RE.fullmatch(msg_type) is not None
+
 
 #: OVOS-MSG-1 §3 routing key: one identifier, a list of them (``destination``
 #: only), or ``None`` for a broadcast (§3.3).
@@ -60,6 +68,34 @@ def _freeze(value: Any) -> Any:
     except TypeError:
         return repr(value)
     return value
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a finite JSON number")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if isinf(value):
+        raise ValueError(f"{text} is not a finite JSON number")
+    return value
+
+
+_FINITE_DECODER = json.JSONDecoder(parse_constant=_reject_constant,
+                                   parse_float=_finite_float)
+
+
+def _loads_finite(payload: Union[str, bytes, bytearray], error: type,
+                  what: str, section: str) -> Any:
+    """``json.loads`` of UTF-8 text or bytes, raising ``error`` for anything that is not finite, valid JSON."""
+    try:
+        if isinstance(payload, (bytes, bytearray)):
+            payload = payload.decode("utf-8")
+        return _FINITE_DECODER.decode(payload)
+    except ValueError as exc:
+        raise error(f"{what} is not valid JSON ({section}): {exc}") from exc
+    except RecursionError as exc:
+        raise error(f"{what} is nested too deeply ({section})") from exc
 
 
 class MalformedMessage(ValueError, AssertionError):
@@ -143,20 +179,15 @@ class Message:
         """The Message as one JSON object string (OVOS-MSG-1 §6).
 
         Raises:
-            MalformedMessage: ``msg_type`` is empty or breaks the §2.1 syntax
-                (§7 producer rule).
+            MalformedMessage: ``msg_type`` breaks the §2.1 syntax (§7
+                producer rule), an empty ``type`` included.
             ValueError: ``data`` or ``context`` holds a non-finite number (§6).
         """
-        if not self.msg_type:
+        if not is_valid_type(self.msg_type):
             raise MalformedMessage(
-                "cannot serialize a Message with an empty 'type' — §2.1/§7 "
-                "require a producer to emit a non-empty topic; derive a real "
-                "topic via forward()/reply() before serializing")
-        if not _TYPE_SYNTAX_RE.fullmatch(self.msg_type):
-            raise MalformedMessage(
-                f"'type' {self.msg_type!r} violates OVOS-MSG-1 §2.1 syntax — a "
-                "topic may contain only ASCII letters, digits, '.', ':', '_', "
-                "'-' and no whitespace")
+                f"'type' {self.msg_type!r} violates OVOS-MSG-1 §2.1 syntax: "
+                "non-empty segments of ASCII letters, digits, '_' and '-', "
+                "joined by single '.' or ':'")
         return json.dumps(
             {"type": self.msg_type,
              "data": self._to_jsonable(self.data),
@@ -169,19 +200,17 @@ class Message:
                     ) -> Message:
         """Build a ``cls`` from JSON text, UTF-8 bytes or a parsed dict (OVOS-MSG-1 §6).
 
+        Text and bytes must be finite JSON: ``NaN``, ``Infinity``, ``-Infinity``,
+        a number that overflows to infinity and bytes that are not UTF-8 are
+        rejected. A parsed dict is not checked for numbers.
+
         Raises MalformedMessage for invalid JSON, a root that is not an object,
-        a missing ``type``, or a ``data`` / ``context`` that is not an object
+        a missing ``type``, a ``type`` that breaks the §2.1 syntax, or a ``data`` / ``context`` that is not an object
         (§7). An absent or null ``data`` / ``context`` is ``{}``. Unknown
         top-level keys are ignored (§2).
         """
-        if isinstance(payload, (bytes, bytearray)):
-            payload = payload.decode("utf-8")
-        if isinstance(payload, str):
-            try:
-                obj = json.loads(payload)
-            except json.JSONDecodeError as exc:
-                raise MalformedMessage(
-                    f"payload is not valid JSON: {exc}") from exc
+        if isinstance(payload, (str, bytes, bytearray)):
+            obj = _loads_finite(payload, MalformedMessage, "payload", "§6")
         else:
             obj = payload
         if not isinstance(obj, dict):
@@ -189,6 +218,11 @@ class Message:
                 "Message payload must be a JSON object (§2)")
         if "type" not in obj:
             raise MalformedMessage("missing required key 'type' (§2)")
+        if not is_valid_type(obj["type"]):
+            raise MalformedMessage(
+                f"'type' {obj['type']!r} violates OVOS-MSG-1 §2.1 syntax: "
+                "non-empty segments of ASCII letters, digits, '_' and '-', "
+                "joined by single '.' or ':'")
         for key in ("data", "context"):
             if key in obj and obj[key] is not None \
                     and not isinstance(obj[key], dict):

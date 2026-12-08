@@ -2,10 +2,18 @@
 refused, in plain lines."""
 
 from __future__ import annotations
+import errno
+import os
 import threading
+import uuid
+from collections import Counter
+from pathlib import Path
 from typing import Any
+from ...foundation.compat.compat import StrEnum
+from ...foundation.durable.durable import AppendLockBusy
 from ...foundation.request_identity.surface import Surface
 from ...foundation.safe_warn import safe_warn as _diagnostics
+from .. import errors
 from .journal.journal import Journal
 from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField
@@ -27,6 +35,99 @@ _CALLER_REFUSALS = {
     "invalid_request": "dead_lettered_invalid_request",
     "in_trash": "dead_lettered_in_trash",
 }
+
+
+class DropCause(StrEnum):
+    """Why a write never reached the outbox: `sdk.delivery.summary.dropped_by_cause`'s keys (alerts 12-07 T3)."""
+
+    APPEND_LOCK_BUSY = "append_lock_busy"
+    BACKLOG_FULL = "backlog_full"
+    OUT_OF_SPACE = "out_of_space"
+    STATE_DIR_UNWRITABLE = "state_dir_unwritable"
+    UNINSTALLED = "uninstalled"
+    OTHER = "other"
+
+
+#: `_say_team_slowed`'s claim-and-say, one step across threads and clients; held for no file read.
+_SLOWED_LOCK = threading.Lock()
+#: The queues this process already said were slowed: two clients of one queue say it once.
+_SLOWED_SAID: set[str] = set()
+
+
+def _reset_slowed_lock() -> None:
+    """A forked child's lock: one held by another thread at the fork is never released there."""
+    global _SLOWED_LOCK
+    _SLOWED_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_slowed_lock)
+
+#: The notice when the server slows the team's metric writes (`errors.TeamWriteSlowedError`, team-metric-guard O5).
+SLOWED_WORDS = (
+    "Probe is slowing this team's metric writes (it holds a very large amount of metric data); points will wait "
+    "and may be dropped if logging stays this fast"
+)
+
+
+def is_team_slowed(status: dict) -> bool:
+    """Whether the last drain pass of this queue (or a delivery queue it folds in) was told to slow down."""
+    marker = f"{errors.TeamWriteSlowedError.__name__}:"
+    return any(
+        str(status.get(field) or "").startswith(marker)
+        for field in (StatusField.LAST_ERROR, StatusField.DELIVERY_LAST_ERROR)
+    )
+
+
+#: Each cause in plain words, for the summary's `cause` the Data-loss alert shows (never the slug).
+DROP_WORDS = {
+    DropCause.APPEND_LOCK_BUSY: "another process held the local queue's lock too long",
+    DropCause.BACKLOG_FULL: "the local queue was full",
+    DropCause.OUT_OF_SPACE: "the disk was full",
+    DropCause.STATE_DIR_UNWRITABLE: "Probe's local folder could not be written",
+    DropCause.UNINSTALLED: "Probe was uninstalled while the run was writing",
+    DropCause.OTHER: "the local queue raised an unexpected error",
+}
+
+
+def get_drop_words(dropped_by_cause: dict[str, int]) -> str | None:
+    """`412 writes dropped: the local queue was full`, the most frequent cause first, at most two."""
+    ranked = sorted(dropped_by_cause.items(), key=lambda item: (-item[1], item[0]))[:2]
+    words = [
+        f"{n:,} {'write' if n == 1 else 'writes'} dropped: {DROP_WORDS.get(cause, DROP_WORDS[DropCause.OTHER])}"
+        for cause, n in ranked
+    ]
+    return "; ".join(words) or None
+
+
+_OUT_OF_SPACE = {code for code in (errno.ENOSPC, getattr(errno, "EDQUOT", None)) if code is not None}
+_UNWRITABLE = {errno.EACCES, errno.EROFS, errno.EPERM}
+
+
+def get_drop_cause(error: BaseException) -> DropCause:
+    """The cause of one drop, from what the outbox raised (`OutboxFull` says "outbox full" or "low disk")."""
+    from .journal.headroom import OutboxFull
+
+    if isinstance(error, AppendLockBusy):
+        return DropCause.APPEND_LOCK_BUSY
+    if isinstance(error, OutboxFull):
+        return DropCause.OUT_OF_SPACE if str(error).startswith("low disk") else DropCause.BACKLOG_FULL
+    code = getattr(error, "errno", None)
+    if code in _OUT_OF_SPACE:
+        return DropCause.OUT_OF_SPACE
+    if code == errno.ENOENT and "uninstalled" in str(error):  # `append._refuse_after_removal`
+        return DropCause.UNINSTALLED
+    if code in _UNWRITABLE:
+        return DropCause.STATE_DIR_UNWRITABLE
+    return DropCause.OTHER
+
+
+def _get_run_id(run_ref: object) -> str | None:
+    """A run ref as a run id, or None: only an id goes on the summary, never a name."""
+    try:
+        return str(uuid.UUID(str(run_ref)))
+    except ValueError:
+        return None
 
 
 def _age_seconds(stamp: object) -> int | None:
@@ -83,6 +184,9 @@ class DeliveryNoticesMixin:
         self._auth_seen = self._auth_blocked_since(status)
         self._auth_block_started(self._auth_seen)
         self._pending_seen = int(status.get(StatusField.PENDING) or 0)
+        #: The queues' slow-down marks now: an older one is not news; a newer one is said once (`_say_team_slowed`).
+        self._slowed_seen = self._load_slowed_marks()
+        self._has_said_slowed = False
         self._delivered_seen = self._own_delivered()
         # Plan 1.12: what this process's delivery report counts, and what its
         # last report already said (the report carries deltas).
@@ -94,6 +198,10 @@ class DeliveryNoticesMixin:
         self._dead_lettered_caller = dict.fromkeys(_CALLER_REFUSALS, 0)
         #: Each of those by cause (`dead_letters.get_cause_key`), sent capped (B3).
         self._dead_lettered_by_cause: dict[str, int] = {}
+        #: Drops by `DropCause` and by run id, and dead letters by run id: the summary names a run and a cause.
+        self._dropped_by_cause: Counter[str] = Counter()
+        self._dropped_by_run: Counter[str] = Counter()
+        self._lost_by_run: Counter[str] = Counter()
         self._last_status: dict = {}
         self._reported: dict = {}
         self._reported_at = self._notice_polled_at
@@ -155,6 +263,34 @@ class DeliveryNoticesMixin:
         for flag in _CALLER_REFUSALS:
             self._dead_lettered_caller[flag] += bool(entry.get(flag))
         count_cause(self.__dict__.setdefault("_dead_lettered_by_cause", {}), entry)
+        self._count_lost_run(entry.get("run_ref"))
+
+    def _count_drop_cause(self, cause: DropCause, run_ref: object) -> None:
+        """One write dropped before the outbox, by cause and run (alerts 12-07 T3)."""
+        self.__dict__.setdefault("_dropped_by_cause", Counter())[str(cause)] += 1
+        self._count_lost_run(run_ref, "_dropped_by_run")
+
+    def _count_lost_run(self, run_ref: object, counter: str = "_lost_by_run") -> None:
+        """A drop counts on its own (`_dropped_by_run`), so the summary's run is the one its drop `cause` is about."""
+        run_id = _get_run_id(run_ref)
+        if run_id is not None:
+            self.__dict__.setdefault(counter, Counter())[run_id] += 1
+
+    def _record_set_aside(self, entry: dict, method: str, path: str) -> None:
+        """A write this process set aside itself (`QueuedSink.set_aside`): lost until a person retries it,
+        so counted as a dead letter now, and not again when the poll reads its letter. Said with what to
+        do in the notice's own fix (`SET_ASIDE`); the detail is only which write, so no cut drops it."""
+        try:
+            self.__dict__.setdefault("_set_aside_ids", set()).add(str(entry.get("op_id")))
+            self._count_dead_letter(entry)
+            notices = self._notices
+            notices.note(
+                notices.SET_ASIDE,
+                "{n} of this process's writes may already be in Probe and were kept, not resent",
+                detail=f"op {entry.get('op_id')}: {method} {path}"[:200],
+            )
+        except Exception:  # noqa: BLE001 -- a notice may never break a write
+            pass
 
     def _record_refused_write(self, op: dict, exc: BaseException) -> None:
         """A write the journal refused for good before queueing it (`errors.ForeignRunWrite`): lost
@@ -191,7 +327,8 @@ class DeliveryNoticesMixin:
             # A letter sent again by itself and refused again (`auto_retries.RETRIED_KEY`) was
             # counted when it first failed: not this process's loss again, yet it still accounts
             # for its own place in the failed count (`unnamed`).
-            fresh = [e for e in new if not e.get("retried")]
+            set_aside = getattr(self, "_set_aside_ids", ())
+            fresh = [e for e in new if not e.get("retried") and str(e.get("op_id")) not in set_aside]
             self._dead_seen = {str(e.get("op_id")) for e in recent}
             mine = [e for e in fresh if e.get("run_ref") in self._my_runs]
             for entry in mine:
@@ -255,12 +392,61 @@ class DeliveryNoticesMixin:
                         f"{pending} write(s) are queued and the oldest has waited "
                         f"{int(waited // 60)} min: the server is not taking them",
                     )
+            self._say_team_slowed(status)
             # Points the drain recorded as ignored (steps already written with other values), once per key.
             warn_recorded_ignored(self.journal.dir, self._my_runs)
             if not force and now - self._reported_at >= self.DELIVERY_REPORT_SECONDS:
                 self._report_delivery()
         except Exception:  # noqa: BLE001 -- a notice may never break a write
             pass
+
+    def _load_slowed_marks(self) -> tuple[str | None, ...]:
+        """This client's queue's slow-down mark and its delivery queue's (`ops.slowed_mark`)."""
+        from .ops.ops import DELIVERY_NAMESPACE
+        from .ops.slowed_mark import load_slowed_mark
+
+        try:
+            root = Path(self.journal.dir)
+        except Exception:  # noqa: BLE001 -- a client without a journal (a test double)
+            return ()
+        return (load_slowed_mark(root), load_slowed_mark(root / DELIVERY_NAMESPACE))
+
+    def _say_team_slowed(self, status: dict | None = None) -> None:
+        """Say once, in this process, that the server slows the team's metric writes (team-metric-guard O5). From
+        every poll, and from each progress tick of a waiting close and its end (`DeliveryWaiter.on_poll`): logging
+        has stopped by then. ``status``: the poll's folded read, so a poll that finds nothing reads no more.
+        Never raises."""
+        if getattr(self, "_drains_by_hand", False) or self.__dict__.get("_has_said_slowed"):
+            return
+        try:
+            claim = self._get_slowed_claim(status)
+            if claim is None:
+                return
+            # Claim and say in one step, the flag last: a waiting close returns only once it is said.
+            with _SLOWED_LOCK:
+                if self.__dict__.get("_has_said_slowed"):
+                    return
+                if claim not in _SLOWED_SAID:  # else another client of this process said it for this queue
+                    _SLOWED_SAID.add(claim)
+                    self._notices.note(self._notices.SLOWED, SLOWED_WORDS)
+                self._has_said_slowed = True
+        except Exception:  # noqa: BLE001 -- a notice may never break a write
+            pass
+
+    def _get_slowed_claim(self, folded: dict | None) -> str | None:
+        """This client's queue when it was slowed since the client started: a mark that changed (a mark is only
+        ever rewritten by a 429), or its last pass's error; None otherwise. Never another credential's."""
+        root = str(self.journal.dir)
+        seen = (*(self.__dict__.get("_slowed_seen") or ()), None, None)
+        for mark, was in zip(self._load_slowed_marks(), seen):
+            if mark is not None and mark != was:
+                return root
+        if folded is not None and not is_team_slowed(folded):
+            return None  # folded in every queue's error: not slowed here either
+        status = Journal.read_status(self.journal.dir, credential_queues=False) or {}
+        if is_team_slowed(status):
+            return root
+        return None
 
     def _report_delivery(self, *, final: bool = False) -> None:
         """Send this process's delivery counts since its last report (plan 1.12): counts only, never a
@@ -298,12 +484,24 @@ class DeliveryNoticesMixin:
             by_cause = cap_causes({
                 key: n - int(reported_causes.get(key, 0)) for key, n in causes.items()
             })
+            drops = Counter(dict(getattr(self, "_dropped_by_cause", {})))
+            dropped_by_cause = drops - Counter(self._reported.get("dropped_by_cause") or {})
+            lost_runs = Counter(dict(getattr(self, "_lost_by_run", {})))
+            dropped_runs = Counter(dict(getattr(self, "_dropped_by_run", {})))
+            # The run beside `cause`: a dropping run when any dropped (`cause` is about drops), else a dead letter's.
+            lost_now = (dropped_runs - Counter(self._reported.get("dropped_by_run") or {})) or (
+                lost_runs - Counter(self._reported.get("lost_by_run") or {})
+            )
             if not final and not any(delta.values()):
                 return
             props: dict[str, Any] = {
                 **delta,
                 "dead_lettered_by_status": by_status or None,
                 "dead_lettered_by_cause": by_cause,
+                "dropped_by_cause": dict(dropped_by_cause) or None,
+                "cause": get_drop_words(dropped_by_cause),
+                # The run that lost the most writes since the last report: the loss alert names it.
+                "run_id": max(lost_now, key=lambda run: (lost_now[run], run)) if lost_now else None,
                 "pending": int(status.get(StatusField.PENDING) or 0),
                 "oldest_pending_s": _age_seconds(status.get(StatusField.OLDEST_PENDING)),
                 "auth_blocked_s": _age_seconds(
@@ -316,6 +514,9 @@ class DeliveryNoticesMixin:
                 **counts,
                 "dead_lettered_by_status": statuses,
                 "dead_lettered_by_cause": causes,
+                "dropped_by_cause": drops,
+                "lost_by_run": lost_runs,
+                "dropped_by_run": dropped_runs,
             }
             self._reported_at = now
             base_url = self.settings.base_url

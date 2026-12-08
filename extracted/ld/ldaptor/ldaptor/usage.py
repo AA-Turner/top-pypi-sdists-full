@@ -1,6 +1,7 @@
 """
 Command line argument/options available to various ldaptor tools.
 """
+
 from twisted.python import usage, reflect
 from twisted.python.usage import UsageError
 from ldaptor.protocols import pureldap
@@ -89,7 +90,7 @@ class Options_scope:
         try:
             scope = getattr(pureldap, "LDAP_SCOPE_" + scope)
         except AttributeError:
-            raise usage.UsageError("bad scope: {}".format(scope))
+            raise usage.UsageError(f"bad scope: {scope}")
         self.opts["scope"] = scope
 
 

@@ -72,21 +72,21 @@ class TestLDIFParsing(unittest.TestCase):
         ):
             proto.lineReceived(line.encode("ascii"))
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 2)
+        self.assertEqual(len(proto.listOfCompleted), 2)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"aValue"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"bValue"], [b"c"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"a", b"b"])
+        self.assertEqual(o[b"aValue"], [b"a", b"b"])
+        self.assertEqual(o[b"bValue"], [b"c"])
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"c"])
-        self.failUnlessEqual(o[b"aValue"], [b" FOO!", b"b"])
-        self.failUnlessEqual(o[b"bValue"], [b"C"])
+        self.assertEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"c"])
+        self.assertEqual(o[b"aValue"], [b" FOO!", b"b"])
+        self.assertEqual(o[b"bValue"], [b"C"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testSplitLines(self):
         """
@@ -104,40 +104,38 @@ class TestLDIFParsing(unittest.TestCase):
         ):
             proto.lineReceived(line.encode("ascii"))
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 1)
+        self.assertEqual(len(proto.listOfCompleted), 1)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"a", b"b"])
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"a", b"b"])
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testCaseInsensitiveDN(self):
         """
         DN is case insensitive.
         """
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""version: 1
+        proto.dataReceived(b"""version: 1
 dN: cn=foo, dc=example, dc=com
 cn: foo
 
 DN: cn=bar, dc=example, dc=com
 cn: bar
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 2)
-
-        o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"foo"])
+        self.assertEqual(len(proto.listOfCompleted), 2)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"bar"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"foo"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        o = proto.listOfCompleted.pop(0)
+        self.assertEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"bar"])
+
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testCaseInsensitiveAttributeTypes(self):
         """
@@ -145,8 +143,7 @@ cn: bar
         values are case sensitives.
         """
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""\
+        proto.dataReceived(b"""\
 dn: cn=foo,dc=example,dc=com
 objectClass: a
 obJeCtClass: b
@@ -154,23 +151,21 @@ cn: foo
 avalue: a
 aValUe: B
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 1)
+        self.assertEqual(len(proto.listOfCompleted), 1)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"CN"], [b"foo"])
-        self.failUnlessEqual(o[b"aValue"], [b"a", b"B"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"a", b"b"])
+        self.assertEqual(o[b"CN"], [b"foo"])
+        self.assertEqual(o[b"aValue"], [b"a", b"B"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testVersion1(self):
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""\
+        proto.dataReceived(b"""\
 version: 1
 dn: cn=foo,dc=example,dc=com
 objectClass: a
@@ -179,16 +174,15 @@ aValue: a
 aValue: b
 bValue: c
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 1)
+        self.assertEqual(len(proto.listOfCompleted), 1)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"aValue"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"bValue"], [b"c"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"a", b"b"])
+        self.assertEqual(o[b"aValue"], [b"a", b"b"])
+        self.assertEqual(o[b"bValue"], [b"c"])
 
     def testVersionInvalid(self):
         proto = LDIFDriver()
@@ -226,8 +220,7 @@ bValue: c
 
     def testNoSpaces(self):
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""\
+        proto.dataReceived(b"""\
 dn:cn=foo,dc=example,dc=com
 objectClass:a
 obJeCtClass:b
@@ -235,23 +228,21 @@ cn:foo
 avalue:a
 aValUe:b
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 1)
+        self.assertEqual(len(proto.listOfCompleted), 1)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"objectClass"], [b"a", b"b"])
-        self.failUnlessEqual(o[b"CN"], [b"foo"])
-        self.failUnlessEqual(o[b"aValue"], [b"a", b"b"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"objectClass"], [b"a", b"b"])
+        self.assertEqual(o[b"CN"], [b"foo"])
+        self.assertEqual(o[b"aValue"], [b"a", b"b"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testTruncatedFailure(self):
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""\
+        proto.dataReceived(b"""\
 version: 1
 dn: cn=foo,dc=example,dc=com
 objectClass: a
@@ -259,10 +250,9 @@ objectClass: b
 aValue: a
 aValue: b
 bValue: c
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 0)
+        self.assertEqual(len(proto.listOfCompleted), 0)
 
         self.assertRaises(ldifprotocol.LDIFTruncatedError, proto.connectionLost)
 
@@ -271,8 +261,7 @@ bValue: c
         Comments can be placed anywhere.
         """
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""# One comment here.
+        proto.dataReceived(b"""# One comment here.
 version: 1
 # After comment.
 dn: cn=foo, dc=example, dc=com
@@ -283,28 +272,26 @@ cn: foo
 dn: cn=bar, dc=example, dc=com
 cn: bar
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 2)
-
-        o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"foo"])
+        self.assertEqual(len(proto.listOfCompleted), 2)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"bar"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"foo"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        o = proto.listOfCompleted.pop(0)
+        self.assertEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"bar"])
+
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testMoreEmptyLinesBetweenEntries(self):
         """
         It accept multiple lines between entries.
         """
         proto = LDIFDriver()
-        proto.dataReceived(
-            b"""version: 1
+        proto.dataReceived(b"""version: 1
 dn: cn=foo, dc=example, dc=com
 cn: foo
 
@@ -313,20 +300,19 @@ cn: foo
 dn: cn=bar, dc=example, dc=com
 cn: bar
 
-"""
-        )
+""")
 
-        self.failUnlessEqual(len(proto.listOfCompleted), 2)
-
-        o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"foo"])
+        self.assertEqual(len(proto.listOfCompleted), 2)
 
         o = proto.listOfCompleted.pop(0)
-        self.failUnlessEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
-        self.failUnlessEqual(o[b"CN"], [b"bar"])
+        self.assertEqual(o.dn.getText(), "cn=foo,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"foo"])
 
-        self.failUnlessEqual(proto.listOfCompleted, [])
+        o = proto.listOfCompleted.pop(0)
+        self.assertEqual(o.dn.getText(), "cn=bar,dc=example,dc=com")
+        self.assertEqual(o[b"CN"], [b"bar"])
+
+        self.assertEqual(proto.listOfCompleted, [])
 
     def testStartWithSpace(self):
         """
@@ -335,16 +321,14 @@ cn: bar
         """
         proto = LDIFDriver()
         with self.assertRaises(ldifprotocol.LDIFEntryStartsWithSpaceError):
-            proto.dataReceived(
-                b"""version: 1
+            proto.dataReceived(b"""version: 1
 dn: cn=foo, dc=example, dc=com
 cn: foo
 
  dn: cn=bar, dc=example, dc=com
 cn: bar
 
-"""
-            )
+""")
 
     def testEntryStartWithoutDN(self):
         """
@@ -352,13 +336,11 @@ cn: bar
         """
         proto = LDIFDriver()
         with self.assertRaises(ldifprotocol.LDIFEntryStartsWithNonDNError):
-            proto.dataReceived(
-                b"""version: 1
+            proto.dataReceived(b"""version: 1
 cn: cn=foo, dc=example, dc=com
 other: foo
 
-"""
-            )
+""")
 
     def testAttributeValueFromURL(self):
         """
@@ -366,13 +348,11 @@ other: foo
         """
         proto = LDIFDriver()
         with self.assertRaises(NotImplementedError):
-            proto.dataReceived(
-                b"""version: 1
+            proto.dataReceived(b"""version: 1
 dn: cn=foo, dc=example, dc=com
 cn:< file:///path/to/data 
 
-"""
-            )
+""")
 
 
 class RFC2849_Examples(unittest.TestCase):
@@ -500,20 +480,20 @@ description:: V2hhdCBhIGNhcmVmdWwgcmVhZGVyIHlvdSBhcmUhICBUaGlzIHZhbHVlIGlzIGJhc2
             proto = LDIFDriver()
             proto.dataReceived(data)
 
-            self.failUnlessEqual(len(proto.listOfCompleted), len(expected))
+            self.assertEqual(len(proto.listOfCompleted), len(expected))
 
             for dn, attr in expected:
                 o = proto.listOfCompleted.pop(0)
-                self.failUnlessEqual(o.dn, distinguishedname.DistinguishedName(dn))
+                self.assertEqual(o.dn, distinguishedname.DistinguishedName(dn))
 
                 got = {x.lower() for x in o.keys()}
                 want = {x.lower() for x in attr.keys()}
-                self.failUnlessEqual(got, want)
+                self.assertEqual(got, want)
 
                 for k, v in attr.items():
-                    self.failUnlessEqual(o[k], v)
+                    self.assertEqual(o[k], v)
 
-            self.failUnlessEqual(proto.listOfCompleted, [])
+            self.assertEqual(proto.listOfCompleted, [])
 
 
 """

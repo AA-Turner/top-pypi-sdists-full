@@ -16,6 +16,8 @@ from chalk._gen.chalk.server.v1.environment_pb2 import (
     DeleteSelfSignupTeamResponse,
     DiscoverEnvironmentBucketsRequest,
     DiscoverEnvironmentBucketsResponse,
+    ProbeCloudStorageRequest,
+    ProbeCloudStorageResponse,
     SelfServiceCreateTeamAndEnvironmentRequest,
     SelfServiceCreateTeamAndEnvironmentResponse,
     SetDefaultEnvironmentRequest,
@@ -72,6 +74,11 @@ class EnvironmentServiceStub:
         DiscoverEnvironmentBucketsRequest,
         DiscoverEnvironmentBucketsResponse,
     ]
+    ProbeCloudStorage: UnaryUnaryMultiCallable[
+        ProbeCloudStorageRequest,
+        ProbeCloudStorageResponse,
+    ]
+    """Uploads, reads back, and deletes a temporary object, so Connect accepts only POST."""
 
 class EnvironmentServiceServicer(metaclass=ABCMeta):
     """Note that the RPCs in this service supersede those in the team service for environments."""
@@ -128,5 +135,12 @@ class EnvironmentServiceServicer(metaclass=ABCMeta):
         request: DiscoverEnvironmentBucketsRequest,
         context: ServicerContext,
     ) -> DiscoverEnvironmentBucketsResponse: ...
+    @abstractmethod
+    def ProbeCloudStorage(
+        self,
+        request: ProbeCloudStorageRequest,
+        context: ServicerContext,
+    ) -> ProbeCloudStorageResponse:
+        """Uploads, reads back, and deletes a temporary object, so Connect accepts only POST."""
 
 def add_EnvironmentServiceServicer_to_server(servicer: EnvironmentServiceServicer, server: Server) -> None: ...

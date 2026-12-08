@@ -22,6 +22,7 @@ def win_install() -> tuple:
     runs it as an interpreter would (desktop.as_module)."""
     from . import sandbox_win
     return ('-m', 'taskuary.sandbox_win', *sandbox_win.prepare())
+STEP = 'Agent sandbox'                 # the wall's step in Setup (firstrun.RAIL)
 WAITING: set = set()                   # tasks whose start waits for the wall (general.queue_retry): tried again once it is set up
 
 def cli_env() -> dict:
@@ -79,15 +80,16 @@ def _mcp(src: Path, dst: Path):
     _put(dst, json.dumps({**(d if isinstance(d, dict) else {}), 'mcpServers': his}, indent=2))
 
 _TABLE = re.compile(r'^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$')
-_ELEVATED = re.compile(r'''^\s*sandbox\s*=\s*["']elevated["']''')
+_SANDBOX = re.compile(r'^\s*sandbox\s*=')
 _STORE = re.compile(r'^\s*cli_auth_credentials_store\s*=')
 def codex_config(text: str) -> str:
-    """His config.toml as the agents' Codex reads it: without `[windows] sandbox = "elevated"` (that setup is his account's, not the agents'),
+    """His config.toml as the agents' Codex reads it: without his `[windows] sandbox` (the wall is the agents' sandbox, and with none of its own
+    Codex asks for every command - agenttools.codex_args; his elevated setup is his account's, not the agents', anyway),
     and its sign-in kept as a file in its own home (cli_auth_credentials_store), which the walled agent can read where a keychain is walled off."""
     out, table = [], None
     for l in text.splitlines():
         if (m := _TABLE.match(l)): table = m[1].strip().strip('"\'')
-        elif table == 'windows' and _ELEVATED.match(l): continue
+        elif table == 'windows' and _SANDBOX.match(l): continue
         elif table is None and _STORE.match(l): continue
         out.append(l)
     return '\n'.join(['cli_auth_credentials_store = "file"', *out]) + '\n'
@@ -159,6 +161,7 @@ def card() -> dict:
     "The AI CLI agents card's one line about the wall, and its press ('Set up' or none). Reads only."
     if not sandbox.platform(): return {'walled': False, 'line': sandbox.why_not(), 'press': ''}
     if (why := sandbox.why_not()): return {'walled': False, 'line': why, 'press': 'Set up'}
+    if (b := sandbox.building()): return {'walled': False, 'line': b, 'press': ''}
     b = broken()
     return {'walled': True, 'press': '', 'broken': b,
             'line': 'agents are walled in' + (f" - these MCP servers of yours may not work inside it: {', '.join(b)}" if b else '')}
@@ -188,12 +191,20 @@ def set_up(store=None) -> dict:
     sandbox.agent_home().mkdir(parents=True, exist_ok=True); sync()
     if p == 'win' and (why := _elevate(win_install())): return {**card(), 'error': why}
     if (why := sandbox.why_not()): return {**card(), 'error': why}
-    if store is not None:
+    if store is not None: build(store)
+    return card()
+
+def build(store):
+    """The wall put on his folders in the background where it is missing (at Set up and at every launch), then the folders he let agents into
+    opened again (a user made anew is a new SID) and every start that waited for it tried."""
+    if not _acl(): return
+    from . import sandbox_win
+    def after():
         for f, w in folders(store).items():
             try: _open(f, w == 'write')
             except OSError as e: logger.warning(f'the wall was not opened again for {f} - {e}')
         ready_again(store)
-    return card()
+    sandbox_win.build(then=after)
 
 def main() -> int:
     """`Taskuary.exe -m taskuary.sandboxsetup`: the installer's last step (installer/taskuary.iss) - Set up, where the wall is not up yet. Always
@@ -256,9 +267,13 @@ def take_back(store, key: dict, actor: str = 'owner') -> bool:
 def held(e) -> str:
     "The one line for a start that waits for the wall (sandbox.WallError behind `e`) - '' for any other failure."
     from .general import _chain
-    from .words import noun
     w = next((str(x).rstrip('.') for x in _chain(e) if isinstance(x, sandbox.WallError)), None)
-    return f"{w[:1].upper()}{w[1:]} - press Set up on {noun('cli_agents')}: the agent starts once its wall is up" if w else ''
+    if w and sandbox.building(): return f"{w[:1].upper()}{w[1:]} - the agent starts by itself once it is done"
+    return f"{w[:1].upper()}{w[1:]} - press Set up on Setup's {STEP} step: the agent starts once its wall is up" if w else ''
+
+def waits() -> bool:
+    "Does every agent start here wait for Setup's Agent sandbox step now? (a wall can be built here, and is not up)"
+    return sandbox.on() and bool(sandbox.why_not())
 
 def ready_again(store):
     "The wall is up: every start that waited for it is tried at once (the start queue's own row, general.queue_retry)."

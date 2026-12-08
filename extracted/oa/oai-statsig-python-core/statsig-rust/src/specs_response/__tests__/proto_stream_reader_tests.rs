@@ -135,6 +135,16 @@ fn test_reading_statsig_zstd_delta_data() {
 }
 
 #[test]
+fn eof_validation_rejects_bytes_after_the_brotli_stream() {
+    let mut bytes = create_test_proto_data(vec!["done"]);
+    bytes.push(0xff);
+    let mut data = ResponseData::from_bytes(bytes);
+    let mut reader = ProtoStreamReader::new(&mut data);
+    reader.read_next_delimited_proto().unwrap();
+    assert!(reader.validate_eof().is_err());
+}
+
+#[test]
 fn test_multiple_consecutive_messages() {
     let test_data = create_test_proto_data(vec!["msg1", "msg2", "msg3"]);
     let mut data = ResponseData::from_bytes(test_data);

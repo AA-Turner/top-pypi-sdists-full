@@ -146,6 +146,7 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
                 RunChange::Finished {
                     outcome: RunOutcome::Success,
                     reason: "staging completed".into(),
+                    reason_code: None,
                     exit_code: Some(0),
                 },
             ] {
@@ -222,7 +223,7 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
             advance_groups(store, &lease, (&limits, scope))
                 .await
                 .expect("propagate cancellation");
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             assert_eq!(
                 runs.iter()
                     .find(|run| run.run_id == request.run_id)
@@ -263,6 +264,7 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
                     change: RunChange::Finished {
                         outcome: RunOutcome::Cancelled,
                         reason: "worker confirmed its executor stopped".into(),
+                        reason_code: None,
                         exit_code: Some(143),
                     },
                 },
@@ -289,7 +291,10 @@ fn given_a_pinned_group_when_redeployed_and_cancelled_then_children_keep_scope_a
                     .await
                     .expect("retry group completion");
             }
-            let runs = list_runs(store, scope, 100).await.expect("completed runs");
+            let runs = list_runs(store, scope, 100)
+                .await
+                .expect("completed runs")
+                .runs;
             assert_eq!(
                 runs.iter()
                     .find(|run| run.run_id == request.run_id)
@@ -398,7 +403,7 @@ fn given_opposing_parent_and_child_limits_when_advancing_groups_then_both_groups
                     .await
                     .expect("advance groups");
             }
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             assert_eq!(runs.len(), 4, "{}", test_case.description);
             assert_eq!(
                 runs.iter()
@@ -434,7 +439,10 @@ fn given_opposing_parent_and_child_limits_when_advancing_groups_then_both_groups
                     .await
                     .expect("retry independent of run-id ordering");
             }
-            let runs = list_runs(store, scope, 100).await.expect("completed runs");
+            let runs = list_runs(store, scope, 100)
+                .await
+                .expect("completed runs")
+                .runs;
             assert!(
                 runs.iter().all(|run| run.status == RunStatus::Success),
                 "{runs:?}"
@@ -651,7 +659,7 @@ fn given_group_members_with_different_audit_settings_when_run_then_each_keeps_it
                 "{}: each member runs with its own settings and the group's full refresh",
                 test_case.description
             );
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             let parent = runs
                 .iter()
                 .find(|run| run.run_id == request.run_id)

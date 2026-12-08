@@ -116,8 +116,15 @@ class C2CCommands:
             **self._target(route),
         }, "generation_restart_ack")
 
-    def call(self, operator_name: str, method: str, *args, **kwargs):
-        if not self.can_reach(operator_name):
+    def call(
+        self,
+        operator_name: str,
+        method: str,
+        *args,
+        c2c_route: list[str] | None = None,
+        **kwargs,
+    ):
+        if c2c_route is None and not self.can_reach(operator_name):
             return None
         result = None
         result_received = False
@@ -127,6 +134,7 @@ class C2CCommands:
             "method": method,
             "args": list(args),
             "kwargs": kwargs,
+            **self._target(c2c_route),
         }, {"call_end", "call_error"}):
             if event.get("type") == "log":
                 output_event(event)

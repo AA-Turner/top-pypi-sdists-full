@@ -1,5 +1,6 @@
 #include "../std_include.hpp"
 #include "../emulator_utils.hpp"
+#include "../cpu_context.hpp"
 #include "../syscall_utils.hpp"
 #include "../devices/named_pipe.hpp"
 #include "../module/module_mapping.hpp"
@@ -586,6 +587,32 @@ namespace sogen
                             [&](EmulatorTraits<Emu64>::ULONG_PTR& peb32) { peb32 = managed->compatibility_environment; });
                     }
 
+                    if (info_class == ProcessCommandLineInformation)
+                    {
+                        if (managed->command_line.empty())
+                        {
+                            return STATUS_NOT_FOUND;
+                        }
+
+                        const auto length = static_cast<USHORT>(managed->command_line.size() * sizeof(char16_t));
+                        const auto max_length = static_cast<USHORT>(length + sizeof(char16_t));
+                        const auto required_length = static_cast<uint32_t>(max_length + sizeof(UNICODE_STRING<EmulatorTraits<Emu64>>));
+                        if (return_length)
+                        {
+                            return_length.write(required_length);
+                        }
+                        if (process_information_length < required_length)
+                        {
+                            return STATUS_INFO_LENGTH_MISMATCH;
+                        }
+
+                        const auto buffer_start = process_information + sizeof(UNICODE_STRING<EmulatorTraits<Emu64>>);
+                        c.emu.write_memory(process_information, UNICODE_STRING<EmulatorTraits<Emu64>>{
+                                                                    .Length = length, .MaximumLength = max_length, .Buffer = buffer_start});
+                        c.emu.write_memory(buffer_start, managed->command_line.c_str(), max_length);
+                        return STATUS_SUCCESS;
+                    }
+
                     if (info_class == ProcessTimes)
                     {
                         return handle_query<KERNEL_USER_TIMES>(c.emu, process_information, process_information_length, return_length,
@@ -736,7 +763,7 @@ namespace sogen
                 const emulator_object<PROCESS_MITIGATION_POLICY> policy_obj{c.emu, process_information};
                 const auto policy = policy_obj.read();
 
-                if (policy != ProcessDynamicCodePolicy && policy != ProcessChildProcessPolicy)
+                if (policy != ProcessDynamicCodePolicy && policy != ProcessChildProcessPolicy && policy != ProcessUserShadowStackPolicy)
                 {
                     return STATUS_NOT_SUPPORTED;
                 }
@@ -1182,6 +1209,26 @@ namespace sogen
 
             if (!c.proc.is_current_process_handle(process_handle))
             {
+                // kernelbase enables UAC virtualization on a legacy image's child. NtSetInformationToken already
+                // accepts this flag; Sogen does not model UAC redirection.
+                if (info_class == ProcessTokenVirtualizationEnabled)
+                {
+                    if (!c.proc.processes.get(process_handle))
+                    {
+                        return STATUS_INVALID_HANDLE;
+                    }
+                    if (process_information_length != sizeof(ULONG))
+                    {
+                        return STATUS_INFO_LENGTH_MISMATCH;
+                    }
+                    ULONG enabled{};
+                    if (!c.emu.try_read_memory(process_information, &enabled, sizeof(enabled)))
+                    {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                    return STATUS_SUCCESS;
+                }
+
                 return STATUS_NOT_SUPPORTED;
             }
 
@@ -1357,17 +1404,29 @@ namespace sogen
 
             if (info_class == ProcessInstrumentationCallback)
             {
-                if (process_information_length != sizeof(PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION))
+                // x64 Windows also takes the bare callback pointer, the form it accepted before the structure existed.
+                uint64_t callback{};
+                if (process_information_length == sizeof(PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION))
+                {
+                    callback = c.emu.read_memory<PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION>(process_information).Callback;
+                }
+                else if (process_information_length == sizeof(callback))
+                {
+                    callback = c.emu.read_memory<uint64_t>(process_information);
+                }
+                else
                 {
                     return STATUS_BUFFER_OVERFLOW;
                 }
 
-                PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION info;
+                if (cpu_context::canonical_address(callback) != callback)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
 
-                c.emu.read_memory(process_information, &info, sizeof(PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION));
                 c.win_emu.callbacks.on_suspicious_activity("Setting ProcessInstrumentationCallback");
 
-                c.proc.instrumentation_callback = info.Callback;
+                c.proc.instrumentation_callback = callback;
 
                 return STATUS_SUCCESS;
             }

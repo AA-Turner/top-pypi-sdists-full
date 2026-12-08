@@ -196,6 +196,7 @@ def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = N
     from ..drain.lanes import _multipart_pending_count
 
     uploads = _multipart_pending_count(journal)
+    from ...journal.spill.spill import count_orphans
     from ..held import has_due_held
 
     if (
@@ -206,6 +207,8 @@ def maybe_spawn(directory: str | None = None, *, credential_env: dict | None = N
         and not journal.recovery_file.exists()
         # A write set aside after its run stalled is let out hourly by a worker (R9).
         and not has_due_held(journal.dir)
+        # Writes a busy lock spilled, given up by a close (T20): only a drain lands them.
+        and not count_orphans(journal.dir)
     ) or status.get(StatusField.PAUSED):
         return child_spawned
     if _auth_block_is_fresh(status.get(StatusField.AUTH_BLOCKED_SINCE)) and not waiting:

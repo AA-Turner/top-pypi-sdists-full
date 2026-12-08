@@ -275,6 +275,11 @@ class BuilderServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetServiceProbeDefaultsRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetServiceProbeDefaultsResponse.FromString,
         )
+        self.ListSqlResourceGroups = channel.unary_unary(
+            "/chalk.server.v1.BuilderService/ListSqlResourceGroups",
+            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsResponse.FromString,
+        )
         self.GetAvailableChalkMachineTypes = channel.unary_unary(
             "/chalk.server.v1.BuilderService/GetAvailableChalkMachineTypes",
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetAvailableChalkMachineTypesRequest.SerializeToString,
@@ -389,6 +394,11 @@ class BuilderServiceStub(object):
             "/chalk.server.v1.BuilderService/DeleteTelemetryDeployment",
             request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentResponse.FromString,
+        )
+        self.SetTelemetryDeploymentManagementMode = channel.unary_unary(
+            "/chalk.server.v1.BuilderService/SetTelemetryDeploymentManagementMode",
+            request_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeResponse.FromString,
         )
         self.MigrateTelemetryDeployment = channel.unary_unary(
             "/chalk.server.v1.BuilderService/MigrateTelemetryDeployment",
@@ -784,6 +794,12 @@ class BuilderServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def ListSqlResourceGroups(self, request, context):
+        """Lists every resource group in the authenticated environment with effective SQL sizing."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
     def GetAvailableChalkMachineTypes(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -924,6 +940,14 @@ class BuilderServiceServicer(object):
 
     def DeleteTelemetryDeployment(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def SetTelemetryDeploymentManagementMode(self, request, context):
+        """Records a telemetry deployment's management mode. It takes effect on the
+        deployment's next telemetry deploy.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -1257,6 +1281,11 @@ def add_BuilderServiceServicer_to_server(servicer, server):
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetServiceProbeDefaultsRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetServiceProbeDefaultsResponse.SerializeToString,
         ),
+        "ListSqlResourceGroups": grpc.unary_unary_rpc_method_handler(
+            servicer.ListSqlResourceGroups,
+            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsResponse.SerializeToString,
+        ),
         "GetAvailableChalkMachineTypes": grpc.unary_unary_rpc_method_handler(
             servicer.GetAvailableChalkMachineTypes,
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.GetAvailableChalkMachineTypesRequest.FromString,
@@ -1371,6 +1400,11 @@ def add_BuilderServiceServicer_to_server(servicer, server):
             servicer.DeleteTelemetryDeployment,
             request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentResponse.SerializeToString,
+        ),
+        "SetTelemetryDeploymentManagementMode": grpc.unary_unary_rpc_method_handler(
+            servicer.SetTelemetryDeploymentManagementMode,
+            request_deserializer=chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeResponse.SerializeToString,
         ),
         "MigrateTelemetryDeployment": grpc.unary_unary_rpc_method_handler(
             servicer.MigrateTelemetryDeployment,
@@ -2945,6 +2979,35 @@ class BuilderService(object):
         )
 
     @staticmethod
+    def ListSqlResourceGroups(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.BuilderService/ListSqlResourceGroups",
+            chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_builder__pb2.ListSqlResourceGroupsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
     def GetAvailableChalkMachineTypes(
         request,
         target,
@@ -3601,6 +3664,35 @@ class BuilderService(object):
             "/chalk.server.v1.BuilderService/DeleteTelemetryDeployment",
             chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_builder__pb2.DeleteTelemetryDeploymentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def SetTelemetryDeploymentManagementMode(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.BuilderService/SetTelemetryDeploymentManagementMode",
+            chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_builder__pb2.SetTelemetryDeploymentManagementModeResponse.FromString,
             options,
             channel_credentials,
             insecure,

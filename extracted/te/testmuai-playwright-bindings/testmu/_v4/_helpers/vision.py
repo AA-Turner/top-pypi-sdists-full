@@ -739,7 +739,7 @@ _V3_STR_FIELDS = (
 
 async def _capture_screenshot_b64(page) -> str:
     """Base64 PNG of the page via the page's perception backend
-    (``_capture_screenshot_b64_cdp`` on Chromium, ``page.screenshot`` on Firefox)."""
+    (``_capture_screenshot_b64_cdp`` on Chromium, ``page.screenshot`` on Firefox/WebKit)."""
     from testmu._v4._helpers._perception import perception_for
     return await perception_for(page).screenshot_b64()
 
@@ -766,7 +766,7 @@ async def _capture_screenshot_b64_cdp(page) -> str:
 
 async def _capture_full_page_screenshot_b64(page) -> str:
     """Base64 PNG of the page (full page) via the page's perception backend
-    (``_capture_full_page_screenshot_b64_cdp`` on Chromium, ``page.screenshot`` on Firefox)."""
+    (``_capture_full_page_screenshot_b64_cdp`` on Chromium, ``page.screenshot`` on Firefox/WebKit)."""
     from testmu._v4._helpers._perception import perception_for
     return await perception_for(page).screenshot_b64(full_page=True)
 

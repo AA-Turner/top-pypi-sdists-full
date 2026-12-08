@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: buildkite-test-collector
-Version: 1.10.0
+Version: 1.10.1
 Summary: Buildkite Test Engine collector
 Project-URL: Homepage, https://github.com/buildkite/test-collector-python
 Author-email: Buildkite <support@buildkite.com>
@@ -43,6 +43,8 @@ The official Python adapter for [Buildkite Test Engine](https://buildkite.com/pl
 
 
 ## 👉 Installing
+
+See a [working pytest example](https://github.com/buildkite/bktest-examples/tree/main/pytest-collector#readme).
 
 1. [Create a test suite](https://buildkite.com/docs/test-engine), and copy the API token that it gives you.
 
@@ -96,6 +98,8 @@ Uploads sharing a key within a suite are grouped into one run. A custom key can
 lose automatic Buildkite build association, but the build URL remains independent.
 
 ## 🏷️ Filtering Tests by Tags
+
+See a [working pytest tag filtering example](https://github.com/buildkite/bktest-examples/tree/main/pytest-tag-filters#readme).
 
 You can filter which tests to run based on execution tags using the `--tag-filters` option.
 
@@ -181,10 +185,12 @@ Run metadata overrides are listed [above](#-run-metadata-overrides) and apply to
 
 ## 🔭 OpenTelemetry submission (experimental)
 
+See a [working pytest OpenTelemetry example](https://github.com/buildkite/bktest-examples/tree/main/pytest-otel#readme).
+
 The collector can send each test to Test Engine as an OpenTelemetry `test.execution` span over OTLP instead of the JSON upload, with your tests' own OpenTelemetry spans nested under it. Install the optional dependencies and switch it on:
 
 ```sh
-pip install "buildkite-test-collector[otel]==1.10.0"
+pip install "buildkite-test-collector[otel]==1.10.1"
 BUILDKITE_ANALYTICS_OTEL_ENABLED=true pytest
 ```
 

@@ -169,7 +169,7 @@ class ClientMethods(ABC):
     ) -> add_entity_comment_t.Data:
         """Adds a comment to an entity, creating the entity's comment thread when one does not exist yet. Watchers of the entity and of its comment thread are notified. Comments are not idempotent: each call adds a new comment.
 
-        :param entity_identifier: Identifier of the entity to add the comment to
+        :param entity_identifier: Identifier of the entity to add the comment to. The comment anchors on this entity: a `notebook_cell` identifier anchors it on that notebook cell, and a `notebook` identifier anchors it on the whole notebook. The comment listing reports both anchors in `core_comment_notebookId`.
         :param content: The text content of the comment
         """
         args = add_entity_comment_t.Arguments(
@@ -216,7 +216,7 @@ class ClientMethods(ABC):
         contents: list[add_notebook_content_t.InputContent],
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> add_notebook_content_t.Data:
-        """Appends content cells to an existing notebook. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). Supports multiple content types: markdown text, HTML text, tables with styled cells, chemical structures (SMILES, Ketcher, MOL 2000/3000, RXN, SDF, CDX), equations, file attachments, images, and reaction tables with reactants/products/catalysts/solvents. Currently only supports appending to the first page of the notebook. To replace the first page, call clear_notebook_content first, then this endpoint.
+        """Appends content cells to an existing notebook. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). Supports multiple content types: markdown text, HTML text, tables with styled cells, chemical structures (SMILES, Ketcher, MOL 2000/3000, RXN, SDF, CDX), equations, file attachments, images, and reaction tables with reactants/products/catalysts/solvents. Appends the content to the first page of the notebook, or inserts it after a cell of the notebook, such as a placeholder cell of a report. To replace the first page, call clear_notebook_content first, then this endpoint.
 
         :param notebook_key: Key of the notebook to add the content to
         :param location: The location to add the content to in the notebook
@@ -1011,7 +1011,7 @@ class ClientMethods(ABC):
         :param columns: The columns to include in the results
         :param filters: Structured filters to apply to the listing, represented by a FilterNode object. Filters can include date-time ranges.
         :param sort: The columns to order the rows by. Each later column orders the rows that have equal values in the earlier columns. Rows with equal values in every sort column come back in ascending entity id order. If not provided, rows are ordered by entity id. Sort columns count toward the column limits.
-        :param limit: The number of entries to return. If not provided, defaults to 100. Note a maximum of 100 entries can be returned.
+        :param limit: The number of entries to return, from 1 to 100. If not provided, defaults to 100. For bulk reads, use export_listing, which exports every matching row in one asynchronous job.
         :param offset: The number of entries to skip for pagination
         """
         args = fetch_listing_t.Arguments(
@@ -2560,7 +2560,7 @@ class ClientMethods(ABC):
         job: submit_async_job_t.MlJobRequest,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> submit_async_job_t.Data:
-        """Submits a machine learning job. Returns an async_job_id immediately. The job itself takes minutes, so read the async_job entity's status field until it is no longer queued or in progress. Suggest, analyze, and screening jobs require an ML training license. Model exports require an ML license.
+        """Submits a machine learning job. Returns an async_job_id immediately. The job itself takes minutes, so poll entity/external_get_entities_data with entity_type async_job and the async_job_id, and read the core_async_job_status field value until it is no longer queued or in progress. Suggest, analyze, and screening jobs require an ML training license. Model exports require an ML license.
 
         """
         args = submit_async_job_t.Arguments(
@@ -2612,7 +2612,7 @@ class ClientMethods(ABC):
         entity_identifier: entity_t.EntityIdentifier | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> transition_entity_phase_t.Data:
-        """Transitions an entity from one workflow phase to another. Fails if no valid transition exists between the specified phases, or if multiple transitions exist for the same phase pair.
+        """Transitions an entity from one workflow phase to another. For a phase pair, the call first matches a transition from the requested from phase. If none matches, it uses a transition with no from phase when the requested from phase belongs to the requested to phase workflow or the empty workflow. The call returns an expected HTTP 422 error when no transition or more than one transition matches. It also fails when the entity is not in the requested from phase or is already in the requested to phase.
 
         :param entity: Entity to transition. If entity_identifier is provided, this should be omitted.
         :param entity_identifier: Identifier of the entity to transition. If entity is provided, this should be omitted.

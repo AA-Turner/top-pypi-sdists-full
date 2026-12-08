@@ -8220,6 +8220,19 @@ def register_generated_tools(mcp, _get_client):
         On Reddit, `size` is the lower bound of Reddit's matched-users range, and `status` is `too_small`
         while the list has matched fewer than 1,000 people.
 
+        On Google Ads, every user list the account can change has an `id`, also a list made in Google Ads.
+        The first listing stores it in Zernio, so GET, PUT and DELETE /v1/ads/audiences/{audienceId} take it.
+
+        `platformAudienceId` is the Google list id, the id campaign targeting takes (`audienceInclude`,
+        `audienceExclude`), and those routes take it too.
+
+        A list Google keeps read-only (a Google system list, or a list another account shares with this one)
+        has `id: null`.
+
+        The exception is a list Zernio stored under another ad account of the same connection
+        (made under a manager and shared into this customer): it has that row's `id`, and a write through it
+        changes the list in ...
+
         Platforms (the platform parameter takes): facebook, instagram, googleads, tiktok, tiktokads, pinterest, linkedin, linkedinads, twitter, xads, redditads, snapchatads, microsoftads
 
         Args:
@@ -8293,12 +8306,12 @@ def register_generated_tools(mcp, _get_client):
 
         Shows a custom audience's details, including its latest data from the ad platform when available.
 
-        Returns the local audience record and fresh data from Meta (if available).
+        Returns the Zernio audience record and fresh data from the ad platform where Zernio reads it (Meta, Google Ads, Microsoft Ads and Snapchat).
 
         Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
-            audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences), not the platform segment id. (required)"""
+            audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences). For a Google Ads user list, its Google list id (`platformAudienceId`, the id campaign targeting takes) works too, once GET /v1/ads/audiences has listed its ad account. (required)"""
         client = _get_client()
         try:
             response = client.ad_audiences.get_ad_audience(audience_id=audience_id)
@@ -8320,31 +8333,45 @@ def register_generated_tools(mcp, _get_client):
         name: str | None = None,
         description: str | None = None,
         spec: dict[str, Any] | None = None,
+        url_contains: list[str] | str | None = None,
+        retention_days: int | None = None,
+        combined_list_rules: list[dict[str, Any]] | None = None,
     ) -> str:
         """Update an audience
 
-        Renames or redescribes an audience, or replaces a saved targeting audience's rules; platform audience rules cannot change.
+            Renames or redescribes an audience, replaces a saved targeting audience's rules, or changes the rules of a Google Ads website or combined list.
 
-        ### `saved_targeting` audiences
+            ### `saved_targeting` audiences
 
-        They accept `name`, `description`, and `spec`. `spec` is a full replacement (no merge), Zernio-only, with no platform call.
+            They accept `name`, `description`, and `spec`. `spec` is a full replacement (no merge), Zernio-only, with no platform call.
 
-        Ads already created from a saved_targeting audience are unaffected: they snapshot the targeting at creation.
+            Ads already created from a saved_targeting audience are unaffected: they snapshot the targeting at creation.
 
-        ### Platform audiences (uploaded/website/lookalike)
+            ### Platform audiences (uploaded/website/lookalike)
 
-        - They accept `name` and `description` only, updated on the platform first and then mirrored locally.
-        - Their rules are immutable, so `spec` returns 400 for them.
-        - Platform audience updates are Meta-only for now (other platforms return 501).
+            - They accept `name` and `description`, updated on the platform first and then mirrored locally.
+            - `spec` returns 400 for them. Google Ads website and combined lists take their own rule fields (below).
+            - Meta and Google Ads update them; other platforms return 501.
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x
+            ### Google Ads user lists
 
-        Args:
-            audience_id: (required)
-            stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
-            name
-            description
-            spec: Full replacement for the stored targeting spec. Object with keys: userOs (list of string) - Meta only. Operating systems and version ranges, such as iOS_ver_14.0_and_above or Android. Emitted as user_os. May also be supplied inside targeting.; userDevice (list of string) - Meta only. Device models such as iPhone. Emitted as user_device. May also be supplied inside targeting.; countries (list of string) - ISO 3166-1 alpha-2 country codes (e.g. ['US']). On Google only ISO codes are accepted: a Google geo target id goes in regions, cities, zips or metros as { key ...; regions (list of any) - Region/state targeting. `key` is the platform location ID from /v1/ads/targeting/search?dimension=geo&geoType=region. An entry may also be that id as a plain ...; cities (list of any) - City targeting. Optional `radius` + `distanceUnit` extend beyond the city limits; both must be set together or both omitted. `radius` is only honoured on ...; zips (list of objects with keys key, name) - Postal/ZIP targeting. `key` is the platform's postal location ID (e.g. Meta `US:94304`). Supported on Meta, Google, TikTok, Pinterest, X.; metros (list of objects with keys key, name) - DMA / metro-area targeting. `key` is the platform's metro ID (e.g. Meta `DMA:807`).; countryGroups (list of string) - Meta only. Continents and trade blocs (`geo_locations.country_groups`), for targeting a whole region without listing its countries. Combines with `countries` ...; places (list of objects with keys key) - Meta only. Named points of interest to target. `key` from /v1/ads/targeting/search.; neighborhoods (list of objects with keys key) - Meta only. Named neighbourhood areas to target. `key` from /v1/ads/targeting/search.; customLocations (list of objects with keys latitude, longitude, radius, distanceUnit, name, address) - Point-radius (lat/lng) targeting (Meta custom_locations / Google proximity). Honoured on Meta and Google; ignored on platforms without radius support.; excludedLocations (object with keys countries, countryGroups, regions, cities, zips, places, neighborhoods, customLocations) - Geo to exclude from the audience. Mirrors the inclusion geo shape. - Meta (excluded_geo_locations): excluded cities can carry a radius catchment, and excluded ...; ageMin (integer) - Minimum age. - Applied on Meta, TikTok, Pinterest, LinkedIn, X and Google Search/Display (Google excludes the age ranges outside the request). - Rejected with ...; ageMax (integer) - Maximum age. Same per-platform application and clamping as ageMin.; gender (one of: all, male, female) - Restrict by gender. 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, LinkedIn, X, Reddit and Google Search/Display (Google excludes the ...; incomeTier (one of: top_5, top_10, top_10_25, top_25_50) - Normalized household-income tier (ZIP/percentile based). Meta and TikTok express all four. Google maps only `top_10` (its INCOME_RANGE_90_UP); other tiers on ...; languages (list of string) - Language codes restricting the audience by language. Applied on Meta, Google, TikTok, LinkedIn, X, Pinterest and Reddit; rejected with 400 on OpenAI. A code ...; interests (list of objects with keys id, name) - Interest entities from /v1/ads/targeting/search?dimension=interest. Each carries the platform's opaque id. - Google: applied as ad-group interest criteria ...; behaviors (list of objects with keys id, name) - Behaviour entities from /v1/ads/targeting/search?dimension=behavior (Meta, TikTok and LinkedIn). **On TikTok** they target people who, in the picked ...; workPositions (list of objects with keys id, name) - Meta only. Job title entities from /v1/ads/targeting/search?dimension=workPosition. Not interchangeable with the LinkedIn `jobTitles` URN fragments.; workEmployers (list of objects with keys id, name) - Meta only. Employer entities from /v1/ads/targeting/search?dimension=workEmployer.; workIndustries (list of objects with keys id, name) - Meta only. Work-industry entities from /v1/ads/targeting/search?dimension=workIndustry. Not interchangeable with the LinkedIn `industries` URN fragments.; industries (list of string) - LinkedIn B2B only. Industry URN id fragments, or the full urn:li:industry:* URN from /v1/ads/targeting/search?dimension=industry.; companySizes (list of string) - LinkedIn B2B only. Single-letter size codes (A to I), or the full urn:li:staffCountRange:* URN from /v1/ads/targeting/search?dimension=companySize.; seniorities (list of string) - LinkedIn B2B only. Seniority URN id fragments, or the full urn:li:seniority:* URN from /v1/ads/targeting/search?dimension=seniority.; jobFunctions (list of string) - LinkedIn B2B only. Function URN id fragments, or the full urn:li:function:* URN from /v1/ads/targeting/search?dimension=jobFunction.; jobTitles (list of string) - LinkedIn B2B only. Job title id fragments, or the full urn:li:title:* URN from /v1/ads/targeting/search?dimension=jobTitle. Values are ORed. Cannot be ...; skills (list of string) - LinkedIn B2B only. Member skills (e.g. Python, Recruiting): skill URN id fragments, or the full urn:li:skill:* URN from ...; audienceInclude (list of string) - Platform audience IDs to include, as returned by GET /v1/ads/audiences: - Meta: custom audience ids. - TikTok: audience ids. - Pinterest: customer list ids. - ...; audienceExclude (list of string) - Platform audience IDs to exclude; same ID formats as audienceInclude. Not supported on OpenAI (400).; communities (list of string) - Reddit only (400 elsewhere). Subreddits to target, by name, with or without the `r/` prefix (e.g. `['marketing', 'r/startups']`), as returned by ...; excludedCommunities (list of string) - Reddit only (400 elsewhere). Subreddits to exclude, named like `communities`.; conversationKeywords (list of string) - Reddit only (400 elsewhere). Keywords that place the ad in Reddit conversations about them, as returned by ...; excludedConversationKeywords (list of string) - Reddit only (400 elsewhere). Conversation keywords to keep the ad away from."""
+            - A list made in Google Ads is updated the same way: list its ad account (GET /v1/ads/audiences) and send its `id` or its Google list id.
+            - A name another list of the account already uses returns 400 on `name`.
+            - A list Google keeps ...
+
+            Platforms: meta, google, tiktok, linkedin, pinterest, x
+
+            Args:
+                audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences). For a Google Ads user list, its Google list id (`platformAudienceId`, the id campaign targeting takes) works too, once GET /v1/ads/audiences has listed its ad account. (required)
+                stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
+                name
+                description
+                spec: Full replacement for the stored targeting spec. Object with keys: userOs (list of string) - Meta only. Operating systems and version ranges, such as iOS_ver_14.0_and_above or Android. Emitted as user_os. May also be supplied inside targeting.; userDevice (list of string) - Meta only. Device models such as iPhone. Emitted as user_device. May also be supplied inside targeting.; countries (list of string) - ISO 3166-1 alpha-2 country codes (e.g. ['US']). On Google only ISO codes are accepted: a Google geo target id goes in regions, cities, zips or metros as { key ...; regions (list of any) - Region/state targeting. `key` is the platform location ID from /v1/ads/targeting/search?dimension=geo&geoType=region. An entry may also be that id as a plain ...; cities (list of any) - City targeting. Optional `radius` + `distanceUnit` extend beyond the city limits; both must be set together or both omitted. `radius` is only honoured on ...; zips (list of objects with keys key, name) - Postal/ZIP targeting. `key` is the platform's postal location ID (e.g. Meta `US:94304`). Supported on Meta, Google, TikTok, Pinterest, X.; metros (list of objects with keys key, name) - DMA / metro-area targeting. `key` is the platform's metro ID (e.g. Meta `DMA:807`).; countryGroups (list of string) - Meta only. Continents and trade blocs (`geo_locations.country_groups`), for targeting a whole region without listing its countries. Combines with `countries` ...; places (list of objects with keys key) - Meta only. Named points of interest to target. `key` from /v1/ads/targeting/search.; neighborhoods (list of objects with keys key) - Meta only. Named neighbourhood areas to target. `key` from /v1/ads/targeting/search.; customLocations (list of objects with keys latitude, longitude, radius, distanceUnit, name, address) - Point-radius (lat/lng) targeting (Meta custom_locations / Google proximity). Honoured on Meta and Google; ignored on platforms without radius support.; excludedLocations (object with keys countries, countryGroups, regions, cities, zips, places, neighborhoods, customLocations) - Geo to exclude from the audience. Mirrors the inclusion geo shape. - Meta (excluded_geo_locations): excluded cities can carry a radius catchment, and excluded ...; ageMin (integer) - Minimum age. - Applied on Meta, TikTok, Pinterest, LinkedIn, X and Google Search/Display (Google excludes the age ranges outside the request). - Rejected with ...; ageMax (integer) - Maximum age. Same per-platform application and clamping as ageMin.; gender (one of: all, male, female) - Restrict by gender. 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, LinkedIn, X, Reddit and Google Search/Display (Google excludes the ...; incomeTier (one of: top_5, top_10, top_10_25, top_25_50) - Normalized household-income tier (ZIP/percentile based). Meta and TikTok express all four. Google maps only `top_10` (its INCOME_RANGE_90_UP); other tiers on ...; languages (list of string) - Language codes restricting the audience by language. Applied on Meta, Google, TikTok, LinkedIn, X, Pinterest and Reddit; rejected with 400 on OpenAI. A code ...; interests (list of objects with keys id, name) - Interest entities from /v1/ads/targeting/search?dimension=interest. Each carries the platform's opaque id. - Google: applied as ad-group interest criteria ...; behaviors (list of objects with keys id, name) - Behaviour entities from /v1/ads/targeting/search?dimension=behavior (Meta, TikTok and LinkedIn). **On TikTok** they target people who, in the picked ...; workPositions (list of objects with keys id, name) - Meta only. Job title entities from /v1/ads/targeting/search?dimension=workPosition. Not interchangeable with the LinkedIn `jobTitles` URN fragments.; workEmployers (list of objects with keys id, name) - Meta only. Employer entities from /v1/ads/targeting/search?dimension=workEmployer.; workIndustries (list of objects with keys id, name) - Meta only. Work-industry entities from /v1/ads/targeting/search?dimension=workIndustry. Not interchangeable with the LinkedIn `industries` URN fragments.; industries (list of string) - LinkedIn B2B only. Industry URN id fragments, or the full urn:li:industry:* URN from /v1/ads/targeting/search?dimension=industry.; companySizes (list of string) - LinkedIn B2B only. Single-letter size codes (A to I), or the full urn:li:staffCountRange:* URN from /v1/ads/targeting/search?dimension=companySize.; seniorities (list of string) - LinkedIn B2B only. Seniority URN id fragments, or the full urn:li:seniority:* URN from /v1/ads/targeting/search?dimension=seniority.; jobFunctions (list of string) - LinkedIn B2B only. Function URN id fragments, or the full urn:li:function:* URN from /v1/ads/targeting/search?dimension=jobFunction.; jobTitles (list of string) - LinkedIn B2B only. Job title id fragments, or the full urn:li:title:* URN from /v1/ads/targeting/search?dimension=jobTitle. Values are ORed. Cannot be ...; skills (list of string) - LinkedIn B2B only. Member skills (e.g. Python, Recruiting): skill URN id fragments, or the full urn:li:skill:* URN from ...; audienceInclude (list of string) - Platform audience IDs to include, as returned by GET /v1/ads/audiences: - Meta: custom audience ids. - TikTok: audience ids. - Pinterest: customer list ids. - ...; audienceExclude (list of string) - Platform audience IDs to exclude; same ID formats as audienceInclude. Not supported on OpenAI (400).; communities (list of string) - Reddit only (400 elsewhere). Subreddits to target, by name, with or without the `r/` prefix (e.g. `['marketing', 'r/startups']`), as returned by ...; excludedCommunities (list of string) - Reddit only (400 elsewhere). Subreddits to exclude, named like `communities`.; conversationKeywords (list of string) - Reddit only (400 elsewhere). Keywords that place the ad in Reddit conversations about them, as returned by ...; excludedConversationKeywords (list of string) - Reddit only (400 elsewhere). Conversation keywords to keep the ad away from.
+                url_contains: Google Ads website (rule-based) lists only. The full new set of URL rules: a visitor of a page whose URL contains any one of them joins. [] or null makes it all visitors. Omit it to keep the rules.
+                retention_days: Google Ads website (rule-based) lists only, 1 to 540. How many days a visitor stays in the list. Omit it or send null to keep the window.
+
+        An audience read with GET can be sent back as the body: its stored value, sent with name or description, is ignored as before unless it is a new window of a Google website list.
+                combined_list_rules: Google Ads combined (logical) lists only. The full new set of rules; a person who matches every rule is a member. To take a list out, send the rules without it. Each item is an object with keys: operator (one of: any, all, none; required) - any: a member of at least one list. all: a member of every list. none: a member of none of them.; userListIds (list of string, required) - Google Ads user list ids."""
         client = _get_client()
         try:
             response = client.ad_audiences.update_ad_audience(
@@ -8353,6 +8380,9 @@ def register_generated_tools(mcp, _get_client):
                 name=name,
                 description=description,
                 spec=spec,
+                url_contains=url_contains,
+                retention_days=retention_days,
+                combined_list_rules=combined_list_rules,
             )
             return _format_response(response)
         except Exception as e:
@@ -8381,17 +8411,17 @@ def register_generated_tools(mcp, _get_client):
         - Archived (how those platforms remove them): Pinterest audiences and LinkedIn `website_retargeting` segments.
         - Local only: `saved_targeting` audiences exist only on Zernio, so only the local record is removed.
 
-        Google Ads does not allow removing lookalike lists through its API, so those return 422 `FEATURE_NOT_AVAILABLE`.
+        Google Ads does not allow removing lookalike lists through its API, so those return 422 `FEATURE_NOT_AVAILABLE`. A list Google keeps read-only (a Google system list, or a list another account shares with this one) returns the same 422.
 
-        ### Failures and retries
+        A Google list made in Google Ads is deleted the same way: list its ad account (GET /v1/ads/audiences) and send its `id` or its Google list id.
 
-        If the platform refuses, the error is returned and the Zernio record is kept, so a retry is safe. An audience the platform no longer has counts as removed.
+        With `stage: true`, the staged change shows the audience's live name, so the person who confirms sees ...
 
         Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
-            audience_id: (required)"""
+            audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences). For a Google Ads user list, its Google list id (`platformAudienceId`, the id campaign targeting takes) works too, once GET /v1/ads/audiences has listed its ad account. (required)"""
         client = _get_client()
         try:
             response = client.ad_audiences.delete_ad_audience(
@@ -10850,7 +10880,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Read a Google campaign's device, location, excluded location, and language targe",
+            title="Read a Google campaign's device, location, excluded location, language, and user",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
@@ -10859,9 +10889,9 @@ def register_generated_tools(mcp, _get_client):
     def ad_campaigns_get_campaign_targeting(
         campaign_id: str, platform: Literal["google"] | None = None
     ) -> str:
-        """Read a Google campaign's device, location, excluded location, and language targeting
+        """Read a Google campaign's device, location, excluded location, language, and user list targeting
 
-        Shows a Google campaign's device, location, excluded location and language targeting so you can build an editor for it.
+        Shows a Google campaign's device, location, excluded location, language and user list targeting, with its audience mode, so you can build an editor for it.
 
         Google Ads compliance requires geo, language, budget, and bidding targeting set at creation to stay editable afterwards. This reads the campaign state so an integrator can build an editor around it.
 
@@ -10879,9 +10909,7 @@ def register_generated_tools(mcp, _get_client):
 
         ### Locations
 
-        `excludedLocations` lists the campaign's negative location criteria (the places it never serves in).
-
-        `locations` still lists every location ...
+        `excludedLocations` lists the campaign's negative location criteria (the places it never serves in). ...
 
         Platforms: google
 
@@ -10899,7 +10927,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Edit a Google campaign's device, location, excluded location, language, or user ",
+            title="Edit a Google campaign's device, location, excluded location, language, user lis",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
@@ -10911,20 +10939,20 @@ def register_generated_tools(mcp, _get_client):
         targeting: dict[str, Any] | None,
         stage: bool | None = None,
     ) -> str:
-        """Edit a Google campaign's device, location, excluded location, language, or user list targeting
+        """Edit a Google campaign's device, location, excluded location, language, user list, or audience mode targeting
 
-        Changes a Google campaign's device, location, excluded location, language or user list targeting after it was created. Google only; every other platform returns 501.
+        Changes a Google campaign's device, location, excluded location, language or user list targeting, or its audience mode, after it was created. Google only; every other platform returns 501.
 
         Google Ads compliance row M.10: geo and language targeting set at creation must stay editable afterwards.
 
-        Send at least one of `devices`, `locations`, `excludedLocations`, `languages`, `locationTargetingType`, `audienceInclude`, `audienceExclude`. Each provided field REPLACES that field's existing criteria on the campaign (a full set, not a delta). Fields left out of the body are untouched.
+        Send at least one of `devices`, `locations`, `excludedLocations`, `languages`, `locationTargetingType`, `audienceInclude`, `audienceExclude`, `audienceMode`. Each provided field REPLACES that field's existing criteria on the campaign (a full set, not a delta). Fields left out of the body are untouched.
 
         ### Fields
 
         - `devices`: the full set of device bid modifiers. A supported device you leave out is switched off with a bid modifier of 0, since Google cannot remove a device criterion. A device the campaign's channel does not carry, and a set that switches every device off, both return 422.
         - `locations`: see below.
         - `excludedLocations`: see below.
-        - `languages`: an array of Google's language codes (ISO 639-1, plus variants such ...
+        - `languages`: an array of Google's language ...
 
         Platforms: google
 
@@ -10932,7 +10960,7 @@ def register_generated_tools(mcp, _get_client):
             campaign_id: Google platform campaign ID (required)
             stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Cannot be combined with `validateOnly` or `dryRun`.
             platform: (required)
-            targeting: Object with keys: devices (list of any) - Devices to include. Devices not listed become excluded (negative) criteria, same contract as the existing devices-only edit.; locations (any) - Bare country-code array, or the nested creation-time shape (countries/regions/cities/zips/metros).; languages (list of string) - Google's language codes (ISO 639-1, plus variants such as `zh_CN`), e.g. [\"en\", \"de\"].; excludedLocations (any) - Locations the campaign never serves in, as a bare country-code array or the nested countries/regions/cities/zips/metros shape. Replaces the excluded set; [] ...; locationTargetingType (one of: presence, presence_or_interest); audienceInclude (list of string) - Google Ads user list ids the campaign includes. Replaces the included set; [] or null clears it.; audienceExclude (list of string) - Google Ads user list ids the campaign excludes. Replaces the excluded set; [] or null clears it. (required)"""
+            targeting: Object with keys: devices (list of any) - Devices to include. Devices not listed become excluded (negative) criteria, same contract as the existing devices-only edit.; locations (any) - Bare country-code array, or the nested creation-time shape (countries/regions/cities/zips/metros).; languages (list of string) - Google's language codes (ISO 639-1, plus variants such as `zh_CN`), e.g. [\"en\", \"de\"].; excludedLocations (any) - Locations the campaign never serves in, as a bare country-code array or the nested countries/regions/cities/zips/metros shape. Replaces the excluded set; [] ...; locationTargetingType (one of: presence, presence_or_interest); audienceInclude (list of string) - Google Ads user list ids the campaign includes. Replaces the included set; [] or null clears it.; audienceExclude (list of string) - Google Ads user list ids the campaign excludes. Replaces the excluded set; [] or null clears it.; audienceMode (one of: observation, targeting) - How every included list on the campaign acts: observation (bid only) or targeting (restricts the campaign to its lists). Left out with included lists: the ... (required)"""
         client = _get_client()
         try:
             response = client.ad_campaigns.update_campaign_targeting(
@@ -12195,7 +12223,7 @@ def register_generated_tools(mcp, _get_client):
         - Idempotency-Key storage is bypassed, so the real update can reuse the key.
 
         - A `creative` other than `existingCreativeId` is a 400: a dry run returns no creative id to link to the ad. Check a new creative with POST /v1/ads/creatives and `validateOnly`, create it, then send its id as `creative.existingCreativeId`.
-                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok (not ad `targeting`), X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
                 headlines: Google Search and Display only. Replaces the complete headline list. Search takes 3-15, Display 1-5 and rejects pinnedField; the count is checked once the ad's channel is known. No padding or truncation on update. Each item is an object with keys: text (string, required) - 30 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: HEADLINE_1, HEADLINE_2, HEADLINE_3) - Optional fixed headline position. Omit to leave the asset unpinned.
                 descriptions: Google Search and Display only. Replaces the complete description list. Search takes 2-4, Display 1-5 and rejects pinnedField. No padding or truncation on update. Each item is an object with keys: text (string, required) - 90 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: DESCRIPTION_1, DESCRIPTION_2) - Optional fixed description position. Omit to leave the asset unpinned.
                 final_urls: Google Search and Display only. Replaces final URLs. Omitted lists stay unchanged. For Performance Max use assetGroup.finalUrl.
@@ -36220,19 +36248,21 @@ def register_generated_tools(mcp, _get_client):
     def conversion_audit_audit_conversion_tracking(url: str) -> str:
         """Audit a site's ad conversion tracking
 
-        Scan any public URL for ad-platform conversion tracking, score how much conversion signal it leaks before the ad platforms see it, and get a fix prompt to hand to a coding agent.
+        Scan any public URL for ad-platform conversion tracking, score its conversion tracking setup, and get a fix prompt to hand to a coding agent.
 
         The API key is optional. Without one, a caller's IP address gets 20 scans a minute. The Zernio MCP server always needs a key, because its sign-in covers the whole connection.
 
-        The scan fetches the page (SSRF-guarded) and its Google Tag Manager containers, and can render it in a headless browser. It finds every ad platform's browser pixel, checks for visible server-side (Conversions API) tracking, and estimates the signal lost to ad blockers, browser limits and short cookie windows.
+        The scan fetches the page (SSRF-guarded) and its Google Tag Manager containers, and can render it in a headless browser. It finds every ad platform's browser pixel and checks for visible server-side (Conversions API) tracking.
 
-        Visitors who decline consent are never counted as lost.
+        It names the networks that depend on the browser alone, where ad blockers and browser privacy limits can stop conversions. It estimates no share of lost conversions.
+
+        Visitors who decline consent are never treated as a gap.
 
         The scan reads the page only and changes nothing on the site. Like the free page, it publishes the result as the host's public report.
 
         Reading the result:
 
-        - `report.visibility: \"limited\"` means some pixels load through a tag manager or a store platform, so only part of ...
+        - `report.visibility: \"limited\"` means some pixels load through a tag ...
 
         Args:
             url: The website address to audit. A bare domain is accepted and normalized to https. (required)"""
@@ -36254,7 +36284,7 @@ def register_generated_tools(mcp, _get_client):
     def conversion_audit_get_latest_conversion_audit(host: str) -> str:
         """Get a host's latest stored conversion audit
 
-        Read the latest stored Conversion Leak Report for a host without running a new scan. Each homepage scan on is-bleeding.com that could read the site's pixels replaces that host's stored report. Scans made with `auditConversionTracking` are stored the same way.
+        Read the latest stored Conversion Tracking Report for a host without running a new scan. Each homepage scan on is-bleeding.com that could read the site's pixels replaces that host's stored report. Scans made with `auditConversionTracking` are stored the same way.
 
         The API key is optional. Without one, a caller's IP address gets 60 requests a minute. The Zernio MCP server always needs a key.
 
@@ -36282,7 +36312,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Audit a connected Meta pixel from inside Events Manager
 
-        The connected follow-up to the Conversion Leak Report. A page scan only sees the browser; this reads what Meta itself recorded for the ad account's pixel (dataset) with the connection's own token, over the last 7 days.
+        The connected follow-up to the Conversion Tracking Report. A page scan only sees the browser; this reads what Meta itself recorded for the ad account's pixel (dataset) with the connection's own token, over the last 7 days.
 
         ### What it reads
 
@@ -36295,7 +36325,7 @@ def register_generated_tools(mcp, _get_client):
 
         Each `findings` entry is a problem one of those numbers shows, with its fix and who makes it (`fix.by`):
 
-        - `zernio`: turning ...
+        - `zernio`: ...
 
         Platforms: meta
 
@@ -36323,7 +36353,7 @@ def register_generated_tools(mcp, _get_client):
     def conversion_audit_list_conversion_audit_monitors() -> str:
         """List watched domains
 
-        The domains you watch with the Conversion Leak Report, each with its last score and the score of each daily check.
+        The domains you watch with the Conversion Tracking Report, each with its last score and the score of each daily check.
 
         Zernio rescans every watched domain once a day. When tracking breaks, it emails you what changed and the fix prompt. `createConversionAuditMonitor` lists what counts as a break."""
         client = _get_client()
@@ -36529,7 +36559,7 @@ def register_generated_tools(mcp, _get_client):
         pixel wire id. For Pinterest, the numeric ad account id. For
         Reddit, the pixel id (`a2_...`).
          (required)
-                events: Each item is an object with keys: eventName (string, required) - Standard event name (Purchase, Lead, CompleteRegistration, AddToCart, InitiateCheckout, AddPaymentInfo, Subscribe, StartTrial, ViewContent, Search, Contact, ...; eventTime (integer, required) - When the conversion happened, in unix seconds. A time in milliseconds (10^11 or more) fails that event alone with `INVALID_EVENT_TIME` and a message giving ...; eventId (string, required) - Unique dedup key. Use the same eventId on pixel + CAPI to prevent double-counting. Mapped to: - Meta: event_id. - Google: transactionId. - LinkedIn: eventId. ...; value (number) - Conversion value in the specified currency.; currency (string) - ISO 4217 currency code.; user (object with keys email, phone, emailSha256, phoneSha256, firstName, lastName, externalId, ipAddress, userAgent, country, city, state, zip, dob, gender, leadId, visitorId, clickIds, required) - User identity fields. More signals mean higher match rates.; items (list of objects with keys id, name, price, quantity, category) - Item-level detail for ecommerce events.; sourceUrl (string) - URL where the conversion originated (used by Meta).; campaign (object with keys id, name) - The ad campaign behind the event, when you know it. Read only by `POST /v1/events`, which ties the event to the campaign named by `campaign.id`, then by the ...; consent (object with keys adStorage, adUserData, adPersonalization, analyticsStorage) - This event's consent. Each signal given here wins over the request's `consent`.; actionSource (one of: web, app, offline, crm, phone_call, system_generated, business_messaging) - Where the conversion happened. Used by Meta. Google also requires an event source internally; omitting this field sends OTHER to Google. Send an explicit ...; messaging (object with keys channel, wabaId, ctwaClid, pageId, instagramBusinessAccountId, pageScopedUserId, instagramScopedUserId) - Meta only, read when `actionSource` is `business_messaging` (Conversions API for Business Messaging). - `channel` is sent as the event's `messaging_channel` ...; platformData (object) - Escape hatch for platform-specific fields we haven't normalized. On Meta, keys are shallow-merged into `custom_data` only: fields Zernio already builds ... (required)
+                events: Each item is an object with keys: eventName (string, required) - Standard event name (Purchase, Lead, CompleteRegistration, AddToCart, InitiateCheckout, AddPaymentInfo, Subscribe, StartTrial, ViewContent, Search, Contact, ...; eventTime (integer, required) - When the conversion happened, in unix seconds. A time in milliseconds (10^11 or more) fails that event alone with `INVALID_EVENT_TIME` and a message giving ...; eventId (string, required) - Unique dedup key. Use the same eventId on pixel + CAPI to prevent double-counting. Mapped to: - Meta: event_id. - Google: transactionId. - LinkedIn: eventId. ...; value (number) - Conversion value in the specified currency.; currency (string) - ISO 4217 currency code.; user (object with keys email, phone, emailSha256, phoneSha256, firstName, lastName, externalId, ipAddress, userAgent, country, city, state, zip, dob, gender, leadId, visitorId, clickIds, required) - User identity fields. More signals mean higher match rates.; items (list of objects with keys id, name, price, quantity, category) - Item-level detail for ecommerce events.; sourceUrl (string) - URL where the conversion originated (used by Meta).; campaign (object with keys id, name) - The ad campaign behind the event, when you know it. Read only by `POST /v1/events`, which ties the event to the campaign named by `campaign.id`, then by the ...; consent (object with keys adStorage, adUserData, adPersonalization, analyticsStorage) - This event's consent. Each signal given here wins over the request's `consent`.; actionSource (one of: web, app, offline, crm, phone_call, system_generated, business_messaging) - Where the conversion happened. Used by Meta. Google also requires an event source internally; omitting this field sends OTHER to Google. Send an explicit ...; messaging (object with keys channel, wabaId, ctwaClid, pageId, instagramBusinessAccountId, pageScopedUserId, instagramScopedUserId) - Meta only, read when `actionSource` is `business_messaging` (Conversions API for Business Messaging). - `channel` is sent as the event's `messaging_channel` ...; platformData (object) - Escape hatch for platform-specific fields we haven't normalized. On Meta, keys are shallow-merged into `custom_data` only: fields Zernio already builds ...; agent (object with keys name, vendor, protocol, involvement, verified, verificationMethod, sessionId, runId) - The AI agent behind the event. Stored with the event; see EventAgent for what each destination receives. (required)
                 test_code: Test event code. Send it at the request root, never inside an event. A root-level `test_event_code` (Meta's own name) is accepted as an alias and must be a non-empty string; sending both with different values is a 400.
 
         - Meta: sent as `test_event_code`. Events show in Events Manager's Test Events tab for the pixel whose current test code matches (Meta rotates the code, so copy it again from that tab). Meta still processes them like any other event, so remove it in production.
@@ -37151,6 +37181,8 @@ def register_generated_tools(mcp, _get_client):
             "gohighlevel",
             "postback",
             "form_leads",
+            "agentic_order",
+            "agent_conversation",
         ]
         | None = None,
         platform: str | None = None,
@@ -37240,7 +37272,7 @@ def register_generated_tools(mcp, _get_client):
 
         Args:
             profile_id: Profile the events belong to. Its saved destinations receive the events. (required)
-            events: Each item is an object with keys: eventName (string, required) - Standard event name (Purchase, Lead, CompleteRegistration, AddToCart, InitiateCheckout, AddPaymentInfo, Subscribe, StartTrial, ViewContent, Search, Contact, ...; eventTime (integer, required) - When the conversion happened, in unix seconds. A time in milliseconds (10^11 or more) fails that event alone with `INVALID_EVENT_TIME` and a message giving ...; eventId (string, required) - Unique dedup key. Use the same eventId on pixel + CAPI to prevent double-counting. Mapped to: - Meta: event_id. - Google: transactionId. - LinkedIn: eventId. ...; value (number) - Conversion value in the specified currency.; currency (string) - ISO 4217 currency code.; user (object with keys email, phone, emailSha256, phoneSha256, firstName, lastName, externalId, ipAddress, userAgent, country, city, state, zip, dob, gender, leadId, visitorId, clickIds, required) - User identity fields. More signals mean higher match rates.; items (list of objects with keys id, name, price, quantity, category) - Item-level detail for ecommerce events.; sourceUrl (string) - URL where the conversion originated (used by Meta).; campaign (object with keys id, name) - The ad campaign behind the event, when you know it. Read only by `POST /v1/events`, which ties the event to the campaign named by `campaign.id`, then by the ...; consent (object with keys adStorage, adUserData, adPersonalization, analyticsStorage) - This event's consent. Each signal given here wins over the request's `consent`.; actionSource (one of: web, app, offline, crm, phone_call, system_generated, business_messaging) - Where the conversion happened. Used by Meta. Google also requires an event source internally; omitting this field sends OTHER to Google. Send an explicit ...; messaging (object with keys channel, wabaId, ctwaClid, pageId, instagramBusinessAccountId, pageScopedUserId, instagramScopedUserId) - Meta only, read when `actionSource` is `business_messaging` (Conversions API for Business Messaging). - `channel` is sent as the event's `messaging_channel` ...; platformData (object) - Escape hatch for platform-specific fields we haven't normalized. On Meta, keys are shallow-merged into `custom_data` only: fields Zernio already builds ... (required)
+            events: Each item is an object with keys: eventName (string, required) - Standard event name (Purchase, Lead, CompleteRegistration, AddToCart, InitiateCheckout, AddPaymentInfo, Subscribe, StartTrial, ViewContent, Search, Contact, ...; eventTime (integer, required) - When the conversion happened, in unix seconds. A time in milliseconds (10^11 or more) fails that event alone with `INVALID_EVENT_TIME` and a message giving ...; eventId (string, required) - Unique dedup key. Use the same eventId on pixel + CAPI to prevent double-counting. Mapped to: - Meta: event_id. - Google: transactionId. - LinkedIn: eventId. ...; value (number) - Conversion value in the specified currency.; currency (string) - ISO 4217 currency code.; user (object with keys email, phone, emailSha256, phoneSha256, firstName, lastName, externalId, ipAddress, userAgent, country, city, state, zip, dob, gender, leadId, visitorId, clickIds, required) - User identity fields. More signals mean higher match rates.; items (list of objects with keys id, name, price, quantity, category) - Item-level detail for ecommerce events.; sourceUrl (string) - URL where the conversion originated (used by Meta).; campaign (object with keys id, name) - The ad campaign behind the event, when you know it. Read only by `POST /v1/events`, which ties the event to the campaign named by `campaign.id`, then by the ...; consent (object with keys adStorage, adUserData, adPersonalization, analyticsStorage) - This event's consent. Each signal given here wins over the request's `consent`.; actionSource (one of: web, app, offline, crm, phone_call, system_generated, business_messaging) - Where the conversion happened. Used by Meta. Google also requires an event source internally; omitting this field sends OTHER to Google. Send an explicit ...; messaging (object with keys channel, wabaId, ctwaClid, pageId, instagramBusinessAccountId, pageScopedUserId, instagramScopedUserId) - Meta only, read when `actionSource` is `business_messaging` (Conversions API for Business Messaging). - `channel` is sent as the event's `messaging_channel` ...; platformData (object) - Escape hatch for platform-specific fields we haven't normalized. On Meta, keys are shallow-merged into `custom_data` only: fields Zernio already builds ...; agent (object with keys name, vendor, protocol, involvement, verified, verificationMethod, sessionId, runId) - The AI agent behind the event. Stored with the event; see EventAgent for what each destination receives. (required)
             destinations: Send to these destinations instead of the saved ones (every event goes to each). A Google Analytics stream is sent to with the Measurement Protocol API secret saved on a forwarding rule for the same account and stream: the rule of this `profileId`, else the most recently changed one in your other profiles. With none saved, the destination's `error` says how to save one. Each item is an object with keys: accountId (string, required) - ID of the connected account that owns the destination (metaads, googleads, googleanalytics or any other account POST /v1/events sends to).; destinationId (string, required) - Platform destination, as listed by GET /v1/ads/conversions/destinations.
             consent: Every event's consent, unless the event sets its own (see Consent above). Object with keys: adStorage (one of: GRANTED, DENIED) - Ad cookies and click ids (`ad_storage`).; adUserData (one of: GRANTED, DENIED) - Sending personal data to ad platforms (`ad_user_data`).; adPersonalization (one of: GRANTED, DENIED) - Personalized advertising and remarketing (`ad_personalization`).; analyticsStorage (one of: GRANTED, DENIED) - Analytics cookies (`analytics_storage`): Google Analytics only.
             test_code: Forwarded as each platform test code (see POST /v1/ads/conversions). A root-level `test_event_code` is accepted as an alias. Test events are not stored. A destination whose platform has no test mode is sent nothing: its events are in `skipped` with code `TEST_MODE_UNSUPPORTED`, not in `failures`.
@@ -37717,6 +37749,8 @@ def register_generated_tools(mcp, _get_client):
                 "gohighlevel",
                 "postback",
                 "form_leads",
+                "agentic_order",
+                "agent_conversation",
             ]
         ]
         | None = None,
@@ -37724,6 +37758,8 @@ def register_generated_tools(mcp, _get_client):
         value_override: dict[str, Any] | None = None,
         value_condition: dict[str, Any] | None = None,
         event_values: dict[str, Any] | None = None,
+        agent_policy: Literal["send", "rename", "only", "exclude"] | None = None,
+        agent_event_name: str | None = None,
         api_secret: str | None = None,
     ) -> str:
         """Add a forwarding rule
@@ -37736,6 +37772,7 @@ def register_generated_tools(mcp, _get_client):
         - `valueOverride` changes the value it gets (a fixed amount or a percent of the event's value).
         - `valueCondition` forwards only events above, below or equal to a value.
         - `eventValues` sets the value of each event name (a `Lead` worth 20 EUR, a `QualifiedLead` worth 150 EUR) and wins over `valueOverride` for the names it lists.
+        - `agentPolicy` decides what happens to conversions an AI agent made itself: sent as usual, renamed, sent alone, or left out.
 
         Each applies to this rule only: the event is stored, and sent to other rules, as received.
 
@@ -37751,6 +37788,8 @@ def register_generated_tools(mcp, _get_client):
             value_override: Object with keys: mode (one of: original, fixed, percent; required); amount (number) - Required for `fixed` and `percent` (at most 1000 for `percent`); null for `original`.
             value_condition: Object with keys: operator (one of: gt, lt, eq; required); amount (number, required)
             event_values
+            agent_policy
+            agent_event_name: The name a `rename` policy sends agent conversions under, `{event}` standing for the event name. Defaults to `{event}_agent`.
             api_secret: Google Analytics streams only: the stream's Measurement Protocol API secret (GA4 Admin › Data streams). Optional when the connection has edit access, since Zernio then creates it. Checked against Google's validation server, stored encrypted, never returned. Change it with `PATCH /v1/events/forwarding-rules/{ruleId}`."""
         client = _get_client()
         try:
@@ -37764,6 +37803,8 @@ def register_generated_tools(mcp, _get_client):
                 value_override=value_override,
                 value_condition=value_condition,
                 event_values=event_values,
+                agent_policy=agent_policy,
+                agent_event_name=agent_event_name,
                 api_secret=api_secret,
             )
             return _format_response(response)
@@ -37785,6 +37826,8 @@ def register_generated_tools(mcp, _get_client):
         value_override: dict[str, Any] | None = None,
         value_condition: dict[str, Any] | None = None,
         event_values: dict[str, Any] | None = None,
+        agent_policy: Literal["send", "rename", "only", "exclude"] | None = None,
+        agent_event_name: str | None = None,
     ) -> str:
         """Update a forwarding rule
 
@@ -37800,7 +37843,9 @@ def register_generated_tools(mcp, _get_client):
             event_name_map
             value_override: Object with keys: mode (one of: original, fixed, percent; required); amount (number) - Required for `fixed` and `percent` (at most 1000 for `percent`); null for `original`.
             value_condition: Object with keys: operator (one of: gt, lt, eq; required); amount (number, required)
-            event_values"""
+            event_values
+            agent_policy: null sets it back to `send`.
+            agent_event_name"""
         client = _get_client()
         try:
             response = client.conversions.update_forwarding_rule(
@@ -37810,6 +37855,8 @@ def register_generated_tools(mcp, _get_client):
                 value_override=value_override,
                 value_condition=value_condition,
                 event_values=event_values,
+                agent_policy=agent_policy,
+                agent_event_name=agent_event_name,
             )
             return _format_response(response)
         except Exception as e:
@@ -37936,6 +37983,7 @@ def register_generated_tools(mcp, _get_client):
         custom_events: list[dict[str, Any]] | None = None,
         capture_leads: bool | None = None,
         capture_widgets: bool | None = None,
+        links_only: bool | None = None,
         custom_hostname: str | None = None,
         proxy_path: str | None = None,
         google_tag_ids: list[str] | None = None,
@@ -37964,6 +38012,7 @@ def register_generated_tools(mcp, _get_client):
             custom_events: Up to 50, names unique ignoring case. `null` or `[]` removes them. Each item is an object with keys: name (string, required) - The event name the site sends.; as (string, required) - The name it is recorded as, such as `Schedule`.; conversion (boolean, required) - Store and forward it as a conversion.
             capture_leads: Turn a submitted form with an email or phone into a lead, besides its Lead conversion.
             capture_widgets: Turn a booking or form submission in an embedded widget (Calendly, Cal.com, HubSpot, Typeform, Jotform) into a `Schedule` or `Lead`.
+            links_only: The site only uses Zernio tracking links and needs no tag: stops the install check and setup reminders. `false` waits for the tag again.
             custom_hostname: A subdomain of one of the site's domains, never the domain itself. `null` removes it.
             proxy_path: The path your server forwards to the collector, such as `/zt`. `null` removes it.
             google_tag_ids: Google tag ids such as `GTM-XXXXXXX`, `G-XXXXXXXXXX` or `AW-XXXXXXXXXX`, up to 10. `null` or `[]` removes them."""
@@ -37981,6 +38030,7 @@ def register_generated_tools(mcp, _get_client):
                 custom_events=custom_events,
                 capture_leads=capture_leads,
                 capture_widgets=capture_widgets,
+                links_only=links_only,
                 custom_hostname=custom_hostname,
                 proxy_path=proxy_path,
                 google_tag_ids=google_tag_ids,
@@ -38349,6 +38399,8 @@ def register_generated_tools(mcp, _get_client):
                 "gohighlevel",
                 "postback",
                 "form_leads",
+                "agentic_order",
+                "agent_conversation",
             ]
         ]
         | None = None,
@@ -51829,7 +51881,7 @@ def register_generated_tools(mcp, _get_client):
         - `authorization_code`: send `code`, the same `redirect_uri` as the authorization request, and `code_verifier`. A code is single-use and expires after 10 minutes.
         - `refresh_token`: send `refresh_token`. Every refresh returns a new refresh token and retires the one you sent. Pass `scope` to narrow the new tokens to a subset of the grant.
         - A retired refresh token keeps working for 60 seconds, and after that until its replacement is used, so concurrent refreshes or a lost response do not log the user out.
-        - Refresh token reuse: a retired refresh token sent again after that, once its replacement has been used, revokes the whole grant (every access and refresh token of the authorization) and answers `invalid_grant` with ..."""
+        - Refresh token reuse: a retired refresh token sent again after that, once its replacement has been used, answers `invalid_grant` with `Refresh token reused`. Only that token is refused: the grant and the current access ..."""
         client = _get_client()
         try:
             response = client.oauth_server.exchange_o_auth_token()

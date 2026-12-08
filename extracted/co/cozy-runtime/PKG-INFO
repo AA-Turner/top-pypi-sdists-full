@@ -1,17 +1,18 @@
 Metadata-Version: 2.5
 Name: cozy-runtime
-Version: 0.48.0
+Version: 0.49.0
 Summary: Cozy author surface and device executor
 License-File: kernels/LICENSE
 License-File: kernels/LICENSE-cutlass
 License-File: kernels/LICENSE-flash-attention
+License-File: kernels/LICENSE-llama.cpp
 License-File: kernels/NOTICE
 Requires-Python: >=3.12
 Requires-Dist: msgspec>=0.19
 Requires-Dist: numpy>=1.26
 Requires-Dist: packaging>=24
 Requires-Dist: pillow>=12
-Requires-Dist: tensorfs<0.28,>=0.27.0
+Requires-Dist: tensorfs<0.29,>=0.28.0
 Provides-Extra: adapters
 Requires-Dist: peft<0.21,>=0.20; extra == 'adapters'
 Requires-Dist: tokenizers>=0.23.1; extra == 'adapters'
@@ -24,4 +25,4 @@ Requires-Dist: torch>=2.15; extra == 'derive'
 Provides-Extra: media
 Requires-Dist: av>=19.0.1; extra == 'media'
 Provides-Extra: model-execution
-Requires-Dist: tensorfs<0.28,>=0.27.0; extra == 'model-execution'
+Requires-Dist: tensorfs<0.29,>=0.28.0; extra == 'model-execution'

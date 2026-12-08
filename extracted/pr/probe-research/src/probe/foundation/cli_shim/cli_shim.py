@@ -129,7 +129,7 @@ def run_command(argv: list[str], version: str) -> int:
             return _run_fenced(argv, version)
     except ShimError as exc:
         if exc.cause is not None and exc.status in PRELAUNCH_EXITS and _is_launch(argv):
-            return _say_never_started(exc.status, exc.cause)
+            return _say_never_started(exc.status, exc.cause, argv)
         print(f"probe: {exc}", file=sys.stderr)
         if isinstance(exc, SandboxedError):
             return _say_sandboxed(str(exc))
@@ -138,7 +138,7 @@ def run_command(argv: list[str], version: str) -> int:
         # A folder it could not make (a read-only home), a socket it could not open: never a traceback.
         # One after a program started comes as a ShimError with no cause (`_run_handed_over`).
         if _is_launch(argv):
-            return _say_never_started(ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})")
+            return _say_never_started(ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})", argv)
         print(f"probe: could not reach the Probe service ({exc}).\n{_get_hints()}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})")
     except KeyboardInterrupt:
@@ -644,12 +644,13 @@ def _finish(end: dict | None, argv: list[str] | None = None, *, is_unlaunched: b
     if end is None or end.get("exit") is None:
         why = (end or {}).get("message") or "the Probe service stopped while running this command"
         if is_prelaunch:
-            return _say_never_started(ShimExit.SERVICE_LOST, (end or {}).get("message") or "Probe's local service stopped")
+            return _say_never_started(ShimExit.SERVICE_LOST,
+                                      (end or {}).get("message") or "Probe's local service stopped", argv)
         print(f"probe: {why}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.SERVICE_LOST, why)
     if end.get("reason") == NO_HOST:
         if is_prelaunch:
-            return _say_never_started(ShimExit.UNAVAILABLE, NO_ANSWER)
+            return _say_never_started(ShimExit.UNAVAILABLE, NO_ANSWER, argv)
         why = end.get("message") or "the Probe service could not start this command"
         print(f"probe: {why}\n{_get_hints()}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, why)
@@ -674,22 +675,60 @@ def _say_sandboxed(message: str) -> int:
     not (an agent branches on `reason`; fixes-1107b): `sandboxed` (`AgentInstallReason`'s word too), run
     it again outside the sandbox."""
     sys.stdout.write(json.dumps({"ok": False, "reason": RefusedReason.SANDBOXED, "message": message[:500],
-                                 "next": None, "retry": "after_fix", "side_effects": "none", "attempt": None}) + "\n")
+                                 "next": None, "retry": "after_fix", "side_effects": "none", "attempt": None,
+                                 **_get_error_keys(message, RefusedReason.SANDBOXED)}) + "\n")
     sys.stdout.flush()
     return SANDBOXED_EXIT
 
 
 def _say_own_exit(argv: list[str] | None, status: int, message: str) -> int:
     """The shim's own exit (`ShimExit`): under `--json` (the command's own, before any `--`) also
-    one line on stdout, `{"ok": false, "reason", "message"}`, for a program that reads no stderr
-    (plan D71: install.md branches on `reason`). Returns `status`."""
-    own = list(argv or ())
-    own = own[: own.index("--")] if "--" in own else own
+    one line on stdout, `{"ok": false, "reason", "message", "error", "status", "code"}`, for a program
+    that reads no stderr (plan D71: install.md branches on `reason`). Returns `status`."""
     reason = ShimReason.BY_EXIT.get(status)
-    if "--json" in own and reason is not None:
-        sys.stdout.write(json.dumps({"ok": False, "reason": reason, "message": message[:500]}) + "\n")
+    if _has_own_json(argv) and reason is not None:
+        sys.stdout.write(json.dumps({"ok": False, "reason": reason, "message": message[:500],
+                                     **_get_error_keys(message, reason)}) + "\n")
         sys.stdout.flush()
     return status
+
+
+#: Copies of `json_errors.ROOT_VALUE_OPTIONS` and `json_errors.PASS_THROUGH_COMMANDS` (stdlib only).
+ROOT_VALUE_OPTIONS = frozenset({"--base-url", "--spool-dir"})
+PASS_THROUGH_COMMANDS: dict[tuple[str, ...], frozenset[str]] = {
+    ("exec",): frozenset({
+        "--authored-by", "--config", "--config-file", "--config-input", "--cwd", "--description", "--experiment",
+        "--external-id", "--input", "--intent", "--launcher", "--name", "--output", "--outputs", "--parent",
+        "--project", "--relation", "--slug", "--stage", "--tag", "--token-ttl", "--venv",
+    }),
+    ("run", "resume"): frozenset({"--checkpoint", "--config", "--download-to"}),
+}
+
+
+def _has_own_json(argv: list[str] | None) -> bool:
+    """Does `probe <argv>` ask for `--json` in its own words: before `--`, and for a pass-through command
+    before its first argument, option values skipped (`json_errors.get_own_args`; stdlib only, so copied)?"""
+    own = list(argv or ())
+    own = own[: own.index("--")] if "--" in own else own
+    words: list[str] = []
+    is_value = False
+    for index, token in enumerate(own):
+        if is_value:
+            is_value = False
+            continue
+        if token.startswith("-"):
+            is_value = token in PASS_THROUGH_COMMANDS.get(tuple(words), () if words else ROOT_VALUE_OPTIONS)
+            continue
+        if tuple(words) in PASS_THROUGH_COMMANDS:
+            own = own[:index]
+            break
+        words.append(token)
+    return "--json" in own
+
+
+def _get_error_keys(message: str, code: str) -> dict:
+    """The keys every `--json` failure carries (cli/commands/DESIGN.md, rule 4): `error`, `status`, `code`."""
+    return {"error": message[:500], "status": None, "code": str(code)}
 
 
 def _is_launch(argv: list[str] | None) -> bool:
@@ -698,13 +737,19 @@ def _is_launch(argv: list[str] | None) -> bool:
     return start.get_command_word(list(argv or ())) in LAUNCH_COMMANDS
 
 
-def _say_never_started(status: int, cause: str) -> int:
+def _say_never_started(status: int, cause: str, argv: list[str] | None = None) -> int:
     """One plain stderr line for a launch that failed before its job started: the cause, and that
-    the job never ran (nothing on stdout: the job's own output goes there). Returns `status`."""
+    the job never ran (nothing on stdout: the job's own output goes there, unless the command's own
+    `--json` asks for the error object). Returns `status`."""
     lines = cause.strip().splitlines()
     said = lines[0].rstrip(". ") if lines else NO_ANSWER
     advice = "" if "probe repair" in said or "uninstall" in said else f": {RELAUNCH_ADVICE}"
     print(f"probe: {said}. Your job never started{advice}.", file=sys.stderr)
+    reason = ShimReason.BY_EXIT.get(status)
+    if _has_own_json(argv) and reason is not None:
+        sys.stdout.write(json.dumps({"ok": False, "reason": reason, "message": f"{said}. Your job never started",
+                                     **_get_error_keys(f"{said}. Your job never started", reason)}) + "\n")
+        sys.stdout.flush()
     return status
 
 

@@ -23,11 +23,12 @@
 use std::fmt::{Debug, Formatter};
 use std::future;
 use std::mem;
-use std::sync::LazyLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use futures::TryStreamExt;
 use http::Request;
 use http::Response;
+use http::StatusCode;
 use opendal_core::Buffer;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
@@ -35,28 +36,35 @@ use opendal_core::HttpBody;
 use opendal_core::HttpRedirect;
 use opendal_core::HttpTransport;
 use opendal_core::HttpTransporter;
+use opendal_core::HttpUri;
 use opendal_core::Result;
 use opendal_core::raw::parse_content_encoding;
 use opendal_core::raw::parse_content_length;
 
-static DEFAULT_REQWEST_TRANSPORT: LazyLock<ReqwestTransport> =
-    LazyLock::new(|| ReqwestTransport::new(reqwest::Client::new()));
+mod config;
 
-/// A HTTP transport with [`reqwest::Client`].
-#[derive(Clone)]
+pub use config::register_http_context;
+
+static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
+
+/// An HTTP transport backed by [`reqwest::Client`].
+///
+/// The default transport shares a client initialized on the first request.
+/// Install a process-wide Rustls crypto provider before the first request if
+/// reqwest requires one. With panic unwinding enabled, the configured panic
+/// hook runs before OpenDAL converts the missing-provider panic to
+/// [`ErrorKind::ConfigInvalid`]. The same transport can initialize its client
+/// after provider installation. A `panic = "abort"` build aborts if reqwest
+/// panics because the provider is missing.
+#[derive(Clone, Default)]
 pub struct ReqwestTransport {
-    client: reqwest::Client,
+    client: Option<reqwest::Client>,
 }
 
 impl Debug for ReqwestTransport {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReqwestTransport").finish()
-    }
-}
-
-impl Default for ReqwestTransport {
-    fn default() -> Self {
-        DEFAULT_REQWEST_TRANSPORT.clone()
     }
 }
 
@@ -69,7 +77,29 @@ impl From<reqwest::Client> for ReqwestTransport {
 impl ReqwestTransport {
     /// Create a new transport from a [`reqwest::Client`].
     pub fn new(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client: Some(client),
+        }
+    }
+
+    fn client(&self) -> Result<&reqwest::Client> {
+        if let Some(client) = self.client.as_ref().or_else(|| DEFAULT_CLIENT.get()) {
+            return Ok(client);
+        }
+
+        // Serialize fallible initialization without caching errors or taking
+        // the lock on requests after initialization succeeds.
+        let _initializing = DEFAULT_CLIENT_INIT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(client) = DEFAULT_CLIENT.get() {
+            return Ok(client);
+        }
+        let client = build_client(
+            reqwest::Client::builder(),
+            "failed to build default reqwest client",
+        )?;
+        Ok(DEFAULT_CLIENT.get_or_init(|| client))
     }
 }
 
@@ -91,7 +121,7 @@ impl HttpTransport for ReqwestTransport {
         let url = reqwest::Url::parse(target).map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("reqwest::fetch")
-                .with_context("url", uri.to_string())
+                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                 .set_source(err)
         })?;
 
@@ -118,7 +148,7 @@ impl HttpTransport for ReqwestTransport {
         }
 
         let mut req_builder = self
-            .client
+            .client()?
             .request(parts.method, url)
             .headers(parts.headers);
 
@@ -130,36 +160,35 @@ impl HttpTransport for ReqwestTransport {
 
         // Don't set body if body is empty.
         if !body.is_empty() {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                req_builder = req_builder.body(reqwest::Body::wrap(HttpBufferBody(body)))
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                req_builder = req_builder.body(reqwest::Body::from(body.to_bytes()))
-            }
+            // `Buffer` is already fully buffered in memory, and reqwest can only
+            // replay a `Bytes` body on 307 and 308 redirects. Converting a
+            // contiguous `Buffer` is zero-copy, and only a multi-chunk `Buffer`
+            // is copied, so release the source chunks before sending.
+            let bytes = body.to_bytes();
+            drop(body);
+            req_builder = req_builder.body(reqwest::Body::from(bytes));
         }
 
         let mut resp = req_builder.send().await.map_err(|err| {
             Error::new(ErrorKind::Unexpected, "send http request")
                 .with_operation("reqwest::send")
-                .with_context("url", uri.to_string())
+                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                 .with_temporary(is_temporary_error(&err))
                 .set_source(err.without_url())
         })?;
 
-        // Get content length from header so that we can check it.
-        //
-        // - If the request method is HEAD, we will ignore content length.
-        // - If response contains content_encoding, we should omit its content length.
-        let content_length = if is_head || parse_content_encoding(resp.headers())?.is_some() {
+        // RFC 9110 §8.6: HEAD and 304 responses may carry the Content-Length
+        // of the selected representation even though they have no body.
+        let status = resp.status();
+        let is_bodyless = is_head || status == StatusCode::NOT_MODIFIED;
+        let content_length = if is_bodyless || parse_content_encoding(resp.headers())?.is_some() {
             None
         } else {
             parse_content_length(resp.headers())?
         };
 
         let mut hr = Response::builder()
-            .status(resp.status())
+            .status(status)
             // Insert uri into response extension so that we can fetch
             // it later.
             .extension(uri.clone());
@@ -193,7 +222,7 @@ impl HttpTransport for ReqwestTransport {
                 .map_err(move |err| {
                     Error::new(ErrorKind::Unexpected, "read data from http response")
                         .with_operation("reqwest::fetch")
-                        .with_context("url", uri.to_string())
+                        .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                         .with_temporary(is_temporary_error(&err))
                         .set_source(err.without_url())
                 }),
@@ -211,15 +240,44 @@ impl HttpTransport for ReqwestTransport {
 /// request.
 #[doc(hidden)]
 pub fn install_default() {
-    HttpTransporter::install_default(LazyReqwestTransport);
+    HttpTransporter::install_default(ReqwestTransport::default());
 }
 
-struct LazyReqwestTransport;
+fn build_client(
+    builder: reqwest::ClientBuilder,
+    error_message: &'static str,
+) -> Result<reqwest::Client> {
+    // Reqwest selects TLS from its unified Cargo features, which may include
+    // features enabled by other crates. Let it select the backend and provider.
+    // Reqwest 0.13 panics here if its Rustls backend needs an installed provider.
+    #[cfg(all(not(target_arch = "wasm32"), panic = "unwind"))]
+    let client = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| builder.build())) {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            if message.is_some_and(|message| {
+                message.starts_with(
+                    "No rustls crypto provider is configured. \
+                     When using the `rustls-no-provider` feature",
+                )
+            }) {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "reqwest requires a Rustls crypto provider. Install a process-wide provider \
+                     or enable the rustls or native-tls transport feature",
+                ));
+            }
+            std::panic::resume_unwind(payload);
+        }
+    };
+    #[cfg(any(target_arch = "wasm32", panic = "abort"))]
+    let client = builder.build();
 
-impl HttpTransport for LazyReqwestTransport {
-    async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-        DEFAULT_REQWEST_TRANSPORT.fetch(req).await
-    }
+    // Reqwest build errors can include client configuration.
+    client.map_err(|_| Error::new(ErrorKind::Unexpected, error_message))
 }
 
 #[inline]
@@ -230,33 +288,6 @@ fn is_temporary_error(err: &reqwest::Error) -> bool {
     err.is_body() ||
     // error decoding response body, for example, connection reset.
     err.is_decode()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct HttpBufferBody(Buffer);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl http_body::Body for HttpBufferBody {
-    type Data = bytes::Bytes;
-    type Error = std::convert::Infallible;
-
-    fn poll_frame(
-        mut self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        match self.0.next() {
-            Some(bs) => std::task::Poll::Ready(Some(Ok(http_body::Frame::data(bs)))),
-            None => std::task::Poll::Ready(None),
-        }
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn size_hint(&self) -> http_body::SizeHint {
-        http_body::SizeHint::with_exact(self.0.len() as u64)
-    }
 }
 
 #[cfg(test)]
@@ -270,15 +301,27 @@ mod tests {
 
     #[cfg(any(feature = "rustls", feature = "native-tls"))]
     #[test]
-    fn test_default_transport_succeeds() {
-        let transport = ReqwestTransport::default();
-        assert_eq!(format!("{:?}", transport), "ReqwestTransport");
+    fn default_transports_share_client() {
+        let first = ReqwestTransport::default();
+        let second = ReqwestTransport::default();
+        assert!(std::ptr::eq(
+            first.client().unwrap(),
+            second.client().unwrap()
+        ));
     }
 
     #[test]
-    fn test_from_reqwest_client() {
-        let client = reqwest::Client::new();
+    fn debug_omits_default_header_values() {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-api-key",
+            http::HeaderValue::from_static("private-test-value"),
+        );
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .unwrap();
         let transport = ReqwestTransport::from(client);
-        assert_eq!(format!("{:?}", transport), "ReqwestTransport");
+        assert!(!format!("{transport:?}").contains("private-test-value"));
     }
 }

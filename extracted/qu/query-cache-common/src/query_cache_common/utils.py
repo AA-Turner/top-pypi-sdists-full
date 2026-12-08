@@ -128,6 +128,84 @@ def expose_udtf_argument_subqueries(expression: SqlglotExpr) -> None:
             paren.set("this", query)
 
 
+def is_pure_generator(func: SqlglotExpr, dialect: str) -> bool:
+    """True for table functions that only generate rows from their arguments, without reading any table."""
+    from sqlglot import exp
+
+    # The dialect may carry sqlglot settings, e.g. "redshift, normalization_strategy = lowercase"
+    base_dialect = dialect.split(",")[0].strip()
+
+    # Pure generator built-ins that sqlglot parses as exp.Anonymous, per dialect.
+    # Add to this when more are discovered
+    generator_names = {
+        "databricks": {"range", "inline_outer"},
+    }
+
+    if isinstance(func, exp.Anonymous):
+        return func.name.lower() in generator_names.get(base_dialect, frozenset())
+
+    # sqlglot parses these names into typed expressions on every dialect, so only trust them where they are built-ins
+    generator_types: t.Dict[str, t.Tuple[t.Type[SqlglotExpr], ...]] = {
+        "databricks": (exp.Explode, exp.Inline, exp.Stack),
+        # Snowflake FLATTEN is parsed as exp.Explode
+        "snowflake": (exp.Explode, exp.Generator),
+        "postgres": (exp.GenerateSeries,),
+        "redshift": (exp.GenerateSeries,),
+    }
+    return isinstance(func, generator_types.get(base_dialect, ()))
+
+
+def find_table_function_nodes(expression: SqlglotExpr) -> t.List[SqlglotExpr]:
+    """Finds `FROM f(...)` (exp.Table wrapping a function), Snowflake `TABLE(f(...))` (exp.TableFromRows)
+    and `LATERAL f(...)` / `LATERAL VIEW f(...)` (exp.Lateral)."""
+    from sqlglot import exp
+
+    return [
+        node
+        for node in expression.find_all(exp.Table, exp.TableFromRows, exp.Lateral)
+        if isinstance(node.this, (exp.Func, exp.Dot))
+    ]
+
+
+TableFunctionSource = t.Tuple["SqlglotExpr", "SqlglotTable"]
+
+
+def _get_table_from_first_arg(func: SqlglotExpr, dialect: str) -> t.Optional[TableFunctionSource]:
+    """The first argument as a table, if it's a string literal naming one."""
+    from sqlglot import exp
+    from sqlglot.errors import SqlglotError
+    from sqlglot.helper import seq_get
+
+    first = seq_get(func.expressions, 0)
+    if not (isinstance(first, exp.Literal) and first.is_string):
+        return None
+    try:
+        table = exp.to_table(first.name, dialect=dialect)
+    except SqlglotError:
+        return None
+    # Reject names with more than 3 parts, which sqlglot parses into a Dot
+    return (first, table) if isinstance(table.this, exp.Identifier) else None
+
+
+# Every source found here is tracked by its own name and timestamp, skipping clone/semantic matching.
+TABLE_FUNCTION_SOURCES: t.Dict[
+    t.Tuple[str, str], t.Callable[[SqlglotExpr, str], t.Optional[TableFunctionSource]]
+] = {
+    ("databricks", "table_changes"): _get_table_from_first_arg,
+}
+
+
+def resolve_table_function(node: SqlglotExpr, dialect: str) -> t.Optional[TableFunctionSource]:
+    """For a registered table function in `FROM f(...)` form, the argument naming the table and the table
+    as written (unqualified, unnormalized). None for any other function or an unresolvable argument."""
+    from sqlglot import exp
+
+    if not (isinstance(node, exp.Table) and isinstance(node.this, exp.Anonymous)):
+        return None
+    extractor = TABLE_FUNCTION_SOURCES.get((dialect.split(",")[0].strip(), node.this.name.lower()))
+    return extractor(node.this, dialect) if extractor else None
+
+
 def extract_fqn_parts(fqn: str, dialect: str) -> t.Tuple[str, str, str]:
     """
     Given a fully-qualified table name string, eg:

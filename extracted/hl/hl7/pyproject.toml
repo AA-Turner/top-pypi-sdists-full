@@ -9,7 +9,7 @@ readme = "README.rst"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
-version = "0.5.1"
+version = "0.6.0"
 authors = [
     { name = "John Paulett", email = "john@paulett.org" }
 ]
@@ -74,7 +74,14 @@ target-version = "py311"
 exclude = [".git", "env", "__pycache__", "build", "dist"]
 
 [tool.ruff.lint]
-# Pin to ruff's historical default rule set; newer ruff releases enable more
-# rules by default.
-select = ["E4", "E7", "E9", "F"]
-ignore = ["E203", "E501"]
+# Use ruff's default rule set.
+ignore = [
+    # HL7 messages are built from a list of segments with "\r".join([...]);
+    # rewriting them as one f-string would hide the segment boundaries.
+    "FLY002",
+]
+
+[tool.uv]
+# Cooldown: ignore package files uploaded in the last 2 days, so a compromised
+# or broken release has time to be caught and yanked before we lock it in.
+exclude-newer = "2 days"

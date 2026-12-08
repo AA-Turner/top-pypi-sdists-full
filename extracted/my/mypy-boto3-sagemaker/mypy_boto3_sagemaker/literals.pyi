@@ -451,6 +451,7 @@ __all__ = (
     "ReservedCapacityInstanceTypeType",
     "ReservedCapacityStatusType",
     "ReservedCapacityTypeType",
+    "ResourceAssociationStatusType",
     "ResourceCatalogSortByType",
     "ResourceCatalogSortOrderType",
     "ResourceServiceName",
@@ -2614,6 +2615,7 @@ ReservedCapacityInstanceTypeType = Literal[
 ]
 ReservedCapacityStatusType = Literal["Active", "Expired", "Failed", "Pending", "Scheduled"]
 ReservedCapacityTypeType = Literal["Instance", "UltraServer"]
+ResourceAssociationStatusType = Literal["Active", "Deleting", "Failed", "Pending"]
 ResourceCatalogSortByType = Literal["CreationTime"]
 ResourceCatalogSortOrderType = Literal["Ascending", "Descending"]
 ResourceSharingStrategyType = Literal["DontLend", "Lend", "LendAndBorrow"]
@@ -3221,6 +3223,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
@@ -3244,6 +3247,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -3323,6 +3327,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -3516,6 +3521,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

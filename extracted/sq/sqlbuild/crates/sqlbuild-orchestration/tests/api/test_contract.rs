@@ -183,7 +183,10 @@ fn given_a_real_http_server_when_locations_and_workers_report_then_scopes_retrie
             drop(response);
             assert!(matches!(
                 publish_remote_snapshot(&api.url, &location_token.bearer, &input).await,
-                Err(ClientError::Rejected(StatusCode::CONFLICT))
+                Err(ClientError::Refused {
+                    status: StatusCode::CONFLICT,
+                    ..
+                })
             ));
             assert!(matches!(
                 publish_remote_snapshot(&api.url, &location_token.bearer, &snapshot(other)).await,
@@ -232,6 +235,7 @@ fn given_a_real_http_server_when_locations_and_workers_report_then_scopes_retrie
                 list_runs(store, (location_id, "development"), 100)
                     .await
                     .expect("rejected requests do not queue")
+                    .runs
                     .is_empty()
             );
             queue(
@@ -529,6 +533,7 @@ fn given_a_real_http_server_when_locations_and_workers_report_then_scopes_retrie
                 change: RunChange::Finished {
                     outcome: crate::runs::models::RunOutcome::Cancelled,
                     reason: "worker acknowledged cancellation".into(),
+                    reason_code: None,
                     exit_code: Some(143),
                 },
                 ..started
@@ -567,7 +572,8 @@ fn given_a_real_http_server_when_locations_and_workers_report_then_scopes_retrie
             assert_eq!(
                 list_runs(store, (location_id, "development"), 100)
                     .await
-                    .expect("run projection")[0]
+                    .expect("run projection")
+                    .runs[0]
                     .status,
                 test_case.expected_status,
                 "{}",

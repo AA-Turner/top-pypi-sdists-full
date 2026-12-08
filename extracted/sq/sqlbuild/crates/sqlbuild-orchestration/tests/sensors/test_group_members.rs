@@ -15,7 +15,8 @@ use crate::runs::main::{
     requests::request_job_run::request_job_run,
 };
 use crate::runs::models::{
-    JobRunRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunOutcome, RunStatus,
+    JobRunRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunOutcome,
+    RunReasonCode, RunStatus,
 };
 use crate::runs::tests::claim_helpers::finish;
 use crate::runs::tests::retry_helpers::skipped_because;
@@ -46,6 +47,38 @@ fn given_a_member_job_watched_by_a_sensor_when_its_group_runs_then_the_member_ou
             description: "PostgreSQL member succeeds",
             backend: Backend::Postgres,
             staging: (NodeOutcome::Success, RunOutcome::Success),
+            marts: (NodeOutcome::Success, RunOutcome::Success),
+            expected_firing: &["staging_success"],
+            expected_after_marts: &["staging_success"],
+        },
+        GroupMemberSensorTestCase {
+            description: "SQLite member warns",
+            backend: Backend::Sqlite,
+            staging: (NodeOutcome::Warn, RunOutcome::Warn),
+            marts: (NodeOutcome::Success, RunOutcome::Success),
+            expected_firing: &["staging_warn"],
+            expected_after_marts: &["staging_warn"],
+        },
+        GroupMemberSensorTestCase {
+            description: "SQLite member whose only node skips itself succeeds",
+            backend: Backend::Sqlite,
+            staging: (NodeOutcome::Skipped, RunOutcome::Success),
+            marts: (NodeOutcome::Success, RunOutcome::Success),
+            expected_firing: &["staging_success"],
+            expected_after_marts: &["staging_success"],
+        },
+        GroupMemberSensorTestCase {
+            description: "PostgreSQL member warns",
+            backend: Backend::Postgres,
+            staging: (NodeOutcome::Warn, RunOutcome::Warn),
+            marts: (NodeOutcome::Success, RunOutcome::Success),
+            expected_firing: &["staging_warn"],
+            expected_after_marts: &["staging_warn"],
+        },
+        GroupMemberSensorTestCase {
+            description: "PostgreSQL member whose only node skips itself succeeds",
+            backend: Backend::Postgres,
+            staging: (NodeOutcome::Skipped, RunOutcome::Success),
             marts: (NodeOutcome::Success, RunOutcome::Success),
             expected_firing: &["staging_success"],
             expected_after_marts: &["staging_success"],
@@ -98,6 +131,7 @@ fn given_a_member_job_watched_by_a_sensor_when_its_group_runs_then_the_member_ou
             let mut sensors = serde_json::Map::new();
             for (name, job, kind) in [
                 ("staging_success", "staging_job", "success"),
+                ("staging_warn", "staging_job", "warn"),
                 ("staging_failed", "staging_job", "failed"),
                 ("marts_failed", "marts_job", "failed"),
                 ("group_completed", "nightly_job_group", "completed"),
@@ -183,7 +217,7 @@ fn given_a_member_job_watched_by_a_sensor_when_its_group_runs_then_the_member_ou
                 "{}: {fired:?}",
                 test_case.description
             );
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             assert_eq!(
                 runs.iter()
                     .find(|record| record.run_id == group)
@@ -342,6 +376,7 @@ fn given_a_member_retried_inside_its_group_when_sensors_watch_it_then_only_its_f
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "customers failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -389,6 +424,7 @@ fn given_a_member_retried_inside_its_group_when_sensors_watch_it_then_only_its_f
                 RunChange::Finished {
                     outcome: RunOutcome::Success,
                     reason: "retry succeeded".into(),
+                    reason_code: None,
                     exit_code: Some(0),
                 },
             ] {
@@ -429,13 +465,19 @@ fn given_a_member_the_group_skips_when_sensors_and_alerts_watch_it_then_it_is_sk
         SkippedMemberSensorTestCase {
             description: "SQLite group skips its dependent member",
             backend: Backend::Sqlite,
-            expected_marts_status: RunStatus::Skipped,
+            expected_marts_status: (
+                RunStatus::Skipped,
+                Some(RunReasonCode::UpstreamNotSucceeded),
+            ),
             expected_fired: &[("marts_completed", 1), ("marts_skipped", 1)],
         },
         SkippedMemberSensorTestCase {
             description: "PostgreSQL group skips its dependent member",
             backend: Backend::Postgres,
-            expected_marts_status: RunStatus::Skipped,
+            expected_marts_status: (
+                RunStatus::Skipped,
+                Some(RunReasonCode::UpstreamNotSucceeded),
+            ),
             expected_fired: &[("marts_completed", 1), ("marts_skipped", 1)],
         },
     ];
@@ -522,13 +564,14 @@ fn given_a_member_the_group_skips_when_sensors_and_alerts_watch_it_then_it_is_sk
             advance_groups(store, &lease, (&limits, scope))
                 .await
                 .expect("skip marts");
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             let marts = runs
                 .iter()
                 .find(|record| record.job_key.as_deref() == Some("marts_job"))
                 .expect("marts run");
             assert_eq!(
-                marts.status, test_case.expected_marts_status,
+                (marts.status, marts.reason_code),
+                test_case.expected_marts_status,
                 "{}",
                 test_case.description
             );
@@ -576,7 +619,10 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Sqlite,
             audit: Some(NodeOutcome::Success),
             exit_code: Some(0),
-            expected_marts_status: RunStatus::Blocked,
+            expected_marts_status: (
+                RunStatus::Blocked,
+                Some(RunReasonCode::UpstreamNotSucceeded),
+            ),
             expected_alerts: &["staging_job"],
             expected_blocked_event: Some(("staging_job", "customers", [0, 1, 1])),
         },
@@ -585,7 +631,10 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Postgres,
             audit: Some(NodeOutcome::Success),
             exit_code: Some(0),
-            expected_marts_status: RunStatus::Blocked,
+            expected_marts_status: (
+                RunStatus::Blocked,
+                Some(RunReasonCode::UpstreamNotSucceeded),
+            ),
             expected_alerts: &["staging_job"],
             expected_blocked_event: Some(("staging_job", "customers", [0, 1, 1])),
         },
@@ -594,7 +643,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Sqlite,
             audit: Some(NodeOutcome::Failed),
             exit_code: Some(1),
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -603,7 +652,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Postgres,
             audit: Some(NodeOutcome::Failed),
             exit_code: Some(1),
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -612,7 +661,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Sqlite,
             audit: None,
             exit_code: Some(1),
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -621,7 +670,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Sqlite,
             audit: Some(NodeOutcome::Success),
             exit_code: Some(1),
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -630,7 +679,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Postgres,
             audit: Some(NodeOutcome::Success),
             exit_code: Some(1),
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -639,7 +688,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             backend: Backend::Sqlite,
             audit: Some(NodeOutcome::Success),
             exit_code: None,
-            expected_marts_status: RunStatus::Failed,
+            expected_marts_status: (RunStatus::Failed, None),
             expected_alerts: &["marts_job", "staging_job"],
             expected_blocked_event: None,
         },
@@ -743,6 +792,7 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
             .chain([RunChange::Finished {
                 outcome: RunOutcome::Failed,
                 reason: "worker executor completed and closed its connections".into(),
+                reason_code: None,
                 exit_code: test_case.exit_code,
             }]) {
                 change_run(
@@ -758,11 +808,11 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_it_ends_then_it
                 .await
                 .expect("marts reports");
             }
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             let status_of = |job: &str| {
                 runs.iter()
                     .find(|record| record.job_key.as_deref() == Some(job))
-                    .map(|record| record.status)
+                    .map(|record| (record.status, record.reason_code))
             };
             assert_eq!(
                 status_of("marts_job"),

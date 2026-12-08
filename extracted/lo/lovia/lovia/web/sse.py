@@ -93,10 +93,24 @@ class InputRejectedData(TypedDict):
     turn: int
 
 
-class ToolCallData(TypedDict):
+class _ToolCallRequired(TypedDict):
     id: str
     name: str
     arguments: str
+
+
+class ToolCallData(_ToolCallRequired, total=False):
+    # Seconds the call had run, on a re-attach's replay; a live one just began.
+    elapsed: float
+
+
+class ToolProgressData(TypedDict):
+    """A running call's latest progress: replaces the one before it."""
+
+    id: str
+    message: str  # free text, may span lines (≤ 16,384 characters)
+    progress: float | None
+    total: float | None
 
 
 class ApprovalRequiredData(TypedDict):
@@ -260,6 +274,9 @@ class ApprovalResolved:
     call_id: str
     approved: bool
     cause: Literal["user", "cancel", "policy"]
+    # The decision's reason: kept with the outcome (a person's, for a
+    # denial's badge), not sent.
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -310,6 +327,7 @@ CHAT_EVENTS: dict[str, type] = {
     "user_injected": UserInjectedData,
     "input_rejected": InputRejectedData,
     "tool_call": ToolCallData,
+    "tool_progress": ToolProgressData,
     "tool_result": ToolResultData,
     "todo": TodoData,
     "approval_required": ApprovalRequiredData,
@@ -564,6 +582,17 @@ def _coerce(value: object) -> JsonValue:
     return str(value)
 
 
+def tool_call_frame(
+    ev: events.ToolCallStarted, elapsed: float | None = None
+) -> dict[str, str]:
+    """A call's ``tool_call`` frame; ``elapsed``, the seconds it has run,
+    when a re-attach replays it."""
+    data = ToolCallData(id=ev.call.id, name=ev.call.name, arguments=ev.call.arguments)
+    if elapsed is not None:
+        data["elapsed"] = round(max(0.0, elapsed), 3)
+    return frame("tool_call", data)
+
+
 def event_to_sse(ev: events.Event | LegFrame) -> dict[str, str] | None:
     """Return a ``{"event": ..., "data": json}`` dict, or ``None`` to skip."""
     if isinstance(ev, UserTurnRefs):
@@ -624,9 +653,16 @@ def event_to_sse(ev: events.Event | LegFrame) -> dict[str, str] | None:
             ),
         )
     if isinstance(ev, events.ToolCallStarted):
+        return tool_call_frame(ev)
+    if isinstance(ev, events.ToolCallProgress):
         return frame(
-            "tool_call",
-            ToolCallData(id=ev.call.id, name=ev.call.name, arguments=ev.call.arguments),
+            "tool_progress",
+            ToolProgressData(
+                id=ev.call.id,
+                message=ev.message,
+                progress=ev.progress,
+                total=ev.total,
+            ),
         )
     if isinstance(ev, events.ToolCallCompleted):
         # A todo-plugin result is a structured list[Todo]; surface it as a

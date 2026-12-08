@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         ListRunnablesResponse200ItemsItemDraftUsersItem,
     )
     from ..models.list_runnables_response_200_items_item_extra_perms import ListRunnablesResponse200ItemsItemExtraPerms
+    from ..models.list_runnables_response_200_items_item_icon import ListRunnablesResponse200ItemsItemIcon
 
 
 T = TypeVar("T", bound="ListRunnablesResponse200ItemsItem")
@@ -22,7 +23,7 @@ T = TypeVar("T", bound="ListRunnablesResponse200ItemsItem")
 class ListRunnablesResponse200ItemsItem:
     """A row in the merged runnables listing. `type` is the discriminator;
     kind-specific fields (hash/language/kind for scripts, execution_mode/
-    version for apps, agent_memory/ws_specific for agents) are present only
+    version/icon for apps, agent_memory/ws_specific for agents) are present only
     for that kind. An agent is an `ai_agent` resource whose description is
     reported as `summary`. `edited_at` is the unified last-updated time (a
     script's created_at, a flow/app/agent's edit time).
@@ -55,6 +56,13 @@ class ListRunnablesResponse200ItemsItem:
             execution_mode (Union[Unset, str]):
             id (Union[Unset, int]):
             version (Union[Unset, int]):
+            icon (Union[Unset, ListRunnablesResponse200ItemsItemIcon]): The icon an app's author picks: a Lucide icon on a
+                color, or an uploaded image.
+                An image carries `src` where the image itself is sent or read whole (create, update,
+                the full get) and `hash` where it is not (the app list, the lite get): the image is
+                then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+                set the image the app stores under it: setting a Lucide icon keeps the stored image,
+                and removing the icon (`null`) deletes it.
             agent_memory (Union[Unset, Any]): agent-only. The agent's `memory` setting.
             ws_specific (Union[Unset, bool]): agent-only. Whether the agent is workspace-specific, which keeps it out of
                 deploys to other workspaces.
@@ -86,6 +94,7 @@ class ListRunnablesResponse200ItemsItem:
     execution_mode: Union[Unset, str] = UNSET
     id: Union[Unset, int] = UNSET
     version: Union[Unset, int] = UNSET
+    icon: Union[Unset, "ListRunnablesResponse200ItemsItemIcon"] = UNSET
     agent_memory: Union[Unset, Any] = UNSET
     ws_specific: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -137,6 +146,10 @@ class ListRunnablesResponse200ItemsItem:
         execution_mode = self.execution_mode
         id = self.id
         version = self.version
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
+
         agent_memory = self.agent_memory
         ws_specific = self.ws_specific
 
@@ -196,6 +209,8 @@ class ListRunnablesResponse200ItemsItem:
             field_dict["id"] = id
         if version is not UNSET:
             field_dict["version"] = version
+        if icon is not UNSET:
+            field_dict["icon"] = icon
         if agent_memory is not UNSET:
             field_dict["agent_memory"] = agent_memory
         if ws_specific is not UNSET:
@@ -211,6 +226,7 @@ class ListRunnablesResponse200ItemsItem:
         from ..models.list_runnables_response_200_items_item_extra_perms import (
             ListRunnablesResponse200ItemsItemExtraPerms,
         )
+        from ..models.list_runnables_response_200_items_item_icon import ListRunnablesResponse200ItemsItemIcon
 
         d = src_dict.copy()
         type = ListRunnablesResponse200ItemsItemType(d.pop("type"))
@@ -280,6 +296,13 @@ class ListRunnablesResponse200ItemsItem:
 
         version = d.pop("version", UNSET)
 
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, ListRunnablesResponse200ItemsItemIcon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = ListRunnablesResponse200ItemsItemIcon.from_dict(_icon)
+
         agent_memory = d.pop("agent_memory", UNSET)
 
         ws_specific = d.pop("ws_specific", UNSET)
@@ -311,6 +334,7 @@ class ListRunnablesResponse200ItemsItem:
             execution_mode=execution_mode,
             id=id,
             version=version,
+            icon=icon,
             agent_memory=agent_memory,
             ws_specific=ws_specific,
         )

@@ -25,13 +25,13 @@ use crate::{
     specs_response::{
         explicit_params::ExplicitParameters,
         param_store_types::ParameterStore,
-        parse_options::SpecsResponseParseOptions,
+        parse_options::{SpecsResponseParseOptions, is_strict_full, with_parse_options},
         proto_compression::ProtoCompression,
         proto_stream_reader::{BUFFER_SIZE, ProtoStreamReader},
         spec_types::UnavailableValues,
         spec_types::{
             Condition, ConditionOperator, ConditionType, Rule, SharedControlExperiment, Spec,
-            SpecsResponseFull, SpecsResponsePartial,
+            SpecsResponseFull,
         },
         specs_hash_map::{SpecDecodeStats, SpecPointer, SpecsHashMap},
         statsig_config_specs::{self as pb, any_value},
@@ -71,6 +71,7 @@ pub(crate) type VerifiedRemoteConfigValues = HashMap<InternedString, Arc<Verifie
 
 /// Immutable parse inputs from the same published snapshot.
 pub(crate) struct ProtobufStoreParseBase<'a> {
+    pub(crate) reuse_layer_map: bool,
     specs: &'a SpecsResponseFull,
     decode_stats: SpecDecodeStats,
     field_checksums: &'a SpecsFieldChecksums,
@@ -88,6 +89,7 @@ impl<'a> ProtobufStoreParseBase<'a> {
         verified_remote_values: &'a VerifiedRemoteConfigValues,
     ) -> Self {
         Self {
+            reuse_layer_map: false,
             specs,
             decode_stats,
             field_checksums,
@@ -114,12 +116,6 @@ pub(crate) struct HydratedProtobufStoreUpdate {
     pub(crate) partial_hydration: Option<PartialHydration>,
 }
 
-#[derive(Clone, PartialEq, Message)]
-struct SessionUpdateModeField {
-    #[prost(string, optional, tag = "15")]
-    session_update_mode: Option<String>,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ProtobufUpdate {
     Materialized {
@@ -129,11 +125,19 @@ pub(crate) enum ProtobufUpdate {
     CursorOnly {
         lcut: u64,
         checksum: String,
+        field_checksums: SpecsFieldChecksums,
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Field order is part of the V3 mmap format.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
 pub(crate) struct SpecsFieldChecksums {
+    // Only an original protobuf JSON value establishes a reusable map digest.
+    // Keep the five archived checksums compatible. Learn the wire digest on refresh.
+    #[rkyv(with = rkyv::with::Skip)]
+    pub(crate) experiment_to_layer_sha256: Option<[u8; 32]>,
     condition_map: u64,
     dynamic_configs: u64,
     feature_gates: u64,
@@ -144,6 +148,7 @@ pub(crate) struct SpecsFieldChecksums {
 impl SpecsFieldChecksums {
     pub(crate) fn from_specs(specs: &SpecsResponseFull) -> Self {
         Self {
+            experiment_to_layer_sha256: None,
             condition_map: sum_checksums(specs.condition_map.values().map(checksum_for_condition)),
             dynamic_configs: sum_checksums(specs.dynamic_configs.0.values().map(checksum_for_spec)),
             feature_gates: sum_checksums(specs.feature_gates.0.values().map(checksum_for_spec)),
@@ -275,7 +280,6 @@ struct PendingEntityParserContext<'a, 'h> {
     hydrated_sidecar_provenance: bool,
     hydration: &'a mut ProtobufHydrationSession<'h>,
     mmap_project_id: MmapProjectId,
-    preserve_session_update_mode: bool,
     spec_decode_stats: SpecDecodeStats,
     pending_base: Option<&'a PartialBlobRefresh<'a>>,
     parse_base: ProtobufStoreParseBase<'a>,
@@ -339,7 +343,8 @@ enum PendingDynamicConfigUpdate {
 struct PendingDecodedDynamicConfigUpdate {
     envelope: pb::SpecsEnvelope,
     spec: pb::Spec,
-    reused: Option<(InternedString, SpecPointer)>,
+    name: InternedString,
+    reused: Option<SpecPointer>,
     verify_reused_against_decoded: bool,
     tolerates_malformed_entity: bool,
     has_remote_metadata: bool,
@@ -401,18 +406,20 @@ pub fn deserialize_protobuf_with_options(
 ) -> Result<(), StatsigErr> {
     let current_field_checksums = SpecsFieldChecksums::from_specs(current_specs);
     if matches!(
-        deserialize_protobuf_from_stream(
-            ops_stats,
-            ProtobufStoreParseBase::new(
-                current_specs,
-                SpecDecodeStats::default(),
-                &current_field_checksums,
-                &Default::default()
-            ),
-            next_specs,
-            ProtoStreamReader::new_for_response(data)?,
-            options,
-        )?,
+        with_parse_options(options, || {
+            deserialize_protobuf_from_stream(
+                ops_stats,
+                ProtobufStoreParseBase::new(
+                    current_specs,
+                    SpecDecodeStats::default(),
+                    &current_field_checksums,
+                    &Default::default(),
+                ),
+                next_specs,
+                ProtoStreamReader::new_for_response(data)?,
+                options,
+            )
+        })?,
         ProtobufUpdate::CursorOnly { .. }
     ) {
         next_specs.copy_previous_values_from(current_specs);
@@ -523,7 +530,7 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
     let StoreHydrationOptions {
         mmap_project_id,
         capture_data_store_bytes,
-        preserve_session_update_mode,
+        parse_options,
         allow_partial_full_response,
         ..
     } = options;
@@ -535,15 +542,16 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
     let mut parser_context = PendingEntityParserContext {
         parser: ProtobufParser::new(
             ops_stats,
+            base.reuse_layer_map,
             current_specs,
             previous_spec_decode_stats,
             current_field_checksums,
             next_specs,
+            parse_options,
         )?,
         hydrated_sidecar_provenance: false,
         hydration,
         mmap_project_id,
-        preserve_session_update_mode,
         spec_decode_stats: SpecDecodeStats::default(),
         pending_base: partial_delta,
         parse_base: base,
@@ -599,6 +607,9 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
 
         match envelope_kind {
             pb::SpecsEnvelopeKind::Done => {
+                if parser_context.parser.options.is_strict_full() {
+                    reader.validate_eof()?;
+                }
                 // The producer only sets the marker when this response
                 // actually carries remote metadata. Reject a mismatched
                 // response before the candidate snapshot can be published.
@@ -614,7 +625,7 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                 let update = parser_context
                     .spec_decode_stats
                     .with_mmap_project(parser_context.mmap_project_id, || {
-                        parser_context.parser.finish()
+                        parser_context.parser.finish(&env.checksum)
                     })?;
                 if let Some(capture) = data_store_capture.as_mut() {
                     capture.write_frame(proto_msg_bytes.as_ref())?;
@@ -650,11 +661,14 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                     && !parser_context.parser.is_delta())
                 .then(|| rewrite_top_level_envelope(proto_msg_bytes.as_ref(), &env));
 
-                let accepted = parser_context
-                    .spec_decode_stats
-                    .with_mmap_project(parser_context.mmap_project_id, || {
-                        parser_context.parser.handle_top_level(env)
-                    })?;
+                let accepted = parser_context.spec_decode_stats.with_mmap_project(
+                    parser_context.mmap_project_id,
+                    || {
+                        with_parse_options(parse_options, || {
+                            parser_context.parser.handle_top_level(env)
+                        })
+                    },
+                )?;
                 if accepted {
                     parser_context
                         .hydration
@@ -801,74 +815,44 @@ fn prepare_pending_entity_update(
         }));
     }
 
-    let complete = |name: &InternedString| !context.parse_base.is_incomplete(name);
-    let reused = context
-        .spec_decode_stats
-        .with_mmap_project(context.mmap_project_id, || {
-            let name = InternedString::from_string(envelope.name.clone());
-            reusable_spec(
-                &name,
-                InternedStore::try_get_preloaded_dynamic_config(&name),
-                &context.parser.current_specs.dynamic_configs,
-                &envelope.checksum,
-                envelope.data.as_deref(),
+    let (name, candidates) =
+        context
+            .spec_decode_stats
+            .with_mmap_project(context.mmap_project_id, || {
+                let name = InternedString::from_str_ref(&envelope.name);
+                // The writer must decode every wire entity, even on a checksum hit.
+                if context.parser.options.is_strict_full()
+                    || context.parse_base.is_incomplete(&name)
+                    || context
+                        .pending_base
+                        .is_some_and(|base| base.was_pending(&name))
+                {
+                    return (name, None);
+                }
+                let candidates = SpecCandidates::new(
+                    &envelope.checksum,
+                    InternedStore::try_get_preloaded_dynamic_config(&name),
+                    context.parser.current_specs.dynamic_configs.get(&name),
+                );
+                (name, candidates)
+            });
+    // Hydrated sidecars retain the producer checksum even when their values
+    // change. Remote slots also need proof before a whole spec can be reused.
+    let may_skip_decode = !capture_hydrated_frame
+        && !context.hydrated_sidecar_provenance
+        && (envelope.data.is_some() || context.parser.remote_metadata_hint() != Some(true));
+    if may_skip_decode {
+        if let Some(spec_pointer) = candidates.as_ref().and_then(|candidates| {
+            candidates.match_wire(
+                &envelope,
+                context.parser.options.should_preserve_session_update_mode(),
             )
-            .map(|spec| (name, spec))
-        })
-        .filter(|(name, _)| complete(name));
-    // Hydrated sidecars decode as marker=false after their metadata is
-    // stripped, but retain a true-then-false marker history. Their envelope
-    // checksum is still the producer checksum, so checksum alone cannot prove
-    // that an older mmap pointer contains the hydrated value.
-    // A response marker can coexist with unchanged inline configs. Probe only
-    // reuse candidates so their rules and inline values can skip full decoding;
-    // metadata-bearing candidates and probe failures keep the validation path.
-    let reused = reused.filter(|(name, _)| {
-        !context
-            .pending_base
-            .is_some_and(|base| base.was_pending(name))
-    });
-    let reused = match reused {
-        Some((name, spec_pointer))
-            if !capture_hydrated_frame
-                && !context.hydrated_sidecar_provenance
-                && (context.parser.remote_metadata_hint() != Some(true)
-                    || envelope.data.as_deref().is_some_and(|data| {
-                        matches!(protobuf_spec_bytes_have_remote_metadata(data), Ok(false))
-                    })) =>
-        {
-            let spec_pointer = if context.preserve_session_update_mode {
-                // The incoming mode overrides the archive. Read only that field so
-                // matching values and rules can still bypass full decoding.
-                let mode = match validate_envelope_data("DynamicConfig", envelope.data.as_deref())
-                    .and_then(|data| {
-                        decode_session_update_mode(data.get_ref())
-                            .map_err(|error| map_decode_err("DynamicConfig", error))
-                    }) {
-                    Ok(mode) => mode,
-                    Err(error) => {
-                        finish_entity_parse_result(
-                            context.parser.ops_stats,
-                            Err(error),
-                            tolerates_malformed_entity,
-                        )?;
-                        return Ok(None);
-                    }
-                };
-                spec_pointer.with_session_update_mode(mode.as_deref())
-            } else {
-                Some(spec_pointer)
-            };
-            if let Some(spec_pointer) = spec_pointer {
-                return Ok(Some(PendingEntityUpdate::Dynamic(Box::new(
-                    PendingDynamicConfigUpdate::Reused { name, spec_pointer },
-                ))));
-            }
-            // A pointer that cannot represent the new mode needs full decoding.
-            None
+        }) {
+            return Ok(Some(PendingEntityUpdate::Dynamic(Box::new(
+                PendingDynamicConfigUpdate::Reused { name, spec_pointer },
+            ))));
         }
-        reused => reused,
-    };
+    }
 
     let envelope_data = match validate_envelope_data("DynamicConfig", envelope.data.as_deref()) {
         Ok(data) => data,
@@ -892,15 +876,13 @@ fn prepare_pending_entity_update(
             return Ok(None);
         }
     };
-    let mut reused = if context.preserve_session_update_mode {
-        reused.and_then(|(name, spec_pointer)| {
-            spec_pointer
-                .with_session_update_mode(spec.session_update_mode.as_deref())
-                .map(|spec_pointer| (name, spec_pointer))
-        })
-    } else {
-        reused
-    };
+    let mut reused = candidates.as_ref().and_then(|candidates| {
+        candidates.matching(
+            spec.served_version,
+            spec.session_update_mode.as_deref(),
+            context.parser.options.should_preserve_session_update_mode(),
+        )
+    });
 
     let has_remote_metadata = protobuf_spec_has_remote_metadata(&spec);
     let mut legacy_candidate_verified = false;
@@ -931,11 +913,10 @@ fn prepare_pending_entity_update(
                 ));
             context.previous_values_initialized = true;
         }
-        let name = InternedString::from_str_ref(&envelope.name);
         let mut remote_values_ready = context
             .hydration
             .register_config_references(&name, &spec, None)?;
-        if let (Some((_, candidate)), Some(values)) = (
+        if let (Some(candidate), Some(values)) = (
             reused.as_ref(),
             InternedStore::mmap_verified_remote_values(context.mmap_project_id),
         ) {
@@ -948,21 +929,16 @@ fn prepare_pending_entity_update(
                     existing_verified_values_match(candidate, &spec, values)
                 });
         }
-        if let Some(values) = context
-            .parse_base
-            .verified_remote_values
-            .get(&name)
-            .filter(|_| complete(&name))
-        {
+        if let (Some(candidates), Some(values)) = (
+            &candidates,
+            context.parse_base.verified_remote_values.get(&name),
+        ) {
             let candidate =
                 context
                     .spec_decode_stats
                     .with_mmap_project(context.mmap_project_id, || {
-                        let current = context.parser.current_specs.dynamic_configs.get(&name)?;
-                        if current.view().served_version() != spec.served_version
-                            || current.view().checksum().map(|value| value.as_str())
-                                != Some(envelope.checksum.as_str())
-                        {
+                        let current = candidates.current?;
+                        if current.view().served_version() != spec.served_version {
                             return None;
                         }
                         if !existing_verified_values_match(current, &spec, values) {
@@ -975,19 +951,19 @@ fn prepare_pending_entity_update(
                             }
                             remote_values_ready = true;
                         }
-                        if context.preserve_session_update_mode {
+                        if context.parser.options.should_preserve_session_update_mode() {
                             current.with_session_update_mode(spec.session_update_mode.as_deref())
                         } else {
                             Some(current.clone())
                         }
                     });
             if let Some(candidate) = candidate {
-                reused = Some((name, candidate));
+                reused = Some(candidate);
                 published_candidate_verified = true;
             }
         }
         if !remote_values_ready {
-            if let Some(candidate_values) = reused.as_ref().and_then(|(_, spec_pointer)| {
+            if let Some(candidate_values) = reused.as_ref().and_then(|spec_pointer| {
                 context
                     .spec_decode_stats
                     .with_mmap_project(context.mmap_project_id, || {
@@ -1016,6 +992,7 @@ fn prepare_pending_entity_update(
         PendingDynamicConfigUpdate::Decoded(Box::new(PendingDecodedDynamicConfigUpdate {
             envelope,
             spec,
+            name,
             reused,
             verify_reused_against_decoded: context.hydrated_sidecar_provenance,
             tolerates_malformed_entity,
@@ -1131,7 +1108,16 @@ async fn flush_pending_entity_updates(
     if context.hydration.is_degraded() {
         *data_store_capture = None;
     }
+    with_parse_options(context.parser.options, || {
+        apply_pending_entity_updates(context, batch, data_store_capture)
+    })
+}
 
+fn apply_pending_entity_updates(
+    context: &mut PendingEntityParserContext<'_, '_>,
+    batch: &mut PendingEntityBatch,
+    data_store_capture: &mut Option<HydratedProtobufDataStoreCapture>,
+) -> Result<(), StatsigErr> {
     for pending in batch.updates.drain(..) {
         match pending {
             PendingEntityUpdate::Other {
@@ -1149,7 +1135,7 @@ async fn flush_pending_entity_updates(
                                 envelope,
                                 context.parser.current_specs,
                                 context.parser.next_specs,
-                                context.preserve_session_update_mode,
+                                context.parser.options,
                                 &mut context.parser.next_field_checksums,
                             )
                         });
@@ -1196,6 +1182,7 @@ async fn flush_pending_entity_updates(
                     let PendingDecodedDynamicConfigUpdate {
                         mut envelope,
                         mut spec,
+                        name,
                         mut reused,
                         verify_reused_against_decoded,
                         tolerates_malformed_entity,
@@ -1234,11 +1221,7 @@ async fn flush_pending_entity_updates(
                         {
                             // Keep the producer's checksum-bearing entity for the delta chain.
                             // The store will serve its prior complete definition, if compatible.
-                            context.hydration.defer_config(
-                                &InternedString::from_str_ref(&envelope.name),
-                                &mut envelope,
-                                values,
-                            );
+                            context.hydration.defer_config(&name, &mut envelope, values);
                             deferred = true;
                             reused = None;
                         } else {
@@ -1246,70 +1229,44 @@ async fn flush_pending_entity_updates(
                         }
                     }
 
-                    // A hydrated sidecar may share an envelope checksum with
-                    // an older placeholder-backed mmap artifact. Compare its
-                    // decoded content before reusing that pointer; untouched
-                    // configs still keep their mmap sharing when they match.
-                    if let Some((name, spec_pointer)) = reused {
+                    let old_checksum = entity_checksum(
+                        pb::SpecsEnvelopeKind::DynamicConfig,
+                        context.parser.next_specs,
+                        &name,
+                    );
+                    if let Some(spec_pointer) = reused {
                         context.record_remote_values(&name, remote_values);
-                        let checksum_name = name.clone();
-                        let old_checksum = entity_checksum(
-                            pb::SpecsEnvelopeKind::DynamicConfig,
-                            context.parser.next_specs,
-                            &checksum_name,
-                        );
-                        if verify_reused_against_decoded {
-                            let decoded_spec = spec_from_pb(envelope.checksum, spec)?;
-                            if spec_pointer.matches_owned_spec(&decoded_spec) {
-                                context.spec_decode_stats.with_mmap_project(
-                                    context.mmap_project_id,
-                                    || {
-                                        context
-                                            .parser
-                                            .next_specs
-                                            .insert_reused_dynamic_config_update(
-                                                name,
-                                                spec_pointer,
-                                            );
-                                    },
-                                );
-                            } else {
-                                context.spec_decode_stats.with_mmap_project(
-                                    context.mmap_project_id,
-                                    || {
-                                        context
-                                            .parser
-                                            .next_specs
-                                            .insert_owned_dynamic_config_update(name, decoded_spec);
-                                    },
-                                );
-                            }
+                        // A hydrated sidecar can retain a placeholder's checksum.
+                        // In that case compare the actual content before reuse.
+                        let replacement = if verify_reused_against_decoded {
+                            let decoded = spec_from_pb(envelope.checksum, spec)?;
+                            (!spec_pointer.matches_owned_spec(&decoded)).then_some(decoded)
                         } else {
-                            context.spec_decode_stats.with_mmap_project(
-                                context.mmap_project_id,
-                                || {
-                                    context
-                                        .parser
-                                        .next_specs
-                                        .insert_reused_dynamic_config_update(name, spec_pointer);
-                                },
-                            );
-                        }
-                        context.hydration.clear_pending_config(&checksum_name);
+                            None
+                        };
+                        context.spec_decode_stats.with_mmap_project(
+                            context.mmap_project_id,
+                            || {
+                                let next = &mut context.parser.next_specs;
+                                if let Some(decoded) = replacement {
+                                    next.insert_owned_dynamic_config_update(name.clone(), decoded);
+                                } else {
+                                    next.insert_reused_dynamic_config_update(
+                                        name.clone(),
+                                        spec_pointer,
+                                    );
+                                }
+                            },
+                        );
+                        context.hydration.clear_pending_config(&name);
                         record_entity_checksum_update(
                             pb::SpecsEnvelopeKind::DynamicConfig,
                             context.parser.next_specs,
                             &mut context.parser.next_field_checksums,
-                            &checksum_name,
+                            &name,
                             old_checksum,
                         );
                     } else {
-                        let checksum_name = InternedString::from_str_ref(&envelope.name);
-                        let old_checksum = entity_checksum(
-                            pb::SpecsEnvelopeKind::DynamicConfig,
-                            context.parser.next_specs,
-                            &checksum_name,
-                        );
                         let result = context.spec_decode_stats.with_mmap_project(
                             context.mmap_project_id,
                             || {
@@ -1321,10 +1278,7 @@ async fn flush_pending_entity_updates(
                                 context
                                     .parser
                                     .next_specs
-                                    .insert_owned_dynamic_config_update(
-                                        checksum_name.clone(),
-                                        decoded,
-                                    );
+                                    .insert_owned_dynamic_config_update(name.clone(), decoded);
                                 Ok(())
                             },
                         );
@@ -1336,14 +1290,14 @@ async fn flush_pending_entity_updates(
                         )?;
                         if updated {
                             if !deferred {
-                                context.hydration.clear_pending_config(&checksum_name);
+                                context.hydration.clear_pending_config(&name);
                             }
-                            context.record_remote_values(&checksum_name, remote_values);
+                            context.record_remote_values(&name, remote_values);
                             record_entity_checksum_update(
                                 pb::SpecsEnvelopeKind::DynamicConfig,
                                 context.parser.next_specs,
                                 &mut context.parser.next_field_checksums,
-                                &checksum_name,
+                                &name,
                                 old_checksum,
                             );
                         }
@@ -1420,10 +1374,12 @@ fn deserialize_protobuf_from_stream<R: Read>(
 ) -> Result<ProtobufUpdate, StatsigErr> {
     let mut parser = ProtobufParser::new(
         ops_stats,
+        base.reuse_layer_map,
         base.specs,
         base.decode_stats,
         base.field_checksums,
         next_specs,
+        options,
     )?;
 
     // The preload snapshot omits remote specs, so their last checksums live
@@ -1437,9 +1393,17 @@ fn deserialize_protobuf_from_stream<R: Read>(
         };
 
         match kind {
-            pb::SpecsEnvelopeKind::Done => return parser.finish(),
+            pb::SpecsEnvelopeKind::Done => {
+                if options.is_strict_full() {
+                    reader.validate_eof()?;
+                }
+                return parser.finish(&envelope.checksum);
+            }
             pb::SpecsEnvelopeKind::TopLevel => {
                 parser.handle_top_level(envelope)?;
+                if options.is_strict_full() && parser.remote_metadata_hint() == Some(true) {
+                    return Err(unhydrated_remote_config_metadata_error());
+                }
             }
             pb::SpecsEnvelopeKind::FeatureGate
             | pb::SpecsEnvelopeKind::DynamicConfig
@@ -1467,7 +1431,7 @@ fn deserialize_protobuf_from_stream<R: Read>(
                         envelope,
                         parser.current_specs,
                         parser.next_specs,
-                        options.should_preserve_session_update_mode(),
+                        options,
                         &mut parser.next_field_checksums,
                     )
                 };
@@ -1550,34 +1514,29 @@ fn apply_entity_update(
     envelope: pb::SpecsEnvelope,
     current_specs: &SpecsResponseFull,
     next_specs: &mut SpecsResponseFull,
-    preserve_session_update_mode: bool,
+    options: SpecsResponseParseOptions,
     field_checksums: &mut SpecsFieldChecksums,
 ) -> Result<(), StatsigErr> {
     let name = InternedString::from_str_ref(&envelope.name);
     let old_checksum = entity_checksum(kind, next_specs, &name);
     let new_checksum = checksum_str_to_u32(&envelope.checksum);
 
+    let reusable_current = (!options.is_strict_full()).then_some(current_specs);
     match kind {
-        pb::SpecsEnvelopeKind::FeatureGate => next_specs.handle_feature_gate_update(
-            envelope,
-            current_specs,
-            preserve_session_update_mode,
-        ),
-        pb::SpecsEnvelopeKind::DynamicConfig => next_specs.handle_dynamic_config_update(
-            envelope,
-            current_specs,
-            preserve_session_update_mode,
-        ),
-        pb::SpecsEnvelopeKind::LayerConfig => next_specs.handle_layer_config_update(
-            envelope,
-            current_specs,
-            preserve_session_update_mode,
-        ),
+        pb::SpecsEnvelopeKind::FeatureGate => {
+            next_specs.handle_feature_gate_update(envelope, current_specs, options)
+        }
+        pb::SpecsEnvelopeKind::DynamicConfig => {
+            next_specs.handle_dynamic_config_update(envelope, current_specs, options)
+        }
+        pb::SpecsEnvelopeKind::LayerConfig => {
+            next_specs.handle_layer_config_update(envelope, current_specs, options)
+        }
         pb::SpecsEnvelopeKind::ParamStore => {
-            next_specs.handle_param_store_update(envelope, current_specs)
+            next_specs.handle_param_store_update(envelope, reusable_current)
         }
         pb::SpecsEnvelopeKind::Condition => {
-            next_specs.handle_condition_update(envelope, current_specs)
+            next_specs.handle_condition_update(envelope, reusable_current)
         }
         _ => unreachable!(),
     }?;
@@ -1637,26 +1596,11 @@ fn log_parse_result<T>(
 }
 
 impl SpecsResponseFull {
-    fn handle_top_level_update(
-        &mut self,
-        envelope: pb::SpecsEnvelope,
-    ) -> Result<Option<bool>, StatsigErr> {
-        let envelope_data = validate_envelope_data("TopLevel", envelope.data)?;
-        let top_level = pb::SpecsTopLevel::decode(envelope_data)
-            .map_err(|e| map_decode_err("SpecsTopLevel", e))?;
-
-        let may_have_remote_config_metadata = top_level.may_have_remote_config_metadata;
-
-        self.populate_top_level_from_envelope(top_level)?;
-
-        Ok(may_have_remote_config_metadata)
-    }
-
     fn handle_feature_gate_update(
         &mut self,
         envelope: pb::SpecsEnvelope,
         existing: &SpecsResponseFull,
-        preserve_session_update_mode: bool,
+        options: SpecsResponseParseOptions,
     ) -> Result<(), StatsigErr> {
         Self::handle_individual_spec_update(
             "FeatureGate",
@@ -1664,7 +1608,7 @@ impl SpecsResponseFull {
             &existing.feature_gates,
             &mut self.feature_gates,
             InternedStore::try_get_preloaded_feature_gate,
-            preserve_session_update_mode,
+            options,
         )
     }
 
@@ -1672,7 +1616,7 @@ impl SpecsResponseFull {
         &mut self,
         envelope: pb::SpecsEnvelope,
         existing: &SpecsResponseFull,
-        preserve_session_update_mode: bool,
+        options: SpecsResponseParseOptions,
     ) -> Result<(), StatsigErr> {
         Self::handle_individual_spec_update(
             "DynamicConfig",
@@ -1680,7 +1624,7 @@ impl SpecsResponseFull {
             &existing.dynamic_configs,
             &mut self.dynamic_configs,
             InternedStore::try_get_preloaded_dynamic_config,
-            preserve_session_update_mode,
+            options,
         )
     }
 
@@ -1701,7 +1645,7 @@ impl SpecsResponseFull {
         &mut self,
         envelope: pb::SpecsEnvelope,
         existing: &SpecsResponseFull,
-        preserve_session_update_mode: bool,
+        options: SpecsResponseParseOptions,
     ) -> Result<(), StatsigErr> {
         Self::handle_individual_spec_update(
             "LayerConfig",
@@ -1709,7 +1653,7 @@ impl SpecsResponseFull {
             &existing.layer_configs,
             &mut self.layer_configs,
             InternedStore::try_get_preloaded_layer_config,
-            preserve_session_update_mode,
+            options,
         )
     }
 
@@ -1719,29 +1663,22 @@ impl SpecsResponseFull {
         existing_map: &SpecsHashMap,
         new_map: &mut SpecsHashMap,
         preload_fetcher: fn(&InternedString) -> Option<SpecPointer>,
-        preserve_session_update_mode: bool,
+        options: SpecsResponseParseOptions,
     ) -> Result<(), StatsigErr> {
-        if preserve_session_update_mode {
-            return Self::handle_individual_spec_update_preserving_session_update_mode(
-                tag,
-                envelope,
-                existing_map,
-                new_map,
-                preload_fetcher,
-            );
-        }
+        let name = InternedString::from_str_ref(&envelope.name);
 
-        let name = InternedString::from_string(envelope.name);
-
-        if let Some(spec) = reusable_spec(
-            &name,
-            preload_fetcher(&name),
-            existing_map,
-            &envelope.checksum,
-            envelope.data.as_deref(),
-        ) {
-            new_map.insert(name, spec);
-            return Ok(());
+        if !options.is_strict_full() {
+            if let Some(spec) = SpecCandidates::new(
+                &envelope.checksum,
+                preload_fetcher(&name),
+                existing_map.get(&name),
+            )
+            .and_then(|candidates| {
+                candidates.match_wire(&envelope, options.should_preserve_session_update_mode())
+            }) {
+                new_map.insert(name, spec);
+                return Ok(());
+            }
         }
 
         let envelope_data = validate_envelope_data(tag, envelope.data)?;
@@ -1752,75 +1689,21 @@ impl SpecsResponseFull {
         Ok(())
     }
 
-    fn handle_individual_spec_update_preserving_session_update_mode(
-        tag: &str,
-        envelope: pb::SpecsEnvelope,
-        existing_map: &SpecsHashMap,
-        new_map: &mut SpecsHashMap,
-        preload_fetcher: fn(&InternedString) -> Option<SpecPointer>,
-    ) -> Result<(), StatsigErr> {
-        let name = InternedString::from_string(envelope.name);
-        let checksum = envelope.checksum;
-        let envelope_data = validate_envelope_data(tag, envelope.data)?;
-        let preloaded = preload_fetcher(&name)
-            .filter(|spec| can_reuse_spec(spec, &checksum, Some(envelope_data.get_ref())));
-        let existing = existing_map
-            .get(&name)
-            .filter(|spec| can_reuse_spec(spec, &checksum, Some(envelope_data.get_ref())));
-
-        if preloaded.is_some() || existing.is_some() {
-            let session_update_mode = decode_session_update_mode(envelope_data.get_ref())
-                .map_err(|e| map_decode_err(tag, e))?;
-
-            if let Some(spec) = preloaded
-                .iter()
-                .chain(existing)
-                .find_map(|spec| spec.with_session_update_mode(session_update_mode.as_deref()))
-            {
-                new_map.insert(name, spec);
-                return Ok(());
-            }
-        }
-
-        let pb_spec = pb::Spec::decode(envelope_data).map_err(|e| map_decode_err(tag, e))?;
-        let spec = spec_from_pb(checksum, pb_spec)?;
-        new_map.insert(name, SpecPointer::from_spec(spec));
-
-        Ok(())
-    }
-
-    fn populate_top_level_from_envelope(
-        &mut self,
-        top_level: pb::SpecsTopLevel,
-    ) -> Result<(), StatsigErr> {
-        let partial = serde_json::from_slice::<SpecsResponsePartial>(&top_level.rest)
-            .map_err(|e| map_serde_json_err("SpecsResponsePartial", e))?;
-
-        self.merge_from_partial(partial);
-
-        self.checksum = Some(top_level.checksum);
-        self.time = top_level.time;
-        self.has_updates = top_level.has_updates;
-        self.response_format = Some(top_level.response_format);
-        self.company_id = Some(top_level.company_id);
-
-        Ok(())
-    }
-
     fn handle_param_store_update(
         &mut self,
         envelope: pb::SpecsEnvelope,
-        existing: &SpecsResponseFull,
+        existing: Option<&SpecsResponseFull>,
     ) -> Result<(), StatsigErr> {
         let name = InternedString::from_string(envelope.name);
 
         let existing_param_store = existing
-            .param_stores
-            .as_ref()
+            .and_then(|specs| specs.param_stores.as_ref())
             .and_then(|param_stores| param_stores.get(&name));
 
         if let Some(param_store) = existing_param_store {
-            if param_store.checksum.as_deref() == Some(&envelope.checksum) {
+            if !envelope.checksum.is_empty()
+                && param_store.checksum.as_deref() == Some(&envelope.checksum)
+            {
                 self.param_stores
                     .get_or_insert_with(HashMap::default)
                     .insert(name, param_store.clone());
@@ -1844,12 +1727,14 @@ impl SpecsResponseFull {
     fn handle_condition_update(
         &mut self,
         envelope: pb::SpecsEnvelope,
-        existing: &SpecsResponseFull,
+        existing: Option<&SpecsResponseFull>,
     ) -> Result<(), StatsigErr> {
         let name = InternedString::from_string(envelope.name);
 
-        if let Some(condition) = existing.condition_map.get(&name) {
-            if condition.checksum.as_deref() == Some(&envelope.checksum) {
+        if let Some(condition) = existing.and_then(|specs| specs.condition_map.get(&name)) {
+            if !envelope.checksum.is_empty()
+                && condition.checksum.as_deref() == Some(&envelope.checksum)
+            {
                 self.condition_map.insert(name, condition.clone());
                 return Ok(());
             }
@@ -1941,7 +1826,11 @@ impl SpecsResponseFull {
             layer_configs,
             &mut field_checksums.layer_configs,
         );
-        remove_string_from_map(&mut self.experiment_to_layer, experiment_to_layer);
+        for name in experiment_to_layer {
+            if self.experiment_to_layer.remove(&name).is_some() {
+                field_checksums.experiment_to_layer_sha256 = None;
+            }
+        }
         remove_conditions(
             &mut self.condition_map,
             condition_map,
@@ -2099,46 +1988,102 @@ fn validate_envelope_data<T: AsRef<[u8]>>(
     }
 }
 
-fn reusable_spec(
-    name: &InternedString,
+/// A producer checksum can survive changes to the served version and session mode.
+/// Try both sources against the incoming metadata before decoding any rules or values.
+struct SpecCandidates<'a> {
+    checksum: &'a str,
     preloaded: Option<SpecPointer>,
-    existing: &SpecsHashMap,
-    checksum: &str,
-    data: Option<&[u8]>,
-) -> Option<SpecPointer> {
-    if let Some(spec) = preloaded.filter(|spec| can_reuse_spec(spec, checksum, data)) {
-        return Some(spec.without_archived_mode());
-    }
-    existing
-        .get(name)
-        .filter(|spec| can_reuse_spec(spec, checksum, data))
-        .cloned()
+    current: Option<&'a SpecPointer>,
 }
 
-// A format 2 writer retained the producer checksum but dropped servedVersion.
-fn can_reuse_spec(spec: &SpecPointer, checksum: &str, data: Option<&[u8]>) -> bool {
-    use crate::evaluation::evaluation_data::SpecView;
+impl<'a> SpecCandidates<'a> {
+    fn new(
+        checksum: &'a str,
+        preloaded: Option<SpecPointer>,
+        current: Option<&'a SpecPointer>,
+    ) -> Option<Self> {
+        if checksum.is_empty() {
+            return None;
+        }
+        let matches =
+            |spec: &SpecPointer| spec.view().checksum().map(|s| s.as_str()) == Some(checksum);
+        let preloaded = preloaded
+            .filter(matches)
+            .map(SpecPointer::without_archived_mode);
+        let current = current.filter(|spec| matches(spec));
+        (preloaded.is_some() || current.is_some()).then_some(Self {
+            checksum,
+            preloaded,
+            current,
+        })
+    }
 
-    #[derive(prost::Message)]
-    struct ServedVersionField {
-        #[prost(uint32, optional, tag = "18")]
+    fn matching(
+        &self,
         served_version: Option<u32>,
+        mode: Option<&str>,
+        preserve_mode: bool,
+    ) -> Option<SpecPointer> {
+        self.preloaded
+            .iter()
+            .chain(self.current)
+            .find_map(|candidate| {
+                let mode = if preserve_mode {
+                    mode
+                } else {
+                    candidate.session_update_mode()
+                };
+                candidate.matching_metadata(Some(self.checksum), served_version, mode)
+            })
     }
 
-    let view = spec.view();
-    if view.checksum().map(|value| value.as_str()) != Some(checksum) {
-        return false;
-    }
-    match view {
-        SpecView::Archived(spec) if !spec.stores_served_version() => data.is_some_and(|bytes| {
-            ServedVersionField::decode(bytes).is_ok_and(|spec| spec.served_version.is_none())
-        }),
-        _ => true,
-    }
-}
+    fn match_wire(&self, envelope: &pb::SpecsEnvelope, preserve_mode: bool) -> Option<SpecPointer> {
+        #[derive(Message)]
+        struct Version {
+            #[prost(uint32, optional, tag = "18")]
+            served_version: Option<u32>,
+        }
+        #[derive(Message)]
+        struct VersionAndMode {
+            #[prost(uint32, optional, tag = "18")]
+            served_version: Option<u32>,
+            #[prost(string, optional, tag = "15")]
+            session_update_mode: Option<String>,
+        }
 
-fn decode_session_update_mode(data: &[u8]) -> Result<Option<String>, prost::DecodeError> {
-    SessionUpdateModeField::decode(data).map(|spec| spec.session_update_mode)
+        // Probe only checksum hits. On malformed data the normal decoder applies
+        // the full/delta error policy. Mode is opaque unless explicitly requested.
+        let Some(bytes) = envelope.data.as_deref() else {
+            if preserve_mode {
+                return None;
+            }
+            // With no metadata update, keep the published version. An older
+            // archive may have discarded it and cannot establish a match.
+            return self
+                .current
+                .into_iter()
+                .chain(self.preloaded.iter())
+                .find(|spec| spec.stores_served_version())
+                .cloned();
+        };
+        // The top-level hydration marker can be absent or false. Even then a
+        // checksum hit must not hide unhydrated metadata on a config or rule.
+        if envelope.kind == pb::SpecsEnvelopeKind::DynamicConfig as i32
+            && protobuf_spec_bytes_have_remote_metadata(bytes).ok()?
+        {
+            return None;
+        }
+        if preserve_mode {
+            let metadata = VersionAndMode::decode(bytes).ok()?;
+            self.matching(
+                metadata.served_version,
+                metadata.session_update_mode.as_deref(),
+                true,
+            )
+        } else {
+            self.matching(Version::decode(bytes).ok()?.served_version, None, false)
+        }
+    }
 }
 
 fn condition_from_pb(v: pb::Condition) -> Result<Condition, StatsigErr> {
@@ -2341,12 +2286,7 @@ fn spec_with_remote_values(
 }
 
 fn spec_from_pb(checksum: String, spec: pb::Spec) -> Result<Spec, StatsigErr> {
-    if spec.remote_config_metadata.is_some()
-        || spec
-            .rules
-            .iter()
-            .any(|rule| rule.remote_config_metadata.is_some())
-    {
+    if protobuf_spec_has_remote_metadata(&spec) {
         return Err(unhydrated_remote_config_metadata_error());
     }
 
@@ -2511,8 +2451,10 @@ fn return_value_from_pb(
         pb::return_value::Value::RawValue(value) => value,
     };
 
-    if let Some(returnable) = InternedStore::try_get_preloaded_returnable(bytes.as_ref()) {
-        return Ok(returnable);
+    if !is_strict_full() {
+        if let Some(returnable) = InternedStore::try_get_preloaded_returnable(bytes.as_ref()) {
+            return Ok(returnable);
+        }
     }
 
     serde_json::from_slice(bytes.as_ref()).map_err(|e| map_serde_json_err("ReturnValue", e))

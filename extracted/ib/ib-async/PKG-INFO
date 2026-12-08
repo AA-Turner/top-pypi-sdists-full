@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ib_async
-Version: 3.0.0
+Version: 3.1.0
 Summary: Python sync/async framework for Interactive Brokers API
 Project-URL: Repository, https://github.com/ib-api-reloaded/ib_async
 Project-URL: Bug Tracker, https://github.com/ib-api-reloaded/ib_async/issues
@@ -35,14 +35,14 @@ Description-Content-Type: text/markdown
 ## Versions and branches
 
 In December 2026, IBKR will require TWS / IB Gateway 10.51 or later for
-API connections. ib_async 3.0, on the `main` branch, is the version built
+API connections. ib_async 3.x, on the `main` branch, is the version built
 for that, and the only supported version. ib_async 2.2.0, on the
 `legacy-2.x` branch, is the last 2.x release; that branch gets no further
-changes. All performance, feature and usability work goes into 3.0.
+changes. All performance, feature and usability work goes into 3.x.
 
-|                     | 2.2.0 (`legacy-2.x`, tag `v2.2.0`) | 3.0 (`main`)                                               |
+|                     | 2.2.0 (`legacy-2.x`, tag `v2.2.0`) | 3.x (`main`)                                               |
 | ------------------- | ---------------------------------- | ---------------------------------------------------------- |
-| Released            | 2026-12-02                         | 2026-12-02                                                 |
+| Released            | 2026-12-02                         | 3.0.0 on 2026-12-02, 3.1.0 on 2026-12-07                   |
 | Wire protocol       | IBKR's text protocol               | IBKR's protobuf protocol                                   |
 | API server version  | Up to 178                          | 226 to 228 (TWS / IB Gateway 10.51 or later; 228 is 10.53) |
 | Python              | 3.11+                              | 3.11 to 3.15, PyPy 3.11 and 3.12                           |
@@ -54,7 +54,7 @@ Three version numbers are involved, and they are often confused:
 - **The API server version**, such as 178, 226 or 228. The client and the
   gateway agree on it when they connect: the highest version both
   support. ib_async logs it on connect.
-- **The ib_async version**, such as 2.2.0 or 3.0.0. It decides the
+- **The ib_async version**, such as 2.2.0 or 3.1.0. It decides the
   highest API server version the client can use.
 
 Upgrading from 2.x to 3.0 changes some APIs. See the
@@ -199,8 +199,7 @@ The installer is read, never run. To keep building a pruned pin, point
 applies.
 
 `make twsapi-unpack FROM=<zip or installer> DEST=<dir>` writes the whole
-TWS API to a directory, IBKR's Python, Java and C++ clients included,
-to read how IBKR's own client handles a protocol change.
+TWS API archive to a directory.
 
 `make help` lists every target. `make build` regenerates the bindings
 before building, so the wheel and sdist never depend on what is already
@@ -488,9 +487,14 @@ ib.disconnect()
 from ib_async import *
 
 
+def money(value):
+    # None: IBKR has no value for this field right now
+    return "n/a" if value is None else f"${value:.2f}"
+
+
 def onPnL(pnl):
     print(
-        f"P&L Update: Unrealized: ${pnl.unrealizedPnL:.2f}, Realized: ${pnl.realizedPnL:.2f}"
+        f"P&L Update: Unrealized: {money(pnl.unrealizedPnL)}, Realized: {money(pnl.realizedPnL)}"
     )
 
 
@@ -500,7 +504,7 @@ ib.connect("127.0.0.1", 7497, clientId=1)
 # Subscribe to P&L updates
 account = ib.managedAccounts()[0]
 pnl = ib.reqPnL(account)
-pnl.updateEvent += onPnL
+ib.pnlEvent += onPnL
 
 # Keep running to receive updates
 try:
@@ -643,10 +647,10 @@ ib.disconnect()
 
 ```python
 # Synchronous (blocks until complete)
-bars = ib.reqHistoricalData(contract, ...)
+bars = ib.reqHistoricalData(contract, "", "1 D", "1 hour", "TRADES", True)
 
 # Asynchronous (yields to event loop)
-bars = await ib.reqHistoricalDataAsync(contract, ...)
+bars = await ib.reqHistoricalDataAsync(contract, "", "1 D", "1 hour", "TRADES", True)
 ```
 
 **Event Handling**

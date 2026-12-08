@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from yookassa.domain.common import BaseObject
+from yookassa.domain.models.receipt_data.fiscalization_process_options import FiscalizationProcessOptions
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
 from yookassa.domain.models.receipt_data.operational_details import OperationalDetails
 from yookassa.domain.models.receipt_data.receipt_customer import ReceiptCustomer
@@ -31,6 +32,8 @@ class Receipt(BaseObject):
 
     __receipt_operational_details = None
     """Операционный реквизит чека (тег в 54 ФЗ — 1270). Можно передавать, если используете Чеки от ЮKassa или онлайн-кассу, обновленную до ФФД 1.2."""  # noqa: E501
+
+    __fiscalization_process_options = None
 
     @property
     def customer(self):
@@ -268,3 +271,28 @@ class Receipt(BaseObject):
             self.__receipt_operational_details = value
         else:
             raise TypeError('Invalid receipt_operational_details data type in ReceiptData.receipt_operational_details')
+
+    @property
+    def fiscalization_process_options(self):
+        """
+        Возвращает fiscalization_process_options модели Receipt.
+
+        :return: fiscalization_process_options модели Receipt.
+        :rtype: FiscalizationProcessOptions
+        """
+        return self.__fiscalization_process_options
+
+    @fiscalization_process_options.setter
+    def fiscalization_process_options(self, value):
+        """
+        Устанавливает fiscalization_process_options модели Receipt.
+
+        :param value: fiscalization_process_options модели Receipt.
+        :type value: FiscalizationProcessOptions
+        """
+        if isinstance(value, dict):
+            self.__fiscalization_process_options = FiscalizationProcessOptions(value)
+        elif isinstance(value, FiscalizationProcessOptions):
+            self.__fiscalization_process_options = value
+        else:
+            raise TypeError('Invalid fiscalization_process_options data type in Receipt.fiscalization_process_options')

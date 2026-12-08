@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+import uuid
 
 from probe.foundation.durable.durable import SYNC_FULL, file_lock, now_iso, write_text_atomic
 from probe.sdk.delivery.status_fields import QueueStatus, StatusField, WrittenStatus
@@ -170,36 +171,22 @@ class StatusFileMixin:
         new_dead_letters: list | None = None,
         torn_delta: int = 0,
         discarded_delta: int = 0,
+        recounted: tuple[int, int, int, str | None] | None = None,
         **extra: Any,
     ) -> int:
         """Rewrite status.json; returns the pending count written. An append carries its own delta
         (``recount=False``, ``set_pending``); a drain recounts, parsing only ops ``known`` misses (plan
-        1.9). Banner-grade: briefly off after a hard kill is accepted."""
+        1.9). ``recounted``: a recount the caller made outside the lock and proved current (`generation`, T20).
+        Banner-grade: briefly off after a hard kill is accepted."""
         previous: dict = {}
         try:
             previous = json.loads(self.status_file.read_text())
         except (OSError, json.JSONDecodeError):
             pass
         if recount:
-            names = (
-                sorted(n for n in os.listdir(self.ops_dir) if n.endswith(".json"))
-                if self.ops_dir.exists()
-                else []
+            pending_count, failed_count, pending_bytes, oldest = (
+                recounted if recounted is not None else self._count_queue(known)
             )
-            pending_count = len(names)
-            failed_count, _ = self._count_dir(self.failed_dir)
-            pending_bytes = 0
-            oldest = None
-            for index, name in enumerate(names):
-                meta = (known or {}).get(name)
-                if meta is None:
-                    try:
-                        meta = _meta_of(json.loads((self.ops_dir / name).read_text()))
-                    except (OSError, json.JSONDecodeError, ValueError, AttributeError):
-                        meta = (0, None)
-                pending_bytes += meta[0]
-                if index == 0:
-                    oldest = meta[1]
         else:
             pending_count = (
                 max(0, set_pending)
@@ -246,6 +233,7 @@ class StatusFileMixin:
             # Writes a drain set aside to discarded/ in the last day, for the banner (B-7).
             discarded=count_recent_discards(previous) + max(0, int(discarded_delta)),
             discarded_at=now_iso() if discarded_delta > 0 else previous.get(StatusField.DISCARDED_AT),
+            generation=uuid.uuid4().hex[:16],
         )
         status.update(extra)
         # scanning disabled: if recount or extra:
@@ -264,10 +252,40 @@ class StatusFileMixin:
         )
         return pending_count
 
+    def _count_queue(self, known: dict | None) -> tuple[int, int, int, str | None]:
+        """(pending, failed, pending bytes, oldest enqueued_at) from the folders, parsing only ops ``known`` misses;
+        what it parses joins ``known``, so a second recount under the lock parses only newer ops."""
+        names = (
+            sorted(n for n in os.listdir(self.ops_dir) if n.endswith(".json"))
+            if self.ops_dir.exists()
+            else []
+        )
+        failed_count, _ = self._count_dir(self.failed_dir)
+        pending_bytes = 0
+        oldest = None
+        for index, name in enumerate(names):
+            meta = (known or {}).get(name)
+            if meta is None:
+                try:
+                    meta = _meta_of(json.loads((self.ops_dir / name).read_text()))
+                except (OSError, json.JSONDecodeError, ValueError, AttributeError):
+                    meta = (0, None)
+                if known is not None:
+                    known[name] = meta
+            pending_bytes += meta[0]
+            if index == 0:
+                oldest = meta[1]
+        return len(names), failed_count, pending_bytes, oldest
+
     def write_status(self, **extra: Any) -> None:
+        """status.json recounted: ops parsed before the append lock, so under it only newer ones are (T20)."""
         self._ensure()
+        known = extra.pop("known", None)
+        if known is None and extra.get("recount", True):
+            known = {}
+            self._count_queue(known)
         with file_lock(self.append_lock):
-            self._write_status_locked(**extra)
+            self._write_status_locked(known=known, **extra)
 
     @staticmethod
     def read_status(

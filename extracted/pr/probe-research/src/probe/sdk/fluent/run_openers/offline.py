@@ -20,6 +20,7 @@ def _init_offline(
     settings: Any = None,
     reinit_mode: str = "default",
     capture: dict | None = None,
+    deferred_client: Any = None,
 ) -> "Run":
     """``PROBE_MODE=offline`` (or the init fallback): bind a run recorded with
     no network (unbound under ``reinit="create_new"``, as online). See
@@ -28,7 +29,10 @@ def _init_offline(
     queued with its other writes at the close, for ``probe sync`` to deliver;
     ``capture_reads`` / ``capture_outputs`` / ``ignore`` (popped from ``kw``, or
     handed over by the fallback in ``capture``) shape it. The crash breadcrumb
-    is skipped: it needs the server."""
+    is skipped: it needs the server.
+
+    ``deferred_client``: the online client whose create Probe did not answer (outbox T9.8). The run is then
+    DEFERRED, not offline: it queues in that client's outbox, which delivers it once Probe answers."""
     from ...settings.settings import env_run_id
     from ...delivery.offline.offline import LOCAL_PREFIX
 
@@ -37,7 +41,7 @@ def _init_offline(
         if name in kw:
             capture[name] = kw.pop(name)
     named = os.environ.get("PROBE_RUN_ID", "").strip()
-    if named.startswith(LOCAL_PREFIX) and not fallback:
+    if named.startswith(LOCAL_PREFIX) and not fallback and deferred_client is None:
         return _attach_offline(named, kw, reinit_mode=reinit_mode, capture=capture)
     if named:
         raise errors.ValidationError(
@@ -55,7 +59,12 @@ def _init_offline(
     ignore = _normalized_ignore(capture.get("ignore"))
     key_metrics = kw.pop("key_metrics", None)
     pinned = to_key_metrics(key_metrics) if key_metrics is not None else None
-    run = open_offline_run(kw, sent=sent, fallback=fallback, settings=settings)
+    if deferred_client is not None:
+        from ...delivery.offline.deferred import open_deferred_run
+
+        run = open_deferred_run(kw, client=deferred_client, sent=sent)
+    else:
+        run = open_offline_run(kw, sent=sent, fallback=fallback, settings=settings)
     if pinned is not None:
         # Journaled after the offline create, so `probe sync` sends it once the run exists (K11).
         run._send_key_metrics(pinned, run_type=run.data.get("run_type"))
@@ -70,13 +79,19 @@ def _init_offline(
 def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) -> "Run":
     """Join the offline run an offline `execute()` handed this process (``PROBE_RUN_ID=local:<key>``),
     as an online child joins its launcher's run: `project=FROM_ENV` accepted, other identity
-    arguments refused (no server to check them against), the rest named."""
+    arguments refused (no server to check them against), the rest named. A deferred run (T9.8) is checked against
+    what its launcher typed, as online (D30): a matching home is accepted and the script's name is queued."""
     from ...client import FROM_ENV
+    from ...delivery.offline.deferred import read_deferred_manifest
     from ...delivery.offline.offline import attach_offline_run
-    from ..attach import _IDENTITY_KWARGS, _nonzero_global_rank
+    from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _nonzero_global_rank
 
     if kw.get("project") is FROM_ENV:
         kw = {k: v for k, v in kw.items() if k != "project"}
+    launcher = read_deferred_manifest(named)
+    rename = None
+    if launcher is not None:
+        kw, rename = _check_against_launcher(named, kw, launcher, _CHOOSING_KWARGS)
     conflicting = sorted(k for k in _IDENTITY_KWARGS if kw.get(k) is not None)
     if conflicting:
         raise errors.ValidationError(
@@ -104,11 +119,83 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     _bind_new(_Binding(run=run, close_client=run._client, attached=True), reinit_mode)
     _install_exit_hooks()
     _install_sigterm_flush()
+    if rename is not None and _nonzero_global_rank() is None:
+        _queue_script_name(run, named, launcher, *rename)
     if config is not None and _nonzero_global_rank() is None:
         run.update_config(config)
     _start_offline_lineage(run, capture, ignore)
     _start_offline_log(run, capture)
     return run
+
+
+def _check_against_launcher(named: str, kw: dict, launcher: dict, choosing: tuple) -> tuple[dict, tuple | None]:
+    """``kw`` without what agrees with the deferred run's launcher (D30, as online): a `project`/`experiment`/`slug`
+    equal to the one it typed, and the script's name (returned as ``(name, authored_by)`` to queue when the
+    launcher's name is not kept). A kept name that differs, a `question` or `hypothesis`, is named as ignored. Raises
+    for a home that differs: the run is already chosen."""
+    verdicts = {k: _check_launcher_ref(kw[k], launcher.get(k)) for k in choosing if kw.get(k) is not None}
+    conflicting = sorted(k for k, agrees in verdicts.items() if agrees is False)
+    unchecked = sorted(k for k, agrees in verdicts.items() if agrees is None)
+    if unchecked and not conflicting:
+        warnings.warn(
+            f"probe.init() could not check {', '.join(unchecked)} against PROBE_RUN_ID={named}: its launcher named "
+            "it another way or not at all, and Probe cannot be asked now. Joining that run.",
+            stacklevel=5,
+        )
+    if conflicting:
+        raise errors.ValidationError(
+            f"probe.init() received {', '.join(conflicting)} while PROBE_RUN_ID={named} is set, and its launcher "
+            f"opened that run under {', '.join(f'{k}={launcher.get(k)!r}' for k in conflicting)}. Drop those "
+            "arguments to join that run, or unset PROBE_RUN_ID to create a new one."
+        )
+    kw = {k: v for k, v in kw.items() if k not in choosing}
+    name, rename = kw.pop("name", None), None
+    dropped = sorted(k for k in ("question", "hypothesis") if kw.pop(k, None) is not None)
+    if name is not None and name != launcher.get("name"):
+        if launcher.get("is_name_kept"):
+            dropped.append("name (the launcher's name is kept)")
+        else:
+            rename = (name, kw.pop("authored_by", None))
+    if dropped:
+        warnings.warn(
+            f"probe.init() ignored {', '.join(dropped)} while attaching to PROBE_RUN_ID={named}: the run's launcher "
+            "opened it, so creation-time arguments have nothing to apply to.",
+            stacklevel=5,
+        )
+    return kw, rename
+
+
+def _check_launcher_ref(script_ref: Any, launcher_ref: Any) -> bool | None:
+    """Whether the script's ``project``/``experiment``/``slug`` names what its deferred run's launcher typed: True
+    for the same ref, False for a different one in the same form (two slugs, two ids), None when it cannot be told
+    without Probe (the launcher typed none, or the other form: an id against a slug), which joins with a warning
+    as online does when it cannot check (D30)."""
+    from ...client import _is_uuid
+
+    def read_form(ref: Any) -> tuple[str, str]:
+        text = str(ref).strip()
+        if text.startswith("slug:"):
+            return "slug", text[len("slug:"):]  # what follows is a slug, whatever it looks like (as online)
+        bare = text[len("id:"):] if text.startswith("id:") else text
+        return ("id", bare.lower()) if _is_uuid(bare) else ("slug", text)
+
+    if launcher_ref is None or str(launcher_ref).strip() == "":
+        return None
+    (script_form, script), (launcher_form, launcher) = read_form(script_ref), read_form(launcher_ref)
+    if script_form != launcher_form:
+        return None
+    return script == launcher
+
+
+def _queue_script_name(run: "Run", named: str, launcher: dict, name: str, authored_by: str | None) -> None:
+    """The script's name for its launcher's deferred run, queued right behind the create (A10, as online)."""
+    from ...client import make_script_name_patch
+    from ...routes import WriteOp, path_for
+
+    run._client.write("PATCH", path_for(WriteOp.RUN_PATCH, named), make_script_name_patch(
+        name, launcher.get("name"), authored_by
+    ))
+    run._data = {**run._data, "name": name}
 
 
 def _normalized_ignore(ignore: Any) -> Any:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-priority
-Version: 1.6.5
+Version: 1.7.0
 Summary: Priority Tags for Airflow Dags
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-priority
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-priority
@@ -42,7 +42,7 @@ Requires-Dist: hatchling; extra == 'develop'
 Requires-Dist: httpx; extra == 'develop'
 Requires-Dist: logfire>=4; extra == 'develop'
 Requires-Dist: mdformat; extra == 'develop'
-Requires-Dist: mdformat-frontmatter; extra == 'develop'
+Requires-Dist: mdformat-myst; extra == 'develop'
 Requires-Dist: mdformat-tables>=1; extra == 'develop'
 Requires-Dist: newrelic-telemetry-sdk; extra == 'develop'
 Requires-Dist: opsgenie-sdk; extra == 'develop'
@@ -51,6 +51,7 @@ Requires-Dist: pytest; extra == 'develop'
 Requires-Dist: pytest-cov; extra == 'develop'
 Requires-Dist: ruff; extra == 'develop'
 Requires-Dist: slack-sdk; extra == 'develop'
+Requires-Dist: spaday<0.15,>=0.14.5; extra == 'develop'
 Requires-Dist: twine; extra == 'develop'
 Requires-Dist: ty; extra == 'develop'
 Requires-Dist: uv; extra == 'develop'
@@ -69,6 +70,8 @@ Provides-Extra: slack
 Requires-Dist: slack-sdk; extra == 'slack'
 Provides-Extra: symphony
 Requires-Dist: httpx; extra == 'symphony'
+Provides-Extra: viewer
+Requires-Dist: spaday<0.15,>=0.14.5; extra == 'viewer'
 Description-Content-Type: text/markdown
 
 # airflow-priority
@@ -80,9 +83,10 @@ Route tagged Airflow DAG-run events to alerting and metric backends.
 [![License](https://img.shields.io/github/license/airflow-laminar/airflow-priority)](https://github.com/airflow-laminar/airflow-priority)
 [![PyPI](https://img.shields.io/pypi/v/airflow-priority.svg)](https://pypi.python.org/pypi/airflow-priority)
 
-Tag a DAG with P1 through P5 and configure the destinations that should receive
-its state changes. Backends apply independent thresholds. The plugin observes
-DAG-run running, success, and failure events through Airflow listeners.
+Tag a DAG with `P1F` through `P5F` for failure alerts and `P1S` through `P5S`
+for success alerts. For example, `P1F` and `P4S` send failure at P1 and success
+at P4. `P1` through `P5` are aliases for the failure tags. Each backend
+applies its own threshold to both priorities.
 
 ## Documentation
 

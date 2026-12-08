@@ -70,6 +70,9 @@ class DrainReport:
     delivered: int = 0
     dead_lettered: int = 0
     remaining: int = 0
+    #: Writes a busy lock spilled that are not in the queue yet (T20): not in ``remaining``, which says what a pass
+    #: could send (a live process lands its own; counting them made the worker spin), but not delivered (`clean`).
+    spilled: int = 0
     auth_blocked: bool = False
     #: The refusal that set `auth_blocked`: its HTTP status and message (a 401, or a 403 that may
     #: name a missing SCOPE rather than the credential -- `key_refusal.credential_refused`), and
@@ -196,7 +199,7 @@ class DrainReport:
 
     @property
     def clean(self) -> bool:
-        return self.dead_lettered == 0 and self.remaining == 0 and not self.auth_blocked
+        return self.dead_lettered == 0 and self.remaining == 0 and self.spilled == 0 and not self.auth_blocked
 
     @property
     def auth_stopped(self) -> bool:

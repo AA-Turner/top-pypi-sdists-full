@@ -172,7 +172,7 @@ Keyword arguments:
         getStyleNonce: typing.Optional[typing.Any] = None,
         getRootElement: typing.Optional[typing.Any] = None,
         useV8CssVariablesResolver: typing.Optional[bool] = None,
-        theme: typing.Optional[typing.Sequence] = None,
+        theme: typing.Optional[typing.Dict[str, typing.Any]] = None,
         colorSchemeManager: typing.Optional["ColorSchemeManager"] = None,
         defaultColorScheme: typing.Optional[Literal["light", "dark", "auto"]] = None,
         forceColorScheme: typing.Optional[Literal["light", "dark"]] = None,

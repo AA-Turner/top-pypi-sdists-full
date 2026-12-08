@@ -100,8 +100,7 @@ class AddPortRequest(_Model):  # pylint: disable=docstring-keyword-should-match-
     :vartype name: str
     :ivar port: The port number to expose on the sandbox. Required.
     :vartype port: int
-    :ivar auth: Non-null auth is required by the service when creating or adding ports. Kept
-     optional in the schema for existing SDK compatibility.
+    :ivar auth: Required authentication configuration when creating or adding a port. Required.
     :vartype auth: ~azure.containerapps.sandbox._generated.models.PortAuthConfig
     :ivar activation_mode: Port activation mode. Known values are: "Manual" and "OnDemand".
     :vartype activation_mode: str or
@@ -119,9 +118,8 @@ class AddPortRequest(_Model):  # pylint: disable=docstring-keyword-should-match-
     """Optional name for the port."""
     port: int = rest_field(visibility=["read", "create", "update", "delete", "query"])
     """The port number to expose on the sandbox. Required."""
-    auth: Optional["_models.PortAuthConfig"] = rest_field(visibility=["read", "create", "update", "delete", "query"])
-    """Non-null auth is required by the service when creating or adding ports. Kept optional in the
-     schema for existing SDK compatibility."""
+    auth: "_models.PortAuthConfig" = rest_field(visibility=["read", "create", "update", "delete", "query"])
+    """Required authentication configuration when creating or adding a port. Required."""
     activation_mode: Optional[Union[str, "_models.PortActivationMode"]] = rest_field(
         name="activationMode", visibility=["read", "create", "update", "delete", "query"]
     )
@@ -143,8 +141,8 @@ class AddPortRequest(_Model):  # pylint: disable=docstring-keyword-should-match-
         self,
         *,
         port: int,
+        auth: "_models.PortAuthConfig",
         name: Optional[str] = None,
-        auth: Optional["_models.PortAuthConfig"] = None,
         activation_mode: Optional[Union[str, "_models.PortActivationMode"]] = None,
         protocol: Optional[Union[str, "_models.PortProtocol"]] = None,
         ip_access_control: Optional["_models.PortIpAccessControl"] = None,
@@ -6464,8 +6462,7 @@ class SandboxPortUpdate(_Model):  # pylint: disable=docstring-keyword-should-mat
     :vartype port: int
     :ivar url: Current port URL required by the replace-all operation. Required.
     :vartype url: str
-    :ivar auth: Non-null auth is required by the service when replacing ports. Kept optional in the
-     schema for existing SDK compatibility.
+    :ivar auth: Required authentication configuration when replacing the port list. Required.
     :vartype auth: ~azure.containerapps.sandbox._generated.models.PortAuthConfig
     :ivar activation_mode: Activation mode. Known values are: "Manual" and "OnDemand".
     :vartype activation_mode: str or
@@ -6484,9 +6481,8 @@ class SandboxPortUpdate(_Model):  # pylint: disable=docstring-keyword-should-mat
     """Port number. Required."""
     url: str = rest_field(visibility=["read", "create", "update", "delete", "query"])
     """Current port URL required by the replace-all operation. Required."""
-    auth: Optional["_models.PortAuthConfig"] = rest_field(visibility=["read", "create", "update", "delete", "query"])
-    """Non-null auth is required by the service when replacing ports. Kept optional in the schema for
-     existing SDK compatibility."""
+    auth: "_models.PortAuthConfig" = rest_field(visibility=["read", "create", "update", "delete", "query"])
+    """Required authentication configuration when replacing the port list. Required."""
     activation_mode: Optional[Union[str, "_models.PortActivationMode"]] = rest_field(
         name="activationMode", visibility=["read", "create", "update", "delete", "query"]
     )
@@ -6508,8 +6504,8 @@ class SandboxPortUpdate(_Model):  # pylint: disable=docstring-keyword-should-mat
         *,
         port: int,
         url: str,
+        auth: "_models.PortAuthConfig",
         name: Optional[str] = None,
-        auth: Optional["_models.PortAuthConfig"] = None,
         activation_mode: Optional[Union[str, "_models.PortActivationMode"]] = None,
         protocol: Optional[Union[str, "_models.PortProtocol"]] = None,
         ip_access_control: Optional["_models.PortIpAccessControl"] = None,

@@ -118,6 +118,8 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     ListClusterTimescaleDBsResponse,
     ListEngineBaseImagesRequest,
     ListEngineBaseImagesResponse,
+    ListSqlResourceGroupsRequest,
+    ListSqlResourceGroupsResponse,
     ListStreamingKafkaKedaConfigsRequest,
     ListStreamingKafkaKedaConfigsResponse,
     ListTelemetryDeploymentsRequest,
@@ -152,6 +154,8 @@ from chalk._gen.chalk.server.v1.builder_pb2 import (
     ScaleBranchResponse,
     SetTagWeightsRequest,
     SetTagWeightsResponse,
+    SetTelemetryDeploymentManagementModeRequest,
+    SetTelemetryDeploymentManagementModeResponse,
     StartBranchRequest,
     StartBranchResponse,
     StartShadowBuildFromDeploymentRequest,
@@ -434,6 +438,11 @@ class BuilderServiceStub:
         GetServiceProbeDefaultsRequest,
         GetServiceProbeDefaultsResponse,
     ]
+    ListSqlResourceGroups: UnaryUnaryMultiCallable[
+        ListSqlResourceGroupsRequest,
+        ListSqlResourceGroupsResponse,
+    ]
+    """Lists every resource group in the authenticated environment with effective SQL sizing."""
     GetAvailableChalkMachineTypes: UnaryUnaryMultiCallable[
         GetAvailableChalkMachineTypesRequest,
         GetAvailableChalkMachineTypesResponse,
@@ -534,6 +543,13 @@ class BuilderServiceStub:
         DeleteTelemetryDeploymentRequest,
         DeleteTelemetryDeploymentResponse,
     ]
+    SetTelemetryDeploymentManagementMode: UnaryUnaryMultiCallable[
+        SetTelemetryDeploymentManagementModeRequest,
+        SetTelemetryDeploymentManagementModeResponse,
+    ]
+    """Records a telemetry deployment's management mode. It takes effect on the
+    deployment's next telemetry deploy.
+    """
     MigrateTelemetryDeployment: UnaryUnaryMultiCallable[
         MigrateTelemetryDeploymentRequest,
         MigrateTelemetryDeploymentResponse,
@@ -925,6 +941,13 @@ class BuilderServiceServicer(metaclass=ABCMeta):
         context: ServicerContext,
     ) -> GetServiceProbeDefaultsResponse: ...
     @abstractmethod
+    def ListSqlResourceGroups(
+        self,
+        request: ListSqlResourceGroupsRequest,
+        context: ServicerContext,
+    ) -> ListSqlResourceGroupsResponse:
+        """Lists every resource group in the authenticated environment with effective SQL sizing."""
+    @abstractmethod
     def GetAvailableChalkMachineTypes(
         self,
         request: GetAvailableChalkMachineTypesRequest,
@@ -1070,6 +1093,15 @@ class BuilderServiceServicer(metaclass=ABCMeta):
         request: DeleteTelemetryDeploymentRequest,
         context: ServicerContext,
     ) -> DeleteTelemetryDeploymentResponse: ...
+    @abstractmethod
+    def SetTelemetryDeploymentManagementMode(
+        self,
+        request: SetTelemetryDeploymentManagementModeRequest,
+        context: ServicerContext,
+    ) -> SetTelemetryDeploymentManagementModeResponse:
+        """Records a telemetry deployment's management mode. It takes effect on the
+        deployment's next telemetry deploy.
+        """
     @abstractmethod
     def MigrateTelemetryDeployment(
         self,

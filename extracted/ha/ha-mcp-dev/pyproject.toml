@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "9.5.0.dev3945"
+version = "9.5.0.dev3958"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -54,7 +54,7 @@ dependencies = [
     "typing-extensions>=4.13.0",
     "typing-inspection>=0.4.1",
     "uncalled-for>=0.6.3",
-    "uvicorn>=0.35; sys_platform != 'emscripten'",
+    "uvicorn>=0.35,<0.56; sys_platform != 'emscripten'",
     "watchfiles>=1.0.0",
     "httpx[socks]>=0.28.1,<0.29",
     "pydantic[email]>=2.13.4,<3",
@@ -344,8 +344,8 @@ upload_to_vcs_release = false
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.12.0",
-    "pytest-homeassistant==2026.12.0",
+    "homeassistant==2026.12.1",
+    "pytest-homeassistant==2026.12.1",
     "websockets>=15.0.1",
     "docker>=7.1.0",
     "mcp>=1.26.0,<2",
@@ -374,11 +374,11 @@ dev = [
     "ha-silabs-firmware-client==0.4.0",
     "hass-nabucasa==2.9.1",
     "hassil==3.13.1",
-    "home-assistant-frontend==20261125.4",
+    "home-assistant-frontend==20261125.5",
     "home-assistant-intents==2026.12.1",
     "ical==14.3.1",
-    "infrared-protocols==10.8.0",
-    "knx-frontend==2026.11.29.210756",
+    "infrared-protocols==10.9.0",
+    "knx-frontend==2026.12.3.95500",
     "knx-telegram-store[postgres,sqlite]==0.16.0",
     "matter-ble-proxy==0.7.1",
     "matter-python-client==1.6.1",

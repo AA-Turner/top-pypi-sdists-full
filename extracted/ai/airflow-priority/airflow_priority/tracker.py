@@ -1,6 +1,6 @@
 from importlib import import_module
 from logging import getLogger
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 if TYPE_CHECKING:
     from airflow.models.dagrun import DagRun
@@ -9,13 +9,26 @@ from .common import (
     AirflowPriorityConfigurationOptionNotFound,
     BackendContext,
     DagContextIdentifier,
+    DagStatus,
     SendMetricFunction,
     get_config_option,
+    get_priorities,
     get_run_details,
-    has_priority_tag,
 )
 
 _log = getLogger(__name__)
+
+
+class PriorityRoute(NamedTuple):
+    backend: str
+    priority: int
+    threshold: int
+    emit_success: bool | None
+    success_filtered: bool = False
+
+    @property
+    def eligible(self) -> bool:
+        return self.priority <= self.threshold and not (self.emit_success is True and self.success_filtered)
 
 
 class Tracker:
@@ -58,73 +71,56 @@ class Tracker:
         # set threshold if available
         self.thresholds[backend] = int(get_config_option(backend, "threshold", default=get_config_option("threshold", default=5)))
 
-    def _setup_context(self, backend: str, dag_instance_id: int):
-        key = (backend, dag_instance_id)
-        if key not in self.dagruns:
-            self.dagruns[key] = {}
+    def routes(self, priorities: dict[Literal["failed", "success"], int], tag: DagStatus, run_type: str | None = None):
+        failure = priorities.get("failed")
+        success = priorities.get("success")
+        configured = get_config_option("success_run_types", required=False) if tag == "success" else None
+        values = configured.split(",") if isinstance(configured, str) else configured or ()
+        allowed = {value.strip().lower() for value in values if value.strip()}
+        success_filtered = bool(allowed) and getattr(run_type, "value", run_type) not in allowed
+        for backend in self.backends:
+            threshold = self.thresholds.get(backend, 5)
+            if failure is not None:
+                emit_success = False if tag == "success" and (success is not None or success_filtered) else None
+                yield PriorityRoute(backend, failure, threshold, emit_success, success_filtered)
+            if success is not None and tag == "success":
+                yield PriorityRoute(backend, success, threshold, True, success_filtered)
+
+    def _dispatch(self, dag_run: "DagRun", tag: DagStatus):
+        run_type = getattr(dag_run, "run_type", None)
+        routes = [route for route in self.routes(get_priorities(dag_run), tag, run_type) if route.eligible]
+        if not routes:
+            return
+
+        dag_id = cast(str, dag_run.dag_id)
+        run_details = get_run_details(dag_run)
+        for route in routes:
+            if route.emit_success is True:
+                context: BackendContext = {}
+            else:
+                context = self.dagruns.setdefault((route.backend, cast(int, dag_run.id)), {})
+            context["run"] = run_details.copy()
+            if route.emit_success is None:
+                context.pop("emit_success", None)
+            else:
+                context["emit_success"] = route.emit_success
+            self._send(route.backend, self.backends[route.backend], dag_id, route.priority, tag, context)
+
+    def _send(self, backend: str, sender: SendMetricFunction, dag_id: str, priority: int, tag: DagStatus, context: BackendContext):
+        _log.info(f"DAG {tag.capitalize()}: {dag_id} / P{priority}")
+        try:
+            sender(dag_id, priority, tag, context)
+        except Exception:  # noqa: BLE001
+            _log.exception(f"Failed to send {tag} metric for DAG {dag_id} with priority {priority} on backend {backend}")
 
     def running(self, dag_run: "DagRun"):
-        dag_id, priority = has_priority_tag(dag_run=dag_run)
-
-        if priority:
-            _log.info(f"DAG Running: {dag_id} / P{priority}")
-
-            for backend, sender in self.backends.items():
-                _log.info(f"Backend: {backend}")
-
-                if priority > self.thresholds.get(backend, 5):
-                    _log.info(f"Skipping running metric for backend {backend} with priority {priority} as it exceeds the threshold.")
-                    continue
-
-                # Setup the context if needed
-                self._setup_context(backend, cast(int, dag_run.id))
-
-                try:
-                    self.dagruns[(backend, cast(int, dag_run.id))]["run"] = get_run_details(dag_run)
-                    sender(dag_id, priority, "running", self.dagruns[(backend, cast(int, dag_run.id))])
-                except Exception:  # noqa: BLE001
-                    _log.exception(f"Failed to send running metric for DAG {dag_id} with priority {priority} on backend {backend}")
+        self._dispatch(dag_run, "running")
 
     def success(self, dag_run: "DagRun"):
-        dag_id, priority = has_priority_tag(dag_run=dag_run)
-
-        if priority:
-            _log.info(f"DAG Success: {dag_id} / P{priority}")
-            for backend, sender in self.backends.items():
-                _log.info(f"Backend: {backend}")
-
-                if priority > self.thresholds.get(backend, 5):
-                    _log.info(f"Skipping success metric for backend {backend} with priority {priority} as it exceeds the threshold.")
-                    continue
-
-                # Setup the context if needed
-                self._setup_context(backend, cast(int, dag_run.id))
-
-                try:
-                    self.dagruns[(backend, cast(int, dag_run.id))]["run"] = get_run_details(dag_run)
-                    sender(dag_id, priority, "success", self.dagruns[(backend, cast(int, dag_run.id))])
-                except Exception:  # noqa: BLE001
-                    _log.exception(f"Failed to send success metric for DAG {dag_id} with priority {priority} on backend {backend}")
+        self._dispatch(dag_run, "success")
 
     def failed(self, dag_run: "DagRun"):
-        dag_id, priority = has_priority_tag(dag_run=dag_run)
-        if priority:
-            _log.info(f"DAG Failed: {dag_id} / P{priority}")
-            for backend, sender in self.backends.items():
-                _log.info(f"Backend: {backend}")
-
-                if priority > self.thresholds.get(backend, 5):
-                    _log.info(f"Skipping failed metric for backend {backend} with priority {priority} as it exceeds the threshold.")
-                    continue
-
-                # Setup the context if needed
-                self._setup_context(backend, cast(int, dag_run.id))
-
-                try:
-                    self.dagruns[(backend, cast(int, dag_run.id))]["run"] = get_run_details(dag_run)
-                    sender(dag_id, priority, "failed", self.dagruns[(backend, cast(int, dag_run.id))])
-                except Exception:  # noqa: BLE001
-                    _log.exception(f"Failed to send failed metric for DAG {dag_id} with priority {priority} on backend {backend}")
+        self._dispatch(dag_run, "failed")
 
 
 # Single instance of Tracker

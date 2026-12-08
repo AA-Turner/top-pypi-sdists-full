@@ -18,10 +18,12 @@
 use std::fmt;
 use std::str;
 
+use crate::Checksum;
 use crate::EntryMode;
 use crate::raw::Timestamp;
 use crate::types::compact::CompactFieldWriter;
 use crate::types::compact::CompactValues;
+use crate::{Error, ErrorKind, Result};
 
 const MODE_MASK: u16 = 0b11;
 const MODE_FILE: u16 = 0b01;
@@ -32,8 +34,8 @@ const IS_CURRENT_TRUE: u16 = 0b10 << 2;
 const IS_DELETED: u16 = 1 << 4;
 const HAS_LAST_MODIFIED: u16 = 1 << 5;
 
-const STRING_FIELD_COUNT: usize = 7;
-const VALUE_FIELD_COUNT: usize = 9;
+const STRING_FIELD_COUNT: usize = 8;
+const VALUE_FIELD_COUNT: usize = 11;
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -43,9 +45,11 @@ enum ValueField {
     ContentMd5,
     ContentType,
     ContentEncoding,
+    ContentLanguage,
     Etag,
     Version,
     UserMetadata,
+    Checksum,
     Path,
 }
 
@@ -180,6 +184,9 @@ impl fmt::Debug for Metadata {
         if let Some(value) = self.content_encoding() {
             ds.field("content_encoding", &value);
         }
+        if let Some(value) = self.content_language() {
+            ds.field("content_language", &value);
+        }
         if let Some(value) = self.etag() {
             ds.field("etag", &value);
         }
@@ -191,6 +198,9 @@ impl fmt::Debug for Metadata {
         }
         if let Some(value) = self.user_metadata() {
             ds.field("user_metadata", &value);
+        }
+        if let Some(value) = self.checksum() {
+            ds.field("checksum", &value);
         }
 
         ds.finish()
@@ -279,6 +289,15 @@ impl Metadata {
         self.string(ValueField::ContentEncoding)
     }
 
+    /// Return this entry's Content-Language value, if available.
+    ///
+    /// The value can contain multiple language tags.
+    /// See [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#field.content-language).
+    #[inline]
+    pub fn content_language(&self) -> Option<&str> {
+        self.string(ValueField::ContentLanguage)
+    }
+
     /// Return this entry's Last-Modified timestamp.
     ///
     /// See [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#field.last-modified).
@@ -330,6 +349,26 @@ impl Metadata {
             .map(UserMetadata::new)
     }
 
+    /// Return this entry's full-file checksum, if available.
+    ///
+    /// Successful [`crate::WriteChecksum::Algo`] and
+    /// [`crate::WriteChecksum::Expected`] writes return a verified full-file
+    /// checksum. [`crate::WriteChecksum::Any`] and [`crate::WriteChecksum::Fast`]
+    /// also allow verification of each upload request independently. This
+    /// method returns `None` when those writes succeed without a verified
+    /// full-file digest.
+    ///
+    /// On stat and read, this is a checksum the service reports for the whole
+    /// object. Verifying bytes returned by a read is a separate step.
+    ///
+    /// See the [checksum specification][crate::docs::specs::checksum].
+    #[inline]
+    pub fn checksum(&self) -> Option<Checksum> {
+        self.values
+            .get(ValueField::Checksum as usize)
+            .map(Checksum::decode)
+    }
+
     #[inline]
     pub(crate) fn path(&self) -> Option<&str> {
         self.string(ValueField::Path)
@@ -341,12 +380,25 @@ impl Metadata {
     }
 }
 
+/// Add a checksum to metadata when one is absent and it fits in the compact block.
+/// The caller must verify that the checksum describes the object in the metadata.
+pub fn metadata_with_checksum(mut metadata: Metadata, checksum: Checksum) -> Metadata {
+    let field = ValueField::Checksum as usize;
+    if metadata.values.get(field).is_none()
+        && metadata.values.can_add_field(1 + checksum.value.len())
+    {
+        metadata.values = metadata.values.replace(field, &checksum.encode());
+    }
+    metadata
+}
+
 /// Mutable construction state for [`Metadata`].
 pub struct MetadataBuilder {
     header: MetadataHeader,
     values: CompactValues,
     strings: [Option<String>; STRING_FIELD_COUNT],
     user_metadata: Option<Vec<(String, String)>>,
+    checksum: Option<Checksum>,
     path: Option<String>,
 }
 
@@ -377,6 +429,7 @@ impl MetadataBuilder {
             values: CompactValues::default(),
             strings: Default::default(),
             user_metadata: None,
+            checksum: None,
             path: None,
         }
     }
@@ -387,6 +440,7 @@ impl MetadataBuilder {
             values: metadata.values,
             strings: Default::default(),
             user_metadata: None,
+            checksum: None,
             path: None,
         }
     }
@@ -444,6 +498,11 @@ impl MetadataBuilder {
         self.set_string(ValueField::ContentEncoding, value.into())
     }
 
+    /// Set the Content-Language value.
+    pub fn content_language(&mut self, value: impl Into<String>) -> &mut Self {
+        self.set_string(ValueField::ContentLanguage, value.into())
+    }
+
     /// Set the last-modified timestamp.
     pub fn last_modified(&mut self, value: Timestamp) -> &mut Self {
         let value = value.into_inner();
@@ -489,6 +548,12 @@ impl MetadataBuilder {
         self
     }
 
+    /// Set the full-file checksum.
+    pub fn checksum(&mut self, value: Checksum) -> &mut Self {
+        self.checksum = Some(value);
+        self
+    }
+
     /// Finish this builder as immutable metadata.
     ///
     /// # Panics
@@ -500,10 +565,13 @@ impl MetadataBuilder {
             values,
             strings,
             user_metadata,
+            checksum,
             path,
         } = self;
-        let has_value_edits =
-            strings.iter().any(Option::is_some) || user_metadata.is_some() || path.is_some();
+        let has_value_edits = strings.iter().any(Option::is_some)
+            || user_metadata.is_some()
+            || checksum.is_some()
+            || path.is_some();
         if !has_value_edits {
             return Metadata { header, values };
         }
@@ -514,14 +582,20 @@ impl MetadataBuilder {
             }
         }
         let user_metadata = user_metadata.as_deref();
+        let checksum = checksum.as_ref().map(Checksum::encode);
+        if let Some(checksum) = checksum.as_deref() {
+            fields[ValueField::Checksum as usize] = Some(checksum);
+        }
         if let Some(path) = path.as_deref() {
             fields[ValueField::Path as usize] = Some(path.as_bytes());
         }
 
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
         if let Some(user_metadata) = user_metadata {
-            lengths[ValueField::UserMetadata as usize] =
-                Some(user_metadata_encoded_len(user_metadata));
+            lengths[ValueField::UserMetadata as usize] = Some(
+                user_metadata_encoded_len(user_metadata)
+                    .expect("user metadata fits in compact storage"),
+            );
         }
 
         let values = CompactValues::encode_with(&lengths, |field, output| {
@@ -658,21 +732,20 @@ impl<'a> IntoIterator for &UserMetadata<'a> {
     }
 }
 
-pub(crate) fn user_metadata_encoded_len(values: &[(String, String)]) -> usize {
-    u16::try_from(values.len()).expect("user metadata contains too many pairs");
-    let header_len = size_of::<u16>() + values.len() * 2 * size_of::<u16>();
-    let payload_len: usize = values
-        .iter()
-        .map(|(key, value)| key.len() + value.len())
-        .sum();
-    let total_len = header_len
-        .checked_add(payload_len)
-        .expect("user metadata length overflowed");
-    assert!(
-        total_len <= u16::MAX as usize,
-        "user metadata exceeds 64 KiB"
-    );
-    total_len
+pub(crate) fn user_metadata_encoded_len(values: &[(String, String)]) -> Result<usize> {
+    let header_len = values
+        .len()
+        .checked_mul(2 * size_of::<u16>())
+        .and_then(|offsets_len| offsets_len.checked_add(size_of::<u16>()));
+    header_len
+        .filter(|&len| len <= u16::MAX as usize)
+        .and_then(|len| {
+            values.iter().try_fold(len, |total, (key, value)| {
+                total.checked_add(key.len())?.checked_add(value.len())
+            })
+        })
+        .filter(|&len| len <= u16::MAX as usize)
+        .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "user metadata exceeds 64 KiB"))
 }
 
 pub(crate) fn write_user_metadata(
@@ -741,6 +814,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::ChecksumAlgo;
 
     #[test]
     #[cfg(target_pointer_width = "64")]
@@ -768,6 +842,7 @@ mod tests {
             .is_deleted(true)
             .last_modified(timestamp)
             .version("v1")
+            .checksum(Checksum::new(ChecksumAlgo::Crc64Nvme, [7; 8]))
             .user_metadata([
                 ("owner".to_string(), "opendal".to_string()),
                 ("region".to_string(), "us-east-1".to_string()),
@@ -780,6 +855,10 @@ mod tests {
         assert_eq!(metadata.content_length(), 42);
         assert_eq!(metadata.last_modified(), Some(timestamp));
         assert_eq!(metadata.version(), Some("v1"));
+        assert_eq!(
+            metadata.checksum(),
+            Some(Checksum::new(ChecksumAlgo::Crc64Nvme, [7; 8]))
+        );
         assert_eq!(
             metadata.user_metadata().unwrap().get("owner"),
             Some("opendal")

@@ -2345,7 +2345,7 @@ https://docs.chalk.ai/cli/apply
             if not sql:
                 raise ValueError("No SQL provided in cell body.")
 
-            response = client._grpc_client.run_sql(sql)
+            response = client._grpc_client.run_sql(sql, branch=client._branch)
 
             if response.errors:
                 error_msgs = [e.message for e in response.errors]
@@ -7451,6 +7451,26 @@ https://docs.chalk.ai/cli/apply
             name,
             payload,
             run_id=run_id,
+            api_server=api_server,
+            bearer_token=authorization(False),
+            environment_id=environment_id,
+        )
+
+    def cancel_workflow(
+        self,
+        workflow_id: str,
+        *,
+        run_id: Optional[str] = None,
+        reason: Optional[str] = None,
+        environment: Optional[EnvironmentId] = None,
+    ) -> None:
+        from chalk.workflows import _remote
+
+        api_server, authorization, environment_id = self._workflow_auth_context(environment)
+        _remote.cancel_workflow(
+            workflow_id,
+            run_id=run_id,
+            reason=reason,
             api_server=api_server,
             bearer_token=authorization(False),
             environment_id=environment_id,

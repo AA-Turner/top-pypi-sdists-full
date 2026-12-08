@@ -7,6 +7,14 @@ import shutil
 import time
 from sphinx_gallery.scrapers import figure_rst
 
+# Open3D's GLFW cannot create an OpenGL context in a Wayland session, which
+# crashes the visualizer examples of the gallery. Run them through XWayland
+# if it is available.
+if os.environ.get("XDG_SESSION_TYPE") == "wayland" and os.environ.get(
+    "DISPLAY"
+):
+    os.environ["XDG_SESSION_TYPE"] = "x11"
+
 sys.path.insert(0, os.path.abspath('.'))
 sys.path.insert(0, os.path.abspath('../..'))
 
@@ -27,6 +35,8 @@ extensions = [
 ]
 
 autodoc_default_options = {"member-order": "bysource"}
+# types are documented in the docstrings
+autodoc_typehints = "none"
 autosummary_generate = True  # generate files at doc/source/_apidoc
 class_members_toctree = False
 numpydoc_show_class_members = False

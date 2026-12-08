@@ -25,7 +25,7 @@ class RunViewsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
     # -- expression views (read-time computed panels, research-os 0088) ------
-    def create_view(self, run_id: str, name: str, spec: Any) -> dict:
+    def create_view(self, run_id: str, name: str, spec: Any, *, can_queue: bool = False) -> dict | None:
         """Save an expression view on a run — a formula over series the run has
         already logged, evaluated at READ time (no points are stored).
 
@@ -35,11 +35,13 @@ class RunViewsMixin:
         wire. Names are unique per run among live views.
 
         Works on a COMPLETED run: a view reads the catalog, it does not append to
-        the run's history. Nothing about finishing a run closes this door."""
-        body = MetricViewCreate(name=name, spec=_view_spec(spec))
-        return self.transport.post(
-            f"/v1/runs/{run_id}/views", body.model_dump(mode="json", exclude_none=True)
-        )
+        the run's history. Nothing about finishing a run closes this door.
+
+        ``can_queue``: as `update_run`'s (outbox T9.12)."""
+        body = MetricViewCreate(name=name, spec=_view_spec(spec)).model_dump(mode="json", exclude_none=True)
+        if can_queue:
+            return self.write("POST", f"/v1/runs/{run_id}/views", body)
+        return self.transport.post(f"/v1/runs/{run_id}/views", body)
 
     def list_views(self, run_id: str) -> list[dict]:
         """Every live view on a run, with its spec and provenance."""
@@ -52,14 +54,15 @@ class RunViewsMixin:
         name: str | None = None,
         spec: Any = None,
         expected_updated_at: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Rename a view and/or replace its expression. Omitted fields are left
         alone — this is a PATCH, not a whole-row write.
 
         ``spec`` REPLACES the stored expression whole. ``expected_updated_at``
         is the view's ``updated_at`` as you read it: the server then refuses
         (409, carrying the current name, spec and ``updated_at``) instead of
-        overwriting an edit made since. Omitted, the write is unconditional."""
+        overwriting an edit made since. Omitted, the write is unconditional. ``can_queue``: as `update_run`'s."""
         body: dict = {}
         if name is not None:
             body["name"] = name
@@ -70,10 +73,10 @@ class RunViewsMixin:
         # AFTER the emptiness check: a precondition alone changes nothing.
         if expected_updated_at is not None:
             body["expected_updated_at"] = expected_updated_at
-        return self.transport.patch(
-            f"/v1/views/{view_id}",
-            MetricViewPatch(**body).model_dump(mode="json", exclude_none=True),
-        )
+        patch = MetricViewPatch(**body).model_dump(mode="json", exclude_none=True)
+        if can_queue:
+            return self.write("PATCH", f"/v1/views/{view_id}", patch)
+        return self.transport.patch(f"/v1/views/{view_id}", patch)
 
     def delete_view(self, view_id: str) -> None:
         """Soft-delete a view. The series it read are untouched."""

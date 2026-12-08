@@ -51,9 +51,24 @@ pub(super) fn enclosing_statement_with<'t, 's>(
             "return_statement" | "expression_statement"
         )
     })?;
+    if expr
+        .ancestors()
+        .take_while(|node| node.range() != statement.range())
+        .any(|node| {
+            matches!(
+                node.kind().as_ref(),
+                "list_comprehension"
+                    | "dictionary_comprehension"
+                    | "set_comprehension"
+                    | "generator_expression"
+            )
+        })
+    {
+        return None;
+    }
     let parent = statement.parent()?;
     let (scope, indent) = if parent.kind() == "block" {
-        let scope = enclosing_scope(&parent)?;
+        let scope = enclosing_def_or_class(&parent)?;
         if scope.kind() != "function_definition" {
             return None;
         }
@@ -85,7 +100,7 @@ pub(super) fn indent_of<'s>(source: &'s str, node: &Node<'_>) -> Option<&'s str>
     indent.bytes().all(|byte| byte == b' ').then_some(indent)
 }
 
-pub(crate) fn enclosing_scope<'t>(node: &Node<'t>) -> Option<Node<'t>> {
+pub(crate) fn enclosing_def_or_class<'t>(node: &Node<'t>) -> Option<Node<'t>> {
     node.ancestors().find(|ancestor| {
         matches!(
             ancestor.kind().as_ref(),

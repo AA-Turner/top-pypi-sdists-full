@@ -241,14 +241,17 @@ class ContactsClient:
         `email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain` |
         `name` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain` |
         `account_id` | `equals`, `in`, `not_in` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
         See [Search filters](https://docs.usepylon.com/pylon-docs/developer/api/conventions#search-filters) for filter structure and operator definitions. The table above lists the operators supported by each field.
 
+        Use `updated_at` to filter on the contact record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
+
         ### Custom fields
 
-        Set `field` to the custom field's slug.
+        Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
         **Rate limit:** 120 requests per minute
 
@@ -740,14 +743,17 @@ class AsyncContactsClient:
         `email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain` |
         `name` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain` |
         `account_id` | `equals`, `in`, `not_in` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
         See [Search filters](https://docs.usepylon.com/pylon-docs/developer/api/conventions#search-filters) for filter structure and operator definitions. The table above lists the operators supported by each field.
 
+        Use `updated_at` to filter on the contact record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
+
         ### Custom fields
 
-        Set `field` to the custom field's slug.
+        Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
         **Rate limit:** 120 requests per minute
 

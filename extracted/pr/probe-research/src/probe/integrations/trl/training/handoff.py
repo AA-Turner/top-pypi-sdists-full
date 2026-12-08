@@ -51,6 +51,30 @@ def find_store() -> Any:
 
 
 @dataclass(frozen=True)
+class HandedRun:
+    """What the main process left: its run's id (`NO_RUN`: it has none) and the run's write epoch, so another
+    process joins with no request (T9.8, A17; None from a main process that did not know it)."""
+
+    run_id: str
+    write_epoch: int | None = None
+
+    @classmethod
+    def from_text(cls, text: str) -> HandedRun:
+        """A stored value: JSON ``{"run_id", "write_epoch"}``, or a bare run id."""
+        try:
+            found = json.loads(text)
+        except ValueError:
+            return cls(text)
+        if not isinstance(found, dict) or not isinstance(found.get("run_id"), str):
+            return cls(text)
+        epoch = found.get("write_epoch")
+        return cls(found["run_id"], epoch if isinstance(epoch, int) and not isinstance(epoch, bool) else None)
+
+    def to_text(self) -> str:
+        return json.dumps({"run_id": self.run_id, "write_epoch": self.write_epoch})
+
+
+@dataclass(frozen=True)
 class Handoff:
     """Where one tracker's run id goes. ``name``: the tracker's place among the trackers this process made, and a
     digest of its trainer's class (`make`; never `output_dir`, which a process may build itself): the same on every
@@ -86,36 +110,40 @@ class Handoff:
         job = f"{address}-{port}.".replace(os.sep, "_") if address and port else ""
         return os.path.join(str(self.output_dir), KEY_FOLDER, f"{RUN_ID_FILE}.{job}{self.name}")
 
-    def save(self, run_id: str | None) -> None:
-        """The main process: leave ``run_id`` (or that it has none). Raises (an OSError, a store's error)."""
+    def save(self, run_id: str | None, write_epoch: int | None = None) -> None:
+        """The main process: leave ``run_id`` and its ``write_epoch`` (or that it has no run). Raises (an OSError, a
+        store's error)."""
+        handed = HandedRun(run_id or NO_RUN, write_epoch if run_id else None)
         store = self._get_store()
         if store is not None:
-            store.set(self.key, run_id or NO_RUN)
+            store.set(self.key, handed.to_text())
         else:
-            save_file(self.path, run_id)
+            save_file(self.path, handed)
 
-    def load(self, *, since: float) -> str | None:
-        """The run id, `NO_RUN` when the main process has none, None when it left nothing yet. A file written before
-        ``since`` (epoch seconds, this process's start) is an earlier job's."""
+    def load(self, *, since: float) -> HandedRun | None:
+        """The run the main process left (its ``run_id`` `NO_RUN` when it has none), None when it left nothing yet. A
+        file written before ``since`` (epoch seconds, this process's start) is an earlier job's."""
         store = self._get_store()
         if store is None:
             return load_file(self.path, since=since)
         try:
             if not store.check([self.key]):
                 return None
-            return store.get(self.key).decode("utf-8")
+            return HandedRun.from_text(store.get(self.key).decode("utf-8"))
         except Exception:  # noqa: BLE001 -- a store read that failed: read again next poll
             return None
 
-    def wait(self, *, timeout: float = WAIT_SECONDS, should_stop: Callable[[], bool] = lambda: False) -> str | None:
-        """Poll for the main process's run id (a sender's background thread only); None when it has no run, after
+    def wait(
+        self, *, timeout: float = WAIT_SECONDS, should_stop: Callable[[], bool] = lambda: False
+    ) -> HandedRun | None:
+        """Poll for the main process's run (a sender's background thread only); None when it has no run, after
         ``timeout``, or once ``should_stop`` (this process finished first)."""
         since = get_process_start()
         deadline = time.monotonic() + timeout
         while True:
-            run_id = self.load(since=since)
-            if run_id is not None:
-                return run_id or None
+            handed = self.load(since=since)
+            if handed is not None:
+                return handed if handed.run_id else None
             if should_stop() or time.monotonic() >= deadline:
                 return None
             time.sleep(POLL_SECONDS)
@@ -124,8 +152,8 @@ class Handoff:
         return self.store if self.store is not None else find_store()
 
 
-def save_file(path: str | None, run_id: str | None) -> None:
-    """Write ``run_id`` (or `NO_RUN`) whole: a temp file, then a rename. Raises OSError."""
+def save_file(path: str | None, handed: HandedRun) -> None:
+    """Write ``handed`` whole: a temp file, then a rename. Raises OSError."""
     if path is None:
         return
     folder = os.path.dirname(path)
@@ -133,7 +161,7 @@ def save_file(path: str | None, run_id: str | None) -> None:
     handle, temp = tempfile.mkstemp(prefix=f".{RUN_ID_FILE}.", dir=folder)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump({"run_id": run_id or NO_RUN, "written_at": time.time()}, file)
+            json.dump({"run_id": handed.run_id, "write_epoch": handed.write_epoch, "written_at": time.time()}, file)
         os.replace(temp, path)
     except OSError:
         if os.path.exists(temp):
@@ -141,8 +169,8 @@ def save_file(path: str | None, run_id: str | None) -> None:
         raise
 
 
-def load_file(path: str | None, *, since: float) -> str | None:
-    """The run id (or `NO_RUN`) written at or after ``since``; None when there is none yet."""
+def load_file(path: str | None, *, since: float) -> HandedRun | None:
+    """The run (its id `NO_RUN` when there is none) written at or after ``since``; None when there is none yet."""
     if path is None:
         return None
     try:
@@ -155,7 +183,8 @@ def load_file(path: str | None, *, since: float) -> str | None:
     written_at = found.get("written_at")
     if not isinstance(written_at, (int, float)) or written_at < since - CLOCK_SLACK_SECONDS:
         return None  # an earlier job's
-    return found["run_id"]
+    epoch = found.get("write_epoch")
+    return HandedRun(found["run_id"], epoch if isinstance(epoch, int) and not isinstance(epoch, bool) else None)
 
 
 def get_process_start() -> float:

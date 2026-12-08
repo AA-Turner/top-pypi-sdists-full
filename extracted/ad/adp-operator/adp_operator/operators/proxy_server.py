@@ -22,4 +22,3 @@ class ProxyServer(PermanentOperator):
 
 if __name__ == "__main__":
     serve(ProxyServer, sys.argv, weight="high")
-

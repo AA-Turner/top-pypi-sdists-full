@@ -59,9 +59,11 @@ from google.api_core.exceptions import (
     MethodNotImplemented,
     NotFound,
     PermissionDenied,
+    ServiceUnavailable,
+    Unauthorized,
 )
 from google.api_core.future.polling import POLLING_PREDICATE
-from google.auth.exceptions import DefaultCredentialsError
+from google.auth.exceptions import DefaultCredentialsError, GoogleAuthError
 from google.cloud import dataproc_v1
 from google.cloud.managed_spark_connect.client import ManagedSparkChannelBuilder
 from google.cloud.managed_spark_connect.client.core import (
@@ -69,8 +71,11 @@ from google.cloud.managed_spark_connect.client.core import (
     _OutageLog,
 )
 from google.cloud.managed_spark_connect.client.proxy import (
+    adc_file_stamp,
     clear_credentials_cache,
+    file_stat_stamp,
     get_default_credentials,
+    get_refreshed_credentials,
 )
 from google.cloud.managed_spark_connect.client.reattach_patch import (
     install_operation_abandoned_handler,
@@ -97,6 +102,7 @@ from google.cloud.managed_spark_connect.instrumentation._core import (
 )
 from google.cloud.managed_spark_connect.pypi_artifacts import (
     install_pypi_packages,
+    pypi_install_command,
 )
 from google.cloud.dataproc_v1 import (
     CreateSessionRequest,
@@ -345,7 +351,7 @@ def _server_spark_version(
 
 
 _CLIENT_CACHE_LOCK = threading.RLock()
-_CLIENT_CACHE: Dict[Tuple[Any, ...], SessionControllerClient] = {}
+_CLIENT_CACHE: Dict[Tuple[Any, ...], Tuple[Any, Any]] = {}
 
 #: Set to a true value to run the execution progress handler outside a
 #: notebook / interactive shell. A test hook, deliberately undocumented.
@@ -418,32 +424,87 @@ def _get_client_option(client_options: Any, name: str) -> Any:
     return getattr(client_options, name, None)
 
 
-def clear_dataproc_caches() -> None:
+def _has_uncacheable_client_cert_options(
+    client_options: Optional[ClientOptions],
+) -> bool:
+    return (
+        _get_client_option(client_options, "client_cert_source") is not None
+        or _get_client_option(client_options, "client_encrypted_cert_source")
+        is not None
+    )
+
+
+def _clear_auth_and_client_caches() -> None:
     """Clear process-wide cached Application Default Credentials and Dataproc clients."""
     clear_credentials_cache()
     with _CLIENT_CACHE_LOCK:
         _CLIENT_CACHE.clear()
+
+
+def _is_auth_error(exc: BaseException) -> bool:
+    """Return True if ``exc`` (or its cause chain) indicates an auth/credential failure."""
+    seen = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        # Unauthenticated subclasses Unauthorized, so this covers both gRPC and REST 401.
+        if isinstance(cur, (GoogleAuthError, Unauthorized)):
+            return True
+        if isinstance(cur, ServiceUnavailable):
+            msg = str(cur).lower()
+            if (
+                "getting metadata from plugin failed" in msg
+                or "reauthentication is needed" in msg
+            ):
+                return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _maybe_evict_auth_caches(exc: BaseException) -> None:
+    """Evict cached credentials and Dataproc clients after an auth failure."""
+    if _is_auth_error(exc):
+        _clear_auth_and_client_caches()
+
+
+def clear_dataproc_caches() -> None:
+    """Clear process-wide cached Application Default Credentials and Dataproc clients."""
+    _clear_auth_and_client_caches()
     invalidate_s8s_session_active()
 
 
-def _create_session_controller_client(
+def _prewarm_dataproc_credentials(creds: Any, recorder: Any = NOOP_RECORDER):
+    """Best-effort refresh cached ADC before opening a gRPC channel.
+
+    Refreshing synchronously on the calling thread prevents gRPC's
+    ``AuthMetadataPlugin`` from invoking ``creds.refresh()`` (which may fork
+    ``gcloud`` for external/workforce credentials) on a background thread while
+    an active RPC holds a gRPC ``ExecCtx``.
+    """
+    try:
+        return get_refreshed_credentials(recorder=recorder)
+    except Exception:
+        logger.debug("Credential pre-warm failed", exc_info=True)
+        return creds
+
+
+def _create_dataproc_client(
+    client_cls: Any,
     client_options: Optional[ClientOptions] = None,
-) -> SessionControllerClient:
-    """Create or return a cached Dataproc SessionControllerClient instance."""
-    client_cls = dataproc_v1.SessionControllerClient
+    recorder: Any = NOOP_RECORDER,
+) -> Any:
+    """Create or return a cached Dataproc control-plane client instance."""
     resolved_transport = _resolve_dataproc_transport()
     transport_kwargs: Dict[str, Any] = (
         {"transport": resolved_transport}
         if resolved_transport != "grpc"
         else {}
     )
-    if (
-        _get_client_option(client_options, "client_cert_source") is not None
-        or _get_client_option(client_options, "client_encrypted_cert_source")
-        is not None
-    ):
+    if _has_uncacheable_client_cert_options(client_options):
         return client_cls(client_options=client_options, **transport_kwargs)
     scopes = _get_client_option(client_options, "scopes")
+    credentials_file = _get_client_option(client_options, "credentials_file")
+    api_key = _get_client_option(client_options, "api_key")
     cache_key = (
         client_cls,
         resolved_transport,
@@ -451,13 +512,14 @@ def _create_session_controller_client(
         _get_client_option(client_options, "quota_project_id"),
         _get_client_option(client_options, "universe_domain"),
         _get_client_option(client_options, "api_audience"),
-        _get_client_option(client_options, "credentials_file"),
-        _get_client_option(client_options, "api_key"),
+        credentials_file,
+        api_key,
         tuple(scopes) if scopes is not None else None,
         os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"),
         os.environ.get("CLOUDSDK_CONFIG"),
         os.environ.get("APPDATA"),
         os.environ.get("GOOGLE_CLOUD_PROJECT"),
+        os.environ.get("GOOGLE_CLOUD_QUOTA_PROJECT"),
         os.environ.get("GCLOUD_PROJECT"),
         os.environ.get("DEVSHELL_PROJECT_ID"),
         os.environ.get("HOME"),
@@ -467,21 +529,60 @@ def _create_session_controller_client(
         for k in ("credentials_file", "api_key", "scopes", "quota_project_id")
     )
     with _CLIENT_CACHE_LOCK:
-        client = _CLIENT_CACHE.get(cache_key)
-        if client is None:
-            if has_custom_creds:
-                client = client_cls(
-                    client_options=client_options, **transport_kwargs
+        entry = _CLIENT_CACHE.get(cache_key)
+        if has_custom_creds:
+            if credentials_file:
+                stamp = (
+                    os.path.abspath(credentials_file),
+                    file_stat_stamp(credentials_file),
                 )
+            elif api_key:
+                stamp = None
             else:
-                creds, _ = get_default_credentials()
-                client = client_cls(
-                    client_options=client_options,
-                    credentials=creds,
-                    **transport_kwargs,
-                )
-            _CLIENT_CACHE[cache_key] = client
+                # Options like quota_project_id or scopes still load ADC from disk.
+                stamp = adc_file_stamp()
+            if entry is not None and entry[0] == stamp:
+                return entry[1]
+            client = client_cls(
+                client_options=client_options, **transport_kwargs
+            )
+            _CLIENT_CACHE[cache_key] = (stamp, client)
+            return client
+        creds, _ = get_default_credentials()
+        if (
+            entry is not None
+            and entry[0] is creds
+            and getattr(creds, "valid", True)
+            and getattr(creds, "token", True)
+        ):
+            return entry[1]
+    # Refresh outside _CLIENT_CACHE_LOCK so token refresh I/O does not block
+    # unrelated client cache lookups; also refreshes expired cached credentials
+    # synchronously on the calling thread before the next gRPC RPC.
+    creds = _prewarm_dataproc_credentials(creds, recorder=recorder)
+    with _CLIENT_CACHE_LOCK:
+        entry = _CLIENT_CACHE.get(cache_key)
+        if entry is not None and entry[0] is creds:
+            return entry[1]
+        client = client_cls(
+            client_options=client_options,
+            credentials=creds,
+            **transport_kwargs,
+        )
+        _CLIENT_CACHE[cache_key] = (creds, client)
         return client
+
+
+def _create_session_controller_client(
+    client_options: Optional[ClientOptions] = None,
+    recorder: Any = NOOP_RECORDER,
+) -> SessionControllerClient:
+    """Create or return a cached Dataproc SessionControllerClient instance."""
+    return _create_dataproc_client(
+        dataproc_v1.SessionControllerClient,
+        client_options=client_options,
+        recorder=recorder,
+    )
 
 
 def _is_valid_label_value(value: str) -> bool:
@@ -1063,32 +1164,29 @@ class ManagedSparkSession(SparkSession):
         @property
         def session_controller_client(self) -> SessionControllerClient:
             """Get or create a SessionControllerClient instance."""
-            if self._session_controller_client is None:
-                self._session_controller_client = (
-                    _create_session_controller_client(
-                        client_options=self._client_options
-                    )
-                )
-            return self._session_controller_client
+            if self._session_controller_client is not None:
+                return self._session_controller_client
+            client = _create_session_controller_client(
+                client_options=self._client_options,
+                recorder=self._recorder,
+            )
+            if _has_uncacheable_client_cert_options(self._client_options):
+                self._session_controller_client = client
+            return client
 
         @property
         def session_template_controller_client(self):
             """Get or create a SessionTemplateControllerClient instance."""
-            from google.cloud.dataproc_v1 import (
-                SessionTemplateControllerClient,
+            if self._session_template_controller_client is not None:
+                return self._session_template_controller_client
+            client = _create_dataproc_client(
+                dataproc_v1.SessionTemplateControllerClient,
+                client_options=self._client_options,
+                recorder=self._recorder,
             )
-
-            if self._session_template_controller_client is None:
-                resolved_transport = _resolve_dataproc_transport()
-                kwargs: Dict[str, Any] = {
-                    "client_options": self._client_options
-                }
-                if resolved_transport != "grpc":
-                    kwargs["transport"] = resolved_transport
-                self._session_template_controller_client = (
-                    SessionTemplateControllerClient(**kwargs)
-                )
-            return self._session_template_controller_client
+            if _has_uncacheable_client_cert_options(self._client_options):
+                self._session_template_controller_client = client
+            return client
 
         def projectId(self, project_id):
             self._project_id = project_id
@@ -1224,15 +1322,35 @@ class ManagedSparkSession(SparkSession):
             )
 
         def _create_spark_connect_session_from_s8s(
-            self, session_response, session_name
+            self,
+            session_response,
+            session_name,
+            runtime_version: Optional[str] = None,
         ) -> "ManagedSparkSession":
             recorder = self._recorder
             recorder.trace_id = session_response.uuid
             self._last_session_response = session_response
+            response_version = getattr(
+                getattr(session_response, "runtime_config", None), "version", ""
+            )
+            effective_runtime_version = (
+                response_version
+                if isinstance(response_version, str) and response_version
+                else runtime_version
+            )
             with recorder.span("session.connect"):
-                return self.__connect(session_response, session_name)
+                return self.__connect(
+                    session_response,
+                    session_name,
+                    runtime_version=effective_runtime_version,
+                )
 
-        def __connect(self, session_response, session_name):
+        def __connect(
+            self,
+            session_response,
+            session_name,
+            runtime_version: Optional[str] = None,
+        ):
             os.environ["SPARK_CONNECT_MODE_ENABLED"] = "1"
             ManagedSparkSession._active_s8s_session_uuid = session_response.uuid
             ManagedSparkSession._project_id = self._project_id
@@ -1262,6 +1380,7 @@ class ManagedSparkSession(SparkSession):
                 show_operation_links=self._show_operation_links,
                 show_progress_bar=self._show_progress_bar,
                 progress_bar_leave=self._progress_bar_leave,
+                runtime_version=runtime_version,
             )
 
             # Register handler for Cell Execution Progress bar
@@ -1484,6 +1603,7 @@ class ManagedSparkSession(SparkSession):
                         "Error while creating Managed Spark Session"
                     ) from e
                 except DefaultCredentialsError as e:
+                    _maybe_evict_auth_caches(e)
                     ManagedSparkSession._active_s8s_session_id = None
                     ManagedSparkSession._active_session_uses_custom_id = False
                     raise ManagedSparkConnectException(
@@ -1494,6 +1614,7 @@ class ManagedSparkSession(SparkSession):
                     ManagedSparkSession._active_session_uses_custom_id = False
                     raise
                 except Exception as e:
+                    _maybe_evict_auth_caches(e)
                     ManagedSparkSession._active_s8s_session_id = None
                     ManagedSparkSession._active_session_uses_custom_id = False
                     raise RuntimeError(
@@ -1542,7 +1663,9 @@ class ManagedSparkSession(SparkSession):
                     f"Managed Spark Session created: {session_id} in {int(time.time() - s8s_creation_start_time)} seconds"
                 )
                 session = self._create_spark_connect_session_from_s8s(
-                    session_response, session_config.name
+                    session_response,
+                    session_config.name,
+                    runtime_version=session_config.runtime_config.version,
                 )
                 try:
                     spark_version = self._check_new_session(
@@ -1554,6 +1677,8 @@ class ManagedSparkSession(SparkSession):
                 except BaseException:
                     session._abandon(terminate=not self._custom_session_id)
                     raise
+                if spark_version:
+                    session._spark_version = spark_version
                 if (
                     os.getenv(
                         "MANAGED_SPARK_CONNECT_SESSION_TERMINATE_AT_EXIT",
@@ -1678,6 +1803,7 @@ class ManagedSparkSession(SparkSession):
                 except ManagedSparkConnectException:
                     raise
                 except Exception as e:
+                    _maybe_evict_auth_caches(e)
                     logger.warning(
                         f"Error while polling for Spark Connect endpoint: {e}"
                     )
@@ -2079,6 +2205,7 @@ class ManagedSparkSession(SparkSession):
                 template_name,
                 project_id=self._project_id,
                 region=self._region,
+                on_error=_maybe_evict_auth_caches,
             )
 
         def _check_python_version_compatibility(self, runtime_version):
@@ -2153,6 +2280,7 @@ class ManagedSparkSession(SparkSession):
                     GetSessionRequest(name=session_name)
                 )
             except Exception as e:
+                _maybe_evict_auth_caches(e)
                 logger.debug(
                     f"Could not inspect created session {session_name}: {e}"
                 )
@@ -2311,6 +2439,7 @@ class ManagedSparkSession(SparkSession):
                 )
                 return None
             except Exception as e:
+                _maybe_evict_auth_caches(e)
                 logger.error(f"Error checking session {session_id}: {e}")
                 return None
 
@@ -2325,6 +2454,9 @@ class ManagedSparkSession(SparkSession):
                 logger.debug(f"Deleted session: {session_name}")
             except NotFound:
                 logger.debug(f"Session already deleted: {session_name}")
+            except Exception as e:
+                _maybe_evict_auth_caches(e)
+                raise
 
         def _wait_for_termination(self, session_name: str, timeout: int = 180):
             """Wait for a session to finish terminating."""
@@ -2356,6 +2488,9 @@ class ManagedSparkSession(SparkSession):
                 except NotFound:
                     # Session was deleted
                     return
+                except Exception as e:
+                    _maybe_evict_auth_caches(e)
+                    raise
 
             logger.warning(
                 f"Timeout waiting for session {session_name} to terminate"
@@ -2380,6 +2515,7 @@ class ManagedSparkSession(SparkSession):
         show_operation_links: Optional[bool] = None,
         show_progress_bar: Optional[bool] = None,
         progress_bar_leave: Optional[bool] = None,
+        runtime_version: Optional[str] = None,
     ):
         """
         Creates a new ManagedSparkSession for the Spark Connect interface.
@@ -2399,6 +2535,9 @@ class ManagedSparkSession(SparkSession):
         show_operation_links, show_progress_bar, progress_bar_leave : bool, optional
             As the builder's ``showOperationLinks``, ``showProgressBar`` and
             ``progressBarLeave``; ``None`` falls back to the environment.
+        runtime_version : str, optional
+            Managed Spark runtime version of the connected session (for example,
+            ``"3.0"`` or ``"4.0"``), when known from the control plane.
         """
 
         os.environ["SPARK_CONNECT_MODE_ENABLED"] = "1"
@@ -2409,6 +2548,8 @@ class ManagedSparkSession(SparkSession):
         self._show_operation_links: Optional[bool] = show_operation_links
         self._show_progress_bar: Optional[bool] = show_progress_bar
         self._progress_bar_leave: Optional[bool] = progress_bar_leave
+        self._runtime_version: Optional[str] = runtime_version or None
+        self._spark_version: Optional[str] = None
         weak_self = weakref.ref(self)
         self._cell_monitor_bridge = _cell_monitoring.SessionCellMonitorBridge(
             self.client,
@@ -2464,7 +2605,7 @@ class ManagedSparkSession(SparkSession):
                 monitored = (
                     not is_lazy_sql
                     and bridge is not None
-                    and bridge.begin_operation(operation_id)
+                    and bridge.begin_operation(operation_id, request=req)
                 )
                 if not monitored and not is_lazy_sql:
                     self._display_operation_link(operation_id)
@@ -2754,7 +2895,7 @@ class ManagedSparkSession(SparkSession):
         """Starts monitoring lazily on first iteration so unconsumed generators never leak."""
         operation_id = req.operation_id
         is_lazy_sql = self._sql_lazy_transformation(req)
-        if is_lazy_sql or not bridge.begin_operation(operation_id):
+        if is_lazy_sql or not bridge.begin_operation(operation_id, request=req):
             if not is_lazy_sql:
                 self._display_operation_link(operation_id)
             yield from inner(req, *args, **kwargs)
@@ -2858,6 +2999,14 @@ class ManagedSparkSession(SparkSession):
                     f"Exception while removing active session in file {file_path}, {e}"
                 )
 
+    def _pypi_install_command(self) -> str:
+        """Return the DataprocCommandRunner command for this session's runtime."""
+        if _runtimes.major_minor(self._runtime_version or "") is not None:
+            return pypi_install_command(self._runtime_version)
+        if not self._spark_version:
+            self._spark_version = _server_spark_version(self)
+        return pypi_install_command(spark_version=self._spark_version)
+
     def addArtifacts(
         self,
         *artifact: str,
@@ -2886,16 +3035,22 @@ class ManagedSparkSession(SparkSession):
             Add a file to be downloaded with this Spark job on every node.
             The ``path`` passed can only be a local file for now.
         pypi : bool
-            This option is only available with ManagedSparkSession. e.g. `spark.addArtifacts("spacy==3.8.4", "torch",  pypi=True)`
-            Installs PyPi package (with its dependencies) in the active Spark session on the driver and executors.
+            This option is only available with ManagedSparkSession, e.g.
+            ``spark.addArtifacts("spacy==3.8.4", "torch", pypi=True)``.
+            Installs PyPI packages (with their dependencies) in the active
+            Managed Spark session on the driver and executors.
 
         Notes
         -----
         This is an API dedicated to Spark Connect client only. With regular Spark Session, it throws
         an exception.
-        Regarding pypi: Popular packages are already pre-installed in s8s runtime.
-        https://cloud.google.com/dataproc-serverless/docs/concepts/versions/spark-runtime-2.3#python_libraries
-        If there are conflicts/package doesn't exist, it throws an exception.
+        Regarding ``pypi``: Popular packages are already pre-installed in the
+        Managed Spark runtime
+        (https://docs.cloud.google.com/managed-spark/docs/concepts/versions/spark-runtime-3.0#python_libraries
+        and
+        https://docs.cloud.google.com/managed-spark/docs/concepts/versions/spark-runtime-4.0#python-libraries).
+        If there are conflicts or a package does not exist, it raises
+        ``ManagedSparkConnectException``.
         """
         if sum([pypi, file, pyfile, archive]) > 1:
             raise ValueError(
@@ -2916,7 +3071,10 @@ class ManagedSparkSession(SparkSession):
             )
             try:
                 output = install_pypi_packages(
-                    self.client, artifact, validate=True
+                    self.client,
+                    artifact,
+                    validate=True,
+                    command=self._pypi_install_command(),
                 )
             except RuntimeError as e:
                 raise ManagedSparkConnectException(
@@ -3156,7 +3314,8 @@ def terminate_s8s_session(
     state = None
     try:
         session_client = _create_session_controller_client(
-            client_options=client_options
+            client_options=client_options,
+            recorder=recorder,
         )
         with recorder.span("session.terminate_rpc"):
             session_client.terminate_session(terminate_session_request)
@@ -3201,6 +3360,9 @@ def terminate_s8s_session(
         logger.debug(
             f"{active_s8s_session_id} Managed Spark Session already terminated manually or automatically due to TTL"
         )
+    except Exception as e:
+        _maybe_evict_auth_caches(e)
+        raise
     if state is not None and state == Session.State.FAILED:
         raise RuntimeError("Managed Spark Session termination failed")
 
@@ -3354,6 +3516,9 @@ def get_active_s8s_session_response(
         _record_liveness(key, False, _describe_inactive_session(session_name))
         logger.debug("%s Managed Spark Session deleted: %s", session_name, e)
         return None
+    except Exception as e:
+        _maybe_evict_auth_caches(e)
+        raise
     state = get_session_response.state
     if state == Session.State.ACTIVE:
         _record_liveness(key, True)
@@ -3387,13 +3552,15 @@ def _dead_session_detail(
             "dataproc.get_session", reason="check_new", new_client=True
         ):
             response = _create_session_controller_client(
-                client_options=client_options
+                client_options=client_options,
+                recorder=recorder,
             ).get_session(get_session_request)
     except NotFound:
         detail = _describe_inactive_session(session_name)
         _record_liveness(key, False, detail)
         return detail
-    except Exception:
+    except Exception as e:
+        _maybe_evict_auth_caches(e)
         logger.debug(
             "Could not check Managed Spark Session %s",
             session_name,

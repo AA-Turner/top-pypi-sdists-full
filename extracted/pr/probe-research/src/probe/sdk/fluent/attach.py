@@ -236,11 +236,15 @@ def _apply_script_name(client: Client, run_id: str, name: str, read_name: str | 
                        authored_by: str | None) -> dict | None:
     """Name the launcher's run after the script's ``probe.init(name=...)``, once: a compare-and-set on the
     name read, so a rename meanwhile (409) stands. Declared as the script declared it, else undeclared and kept
-    like a create-time name. The run's row as renamed, or None when it was not."""
+    like a create-time name. The run's row as renamed, or None when it was not, or the rename waits in the outbox
+    for Probe (T9.8, A10: an unreachable Probe used to drop it)."""
     from ...foundation.safe_warn import safe_warn  # never raises, even under `-W error`
+    from ..client import make_script_name_patch
+    from ..routes import WriteOp, path_for
 
     try:
-        row = client.update_run(run_id, name=name, expected_name=read_name or name, authored_by=authored_by)
+        body = make_script_name_patch(name, read_name or name, authored_by)
+        row = client.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body, sync=True, raise_permanent=True)
         return row if isinstance(row, dict) and row.get("name") else None
     except errors.ConflictError:
         # Renamed, or its name kept, since it was read: theirs stands, and code finding the run by `name` must know.

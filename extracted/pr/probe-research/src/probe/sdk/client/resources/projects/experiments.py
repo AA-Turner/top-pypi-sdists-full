@@ -183,7 +183,13 @@ class ExperimentsMixin:
             body["hidden"] = bool(is_hidden)
         _put_authorship(body, authored_by)
         row = _from_experiment_api(
-            self.transport.post(f"/v1/projects/{project_id}/experiments", body)
+            post_keyed(
+                self,
+                f"/v1/projects/{project_id}/experiments",
+                lambda idempotent: self.transport.post(
+                    f"/v1/projects/{project_id}/experiments", body, idempotent=idempotent
+                ),
+            )
         )
         if document is not None:
             try:
@@ -592,5 +598,6 @@ class ExperimentsResource(Resource):
             self._client.list_experiment_artifacts(experiment_id, project_id=project_id),
         )
 
+from probe.sdk.delivery.sender.resend_rule import post_keyed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.projects.projects import _session_page_params  # noqa: E402 -- pieces need each other; the front door loads this one first

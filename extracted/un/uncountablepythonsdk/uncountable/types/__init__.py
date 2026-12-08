@@ -21,6 +21,7 @@ from .api.notebooks import clear_notebook_content as clear_notebook_content_t
 from .api.recipes import clear_recipe_outputs as clear_recipe_outputs_t
 from . import client_config_t as client_config_t
 from .api.config_transfer import commit_config_transfer_import_draft as commit_config_transfer_import_draft_t
+from .api.entity import compare_and_set_entity_field_values as compare_and_set_entity_field_values_t
 from .api.uploader import complete_async_parse as complete_async_parse_t
 from .api.runsheet import complete_async_upload as complete_async_upload_t
 from . import condition_match_t as condition_match_t
@@ -196,6 +197,7 @@ __all__: list[str] = [
     "clear_recipe_outputs_t",
     "client_config_t",
     "commit_config_transfer_import_draft_t",
+    "compare_and_set_entity_field_values_t",
     "complete_async_parse_t",
     "complete_async_upload_t",
     "condition_match_t",

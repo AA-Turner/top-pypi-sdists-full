@@ -4,7 +4,20 @@ import asyncio
 import contextvars
 import uuid
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Generator, Generic, Mapping, Protocol, Sequence, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Generator,
+    Generic,
+    Mapping,
+    NoReturn,
+    Protocol,
+    Sequence,
+    TypeVar,
+)
 
 if TYPE_CHECKING:
     from chalk.workflows._definitions import TaskDefinition, WorkflowDefinition
@@ -96,6 +109,10 @@ class WorkflowOrchestrator(Protocol):
 
     def parent_workflow_id(self) -> str | None: ...
 
+    def continue_as_new(self, kwargs: Mapping[str, Any]) -> NoReturn: ...
+
+    def continue_as_new_suggested(self) -> bool: ...
+
 
 # Messages queued by `chalk.workflows.local_messages` for workflows run by a LocalOrchestrator.
 local_messages_var: contextvars.ContextVar[list[WorkflowMessage] | None] = contextvars.ContextVar(
@@ -115,6 +132,39 @@ def local_workflow_id(name: str) -> str:
     return f"local-{name}-{uuid.uuid4().hex[:12]}"
 
 
+class LocalContinueAsNew(BaseException):
+    """Raised by `continue_as_new` in a workflow run in this process, to start it over.
+
+    A BaseException, like the orchestrator's own, so a workflow's `except Exception` does not
+    swallow it."""
+
+    def __init__(self, kwargs: Mapping[str, Any]):
+        super().__init__()
+        self.kwargs = dict(kwargs)
+
+
+async def run_locally(
+    fn: Callable[..., Coroutine[Any, Any, Any]],
+    args: Sequence[Any],
+    kwargs: Mapping[str, Any],
+    *,
+    workflow_id: str,
+    parent_workflow_id: str | None = None,
+) -> Any:
+    """Run a workflow function in this process, starting it over with new arguments each time it
+    continues as new, as the orchestrator starts a new run under the same workflow id."""
+    while True:
+        orchestrator = LocalOrchestrator(workflow_id, parent_workflow_id=parent_workflow_id)
+        token: contextvars.Token[Any] = current_orchestrator_var.set(orchestrator)
+        try:
+            return await fn(*args, **kwargs)
+        except LocalContinueAsNew as e:
+            args, kwargs = (), e.kwargs
+        finally:
+            current_orchestrator_var.reset(token)
+            await orchestrator.close()
+
+
 class LocalOrchestrator:
     """Executes tasks in-process. Used when a workflow function is invoked directly
     (local runs and unit tests) rather than under a durable execution backend."""
@@ -131,6 +181,12 @@ class LocalOrchestrator:
 
     def parent_workflow_id(self) -> str | None:
         return self._parent_workflow_id
+
+    def continue_as_new(self, kwargs: Mapping[str, Any]) -> NoReturn:
+        raise LocalContinueAsNew(kwargs)
+
+    def continue_as_new_suggested(self) -> bool:
+        return False
 
     async def _execute(
         self,
@@ -209,12 +265,9 @@ class LocalOrchestrator:
             # The child runs in its own task (and so its own context): messages queued with
             # local_messages(...) are the parent's, not the child's.
             local_messages_var.set(None)
-            orchestrator = LocalOrchestrator(child_id, parent_workflow_id=self.workflow_id)
-            current_orchestrator_var.set(orchestrator)
-            try:
-                return await definition.fn(**kwargs)
-            finally:
-                await orchestrator.close()
+            return await run_locally(
+                definition.fn, (), kwargs, workflow_id=child_id, parent_workflow_id=self.workflow_id
+            )
 
         child = asyncio.ensure_future(run_child())
         self._children[child_id] = child

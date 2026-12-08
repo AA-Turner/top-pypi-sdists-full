@@ -1,4 +1,4 @@
-use crate::runs::models::RunStatus;
+use crate::runs::models::{RunReasonCode, RunStatus};
 use crate::store::errors::ControlError;
 use crate::store::models::ControlStore;
 use crate::store::tests::store_test_types::Backend;
@@ -19,8 +19,10 @@ pub(crate) struct ApiContractTestCase {
 pub(crate) struct NodeFactsFinishTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
-    /// Why the server refuses a finish the node facts don't give.
-    pub(crate) expected_refusal: &'static str,
+    /// The scope of a person's retry the worker finishes in place of the member's first attempt.
+    pub(crate) retry: Option<crate::runs::models::RetryMemberScope>,
+    /// Pairs of node facts the server takes as the worker derives them: all of them.
+    pub(crate) expected_pairs: usize,
 }
 
 pub(crate) struct PublishEncodingTestCase {
@@ -91,6 +93,8 @@ pub(crate) struct NewerServerTestCase {
     /// The run's status once the worker tried to start, and the part its refusal names.
     pub(crate) expected_status: RunStatus,
     pub(crate) expected_unreadable: Option<&'static str>,
+    /// Whether the server answers the worker's coded failure report busy until its last attempt, then refuses the reason code with a reason, as an older release does.
+    pub(crate) busy_then_older: bool,
 }
 
 /// Where the real API is and what a newer server sets in a worker's execution.
@@ -106,9 +110,15 @@ pub(crate) struct NodeWarningsServerTestCase {
     pub(crate) backend: Backend,
     /// Of the real API and a server over it that predates node warnings, the one the worker reports to.
     pub(crate) server: for<'a> fn(&'a TestApi, &'a TestApi) -> &'a TestApi,
-    /// Whether the worker read that the server accepts warnings, and the node's status and warning count.
-    pub(crate) expected_record: (bool, &'static str, i64),
+    pub(crate) expected_record: ExpectedReportedRecord,
 }
+
+/// Whether the worker read that the server accepts warnings and reason codes, the node's status and warning count, and the run's status and reason code.
+pub(crate) type ExpectedReportedRecord = (
+    (bool, bool),
+    (&'static str, i64),
+    (RunStatus, Option<RunReasonCode>),
+);
 
 pub(crate) struct TestApi {
     pub(crate) url: String,
@@ -597,6 +607,18 @@ pub(crate) struct SqliteReclaimTestCase {
     pub(crate) expected_mode: i64,
 }
 
+pub(crate) struct JobPlanTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The job's `work`, as a published job definition holds it.
+    pub(crate) work: &'static str,
+    /// The nodes the published job selects, as JSON: a clone copies them, a janitor selects none.
+    pub(crate) selection: &'static str,
+    pub(crate) expected_command: crate::runs::models::RunCommand,
+    /// The command's flags the plan and the launch both freeze, as JSON.
+    pub(crate) expected_settings: &'static str,
+}
+
 pub(crate) struct GroupPlanTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
@@ -922,4 +944,16 @@ pub(crate) struct GroupFreezeTestCase {
     pub(crate) expected_member_refusal: &'static str,
     /// Why the dry run says launching the group ad hoc is refused, in its launching permission.
     pub(crate) expected_launch_refusal: &'static str,
+}
+
+/// A location's run listing over HTTP on one backend, with run 3 of three unreadable.
+pub(crate) struct UnreadableRunListingTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The IDs of the readable runs, newest first.
+    pub(crate) expected_runs: Vec<serde_json::Value>,
+    /// The marker's run ID and error.
+    pub(crate) expected_unreadable: (serde_json::Value, serde_json::Value),
+    /// The 200 body both run listings declare.
+    pub(crate) expected_schema: serde_json::Value,
 }

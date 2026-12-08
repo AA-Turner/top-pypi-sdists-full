@@ -1,3 +1,4 @@
+import asyncio
 import multiprocessing
 import signal
 import subprocess
@@ -31,6 +32,9 @@ from uncountable.integration.service_runner import (
 from uncountable.integration.telemetry import Logger
 
 SHUTDOWN_TIMEOUT_SECS = 30
+CRON_SERVER_SHUTDOWN_TIMEOUT_SECS = 10
+PROCESS_SHUTDOWN_POLL_INTERVAL_SECS = 1
+PROCESS_SUPERVISION_INTERVAL_SECS = 1
 MAX_QUEUE_RUNNER_HEALTH_CHECKS = 10
 QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS = 1
 QUEUE_RUNNER_STARTUP_TIMEOUT_SECS = 60
@@ -110,19 +114,21 @@ class ProcessAlarmShutdownAll:
 ProcessAlarm = ProcessAlarmRestart | ProcessAlarmShutdownAll
 
 
-def _wait_for_process(
+async def _wait_for_process(
     logger: Logger, proc_info: ProcessInfo, timeout_secs: int
 ) -> bool:
-    start = time.time()
-    while time.time() - start < timeout_secs:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout_secs:
         if not proc_info.is_alive:
             logger.log_debug(f"{proc_info.key.label} shut down successfully")
             return True
-        time.sleep(1)
+        await asyncio.sleep(PROCESS_SHUTDOWN_POLL_INTERVAL_SECS)
     return False
 
 
-def handle_shutdown(logger: Logger, processes: dict[ProcessKey, ProcessInfo]) -> None:
+async def handle_shutdown(
+    logger: Logger, processes: dict[ProcessKey, ProcessInfo]
+) -> None:
     logger.log_debug("received shutdown command, shutting down sub-processes")
 
     cron_key = CoreProcessKey(name=ProcessName.CRON_SERVER)
@@ -130,7 +136,9 @@ def handle_shutdown(logger: Logger, processes: dict[ProcessKey, ProcessInfo]) ->
     if cron is not None and cron.is_alive:
         logger.log_debug("stopping cron_server first to prevent new job submissions")
         cron.process.terminate()
-        if not _wait_for_process(logger, cron, timeout_secs=10):
+        if not await _wait_for_process(
+            logger, cron, timeout_secs=CRON_SERVER_SHUTDOWN_TIMEOUT_SECS
+        ):
             logger.log_warning("cron_server did not stop in time, killing")
             cron.process.kill()
 
@@ -139,17 +147,18 @@ def handle_shutdown(logger: Logger, processes: dict[ProcessKey, ProcessInfo]) ->
         if proc_info.is_alive:
             proc_info.process.terminate()
 
-    shutdown_start = time.time()
+    shutdown_start = time.monotonic()
     still_living = [p for p in remaining if p.is_alive]
     while (
-        time.time() - shutdown_start < SHUTDOWN_TIMEOUT_SECS and len(still_living) > 0
+        time.monotonic() - shutdown_start < SHUTDOWN_TIMEOUT_SECS
+        and len(still_living) > 0
     ):
         logger.log_debug(
             "waiting for sub-processes to shut down",
             attributes={"still_living_processes": [p.key.label for p in still_living]},
         )
         still_living = [p for p in still_living if p.is_alive]
-        time.sleep(1)
+        await asyncio.sleep(PROCESS_SHUTDOWN_POLL_INTERVAL_SECS)
 
     for proc_info in still_living:
         logger.log_warning(
@@ -205,13 +214,16 @@ def check_process_alarms(
     return None
 
 
-def _is_queue_runner_responsive() -> bool:
+async def _is_queue_runner_responsive() -> bool:
+    local_admin_server_port = get_local_admin_server_port()
     num_attempts = 0
     while num_attempts < MAX_QUEUE_RUNNER_HEALTH_CHECKS:
-        if is_command_server_responsive(port=get_local_admin_server_port()):
+        if await asyncio.to_thread(
+            is_command_server_responsive, port=local_admin_server_port
+        ):
             return True
         num_attempts += 1
-        time.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
+        await asyncio.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
     return False
 
 
@@ -220,7 +232,7 @@ class QueueRunnerLivenessMonitor:
     last_check_at: float = field(default_factory=time.monotonic)
     failed_checks: int = 0
 
-    def get_alarm(
+    async def get_alarm(
         self, *, logger: Logger, queue_runner: ProcessInfo
     ) -> ProcessAlarm | None:
         if (
@@ -228,7 +240,7 @@ class QueueRunnerLivenessMonitor:
             < QUEUE_RUNNER_LIVENESS_CHECK_INTERVAL_SECS
         ):
             return None
-        if _is_queue_runner_responsive() or not queue_runner.is_alive:
+        if await _is_queue_runner_responsive() or not queue_runner.is_alive:
             self.failed_checks = 0
         else:
             self.failed_checks += 1
@@ -246,9 +258,10 @@ class QueueRunnerLivenessMonitor:
         return ProcessAlarmShutdownAll()
 
 
-def _wait_queue_runner_online(
+async def _wait_queue_runner_online(
     *, queue_runner: ProcessInfo, is_shutdown_requested: Callable[[], bool]
 ) -> None:
+    local_admin_server_port = get_local_admin_server_port()
     started_at = time.monotonic()
     while time.monotonic() - started_at < QUEUE_RUNNER_STARTUP_TIMEOUT_SECS:
         if is_shutdown_requested():
@@ -258,16 +271,46 @@ def _wait_queue_runner_online(
                 "queue runner exited before coming online; "
                 f"exit code is {queue_runner.exitcode}"
             )
-        if is_command_server_responsive(port=get_local_admin_server_port()):
+        if await asyncio.to_thread(
+            is_command_server_responsive, port=local_admin_server_port
+        ):
             return
-        time.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
+        await asyncio.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
     raise Exception(
         "queue runner failed to come online after "
         f"{QUEUE_RUNNER_STARTUP_TIMEOUT_SECS} seconds"
     )
 
 
-def main() -> None:
+async def _monitor_queue_runner_liveness(
+    *,
+    logger: Logger,
+    queue_runner: ProcessInfo,
+    is_shutdown_requested: Callable[[], bool],
+) -> ProcessAlarm | None:
+    monitor = QueueRunnerLivenessMonitor()
+    while not is_shutdown_requested():
+        process_alarm = await monitor.get_alarm(
+            logger=logger, queue_runner=queue_runner
+        )
+        if process_alarm is not None:
+            return process_alarm
+        await asyncio.sleep(PROCESS_SUPERVISION_INTERVAL_SECS)
+    return None
+
+
+def _start_webhook_server() -> subprocess.Popen[bytes]:
+    return subprocess.Popen([
+        sys.executable,
+        "-m",
+        "gunicorn",
+        "--config",
+        WEBHOOK_SERVER_GUNICORN_CONFIG,
+        WEBHOOK_SERVER_APP,
+    ])
+
+
+async def _run() -> None:
     logger = Logger(get_current_span())
     processes: dict[ProcessKey, ProcessInfo] = {}
 
@@ -277,7 +320,7 @@ def main() -> None:
         processes[process.key] = process
         logger.log_debug(f"started process {process.key.label}")
 
-    def _start_queue_runner() -> None:
+    async def _start_queue_runner() -> None:
         runner_process = multiprocessing.Process(target=start_queue_runner)
         runner_process.start()
         queue_runner = ProcessInfo(
@@ -287,13 +330,13 @@ def main() -> None:
         add_process(queue_runner)
 
         try:
-            _wait_queue_runner_online(
+            await _wait_queue_runner_online(
                 queue_runner=queue_runner,
                 is_shutdown_requested=_is_shutdown_requested,
             )
         except Exception as e:
             logger.log_exception(e)
-            handle_shutdown(logger, processes=processes)
+            await handle_shutdown(logger, processes=processes)
             return
 
     def _start_service(service_to_start: ServiceToStart) -> None:
@@ -314,23 +357,17 @@ def main() -> None:
 
     shutdown_requested = False
 
-    def _sigterm_handler(signum: int, frame: object) -> None:
+    def _shutdown_signal_handler(signum: int, frame: object) -> None:
         nonlocal shutdown_requested
         shutdown_requested = True
 
     def _is_shutdown_requested() -> bool:
         return shutdown_requested
 
-    signal.signal(signal.SIGTERM, _sigterm_handler)
+    signal.signal(signal.SIGTERM, _shutdown_signal_handler)
+    signal.signal(signal.SIGINT, _shutdown_signal_handler)
 
-    webhook_server_process = subprocess.Popen([
-        sys.executable,
-        "-m",
-        "gunicorn",
-        "--config",
-        WEBHOOK_SERVER_GUNICORN_CONFIG,
-        WEBHOOK_SERVER_APP,
-    ])
+    webhook_server_process = await asyncio.to_thread(_start_webhook_server)
     add_process(
         ProcessInfo(
             key=CoreProcessKey(name=ProcessName.WEBHOOK_SERVER),
@@ -338,10 +375,10 @@ def main() -> None:
         )
     )
 
-    def _run_owned_processes() -> None:
+    async def _run_owned_processes() -> None:
         if _is_shutdown_requested():
             return
-        _start_queue_runner()
+        await _start_queue_runner()
         if _is_shutdown_requested():
             return
 
@@ -362,31 +399,44 @@ def main() -> None:
                 return
             _start_service(service_to_start)
 
-        queue_runner_liveness = QueueRunnerLivenessMonitor()
+        def _start_liveness_monitor() -> asyncio.Task[ProcessAlarm | None]:
+            return asyncio.create_task(
+                _monitor_queue_runner_liveness(
+                    logger=logger,
+                    queue_runner=processes[
+                        CoreProcessKey(name=ProcessName.QUEUE_RUNNER)
+                    ],
+                    is_shutdown_requested=_is_shutdown_requested,
+                )
+            )
+
+        liveness_monitor_task = _start_liveness_monitor()
+
+        async def _stop_liveness_monitor() -> None:
+            liveness_monitor_task.cancel()
+            await asyncio.gather(liveness_monitor_task, return_exceptions=True)
+
         try:
             while not _is_shutdown_requested():
+                liveness_alarm = (
+                    liveness_monitor_task.result()
+                    if liveness_monitor_task.done()
+                    else None
+                )
                 process_alarm = check_process_alarms(logger, processes=processes)
                 if process_alarm is None:
-                    process_alarm = queue_runner_liveness.get_alarm(
-                        logger=logger,
-                        queue_runner=processes[
-                            CoreProcessKey(name=ProcessName.QUEUE_RUNNER)
-                        ],
-                    )
+                    process_alarm = liveness_alarm
                 match process_alarm:
                     case ProcessAlarmRestart():
                         match process_alarm.process.key:
                             case CoreProcessKey() as core_key:
                                 match core_key.name:
                                     case ProcessName.QUEUE_RUNNER:
-                                        del processes[
-                                            CoreProcessKey(
-                                                name=ProcessName.QUEUE_RUNNER
-                                            )
-                                        ]
-                                        _start_queue_runner()
-                                        queue_runner_liveness = (
-                                            QueueRunnerLivenessMonitor()
+                                        await _stop_liveness_monitor()
+                                        del processes[core_key]
+                                        await _start_queue_runner()
+                                        liveness_monitor_task = (
+                                            _start_liveness_monitor()
                                         )
                                     case (
                                         ProcessName.CRON_SERVER
@@ -403,15 +453,15 @@ def main() -> None:
                             case _:
                                 assert_never(process_alarm.process.key)
                     case ProcessAlarmShutdownAll():
-                        handle_shutdown(logger, processes)
+                        await handle_shutdown(logger, processes)
                         sys.exit(1)
                     case None:
                         pass
                     case _:
                         assert_never(process_alarm)
-                time.sleep(1)
-        except KeyboardInterrupt:
-            pass
+                await asyncio.sleep(PROCESS_SUPERVISION_INTERVAL_SECS)
+        finally:
+            await _stop_liveness_monitor()
 
     with hold_integration_ownership(
         engine=create_db_engine(IntegrationDBService.RUNNER),
@@ -419,12 +469,16 @@ def main() -> None:
     ) as ownership_outcome:
         match ownership_outcome:
             case OwnershipOutcome.ACQUIRED:
-                _run_owned_processes()
+                await _run_owned_processes()
             case OwnershipOutcome.SHUTDOWN_REQUESTED:
                 pass
             case _:
                 assert_never(ownership_outcome)
-        handle_shutdown(logger, processes=processes)
+        await handle_shutdown(logger, processes=processes)
+
+
+def main() -> None:
+    asyncio.run(_run())
 
 
 if __name__ == "__main__":

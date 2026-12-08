@@ -44,7 +44,18 @@ struct Variant {
     int attend_static_smem = 0;
     // Each role's argument list has been checked against its kernel.
     mutable std::atomic<bool> checked[kTqRoleCount] = {};
+    // Whether the MLA verify attend takes a window span (mla_window_span_build); -1 unread.
+    mutable std::atomic<int> mla_span{-1};
     std::string file;
+};
+
+// A TQ_WINDOW_SPAN build's MlaDecodeLoader::LoaderTensors: TqHostMlaTensors,
+// then the per-sequence (offset, count) span (_turbo_attn_decode_kernels.cuh
+// asserts the layout). Kept out of _turbo_attn_decode_meta.h, which every
+// variant's device code includes, so no other build's text moves.
+struct MlaSpanTensors {
+    TqHostMlaTensors t;
+    const int32_t* window_span;
 };
 
 // ── launching ───────────────────────────────────────────────────────
@@ -1460,6 +1471,47 @@ inline torch::Tensor shared_latent_decode(
     return out;
 }
 
+// ── a verify step's window span (TQ_WINDOW_SPAN builds) ──────────────
+// Whether the variant's MLA verify attend takes MlaSpanTensors. The kernel's
+// own parameter says so, which no meta field could contradict.
+inline bool mla_window_span_build(const Variant& v)
+{
+    int s = v.mla_span.load(std::memory_order_acquire);
+    if (s < 0) {
+        s = tkv_launch::param_size(v.k.k[kTqMtpAttendMla], v.stubs, 2) == sizeof(MlaSpanTensors);
+        v.mla_span.store(s, std::memory_order_release);
+    }
+    return s != 0;
+}
+
+// The span's device pointer, or null for a build without one. A span and a
+// build disagree, or a span meets a sliding window: refused, never ignored.
+inline const int32_t* window_span_arg(const Variant& v, const c10::optional<torch::Tensor>& span,
+                                      const torch::Tensor& q, int sliding_window)
+{
+    const bool built = mla_window_span_build(v);
+    TORCH_CHECK(span.has_value() == built, "mla verify: ",
+                built ? "the module is a TQ_WINDOW_SPAN build and no window_span was given"
+                      : "window_span was given to a module built without TQ_WINDOW_SPAN");
+    if (!built) return nullptr;
+    TORCH_CHECK(sliding_window == 0,
+                "mla verify: window_span does not compose with sliding_window > 0");
+    const torch::Tensor& t = span.value();
+    TORCH_CHECK(t.device() == q.device() && t.scalar_type() == torch::kInt32 && t.dim() == 2
+                    && t.size(0) == q.size(0) && t.size(1) == 2 && t.is_contiguous(),
+                "mla verify: window_span must be a contiguous int32 [num_seqs, 2] (offset, "
+                "count) on q's device");
+    return t.data_ptr<int32_t>();
+}
+
+// Launch `go` with the MLA loader tensors as the build takes them.
+template <typename F>
+inline void with_mla_tensors(const TqHostMlaTensors& lt, const int32_t* window_span, F&& go)
+{
+    if (window_span != nullptr) go(MlaSpanTensors{lt, window_span});
+    else go(lt);
+}
+
 // ── the stream-K MLA decode (_turbo_attn_decode_streamk.cuh) ────────
 // Q is (N, H, D + tail) for decode or (N, M, H, D + tail) for M verify rows
 // (role kTqMtpAttendMla); out and lse follow Q's leading dims.
@@ -1468,7 +1520,8 @@ inline torch::Tensor decode_mla_streamk(
     torch::Tensor kv_cache, torch::Tensor page_indices, torch::Tensor page_indptr,
     torch::Tensor last_page_len, int num_kv_heads, int page_size, int ctas,
     c10::optional<torch::Tensor> out_opt, int sliding_window,
-    const c10::optional<torch::Tensor>& lse_out_opt, Sink sink)
+    const c10::optional<torch::Tensor>& lse_out_opt, Sink sink,
+    const int32_t* window_span = nullptr)
 {
     const TqDecodeMeta& m = v.m;
     const bool rows = q.dim() == 4;
@@ -1522,14 +1575,17 @@ inline torch::Tensor decode_mla_streamk(
                                  nullptr, 0, counters);
     fin.o_float = o_float ? 1 : 0;
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
-    launch(v, role, dim3(P), dim3(32, m.sl_block / 32), smem, stream,
-           (const void*)q.data_ptr(), (const uint8_t*)kv_cache.data_ptr<uint8_t>(), lt,
-           (const int32_t*)page_indices.data_ptr<int32_t>(),
-           (const int32_t*)page_indptr.data_ptr<int32_t>(),
-           (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),
-           partial_lse.data_ptr<float>(), (int64_t)kv_cache.stride(0), batch_size, num_kv_heads,
-           page_size, (int)q.stride(0), (int)q.stride(rows ? 2 : 1), sliding_window, fin,
-           rows ? (int)q.stride(1) : 0, rows ? (int)out.stride(1) : 0, lse_stride_r);
+    with_mla_tensors(lt, window_span, [&](const auto& tensors) {
+        launch(v, role, dim3(P), dim3(32, m.sl_block / 32), smem, stream,
+               (const void*)q.data_ptr(), (const uint8_t*)kv_cache.data_ptr<uint8_t>(), tensors,
+               (const int32_t*)page_indices.data_ptr<int32_t>(),
+               (const int32_t*)page_indptr.data_ptr<int32_t>(),
+               (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),
+               partial_lse.data_ptr<float>(), (int64_t)kv_cache.stride(0), batch_size,
+               num_kv_heads, page_size, (int)q.stride(0), (int)q.stride(rows ? 2 : 1),
+               sliding_window, fin, rows ? (int)q.stride(1) : 0, rows ? (int)out.stride(1) : 0,
+               lse_stride_r);
+    });
     return out;
 }
 
@@ -1633,7 +1689,7 @@ inline torch::Tensor decode_mtp_mla(
     int num_kv_heads, int page_size, int k_packed_off, int k_norm_off, int rope_off,
     int k_packed_dim, double scale, int num_splits, c10::optional<torch::Tensor> out_opt,
     int sliding_window, c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt)
+    c10::optional<torch::Tensor> attn_sink_opt, c10::optional<torch::Tensor> window_span_opt)
 {
     const TqDecodeMeta& m = v.m;
     const int M = m.block_m;
@@ -1650,6 +1706,7 @@ inline torch::Tensor decode_mtp_mla(
     TORCH_CHECK(num_qo_heads == num_kv_heads * m.gqa, "num_qo_heads ", num_qo_heads,
                 " != num_kv_heads ", num_kv_heads, " * TQ_GQA_RATIO ", m.gqa);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, num_seqs * M);
+    const int32_t* window_span = window_span_arg(v, window_span_opt, q, sliding_window);
     if (m.sl_streamk) {
         const TqHostMlaTensors lt = {
             /* k_centroids = */ k_centroids.data_ptr<float>(),
@@ -1662,7 +1719,7 @@ inline torch::Tensor decode_mtp_mla(
         };
         return decode_mla_streamk(v, kTqMtpAttendMla, lt, q, kv_cache, page_indices, page_indptr,
                                   last_page_len, num_kv_heads, page_size, num_splits, out_opt,
-                                  sliding_window, lse_out_opt, sink);
+                                  sliding_window, lse_out_opt, sink, window_span);
     }
     const int64_t token_stride = kv_cache.stride(1);
     const int64_t page_stride = kv_cache.stride(0);
@@ -1701,18 +1758,21 @@ inline torch::Tensor decode_mtp_mla(
         /* q_scale = */ (float)scale,
         /* cache_bytes = */ (int64_t)kv_cache.numel(),
     };
-    launch(v, kTqMtpAttendMla, dim3(num_seqs * num_kv_heads * num_splits * m.mtp_row_groups),
-           dim3(m.bdx, m.slm_block / m.bdx, m.bdz), smem_bytes, stream, (const void*)q.data_ptr(),
-           (const uint8_t*)kv_cache.data_ptr<uint8_t>(), lt,
-           (const int32_t*)page_indices.data_ptr<int32_t>(),
-           (const int32_t*)page_indptr.data_ptr<int32_t>(),
-           (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),
-           partial_lse.data_ptr<float>(), token_stride, page_stride, num_kv_heads, head_dim,
-           page_size, (int)q.stride(0), (int)q.stride(1), (int)q.stride(2), num_splits,
-           (int)partial_o.stride(0), (int)partial_o.stride(1), (int)partial_o.stride(2),
-           (int)partial_o.stride(3), (int)partial_lse.stride(0), (int)partial_lse.stride(1),
-           (int)partial_lse.stride(2), (int)partial_lse.stride(3), sliding_window,
-           (float*)nullptr, 0, 0, num_qo_heads, (const float*)nullptr);
+    with_mla_tensors(lt, window_span, [&](const auto& tensors) {
+        launch(v, kTqMtpAttendMla,
+               dim3(num_seqs * num_kv_heads * num_splits * m.mtp_row_groups),
+               dim3(m.bdx, m.slm_block / m.bdx, m.bdz), smem_bytes, stream,
+               (const void*)q.data_ptr(), (const uint8_t*)kv_cache.data_ptr<uint8_t>(), tensors,
+               (const int32_t*)page_indices.data_ptr<int32_t>(),
+               (const int32_t*)page_indptr.data_ptr<int32_t>(),
+               (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),
+               partial_lse.data_ptr<float>(), token_stride, page_stride, num_kv_heads, head_dim,
+               page_size, (int)q.stride(0), (int)q.stride(1), (int)q.stride(2), num_splits,
+               (int)partial_o.stride(0), (int)partial_o.stride(1), (int)partial_o.stride(2),
+               (int)partial_o.stride(3), (int)partial_lse.stride(0), (int)partial_lse.stride(1),
+               (int)partial_lse.stride(2), (int)partial_lse.stride(3), sliding_window,
+               (float*)nullptr, 0, 0, num_qo_heads, (const float*)nullptr);
+    });
 
     float* lse_ptr = nullptr;
     int lse_stride_seq = 0, lse_stride_tok = 0;

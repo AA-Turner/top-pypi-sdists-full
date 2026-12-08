@@ -45,6 +45,11 @@ class WorkflowScheduleServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleResponse.FromString,
         )
+        self.GetWorkflowScheduleRun = channel.unary_unary(
+            "/chalk.server.v1.WorkflowScheduleService/GetWorkflowScheduleRun",
+            request_serializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunResponse.FromString,
+        )
         self.ListWorkflowScheduleRuns = channel.unary_unary(
             "/chalk.server.v1.WorkflowScheduleService/ListWorkflowScheduleRuns",
             request_serializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.ListWorkflowScheduleRunsRequest.SerializeToString,
@@ -91,6 +96,12 @@ class WorkflowScheduleServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def GetWorkflowScheduleRun(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
     def ListWorkflowScheduleRuns(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -129,6 +140,11 @@ def add_WorkflowScheduleServiceServicer_to_server(servicer, server):
             servicer.TriggerWorkflowSchedule,
             request_deserializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleResponse.SerializeToString,
+        ),
+        "GetWorkflowScheduleRun": grpc.unary_unary_rpc_method_handler(
+            servicer.GetWorkflowScheduleRun,
+            request_deserializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunResponse.SerializeToString,
         ),
         "ListWorkflowScheduleRuns": grpc.unary_unary_rpc_method_handler(
             servicer.ListWorkflowScheduleRuns,
@@ -310,6 +326,35 @@ class WorkflowScheduleService(object):
             "/chalk.server.v1.WorkflowScheduleService/TriggerWorkflowSchedule",
             chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.TriggerWorkflowScheduleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def GetWorkflowScheduleRun(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.WorkflowScheduleService/GetWorkflowScheduleRun",
+            chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_workflow__schedule__pb2.GetWorkflowScheduleRunResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from functools import cached_property
+from typing import Literal
 
 import httpx
 
@@ -47,6 +48,7 @@ class LogsResource(SyncAPIResource):
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -59,6 +61,7 @@ class LogsResource(SyncAPIResource):
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -128,6 +131,7 @@ class AsyncLogsResource(AsyncAPIResource):
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -140,6 +144,7 @@ class AsyncLogsResource(AsyncAPIResource):
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -205,6 +210,7 @@ class LogsResourceWithRawResponse:
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -217,6 +223,7 @@ class LogsResourceWithRawResponse:
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -282,6 +289,7 @@ class AsyncLogsResourceWithRawResponse:
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -294,6 +302,7 @@ class AsyncLogsResourceWithRawResponse:
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -359,6 +368,7 @@ class LogsResourceWithStreamingResponse:
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -371,6 +381,7 @@ class LogsResourceWithStreamingResponse:
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -442,6 +453,7 @@ class AsyncLogsResourceWithStreamingResponse:
         ]
         | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
+        order_direction: Literal["asc", "desc"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -454,6 +466,7 @@ class AsyncLogsResourceWithStreamingResponse:
                 "cursor": cursor,
                 "filters": filters,
                 "time_range": time_range,
+                "order_direction": order_direction,
             }
         )
         body_data = merge_body(body, body_fields)

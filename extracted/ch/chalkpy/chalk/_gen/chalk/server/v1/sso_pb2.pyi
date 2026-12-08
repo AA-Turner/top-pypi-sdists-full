@@ -25,17 +25,19 @@ class CreateScimTokenResponse(_message.Message):
     def __init__(self, token: _Optional[str] = ...) -> None: ...
 
 class SsoEmailDomain(_message.Message):
-    __slots__ = ("id", "team_id", "email_domain", "chalk_approved", "provider_ids")
+    __slots__ = ("id", "team_id", "email_domain", "chalk_approved", "provider_ids", "txt_challenge")
     ID_FIELD_NUMBER: _ClassVar[int]
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     EMAIL_DOMAIN_FIELD_NUMBER: _ClassVar[int]
     CHALK_APPROVED_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_IDS_FIELD_NUMBER: _ClassVar[int]
+    TXT_CHALLENGE_FIELD_NUMBER: _ClassVar[int]
     id: str
     team_id: str
     email_domain: str
     chalk_approved: bool
     provider_ids: _containers.RepeatedScalarFieldContainer[str]
+    txt_challenge: str
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -43,6 +45,7 @@ class SsoEmailDomain(_message.Message):
         email_domain: _Optional[str] = ...,
         chalk_approved: bool = ...,
         provider_ids: _Optional[_Iterable[str]] = ...,
+        txt_challenge: _Optional[str] = ...,
     ) -> None: ...
 
 class ListSsoEmailDomainsRequest(_message.Message):

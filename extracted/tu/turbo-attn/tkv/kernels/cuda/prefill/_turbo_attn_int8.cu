@@ -4651,7 +4651,7 @@ void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_sc
                          c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
                          c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
     c10::optional<torch::Tensor> norm_k, double norm_eps, c10::optional<torch::Tensor> rope_cos,
-    c10::optional<torch::Tensor> rope_sin, int64_t mb_part) {
+    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits) {
   ni8_host::prefill_forward(ni8_in_process_variant(), q, q_i8, q_scale, kv_cache, block_table, cu_q,
                             cu_k, k_lut, v_lut, k_tab, v_tab, k_unit, v_unit, vmax, fresh_k, fresh_v,
                             cached_len, fresh_off, out, lse, num_kv_heads, k_packed_off,
@@ -4660,7 +4660,7 @@ void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_sc
                             lse_accum, prof, tile_counter, max_seqlen_k_bound, pd_scratch,
                             fresh_s8, kv_lo, kv_hi, carry, phases, ring_q, ring_s, ring_tag,
                             ring_w, ring_entries, ring_idx, softcap, alibi_slopes, rel_r, rel_p, norm_q, norm_k, norm_eps,
-                            rope_cos, rope_sin, mb_part);
+                            rope_cos, rope_sin, mb_part, pool_splits);
 }
 
 int64_t ni8_prefill_ctas_per_sm(int64_t device) {

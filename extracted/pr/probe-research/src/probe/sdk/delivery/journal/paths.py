@@ -187,7 +187,7 @@ def credential_queue_dirs(root: Path) -> list[Path]:
 
 
 def _queue_is_empty(path: Path) -> bool:
-    """Nothing queued, dead-lettered, discarded, waiting or staged in the queue at ``path``,
+    """Nothing queued, dead-lettered, discarded, waiting, staged or spilled in the queue at ``path``,
     and no receipt namespace under it."""
     if (path / DELIVERY_NAMESPACE).exists() or (path / ".recover").exists():
         return False
@@ -205,7 +205,11 @@ def _queue_is_empty(path: Path) -> bool:
             continue
         except OSError:
             return False
-    return True
+    from .spill.spill import holds_live_spill
+
+    # Writes a busy lock spilled (T20), or a live process's folder for them; a gone process's empty folder goes with
+    # the queue (the pruner checks again under the append lock).
+    return not holds_live_spill(path)
 
 
 #: How many discards one `prune_credential_queues` moves to the root at most.

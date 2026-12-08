@@ -13,7 +13,6 @@ import warnings
 from collections.abc import Callable
 from typing import Any
 
-# Entity group -> {former client.tools method name: method name in that group}.
 LEGACY_TOOLS_METHODS = {
     "jobs": {
         "start_job_execution": "start",

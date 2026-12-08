@@ -19,6 +19,7 @@ from typing import Final
 import httpx
 
 from ..catalog.tasks import EMBED_FAST_MODELS, EMBEDDING_DIMENSIONS
+from ..governance import check_paused as _check_paused
 
 MODEL: Final = EMBED_FAST_MODELS[0]
 ENDPOINT: Final = "openai"
@@ -135,7 +136,9 @@ def _result(raw: bytes, count: int) -> BatchResult:
 
 
 def _transport():
-    return httpx.HTTPTransport(retries=0, trust_env=False)
+    from django_cfg.core import egress
+
+    return httpx.HTTPTransport(retries=0, trust_env=False, **egress.transport_kwargs(BASE_URL))
 
 
 class _Guard(httpx.BaseTransport):
@@ -197,7 +200,10 @@ def _embed_batch(
     """Internal one-request SDK path; a durable caller must admit the send.
 
     No fallback to the legacy OpenRouterEmbedder or global LLM client.
+    A paused purpose (``"knowledge"`` unless a scope set one) raises
+    ``LLMPurposePaused`` first: no reservation, no request.
     """
+    _check_paused(default="knowledge")  # `admit` here is the caller's ledger callable
     inputs = tuple(texts)
     reservation_micro_usd(len(inputs))
     if any(type(t) is not str or not t.strip() or len(t.encode("utf-8")) > MAX_INPUT_BYTES for t in inputs):

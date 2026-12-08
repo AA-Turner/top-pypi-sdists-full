@@ -9,7 +9,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::files::{ByteEdit, FileEdit, apply_byte_edits, validate_python_syntax};
 use super::move_module::{apply_move_plan, plan_move_module};
 use super::plan::{
     AnswerBundle, FixPlanSpec, PlanAnswer, PlanItem, SchemaTargetMode,
@@ -23,8 +22,9 @@ use super::plan_ops::{
     apply_route_sample_weight, apply_scale_comparison,
 };
 use crate::catalog::Filters;
+use crate::codemod::files::{ByteEdit, FileEdit, apply_byte_edits, validate_python_syntax};
 use crate::rewrite::call_edit::{
-    insert_kwarg, insert_positional_arg, replace_kwarg_value, target_call,
+    insert_kwarg_allowing_splat, insert_positional_arg, replace_kwarg_value, target_call,
 };
 use crate::rewrite::rng_migrate::{RngScopeMode, migrate_scope_rng_with_params};
 use crate::source::File;
@@ -56,8 +56,12 @@ pub(crate) fn apply_answers(
         .collect();
     let spec_lookup = build_spec_lookup(&workspace);
     let scan_cache = crate::scan::ScanCache::new(&workspace.catalog);
-    let mut per_file_specs: BTreeMap<PathBuf, BTreeMap<(String, usize, usize), FixPlanSpec>> =
-        BTreeMap::new();
+    let mut spec_resolver = PlanSpecResolver {
+        per_file_specs: BTreeMap::new(),
+        scan_cache: &scan_cache,
+        settings: &workspace.settings,
+        spec_lookup: &spec_lookup,
+    };
 
     let mut single_file_edits: BTreeMap<PathBuf, Vec<ByteEdit>> = BTreeMap::new();
     let mut manifest_updates: BTreeMap<PathBuf, String> = BTreeMap::new();
@@ -106,16 +110,7 @@ pub(crate) fn apply_answers(
                 item.file.display()
             )
         })?;
-        let spec = resolve_file_plan_spec(
-            &mut per_file_specs,
-            &scan_cache,
-            &workspace.settings,
-            &spec_lookup,
-            &disk,
-            item,
-            &source,
-            &tree,
-        )?;
+        let spec = spec_resolver.resolve(&disk, item, &source, &tree)?;
         if matches!(spec, FixPlanSpec::RenameModule) {
             let target_rel = required_str(answer, "new_path")?;
             let target_abs = root.join(target_rel);
@@ -198,8 +193,8 @@ fn apply_deletion_answer(
         return Ok(());
     }
     let tree = syntax::parse(source);
-    let edits =
-        super::untangle_fixes::fix_unreferenced_def(&tree, item.line).with_context(|| {
+    let edits = crate::codemod::untangle_fixes::fix_unreferenced_def(&tree, item.line)
+        .with_context(|| {
             format!(
                 "could not locate top-level definition at {}:{}",
                 item.file.display(),
@@ -302,7 +297,7 @@ fn write_single_file_updates(
         }
     }
     let count = file_edits.len();
-    crate::fix_plan::files::write_journaled_files(&canonical_root, &file_edits)?;
+    crate::codemod::files::write_journaled_files(&canonical_root, &file_edits)?;
     Ok(count)
 }
 
@@ -357,10 +352,6 @@ fn find_plan_spec<'a>(
     lookup.get(&(rule.to_owned(), kind))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Single flat dispatch table over every single-file FixPlanSpec variant."
-)]
 fn execute_single_file_plan(
     spec: &FixPlanSpec,
     tree: &Root,
@@ -449,32 +440,10 @@ fn execute_single_file_plan(
         FixPlanSpec::ReplaceNode {
             choices, target, ..
         } => apply_replace_node_plan(tree, node, choices, *target, answer),
-        FixPlanSpec::RefactorBrief { .. } => {
-            let replacement = required_str(answer, "replacement")?;
-            let target = enclosing_refactor_target(node).unwrap_or_else(|| node.clone());
-            Ok(vec![Replacement {
-                range: target.range(),
-                text: replacement.to_owned(),
-            }])
-        }
+        FixPlanSpec::RefactorBrief { .. } => apply_refactor_brief(node, answer),
+        FixPlanSpec::DeleteUnreferencedDef => apply_delete_unreferenced_def(tree, node, answer),
         FixPlanSpec::DeleteOrphanedModule => {
             bail!("delete-orphaned-module executes at workspace level, not single-file level")
-        }
-        FixPlanSpec::DeleteUnreferencedDef => {
-            ensure!(
-                answer.params.get("confirm_delete").and_then(Value::as_bool) == Some(true),
-                "delete-unreferenced-def requires explicit confirm_delete: true"
-            );
-            let line = node.start_pos().line() + 1;
-            let edits = super::untangle_fixes::fix_unreferenced_def(tree, line)
-                .context("could not locate top-level definition to delete")?;
-            Ok(edits
-                .into_iter()
-                .map(|e| Replacement {
-                    range: e.start..e.end,
-                    text: e.replacement,
-                })
-                .collect())
         }
         FixPlanSpec::RenameModule => {
             bail!("rename-module executes at workspace level, not single-file level")
@@ -482,48 +451,83 @@ fn execute_single_file_plan(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "resolves exact per-file plan specs from cached workspace state"
-)]
-fn resolve_file_plan_spec(
-    per_file_specs: &mut BTreeMap<PathBuf, BTreeMap<(String, usize, usize), FixPlanSpec>>,
-    scan_cache: &crate::scan::ScanCache<'_>,
-    settings: &crate::settings::Settings,
-    spec_lookup: &BTreeMap<(String, &'static str), FixPlanSpec>,
-    disk: &Path,
-    item: &PlanItem,
-    source: &str,
+fn apply_refactor_brief(node: &Node<'_>, answer: &PlanAnswer) -> Result<Vec<Replacement>> {
+    let replacement = required_str(answer, "replacement")?;
+    let target = enclosing_refactor_target(node).unwrap_or_else(|| node.clone());
+    Ok(vec![Replacement {
+        range: target.range(),
+        text: replacement.to_owned(),
+    }])
+}
+
+fn apply_delete_unreferenced_def(
     tree: &Root,
-) -> Result<FixPlanSpec> {
-    let file_specs = per_file_specs.entry(disk.to_path_buf()).or_insert_with(|| {
-        let file_ctx = File::on_disk(&item.file);
-        let linted = scan_cache.report_parsed(
-            file_ctx,
-            source,
-            tree,
-            settings,
-            crate::scan::ReportMode::Full,
-        );
-        linted
-            .found
-            .into_iter()
-            .filter_map(|f| {
-                let key = (f.id().to_string(), f.range.start, f.range.end);
-                Some((key, f.fix_plan?))
-            })
-            .collect()
-    });
-    file_specs
-        .get(&(item.rule.clone(), item.range.start, item.range.end))
-        .or_else(|| find_plan_spec(spec_lookup, &item.rule, item.kind))
-        .cloned()
-        .with_context(|| {
-            format!(
-                "rule `{}` has no fixPlan specification of kind `{}`",
-                item.rule, item.kind
-            )
+    node: &Node<'_>,
+    answer: &PlanAnswer,
+) -> Result<Vec<Replacement>> {
+    ensure!(
+        answer.params.get("confirm_delete").and_then(Value::as_bool) == Some(true),
+        "delete-unreferenced-def requires explicit confirm_delete: true"
+    );
+    let line = node.start_pos().line() + 1;
+    let edits = crate::codemod::untangle_fixes::fix_unreferenced_def(tree, line)
+        .context("could not locate top-level definition to delete")?;
+    Ok(edits
+        .into_iter()
+        .map(|e| Replacement {
+            range: e.start..e.end,
+            text: e.replacement,
         })
+        .collect())
+}
+
+struct PlanSpecResolver<'a> {
+    per_file_specs: BTreeMap<PathBuf, BTreeMap<(String, usize, usize), FixPlanSpec>>,
+    scan_cache: &'a crate::scan::ScanCache<'a>,
+    settings: &'a crate::settings::Settings,
+    spec_lookup: &'a BTreeMap<(String, &'static str), FixPlanSpec>,
+}
+
+impl PlanSpecResolver<'_> {
+    fn resolve(
+        &mut self,
+        disk: &Path,
+        item: &PlanItem,
+        source: &str,
+        tree: &Root,
+    ) -> Result<FixPlanSpec> {
+        let file_specs = self
+            .per_file_specs
+            .entry(disk.to_path_buf())
+            .or_insert_with(|| {
+                let file_ctx = File::on_disk(&item.file);
+                let linted = self.scan_cache.report_parsed(
+                    file_ctx,
+                    source,
+                    tree,
+                    self.settings,
+                    crate::scan::ReportMode::Full,
+                );
+                linted
+                    .found
+                    .into_iter()
+                    .filter_map(|f| {
+                        let key = (f.id().to_string(), f.range.start, f.range.end);
+                        Some((key, f.fix_plan?))
+                    })
+                    .collect()
+            });
+        file_specs
+            .get(&(item.rule.clone(), item.range.start, item.range.end))
+            .or_else(|| find_plan_spec(self.spec_lookup, &item.rule, item.kind))
+            .cloned()
+            .with_context(|| {
+                format!(
+                    "rule `{}` has no fixPlan specification of kind `{}`",
+                    item.rule, item.kind
+                )
+            })
+    }
 }
 
 fn apply_replace_node_plan(
@@ -616,7 +620,7 @@ fn apply_inject_arg_plan(
         )
         .with_context(|| format!("cannot upsert argument `{expr}`"))?
     } else if let Some(kw) = target_kwarg {
-        insert_kwarg(&call, source, kw, expr)
+        insert_kwarg_allowing_splat(&call, source, kw, expr)
             .with_context(|| format!("cannot insert keyword `{kw}={expr}`"))?
     } else {
         insert_positional_arg(&call, source, positional_index.unwrap_or(0), expr)
@@ -645,7 +649,7 @@ fn apply_choose_enum_plan(
         replace_or_insert_arg(&call, source, Some(kwarg), None, positional_index, value)
             .with_context(|| format!("cannot set `{kwarg}={value}`"))?
     } else {
-        insert_kwarg(&call, source, kwarg, value)
+        insert_kwarg_allowing_splat(&call, source, kwarg, value)
             .with_context(|| format!("cannot insert `{kwarg}={value}`"))?
     };
     Ok(vec![edit])
@@ -749,7 +753,7 @@ fn replace_or_insert_arg(
         }
     }
     if let Some(kw) = target_kwarg {
-        insert_kwarg(call, source, kw, expr)
+        insert_kwarg_allowing_splat(call, source, kw, expr)
     } else {
         insert_positional_arg(call, source, positional_index.unwrap_or(0), expr)
     }
@@ -822,7 +826,7 @@ fn build_typed_schema_edits(
             if n.kind() == "subscript"
                 && n.field("value").is_some_and(|v| v.text() == param_name)
                 && let Some(sub) = n.field("subscript")
-                && let Some(key) = syntax::string_literal(&sub)
+                && let Some(key) = syntax::python_string_literal(&sub)
                 && declared.contains(key.as_str())
                 && !n.parent().is_some_and(|p| {
                     p.kind() == "assignment"
@@ -876,42 +880,7 @@ fn indent_block(text: &str, prefix: &str) -> String {
 }
 
 pub(crate) fn find_import_offset(tree: &Root, source: &str) -> usize {
-    let mut after_imports = None;
-    let mut after_preamble = 0usize;
-    let mut saw_code = false;
-    for child in tree.root().children() {
-        let end = line_end_offset(source, child.range().end);
-        match child.kind().as_ref() {
-            "comment" if !saw_code && after_imports.is_none() => {
-                after_preamble = end;
-            }
-            "expression_statement"
-                if !saw_code
-                    && child.named_children().next().is_some_and(|n| {
-                        matches!(n.kind().as_ref(), "string" | "concatenated_string")
-                    }) =>
-            {
-                saw_code = true;
-                after_preamble = end;
-            }
-            "future_import_statement" => {
-                saw_code = true;
-                after_preamble = end;
-            }
-            "import_statement" | "import_from_statement" => {
-                saw_code = true;
-                after_imports = Some(end);
-            }
-            _ => break,
-        }
-    }
-    after_imports.unwrap_or(after_preamble)
-}
-
-fn line_end_offset(source: &str, byte: usize) -> usize {
-    source[byte..]
-        .find('\n')
-        .map_or(source.len(), |delta| byte + delta + 1)
+    crate::python_ast::module_import_insertion_offset(tree, source).unwrap_or(0)
 }
 
 pub(crate) fn required_str<'a>(answer: &'a PlanAnswer, key: &str) -> Result<&'a str> {
@@ -948,7 +917,7 @@ fn parse_fields(answer: &PlanAnswer) -> Result<Vec<(String, String)>> {
 
 pub(crate) fn validate_identifier(name: &str) -> Result<()> {
     ensure!(
-        crate::fix_plan::files::is_valid_python_identifier(name),
+        crate::codemod::files::is_valid_python_identifier(name),
         "invalid Python identifier `{name}`"
     );
     Ok(())

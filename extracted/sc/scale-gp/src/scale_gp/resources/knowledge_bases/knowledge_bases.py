@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Mapping, cast
 from typing_extensions import Literal
 
 import httpx
@@ -31,8 +31,19 @@ from .uploads import (
     UploadsResourceWithStreamingResponse,
     AsyncUploadsResourceWithStreamingResponse,
 )
-from ..._types import Body, Omit, Query, Headers, NotGiven, SequenceNotStr, omit, not_given
-from ..._utils import path_template, maybe_transform, async_maybe_transform
+from ..._files import deepcopy_with_paths
+from ..._types import (
+    Body,
+    Omit,
+    Query,
+    Headers,
+    NotGiven,
+    FileTypes,
+    SequenceNotStr,
+    omit,
+    not_given,
+)
+from ..._utils import extract_files, path_template, maybe_transform, async_maybe_transform
 from ..._compat import cached_property
 from .async_jobs import (
     AsyncJobsResource,
@@ -557,7 +568,7 @@ class KnowledgeBasesResource(SyncAPIResource):
         *,
         chunking_strategy_config: str,
         data_source_config: str,
-        files: SequenceNotStr[str],
+        files: SequenceNotStr[FileTypes],
         force_reupload: bool,
         custom_metadata: str | Omit = omit,
         tagging_information: str | Omit = omit,
@@ -586,23 +597,28 @@ class KnowledgeBasesResource(SyncAPIResource):
         """
         if not knowledge_base_id:
             raise ValueError(f"Expected a non-empty value for `knowledge_base_id` but received {knowledge_base_id!r}")
+        body = deepcopy_with_paths(
+            {
+                "chunking_strategy_config": chunking_strategy_config,
+                "data_source_config": data_source_config,
+                "files": files,
+                "force_reupload": force_reupload,
+                "custom_metadata": custom_metadata,
+                "tagging_information": tagging_information,
+            },
+            [["files", "<array>"]],
+        )
+        extracted_files = extract_files(
+            cast(Mapping[str, object], body), paths=[["files", "<array>"]], array_format="repeat"
+        )
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.
         # multipart/form-data; boundary=---abc--
         extra_headers = {"Content-Type": "multipart/form-data", **(extra_headers or {})}
         return self._post(
             path_template("/v4/knowledge-bases/{knowledge_base_id}/upload_files", knowledge_base_id=knowledge_base_id),
-            body=maybe_transform(
-                {
-                    "chunking_strategy_config": chunking_strategy_config,
-                    "data_source_config": data_source_config,
-                    "files": files,
-                    "force_reupload": force_reupload,
-                    "custom_metadata": custom_metadata,
-                    "tagging_information": tagging_information,
-                },
-                knowledge_base_upload_files_params.KnowledgeBaseUploadFilesParams,
-            ),
+            body=maybe_transform(body, knowledge_base_upload_files_params.KnowledgeBaseUploadFilesParams),
+            files=extracted_files,
             options=make_request_options(
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),
@@ -1082,7 +1098,7 @@ class AsyncKnowledgeBasesResource(AsyncAPIResource):
         *,
         chunking_strategy_config: str,
         data_source_config: str,
-        files: SequenceNotStr[str],
+        files: SequenceNotStr[FileTypes],
         force_reupload: bool,
         custom_metadata: str | Omit = omit,
         tagging_information: str | Omit = omit,
@@ -1111,23 +1127,28 @@ class AsyncKnowledgeBasesResource(AsyncAPIResource):
         """
         if not knowledge_base_id:
             raise ValueError(f"Expected a non-empty value for `knowledge_base_id` but received {knowledge_base_id!r}")
+        body = deepcopy_with_paths(
+            {
+                "chunking_strategy_config": chunking_strategy_config,
+                "data_source_config": data_source_config,
+                "files": files,
+                "force_reupload": force_reupload,
+                "custom_metadata": custom_metadata,
+                "tagging_information": tagging_information,
+            },
+            [["files", "<array>"]],
+        )
+        extracted_files = extract_files(
+            cast(Mapping[str, object], body), paths=[["files", "<array>"]], array_format="repeat"
+        )
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.
         # multipart/form-data; boundary=---abc--
         extra_headers = {"Content-Type": "multipart/form-data", **(extra_headers or {})}
         return await self._post(
             path_template("/v4/knowledge-bases/{knowledge_base_id}/upload_files", knowledge_base_id=knowledge_base_id),
-            body=await async_maybe_transform(
-                {
-                    "chunking_strategy_config": chunking_strategy_config,
-                    "data_source_config": data_source_config,
-                    "files": files,
-                    "force_reupload": force_reupload,
-                    "custom_metadata": custom_metadata,
-                    "tagging_information": tagging_information,
-                },
-                knowledge_base_upload_files_params.KnowledgeBaseUploadFilesParams,
-            ),
+            body=await async_maybe_transform(body, knowledge_base_upload_files_params.KnowledgeBaseUploadFilesParams),
+            files=extracted_files,
             options=make_request_options(
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),

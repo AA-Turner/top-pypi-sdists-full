@@ -19,7 +19,7 @@ class DatasetCache:
 
     def __init__(self, client_id="default"):
         identity = hashlib.sha256(client_id.encode("utf-8")).hexdigest()
-        self._namespace = Path(tempfile.gettempdir()) / "adp-operator-datasets" / identity
+        self._namespace = Path(tempfile.gettempdir()) / "adp_operator-datasets" / identity
         self._namespace.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Serialize startup/cleanup in this namespace, including between processes.
         with (self._namespace / "cleanup.lock").open("a+") as guard:

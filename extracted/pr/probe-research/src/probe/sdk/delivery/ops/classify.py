@@ -3,7 +3,7 @@
 from __future__ import annotations
 import os
 import re
-from typing import Callable
+from typing import Any, Callable
 from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import CredentialBlocked
@@ -61,6 +61,31 @@ def _failing_for_seconds(op: dict, now: float) -> float:
     return max(0.0, now - float(first))
 
 
+#: A refused queued write's dead-letter cause when its 403 names no code of its own.
+_FORBIDDEN = "write_forbidden"
+
+
+#: The 403 refusal codes of a team setting only an admin changes (`app/projects/decisions/errors.py`): a queued
+#: write refused with one waits for a person (`SETTING_REFUSAL_KEY`), never re-sent by itself.
+SETTING_REFUSALS = frozenset({errors.DECISIONS_OFF})
+
+
+def get_access_refusal(exc: errors.ScopeError, what: str) -> errors.ValidationError:
+    """A queued command write's 403 (`note_change`, a keyed `decision add`) as a dead letter naming its
+    cause: no edit access, a team switch that is off (`decisions_off`), a role changed while it
+    waited. Online the same 403 was the command's error; read as a bad login it would park every
+    write under the credential (`classify`'s "auth") for a refusal about this one write."""
+    detail = exc.detail
+    named = (exc.reason, getattr(exc.server_message, "code", None), detail.get("code") if isinstance(detail, dict) else None,
+             detail if isinstance(detail, str) else None)
+    reason = next((code for code in named if errors.is_refusal_code(code)), _FORBIDDEN)
+    refusal = errors.ValidationError(
+        f"{what} refused by Probe (403 {reason}): {exc}. It is kept in this dead letter; "
+        "`probe outbox retry` sends it again once that is fixed.", status=403)
+    refusal.reason = reason
+    return refusal
+
+
 def classify(exc: Exception) -> str:
     """``transient`` | ``permanent`` | ``auth`` | ``idempotent`` for one failure.
 
@@ -98,6 +123,15 @@ def classify(exc: Exception) -> str:
         # `probe workspace limit`, not by the op. Kept queued and retried, exempt from the
         # transient budget in `drain`; dead-lettering would fail every queued write.
         return "transient"
+    code = errors.get_idempotency_code(exc)
+    if code == errors.IDEMPOTENCY_IN_PROGRESS:
+        # The same key still runs on the server (E5): wait (`Retry-After`) and ask again.
+        return "transient"
+    if code == errors.IDEMPOTENCY_KEY_REUSED:
+        # The key stored another request (E16): this op's own key, on a server that keys its route (and so
+        # answers 409 while a request still runs, E6), means this op landed (an earlier body); else a dead
+        # letter for a person (`_send_http_request` sets `is_own_key`).
+        return "idempotent" if getattr(exc, "is_own_key", False) else "permanent"
     if isinstance(exc, errors.ConflictError):
         return "idempotent" if exc.existing_id else "permanent"
     if isinstance(exc, errors.ValidationError):
@@ -187,7 +221,7 @@ def _edge_already_there(op: dict, exc: Exception) -> bool:
     delivery logs it (a dead letter would hold the outbox for a human over an annotation)."""
     if op.get("correlation"):
         return False
-    if op.get("kind") != "http" or op.get("method") != "POST" or op.get("path") != "/v1/edges":
+    if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != "/v1/edges":
         return False
     return edge_already_exists(exc)
 
@@ -207,19 +241,54 @@ def _is_conflict_letter(op: dict) -> bool:
 
 
 def _resolve_queued_run_ref(
-    client, ref: str | None, cache: dict[str, str]
+    client, ref: str | None, cache: dict[str, str], *, kind: str = "run"
 ) -> tuple[str, str] | None:
     """``(petname, uuid)`` for a run ref a 422 just rejected, or None to re-raise it. Enqueue never
     reads the run (async queues with no network), and every replayed route but one wants a uuid.
-    Only after a 422, so the happy path pays nothing; cached per drain, never longer."""
+    Only after a 422, so the happy path pays nothing; cached per drain, never longer. A lookup Probe did
+    not answer raises its error, so the op is retried rather than dead-lettered.
+
+    ``kind="project"``: a project's or experiment's slug instead (one namespace, `GET /v1/scopes?slug=`),
+    which a queued `edge add` end carries when its lookup went unanswered (outbox T9.12, D4)."""
     if not ref or _is_uuid(ref):
         return None
-    if ref not in cache:
+    key = ref if kind == "run" else f"{kind}:{ref}"
+    if key not in cache:
         try:
-            cache[ref] = str(client.get_run(ref)["id"])
-        except Exception:  # noqa: BLE001 -- the original 422 is the better error
+            row = client.get_run(ref) if kind == "run" else client.get_scope_by_slug(ref)
+            cache[key] = str(row["id"])
+        except Exception as exc:  # noqa: BLE001 -- the original 422 is the better error
+            from ..sender.resend_rule import is_queueable
+
+            if is_queueable(exc):
+                # The lookup itself went unanswered (a 5xx, no connection): the op stays queued and is
+                # looked up again next drain, never dead-lettered on a 422 a lookup would have answered.
+                raise
             return None
-    return (ref, cache[ref]) if cache[ref] != ref else None
+    return (ref, cache[key]) if cache[key] != ref else None
+
+
+#: The edge end types a queued `edge add` may carry by slug or petname (`_resolve_queued_edge_ends`).
+_EDGE_END_KINDS = frozenset({"run", "project"})
+
+
+def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: dict[str, str]) -> dict | None:
+    """A queued `POST /v1/edges` body a 422 just rejected, its run petname and project or experiment slug ends
+    named by id (`_resolve_queued_run_ref`), or None to re-raise it. `edge add` queues an end as typed when
+    Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
+    if method.upper() != "POST" or path.partition("?")[0] != "/v1/edges" or not isinstance(body, dict):
+        return None
+    resolved = dict(body)
+    for side in ("source", "target"):
+        kind = body.get(f"{side}_type")
+        ref = body.get(f"{side}_id")
+        if kind not in _EDGE_END_KINDS or not isinstance(ref, str) or _is_uuid(ref):
+            continue
+        named = _resolve_queued_run_ref(client, ref, cache, kind=kind)
+        if named is None:
+            return None
+        resolved[f"{side}_id"] = named[1]
+    return resolved if resolved != body else None
 
 
 _URL_QUERY = re.compile(r"\?\S+")
@@ -232,5 +301,5 @@ def _redact(text: str) -> str:
     (security review)."""
     # scanning disabled: return scrub_text(_URL_QUERY.sub("?<redacted>", text))
     return _URL_QUERY.sub("?<redacted>", text)
-from probe.sdk.delivery.ops.ops import _is_uuid, delivery_client  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import _is_uuid, delivery_client, is_http_op  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _settings_for_op  # noqa: E402 -- pieces need each other; the front door loads this one first

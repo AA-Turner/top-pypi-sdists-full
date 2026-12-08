@@ -19,7 +19,8 @@ _OPENSSL_PAIR: tuple[tuple[str, str, str], ...] = (
 )
 #: Tier 2, highest first; the first usable one is ADDED to the defaults.
 _EXTRA_BUNDLES: tuple[str, ...] = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
-_ENV_NAMES: tuple[str, ...] = tuple(name for name, _, _ in _OPENSSL_PAIR) + _EXTRA_BUNDLES
+#: Every variable that names a CA file, folder or folder list (`_get_usable`).
+CA_ENV_NAMES: tuple[str, ...] = tuple(name for name, _, _ in _OPENSSL_PAIR) + _EXTRA_BUNDLES
 
 _lock = threading.Lock()
 #: Env values -> the context built from them, newest last, at most CACHE_SLOTS (None: empty).
@@ -61,7 +62,7 @@ def ssl_context(environ=None) -> ssl.SSLContext:
     """
     global _cached
     env = os.environ if environ is None else environ
-    key = tuple(env.get(name) or None for name in _ENV_NAMES)
+    key = tuple(env.get(name) or None for name in CA_ENV_NAMES)
     fresh: list[_Problem] = []
     pending: threading.Event | None = None
     # Registered and released in one try: an interrupt anywhere (a SIGINT, an

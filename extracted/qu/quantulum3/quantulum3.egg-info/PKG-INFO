@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: quantulum3
-Version: 0.11.0
+Version: 0.11.1
 Summary: Extract quantities from unstructured text.
 Author-email: "Marco Lagi, nielstron, sohrabtowfighi, grhawk and Rodrigo Castro" <n.muendler@web.de>
 License-Expression: MIT
@@ -63,6 +63,8 @@ and their units from unstructured text. It is able to disambiguate between simil
 looking units (e.g. "minutes" of time or of arc) from the context of each quantity, with a small
 fine-tuned language model.
 
+Try it in your browser in the [online demo](https://nielstron.github.io/quantulum3/).
+
 This is the Python 3 compatible fork of [recastrodiaz\'
 fork](https://github.com/recastrodiaz/quantulum) of [grhawks\'
 fork](https://github.com/grhawk/quantulum) of [the original by Marco
@@ -86,7 +88,7 @@ Or with `uv`:
 uv add quantulum3
 ```
 
-When units need to be disambiguated, a compact neural classifier (`quantulum3[potion]` / `quantulum3[classifier]`) can be used
+When units need to be disambiguated, a compact neural classifier (`quantulum3[potion]`) can be used
 (see [Disambiguation](#disambiguation)).
 
 ### Usage
@@ -270,9 +272,8 @@ many great options out there:
 
 ### Training the disambiguation model
 
-The `potion` model is trained on usage sentences (`quantulum3/_lang/<language>/train/usage.json`:
-objects with `text`, `unit`, `surface` and `quantity`, the exact substring holding the
-number and unit) and on the cleaned Wikipedia paragraphs in `train/wiki.json`.
+The `potion` model is trained on usage sentences (`quantulum3/_lang/<language>/train/usage.json`) and on the cleaned Wikipedia paragraphs in `train/wiki.json`.
+The usage sentences are written by LLMs, except those with source `llm-real-<corpus>`: real web sentences with an ambiguous unit, labelled where two independent blind LLM passes chose the same unit.
 
 Install the training dependencies (`pip install quantulum3[train]`) and use
 `quantulum3-training`, `quantulum3/scripts/train.py`, or `model_disambiguation.train_potion`:
@@ -281,13 +282,7 @@ Install the training dependencies (`pip install quantulum3[train]`) and use
 quantulum3-training --lang <language> --data <path/to/usage.json> --output <path/to/model_dir>
 ```
 
-With `uv`, you can run the installed entry point without activating an environment:
-
-```bash
-uv run --extra train quantulum3-training --lang <language> --data <path/to/usage.json> --output <path/to/model_dir>
-```
-
-`--data` (repeatable) replaces `usage.json`. To use your custom model, pass its
+To use your custom model, pass its
 directory to the parser:
 
 ```python

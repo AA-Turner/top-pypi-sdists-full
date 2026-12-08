@@ -13,7 +13,7 @@ authors = [
 description = "Utilities for tracking hosts and ports and load balancing DAGs"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-version = "0.7.14"
+version = "0.8.0"
 requires-python = ">=3.11"
 keywords = []
 
@@ -36,7 +36,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+supervisor = ["airflow-supervisor>=1.13.4,<2"]
 develop = [
+    "airflow-supervisor>=1.13.4,<2",
     "build",
     "bump-my-version",
     "check-dist",
@@ -47,7 +49,7 @@ develop = [
     "mdformat-myst",
     "mdformat-tables>=1",
     "pytest",
-    "pytest-cov",
+    "pytest-cov>=7",
     "ruff",
     "twine",
     "ty",
@@ -83,7 +85,7 @@ Repository = "https://github.com/airflow-laminar/airflow-balancer"
 Homepage = "https://github.com/airflow-laminar/airflow-balancer"
 
 [tool.bumpversion]
-current_version = "0.7.14"
+current_version = "0.8.0"
 commit = true
 tag = true
 commit_args = "-s"
@@ -109,6 +111,7 @@ replace = '"version": "{new_version}"'
 
 [tool.coverage.run]
 branch = true
+patch = ["subprocess"]
 omit = [
     "airflow_balancer/tests/integration/*",
 ]

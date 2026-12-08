@@ -169,12 +169,16 @@ class SandboxSnapshot(_message.Message):
     ) -> None: ...
 
 class StartSandboxSnapshotRequest(_message.Message):
-    __slots__ = ("sandbox_id", "idempotency_key")
+    __slots__ = ("sandbox_id", "idempotency_key", "leave_running")
     SANDBOX_ID_FIELD_NUMBER: _ClassVar[int]
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
+    LEAVE_RUNNING_FIELD_NUMBER: _ClassVar[int]
     sandbox_id: str
     idempotency_key: str
-    def __init__(self, sandbox_id: _Optional[str] = ..., idempotency_key: _Optional[str] = ...) -> None: ...
+    leave_running: bool
+    def __init__(
+        self, sandbox_id: _Optional[str] = ..., idempotency_key: _Optional[str] = ..., leave_running: bool = ...
+    ) -> None: ...
 
 class StartSandboxSnapshotResponse(_message.Message):
     __slots__ = ("snapshot",)
@@ -273,22 +277,36 @@ class DeleteSandboxSnapshotResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class DeleteSandboxSnapshotBlobRequest(_message.Message):
+    __slots__ = ("snapshot_id", "storage_uri")
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    STORAGE_URI_FIELD_NUMBER: _ClassVar[int]
+    snapshot_id: str
+    storage_uri: str
+    def __init__(self, snapshot_id: _Optional[str] = ..., storage_uri: _Optional[str] = ...) -> None: ...
+
+class DeleteSandboxSnapshotBlobResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class GetSnapshotStoreCredentialsRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
 class GetSnapshotStoreCredentialsResponse(_message.Message):
-    __slots__ = ("storage", "prefixes", "expires_at", "aws", "gcp")
+    __slots__ = ("storage", "prefixes", "expires_at", "aws", "gcp", "azure")
     STORAGE_FIELD_NUMBER: _ClassVar[int]
     PREFIXES_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     AWS_FIELD_NUMBER: _ClassVar[int]
     GCP_FIELD_NUMBER: _ClassVar[int]
+    AZURE_FIELD_NUMBER: _ClassVar[int]
     storage: _volume_pb2.ObjectStoreConfig
     prefixes: _containers.RepeatedScalarFieldContainer[str]
     expires_at: _timestamp_pb2.Timestamp
     aws: _volume_pb2.AwsSessionCredentials
     gcp: _volume_pb2.GcpAccessToken
+    azure: _volume_pb2.AzureSasCredentials
     def __init__(
         self,
         storage: _Optional[_Union[_volume_pb2.ObjectStoreConfig, _Mapping]] = ...,
@@ -296,4 +314,5 @@ class GetSnapshotStoreCredentialsResponse(_message.Message):
         expires_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         aws: _Optional[_Union[_volume_pb2.AwsSessionCredentials, _Mapping]] = ...,
         gcp: _Optional[_Union[_volume_pb2.GcpAccessToken, _Mapping]] = ...,
+        azure: _Optional[_Union[_volume_pb2.AzureSasCredentials, _Mapping]] = ...,
     ) -> None: ...

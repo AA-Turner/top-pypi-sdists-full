@@ -9,7 +9,7 @@ class PaymentOrderRecipientUtilities(BaseObject):
     """Получатель платежа"""  # noqa: E501
 
     __name = None
-    """Название получателя."""  # noqa: E501
+    """Название получателя. Максимум 160 символов."""  # noqa: E501
 
     __inn = None
     """ИНН получателя."""  # noqa: E501
@@ -36,6 +36,13 @@ class PaymentOrderRecipientUtilities(BaseObject):
         :param value: name модели PaymentOrderRecipient.
         :type value: str
         """
+        if value is None:
+            raise ValueError("Invalid value for `name`, must not be `None`")  # noqa: E501
+        value = str(value)
+        if len(value) > 160:
+            raise ValueError("Invalid value for `name`, length must be less than or equal to `160`")  # noqa: E501
+        if len(value) < 1:
+            raise ValueError("Invalid value for `name`, length must be greater than or equal to `1`")  # noqa: E501
         self.__name = value
 
     @property
@@ -54,7 +61,10 @@ class PaymentOrderRecipientUtilities(BaseObject):
         :param value: inn модели PaymentOrderRecipient.
         :type value: str
         """
-        if value is not None and not re.search(r'^[0-9]{10}$', value):  # noqa: E501
+        if value is None:
+            raise ValueError("Invalid value for `inn`, must not be `None`")  # noqa: E501
+        value = str(value)
+        if not re.search(r'^[0-9]{10}$', value):
             raise ValueError(r"Invalid value for `inn`, must be a follow pattern or equal to `/[0-9]{10}/`")  # noqa: E501
         self.__inn = value
 
@@ -74,7 +84,10 @@ class PaymentOrderRecipientUtilities(BaseObject):
         :param value: kpp модели PaymentOrderRecipient.
         :type value: str
         """
-        if value is not None and not re.search(r'^[0-9]{9}$', value):  # noqa: E501
+        if value is None:
+            raise ValueError("Invalid value for `kpp`, must not be `None`")  # noqa: E501
+        value = str(value)
+        if not re.search(r'^[0-9]{9}$', value):
             raise ValueError(r"Invalid value for `kpp`, must be a follow pattern or equal to `/[0-9]{9}/`")  # noqa: E501
         self.__kpp = value
 
@@ -94,6 +107,8 @@ class PaymentOrderRecipientUtilities(BaseObject):
         :param value: bank модели PaymentOrderRecipient.
         :type value: PaymentOrderRecipientBankUtilities
         """
+        if value is None:
+            raise ValueError("Invalid value for `bank`, must not be `None`")  # noqa: E501
         if isinstance(value, dict):
             self.__bank = PaymentOrderRecipientBankUtilities(value)
         elif isinstance(value, PaymentOrderRecipientBankUtilities):

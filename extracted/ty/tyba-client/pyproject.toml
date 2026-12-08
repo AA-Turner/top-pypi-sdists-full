@@ -1,6 +1,6 @@
 [project]
 name = "tyba-client"
-version = "0.6.1"
+version = "0.6.3"
 description = "A Python API client for the Tyba Public API"
 requires-python = ">=3.10,<4.0"
 license = "MIT"
@@ -17,7 +17,7 @@ classifiers = [
 dependencies = [
     "requests>=2.32.5,<3",
     "pandas>=2.3.2,<4",
-    "structlog>=25.4.0,<26",
+    "structlog>=25.4.0,<27",
     "generation-models>=0.10.8,<1.0.0",
 ]
 
@@ -31,6 +31,10 @@ build-backend = "uv_build"
 
 [tool.uv]
 default-groups = "all"
+constraint-dependencies = [
+    "tornado>=6.6.1",
+    "soupsieve>=4.0.0",
+]
 
 [tool.uv.build-backend]
 module-root = ""
@@ -49,7 +53,7 @@ warn_unused_configs = true
 [dependency-groups]
 dev = [
     "ipdb>=0.13.13,<0.14",
-    "jupyter>=1.1.1,<2",
+    "jupyter>=1.1.1,<2; python_full_version >= '3.11.5'",
 ]
 test = [
     "pytest>=9.0.3,<10",
@@ -62,11 +66,11 @@ typing = [
 ]
 docs = [
     "pandoc>=2.4,<3",
-    "sphinx>=8.2; python_version >= '3.11'",
-    "autodoc-pydantic>=2.2.0,<3; python_version >= '3.11'",
-    "sphinx-autodoc-typehints>=3.1.0; python_version >= '3.11'",
-    "sphinx-rtd-theme>=3.0.2,<4; python_version >= '3.11'",
-    "sphinx-gallery>=0.19.0,<0.20; python_version >= '3.11'",
-    "nbsphinx<=0.9.6; python_version >= '3.11'",
-    "boto3>=1.40.23,<2; python_version >= '3.11'",
+    "sphinx>=8.2; python_full_version >= '3.11.5'",
+    "autodoc-pydantic>=2.2.0,<3; python_full_version >= '3.11.5'",
+    "sphinx-autodoc-typehints>=3.1.0; python_full_version >= '3.11.5'",
+    "sphinx-rtd-theme>=3.0.2,<4; python_full_version >= '3.11.5'",
+    "sphinx-gallery>=0.19.0,<0.20; python_full_version >= '3.11.5'",
+    "nbsphinx<=0.9.6; python_full_version >= '3.11.5'",
+    "boto3>=1.40.23,<2; python_full_version >= '3.11.5'",
 ]

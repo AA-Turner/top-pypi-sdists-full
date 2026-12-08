@@ -17,8 +17,8 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
+from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
@@ -30,7 +30,8 @@ class NamedSnapshotSaveRequest(BaseModel):
     """ # noqa: E501
     sandbox_id: StrictStr = Field(description="The sandbox whose current state to freeze.", alias="sandboxId")
     name: Annotated[str, Field(strict=True)] = Field(description="Name to save under. 1-63 lowercase letters, digits, or dashes, starting with a letter or digit. Reusing one of your existing names replaces that snapshot's artifact. `latest`, `tree`, `pull`, `rm`, `save`, `current`, `self`, and `new` are reserved.")
-    __properties: ClassVar[List[str]] = ["sandboxId", "name"]
+    exact: Optional[StrictBool] = Field(default=False, description="Save the files exactly as they are on disk at one moment. The sandbox's programs and containers are frozen for the time of the save, then run again. The sandbox keeps this setting: every later stop and saved snapshot of it is exact too.")
+    __properties: ClassVar[List[str]] = ["sandboxId", "name", "exact"]
 
     @field_validator('name')
     def name_validate_regular_expression(cls, value):
@@ -94,7 +95,8 @@ class NamedSnapshotSaveRequest(BaseModel):
 
         _obj = cls.model_validate({
             "sandboxId": obj.get("sandboxId"),
-            "name": obj.get("name")
+            "name": obj.get("name"),
+            "exact": obj.get("exact") if obj.get("exact") is not None else False
         })
         return _obj
 

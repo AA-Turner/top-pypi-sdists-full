@@ -7,10 +7,11 @@ import sys
 from typing import Any, Callable, TypeVar
 import fabric.functions.udf_exception as udf_exceptions
 from fabric.internal.arrow import arrow_dataframe_response, arrow_series_response
-from fabric.internal.invoke_response import FormattedError, StatusCode, UserDataFunctionInvokeResponse
+from fabric.internal.invoke_response import StatusCode, UserDataFunctionInvokeResponse
 from fabric.internal.middleware._invocationIdMiddleware import INVOCATION_ID_PARAMETER
 from fabric.internal.converters.basic_datatype_converter import BasicDatatypeConverter
 from fabric.internal.utils.parameter_utils import create_missing_input_error, check_args_for_exceptions
+from fabric.internal.utils.error_utils import classify_exception, to_formatted_error
 from .function_parameter_keywords import REQ_PARAMETER
 
 from fabric.internal.logging import UdfLogger
@@ -69,22 +70,9 @@ async def _execute_scalar_invocation(
             invoke_response.output = serializable_resp
             invoke_response.status = StatusCode.SUCCEEDED
     except Exception as e:
-        if issubclass(type(e), udf_exceptions.UserDataFunctionError):
-            invoke_response.add_error(log_and_convert_error(e))
-
-            if type(e) is udf_exceptions.UserDataFunctionTimeoutError:
-                invoke_response.status = StatusCode.TIMEOUT
-            elif type(e) is udf_exceptions.UserDataFunctionResponseTooLargeError:
-                invoke_response.status = StatusCode.RESPONSE_TOO_LARGE
-            elif issubclass(type(e), udf_exceptions.UserThrownError): # custom exceptions that the user can throw, or they can use as a base class
-                invoke_response.status = StatusCode.BAD_REQUEST
-            else: # custom exceptions that we  throw
-                invoke_response.status = StatusCode.FAILED
-        else:
-            invoke_response.status = StatusCode.FAILED
-            # Put the details into an InternalErrorException to hide other details from the exception
-            error = udf_exceptions.UserDataFunctionInternalError(properties={'error_type': type(e).__name__, 'error_message': getattr(e, 'message', str(e))})
-            invoke_response.add_error(log_and_convert_error(error))
+        status, reported = classify_exception(e)
+        invoke_response.add_error(log_and_convert_error(reported))
+        invoke_response.status = status
 
 
 def ensure_formatted_returntype(func: Callable[..., T], response_size_limit_in_mb: int = SizeLimit.RESPONSE_SIZE_LIMIT_IN_MB):
@@ -151,7 +139,7 @@ def ensure_formatted_returntype(func: Callable[..., T], response_size_limit_in_m
         return ret
 
     def _log_and_convert_to_formatted_error(e: Exception):
-            ret = FormattedError(getattr(e, "error_code", type(e).__name__), getattr(e, 'message', str(e)), getattr(e, 'properties', {}))
+            ret = to_formatted_error(e)
 
             logger.error(f"Error during function invoke: {ret.to_json()}")
             return ret

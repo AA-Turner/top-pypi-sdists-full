@@ -1,21 +1,30 @@
 """Plotting functions."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
+import numpy.typing as npt
 
 from ._artists import Arrow3D
 from ._layout import make_3d_axis
 from ..rotations import unitx, unitz, perpendicular_to_vectors, norm_vector
 
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mpl_toolkits.mplot3d import Axes3D
+
+
 def plot_vector(
-    ax=None,
-    start=np.zeros(3),
-    direction=np.array([1, 0, 0]),
-    s=1.0,
-    arrowstyle="simple",
-    ax_s=1,
+    ax: Axes3D | None = None,
+    start: npt.ArrayLike | None = None,
+    direction: npt.ArrayLike | None = None,
+    s: float = 1.0,
+    arrowstyle: str = "simple",
+    ax_s: float = 1,
     **kwargs,
-):
+) -> Axes3D:
     """Plot Vector.
 
     Draws an arrow from start to start + s * direction.
@@ -49,6 +58,10 @@ def plot_vector(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if start is None:
+        start = np.zeros(3)
+    if direction is None:
+        direction = np.array([1, 0, 0])
     if ax is None:
         ax = make_3d_axis(ax_s)
 
@@ -66,15 +79,15 @@ def plot_vector(
 
 
 def plot_length_variable(
-    ax=None,
-    start=np.zeros(3),
-    end=np.ones(3),
-    name="l",
-    above=False,
-    ax_s=1,
-    color="k",
+    ax: Axes3D | None = None,
+    start: npt.ArrayLike | None = None,
+    end: npt.ArrayLike | None = None,
+    name: str = "l",
+    above: bool = False,
+    ax_s: float = 1,
+    color: str = "k",
     **kwargs,
-):
+) -> Axes3D:
     """Plot length with text at its center.
 
     Parameters
@@ -108,6 +121,10 @@ def plot_length_variable(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if start is None:
+        start = np.zeros(3)
+    if end is None:
+        end = np.ones(3)
     if ax is None:
         ax = make_3d_axis(ax_s)
 

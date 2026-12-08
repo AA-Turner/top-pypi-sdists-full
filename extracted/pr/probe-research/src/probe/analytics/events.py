@@ -2,6 +2,7 @@
 and never change), its EVENT_* string aliases and the emit_* wrappers that shape each one's props."""
 
 from __future__ import annotations
+from collections.abc import Callable
 
 from probe.analytics.generated import Event, ProductSurface
 from probe.analytics.context import detached_context, outbox_context
@@ -74,6 +75,7 @@ EVENT_AGENT_INSTALL_FEEDBACK_SENT = Event.AGENT_INSTALL_FEEDBACK_SENT.value
 EVENT_IMPORT_FOLDERS_SUGGESTED = Event.IMPORT_FOLDERS_SUGGESTED.value
 EVENT_REPAIR_FINISHED = Event.REPAIR_FINISHED.value
 EVENT_SESSION_SWITCHED = Event.SESSION_SWITCHED.value
+EVENT_AGENT_IMPORTED_COPIES_REPLACED = Event.AGENT_IMPORTED_COPIES_REPLACED.value
 #: The only events `emit_service_event` sends (`agent_install.refused`: the refusal spool's, PR C).
 SERVICE_EVENTS = frozenset({EVENT_SERVICE_STARTED, EVENT_SERVICE_STATE, EVENT_SERVICE_STOPPED, EVENT_LIFEBOAT_ACTED,
                             EVENT_AGENT_INSTALL_REFUSED})
@@ -95,20 +97,23 @@ def emit_report_undeliverable(*, family: str, reason: str, base_url: str | None,
         return False  # observability must never become observable
 
 
-def emit_service_event(event: str, props: dict, *, base_url: str | None) -> bool:
+def emit_service_event(event: str, props: dict, *, base_url: str | None,
+                       on_sent: Callable[[], None] | None = None, event_uuid: str | None = None) -> bool:
     """One of the Probe service's own events (`probe.service.watch.statepost`:
     `service.started`, `service.state`, `service.stopped`), with the
     properties `statepost.snapshot` built: its allow-list is the contract, and
     nothing is added here but the envelope. Gated like every client event: the
     opt-out, and ``base_url`` a hosted backend; the caller has asked the
-    machine's consent. True when it was handed to the sender. Never raises."""
+    machine's consent. True when it was handed to the sender; `on_sent` runs
+    once it was sent (a spooled record is cleared only then), and `event_uuid`
+    keeps a resent record one event in PostHog. Never raises."""
     try:
         if event not in SERVICE_EVENTS:
             return False
         context = detached_context(base_url, via=Via.SERVICE, surface=ProductSurface.SERVICE)
         if not context.enabled:
             return False
-        context.emit(event, **props)
+        context.emit(event, on_sent=on_sent, event_uuid=event_uuid, **props)
         return True
     except Exception:
         return False  # observability must never become observable
@@ -274,7 +279,7 @@ def emit_outbox_restored(counts, *, surface: ProductSurface) -> bool:
 
 
 #: What `emit_delivery_summary` may carry. Anything else is dropped at the door:
-#: the event is counts only (plan 1.12).
+#: the event is counts only (plan 1.12), plus the id of the run that lost the most (alerts 12-07 T3).
 DELIVERY_SUMMARY_FIELDS = frozenset(
     {
         "attempted",
@@ -286,6 +291,9 @@ DELIVERY_SUMMARY_FIELDS = frozenset(
         "dead_lettered_invalid_request",
         "dead_lettered_in_trash",
         "dead_lettered_by_cause",
+        "dropped_by_cause",
+        "cause",
+        "run_id",
         "discarded",
         "pending",
         "oldest_pending_s",

@@ -33,7 +33,13 @@ def get_otel_enabled() -> bool:
 
 
 def get_profiles_module() -> str:
-    return os.environ["UNC_PROFILES_MODULE"]
+    profiles_module = os.environ.get("UNC_PROFILES_MODULE")
+    if profiles_module is None:
+        raise RuntimeError(
+            "UNC_PROFILES_MODULE is not set. Set it to the Python package that"
+            " holds one profile package for each ProfileMetadata.name"
+        )
+    return profiles_module
 
 
 def get_integration_envs() -> list[integration_server_t.IntegrationEnvironment]:

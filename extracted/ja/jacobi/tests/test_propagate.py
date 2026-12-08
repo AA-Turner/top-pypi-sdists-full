@@ -387,3 +387,13 @@ def test_fully_masked_argument(diagonal):
     if c_var.ndim == 2:
         c_var = np.diag(c_var)
     assert_allclose(c_var, a**2 * b_var)
+
+
+def test_nan_in_non_diagonal_jacobian_is_kept():
+    def fn(x):
+        return np.array([x[0] + x[1], x[1] + (x[0] if x[0] == 1 else np.nan)])
+
+    y, ycov = propagate(fn, [1.0, 2.0], np.eye(2))
+    assert_allclose(y, [3, 3])
+    assert np.isfinite(ycov[0, 0])
+    assert np.isnan(ycov[1, 1])

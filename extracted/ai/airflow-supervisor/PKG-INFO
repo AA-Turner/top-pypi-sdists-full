@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-supervisor
-Version: 1.13.3
+Version: 1.13.4
 Summary: Supervisor operators and configuration for long-running tasks
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-supervisor
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-supervisor
@@ -112,7 +112,7 @@ collect program output in task logs and monitor retained services between runs.
 
 Use the [multi-instance viewer tutorial](docs/src/supervisor-viewer-tutorial.md)
 to view three instances across two container hosts. For existing deployments,
-[configure a read-only Supervisor view](docs/src/supervisor-viewer-how-to.md)
+[configure the Supervisor Viewer](docs/src/supervisor-viewer-how-to.md)
 with status timestamps and Airflow run/log links.
 
 Published documentation is available at

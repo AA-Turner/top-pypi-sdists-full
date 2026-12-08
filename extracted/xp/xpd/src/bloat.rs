@@ -1,16 +1,9 @@
-//! Proactive Python bloat detectors wired into `xpd check`.
+//! Proactive Python repeated-block detector wired into `xpd check`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::settings::{
-    FileRatchet, MAX_FUNCTION_STATEMENTS, MAX_MODULE_STATEMENTS, PROJECT_FILE, PROJECT_TABLE,
-    RATCHET, SizeRatchet, load_ratchet, normalize_rel_path, parse_ratchet_table,
-};
-use crate::source::File;
 use crate::syntax::Node;
-use crate::toml;
-use anyhow::{Context as _, Result, ensure};
 
 /// Fewest repeated occurrences of a structurally identical statement group to flag.
 const MIN_REPEATED_GROUPS: usize = 3;
@@ -19,329 +12,6 @@ const MIN_REPEATED_GROUPS: usize = 3;
 const MIN_GROUP_STATEMENTS: usize = 2;
 /// Maximum distinct varying parts printed in a `python/repeated-block` message.
 const MAX_PARTS_SHOWN: usize = 4;
-
-/// Statement counts computed once per Python file for size-ratchet rules.
-#[derive(Debug)]
-pub(crate) struct FileSizeSummary {
-    pub(crate) module_statements: usize,
-    pub(crate) functions: BTreeMap<String, usize>,
-}
-
-/// Whether a container's first string statement is a docstring excluded from statement counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeadingDocstring {
-    Skip,
-    Count,
-}
-
-/// Computes module and per-function executable statement counts for `root`.
-pub(crate) fn summarize_file_sizes(root: &Node<'_>) -> FileSizeSummary {
-    let module_statements = count_statements_in_container(root, LeadingDocstring::Skip);
-    let mut functions: BTreeMap<String, usize> = BTreeMap::new();
-    for node in root.dfs() {
-        if node.kind() == "function_definition"
-            && let Some(key) = function_key(&node)
-        {
-            let count = count_function_statements(&node);
-            functions
-                .entry(key)
-                .and_modify(|existing| *existing = (*existing).max(count))
-                .or_insert(count);
-        }
-    }
-    FileSizeSummary {
-        module_statements,
-        functions,
-    }
-}
-
-/// Returns the qualified name of `func` within its module (for example `ClassName.method`).
-pub(crate) fn function_key(func: &Node<'_>) -> Option<String> {
-    let mut parts = vec![func.field("name")?.text().into_owned()];
-    for ancestor in func.ancestors() {
-        if matches!(
-            &*ancestor.kind(),
-            "class_definition" | "function_definition"
-        ) && let Some(name) = ancestor.field("name")
-        {
-            parts.push(name.text().into_owned());
-        }
-    }
-    parts.reverse();
-    Some(parts.join("."))
-}
-
-/// Counts all executable statements inside `func`'s body, including nested blocks and functions,
-/// excluding comments and leading docstrings.
-pub(crate) fn count_function_statements(func: &Node<'_>) -> usize {
-    func.field("body").map_or(0, |body| {
-        count_statements_in_container(&body, LeadingDocstring::Skip)
-    })
-}
-
-/// Whether `kind` is an executable Python statement node in tree-sitter-python.
-fn is_statement_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "expression_statement"
-            | "return_statement"
-            | "delete_statement"
-            | "raise_statement"
-            | "pass_statement"
-            | "break_statement"
-            | "continue_statement"
-            | "global_statement"
-            | "nonlocal_statement"
-            | "assert_statement"
-            | "import_statement"
-            | "import_from_statement"
-            | "future_import_statement"
-            | "type_alias_statement"
-            | "exec_statement"
-            | "print_statement"
-            | "if_statement"
-            | "for_statement"
-            | "while_statement"
-            | "with_statement"
-            | "try_statement"
-            | "match_statement"
-            | "function_definition"
-            | "class_definition"
-    )
-}
-
-/// Recursively counts executable statements inside a `module` or `block` container.
-fn count_statements_in_container(container: &Node<'_>, docstring: LeadingDocstring) -> usize {
-    let mut total = 0;
-    let mut seen_code = false;
-    for child in container.named_children() {
-        let kind = child.kind();
-        if kind.contains("comment") {
-            continue;
-        }
-        if !seen_code && docstring == LeadingDocstring::Skip && is_docstring_statement(&child) {
-            seen_code = true;
-            continue;
-        }
-        seen_code = true;
-        total += count_statement_node(&child);
-    }
-    total
-}
-
-/// Counts one statement node and any nested statements inside its clauses or bodies.
-fn count_statement_node(node: &Node<'_>) -> usize {
-    let kind = node.kind();
-    if kind == "decorated_definition" {
-        return node
-            .named_children()
-            .filter(|child| matches!(&*child.kind(), "function_definition" | "class_definition"))
-            .map(|child| count_statement_node(&child))
-            .sum();
-    }
-    if !is_statement_kind(&kind) {
-        return 0;
-    }
-    let mut total = 1;
-    let body_docstring = if matches!(&*kind, "function_definition" | "class_definition") {
-        LeadingDocstring::Skip
-    } else {
-        LeadingDocstring::Count
-    };
-    for child in node.named_children() {
-        let child_kind = child.kind();
-        if child_kind == "block" {
-            total += count_statements_in_container(&child, body_docstring);
-        } else if matches!(
-            &*child_kind,
-            "elif_clause"
-                | "else_clause"
-                | "except_clause"
-                | "except_group_clause"
-                | "finally_clause"
-                | "case_clause"
-                | "case_block"
-        ) {
-            for grand in child.named_children() {
-                if grand.kind() == "block" {
-                    total += count_statements_in_container(&grand, LeadingDocstring::Count);
-                } else if grand.kind() == "case_clause" {
-                    for part in grand.named_children() {
-                        if part.kind() == "block" {
-                            total += count_statements_in_container(&part, LeadingDocstring::Count);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    total
-}
-
-/// Returns the diagnostic message for `python/module-too-large` under fixed limits and `ratchet`.
-pub(crate) fn module_size_message(
-    summary: &FileSizeSummary,
-    file: File<'_>,
-    ratchet: &SizeRatchet,
-) -> Option<String> {
-    let cur_mod = summary.module_statements;
-    let Some(rec) = ratchet.entry_for(file.path, file.disk) else {
-        return (cur_mod > MAX_MODULE_STATEMENTS).then(|| {
-            format!(
-                "This module has {cur_mod} statements (limit {MAX_MODULE_STATEMENTS}). Delete repeated or dead code until the module fits within the limit."
-            )
-        });
-    };
-    if let Some(violation) = ratchet.head_violation_for(file.path, file.disk) {
-        if violation.added_entry {
-            return Some(format!(
-                "This module was added to [tool.xpd.ratchet] after the ratchet was established ({cur_mod} statements, limit {MAX_MODULE_STATEMENTS}). Remove its ratchet entry and delete statements until the module fits within the limit."
-            ));
-        }
-        if let Some((was, now)) = violation.raised_module {
-            return Some(format!(
-                "This module's [tool.xpd.ratchet] statements ceiling was raised from {was} to {now}. Restore the ceiling to at most {was} and delete statements until it fits."
-            ));
-        }
-    }
-    if cur_mod > rec.statements {
-        return Some(format!(
-            "This module has {cur_mod} statements, above its recorded ratchet ceiling of {} (limit {MAX_MODULE_STATEMENTS}). Delete statements until it is at or below {}.",
-            rec.statements, rec.statements
-        ));
-    }
-    if cur_mod >= rec.statements
-        && let Some((fn_name, &cap_fn)) = rec
-            .functions
-            .iter()
-            .find(|(name, _)| !summary.functions.contains_key(*name))
-    {
-        return Some(format!(
-            "Recorded oversized function `{fn_name}` ({cap_fn} statements) was removed or split without shrinking the module ({cur_mod} statements vs {} recorded). Delete statements instead of moving them into helpers.",
-            rec.statements
-        ));
-    }
-    if cur_mod < rec.statements {
-        return Some(match module_ratchet_edit(summary, rec) {
-            Some(ModuleRatchetEdit::Remove) => format!(
-                "This module shrank to {cur_mod} statements and now fits within all size limits. Run xpd check --fix to remove its ratchet entry."
-            ),
-            Some(ModuleRatchetEdit::Lower(_)) => format!(
-                "This module shrank to {cur_mod} statements below its recorded ratchet ceiling of {}. Run xpd check --fix to lower the ceiling and update its recorded functions.",
-                rec.statements
-            ),
-            None => format!(
-                "This module shrank to {cur_mod} statements. Reduce its unrecorded oversized functions to at most {MAX_FUNCTION_STATEMENTS} statements each, then run xpd check --fix to update its ratchet entry."
-            ),
-        });
-    }
-    None
-}
-
-pub(crate) enum ModuleRatchetEdit {
-    Remove,
-    Lower(FileRatchet),
-}
-
-pub(crate) fn module_ratchet_edit(
-    summary: &FileSizeSummary,
-    recorded: &FileRatchet,
-) -> Option<ModuleRatchetEdit> {
-    if summary.module_statements >= recorded.statements {
-        return None;
-    }
-    let fits = summary.module_statements <= MAX_MODULE_STATEMENTS;
-    if fits
-        && summary
-            .functions
-            .values()
-            .all(|count| *count <= MAX_FUNCTION_STATEMENTS)
-    {
-        return Some(ModuleRatchetEdit::Remove);
-    }
-    let functions: BTreeMap<_, _> = recorded
-        .functions
-        .iter()
-        .filter_map(|(name, cap)| {
-            let count = summary.functions.get(name)?;
-            (*count > MAX_FUNCTION_STATEMENTS).then(|| (name.clone(), *cap.min(count)))
-        })
-        .collect();
-    if fits && functions.is_empty() {
-        return None;
-    }
-    Some(ModuleRatchetEdit::Lower(FileRatchet {
-        statements: summary.module_statements,
-        functions,
-    }))
-}
-
-/// Returns the diagnostic message for `python/function-too-large` under fixed limits and `ratchet`.
-pub(crate) fn function_size_message(
-    func: &Node<'_>,
-    summary: &FileSizeSummary,
-    file: File<'_>,
-    ratchet: &SizeRatchet,
-) -> Option<String> {
-    let fn_name = function_key(func)?;
-    let cur_fn = count_function_statements(func);
-    let Some(rec) = ratchet.entry_for(file.path, file.disk) else {
-        return (cur_fn > MAX_FUNCTION_STATEMENTS).then(|| {
-            format!(
-                "Function `{fn_name}` has {cur_fn} statements (limit {MAX_FUNCTION_STATEMENTS}). Collapse repeated work into loops or data-driven mappings instead of moving statements into helpers."
-            )
-        });
-    };
-    if let Some(violation) = ratchet.head_violation_for(file.path, file.disk)
-        && let Some((was, now)) = violation.raised_functions.get(&fn_name)
-    {
-        return Some(match was {
-            Some(was) => format!(
-                "Function `{fn_name}` had its [tool.xpd.ratchet] ceiling raised from {was} to {now}. Restore the ceiling to at most {was} and delete statements until it fits."
-            ),
-            None => format!(
-                "Function `{fn_name}` was added to [tool.xpd.ratchet] at {now} statements after the ratchet was established. Remove its ratchet entry and collapse repeated work into loops or data-driven mappings."
-            ),
-        });
-    }
-    let cur_mod = summary.module_statements;
-    let Some(&cap_fn) = rec.functions.get(&fn_name) else {
-        return (cur_fn > MAX_FUNCTION_STATEMENTS).then(|| {
-            format!(
-                "Function `{fn_name}` has {cur_fn} statements (limit {MAX_FUNCTION_STATEMENTS}). Collapse repeated work into loops or data-driven mappings instead of moving statements into helpers."
-            )
-        });
-    };
-    if cur_fn > cap_fn {
-        return Some(format!(
-            "Function `{fn_name}` has {cur_fn} statements, above its recorded ratchet ceiling of {cap_fn} (limit {MAX_FUNCTION_STATEMENTS}). Delete statements until it is at or below {cap_fn}."
-        ));
-    }
-    if cur_fn < cap_fn {
-        if cur_mod >= rec.statements {
-            return Some(format!(
-                "Function `{fn_name}` shrank from {cap_fn} to {cur_fn} statements without shrinking the module ({cur_mod} statements vs {} recorded). Delete statements instead of moving them into helpers.",
-                rec.statements
-            ));
-        }
-        if cur_fn <= MAX_FUNCTION_STATEMENTS {
-            let any_fn_over = summary
-                .functions
-                .values()
-                .any(|&count| count > MAX_FUNCTION_STATEMENTS);
-            if cur_mod <= MAX_MODULE_STATEMENTS && !any_fn_over {
-                return None;
-            }
-            return Some(format!(
-                "Function `{fn_name}` shrank to {cur_fn} statements and now fits within the limit ({MAX_FUNCTION_STATEMENTS}). Remove `{fn_name}` from its [tool.xpd.ratchet] functions table."
-            ));
-        }
-        return Some(format!(
-            "Function `{fn_name}` shrank to {cur_fn} statements below its recorded ratchet ceiling of {cap_fn}. Lower its [tool.xpd.ratchet] ceiling to {cur_fn}."
-        ));
-    }
-    None
-}
 
 /// A leaf token captured from a statement for structural comparison.
 #[derive(Debug)]
@@ -1112,224 +782,268 @@ fn back_off_suffix_to_separator(suffix: &str) -> usize {
         .map_or(0, |(idx, _)| suffix.len() - idx)
 }
 
-impl SizeRatchet {
-    pub(crate) fn module_edit(
-        &self,
-        file: File<'_>,
-        summary: &FileSizeSummary,
-    ) -> Option<ModuleRatchetEdit> {
-        if self
-            .head_violation_for(file.path, file.disk)
-            .is_some_and(|v| v.added_entry || v.raised_module.is_some())
-        {
+/// Base class names whose subclasses declare schemas, enums, exceptions, protocols, or data types.
+const EXCLUDED_SUBCLASS_BASES: &[&str] = &[
+    "ABC",
+    "ABCMeta",
+    "BaseException",
+    "BaseModel",
+    "BaseSettings",
+    "Enum",
+    "Exception",
+    "Flag",
+    "Generic",
+    "IntEnum",
+    "IntFlag",
+    "Meta",
+    "NamedTuple",
+    "Namespace",
+    "Protocol",
+    "Signature",
+    "SimpleNamespace",
+    "StrEnum",
+    "TestCase",
+    "TypedDict",
+    "UserDict",
+    "UserList",
+    "UserString",
+    "Warning",
+    "bytes",
+    "dict",
+    "float",
+    "int",
+    "list",
+    "object",
+    "set",
+    "str",
+    "tuple",
+];
+
+/// Suffixes indicating schema, exception, protocol, or framework marker classes.
+const EXCLUDED_SUBCLASS_SUFFIXES: &[&str] = &[
+    "ABC",
+    "Enum",
+    "Error",
+    "Exception",
+    "Meta",
+    "Mixin",
+    "Model",
+    "NamedTuple",
+    "Protocol",
+    "Schema",
+    "Signature",
+    "TestCase",
+    "TypedDict",
+    "Warning",
+];
+
+fn is_excluded_class_ident(name: &str) -> bool {
+    let leaf = name.rsplit('.').next().unwrap_or(name);
+    EXCLUDED_SUBCLASS_BASES.contains(&leaf)
+        || EXCLUDED_SUBCLASS_SUFFIXES
+            .iter()
+            .any(|suffix| leaf.ends_with(suffix))
+}
+
+/// Extracts the sole non-keyword superclass name of a `class_definition`, if it is a normal base.
+fn single_non_excluded_base(class_node: &Node<'_>) -> Option<String> {
+    let supers = class_node.field("superclasses")?;
+    let mut base_name: Option<String> = None;
+    for child in supers.named_children() {
+        let kind = child.kind();
+        if kind.contains("comment") || kind == "keyword_argument" {
+            continue;
+        }
+        if base_name.is_some() {
             return None;
         }
-        module_ratchet_edit(summary, self.entry_for(file.path, file.disk)?)
+        let text = child.text();
+        let trimmed = text.split('[').next().unwrap_or(&text).trim();
+        if trimmed.is_empty() || is_excluded_class_ident(trimmed) {
+            return None;
+        }
+        base_name = Some(trimmed.to_owned());
     }
-
-    pub(crate) fn fix_module(&mut self, file: File<'_>, summary: &FileSizeSummary) -> Result<bool> {
-        use std::io::Read;
-        let Some(key) = self.key_for(file.path, file.disk) else {
-            return Ok(false);
-        };
-        let Some(recorded) = self.files.get(&key) else {
-            return Ok(false);
-        };
-        let Some(edit) = self.module_edit(file, summary) else {
-            return Ok(false);
-        };
-        let path = self
-            .root
-            .as_ref()
-            .expect("ratchet file has a project root")
-            .join(PROJECT_FILE);
-        let mut handle = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)?;
-        handle.lock()?;
-        let mut before = String::new();
-        handle.read_to_string(&mut before)?;
-        let parsed = toml_edit::Document::parse(before.as_str())?;
-        let ratchet = parsed
-            .get("tool")
-            .and_then(|item| item.get("xpd"))
-            .and_then(|item| item.get(RATCHET))
-            .context("ratchet table disappeared")?;
-        ensure!(
-            parse_ratchet_table(ratchet, &path)? == self.files,
-            "ratchet changed during check"
-        );
-        let entry = ratchet
-            .as_table_like()
-            .and_then(|table| table.iter().find(|(raw, _)| normalize_rel_path(raw) == key))
-            .context("ratchet entry disappeared")?
-            .1;
-        let mut changes = RatchetTomlEdits::new(&before);
-        if let ModuleRatchetEdit::Lower(new) = &edit {
-            changes.lower(&entry["statements"], new.statements)?;
-            for (name, cap) in &recorded.functions {
-                let item = &entry["functions"][name];
-                match new.functions.get(name) {
-                    None => changes.remove(item)?,
-                    Some(count) if count < cap => changes.lower(item, *count)?,
-                    _ => {}
-                }
-            }
-        } else {
-            changes.remove(entry)?;
-        }
-        let after = changes.apply()?;
-        let parsed: toml::Toml = after.parse()?;
-        let candidate =
-            match toml::get(&parsed, &PROJECT_TABLE).and_then(toml_edit::Item::as_table_like) {
-                Some(table) => load_ratchet(table, &path)?,
-                None => Self::default(),
-            };
-        let mut expected = self.files.clone();
-        match edit {
-            ModuleRatchetEdit::Remove => {
-                expected.remove(&key);
-            }
-            ModuleRatchetEdit::Lower(new) => {
-                expected.insert(key, new);
-            }
-        }
-        ensure!(
-            candidate.files == expected,
-            "ratchet edit changed an unexpected ceiling"
-        );
-        if module_size_message(summary, file, &candidate).is_some() {
-            return Ok(false);
-        }
-        ensure!(
-            std::fs::read_to_string(&path)? == before,
-            "project file changed during check"
-        );
-        crate::journal::replace(&path, &after)?;
-        *self = candidate;
-        Ok(true)
-    }
+    base_name
 }
 
-struct RatchetTomlEdits<'a> {
-    source: &'a str,
-    tokens: Vec<toml_parser::lexer::Token>,
-    changes: Vec<(std::ops::Range<usize>, String)>,
+/// Descriptor/schema call names that define ORM, Pydantic, Marshmallow, attrs, or `DSPy` fields.
+const SCHEMA_DESCRIPTOR_CALLS: &[&str] = &[
+    "Argument",
+    "Column",
+    "Field",
+    "ForeignKey",
+    "InputField",
+    "Nested",
+    "Option",
+    "OutputField",
+    "Param",
+    "PrivateAttr",
+    "attrib",
+    "field",
+    "ib",
+    "mapped_column",
+    "relationship",
+];
+
+fn is_schema_descriptor_rhs(rhs: &Node<'_>) -> bool {
+    if rhs.kind() != "call" {
+        return false;
+    }
+    let Some(func) = rhs.field("function") else {
+        return false;
+    };
+    let text = func.text();
+    let leaf = text.rsplit('.').next().unwrap_or(&text);
+    SCHEMA_DESCRIPTOR_CALLS.contains(&leaf)
+        || text.starts_with("fields.")
+        || text.starts_with("sa.")
+        || text.starts_with("db.")
+        || text.starts_with("models.")
 }
 
-impl<'a> RatchetTomlEdits<'a> {
-    fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            tokens: toml_parser::Source::new(source).lex().collect(),
-            changes: Vec::new(),
-        }
+/// Whether `stmt` is an unannotated class attribute default assignment (`name = val`) that is not
+/// a schema/ORM field descriptor.
+fn is_default_attr_assignment(stmt: &Node<'_>) -> Option<bool> {
+    if stmt.kind() != "expression_statement" {
+        return None;
     }
+    let inner = stmt.named_children().next()?;
+    if inner.kind() != "assignment" {
+        return None;
+    }
+    if inner.field("type").is_some() {
+        return None;
+    }
+    let rhs = inner.field("right")?;
+    if is_schema_descriptor_rhs(&rhs) {
+        return None;
+    }
+    let left = inner.field("left")?;
+    if left.kind() != "identifier" {
+        return None;
+    }
+    let name = left.text();
+    Some(!name.starts_with("__"))
+}
 
-    fn lower(&mut self, item: &toml_edit::Item, count: usize) -> Result<()> {
-        self.changes.push((
-            item.span().context("missing ceiling position")?,
-            count.to_string(),
-        ));
-        Ok(())
+/// Whether `stmt` is `def __init__(...): super(...).__init__(...)` with no other executable logic.
+fn is_super_init_only(stmt: &Node<'_>) -> bool {
+    if stmt.kind() != "function_definition" {
+        return false;
     }
+    if stmt
+        .field("name")
+        .is_none_or(|name| name.text() != "__init__")
+    {
+        return false;
+    }
+    let Some(body) = stmt.field("body") else {
+        return false;
+    };
+    let mut executable: Vec<Node<'_>> = Vec::new();
+    let mut seen_code = false;
+    for child in body.named_children() {
+        if child.kind().contains("comment") {
+            continue;
+        }
+        if !seen_code && is_docstring_statement(&child) {
+            seen_code = true;
+            continue;
+        }
+        seen_code = true;
+        executable.push(child);
+    }
+    let [only] = executable.as_slice() else {
+        return false;
+    };
+    if only.kind() != "expression_statement" {
+        return false;
+    }
+    let Some(call) = only.named_children().next() else {
+        return false;
+    };
+    if call.kind() != "call" {
+        return false;
+    }
+    let Some(func) = call.field("function") else {
+        return false;
+    };
+    if func.kind() != "attribute" {
+        return false;
+    }
+    if func
+        .field("attribute")
+        .is_none_or(|attr| attr.text() != "__init__")
+    {
+        return false;
+    }
+    let Some(object) = func.field("object") else {
+        return false;
+    };
+    object.kind() == "call"
+        && object
+            .field("function")
+            .is_some_and(|super_fn| super_fn.text() == "super")
+}
 
-    fn remove(&mut self, item: &toml_edit::Item) -> Result<()> {
-        if let Some(table) = item.as_table() {
-            if !table.is_implicit() {
-                self.erase(table.span().context("missing ratchet header position")?);
-            }
-            for (_, child) in table {
-                self.remove(child)?;
-            }
-            return Ok(());
+/// Returns `(line, span, message)` for every undecorated default-only subclass under `root`.
+pub(crate) fn default_only_subclass_findings(
+    root: &Node<'_>,
+) -> Vec<(usize, std::ops::Range<usize>, String)> {
+    let mut findings = Vec::new();
+    for node in root.dfs() {
+        if node.kind() != "class_definition" {
+            continue;
         }
-        if let Some(inline) = item.as_inline_table().filter(|table| table.is_dotted()) {
-            for (_, child) in inline.get_values() {
-                self.erase_assignment(
-                    child
-                        .span()
-                        .context("missing dotted ratchet value position")?,
-                )?;
-            }
-            return Ok(());
+        if node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "decorated_definition")
+        {
+            continue;
         }
-        self.erase_assignment(item.span().context("missing ratchet value position")?)
+        if let Some(message) = default_only_subclass_message(&node) {
+            findings.push((node.start_pos().line() + 1, node.range(), message));
+        }
     }
+    findings
+}
 
-    fn erase_assignment(&mut self, span: std::ops::Range<usize>) -> Result<()> {
-        use toml_parser::lexer::TokenKind as K;
-        let start = self
-            .tokens
-            .partition_point(|token| token.span().end() <= span.start);
-        let prior: Vec<_> = self.tokens[..start]
-            .iter()
-            .rev()
-            .filter(|t| t.kind() != K::Whitespace)
-            .collect();
-        ensure!(
-            prior.first().is_some_and(|t| t.kind() == K::Equals),
-            "missing ratchet assignment"
-        );
-        let mut key = 1;
-        while prior.get(key + 1).is_some_and(|t| t.kind() == K::Dot) {
-            key += 2;
-        }
-        let mut range = prior
-            .get(key)
-            .context("missing ratchet key position")?
-            .span()
-            .start()..span.end;
-        let following = self.tokens.partition_point(|t| t.span().start() < span.end);
-        let next = self.tokens[following..]
-            .iter()
-            .find(|t| !matches!(t.kind(), K::Whitespace | K::Newline | K::Comment));
-        if let Some(comma) = next.filter(|t| t.kind() == K::Comma) {
-            range.end = comma.span().end();
-        } else if let Some(comma) = prior.get(key + 1).filter(|t| t.kind() == K::Comma) {
-            range.start = comma.span().start();
-        }
-        self.erase(range);
-        Ok(())
+/// Returns a diagnostic message when `class_node` subclasses a base only to configure defaults.
+fn default_only_subclass_message(class_node: &Node<'_>) -> Option<String> {
+    let class_name = class_node.field("name")?.text().into_owned();
+    if is_excluded_class_ident(&class_name) {
+        return None;
     }
-
-    fn erase(&mut self, range: std::ops::Range<usize>) {
-        let start = self.source[..range.start].rfind('\n').map_or(0, |i| i + 1);
-        let end = self.source[range.end..]
-            .find('\n')
-            .map_or(self.source.len(), |i| range.end + i + 1);
-        let full_line = self.source[start..range.start].trim().is_empty()
-            && self.source[range.end..end].trim().is_empty();
-        let range = if full_line { start..end } else { range };
-        let mut retained = String::new();
-        for line in self.source[range.clone()].split_inclusive('\n') {
-            if line.trim().is_empty() {
-                retained.push_str(line);
-            } else if let Some(comment) = toml_parser::Source::new(line)
-                .lex()
-                .find(|t| t.kind() == toml_parser::lexer::TokenKind::Comment)
-            {
-                retained.push_str(&line[line[..comment.span().start()].trim_end().len()..]);
-            }
+    let base_name = single_non_excluded_base(class_node)?;
+    let body = class_node.field("body")?;
+    let mut has_non_dunder_default = false;
+    let mut has_super_init = false;
+    let mut seen_code = false;
+    for child in body.named_children() {
+        let kind = child.kind();
+        if kind.contains("comment") {
+            continue;
         }
-        self.changes.push((range, retained));
-    }
-
-    fn apply(mut self) -> Result<String> {
-        self.changes.sort_by_key(|(range, _)| range.start);
-        let mut result = String::new();
-        let mut end = 0;
-        for (range, replacement) in self.changes {
-            if range.start >= end {
-                result.push_str(&self.source[end..range.start]);
-            } else {
-                ensure!(replacement.is_empty(), "overlapping ratchet edits");
-            }
-            result.push_str(&replacement);
-            end = end.max(range.end);
+        if !seen_code && is_docstring_statement(&child) {
+            seen_code = true;
+            continue;
         }
-        result.push_str(&self.source[end..]);
-        Ok(result)
+        seen_code = true;
+        if let Some(non_dunder) = is_default_attr_assignment(&child) {
+            has_non_dunder_default |= non_dunder;
+            continue;
+        }
+        if is_super_init_only(&child) {
+            has_super_init = true;
+            continue;
+        }
+        return None;
     }
+    if !has_non_dunder_default && !has_super_init {
+        return None;
+    }
+    Some(format!(
+        "Class `{class_name}` subclasses `{base_name}` only to configure defaults. Instantiate `{base_name}` directly with those arguments instead of adding a wrapper subclass."
+    ))
 }

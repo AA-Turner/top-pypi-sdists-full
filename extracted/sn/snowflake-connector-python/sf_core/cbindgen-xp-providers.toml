@@ -1,0 +1,144 @@
+# Generates include/sf_core_providers.h from src/xp_backend/ffi.rs. Run
+# scripts/generate_providers_header.sh after changing that file; the header is
+# committed because its consumer (XP's C++ build) has no Rust toolchain.
+
+language = "C"
+cpp_compat = true
+style = "both"
+
+header = """/**
+ * @file sf_core_providers.h
+ * @brief C ABI for registering a host-owned backend with the Snowflake driver
+ *        core.
+ *
+ * A host that owns the transport — notably Snowflake's execution platform (XP),
+ * whose stored-procedure sandbox has no outbound network and must send queries
+ * over its existing gRPC channel — implements the callbacks below and installs
+ * them with sf_core_register_xp_backend().
+ *
+ * Selection is a runtime decision: set SNOWFLAKE_RUNNING_INSIDE_XP (any
+ * value, including empty) before constructing the driver. Presence enables
+ * XP mode; registering without it is accepted but has no effect. See
+ * src/xp_backend/mod.rs.
+ *
+ * The symbols are exported from whichever shared object embeds sf_core —
+ * sf_core_python.*.so, libjdbc_bridge.so, libsfodbc.so, libnodejs_bridge.so —
+ * so a host must resolve them from the library it actually loaded. On Linux,
+ * dlopen that file with RTLD_NOLOAD | RTLD_GLOBAL and dlsym from the resulting
+ * handle; each library holds its own copy of the registry, so registering into
+ * the wrong one silently does nothing.
+ *
+ * Memory ownership:
+ *   - Strings a callback writes to a *_out parameter, and
+ *     SfCoreFfiError.message, are allocated by the host (strdup or malloc) and
+ *     freed by the driver.
+ *   - Strings the driver returns (sf_core_get_version) must be freed by the
+ *     host with sf_core_free_string(), never with free().
+ *
+ * Callback contract:
+ *   - Callbacks may run concurrently on several threads, so `context` must be
+ *     thread-safe and must outlive the process's use of the driver.
+ *   - Callbacks run on Tokio's blocking thread pool.
+ *   - A callback must not let a C++ exception escape. Rust cannot unwind
+ *     through extern "C" and the process will abort. Catch at the boundary and
+ *     report through SfCoreFfiError instead.
+ *   - Return 0 on success, non-zero on failure. Set SfCoreFfiError.code to a
+ *     Snowflake server error code where one exists, so it reaches the user
+ *     unchanged.
+ *
+ * JSON payloads
+ * =============
+ *
+ * Callback JSON schemas are defined by XpQueryRequest, XpCancelRequest,
+ * XpCancelResponse, XpAuthRequest, and XpSessionInfo in
+ * src/xp_backend/ffi.rs. Their serialization tests provide current examples.
+ * Absent optional fields are omitted rather than sent as null; hosts should
+ * ignore unknown fields.
+ *
+ * Optional callbacks
+ * ==================
+ *
+ * The four upload_stream_* callbacks, download_stream, list_stage_files and
+ * download_query_chunk may be null. Registration accepts a null pointer; the
+ * driver returns an UNSUPPORTED error (-1001) the first time it needs that
+ * operation. The upload_stream_* callbacks are set or null together.
+ *
+ *   - upload_stream_begin / _write / _finish / _abort: PUT writes one file.
+ *     begin opens a write and returns an opaque handle; write delivers the
+ *     bytes in order, at most UPLOAD_STREAM_CHUNK_LEN per call, in a buffer
+ *     valid only for the call; then exactly one of finish or abort releases
+ *     the handle. finish returns a JSON object with an integer
+ *     "padded_file_size", the size of the stored object.
+ *   - download_stream: GET fetches one whole file. The result is a
+ *     host-allocated byte buffer.
+ *   - list_stage_files: PUT with overwrite=false and GET enumerate stage files.
+ *     The result is a JSON array of {"name": "..."} objects. Each name is the
+ *     full stage path of a file, in the form of the input (@stage/dir/a.csv
+ *     for @stage/dir), and GET passes it to download_stream as the source.
+ *   - download_query_chunk: fetches a query result chunk that is not inline.
+ *     headers_json is a JSON object of header name to value. The result is a
+ *     host-allocated byte buffer holding the chunk exactly as the server
+ *     serves it; the driver detects gzip and inflates it.
+ *
+ * Reserved slots
+ * ==============
+ *
+ * The reserved array at the end of the struct holds space for callbacks a later
+ * driver may add, so adding one does not change struct_size. Leave every slot
+ * null: registration rejects a set slot with ABI_MISMATCH, since this driver
+ * defines no callback there.
+ *
+ * ABI changes
+ * ===========
+ *
+ * A driver build accepts exactly one layout: its XP_BACKEND_ABI_VERSION, its
+ * sizeof(XpBackendCallbacks), and null reserved slots. Anything else is
+ * rejected with ABI_MISMATCH and nothing is registered. The host supports
+ * several driver builds, so a layout change lands in the host before a driver
+ * that requires it ships.
+ *
+ * Ownership follows the rules above: a byte buffer written to data_out is
+ * host-allocated with malloc and freed by the driver, and a non-zero return
+ * with SfCoreFfiError.message set surfaces that message to the caller.
+ *
+ * This file is generated by cbindgen. Do not edit manually — run
+ * scripts/generate_providers_header.sh.
+ */"""
+
+include_guard = "SF_CORE_PROVIDERS_H"
+autogen_warning = "/* Warning: autogenerated by cbindgen. Regenerate with scripts/generate_providers_header.sh instead of editing. */"
+tab_width = 4
+line_length = 100
+documentation = true
+documentation_style = "doxy"
+sys_includes = ["stdint.h", "stddef.h"]
+no_includes = true
+
+[parse]
+parse_deps = false
+
+[export]
+include = [
+    "SfCoreFfiError",
+    "XpBackendCallbacks",
+    "XP_BACKEND_ABI_VERSION",
+]
+# sf_core's other c_api modules are out of scope for this header.
+exclude = [
+    "sf_core_init_python",
+    "sf_core_init_dotnet",
+    "sf_core_api_call_proto",
+    "sf_core_api_call_proto_async",
+    "sf_core_api_cancel",
+    "sf_core_free_buffer",
+    "sf_core_perf_enabled",
+    "sf_core_get_perf_data",
+    "sf_core_reset_perf_metrics",
+    "sf_core_log_event",
+]
+
+[fn]
+args = "horizontal"
+
+[enum]
+prefix_with_name = true

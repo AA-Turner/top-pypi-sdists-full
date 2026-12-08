@@ -24,7 +24,7 @@ from dreamscale.model_names import public_model
 # Shared endpoints: fixed per model on the server, which ignores keep-warm for them. Franka's
 # DROID models get a GPU per session. And base weights also served from a shared pool, to
 # organizations with access (unreleased; their deployments still get their own GPU). Both from
-# the catalog (dreamscale_transport.catalog, ``client.shared``).
+# the client catalog (``client.shared``).
 SHARED_MODELS = frozenset(e.id for e in catalog.CATALOG if e.client.shared == "pool")
 SHARED_BASE_MODELS = frozenset(e.id for e in catalog.CATALOG if e.client.shared == "base")
 # What a /v1/models `state` means to someone choosing a model: (label, tables kind). Cold is

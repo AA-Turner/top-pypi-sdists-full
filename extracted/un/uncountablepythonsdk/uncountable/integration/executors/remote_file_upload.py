@@ -18,6 +18,7 @@ from pkgs.filesystem_utils import (
     S3Session,
     SFTPSession,
 )
+from pkgs.keyword_detection import run_keyword_detection
 from uncountable.core.file_upload import DataFileUpload, FileUpload
 from uncountable.integration.job import JobArguments
 from uncountable.integration.secret_retrieval import retrieve_secret
@@ -41,20 +42,13 @@ def _get_extension(filename: str) -> str | None:
     return ext.strip().lower()
 
 
-def _run_keyword_detection(data: io.BytesIO, keyword: str) -> bool:
-    try:
-        text = io.TextIOWrapper(data, encoding="utf-8")
-        for line in text:
-            if (
-                keyword in line
-                or re.search(keyword, line, flags=re.IGNORECASE) is not None
-            ):
-                return True
-        return False
-    except re.error:
-        return False
-    except UnicodeError:
-        return False
+def _run_keyword_detection(data: io.BytesIO, keyword: str, *, filename: str) -> bool:
+    text = io.TextIOWrapper(data, encoding="utf-8")
+    return run_keyword_detection(
+        lines=([line.rstrip("\r\n")] for line in text),
+        keyword=keyword,
+        filename=filename,
+    )
 
 
 def _filter_files_by_keyword(
@@ -75,7 +69,11 @@ def _filter_files_by_keyword(
                 "keyword detection is only supported for csv, txt files"
             )
 
-        if _run_keyword_detection(file.file_IO, remote_directory.detection_keyword):
+        if _run_keyword_detection(
+            file.file_IO,
+            remote_directory.detection_keyword,
+            filename=file.filename,
+        ):
             filtered_files.append(file)
 
     return filtered_files

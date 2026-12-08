@@ -2,41 +2,16 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
-import logging
-import math
-import re
-from typing import Any
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from azure.core.exceptions import AzureError
 
-from azure.containerapps.sandbox._helpers import SDK_MONIKER, _validate_segment
+from azure.containerapps.sandbox._url_helpers import _sandbox_url
+from azure.containerapps.sandbox._websocket_helpers import _validate_timeout
 
 
 class PortForwardError(AzureError):
     """The WebSocket upgrade, TCP handshake, or port-forward stream failed."""
-
-
-# WebSocket debug logs include the Authorization header and tunneled payloads.
-# Keep this logger private rather than changing application logging settings.
-_WIRE_LOGGER = logging.Logger(__name__, level=logging.CRITICAL + 1)
-_WIRE_LOGGER.disabled = True
-_WIRE_LOGGER.propagate = False
-
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x20\x7f]")
-_DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-
-
-def _validate_timeout(value: float, name: str) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
-    ):
-        raise ValueError(f"{name} must be a positive finite number of seconds.")
 
 
 def _port_forward_url(
@@ -62,90 +37,10 @@ def _port_forward_url(
         (close_timeout, "close_timeout"),
     ):
         _validate_timeout(value, name)
-
-    if not isinstance(endpoint, str) or _CONTROL_CHARACTERS.search(endpoint) or "\\" in endpoint:
-        raise ValueError("endpoint must be a valid HTTPS management endpoint.")
-    try:
-        parsed = urlsplit(endpoint)
-        hostname = parsed.hostname
-        endpoint_port = parsed.port
-    except ValueError as exc:
-        raise ValueError("endpoint must be a valid HTTPS management endpoint.") from exc
-    if (
-        parsed.scheme != "https"
-        or not hostname
-        or hostname.rstrip(".") == "management.azure.com"
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.path not in ("", "/")
-        or "?" in endpoint
-        or "#" in endpoint
-        or (endpoint_port is not None and not 1 <= endpoint_port <= 65535)
-        or parsed.netloc.endswith(":")
-    ):
-        raise ValueError(
-            "endpoint must be an HTTPS data-plane origin (not management.azure.com) "
-            "without credentials, path, query, or fragment."
-        )
-    if ":" in hostname:
-        if not re.fullmatch(r"\[[0-9A-Fa-f:.]+\](?::[0-9]+)?", parsed.netloc):
-            raise ValueError("endpoint contains an invalid host.")
-        try:
-            ipaddress.IPv6Address(hostname)
-        except ValueError as exc:
-            raise ValueError("endpoint contains an invalid host.") from exc
-    elif len(hostname) > 253 or any(
-        not _DNS_LABEL.fullmatch(label) for label in hostname.rstrip(".").split(".")
-    ):
-        raise ValueError("endpoint contains an invalid host.")
-
-    segments: list[str] = []
-    for segment, name in (
-        (subscription_id, "subscription_id"),
-        (resource_group, "resource_group"),
-        (sandbox_group, "sandbox_group"),
-        (sandbox_id, "sandbox_id"),
-    ):
-        if (
-            not isinstance(segment, str)
-            or segment == "."
-            or "%" in segment
-            or any(ord(character) < 32 or ord(character) == 127 for character in segment)
-        ):
-            raise ValueError(f"Invalid {name}: expected a safe URL path segment.")
-        _validate_segment(segment, name)
-        segments.append(quote(segment, safe=""))
-    if not isinstance(api_version, str) or not api_version:
-        raise ValueError("api_version must be a nonempty string.")
-    if container_name is not None and not isinstance(container_name, str):
-        raise ValueError("container_name must be a string or None.")
-    query = {"api-version": api_version}
-    if container_name is not None:
-        query["containerName"] = container_name
-    subscription, resource, group, sandbox = segments
-    path = (
-        f"/subscriptions/{subscription}/resourceGroups/{resource}"
-        f"/sandboxGroups/{group}/sandboxes/{sandbox}/portforward/stream"
-    )
-    return urlunsplit(("wss", parsed.netloc, path, urlencode(query, quote_via=quote), ""))
-
-
-def _connection_options(
-    token: str,
-    *,
-    connect_timeout: float,
-    close_timeout: float,
-) -> dict[str, Any]:
-    return {
-        "additional_headers": {"Authorization": f"Bearer {token}"},
-        "user_agent_header": SDK_MONIKER,
-        "open_timeout": connect_timeout,
-        "close_timeout": close_timeout,
-        "compression": None,
-        "max_size": 1024 * 1024,
-        "max_queue": 16,
-        "logger": _WIRE_LOGGER,
-    }
+    return _sandbox_url(
+        endpoint, subscription_id, resource_group, sandbox_group, sandbox_id,
+        api_version, "portforward/stream", container_name,
+    ).replace("https://", "wss://", 1)
 
 
 def _start_message(port: int) -> str:

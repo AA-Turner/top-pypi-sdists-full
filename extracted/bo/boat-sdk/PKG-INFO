@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: boat_sdk
-Version: 1.15.1
+Version: 1.16.1
 Summary: Boat Public API v1
 Home-page: https://docs.boat.dev/sdks/overview
 Author: OpenAPI Generator community
@@ -19,6 +19,9 @@ Requires-Dist: urllib3<3.0.0,>=2.1.0
 Requires-Dist: python-dateutil>=2.8.2
 Requires-Dist: pydantic>=2.11
 Requires-Dist: typing-extensions>=4.7.1
+Provides-Extra: async
+Requires-Dist: aiohttp>=3.8.4; extra == "async"
+Requires-Dist: aiohttp-retry>=2.8.3; extra == "async"
 Dynamic: author
 Dynamic: home-page
 Dynamic: license-file

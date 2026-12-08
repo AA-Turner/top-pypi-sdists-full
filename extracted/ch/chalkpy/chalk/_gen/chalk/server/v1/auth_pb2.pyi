@@ -537,6 +537,7 @@ class GetTokenResponse(_message.Message):
         "environment_id_to_name",
         "environment_id_to_authority",
         "service_prefixes",
+        "cluster_id_to_authority",
     )
     class EnginesEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -578,6 +579,14 @@ class GetTokenResponse(_message.Message):
         value: str
         def __init__(self, key: _Optional[int] = ..., value: _Optional[str] = ...) -> None: ...
 
+    class ClusterIdToAuthorityEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
     ACCESS_TOKEN_FIELD_NUMBER: _ClassVar[int]
     TOKEN_TYPE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
@@ -589,6 +598,7 @@ class GetTokenResponse(_message.Message):
     ENVIRONMENT_ID_TO_NAME_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_ID_TO_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     SERVICE_PREFIXES_FIELD_NUMBER: _ClassVar[int]
+    CLUSTER_ID_TO_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     access_token: str
     token_type: str
     expires_in: int
@@ -600,6 +610,7 @@ class GetTokenResponse(_message.Message):
     environment_id_to_name: _containers.ScalarMap[str, str]
     environment_id_to_authority: _containers.ScalarMap[str, str]
     service_prefixes: _containers.ScalarMap[int, str]
+    cluster_id_to_authority: _containers.ScalarMap[str, str]
     def __init__(
         self,
         access_token: _Optional[str] = ...,
@@ -613,6 +624,7 @@ class GetTokenResponse(_message.Message):
         environment_id_to_name: _Optional[_Mapping[str, str]] = ...,
         environment_id_to_authority: _Optional[_Mapping[str, str]] = ...,
         service_prefixes: _Optional[_Mapping[int, str]] = ...,
+        cluster_id_to_authority: _Optional[_Mapping[str, str]] = ...,
     ) -> None: ...
 
 class UpdateLinkSessionRequest(_message.Message):

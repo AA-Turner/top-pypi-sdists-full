@@ -109,7 +109,8 @@ class RunReadsMixin:
         run_type: str | None = None,
         hidden: bool | None = None,
         email_alerts: bool | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """PATCH /v1/runs/{id} — amend a run's authored fields, status, type or flags.
 
         ``expected_name`` makes a ``name`` write a compare-and-set: the name read before it, so a rename
@@ -117,10 +118,13 @@ class RunReadsMixin:
         being applied to the run its launcher opened (a ``probe exec`` join), so the name goes out like a
         create-time one: undeclared and kept, unless Probe composed it (``agent_session.ComposedName``).
 
-        ``status`` CORRECTS the run's recorded status and sends nothing else: no
-        ``ended_at``, no ``started_at``, no ``write_epoch``, so the run's start,
-        end and duration stay exactly as recorded. Closing a run you are running
-        is ``Run.finish`` (``probe run end``), which stamps the end time.
+        ``status`` CORRECTS the run's recorded status: no ``started_at``, no
+        ``write_epoch``, and a finished status re-sends the run's recorded
+        ``ended_at`` (now, if it has none), so the run's start, end and duration
+        stay as recorded and the server takes the correction over a close it keeps
+        for the run's data (I15d), which only a launcher's finalizer, naming no
+        end, never replaces. Closing a run you are running is ``Run.finish``
+        (``probe run end``), which stamps the end time.
 
         0220: a run carries no authored document -- see ``update_project`` and
         ``update_experiment``, whose ``document`` is the Overview page's marked
@@ -140,7 +144,10 @@ class RunReadsMixin:
         ``hidden`` keeps the run out of the dashboard's run lists; ``email_alerts=False`` emails no one about it
         (its agent still hears). Neither counts as activity: the run's ``updated_at`` stays put (0586).
 
-        Omitting a field leaves it alone; passing ``""`` for ``notes`` clears it."""
+        Omitting a field leaves it alone; passing ``""`` for ``notes`` clears it.
+
+        ``can_queue``: a send Probe did not answer (unreachable, a 5xx) is queued under the client's own rules
+        (`Client.write`) and None returned, instead of raising (outbox T9.12)."""
         body = {
             key: value
             for key, value in {
@@ -158,6 +165,10 @@ class RunReadsMixin:
             raise ValueError(
                 "update_run needs at least one of name/description/notes/status/run_type/hidden/email_alerts"
             )
+        if status in ("completed", "failed", "canceled", "crashed"):
+            from ....run.metrics.values import _now
+
+            body["ended_at"] = (self.get_run(run_id) or {}).get("ended_at") or _now()
         # AFTER the emptiness check, deliberately. `authored_by` declares who
         # wrote the OTHER fields; on its own it declares authorship of nothing,
         # and letting it satisfy "at least one field to set" would turn a
@@ -166,14 +177,15 @@ class RunReadsMixin:
             body["expected_name"] = expected_name
         if expected_name is not None and set(body) == {"name", "expected_name"}:
             # The script's own name alone, like a create-time name; a description or note beside it is not.
-            # `composed`: a placeholder lands only on a placeholder; a name an agent or person chose is kept (409).
-            if authored_by is None and isinstance(name, agent_session.ComposedName):
-                authored_by = agent_session.AUTHORSHIP_COMPOSED
-            _put_authorship(body, authored_by, is_new_run_name=True)
+            body = make_script_name_patch(str(name), expected_name, authored_by)
         else:
             _put_authorship(body, authored_by)
-        row = self.transport.patch(path_for(WriteOp.RUN_PATCH, run_id), body)
-        self._warn_if_notes_dropped(notes, row, "runs")
+        if can_queue:
+            row = self.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body)
+        else:
+            row = self.transport.patch(path_for(WriteOp.RUN_PATCH, run_id), body)
+        if row is not None:
+            self._warn_if_notes_dropped(notes, row, "runs")
         return row
 
     def run_bundle(
@@ -277,4 +289,18 @@ class RunReadsMixin:
             "DELETE", f"/v1/runs/{run_id}", params={"dry_run": "true"}, idempotent=True
         )
         return resp.json() if resp.content else None
+def make_script_name_patch(name: str, expected_name: str | None, authored_by: str | None) -> dict:
+    """The body that names a joined run after its script's ``probe.init(name=...)``: a compare-and-set on
+    ``expected_name``, and undeclared and kept like a create-time name. `composed`: a placeholder lands only on a
+    placeholder; a name an agent or person chose is kept (409). ``expected_name`` None: no name to compare with
+    (a deferred run's server-minted name, queued right behind its create)."""
+    body: dict = {"name": name}
+    if expected_name is not None:
+        body["expected_name"] = expected_name
+    if authored_by is None and isinstance(name, agent_session.ComposedName):
+        authored_by = agent_session.AUTHORSHIP_COMPOSED
+    _put_authorship(body, authored_by, is_new_run_name=True)
+    return body
+
+
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first

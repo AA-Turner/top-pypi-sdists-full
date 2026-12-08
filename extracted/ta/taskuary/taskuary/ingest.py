@@ -2462,6 +2462,7 @@ def reach_why(store, tid, msg: dict, mid, follow: dict | None, kind: str, own: b
     # ...nor a line that reads as steering an AI (the owner, 2026-10-28): it waits for the owner's press
     if not own and (d := danger(store, msg, mid, follow)): return f'it reads as an attempt to steer an AI ({d})'
     if lack or (own and live) or vouched: return lack
+    msg = {**msg, 'task_id': tid}             # ...his Trust on this task covers its sender's next line here (senders.known)
     ok, why = senders.known(store, msg, exclude_mid=mid, deep=True) if live else auto_start_ok(store, msg, mid, kind, own=own)
     return '' if ok else str(why)
 
@@ -3466,7 +3467,9 @@ def task_from_message(store, mid: int, actor: str = 'owner', kind: str = 'coding
                              **({'Assignee': assignee} if assignee else {})}, actor)
     store.arrive(mid, tid, 'routed', decided=True)       # the owner's own hand
     # ...and the message he put to work is vouched for by that press: its words are the task's to work, never held behind its sender's Trust
-    if actor in OWNER_ACTORS: store.update_task(tid, {'TrustedThrough': int(mid)}, actor)
+    if actor in OWNER_ACTORS:
+        from .senders import hand_over
+        hand_over(store, tid, [mid], actor)
     # what was said about THIS message before it was work travels with it (operations.py, PW-133)
     from . import operations
     operations.link_discussion(store, tid, [mid])

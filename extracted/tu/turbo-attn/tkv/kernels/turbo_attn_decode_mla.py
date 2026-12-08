@@ -105,7 +105,8 @@ torch::Tensor tq_decode_splitk_mtp_mla(
     int num_splits, c10::optional<torch::Tensor> out_opt,
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt);
+    c10::optional<torch::Tensor> attn_sink_opt,
+    c10::optional<torch::Tensor> window_span_opt);
 """.strip()
 
 
@@ -359,6 +360,7 @@ def _mla_defines(
     single_stage: bool = False,
     wide: bool = False,
     streamk: bool = False,
+    window_span: bool = False,
 ) -> dict:
     if streamk:
         sg, ss, sb, sm, sw, sx, sn = streamk_shape(block_m, gqa_ratio)
@@ -399,6 +401,8 @@ def _mla_defines(
         **({} if streamk else latent_mma_defines(block_m, single_stage=single_stage and not wide)),
         **({"TQ_MLA_WIDE": 1} if wide else {}),
         **sk,
+        # Only a span build names it, so every other build's text is unchanged.
+        **({"TQ_WINDOW_SPAN": 1} if window_span else {}),
     }
 
 
@@ -421,6 +425,7 @@ def mla_cache_name(
     single_stage: bool = False,
     wide: bool = False,
     streamk: bool = False,
+    window_span: bool = False,
 ) -> str:
     "Return the on-disk module name for an MLA split-K variant."
     rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
@@ -439,7 +444,7 @@ def mla_cache_name(
     return (
         f"tkv_unified_splitk_mla_g{gqa_ratio}_v{vec_size}_r{int(rope_head_dim)}"
         f"_k{k_bit_width}_m{block_m}_rng{rng_tag}{lse_tag}"
-        f"_gms1_mw8_tt{int(tile_tokens)}{body}_v2"
+        f"_gms1_mw8_tt{int(tile_tokens)}{body}{'_ws1' if window_span else ''}_v2"
     )
 
 
@@ -470,6 +475,7 @@ def _get_mla_module(
     single_stage: bool = False,
     wide: bool = False,
     streamk: bool = False,
+    window_span: bool = False,
 ):
     "Compile or retrieve an MLA split-K kernel module."
     # Not a build axis (meta ABI 5): the launch takes the LSE form its lse_out asks for.
@@ -492,6 +498,7 @@ def _get_mla_module(
         latent_mma_tag(block_m, single_stage=single_stage),
         bool(wide),
         streamk_shape(block_m, gqa_ratio) if streamk else None,
+        bool(window_span),
     )
     return builder(
         **device,
@@ -512,6 +519,7 @@ def _get_mla_module(
             single_stage=single_stage,
             wide=wide,
             streamk=streamk,
+            window_span=window_span,
         ),
         defines=_mla_defines(
             gqa_ratio=gqa_ratio,
@@ -525,6 +533,7 @@ def _get_mla_module(
             single_stage=single_stage,
             wide=wide,
             streamk=streamk,
+            window_span=window_span,
         ),
         cache_dict=_mla_mtp_module_cache if mtp else _mla_module_cache,
         key=key,
@@ -878,6 +887,7 @@ def _mla_streamk_decode(
     lse_out,
     gqa_ratio,
     page_metadata,
+    window_span=None,
 ):
     """The stream-K body: one persistent launch, its combine fused (no reduce).
     ``ctas`` caps the grid (None: every resident CTA of the device). Rank-4 Q
@@ -909,6 +919,7 @@ def _mla_streamk_decode(
         emit_lse=lse_out is not None,
         streamk=True,
         **({"block_m": int(block_m)} if block_m > 1 else {}),
+        **({"window_span": True} if window_span is not None else {}),
     )
     args = (
         _pack_q(q_nope, q_rope),
@@ -931,7 +942,7 @@ def _mla_streamk_decode(
         sink_t,
     )
     if block_m > 1:
-        return mod.tq_decode_splitk_mtp_mla(*args)
+        return mod.tq_decode_splitk_mtp_mla(*args, window_span)
     return mod.tq_decode_unified_splitk_mla(*args, 1, 0)
 
 
@@ -956,11 +967,33 @@ def tq_mla_batch_mtp_decode(
     max_seq_len: int | None = None,
     page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
     body: str | None = None,
+    window_span: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Run batched MLA multi-token prediction decode. ``body="streamk"`` runs the
     rows through the stream-K body as packed (row, head) columns; ``num_splits``
-    then caps its grid (None: every resident CTA)."""
+    then caps its grid (None: every resident CTA).
+
+    ``window_span`` [N, 2] int32 (offset, count): under sequence-sharded KV, the
+    verify-window offsets ``[o, o + n)`` of the last ``block_m`` positions this
+    rank holds, at the end of its position-ordered keys. Row r then sees
+    ``clamp(seq_len - o - n + 1 + r, seq_len - n, seq_len)`` local keys; (0, M)
+    is the unsharded bound and (0, 0) every local key. Every MLA verify body
+    (stream-K, latent tensor-core, SIMT split-K) serves it from a build of its
+    own (TQ_WINDOW_SPAN); None launches exactly the build it always did."""
     assert body in (None, "streamk"), f"unknown body {body!r}"
+    if window_span is not None:
+        if sliding_window > 0:
+            raise ValueError("window_span does not compose with sliding_window > 0")
+        if (
+            window_span.dtype != torch.int32
+            or window_span.shape != (q_nope.shape[0], 2)
+            or window_span.device != q_nope.device
+        ):
+            raise ValueError(
+                f"window_span must be int32 [{q_nope.shape[0]}, 2] on {q_nope.device}, got "
+                f"{window_span.dtype} {tuple(window_span.shape)} on {window_span.device}"
+            )
+        window_span = window_span.contiguous()
     if body is None and num_splits is None and tile_tokens is None and gqa_ratio is None:
         # Unfixed rows take the stream-K body wherever it serves them.
         d_nope_, d_rope_ = q_nope.shape[-1], q_rope.shape[-1]
@@ -1016,6 +1049,7 @@ def tq_mla_batch_mtp_decode(
             lse_out=lse_out,
             gqa_ratio=g,
             page_metadata=page_metadata,
+            window_span=window_span,
         )
     g = int(gqa_ratio) if gqa_ratio is not None else default_mla_mtp_gqa_ratio(H, vec_size, block_m)
     assert H % g == 0, f"num_heads {H} not divisible by gqa_ratio {g}"
@@ -1041,6 +1075,7 @@ def tq_mla_batch_mtp_decode(
         range_policy=_RANGE_SWA if sliding_window > 0 else _RANGE_FULL,
         emit_lse=lse_out is not None,
         block_m=int(block_m),
+        window_span=window_span is not None,
     )
     _note_route("verify rows", "split-K", rows=block_m, heads=H, gqa=g, splits=num_splits, tile=tt)
     return mod.tq_decode_splitk_mtp_mla(
@@ -1062,6 +1097,7 @@ def tq_mla_batch_mtp_decode(
         int(sliding_window),
         lse_out,
         sink_t,
+        window_span,
     )
 
 

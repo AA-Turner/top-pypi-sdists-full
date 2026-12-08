@@ -1,6 +1,6 @@
 [project]
 name = "dlthub"
-version = "0.33.0"
+version = "0.33.1"
 description = "dlthub is a commercial extension to dlt"
 requires-python = ">=3.10,<3.15"
 authors = [
@@ -37,7 +37,7 @@ keywords = [ "etl" ]
 dbt = [
     "jinja2>=3.1.2",
     "pydantic>2,<2.12",
-    "dbt-core>=1.9,<1.12",
+    "dbt-core>=1.9,<2",
 ]
 cache = [
   "duckdb>0.9",

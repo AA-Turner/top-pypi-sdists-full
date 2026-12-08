@@ -53,7 +53,7 @@ impl StatsigGlobal {
         log_d!(TAG, "Resetting StatsigGlobal");
         let previous = ptr.swap(Arc::new(StatsigGlobal::new()));
         #[cfg(not(feature = "custom_network_provider"))]
-        crate::networking::providers::reset_event_upload_transport(&previous);
+        crate::networking::providers::reset_pooled_transport(&previous);
         // Release cached clients before dropping their runtime, including before a planned fork.
         drop(previous);
     }

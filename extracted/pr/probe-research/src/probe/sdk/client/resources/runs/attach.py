@@ -19,8 +19,12 @@ from .... import errors
 from ....run.run import Run  # noqa: E402
 from probe.sdk.client.resources.projects.experiment_locator import _walks_once
 
-#: How often a no-request attach asks again whether the server takes leases, while it cannot answer (N2).
+#: How often a no-request attach asks again whether the server takes leases, while it cannot answer (N2): the
+#: first wait, doubled after each unanswered ask up to `LEASE_ASK_MAX_SECONDS`, each drawn at random from its upper
+#: half. A thousand ranks waiting on a deferred create that has not landed ask ~17 times a second at the cap, not
+#: 200 (review of #6827).
 LEASE_ASK_SECONDS = 5.0
+LEASE_ASK_MAX_SECONDS = 60.0
 
 
 class RunAttachMixin:
@@ -178,16 +182,20 @@ class RunAttachMixin:
                 handle._resume_via_attach = armed_by_attach
         return handle
 
-    def attach_run_without_request(self, run_id: str, *, write_epoch: int | None = None) -> Run:
+    def attach_run_without_request(
+        self, run_id: str, *, write_epoch: int | None = None, writer: dict | None = None
+    ) -> Run:
         """A producer's `rank` handle on ``run_id`` that sends nothing now (N2): its writes journal however slow or
         down the server is. What `attach_run` asks first (whether the server takes leases, the lease's first beat)
-        runs on a thread of its own, which then starts the beat."""
+        runs on a thread of its own, which then starts the beat. ``writer``: a torch rank's own lease (T9.8, A16),
+        which beats only on a server that takes leases. ``run_id`` may be a deferred run's `local:<key>`: the
+        thread first waits for Probe to name its id (`GET /v1/runs/by-creation-key/{key}`, E8)."""
         self._mark_run_process()
         data = {"id": run_id} if write_epoch is None else {"id": run_id, "write_epoch": int(write_epoch)}
-        session_id = str(uuid.uuid4())
+        session_id = str(writer["session_id"]) if writer is not None else str(uuid.uuid4())
         handle = self._wrap_run(data, heartbeat=True, attached=True, session_id=session_id, should_start_beat=False)
         handle._sends_terminal_status = False  # a producer's close is its lease release, never a status
-        registration = threading.Thread(target=_register_lease, args=(self, weakref.ref(handle), session_id),
+        registration = threading.Thread(target=_register_lease, args=(self, weakref.ref(handle), session_id, writer),
                                         name=f"probe-producer-lease-{run_id[:8]}", daemon=True)
         handle._lease_registration = registration  # a close can wait on it (`samples.producer.wait_for_lease`)
         registration.start()
@@ -347,33 +355,58 @@ class RunAttachMixin:
         )
 
 
-def _register_lease(client, handle_ref: weakref.ref, session_id: str) -> None:
+def _register_lease(client, handle_ref: weakref.ref, session_id: str, writer: dict | None = None) -> None:
     """Ask whether the server takes leases until it answers (a failed ask is no answer: a run-level beat on a leases
-    run flips it to legacy for good), register the producer's lease, then start its beat. Stops once the handle
-    closed or is gone."""
+    run flips it to legacy for good), register the producer's lease (or a rank's ``writer``), then start its beat.
+    A deferred run's `local:<key>` is first exchanged for the id its create got. A rank on a server without leases
+    never beats: from every rank a run-level beat would keep the run alive after rank 0 is gone. Stops once the
+    handle closed or is gone."""
+    wait = LEASE_ASK_SECONDS
     while True:
         handle = handle_ref()
         if handle is None or getattr(handle, "_closed_status", None) is not None:
             return
         try:
+            if str(handle.id).startswith(LOCAL_RUN_PREFIX):
+                _bind_created_run(client, handle)
             is_leased = client.supports_feature(_LEASES_FEATURE)
             break
         except Exception:  # noqa: BLE001 -- no answer yet: ask again
             del handle
-            time.sleep(LEASE_ASK_SECONDS)
+            time.sleep(get_lease_ask_wait(wait))
+            wait = min(wait * 2, LEASE_ASK_MAX_SECONDS)
     if getattr(handle, "_closed_status", None) is not None:
         return  # closed while it asked: a lease registered now would outlive its writer
     if is_leased:
-        lease = _writer_lease("rank", session_id)
-        lease.pop("world_size", None)  # a producer is no torch rank (review C4)
+        lease = writer
+        if lease is None:
+            lease = _writer_lease("rank", session_id)
+            lease.pop("world_size", None)  # a producer is no torch rank (review C4)
         handle._lease = lease
         try:
             handle._note_lease_answer(client.beat_writer(
                 handle.id, session_id, {**lease, "write_epoch": handle.write_epoch or 1, "attached": True}))
         except Exception:  # noqa: BLE001 -- the beat loop's next beat registers it
             pass
-    if getattr(handle, "_closed_status", None) is None:
+    if getattr(handle, "_closed_status", None) is None and (is_leased or writer is None):
         handle.start_heartbeat(attached=True)
+
+
+def get_lease_ask_wait(wait: float) -> float:
+    """The pause before the next ask: ``wait`` with jitter (its upper half), so ranks started together spread."""
+    return random.uniform(wait / 2, wait)
+
+
+#: A deferred run's id until its create lands (`probe.sdk.delivery.offline.LOCAL_PREFIX`).
+LOCAL_RUN_PREFIX = "local:"
+
+
+def _bind_created_run(client, handle) -> None:
+    """Point ``handle`` at the run its `local:<key>` create made, once Probe names it; raises until then. Writes
+    queued under the key are bound by the drain (`bind_local_refs`); later ones go to the id."""
+    key = str(handle.id)[len(LOCAL_RUN_PREFIX):]
+    found = client.transport.get(f"/v1/runs/by-creation-key/{key}")
+    handle._data = {**handle._data, "id": str(found["id"])}
 
 
 def _is_rank_writer(lease: dict | None, is_attached: bool, row: dict, client) -> bool:

@@ -124,6 +124,24 @@ def is_external_outage(exc: BaseException) -> bool:
     return False
 
 
+def is_search_timeout(exc: BaseException) -> bool:
+    """Say whether serve answered a trace search with its own time limit.
+
+    ``POST /api/v1/traces/search`` answers a search that runs past its budget
+    with 422 and ``error_code`` ``search_timed_out``. After a stress run that
+    is the same staging latency a read timeout shows, surfaced by serve
+    instead of the client. It is not an external outage, so
+    ``is_external_outage`` does not count it. A caller that tolerates a slow
+    search checks it on its own. Every other 422 stays a failure."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 422:
+        return False
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error_code") == "search_timed_out"
+
+
 @contextmanager
 def skip_if_slower_than(seconds: int, what: str) -> Generator[None]:
     """Skip (don't fail) when ``what`` runs past ``seconds``.

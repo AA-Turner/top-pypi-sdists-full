@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
 from copy import deepcopy
 from threading import RLock
 from typing import Any, Dict, List, Optional, Union
 
-from ovos_spec_tools.message import DEFAULT_SESSION_ID, _freeze
+from ovos_spec_tools.message import DEFAULT_SESSION_ID, _freeze, _loads_finite
 
 __all__ = [
     "Session",
@@ -109,6 +110,13 @@ class MalformedSession(ValueError):
     """
 
 
+def _is_finite_number(value: Any) -> bool:
+    """True for an ``int`` or ``float`` that a finite float can hold; a ``bool`` is not a number on the wire."""
+    # a comparison, because math.isfinite raises on an int too large for a float
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and abs(value) <= sys.float_info.max)
+
+
 def _wire_type(value: Any) -> str:
     """The JSON type name of ``value``, for the §2 warning that names the wire type received."""
     if value is None:
@@ -157,17 +165,16 @@ def parse_session_payload(
 ) -> Dict[str, Any]:
     """The dict that a §5 carrier encodes.
 
+    Text and bytes must be finite JSON: ``NaN``, ``Infinity``, ``-Infinity``,
+    a number that overflows to infinity and bytes that are not UTF-8 are
+    rejected. A parsed dict is not checked for numbers.
+
     Raises MalformedSession for JSON that does not parse and for a root that
     is not an object.
     """
-    if isinstance(payload, (bytes, bytearray)):
-        payload = payload.decode("utf-8")
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except json.JSONDecodeError as exc:
-            raise MalformedSession(
-                f"session payload is not valid JSON: {exc}") from exc
+    if isinstance(payload, (str, bytes, bytearray)):
+        payload = _loads_finite(payload, MalformedSession,
+                                "session payload", "§5")
     if not isinstance(payload, dict):
         raise MalformedSession(
             "session must be a JSON object (§2 / §5)")
@@ -462,6 +469,9 @@ class Session:
             if not isinstance(skill_id, str):
                 raise MalformedSession(
                     "handler skill_id must be a string (§2)")
+            if not _is_finite_number(activated_at):
+                raise MalformedSession(
+                    "handler activated_at must be a finite number (CONVERSE-1 §2.1)")
             if skill_id in seen:
                 continue
             seen.add(skill_id)
@@ -475,10 +485,16 @@ class Session:
         if not isinstance(response_mode, dict):
             return None
         skill_id = response_mode.get("skill_id")
+        if skill_id is not None and not isinstance(skill_id, str):
+            raise MalformedSession(
+                "response_mode skill_id must be a string (CONVERSE-1 §2.2)")
         if not skill_id:
             return None
-        return {"skill_id": skill_id,
-                "expires_at": response_mode.get("expires_at", -1)}
+        expires_at = response_mode.get("expires_at", -1)
+        if not _is_finite_number(expires_at):
+            raise MalformedSession(
+                "response_mode expires_at must be a finite number (CONVERSE-1 §2.2)")
+        return {"skill_id": skill_id, "expires_at": expires_at}
 
     @staticmethod
     def _promote_handler(handlers: List[Dict[str, Any]], skill_id: str,

@@ -219,13 +219,18 @@ class GraphFetchOptions(_message.Message):
     ) -> None: ...
 
 class GetGraphRequest(_message.Message):
-    __slots__ = ("deployment_id", "fetch_options")
+    __slots__ = ("deployment_id", "fetch_options", "read_mask")
     DEPLOYMENT_ID_FIELD_NUMBER: _ClassVar[int]
     FETCH_OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    READ_MASK_FIELD_NUMBER: _ClassVar[int]
     deployment_id: str
     fetch_options: GraphFetchOptions
+    read_mask: _field_mask_pb2.FieldMask
     def __init__(
-        self, deployment_id: _Optional[str] = ..., fetch_options: _Optional[_Union[GraphFetchOptions, _Mapping]] = ...
+        self,
+        deployment_id: _Optional[str] = ...,
+        fetch_options: _Optional[_Union[GraphFetchOptions, _Mapping]] = ...,
+        read_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...,
     ) -> None: ...
 
 class GetGraphResponse(_message.Message):

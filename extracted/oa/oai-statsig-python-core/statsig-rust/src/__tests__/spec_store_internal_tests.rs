@@ -542,6 +542,7 @@ fn semantic_snapshot_updates_replace_live_target_app_index_but_cursor_updates_re
     store.specs_cursor_update_apply(
         first.lcut() + 1,
         "cursor-only-checksum".to_string(),
+        first.field_checksums,
         SpecsSource::Network,
         None,
     );

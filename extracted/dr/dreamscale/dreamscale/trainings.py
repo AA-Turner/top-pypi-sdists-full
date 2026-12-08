@@ -197,8 +197,7 @@ def default_name(source: DatasetSource) -> str:
 IMAGE_PREFIX = "observation.images."
 # The camera roles a mapping may name: the shared vocabulary (dreamscale_core.training_data
 # role_kind: three roles, then extra scene and wrist roles numbered from 1; test_trainings keeps
-# the two equal), here so the SDK needs no newer transport release. The server checks which of
-# them the run's base takes.
+# the two equal). The server checks which of them the run's base takes.
 _ROLE = re.compile(r"base|left_wrist|right_wrist|extra_(scene|wrist)_[1-9][0-9]*")
 
 

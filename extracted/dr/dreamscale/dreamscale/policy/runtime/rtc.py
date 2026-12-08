@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from math import ceil, floor, isfinite
 from typing import Any, Literal
 
+from dreamscale_core.optimization import (
+    DYNAMIC_FULL_HORIZON_RTC_CONTRACT as DYNAMIC_FULL_HORIZON_RTC_CONTRACT_ID,
+)
+from dreamscale_core.optimization import (
+    LATE_BOUND_PREFIX_RTC_CONTRACT as LATE_BOUND_PREFIX_RTC_CONTRACT_ID,
+)
 from dreamscale_transport import RtcRequestContext
 
 from dreamscale.policy.runtime.control import METHOD_O_PROFILES, MethodOProfileName
@@ -18,11 +24,10 @@ RtcDelayEstimatorSource = Literal[
     "runtime_merge_delay",
 ]
 
-DYNAMIC_FULL_HORIZON_RTC_CONTRACT_ID = "dynamic_full_horizon_v1"
+# Both contract ids are the wire contract's canonical constants (dreamscale_core.optimization).
 # Training-time RTC (Isaac 0.5, the MolmoAct2 YAM train-time checkpoint): the client
 # sends its next planned rows and timing; the server decides, when inference starts, how
 # many rows to pin as a hard prefix, capped by its own artifact (Isaac 12, MolmoAct2 15).
-LATE_BOUND_PREFIX_RTC_CONTRACT_ID = "isaac05_late_bound_prefix_v1"
 # The rows a request carries when its deployment declares no cap of its own (the shared
 # models' artifacts pin at most 15); a deployment's cap (late_bound_prefix_rows) replaces it.
 LATE_BOUND_PREFIX_MAX_ROWS = 15

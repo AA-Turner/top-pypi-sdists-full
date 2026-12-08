@@ -3984,7 +3984,10 @@ class ChalkClient:
             Keyword arguments for the workflow function. Values must be
             JSON-serializable.
         workflow_id
-            Idempotency key identifying this run. Defaults to a generated id.
+            The id to start the run under, which `send_workflow_message` and the dashboard
+            address it by. Defaults to a generated id. Only one workflow with a given id
+            runs at a time, so an id derived from the work (an order id, say) starts that
+            work at most once while it runs; the id can be reused once the run closes.
         environment
             The environment under which to run the workflow.
         wait
@@ -4000,6 +4003,11 @@ class ChalkClient:
         Union[WorkflowRunHandle, Any]
             A handle for the started run, or the workflow's return value if
             `wait=True`.
+
+        Raises
+        ------
+        chalk.workflows.WorkflowAlreadyStartedError
+            If a workflow with `workflow_id` is still running.
 
         Examples
         --------
@@ -4055,6 +4063,46 @@ class ChalkClient:
         """
         ...
 
+    def cancel_workflow(
+        self,
+        workflow_id: str,
+        *,
+        run_id: Optional[str] = None,
+        reason: Optional[str] = None,
+        environment: Optional[EnvironmentId] = None,
+    ) -> None:
+        """Cancel a running workflow.
+
+        Returns once the cancellation is recorded. The workflow then receives it at the step
+        it is waiting on (a task, a message, a child) as `asyncio.CancelledError`, which it may
+        catch to clean up, for example in a `finally` block. Its running tasks are cancelled
+        too: an async task gets `asyncio.CancelledError` at its next `await`, and a sync task
+        gets an exception raised in its thread. The run closes as cancelled once those tasks
+        have stopped, and its children are cancelled with it.
+
+        Parameters
+        ----------
+        workflow_id
+            The id of the workflow to cancel.
+        run_id
+            A specific run of the workflow. Defaults to its latest run.
+        reason
+            Why the workflow is cancelled, recorded in its history.
+        environment
+            The environment the workflow runs in.
+
+        Raises
+        ------
+        RuntimeError
+            If the workflow is not running, or the caller may not cancel it.
+
+        Examples
+        --------
+        >>> from chalk.client import ChalkClient
+        >>> ChalkClient().cancel_workflow("order-42", reason="Order withdrawn")
+        """
+        ...
+
     def run_workflow(
         self,
         workflow: WorkflowDefinition,
@@ -4082,7 +4130,8 @@ class ChalkClient:
             Keyword arguments for the workflow function. Values must be
             JSON-serializable.
         workflow_id
-            Idempotency key identifying this run. Defaults to a generated id.
+            The id to start the run under. Defaults to a generated id. Only one workflow
+            with a given id runs at a time; the id can be reused once the run closes.
         environment
             The environment under which to run the workflow.
 
@@ -4090,6 +4139,11 @@ class ChalkClient:
         -------
         Any
             The workflow's return value.
+
+        Raises
+        ------
+        chalk.workflows.WorkflowAlreadyStartedError
+            If a workflow with `workflow_id` is still running.
 
         Examples
         --------

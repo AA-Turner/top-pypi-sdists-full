@@ -207,8 +207,10 @@ class DecodeAttend:
             _warn_invariance_unserved(int(block_m))
         return declined
 
-    def _declines_verify_to_prefill_split(self, block_m: int, *, tree: bool = False) -> bool:
-        "Return whether this verify width is routed to the prefill kernel."
+    def _declines_verify_to_prefill_split(
+        self, block_m: int, *, tree: bool = False, num_seqs: int | None = None
+    ) -> bool:
+        "Return whether this verify width, over ``num_seqs`` sequences, is routed to the prefill kernel."
         core = self._core
         if not tree and _invariance_pins_verify():
             return False
@@ -216,11 +218,12 @@ class DecodeAttend:
             int(block_m) > 1
             and core._prefill_attend is not None
             and _prefill_split_verify_enabled()
-            and (tree or not self.keeps_verify_on_mma(block_m))
+            and (tree or not self.keeps_verify_on_mma(block_m, num_seqs))
         )
 
-    def keeps_verify_on_mma(self, block_m: int) -> bool:
-        """Whether a chain verify of width ``block_m``, which
+    def keeps_verify_on_mma(self, block_m: int, num_seqs: int | None = None) -> bool:
+        """Whether a chain verify of width ``block_m`` over ``num_seqs`` sequences (None: some
+        batch width), which
         ``TKV_MTP_PREFILL_SPLIT`` would hand to the Turbo prefill kernel,
         stays on this kernel's tensor-core verify instead
         (:func:`~tkv.kernels.turbo_attn_decode.verify_mma_keep_decision`: the
@@ -235,16 +238,16 @@ class DecodeAttend:
         core = self._core
         if core is None or core._prefill_attend is None or not _prefill_split_verify_enabled():
             return False
-        keep, why = self._verify_mma_decision(int(block_m))
+        keep, why = self._verify_mma_decision(int(block_m), num_seqs)
         _log_verify_route(core, int(block_m), keep, why)
         return keep
 
-    def _verify_mma_decision(self, block_m: int) -> tuple[bool, str]:
+    def _verify_mma_decision(self, block_m: int, num_seqs: int | None = None) -> tuple[bool, str]:
         from tkv.kernels import turbo_attn_decode as ts
 
         core = self._core
         spec = core.route_spec
-        keep, why = ts.verify_mma_keep_decision(spec, block_m)
+        keep, why = ts.verify_mma_keep_decision(spec, block_m, num_seqs)
         if not keep:
             return False, why
         k_po, k_no, v_po, v_no, k_pd, v_pd = core.layout_offsets
@@ -267,13 +270,15 @@ class DecodeAttend:
             return False, why
         return True, why
 
-    def verify_routes_to_prefill(self, block_m: int, *, tree: bool = False) -> bool:
-        "Return whether this verify chunk is routed to the prefill kernel."
+    def verify_routes_to_prefill(
+        self, block_m: int, *, tree: bool = False, num_seqs: int | None = None
+    ) -> bool:
+        "Return whether this verify chunk, over ``num_seqs`` sequences, is routed to the prefill kernel."
         core = self._core
         if core is None or int(block_m) < 2:
             return False
         return self._declines_high_k_verify(block_m) or self._declines_verify_to_prefill_split(
-            block_m, tree=tree
+            block_m, tree=tree, num_seqs=num_seqs
         )
 
     def __call__(
@@ -361,7 +366,7 @@ class DecodeAttend:
             if (
                 uniform
                 and tokens_per_seq == core._mtp_block_m
-                and self._declines_verify_to_prefill_split(tokens_per_seq)
+                and self._declines_verify_to_prefill_split(tokens_per_seq, num_seqs=num_seqs)
             ):
                 logger.debug(
                     "decode_attend declines MTP verify (block_m=%d) to the Turbo prefill kernel "

@@ -1,9 +1,9 @@
 import importlib
 import inspect
-import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from uncountable.core import environment
 from uncountable.core.client import Client
 from uncountable.integration.telemetry import Logger
 from uncountable.types.job_definition_t import (
@@ -47,11 +47,7 @@ def register_service[ST](cls: ST) -> ST:
 def resolve_service_class(
     service: IntegrationService, profile_metadata: ProfileMetadata
 ) -> type[Service]:
-    service_module_path = ".".join([
-        os.environ["UNC_PROFILES_MODULE"],
-        profile_metadata.name,
-        service.import_path,
-    ])
+    service_module_path = f"{environment.get_profiles_module()}.{profile_metadata.name}.{service.import_path}"
     service_module = importlib.import_module(service_module_path)
     found_services: list[type[Service]] = []
     for _, service_class in inspect.getmembers(service_module, inspect.isclass):

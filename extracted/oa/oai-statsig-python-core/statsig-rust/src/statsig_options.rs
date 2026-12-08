@@ -39,11 +39,10 @@ pub struct StatsigOptions {
     pub disable_remote_telemetry: Option<bool>,
     pub disable_country_lookup: Option<bool>,
     pub disable_network: Option<bool>, // Disable all out-going network including get configs, log_events...
-    /// Controls connection reuse for the built-in HTTP event logging adapter. Explicit `true`
-    /// reuses process-local clients across event upload URLs when their Tokio runtime and
-    /// transport settings match. `false` disables event connection reuse. Unset preserves legacy
-    /// URL-based reuse. The setting is captured when the SDK instance is created and does not
-    /// affect custom providers.
+    /// Explicit `true` pools built-in HTTP event uploads and eligible config polls with
+    /// custom CA or proxy settings by Tokio runtime and transport configuration.
+    /// `false` disables reuse for uploads and ordinary polls. Unset preserves legacy
+    /// URL-based reuse. Recreate the instance to change this setting.
     pub log_event_connection_reuse: Option<bool>,
     /// Prefer HTTP/2 for shared HTTP requests while permitting HTTP/1.1. Disabled by default.
     /// Set true to opt in; otherwise retain the existing transport, including HTTPS ALPN negotiation.

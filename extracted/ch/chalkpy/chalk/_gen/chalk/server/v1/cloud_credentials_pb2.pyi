@@ -33,10 +33,16 @@ class ListCloudCredentialsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class ListCloudCredentialsResponse(_message.Message):
-    __slots__ = ("credentials",)
+    __slots__ = ("credentials", "gcp_management_service_account")
     CREDENTIALS_FIELD_NUMBER: _ClassVar[int]
+    GCP_MANAGEMENT_SERVICE_ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     credentials: _containers.RepeatedCompositeFieldContainer[CloudCredentialsResponse]
-    def __init__(self, credentials: _Optional[_Iterable[_Union[CloudCredentialsResponse, _Mapping]]] = ...) -> None: ...
+    gcp_management_service_account: str
+    def __init__(
+        self,
+        credentials: _Optional[_Iterable[_Union[CloudCredentialsResponse, _Mapping]]] = ...,
+        gcp_management_service_account: _Optional[str] = ...,
+    ) -> None: ...
 
 class CloudCredentialsResponse(_message.Message):
     __slots__ = ("id", "team_id", "name", "kind", "spec", "created_at", "updated_at")

@@ -1,6 +1,11 @@
 """Plotting utilities."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
+import numpy.typing as npt
 
 from ._screws import check_screw_parameters
 from ._transform import check_transform
@@ -12,9 +17,19 @@ from ._transform_operations import (
 )
 
 
+if TYPE_CHECKING:  # pragma: no cover
+    from mpl_toolkits.mplot3d import Axes3D
+
+
 def plot_transform(
-    ax=None, A2B=None, s=1.0, ax_s=1, name=None, strict_check=True, **kwargs
-):
+    ax: Axes3D | None = None,
+    A2B: npt.ArrayLike | None = None,
+    s: float = 1.0,
+    ax_s: float = 1,
+    name: str | None = None,
+    strict_check: bool = True,
+    **kwargs,
+) -> Axes3D:
     """Plot transform.
 
     Parameters
@@ -63,17 +78,17 @@ def plot_transform(
 
 
 def plot_screw(
-    ax=None,
-    q=np.zeros(3),
-    s_axis=np.array([1.0, 0.0, 0.0]),
-    h=1.0,
-    theta=1.0,
-    A2B=None,
-    s=1.0,
-    ax_s=1,
-    alpha=1.0,
+    ax: Axes3D | None = None,
+    q: npt.ArrayLike | None = None,
+    s_axis: npt.ArrayLike | None = None,
+    h: float = 1.0,
+    theta: float = 1.0,
+    A2B: npt.ArrayLike | None = None,
+    s: float = 1.0,
+    ax_s: float = 1,
+    alpha: float = 1.0,
     **kwargs,
-):
+) -> Axes3D:
     """Plot transformation about and along screw axis.
 
     Parameters
@@ -114,6 +129,10 @@ def plot_screw(
     ax : Matplotlib 3d axis
         New or old axis
     """
+    if q is None:
+        q = np.zeros(3)
+    if s_axis is None:
+        s_axis = np.array([1.0, 0.0, 0.0])
     from ..plot_utils import make_3d_axis, Arrow3D
     from ..rotations import (
         vector_projection,
@@ -149,6 +168,7 @@ def plot_screw(
             zip(
                 np.linspace(0, 2 * theta / np.pi, len(arc)),
                 np.linspace(0.0, 1.0, len(arc)),
+                strict=True,
             )
         ):
             t1, t2 = t

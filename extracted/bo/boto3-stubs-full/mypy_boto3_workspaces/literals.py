@@ -42,6 +42,7 @@ __all__ = (
     "AgenticConnectorTargetActivationStatusType",
     "AgenticContextErrorCodeType",
     "AgenticContextTypeType",
+    "AgenticManagementModeType",
     "AgenticPersonaConfigurationErrorCodeType",
     "AgenticRuntimeErrorCodeType",
     "AgenticRuntimeStatusType",
@@ -181,6 +182,7 @@ AgenticConnectorServerTypeType = Literal["HOSTED", "LOCAL"]
 AgenticConnectorTargetActivationStatusType = Literal["ACTIVATED", "DEACTIVATED"]
 AgenticContextErrorCodeType = Literal["NOT_FOUND"]
 AgenticContextTypeType = Literal["SKILL", "STEERING", "WORKFLOW"]
+AgenticManagementModeType = Literal["AMAZON_MANAGED", "SELF_MANAGED"]
 AgenticPersonaConfigurationErrorCodeType = Literal["NOT_FOUND"]
 AgenticRuntimeErrorCodeType = Literal[
     "AGENT_UNREACHABLE",

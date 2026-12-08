@@ -17,6 +17,30 @@ from pydantic import BaseModel, Field, ConfigDict, RootModel
 
 from .. import schemas
 
+# Request model for join_call
+JoinCallRequest = schemas.JoinCallRequest
+
+
+# Response model for join_call
+JoinCallResponse = schemas.JoinCallResponse
+
+
+# Response model for leave_call
+LeaveCallResponse = schemas.LeaveCallResponse
+
+
+# Response model for get_call
+GetCallResponse = schemas.GetCallResponse
+
+
+# Request model for respond_to_scheduled_call
+RespondToScheduledCallRequest = schemas.RespondToScheduledCallRequest
+
+
+# Response model for respond_to_scheduled_call
+RespondToScheduledCallResponse = schemas.RespondToScheduledCallResponse
+
+
 # Response model for get_scheduled_call
 GetScheduledCallResponse = schemas.GetScheduledCallResponse
 
@@ -33,22 +57,6 @@ UpdateScheduledCallResponse = schemas.UpdateScheduledCallResponse
 CancelScheduledCallResponse = schemas.CancelScheduledCallResponse
 
 
-# Request model for respond_to_scheduled_call
-RespondToScheduledCallRequest = schemas.RespondToScheduledCallRequest
-
-
-# Response model for respond_to_scheduled_call
-RespondToScheduledCallResponse = schemas.RespondToScheduledCallResponse
-
-
-# Request model for create_call
-CreateCallRequest = schemas.CreateCallRequest
-
-
-# Response model for create_call
-CreateCallResponse = schemas.CreateCallResponse
-
-
 # Response model for list_scheduled
 ListScheduledResponse = schemas.ListScheduledCallsResponse
 
@@ -61,17 +69,9 @@ ScheduleCallRequest = schemas.ScheduleCallRequest
 ScheduleCallResponse = schemas.ScheduleCallResponse
 
 
-# Response model for get_call
-GetCallResponse = schemas.GetCallResponse
+# Request model for create_call
+CreateCallRequest = schemas.CreateCallRequest
 
 
-# Response model for leave_call
-LeaveCallResponse = schemas.LeaveCallResponse
-
-
-# Request model for join_call
-JoinCallRequest = schemas.JoinCallRequest
-
-
-# Response model for join_call
-JoinCallResponse = schemas.JoinCallResponse
+# Response model for create_call
+CreateCallResponse = schemas.CreateCallResponse

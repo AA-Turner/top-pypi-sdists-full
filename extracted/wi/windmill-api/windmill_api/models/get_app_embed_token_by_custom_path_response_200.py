@@ -1,11 +1,17 @@
 import datetime
-from typing import Any, Dict, List, Type, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.get_app_embed_token_by_custom_path_response_200_icon import (
+        GetAppEmbedTokenByCustomPathResponse200Icon,
+    )
+
 
 T = TypeVar("T", bound="GetAppEmbedTokenByCustomPathResponse200")
 
@@ -34,6 +40,13 @@ class GetAppEmbedTokenByCustomPathResponse200:
             permission prompt; token stays absent until the endpoint is re-called with sdk_consent=true.
         viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes so the viewer can
             key its stored "do not ask again" per person.
+        icon (Union[Unset, GetAppEmbedTokenByCustomPathResponse200Icon]): The icon an app's author picks: a Lucide icon
+            on a color, or an uploaded image.
+            An image carries `src` where the image itself is sent or read whole (create, update,
+            the full get) and `hash` where it is not (the app list, the lite get): the image is
+            then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+            set the image the app stores under it: setting a Lucide icon keeps the stored image,
+            and removing the icon (`null`) deletes it.
     """
 
     raw_app: bool
@@ -44,6 +57,7 @@ class GetAppEmbedTokenByCustomPathResponse200:
     workspace_id: Union[Unset, None, str] = UNSET
     sdk_scopes: Union[Unset, None, List[str]] = UNSET
     viewer_email: Union[Unset, None, str] = UNSET
+    icon: Union[Unset, "GetAppEmbedTokenByCustomPathResponse200Icon"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -64,6 +78,9 @@ class GetAppEmbedTokenByCustomPathResponse200:
                 sdk_scopes = self.sdk_scopes
 
         viewer_email = self.viewer_email
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -85,11 +102,17 @@ class GetAppEmbedTokenByCustomPathResponse200:
             field_dict["sdk_scopes"] = sdk_scopes
         if viewer_email is not UNSET:
             field_dict["viewer_email"] = viewer_email
+        if icon is not UNSET:
+            field_dict["icon"] = icon
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.get_app_embed_token_by_custom_path_response_200_icon import (
+            GetAppEmbedTokenByCustomPathResponse200Icon,
+        )
+
         d = src_dict.copy()
         raw_app = d.pop("raw_app")
 
@@ -114,6 +137,13 @@ class GetAppEmbedTokenByCustomPathResponse200:
 
         viewer_email = d.pop("viewer_email", UNSET)
 
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, GetAppEmbedTokenByCustomPathResponse200Icon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = GetAppEmbedTokenByCustomPathResponse200Icon.from_dict(_icon)
+
         get_app_embed_token_by_custom_path_response_200 = cls(
             raw_app=raw_app,
             sandbox=sandbox,
@@ -123,6 +153,7 @@ class GetAppEmbedTokenByCustomPathResponse200:
             workspace_id=workspace_id,
             sdk_scopes=sdk_scopes,
             viewer_email=viewer_email,
+            icon=icon,
         )
 
         get_app_embed_token_by_custom_path_response_200.additional_properties = d

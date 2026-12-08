@@ -6,20 +6,22 @@ use axum::{Extension, Json};
 use uuid::Uuid;
 
 use crate::api::_helpers::authentication::bearer::{require_location, require_resource};
+use crate::api::_helpers::resources::unreadable_runs::logged_unreadable_runs;
 use crate::api::errors::ApiError;
 use crate::api::models::{
     ReadQuery, ReadResource, RecallDeliveriesQuery, RecallDeliveryPageQuery, RunRecallPath,
     RunRecallQuery,
 };
 use crate::credentials::models::TokenIdentity;
+use crate::run_output::models::{
+    RecallDeliveryCursor, RecallDeliveryInvocation, RecallDeliveryPage,
+};
 use crate::runs::main::listings::list_run_nodes::list_run_nodes;
 use crate::runs::main::listings::list_runs::list_runs;
 use crate::runs::main::listings::recall_deliveries::recall_deliveries as list_recall_deliveries;
 use crate::runs::main::listings::recall_delivery_page::recall_delivery_page as read_recall_delivery_page;
 use crate::runs::main::listings::run_invocations::run_invocations;
-use crate::runs::models::{
-    RecallDeliveryCursor, RecallDeliveryInvocation, RecallDeliveryPage, RunNodeRecord, RunRecord,
-};
+use crate::runs::models::{RunListing, RunNodeRecord};
 use crate::store::main::begin::begin;
 use crate::store::main::commit::commit;
 use crate::store::main::list_recall_invocations::list_recall_invocations;
@@ -30,18 +32,20 @@ use crate::store::types::Row;
 #[utoipa::path(get, path = "/api/locations/{location_id}/targets/{target}/runs", operation_id = "list_runs",
     params(("location_id" = Uuid, Path), ("target" = String, Path),
         ("limit" = Option<u32>, Query, description = "Maximum recent runs; defaults to 100, capped at 1000")),
-    responses((status = 200, body = Vec<RunRecord>), (status = 401, description = "Invalid credential"),
+    responses((status = 200, body = RunListing, description = "Recent runs newest first, and a marker for each row among them that can't be read"),
+        (status = 401, description = "Invalid credential"),
         (status = 403, description = "Location not authorized")), security(("bearer" = [])))]
 pub(crate) async fn recent(
     State(store): State<ControlStore>,
     Extension(identity): Extension<TokenIdentity>,
     Path((location_id, target)): Path<(Uuid, String)>,
     Query(options): Query<ReadQuery>,
-) -> Result<Json<Vec<RunRecord>>, ApiError> {
+) -> Result<Json<RunListing>, ApiError> {
     require_location(&identity, location_id)?;
-    Ok(Json(
+    Ok(Json(logged_unreadable_runs(
         list_runs(&store, (location_id, &target), options.limit.unwrap_or(100)).await?,
-    ))
+        (location_id, &target),
+    )))
 }
 
 #[utoipa::path(get, path = "/api/locations/{location_id}/targets/{target}/runs/{run_id}/nodes",
@@ -107,6 +111,8 @@ pub(crate) async fn recall(
             status: StatusCode::NOT_FOUND,
             message: "run invocation not found".into(),
             decision_id: None,
+            code: None,
+            field: None,
             cause: None,
         });
     }
@@ -163,6 +169,8 @@ pub(crate) async fn recall_delivery_page(
             status: StatusCode::NOT_FOUND,
             message: "run invocation not found".into(),
             decision_id: None,
+            code: None,
+            field: None,
             cause: None,
         })
 }

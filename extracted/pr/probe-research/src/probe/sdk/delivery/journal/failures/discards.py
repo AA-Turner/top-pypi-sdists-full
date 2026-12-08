@@ -203,9 +203,9 @@ def is_stale_epoch_letter(error: str) -> bool:
 
 def _is_create(op: dict) -> bool:
     # Imported only for a refusal that could be final: the offline module is heavy on its own.
-    from probe.sdk.delivery.offline.offline import CREATE_KIND
+    from probe.sdk.delivery.offline.offline import CREATE_KINDS
 
-    return op.get("kind") == CREATE_KIND
+    return op.get("kind") in CREATE_KINDS
 
 
 def _same_inode(st: os.stat_result, path: Path) -> bool:

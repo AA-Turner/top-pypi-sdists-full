@@ -12,6 +12,16 @@
 // shared-memory read per bin per level, and at a served width it was the
 // kernel's whole runtime.
 //
+// A pass visits the row in sweeps of TQ_TOPK_RUN sub-tiles of one entry per
+// thread: every load of a sweep is issued before any is used, so a thread
+// keeps TQ_TOPK_RUN reads in flight instead of one, and the emission's rank
+// scan is taken once per sweep. A row is read through an accessor with
+// `Raw fetch(i)`, the loads alone, and `Entry decode(raw, i)`, which turns
+// what they read into the entry's key and whether it competes. `kCollapses`
+// says whether many entries of a warp can share one histogram bin (masked or
+// padded rows): the histogram then aggregates them per warp before its
+// shared atomic instead of letting them serialise on one address.
+//
 // One CTA owns one row. Every function here must be reached by every thread
 // of the CTA: they hold barriers.
 #pragma once
@@ -34,6 +44,14 @@
 #define TQ_TOPK_L2_BITS 10
 #define TQ_TOPK_MAX_BINS (1 << TQ_TOPK_L0_BITS)
 
+// Sub-tiles per sweep of a pass: as many loads in flight as the fused
+// score-select's register budget (four resident CTAs) holds without a spill;
+// tests/kernels/test_sparse_topk_kernel.py::test_ptxas_gate checks it.
+#ifndef TQ_TOPK_RUN
+#define TQ_TOPK_RUN 6
+#endif
+#define TQ_TOPK_SWEEP (TQ_TOPK_THREADS * TQ_TOPK_RUN)
+
 // Bin value no digit can take, marking a lane that contributes no count.
 #define TQ_TOPK_NO_BIN 0xFFFFFFFFu
 
@@ -44,14 +62,18 @@ namespace tq_select {
 // to +0.0 so the two tie instead of ordering by sign bit.
 __device__ __forceinline__ unsigned int key_of(float v)
 {
-    if (v != v) {
-        return 0xFFFFFFFFu;
-    }
+    // Branch-free: a branch here sits between a sweep's loads and keeps the
+    // compiler from issuing them together.
     unsigned int b = __float_as_uint(v);
-    if (b == 0x80000000u) {
-        b = 0u;
-    }
-    return b ^ ((b & 0x80000000u) ? 0xFFFFFFFFu : 0x80000000u);
+    b = b == 0x80000000u ? 0u : b;
+    const unsigned int key = b ^ ((b & 0x80000000u) ? 0xFFFFFFFFu : 0x80000000u);
+    return v != v ? 0xFFFFFFFFu : key;
+}
+
+// The float whose image is `key`: key_of(score_of(k)) == k for every k.
+__device__ __forceinline__ float score_of(unsigned int key)
+{
+    return __uint_as_float((key & 0x80000000u) ? (key ^ 0x80000000u) : ~key);
 }
 
 // One entry as the descent sees it: its key, and whether it competes at all.
@@ -68,13 +90,16 @@ struct Scan {
 // Shared state of one selection; the kernel places it in static shared memory.
 struct Shared {
     unsigned int warp_counts[TQ_TOPK_WARPS];
+    // Per (sub-tile, warp) counts of one emission sweep, in index order:
+    // above the threshold in the high half, at it in the low half; then
+    // their exclusive prefix, and the sweep's sum.
+    int sweep_cnt[TQ_TOPK_RUN * TQ_TOPK_WARPS];
+    int sweep_sum;
     int warp_sums[TQ_TOPK_WARPS];
     int digit;
     int above;
     int at;
     int need;
-    int carry_out;
-    int carry_eq;
 };
 
 // Every thread of every warp must reach this: the ballot is warp-wide, so a
@@ -183,8 +208,8 @@ struct Threshold {
     int n_sel;
 };
 
-// The descent over the first `n` entries of a row. `entry_at(i)` answers an
-// entry's key and whether it competes; `k` caps the selection, which is
+// The descent over the first `n` entries of a row, read through `entry_at`
+// (fetch, decode: above); `k` caps the selection, which is
 // further cut to the number of competing entries.
 template <class EntryAt>
 __device__ Threshold descend(EntryAt entry_at, int n, int k, unsigned int* hist, Shared& sh)
@@ -211,23 +236,37 @@ __device__ Threshold descend(EntryAt entry_at, int n, int k, unsigned int* hist,
         }
         __syncthreads();
 
-        for (int tile = 0; tile < n; tile += TQ_TOPK_THREADS) {
-            const int i = tile + threadIdx.x;
-            unsigned int bin = TQ_TOPK_NO_BIN;
-            if (i < n) {
-                const Entry e = entry_at(i);
-                const bool in_subtree =
-                    (above_shift >= 32) || ((e.key >> above_shift) == (prefix >> above_shift));
-                if (e.ok && in_subtree) {
-                    bin = (e.key >> shift) & (unsigned int)(n_bins - 1);
+        for (int sweep = 0; sweep < n; sweep += TQ_TOPK_SWEEP) {
+            typename EntryAt::Raw raw[TQ_TOPK_RUN];
+#pragma unroll
+            for (int r = 0; r < TQ_TOPK_RUN; ++r) {
+                const int i = sweep + r * TQ_TOPK_THREADS + (int)threadIdx.x;
+                if (i < n) {
+                    raw[r] = entry_at.fetch(i);
                 }
             }
-            // Warp-aggregate before the shared atomic: a row whose entries
-            // collapse into one bin (an all-invalid tail, an all-equal row)
-            // would otherwise serialise one atomic per entry on one address.
-            const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
-            if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
-                atomicAdd(&hist[bin], (unsigned int)__popc(peers));
+#pragma unroll
+            for (int r = 0; r < TQ_TOPK_RUN; ++r) {
+                const int i = sweep + r * TQ_TOPK_THREADS + (int)threadIdx.x;
+                Entry e;
+                e.ok = false;
+                e.key = 0u;
+                if (i < n) {
+                    e = entry_at.decode(raw[r], i);
+                }
+                const bool in_subtree =
+                    (above_shift >= 32) || ((e.key >> above_shift) == (prefix >> above_shift));
+                const unsigned int bin = (e.ok && in_subtree)
+                                             ? (e.key >> shift) & (unsigned int)(n_bins - 1)
+                                             : TQ_TOPK_NO_BIN;
+                if (EntryAt::kCollapses) {
+                    const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
+                    if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
+                        atomicAdd(&hist[bin], (unsigned int)__popc(peers));
+                    }
+                } else if (bin != TQ_TOPK_NO_BIN) {
+                    atomicAdd(&hist[bin], 1u);
+                }
             }
         }
         __syncthreads();
@@ -262,8 +301,45 @@ __device__ Threshold descend(EntryAt entry_at, int n, int k, unsigned int* hist,
     return th;
 }
 
-// Emit the selection in ascending index order: `emit(rank, i)` once per
-// selected entry, ranks 0..n_sel-1. Returns n_sel.
+// Exclusive prefix, in place, of the sweep's packed (sub-tile, warp) counts,
+// by one warp; every thread must reach it.
+__device__ __forceinline__ void sweep_scan(Shared& sh)
+{
+    static_assert(TQ_TOPK_RUN * TQ_TOPK_WARPS <= 64, "one warp scans two slots per lane");
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        const int lane = threadIdx.x;
+        const int slots = TQ_TOPK_RUN * TQ_TOPK_WARPS;
+        const int v0 = 2 * lane < slots ? sh.sweep_cnt[2 * lane] : 0;
+        const int v1 = 2 * lane + 1 < slots ? sh.sweep_cnt[2 * lane + 1] : 0;
+        int x = v0 + v1;
+#pragma unroll
+        for (int o = 1; o < 32; o <<= 1) {
+            const int y = __shfl_up_sync(0xFFFFFFFFu, x, o);
+            x += lane >= o ? y : 0;
+        }
+        const int excl = x - v0 - v1;
+        if (2 * lane < slots) {
+            sh.sweep_cnt[2 * lane] = excl;
+        }
+        if (2 * lane + 1 < slots) {
+            sh.sweep_cnt[2 * lane + 1] = excl + v0;
+        }
+        if (lane == 31) {
+            sh.sweep_sum = x;
+        }
+    }
+    __syncthreads();
+}
+
+// Emit the selection in ascending index order: `emit(rank, i, key)` once per
+// selected entry, ranks 0..n_sel-1. Returns n_sel. Every entry of a sweep is
+// read before any of its emits runs, and an entry's rank never exceeds its
+// index, so an emit may overwrite the row at its rank.
+//
+// An entry above the threshold is always taken and one at it while fewer
+// than `need` came before it, so with gt and eq the counts of each before
+// an entry, its rank is gt + min(eq, need): one scan of both counts a sweep.
 template <class EntryAt, class Emit>
 __device__ int emit_index_order(EntryAt entry_at, int n, const Threshold& th, Shared& sh,
                                 Emit emit)
@@ -271,40 +347,66 @@ __device__ int emit_index_order(EntryAt entry_at, int n, const Threshold& th, Sh
     if (th.n_sel == 0) {
         return 0;
     }
-    if (threadIdx.x == 0) {
-        sh.carry_out = 0;
-        sh.carry_eq = 0;
-    }
-    __syncthreads();
-    for (int tile = 0; tile < n; tile += TQ_TOPK_THREADS) {
-        const int i = tile + threadIdx.x;
-        int is_gt = 0;
-        int is_eq = 0;
-        if (i < n) {
-            const Entry e = entry_at(i);
-            if (e.ok) {
-                const unsigned int hi = e.key >> th.shift;
-                const unsigned int ph = th.prefix >> th.shift;
-                is_gt = (hi > ph) ? 1 : 0;
-                is_eq = (hi == ph) ? 1 : 0;
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const unsigned int below = (1u << lane) - 1u;
+    const unsigned int ph = th.prefix >> th.shift;
+    int carry_gt = 0;
+    int carry_eq = 0;
+    for (int sweep = 0; sweep < n && (carry_gt < th.cnt_gt || carry_eq < th.need);
+         sweep += TQ_TOPK_SWEEP) {
+        typename EntryAt::Raw raw[TQ_TOPK_RUN];
+#pragma unroll
+        for (int r = 0; r < TQ_TOPK_RUN; ++r) {
+            const int i = sweep + r * TQ_TOPK_THREADS + (int)threadIdx.x;
+            if (i < n) {
+                raw[r] = entry_at.fetch(i);
             }
         }
-        const int carry_eq = sh.carry_eq;
-        const int carry_out = sh.carry_out;
-        const Scan se = scan_pred(is_eq, sh.warp_counts);
-        const int take = is_gt || (is_eq && carry_eq + se.excl < th.need);
-        const Scan st = scan_pred(take, sh.warp_counts);
-        if (take) {
-            emit(carry_out + st.excl, i);
+        // Only the keys and one bit per entry live across the scan: the masks
+        // are balloted again after it, which keeps the fused kernel's tail
+        // inside its register budget.
+        unsigned int key[TQ_TOPK_RUN];
+        unsigned int ok = 0u;
+#pragma unroll
+        for (int r = 0; r < TQ_TOPK_RUN; ++r) {
+            const int i = sweep + r * TQ_TOPK_THREADS + (int)threadIdx.x;
+            key[r] = 0u;
+            if (i < n) {
+                const Entry e = entry_at.decode(raw[r], i);
+                key[r] = e.key;
+                ok |= e.ok ? (1u << r) : 0u;
+            }
+            const bool okr = (ok >> r) & 1u;
+            const unsigned int hi = key[r] >> th.shift;
+            const unsigned int gt = __ballot_sync(0xFFFFFFFFu, okr && hi > ph);
+            const unsigned int eq = __ballot_sync(0xFFFFFFFFu, okr && hi == ph);
+            if (lane == 0) {
+                sh.sweep_cnt[r * TQ_TOPK_WARPS + warp] = (__popc(gt) << 16) | __popc(eq);
+            }
         }
-        if (threadIdx.x == 0) {
-            sh.carry_eq = carry_eq + se.total;
-            sh.carry_out = carry_out + st.total;
+        sweep_scan(sh);
+#pragma unroll
+        for (int r = 0; r < TQ_TOPK_RUN; ++r) {
+            const bool okr = (ok >> r) & 1u;
+            const unsigned int hi = key[r] >> th.shift;
+            const bool is_gt = okr && hi > ph;
+            const bool is_eq = okr && hi == ph;
+            const unsigned int gt_mask = __ballot_sync(0xFFFFFFFFu, is_gt);
+            const unsigned int eq_mask = __ballot_sync(0xFFFFFFFFu, is_eq);
+            if (is_gt || is_eq) {
+                const int pre = sh.sweep_cnt[r * TQ_TOPK_WARPS + warp];
+                const int gt = carry_gt + (pre >> 16) + __popc(gt_mask & below);
+                const int eq = carry_eq + (pre & 0xFFFF) + __popc(eq_mask & below);
+                if (is_gt || eq < th.need) {
+                    emit(gt + (eq < th.need ? eq : th.need),
+                         sweep + r * TQ_TOPK_THREADS + (int)threadIdx.x, key[r]);
+                }
+            }
         }
-        __syncthreads();
-        if (sh.carry_out >= th.n_sel) {
-            break;
-        }
+        const int sum = sh.sweep_sum;
+        carry_gt += sum >> 16;
+        carry_eq += sum & 0xFFFF;
     }
     return th.n_sel;
 }

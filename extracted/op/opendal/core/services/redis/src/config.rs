@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -38,6 +39,14 @@ pub struct RedisConfig {
     ///
     /// default is None
     pub cluster_endpoints: Option<String>,
+    /// Route read-only commands for `read` and `stat` to Redis Cluster replicas when available.
+    ///
+    /// Defaults to `false`. Enabling this option requires `cluster_endpoints`.
+    /// Replication lag can cause stale results. For example, `read` or `stat` can
+    /// briefly return `ErrorKind::NotFound` for a just-written key. OpenDAL returns
+    /// a replica miss without retrying on the primary.
+    /// <!-- @default false -->
+    pub read_from_replicas: bool,
     /// The maximum number of connections allowed.
     ///
     /// default is 10
@@ -59,7 +68,8 @@ pub struct RedisConfig {
     /// default is db 0
     pub db: i64,
     /// The default ttl for put operations.
-    pub default_ttl: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub default_ttl: Option<Duration>,
 }
 
 impl Debug for RedisConfig {
@@ -67,6 +77,7 @@ impl Debug for RedisConfig {
         f.debug_struct("RedisConfig")
             .field("endpoint", &self.endpoint)
             .field("cluster_endpoints", &self.cluster_endpoints)
+            .field("read_from_replicas", &self.read_from_replicas)
             .field("username", &self.username)
             .field("root", &self.root)
             .field("db", &self.db)
@@ -90,6 +101,15 @@ impl Configurator for RedisConfig {
                 "endpoint or cluster_endpoints is required",
             )
             .with_context("service", REDIS_SCHEME));
+        }
+
+        if let Some(username) = uri.username() {
+            map.entry("username".to_string())
+                .or_insert_with(|| username.to_string());
+        }
+        if let Some(password) = uri.password() {
+            map.entry("password".to_string())
+                .or_insert_with(|| password.to_string());
         }
 
         if let Some(path) = uri.root()
@@ -120,10 +140,7 @@ impl Configurator for RedisConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        RedisBuilder {
-            config: self,
-            default_ttl: None,
-        }
+        RedisBuilder { config: self }
     }
 }
 
@@ -142,6 +159,23 @@ mod tests {
         assert_eq!(cfg.endpoint.as_deref(), Some("redis://localhost:6379"));
         assert_eq!(cfg.db, 2);
         assert_eq!(cfg.root.as_deref(), Some("cache"));
+        assert!(!cfg.read_from_replicas);
+        Ok(())
+    }
+
+    #[test]
+    fn from_uri_parses_read_from_replicas() -> Result<()> {
+        let uri = OperatorUri::new(
+            "redis://?cluster_endpoints=redis://localhost:6379&read_from_replicas=true",
+            [],
+        )?;
+
+        let cfg = RedisConfig::from_uri(&uri)?;
+        assert_eq!(
+            cfg.cluster_endpoints.as_deref(),
+            Some("redis://localhost:6379")
+        );
+        assert!(cfg.read_from_replicas);
         Ok(())
     }
 
@@ -160,10 +194,45 @@ mod tests {
     }
 
     #[test]
+    fn from_uri_extracts_credentials() -> Result<()> {
+        let uri = OperatorUri::new(
+            "redis://alice:s%40cret@localhost:6379/0",
+            Vec::<(String, String)>::new(),
+        )?;
+
+        let cfg = RedisConfig::from_uri(&uri)?;
+        assert_eq!(cfg.endpoint.as_deref(), Some("redis://localhost:6379"));
+        assert_eq!(cfg.username.as_deref(), Some("alice"));
+        assert_eq!(cfg.password.as_deref(), Some("s@cret"));
+        assert!(!format!("{cfg:?}").contains("s@cret"));
+
+        let password_only = OperatorUri::new(
+            "redis://:onlypass@localhost:6379/1",
+            Vec::<(String, String)>::new(),
+        )?;
+        let cfg = RedisConfig::from_uri(&password_only)?;
+        assert_eq!(cfg.username, None);
+        assert_eq!(cfg.password.as_deref(), Some("onlypass"));
+        assert_eq!(cfg.db, 1);
+
+        let override_uri = OperatorUri::new(
+            "redis://alice:secret@localhost:6379/0",
+            [
+                ("username".to_string(), "bob".to_string()),
+                ("password".to_string(), "override".to_string()),
+            ],
+        )?;
+        let cfg = RedisConfig::from_uri(&override_uri)?;
+        assert_eq!(cfg.username.as_deref(), Some("bob"));
+        assert_eq!(cfg.password.as_deref(), Some("override"));
+        Ok(())
+    }
+
+    #[test]
     fn from_iter_parses_default_ttl() -> Result<()> {
         let cfg = RedisConfig::from_iter([("default_ttl".to_string(), "5s".to_string())])?;
 
-        assert_eq!(cfg.default_ttl, Some(SignedDuration::from_secs(5)));
+        assert_eq!(cfg.default_ttl, Some(Duration::from_secs(5)));
         Ok(())
     }
 

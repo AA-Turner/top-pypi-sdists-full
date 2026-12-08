@@ -125,6 +125,7 @@ HandshakeResourceTypeType = Literal[
     "RESPONSIBILITY_TRANSFER",
     "TRANSFER_START_TIMESTAMP",
     "TRANSFER_TYPE",
+    "VERIFICATION_METHOD",
 ]
 HandshakeStateType = Literal["ACCEPTED", "CANCELED", "DECLINED", "EXPIRED", "OPEN", "REQUESTED"]
 IAMUserAccessToBillingType = Literal["ALLOW", "DENY"]

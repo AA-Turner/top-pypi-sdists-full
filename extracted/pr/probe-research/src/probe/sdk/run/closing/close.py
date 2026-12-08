@@ -16,6 +16,18 @@ from ..losses import LossKind, render_finish_lines, to_finish_lines
 from ...delivery.journal.flusher import flush_journal
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
+
+def is_close_kept(result: object) -> bool:
+    """Whether the server kept a close for later, its run's data still being stored (I15d): a release answered
+    with `pending_points` (`close_kept`; the server sets it only when it kept the close), or a status PATCH
+    answered with the run's `closing_status`. Never a rank's release that merely left the run open for its peers."""
+    if not isinstance(result, dict):
+        return False
+    if "close_kept" in result:  # a lease's release
+        return bool(result["close_kept"])
+    return result.get("closing_status") is not None
+
+
 #: The most a close with no `probe_finish` of its own waits to post its losses onto the run; then it queues (PR19).
 _LOSS_REPORT_SECONDS = 5.0
 #: `probe_finish.outbox` of a SIGTERM's close sent ahead of its writes (H2): the service goes too.
@@ -478,8 +490,11 @@ class CloseMixin:
             warning = (f"probe: run {self.id} could not be closed{on_sigterm}: the server did not take its close, so "
                        f"it and {undelivered} write(s) are lost with this machine (the outbox is on {lost_with}, which "
                        "goes with this machine); the server marks the run crashed once it goes quiet.")
+        # A server still storing the run's data keeps the close and ends the run once it is stored (I15d).
+        ended = (f"sent its close ({status}){on_sigterm}; the server ends it once its data is stored,"
+                 if is_close_kept(result) else f"closed {status}{on_sigterm}")
         _diagnostics.warn(
-            warning or (f"probe: run {self.id} closed {status}{on_sigterm} with {undelivered} write(s) lost with "
+            warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) lost with "
                         f"this machine: the outbox is on {lost_with}, which goes with this machine "
                         "(probe_finish.undelivered)."),
             stacklevel=5,

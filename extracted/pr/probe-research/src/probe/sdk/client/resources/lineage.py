@@ -25,6 +25,10 @@ from ....models import (
     ExperimentVersionMint)
 
 
+#: What an unread end (`add_edge(unread_ends=...)`) is checked as: two, so a stand-in pair is never a self-edge.
+_STAND_IN_IDS = {"source": "00000000-0000-4000-8000-000000000001", "target": "00000000-0000-4000-8000-000000000002"}
+
+
 class LineageMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
@@ -41,6 +45,7 @@ class LineageMixin:
         provenance: str | None = None,
         reason: str | None = None,
         strict: bool | None = None,
+        unread_ends: frozenset[str] = frozenset(),
     ) -> dict | None:
         """POST /v1/edges. Closed vocab for types
         (run/artifact/artifact_version/paper/project -- `project` is a project
@@ -57,23 +62,32 @@ class LineageMixin:
         ``cites`` link (:meth:`paper_citations`), not an edge.
 
         ``part_of`` between two projects was removed: it raises ``ValueError``
-        before any request.
+        before any request, as does an edge from one end to itself (the server's own rule).
+
+        ``unread_ends``: the ends (``"source"``, ``"target"``) named by a slug or petname Probe did not look up
+        (`probe edge add` while Probe is down, outbox T9.12 D4). Checked with a stand-in id and sent as typed:
+        the route refuses them and the outbox drain names them by id (`_resolve_queued_edge_ends`).
         """
         if source_type == target_type == "project":
             refuse_part_of(relation)
+        typed = {"source": source_id, "target": target_id}
+        if source_type == target_type and source_id == target_id:
+            # The server's own rule (`EdgeCreate._no_self_edge`), checked here so an end queued as typed is refused
+            # now rather than dead-lettered at drain.
+            raise ValueError("a lineage edge cannot connect an entity to itself")
+        checked = {side: _STAND_IN_IDS[side] if side in unread_ends else ref for side, ref in typed.items()}
         model = EdgeCreate(
             source_type=source_type,
-            source_id=source_id,
+            source_id=checked["source"],
             relation=relation,
             target_type=target_type,
-            target_id=target_id,
+            target_id=checked["target"],
             meta=meta or {},
             provenance=provenance,
             reason=reason,
         )
-        return self.write(
-            "POST", "/v1/edges", model.model_dump(mode="json", exclude_none=True), strict=strict
-        )
+        body = {**model.model_dump(mode="json", exclude_none=True), **{f"{side}_id": typed[side] for side in unread_ends}}
+        return self.write("POST", "/v1/edges", body, strict=strict)
 
     def run_edges(self, run_id: str) -> list[dict]:
         return self.transport.get(f"/v1/runs/{run_id}/edges")

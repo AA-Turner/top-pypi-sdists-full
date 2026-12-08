@@ -291,6 +291,36 @@ TQ_ASSERT_DECODE_LOADER(BypassDecodeLoader);
 TQ_ASSERT_DECODE_LOADER(MlaDecodeLoader);
 TQ_ASSERT_DECODE_LOADER(BypassLatentMqaDecodeLoader);
 
+#if TQ_WINDOW_SPAN
+// A verify step's window span (TQ_WINDOW_SPAN builds). Under sequence-sharded
+// KV each rank attends only the keys it owns, position-ordered, and merges by
+// log-sum-exp. Of the block's last M positions (the verify window, offsets
+// 0..M-1) the rank owns a contiguous run, offsets [o, o + n), and they end its
+// local key list. Row r's global bound covers window offsets 0..r, so it sees
+// seq_len - clamp(o + n - 1 - r, 0, n) local keys:
+//     causal_r = clamp(seq_len - o - n + 1 + r, seq_len - n, seq_len).
+// (0, M) is the unsharded bound seq_len - M + 1 + r; n = 0 sees every local
+// key. The bound is non-decreasing in r and the last row's is seq_len, so a
+// scan of [0, seq_len) still covers every row and the per-row masks bound it.
+static_assert(TQ_VEC_SIZE_R > 0 && TQ_BLOCK_M > 1, "window_span is an MLA verify build");
+static_assert(TQ_RANGE_POLICY == 0, "window_span does not compose with a sliding window");
+static_assert(!TQ_ALIBI && !TQ_RELBIAS,
+              "a score mod reads the row's global position, which a span does not carry");
+struct TqWindowSpan {
+    int base, lo, hi;  // row r's bound: clamp(base + r, lo, hi)
+};
+__device__ __forceinline__ TqWindowSpan tq_window_span(const int32_t* __restrict__ span, int b,
+                                                       int seq_len)
+{
+    const int o = span[2 * b], n = span[2 * b + 1];
+    return {seq_len - o - n + 1, seq_len - n, seq_len};
+}
+__device__ __forceinline__ int tq_span_causal(const TqWindowSpan& s, int r)
+{
+    return min(max(s.base + r, s.lo), s.hi);
+}
+#endif
+
 static constexpr int BDX = 32;
 static constexpr int BDY = TQ_GQA_RATIO;
 static constexpr int BDZ = 1;
@@ -1222,7 +1252,11 @@ tq_decode_unified_splitk_kernel(
             q, batch_idx * q_stride_n + head0 * q_stride_h, 0, q_stride_h,
             cache, loader_tensors, page_indices, p_start, page_size,
             page_stride, token_stride, split_start, split_end, is_null,
+#if TQ_WINDOW_SPAN
+            seq_len, sliding_window, seq_len, seq_len, smem_raw, codec_smem,
+#else
             seq_len, sliding_window, smem_raw, codec_smem,
+#endif
             partial_o,
             slot_b * o_stride_batch + slot_s * o_stride_split + head0 * o_stride_head,
             0, o_stride_head,
@@ -2016,6 +2050,11 @@ tq_decode_unified_splitk_mtp_kernel(
     // a row's partials land in the same splits under any row tiling.
     const int block_causal = seq_len - M_TOTAL + 1;
     const int base_causal = block_causal + row_off;
+#if TQ_WINDOW_SPAN
+    // Row bounds come from this rank's window span; the scan range above
+    // does not move (tq_window_span).
+    const TqWindowSpan wspan = tq_window_span(loader_tensors.window_span, batch_idx, seq_len);
+#endif
 
     // RangePolicy::scan_lo composes with MTP via the third arg
     // (base_causal). FullAttention ignores it; SWA returns
@@ -2078,7 +2117,11 @@ tq_decode_unified_splitk_mtp_kernel(
             q_stride_tok, q_stride_h,
             cache, loader_tensors, page_indices, p_start, page_size,
             page_stride, token_stride, split_start, split_end, is_null,
+#if TQ_WINDOW_SPAN
+            wspan.base + row_off, sliding_window, wspan.lo, wspan.hi, smem_raw, codec_smem,
+#else
             base_causal, sliding_window, smem_raw, codec_smem,
+#endif
             partial_o,
             batch_idx * o_stride_batch + split_idx * o_stride_split + row_off * o_stride_row
                 + head0 * o_stride_head,
@@ -2285,7 +2328,11 @@ tq_decode_unified_splitk_mtp_kernel(
 #if TQ_VEC_SIZE_R > 0
                 dot += tq_dot_warp_reduce<VEC_R>(q_tail_reg[r], rvals);
 #endif
+#if TQ_WINDOW_SPAN
+                int causal_r = tq_span_causal(wspan, row_off + r);
+#else
                 int causal_r = base_causal + r;
+#endif
                 // Row r is the token at causal_r - 1.
                 const TqScoreMod row_sm =
                     tq_score_mod_at(sm_base, causal_r - 1, batch_idx * M_TOTAL + row_off + r);
@@ -2349,7 +2396,11 @@ tq_decode_unified_splitk_mtp_kernel(
                 bool in_split = (abs_t >= split_start) && (abs_t < split_end);
                 #pragma unroll
                 for (int r = 0; r < M; ++r) {
+#if TQ_WINDOW_SPAN
+                    int causal_r = tq_span_causal(wspan, row_off + r);
+#else
                     int causal_r = base_causal + r;
+#endif
                     int lo_r = RangePolicy::row_lo_for(causal_r, sliding_window);
                     bool row_ok = (abs_t < causal_r) && (abs_t >= lo_r)
                                   && (only_row < 0 || r == only_row);
@@ -3625,12 +3676,13 @@ torch::Tensor tq_decode_splitk_mtp_mla(
     int num_splits, c10::optional<torch::Tensor> out_opt,
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt)
+    c10::optional<torch::Tensor> attn_sink_opt,
+    c10::optional<torch::Tensor> window_span_opt)
 {
     return tq_host::decode_mtp_mla(
         tq_decode_in_process_variant(), q, kv_cache, k_centroids, page_indices, page_indptr,
         last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off, rope_off, k_packed_dim,
-        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt);
+        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, window_span_opt);
 }
 #endif  // TQ_VEC_SIZE_R > 0
 #endif  // TQ_BLOCK_M > 1

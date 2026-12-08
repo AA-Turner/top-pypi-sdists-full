@@ -303,7 +303,7 @@ class RawFeatureRequestsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SyncPager[FeatureRequestSearchResult, SearchFeatureRequestsResponseBody]:
         """
-        Returns feature requests matching the given criteria. Supports semantic search, status filtering, and pagination.
+        Returns feature requests matching the given criteria. Supports keyword search, status filtering, and pagination.
 
         **Rate limit:** 120 requests per minute
 
@@ -319,7 +319,7 @@ class RawFeatureRequestsClient:
             The maximum number of feature requests to return. Defaults to 100, max 1000.
 
         query : typing.Optional[str]
-            A search query string for semantic and keyword matching. Pagination covers the ranked search results when a query is provided. Omit the query to list all feature requests matching the filters.
+            A search query string for keyword matching. Pagination covers the ranked search results when a query is provided. Omit the query to list all feature requests matching the filters.
 
         request_statuses : typing.Optional[typing.Sequence[str]]
             Filter by one or more request statuses. Each value can be a built-in status (new, in_progress, closed, archived) or a custom status slug.
@@ -1483,7 +1483,7 @@ class AsyncRawFeatureRequestsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncPager[FeatureRequestSearchResult, SearchFeatureRequestsResponseBody]:
         """
-        Returns feature requests matching the given criteria. Supports semantic search, status filtering, and pagination.
+        Returns feature requests matching the given criteria. Supports keyword search, status filtering, and pagination.
 
         **Rate limit:** 120 requests per minute
 
@@ -1499,7 +1499,7 @@ class AsyncRawFeatureRequestsClient:
             The maximum number of feature requests to return. Defaults to 100, max 1000.
 
         query : typing.Optional[str]
-            A search query string for semantic and keyword matching. Pagination covers the ranked search results when a query is provided. Omit the query to list all feature requests matching the filters.
+            A search query string for keyword matching. Pagination covers the ranked search results when a query is provided. Omit the query to list all feature requests matching the filters.
 
         request_statuses : typing.Optional[typing.Sequence[str]]
             Filter by one or more request statuses. Each value can be a built-in status (new, in_progress, closed, archived) or a custom status slug.

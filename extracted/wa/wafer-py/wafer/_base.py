@@ -366,9 +366,11 @@ def _tmd_punish_url_from_body(body: str, base_url: str) -> str | None:
 
     MTop answers an API call with the punishment URL already bearing its
     ``action`` (``captcharecaptcha`` for the Google reCAPTCHA flavour). A
-    plain page navigation only carries a bare redirect and MTop issues the
-    action later, inside the browser -- so this returns None there and the
-    caller keeps its conservative default.
+    page punishment can name the issued URL with no ``action`` at all (the
+    slider flavour: the alibaba.com search punishment holds a relative URL in
+    a config literal), and MTop issues the action later, inside the browser --
+    so no ``action`` is found there and the caller keeps its conservative
+    default.
 
     The URL the document itself loads comes first: a page can quote other
     punish URLs before it. Its value is already decoded (an attribute value
@@ -573,11 +575,14 @@ class _AiaChase:
     from "some other origin's chase added something".
     """
 
-    __slots__ = ("done", "succeeded")
+    __slots__ = ("done", "succeeded", "note")
 
     def __init__(self):
         self.done = threading.Event()
         self.succeeded = False
+        # Why the certificate does not fit this host, in words, when the probe
+        # found out (see _cert_failure_note). Explains the error only.
+        self.note: str | None = None
 
 _CERT_VERIFY_MARKERS = (
     "certificate_verify_failed",
@@ -860,8 +865,24 @@ def _extract_location(header_map) -> str:
 _UNSPECIFIED_ADDRESSES = frozenset({"0.0.0.0", "::"})
 
 
-def _connection_failure_reason(url: str, error: Exception) -> str:
+def _host_mismatch_note(host: str, names: list[str]) -> str:
+    """Words for a certificate that is not valid for the host asked for."""
+
+    if names:
+        shown = ", ".join(names[:5]) + (", ..." if len(names) > 5 else "")
+        covers = f"it is valid for: {shown}"
+    else:
+        covers = "it lists no subject alternative names"
+    return f"the server's certificate does not cover {host} ({covers})"
+
+
+def _connection_failure_reason(
+    url: str, error: Exception, note: str | None = None
+) -> str:
     """Explain a connect failure, naming a sinkholed DNS answer when that is it.
+
+    ``note`` is a diagnosis the caller already holds (a certificate issued for
+    another host); it is put in front of the transport's own text, which stays.
 
     The transport can only report what it tried, so a name that resolved to
     0.0.0.0 surfaces as a refused connection to ``[::]:443`` -- which reads
@@ -870,6 +891,8 @@ def _connection_failure_reason(url: str, error: Exception) -> str:
     """
 
     reason = str(error)
+    if note:
+        reason = f"{note}: {reason}"
     host = urlparse(url).hostname
     if not host:
         return reason
@@ -1325,9 +1348,8 @@ class BaseSession:
         # Optional browser solver for JS challenges. The session closes
         # a solver only if it created the solver itself (_owns_solver);
         # a solver passed in via browser_solver= is shared and its
-        # lifecycle belongs to the caller. wafer never auto-creates a
-        # solver today, so _owns_solver is always False for now -- the
-        # flag keeps the ownership invariant explicit and future-proof.
+        # lifecycle belongs to the caller. render() on a session with no
+        # solver creates one and sets _owns_solver.
         self._browser_solver = browser_solver
         self._owns_solver = False
         if profile is Profile.IOS_SAFARI and (
@@ -1887,7 +1909,12 @@ class BaseSession:
                     headers["User-Agent"] = ua
             # Low-entropy only; the high-entropy hints go per request to the
             # origins that asked for them (_build_headers).
-            headers.update(self._fingerprint.sec_ch_ua_headers(high_entropy=False))
+            hints = self._fingerprint.sec_ch_ua_headers(high_entropy=False)
+            # wafer's hints replace the caller's whatever their capitalisation:
+            # "Sec-CH-UA" beside "sec-ch-ua" would send both.
+            ours = {name.lower() for name in hints}
+            headers = {k: v for k, v in headers.items() if k.lower() not in ours}
+            headers.update(hints)
             # Chrome's navigation Accept depends on its version (156+ names
             # image/jxl): match the version on the wire, a rotated profile's
             # or a solving browser's. Only wafer's own envelope is touched; a
@@ -2496,8 +2523,10 @@ class BaseSession:
             and self._fingerprint_pool is None
         ):
             logger.warning(
+                # Whether anything is retired depends on the rotation budget
+                # left; _retire_session logs it when it happens.
                 "Session health: %d consecutive failures for %s "
-                "(threshold=%d), retiring",
+                "(threshold=%d)",
                 count,
                 domain,
                 self.max_failures,
@@ -3075,7 +3104,7 @@ class BaseSession:
         # Every exit from here must release the waiters, or a concurrent
         # request for this host blocks for the full wait.
         try:
-            state.succeeded = self._run_aia_chase(url, host, timeout)
+            state.succeeded = self._run_aia_chase(url, host, timeout, state)
             return state.succeeded
         except ChaseInconclusive as exc:
             # The chain was never examined, so there is no verdict to record.
@@ -3093,11 +3122,31 @@ class BaseSession:
         finally:
             state.done.set()
 
+    def _cert_failure_note(self, url: str) -> str | None:
+        """Why this origin's certificate does not fit, if the chase found out.
+
+        Only ever read after a certificate verification failure, to say more
+        in the ``ConnectionFailed`` reason. ``None`` when no chase ran, it was
+        inconclusive, or the certificate does cover the host.
+        """
+
+        parsed = urlparse(url)
+        if not parsed.hostname:
+            return None
+        try:
+            key = (_canonical_host(parsed.hostname), parsed.port or 443)
+        except ValueError:
+            return None
+        with self._aia_lock:
+            state = self._aia_attempted.get(key)
+            return state.note if state is not None else None
+
     def _run_aia_chase(
         self,
         url: str,
         host: str,
         timeout: float | None,
+        state: "_AiaChase | None" = None,
     ) -> bool:
         """Do the chase for a host this caller has claimed."""
 
@@ -3116,11 +3165,13 @@ class BaseSession:
             return False
         from wafer._aia import ChaseInconclusive, resolve_missing_intermediates
 
+        diagnosis: dict = {}
         try:
             pems = resolve_missing_intermediates(
                 url,
                 _SYSTEM_CERT_PEMS,
                 timeout=timeout,
+                diagnosis=diagnosis,
                 proxy_url=self._proxy_url,
                 # The probe honors this session's DNS pin, so a pinned host is
                 # reached at exactly the pre-validated address. The issuer
@@ -3134,6 +3185,8 @@ class BaseSession:
         except Exception:
             logger.debug("AIA chase raised for %s", host, exc_info=True)
             return False
+        if state is not None and diagnosis.get("host_mismatch") is not None:
+            state.note = _host_mismatch_note(host, diagnosis["host_mismatch"])
         if not pems:
             return False
         with self._aia_lock:

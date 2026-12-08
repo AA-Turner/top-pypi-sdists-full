@@ -41,6 +41,12 @@ def test_top_level_file_array() -> None:
     assert query == {"title": "hello"}
 
 
+def test_top_level_file_tuple() -> None:
+    query = {"files": (b"file one", b"file two"), "title": "hello"}
+    assert extract_files(query, paths=[["files", "<array>"]]) == [("files[]", b"file one"), ("files[]", b"file two")]
+    assert query == {"title": "hello"}
+
+
 @pytest.mark.parametrize(
     "query,paths,expected",
     [

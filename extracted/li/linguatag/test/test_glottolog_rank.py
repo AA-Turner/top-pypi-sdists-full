@@ -20,21 +20,19 @@ TIERS = json.loads((Path(__file__).parent / "data" / "glottolog_rank.json").read
 
 # Pairs that tie: the two relatives part at the same depth, so the rule gives them one value.
 TIE_FAIL = {
-    "pt": "oc>fr it>ro",
-    "es": "oc>fr it>ro",
-    "fr": "it>ro",
-    "it": "ca>ro fr>ro oc>ro pt>ro es>ro",
-    "hi": "ne>pa",
-    "mwr": "ne>bn ne>mr ne>pa ne>sd",
+    "pt": "oc>fr",
+    "es": "oc>fr",
+    "mwr": "gu>hi gu>ur",
 }
-# Pairs that invert: the adstrate link of bn and mr to hi lifts them past ne (roadmap row B6b).
+# Pairs that invert: a contact link lifts the farther relative past the closer one.
 INVERSION_FAIL = {
-    "hi": "ne>bn ne>mr",
+    "mwr": "gu>ne",
 }
 TIE_FAIL = {lang: set(pairs.split()) for lang, pairs in TIE_FAIL.items()}
 INVERSION_FAIL = {lang: set(pairs.split()) for lang, pairs in INVERSION_FAIL.items()}
-TIE_REASON = "the two relatives part at the same depth of the tree: one value, roadmap B6b"
-INVERSION_REASON = "a gap of the tree or a contact link inverts the pair, roadmap B6b"
+OC_REASON = "sources differ: Glottolog and the Occitano-Romance tradition group oc with Catalan"
+GU_REASON = ("sources differ: Glottolog groups gu with Rajasthani [guja1255]; Grierson 1927, LSI I.1, p. 126 derives gu "
+             "from the Gaurjara and Rajasthani from the Avantya Apabhramsa, and p. 127 puts Pahari (ne) under the Avantya")
 
 
 def _rows():
@@ -45,10 +43,8 @@ def _rows():
                 for a in closer:
                     for b in farther:
                         pair, marks = f"{a}>{b}", []
-                        if pair in TIE_FAIL.get(lang, ()):
-                            marks.append(pytest.mark.xfail(strict=True, reason=TIE_REASON))
-                        elif pair in INVERSION_FAIL.get(lang, ()):
-                            marks.append(pytest.mark.xfail(strict=True, reason=INVERSION_REASON))
+                        if pair in TIE_FAIL.get(lang, ()) or pair in INVERSION_FAIL.get(lang, ()):
+                            marks.append(pytest.mark.xfail(strict=True, reason=GU_REASON if lang == "mwr" else OC_REASON))
                         yield pytest.param(lang, a, b, marks=marks, id=f"{lang}:{a}>{b}")
 
 

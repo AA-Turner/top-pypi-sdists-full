@@ -842,6 +842,7 @@ class ExternalFunctionSummary(_message.Message):
         "current_version",
         "function_id",
         "created_by",
+        "has_expression",
     )
     NAME_FIELD_NUMBER: _ClassVar[int]
     LATEST_VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -855,6 +856,7 @@ class ExternalFunctionSummary(_message.Message):
     CURRENT_VERSION_FIELD_NUMBER: _ClassVar[int]
     FUNCTION_ID_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
+    HAS_EXPRESSION_FIELD_NUMBER: _ClassVar[int]
     name: str
     latest_version: int
     latest_scaling_group_name: str
@@ -867,6 +869,7 @@ class ExternalFunctionSummary(_message.Message):
     current_version: int
     function_id: str
     created_by: str
+    has_expression: bool
     def __init__(
         self,
         name: _Optional[str] = ...,
@@ -881,6 +884,7 @@ class ExternalFunctionSummary(_message.Message):
         current_version: _Optional[int] = ...,
         function_id: _Optional[str] = ...,
         created_by: _Optional[str] = ...,
+        has_expression: bool = ...,
     ) -> None: ...
 
 class ListExternalFunctionsRequest(_message.Message):

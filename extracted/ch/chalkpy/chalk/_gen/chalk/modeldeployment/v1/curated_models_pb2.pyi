@@ -48,6 +48,7 @@ class CuratedModel(_message.Message):
         "default_signature",
         "default_scaling",
         "default_resources",
+        "hf_repo_id",
     )
     ID_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -59,6 +60,7 @@ class CuratedModel(_message.Message):
     DEFAULT_SIGNATURE_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_SCALING_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_RESOURCES_FIELD_NUMBER: _ClassVar[int]
+    HF_REPO_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     display_name: str
     description: str
@@ -69,6 +71,7 @@ class CuratedModel(_message.Message):
     default_signature: _model_artifact_pb2.ModelSignature
     default_scaling: _service_pb2_1.ScalingSpec
     default_resources: _service_pb2.ResourceLimits
+    hf_repo_id: str
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -81,6 +84,7 @@ class CuratedModel(_message.Message):
         default_signature: _Optional[_Union[_model_artifact_pb2.ModelSignature, _Mapping]] = ...,
         default_scaling: _Optional[_Union[_service_pb2_1.ScalingSpec, _Mapping]] = ...,
         default_resources: _Optional[_Union[_service_pb2.ResourceLimits, _Mapping]] = ...,
+        hf_repo_id: _Optional[str] = ...,
     ) -> None: ...
 
 class ListCuratedModelsRequest(_message.Message):
@@ -104,6 +108,8 @@ class DeployCuratedModelRequest(_message.Message):
         "enable_thinking",
         "max_tokens",
         "compute_class",
+        "execution_target",
+        "resources",
     )
     CURATED_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     SCALING_GROUP_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -114,6 +120,8 @@ class DeployCuratedModelRequest(_message.Message):
     ENABLE_THINKING_FIELD_NUMBER: _ClassVar[int]
     MAX_TOKENS_FIELD_NUMBER: _ClassVar[int]
     COMPUTE_CLASS_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_TARGET_FIELD_NUMBER: _ClassVar[int]
+    RESOURCES_FIELD_NUMBER: _ClassVar[int]
     curated_model_id: str
     scaling_group_name: str
     gpu: str
@@ -123,6 +131,8 @@ class DeployCuratedModelRequest(_message.Message):
     enable_thinking: bool
     max_tokens: int
     compute_class: _service_pb2.ComputeClass
+    execution_target: _service_pb2.ExecutionTarget
+    resources: _service_pb2.ResourceLimits
     def __init__(
         self,
         curated_model_id: _Optional[str] = ...,
@@ -134,6 +144,8 @@ class DeployCuratedModelRequest(_message.Message):
         enable_thinking: bool = ...,
         max_tokens: _Optional[int] = ...,
         compute_class: _Optional[_Union[_service_pb2.ComputeClass, str]] = ...,
+        execution_target: _Optional[_Union[_service_pb2.ExecutionTarget, _Mapping]] = ...,
+        resources: _Optional[_Union[_service_pb2.ResourceLimits, _Mapping]] = ...,
     ) -> None: ...
 
 class DeployCuratedModelResponse(_message.Message):

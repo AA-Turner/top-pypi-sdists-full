@@ -14,6 +14,8 @@ from chalk._gen.chalk.server.v1.workflow_schedule_pb2 import (
     DeleteWorkflowScheduleResponse,
     GetWorkflowScheduleRequest,
     GetWorkflowScheduleResponse,
+    GetWorkflowScheduleRunRequest,
+    GetWorkflowScheduleRunResponse,
     ListWorkflowScheduleRunsRequest,
     ListWorkflowScheduleRunsResponse,
     ListWorkflowSchedulesRequest,
@@ -57,6 +59,10 @@ class WorkflowScheduleServiceStub:
         TriggerWorkflowScheduleResponse,
     ]
     """Starts one run now, outside the cadence. Ignores the overlap policy and PAUSE control status."""
+    GetWorkflowScheduleRun: UnaryUnaryMultiCallable[
+        GetWorkflowScheduleRunRequest,
+        GetWorkflowScheduleRunResponse,
+    ]
     ListWorkflowScheduleRuns: UnaryUnaryMultiCallable[
         ListWorkflowScheduleRunsRequest,
         ListWorkflowScheduleRunsResponse,
@@ -100,6 +106,12 @@ class WorkflowScheduleServiceServicer(metaclass=ABCMeta):
         context: ServicerContext,
     ) -> TriggerWorkflowScheduleResponse:
         """Starts one run now, outside the cadence. Ignores the overlap policy and PAUSE control status."""
+    @abstractmethod
+    def GetWorkflowScheduleRun(
+        self,
+        request: GetWorkflowScheduleRunRequest,
+        context: ServicerContext,
+    ) -> GetWorkflowScheduleRunResponse: ...
     @abstractmethod
     def ListWorkflowScheduleRuns(
         self,

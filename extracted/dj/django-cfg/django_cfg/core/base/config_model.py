@@ -34,6 +34,8 @@ from ...models import (
     AnalyticsConfig,
     ApiKeys,
     AxesConfig,
+    EgressConfig,
+    LLMGovernanceConfig,
     CacheConfig,
     ChatConfig,
     KnowledgeConfig,
@@ -113,14 +115,15 @@ class DjangoConfig(BaseModel):
         ```
     """
 
-    model_config = {
-        "validate_assignment": True,
-        "extra": "forbid",  # Forbid arbitrary fields for type safety
-        "env_prefix": "DJANGO_",
-        "populate_by_name": True,
-        "validate_default": True,
-        "str_strip_whitespace": True,
-    }
+    model_config = ConfigDict(
+        validate_assignment=True,
+        extra="forbid",  # Forbid arbitrary fields for type safety
+        # Not a BaseModel option (pydantic-settings only); nothing reads it. Kept for compatibility.
+        env_prefix="DJANGO_",  # type: ignore[typeddict-unknown-key]
+        populate_by_name=True,
+        validate_default=True,
+        str_strip_whitespace=True,
+    )
 
     # ╔══════════════════════════════════════════════════════════════════════════╗
     # ║                         PROJECT INFORMATION                               ║
@@ -212,6 +215,7 @@ class DjangoConfig(BaseModel):
             "x-api-token",
             "x-auth-retry",  # generated TS SDK marks refresh-and-retry requests
             "x-mcp-access-key",  # MCP agent access key
+            "x-visitor-token",  # anonymous visitor of a public ready chat (ChatConfig(audience="public"))
 
             # Client locale/timezone headers
             # Sent by the generated TS SDK auth interceptor on every request so
@@ -461,6 +465,15 @@ class DjangoConfig(BaseModel):
         description="Two-Factor Authentication (TOTP) configuration",
     )
 
+    password_login: bool = Field(
+        default=False,
+        description=(
+            "Email + password sign-in at /cfg/accounts/token/ (the password grant). Off by default: sign-in by a one-time code "
+            "sent to the email is mandatory and universal. Turn it on only by the owner's decision for a project (a CLI, a "
+            "service account, a synthetic test host); while off the route answers 404."
+        ),
+    )
+
     account_emails: AccountEmailsConfig = Field(
         default_factory=AccountEmailsConfig,
         description=(
@@ -516,6 +529,16 @@ class DjangoConfig(BaseModel):
     api_keys: Optional[ApiKeys] = Field(
         default=None,
         description="External API keys (OpenAI, OpenRouter, etc.)",
+    )
+
+    egress: Optional[EgressConfig] = Field(
+        default=None,
+        description="Outbound proxy for every framework call to the internet (Stage 2+ allow-list egress); None = direct",
+    )
+
+    llm: Optional[LLMGovernanceConfig] = Field(
+        default=None,
+        description="LLM governance: purposes whose calls are paused (prefix match on dots, '*' = all); None = nothing paused",
     )
 
     limits: Optional[LimitsConfig] = Field(

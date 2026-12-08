@@ -1,6 +1,7 @@
 """
 Test cases for ldaptor.protocols.ldap.ldapsyntax module.
 """
+
 from twisted.trial import unittest
 from twisted.test import proto_helpers
 from twisted.internet import defer
@@ -129,6 +130,34 @@ class SendTests(unittest.TestCase):
         client = ldapclient.LDAPClient()
         self.assertRaises(Exception, client.unbind)
 
+    def test_unbind_returnsDeferredFiringOnDisconnect(self):
+        """
+        unbind() returns a Deferred that fires once the transport is
+        actually closed. Previously the caller had no way to await the
+        (potentially slow, e.g. TLS) shutdown (#225).
+        """
+        client, transport = self.create_test_client()
+        d = client.unbind()
+        fired = []
+        d.addBoth(fired.append)
+        self.assertEqual(fired, [], "unbind Deferred fired before disconnect")
+        client.connectionLost(SillyError("boom"))
+        self.assertEqual(len(fired), 1)
+
+    def test_notifyOnDisconnect_firesEachTime(self):
+        """
+        Multiple notifyOnDisconnect() Deferreds all fire on the same
+        connectionLost event.
+        """
+        client, transport = self.create_test_client()
+        d1 = client.notifyOnDisconnect()
+        d2 = client.notifyOnDisconnect()
+        seen = []
+        d1.addBoth(lambda r: seen.append(("d1", r)))
+        d2.addBoth(lambda r: seen.append(("d2", r)))
+        client.connectionLost(SillyError("bye"))
+        self.assertEqual(len(seen), 2)
+
     def test_TLS_failure(self):
         clock = Clock()
         ldapclient.reactor = clock
@@ -148,6 +177,50 @@ class SendTests(unittest.TestCase):
 
         d.addErrback(cb_)
         return d
+
+    def _startTLS_ctx(self, **kwargs):
+        """
+        Run startTLS to a successful response and return the context
+        handed to the transport.
+        """
+        clock = Clock()
+        self.patch(ldapclient, "reactor", clock)
+        client, transport = self.create_test_client()
+        started = []
+        transport.startTLS = started.append
+        d = client.startTLS(**kwargs)
+        clock.advance(1)
+        response = pureldap.LDAPMessage(pureldap.LDAPStartTLSResponse(0))
+        response.id -= 1
+        client.dataReceived(response.toWire())
+        self.assertIs(self.successResultOf(d), client)
+        self.assertEqual(len(started), 1)
+        return started[0]
+
+    def test_startTLS_hostname_verifies(self):
+        """
+        With hostname, startTLS verifies the certificate via
+        optionsForClientTLS for that name (#251).
+        """
+        self.patch(ldapclient.ssl, "optionsForClientTLS", lambda h: ("verify", h))
+        ctx = self._startTLS_ctx(hostname="ldap.example.com")
+        self.assertEqual(ctx, ("verify", "ldap.example.com"))
+        self.assertEqual(self.flushWarnings(), [])
+
+    def test_startTLS_ctx_wins(self):
+        sentinel = object()
+        self.assertIs(self._startTLS_ctx(ctx=sentinel, hostname="ignored"), sentinel)
+
+    def test_startTLS_unverified_warns(self):
+        """
+        Without ctx or hostname, startTLS still works unverified but
+        warns about it (#251).
+        """
+        self._startTLS_ctx()
+        warnings = self.flushWarnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIs(warnings[0]["category"], DeprecationWarning)
+        self.assertIn("man-in-the-middle", warnings[0]["message"])
 
     def test_unsolicited(self):
         client, transport = self.create_test_client()
@@ -192,7 +265,7 @@ class SendTests(unittest.TestCase):
                 return True
             return False
 
-        client.send_multiResponse(op, collect_result_)
+        d = client.send_multiResponse(op, collect_result_)
         expected_value = pureldap.LDAPMessage(op)
         expected_value.id -= 1
         expected_bytestring = expected_value.toWire()
@@ -203,12 +276,16 @@ class SendTests(unittest.TestCase):
         )
         resp_bytestring = response.toWire()
         client.dataReceived(resp_bytestring)
+        self.assertEqual(response.value, results[0])
+        self.assertFalse(d.called)
+
         response = pureldap.LDAPMessage(
             pureldap.LDAPSearchResultDone(0), id=expected_value.id
         )
         resp_bytestring = response.toWire()
         client.dataReceived(resp_bytestring)
         self.assertEqual(response.value, results[1])
+        self.assertIsNone(self.successResultOf(d))
 
     def test_send_multiResponse_ex(self):
         client, transport = self.create_test_client()
@@ -228,6 +305,45 @@ class SendTests(unittest.TestCase):
         resp_bytestring = response.toWire()
         client.dataReceived(resp_bytestring)
         self.assertEqual((response.value, response.controls), self.successResultOf(d))
+
+    def test_send_multiResponse_ex_with_handler(self):
+        client, transport = self.create_test_client()
+        op = self.create_test_search_req()
+        results = []
+
+        def collect_result_(result, controls):
+            results.append((result, controls))
+            if isinstance(result, pureldap.LDAPSearchResultDone):
+                return True
+            return False
+
+        controls = self.create_paged_search_controls()
+        d = client.send_multiResponse_ex(op, controls, handler=collect_result_)
+        expected_value = pureldap.LDAPMessage(op, controls)
+        expected_value.id -= 1
+        expected_bytestring = expected_value.toWire()
+        self.assertEqual(transport.value(), expected_bytestring)
+        resp_controls = self.create_paged_search_controls(0, "magic1")
+        response = pureldap.LDAPMessage(
+            pureldap.LDAPSearchResultEntry("cn=foo,ou=baz,dc=example,dc=net", {}),
+            id=expected_value.id,
+            controls=resp_controls,
+        )
+        resp_bytestring = response.toWire()
+        client.dataReceived(resp_bytestring)
+        self.assertEqual(results[0], (response.value, resp_controls))
+        self.assertFalse(d.called)
+
+        resp_controls = self.create_paged_search_controls(0, "magic2")
+        response = pureldap.LDAPMessage(
+            pureldap.LDAPSearchResultDone(0),
+            id=expected_value.id,
+            controls=resp_controls,
+        )
+        resp_bytestring = response.toWire()
+        client.dataReceived(resp_bytestring)
+        self.assertEqual(results[1], (response.value, resp_controls))
+        self.assertIsNone(self.successResultOf(d))
 
     def test_send_noResponse(self):
         client, transport = self.create_test_client()

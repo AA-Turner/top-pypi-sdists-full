@@ -50,6 +50,11 @@ class EnvironmentServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsResponse.FromString,
         )
+        self.ProbeCloudStorage = channel.unary_unary(
+            "/chalk.server.v1.EnvironmentService/ProbeCloudStorage",
+            request_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageResponse.FromString,
+        )
 
 
 class EnvironmentServiceServicer(object):
@@ -106,6 +111,12 @@ class EnvironmentServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def ProbeCloudStorage(self, request, context):
+        """Uploads, reads back, and deletes a temporary object, so Connect accepts only POST."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
 
 def add_EnvironmentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -143,6 +154,11 @@ def add_EnvironmentServiceServicer_to_server(servicer, server):
             servicer.DiscoverEnvironmentBuckets,
             request_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsResponse.SerializeToString,
+        ),
+        "ProbeCloudStorage": grpc.unary_unary_rpc_method_handler(
+            servicer.ProbeCloudStorage,
+            request_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageResponse.SerializeToString,
         ),
     }
     generic_handler = grpc.method_handlers_generic_handler("chalk.server.v1.EnvironmentService", rpc_method_handlers)
@@ -346,6 +362,35 @@ class EnvironmentService(object):
             "/chalk.server.v1.EnvironmentService/DiscoverEnvironmentBuckets",
             chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_environment__pb2.DiscoverEnvironmentBucketsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def ProbeCloudStorage(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.EnvironmentService/ProbeCloudStorage",
+            chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_environment__pb2.ProbeCloudStorageResponse.FromString,
             options,
             channel_credentials,
             insecure,

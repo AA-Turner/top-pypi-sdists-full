@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 30.13.27
+Version: 31.0.1
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -21,6 +21,7 @@ Requires-Dist: lxml>=5.0
 Requires-Dist: opencv-python-headless>=4.8
 Requires-Dist: numpy>=1.21
 Requires-Dist: pytest>=9.0.1
+Requires-Dist: ty==1.3.0
 Requires-Dist: mypy>=1.19.0
 Requires-Dist: python-dotenv>=1.2.2
 Requires-Dist: simple-lanelet2>=1.4

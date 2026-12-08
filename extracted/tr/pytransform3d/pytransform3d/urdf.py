@@ -3,11 +3,15 @@
 See :doc:`user_guide/transform_manager` for more information.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import warnings
+from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 from lxml import etree
 
 from .rotations import (
@@ -17,6 +21,12 @@ from .rotations import (
 )
 from .transform_manager import TransformManager
 from .transformations import transform_from, concat
+
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Hashable
+    from lxml.etree import _Element as Element
+    from mpl_toolkits.mplot3d import Axes3D
 
 
 class UrdfTransformManager(TransformManager):
@@ -56,21 +66,30 @@ class UrdfTransformManager(TransformManager):
        doi: 10.1109/LRA.2024.3381482. https://arxiv.org/abs/2308.00514
     """
 
-    def __init__(self, strict_check=True, check=True):
-        super(UrdfTransformManager, self).__init__(strict_check, check)
+    _joints: dict[
+        str,
+        tuple[
+            Hashable, Hashable, np.ndarray, np.ndarray, tuple[float, float], str
+        ],
+    ]
+    collision_objects: list[Geometry]
+    visuals: list[Geometry]
+
+    def __init__(self, strict_check: bool = True, check: bool = True):
+        super().__init__(strict_check, check)
         self._joints = {}
         self.collision_objects = []
         self.visuals = []
 
     def add_joint(
         self,
-        joint_name,
-        from_frame,
-        to_frame,
-        child2parent,
-        axis,
-        limits=(float("-inf"), float("inf")),
-        joint_type="revolute",
+        joint_name: str,
+        from_frame: Hashable,
+        to_frame: Hashable,
+        child2parent: npt.ArrayLike,
+        axis: npt.ArrayLike,
+        limits: tuple[float, float] = (float("-inf"), float("inf")),
+        joint_type: str = "revolute",
     ):
         """Add joint.
 
@@ -108,7 +127,7 @@ class UrdfTransformManager(TransformManager):
             joint_type,
         )
 
-    def set_joint(self, joint_name, value):
+    def set_joint(self, joint_name: str, value: float):
         """Set joint position.
 
         Note that joint values are clipped to their limits.
@@ -128,7 +147,7 @@ class UrdfTransformManager(TransformManager):
             If joint_name is unknown
         """
         if joint_name not in self._joints:
-            raise KeyError("Joint '%s' is not known" % joint_name)
+            raise KeyError(f"Joint '{joint_name}' is not known")
         from_frame, to_frame, child2parent, axis, limits, joint_type = (
             self._joints[joint_name]
         )
@@ -161,7 +180,7 @@ class UrdfTransformManager(TransformManager):
             ),
         )
 
-    def get_joint_limits(self, joint_name):
+    def get_joint_limits(self, joint_name: str) -> tuple[float, float]:
         """Get limits of a joint.
 
         Parameters
@@ -180,10 +199,15 @@ class UrdfTransformManager(TransformManager):
             If joint_name is unknown
         """
         if joint_name not in self._joints:
-            raise KeyError("Joint '%s' is not known" % joint_name)
+            raise KeyError(f"Joint '{joint_name}' is not known")
         return self._joints[joint_name][4]
 
-    def load_urdf(self, urdf_xml, mesh_path=None, package_dir=None):
+    def load_urdf(
+        self,
+        urdf_xml: str,
+        mesh_path: str | None = None,
+        package_dir: str | None = None,
+    ):
         """Load URDF file into transformation manager.
 
         Parameters
@@ -208,12 +232,12 @@ class UrdfTransformManager(TransformManager):
 
     def plot_visuals(
         self,
-        frame,
-        ax=None,
-        ax_s=1,
-        wireframe=False,
-        convex_hull_of_mesh=True,
-        alpha=0.3,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        ax_s: float = 1,
+        wireframe: bool = False,
+        convex_hull_of_mesh: bool = True,
+        alpha: float = 0.3,
     ):  # pragma: no cover
         """Plot all visuals in a given reference frame.
 
@@ -252,12 +276,12 @@ class UrdfTransformManager(TransformManager):
 
     def plot_collision_objects(
         self,
-        frame,
-        ax=None,
-        ax_s=1,
-        wireframe=True,
-        convex_hull_of_mesh=True,
-        alpha=1.0,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        ax_s: float = 1,
+        wireframe: bool = True,
+        convex_hull_of_mesh: bool = True,
+        alpha: float = 1.0,
     ):  # pragma: no cover
         """Plot all collision objects in a given reference frame.
 
@@ -304,12 +328,12 @@ class UrdfTransformManager(TransformManager):
     def _plot_objects(
         self,
         objects,
-        frame,
-        ax=None,
-        ax_s=1,
-        wireframe=True,
-        convex_hull_of_mesh=True,
-        alpha=1.0,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        ax_s: float = 1,
+        wireframe: bool = True,
+        convex_hull_of_mesh: bool = True,
+        alpha: float = 1.0,
     ):  # pragma: no cover
         """Plot all objects in a given reference frame.
 
@@ -361,7 +385,12 @@ class UrdfTransformManager(TransformManager):
         return ax
 
 
-def parse_urdf(urdf_xml, mesh_path=None, package_dir=None, strict_check=True):
+def parse_urdf(
+    urdf_xml: str,
+    mesh_path: str | None = None,
+    package_dir: str | None = None,
+    strict_check: bool = True,
+) -> tuple[str, list[Link], list[Joint]]:
     """Parse information from URDF file.
 
     Parameters
@@ -450,7 +479,12 @@ def parse_urdf(urdf_xml, mesh_path=None, package_dir=None, strict_check=True):
     return robot_name, links, joints
 
 
-def initialize_urdf_transform_manager(tm, robot_name, links, joints):
+def initialize_urdf_transform_manager(
+    tm: UrdfTransformManager,
+    robot_name: str,
+    links: list[Link],
+    joints: list[Joint],
+):
     """Initializes transform manager from previously parsed URDF data.
 
     Parameters
@@ -525,7 +559,7 @@ def _parse_link(link, materials, mesh_path, package_dir, strict_check):
         result.inertia[:, :] = _parse_inertia(inertial)
         result.transforms.append(
             (
-                "inertial_frame:%s" % result.name,
+                f"inertial_frame:{result.name}",
                 result.name,
                 result.inertial_frame,
             )
@@ -542,7 +576,7 @@ def _parse_link_children(
     shape_objects = []
     transforms = []
     for i, child in enumerate(children):
-        name = "%s:%s/%s" % (
+        name = "{}:{}/{}".format(
             child_type,
             link.attrib["name"],
             child.attrib.get("name", i),
@@ -569,7 +603,7 @@ def _parse_geometry(child, name, color, mesh_path, package_dir):
     """Parse geometric primitives (box, cylinder, sphere) or meshes."""
     geometry = child.find("geometry")
     if geometry is None:
-        raise UrdfException("Missing geometry tag in link '%s'" % name)
+        raise UrdfException(f"Missing geometry tag in link '{name}'")
     result = []
     for shape_type in ["box", "cylinder", "sphere", "mesh"]:
         shapes = geometry.findall(shape_type)
@@ -634,46 +668,43 @@ def _parse_joint(joint, link_names, strict_check):
     j.joint_name = joint.attrib["name"]
 
     if "type" not in joint.attrib:
-        raise UrdfException(
-            "Joint type is missing in joint '%s'." % j.joint_name
-        )
+        raise UrdfException(f"Joint type is missing in joint '{j.joint_name}'.")
 
     parent = joint.find("parent")
     if parent is None:
-        raise UrdfException("No parent specified in joint '%s'" % j.joint_name)
+        raise UrdfException(f"No parent specified in joint '{j.joint_name}'")
     if "link" not in parent.attrib:
         raise UrdfException(
-            "No parent link name given in joint '%s'." % j.joint_name
+            f"No parent link name given in joint '{j.joint_name}'."
         )
     j.parent = parent.attrib["link"]
     if j.parent not in link_names:
         raise UrdfException(
-            "Parent link '%s' of joint '%s' is not "
-            "defined." % (j.parent, j.joint_name)
+            f"Parent link '{j.parent}' of joint '{j.joint_name}' is not "
+            "defined."
         )
 
     child = joint.find("child")
     if child is None:
-        raise UrdfException("No child specified in joint '%s'" % j.joint_name)
+        raise UrdfException(f"No child specified in joint '{j.joint_name}'")
     if "link" not in child.attrib:
         raise UrdfException(
-            "No child link name given in joint '%s'." % j.joint_name
+            f"No child link name given in joint '{j.joint_name}'."
         )
     j.child = child.attrib["link"]
     if j.child not in link_names:
         raise UrdfException(
-            "Child link '%s' of joint '%s' is not "
-            "defined." % (j.child, j.joint_name)
+            f"Child link '{j.child}' of joint '{j.joint_name}' is not "
+            "defined."
         )
 
     j.joint_type = joint.attrib["type"]
 
     if j.joint_type in ["planar", "floating"]:
-        raise UrdfException("Unsupported joint type '%s'" % j.joint_type)
+        raise UrdfException(f"Unsupported joint type '{j.joint_type}'")
     if j.joint_type not in ["revolute", "continuous", "prismatic", "fixed"]:
         raise UrdfException(
-            "Joint type '%s' is not allowed in a URDF "
-            "document." % j.joint_type
+            f"Joint type '{j.joint_type}' is not allowed in a URDF " "document."
         )
 
     j.child2parent = _parse_origin(joint, strict_check)
@@ -764,7 +795,7 @@ def _add_joints(tm, joints):
             )
 
 
-class Link(object):
+class Link:
     """Link from URDF file.
 
     This class is only required temporarily while we parse the URDF.
@@ -794,7 +825,15 @@ class Link(object):
         Inertia matrix
     """
 
-    def __init__(self):
+    name: str | None
+    visuals: list[Geometry]
+    collision_objects: list[Geometry]
+    transforms: list[tuple[str, str, np.ndarray]]
+    inertial_frame: np.ndarray
+    mass: float
+    inertia: np.ndarray
+
+    def __init__(self) -> None:
         self.name = None
         self.visuals = []
         self.collision_objects = []
@@ -804,7 +843,7 @@ class Link(object):
         self.inertia = np.zeros((3, 3))
 
 
-class Joint(object):
+class Joint:
     """Joint from URDF file.
 
     This class is only required temporarily while we parse the URDF.
@@ -833,7 +872,15 @@ class Joint(object):
         Lower and upper joint angle limit
     """
 
-    def __init__(self):
+    child: str | None
+    parent: str | None
+    child2parent: np.ndarray
+    joint_name: str | None
+    joint_axis: np.ndarray | None
+    joint_type: str
+    limits: tuple[float, float]
+
+    def __init__(self) -> None:
         self.child = None
         self.parent = None
         self.child2parent = np.eye(4)
@@ -843,20 +890,37 @@ class Joint(object):
         self.limits = float("-inf"), float("inf")
 
 
-class Geometry(object):
+class Geometry:
     """Geometrical object."""
 
-    def __init__(self, frame, mesh_path, package_dir, color):
+    frame: str
+    mesh_path: str | None
+    package_dir: str | None
+    color: npt.ArrayLike
+
+    def __init__(
+        self,
+        frame: str,
+        mesh_path: str | None,
+        package_dir: str | None,
+        color: str,
+    ):
         self.frame = frame
         self.mesh_path = mesh_path
         self.package_dir = package_dir
         self.color = color
 
-    def parse(self, xml):
+    def parse(self, xml: Element):
         """Parse parameters of geometry."""
 
     def plot(
-        self, tm, frame, ax=None, alpha=0.3, wireframe=True, convex_hull=True
+        self,
+        tm: UrdfTransformManager,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        alpha: float = 0.3,
+        wireframe: bool = True,
+        convex_hull: bool = True,
     ):
         """Plot geometry."""
 
@@ -864,18 +928,32 @@ class Geometry(object):
 class Box(Geometry):
     """Geometrical object: box."""
 
-    def __init__(self, frame, mesh_path, package_dir, color):
-        super(Box, self).__init__(frame, mesh_path, package_dir, color)
+    size: np.ndarray
+
+    def __init__(
+        self,
+        frame: str,
+        mesh_path: str | None,
+        package_dir: str | None,
+        color: str,
+    ):
+        super().__init__(frame, mesh_path, package_dir, color)
         self.size = np.zeros(3)
 
-    def parse(self, xml):
+    def parse(self, xml: Element):
         """Parse box size."""
         if "size" in xml.attrib:
             self.size[:] = np.fromstring(xml.attrib["size"], sep=" ")
 
     def plot(
-        self, tm, frame, ax=None, alpha=0.3, wireframe=True, convex_hull=True
-    ):  # pragma: no cover
+        self,
+        tm: UrdfTransformManager,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        alpha: float = 0.3,
+        wireframe: bool = True,
+        convex_hull: bool = True,
+    ) -> Axes3D:  # pragma: no cover
         """Plot box."""
         A2B = tm.get_transform(self.frame, frame)
         color = self.color if self.color is not None else "k"
@@ -889,19 +967,33 @@ class Box(Geometry):
 class Sphere(Geometry):
     """Geometrical object: sphere."""
 
-    def __init__(self, frame, mesh_path, package_dir, color):
-        super(Sphere, self).__init__(frame, mesh_path, package_dir, color)
+    radius: float
+
+    def __init__(
+        self,
+        frame: str,
+        mesh_path: str | None,
+        package_dir: str | None,
+        color: str,
+    ):
+        super().__init__(frame, mesh_path, package_dir, color)
         self.radius = 0.0
 
-    def parse(self, xml):
+    def parse(self, xml: Element):
         """Parse sphere radius."""
         if "radius" not in xml.attrib:
             raise UrdfException("Sphere has no radius.")
         self.radius = float(xml.attrib["radius"])
 
     def plot(
-        self, tm, frame, ax=None, alpha=0.3, wireframe=True, convex_hull=True
-    ):  # pragma: no cover
+        self,
+        tm: UrdfTransformManager,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        alpha: float = 0.3,
+        wireframe: bool = True,
+        convex_hull: bool = True,
+    ) -> Axes3D:  # pragma: no cover
         """Plot sphere."""
         center = tm.get_transform(self.frame, frame)[:3, 3]
         color = self.color if self.color is not None else "k"
@@ -920,12 +1012,21 @@ class Sphere(Geometry):
 class Cylinder(Geometry):
     """Geometrical object: cylinder."""
 
-    def __init__(self, frame, mesh_path, package_dir, color):
-        super(Cylinder, self).__init__(frame, mesh_path, package_dir, color)
+    radius: float
+    length: float
+
+    def __init__(
+        self,
+        frame: str,
+        mesh_path: str | None,
+        package_dir: str | None,
+        color: str,
+    ):
+        super().__init__(frame, mesh_path, package_dir, color)
         self.radius = 0.0
         self.length = 0.0
 
-    def parse(self, xml):
+    def parse(self, xml: Element):
         """Parse cylinder radius and length."""
         if "radius" not in xml.attrib:
             raise UrdfException("Cylinder has no radius.")
@@ -935,8 +1036,14 @@ class Cylinder(Geometry):
         self.length = float(xml.attrib["length"])
 
     def plot(
-        self, tm, frame, ax=None, alpha=0.3, wireframe=True, convex_hull=True
-    ):  # pragma: no cover
+        self,
+        tm: UrdfTransformManager,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        alpha: float = 0.3,
+        wireframe: bool = True,
+        convex_hull: bool = True,
+    ) -> Axes3D:  # pragma: no cover
         """Plot cylinder."""
         A2B = tm.get_transform(self.frame, frame)
         color = self.color if self.color is not None else "k"
@@ -957,12 +1064,21 @@ class Cylinder(Geometry):
 class Mesh(Geometry):
     """Geometrical object: mesh."""
 
-    def __init__(self, frame, mesh_path, package_dir, color):
-        super(Mesh, self).__init__(frame, mesh_path, package_dir, color)
+    filename: str | None
+    scale: np.ndarray
+
+    def __init__(
+        self,
+        frame: str,
+        mesh_path: str | None,
+        package_dir: str | None,
+        color: str,
+    ):
+        super().__init__(frame, mesh_path, package_dir, color)
         self.filename = None
         self.scale = np.ones(3)
 
-    def parse(self, xml):
+    def parse(self, xml: Element):
         """Parse mesh filename and scale."""
         if self.mesh_path is None and self.package_dir is None:
             self.filename = None
@@ -975,15 +1091,24 @@ class Mesh(Geometry):
                 )
             else:
                 assert self.package_dir is not None
-                self.filename = xml.attrib["filename"].replace(
-                    "package://", self.package_dir
-                )
+                prefix = "package://"
+                self.filename = xml.attrib["filename"]
+                if self.filename.startswith(prefix):
+                    self.filename = os.path.join(
+                        self.package_dir, self.filename[len(prefix) :]
+                    )
             if "scale" in xml.attrib:
                 self.scale = np.fromstring(xml.attrib["scale"], sep=" ")
 
     def plot(
-        self, tm, frame, ax=None, alpha=0.3, wireframe=True, convex_hull=True
-    ):  # pragma: no cover
+        self,
+        tm: UrdfTransformManager,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        alpha: float = 0.3,
+        wireframe: bool = True,
+        convex_hull: bool = True,
+    ) -> Axes3D:  # pragma: no cover
         """Plot mesh."""
         from .plot_utils import plot_mesh
 

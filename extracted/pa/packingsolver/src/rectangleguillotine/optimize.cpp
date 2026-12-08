@@ -396,6 +396,7 @@ void optimize_tree_search_hypergraph(
     tsh_parameters.verbosity_level = 0;
     tsh_parameters.timer = parameters.timer;
     tsh_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
+    tsh_parameters.start_at_knapsack_goal = parameters.tree_search_hypergraph_start_at_knapsack_goal;
     if (parameters.optimization_mode != OptimizationMode::Anytime
             && parameters.optimization_mode != OptimizationMode::Exact
             && parameters.not_anytime_tree_search_hypergraph_number_of_operations_per_item >= 0) {
@@ -705,7 +706,7 @@ void optimize_column_generation(
                 = parameters.column_generation_subproblem_tree_search_maximal_spaces_queue_size;
             kp_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
             kp_parameters.not_anytime_tree_search_hypergraph_number_of_operations_per_item
-                = parameters.not_anytime_tree_search_hypergraph_number_of_operations_per_item;
+                = parameters.column_generation_subproblem_tree_search_hypergraph_number_of_operations_per_item;
             kp_parameters.tree_search_hypergraph_maximum_number_of_states
                 = parameters.tree_search_hypergraph_maximum_number_of_states;
             // 'PricingType::Dual' calls are rare and exist to prove a bound:
@@ -716,9 +717,12 @@ void optimize_column_generation(
             // In 'Exact' mode, also solved in 'Exact' mode so that the bound
             // is actually proven. In the other modes, its work is limited as
             // in the other pricing calls (see
-            // 'not_anytime_tree_search_hypergraph_number_of_operations_per_item'):
+            // 'column_generation_subproblem_tree_search_hypergraph_number_of_operations_per_item'):
             // the bound helps, but the time is better spent finding
             // solutions.
+            // Its thresholds start at the knapsack goal: only a column
+            // reaching it is useful, and a single search finds one or proves
+            // that there is none.
             if (pricing_type == PricingType::Dual
                     && tree_search_hypergraph_supported(kp_instance)
                     && tree_search_hypergraph_number_of_states(kp_instance)
@@ -726,6 +730,7 @@ void optimize_column_generation(
                 if (parameters.optimization_mode == OptimizationMode::Exact)
                     kp_parameters.optimization_mode = OptimizationMode::Exact;
                 kp_parameters.use_tree_search_hypergraph = true;
+                kp_parameters.tree_search_hypergraph_start_at_knapsack_goal = true;
             }
             return optimize(kp_instance, kp_parameters);
         };

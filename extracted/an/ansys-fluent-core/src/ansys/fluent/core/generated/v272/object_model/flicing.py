@@ -430,15 +430,10 @@ class Root(PyMenu):
 
                                 def __init__(self, parent, attr, service, rules, path):
                                     super().__init__(parent, attr, service, rules, path)
-                                    self.Option = self._Option(self, "Option", service, rules, path)
                                     self.Increment = self._Increment(self, "Increment", service, rules, path)
                                     self.End = self._End(self, "End", service, rules, path)
                                     self.Begin = self._Begin(self, "Begin", service, rules, path)
-
-                                class _Option(PyArgumentsTextualSubItem):
-                                    """
-                                    Argument Option.
-                                    """
+                                    self.Option = self._Option(self, "Option", service, rules, path)
 
                                 class _Increment(PyArgumentsNumericalSubItem):
                                     """
@@ -453,6 +448,11 @@ class Root(PyMenu):
                                 class _Begin(PyArgumentsNumericalSubItem):
                                     """
                                     Argument Begin.
+                                    """
+
+                                class _Option(PyArgumentsTextualSubItem):
+                                    """
+                                    Argument Option.
                                     """
 
                         def create_instance(self) -> _GetReportArguments:
@@ -493,15 +493,10 @@ class Root(PyMenu):
 
                                 def __init__(self, parent, attr, service, rules, path):
                                     super().__init__(parent, attr, service, rules, path)
-                                    self.Option = self._Option(self, "Option", service, rules, path)
                                     self.Increment = self._Increment(self, "Increment", service, rules, path)
                                     self.End = self._End(self, "End", service, rules, path)
                                     self.Begin = self._Begin(self, "Begin", service, rules, path)
-
-                                class _Option(PyArgumentsTextualSubItem):
-                                    """
-                                    Argument Option.
-                                    """
+                                    self.Option = self._Option(self, "Option", service, rules, path)
 
                                 class _Increment(PyArgumentsNumericalSubItem):
                                     """
@@ -516,6 +511,11 @@ class Root(PyMenu):
                                 class _Begin(PyArgumentsNumericalSubItem):
                                     """
                                     Argument Begin.
+                                    """
+
+                                class _Option(PyArgumentsTextualSubItem):
+                                    """
+                                    Argument Option.
                                     """
 
                             class _Title(PyArgumentsTextualSubItem):
@@ -568,15 +568,10 @@ class Root(PyMenu):
 
                                 def __init__(self, parent, attr, service, rules, path):
                                     super().__init__(parent, attr, service, rules, path)
-                                    self.Option = self._Option(self, "Option", service, rules, path)
                                     self.Increment = self._Increment(self, "Increment", service, rules, path)
                                     self.End = self._End(self, "End", service, rules, path)
                                     self.Begin = self._Begin(self, "Begin", service, rules, path)
-
-                                class _Option(PyArgumentsTextualSubItem):
-                                    """
-                                    Argument Option.
-                                    """
+                                    self.Option = self._Option(self, "Option", service, rules, path)
 
                                 class _Increment(PyArgumentsNumericalSubItem):
                                     """
@@ -591,6 +586,11 @@ class Root(PyMenu):
                                 class _Begin(PyArgumentsNumericalSubItem):
                                     """
                                     Argument Begin.
+                                    """
+
+                                class _Option(PyArgumentsTextualSubItem):
+                                    """
+                                    Argument Option.
                                     """
 
                         def create_instance(self) -> _PrintReportArguments:
@@ -630,15 +630,10 @@ class Root(PyMenu):
 
                                 def __init__(self, parent, attr, service, rules, path):
                                     super().__init__(parent, attr, service, rules, path)
-                                    self.Option = self._Option(self, "Option", service, rules, path)
                                     self.Increment = self._Increment(self, "Increment", service, rules, path)
                                     self.End = self._End(self, "End", service, rules, path)
                                     self.Begin = self._Begin(self, "Begin", service, rules, path)
-
-                                class _Option(PyArgumentsTextualSubItem):
-                                    """
-                                    Argument Option.
-                                    """
+                                    self.Option = self._Option(self, "Option", service, rules, path)
 
                                 class _Increment(PyArgumentsNumericalSubItem):
                                     """
@@ -653,6 +648,11 @@ class Root(PyMenu):
                                 class _Begin(PyArgumentsNumericalSubItem):
                                     """
                                     Argument Begin.
+                                    """
+
+                                class _Option(PyArgumentsTextualSubItem):
+                                    """
+                                    Argument Option.
                                     """
 
                         def create_instance(self) -> _SaveReportArguments:
@@ -1413,14 +1413,24 @@ class Root(PyMenu):
                                 def __init__(self, parent, attr, service, rules, path):
                                     super().__init__(parent, attr, service, rules, path)
                                     self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
+                                    self.Height = self._Height(self, "Height", service, rules, path)
+                                    self.DPI = self._DPI(self, "DPI", service, rules, path)
                                     self.Option = self._Option(self, "Option", service, rules, path)
                                     self.Width = self._Width(self, "Width", service, rules, path)
-                                    self.DPI = self._DPI(self, "DPI", service, rules, path)
-                                    self.Height = self._Height(self, "Height", service, rules, path)
 
                                 class _UseWindowResolution(PyArgumentsParameterSubItem):
                                     """
                                     Argument UseWindowResolution.
+                                    """
+
+                                class _Height(PyArgumentsNumericalSubItem):
+                                    """
+                                    Argument Height.
+                                    """
+
+                                class _DPI(PyArgumentsNumericalSubItem):
+                                    """
+                                    Argument DPI.
                                     """
 
                                 class _Option(PyArgumentsTextualSubItem):
@@ -1431,16 +1441,6 @@ class Root(PyMenu):
                                 class _Width(PyArgumentsNumericalSubItem):
                                     """
                                     Argument Width.
-                                    """
-
-                                class _DPI(PyArgumentsNumericalSubItem):
-                                    """
-                                    Argument DPI.
-                                    """
-
-                                class _Height(PyArgumentsNumericalSubItem):
-                                    """
-                                    Argument Height.
                                     """
 
                         def create_instance(self) -> _SaveImageArguments:
@@ -2254,25 +2254,20 @@ class Root(PyMenu):
 
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
-                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
-
-                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                        """
-                                        Argument UseWindowResolution.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
-                                        """
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
+                                        """
+
+                                    class _Height(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -2280,9 +2275,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                        """
+                                        Argument UseWindowResolution.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -2358,24 +2358,19 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
                                         """
 
-                                    class _Width(PyArgumentsNumericalSubItem):
+                                    class _Height(PyArgumentsNumericalSubItem):
                                         """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -2383,9 +2378,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -2919,25 +2919,20 @@ class Root(PyMenu):
 
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
-                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
-
-                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                        """
-                                        Argument UseWindowResolution.
-                                        """
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
                                         """
 
-                                    class _Option(PyArgumentsTextualSubItem):
+                                    class _Height(PyArgumentsNumericalSubItem):
                                         """
-                                        Argument Option.
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -2945,9 +2940,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                        """
+                                        Argument UseWindowResolution.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -3023,24 +3023,14 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
                                         self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
-                                        """
-
-                                    class _Width(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
                                         """
 
                                     class _Height(PyArgumentsNumericalSubItem):
@@ -3051,6 +3041,16 @@ class Root(PyMenu):
                                     class _DPI(PyArgumentsNumericalSubItem):
                                         """
                                         Argument DPI.
+                                        """
+
+                                    class _Option(PyArgumentsTextualSubItem):
+                                        """
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -3595,14 +3595,24 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
+                                        self.Height = self._Height(self, "Height", service, rules, path)
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
-                                        self.Height = self._Height(self, "Height", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
+                                        """
+
+                                    class _Height(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Height.
+                                        """
+
+                                    class _DPI(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument DPI.
                                         """
 
                                     class _Option(PyArgumentsTextualSubItem):
@@ -3613,16 +3623,6 @@ class Root(PyMenu):
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
-                                        """
-
-                                    class _DPI(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument DPI.
-                                        """
-
-                                    class _Height(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Height.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -3698,24 +3698,19 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
                                         """
 
-                                    class _Width(PyArgumentsNumericalSubItem):
+                                    class _Height(PyArgumentsNumericalSubItem):
                                         """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -3723,9 +3718,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -4482,25 +4482,20 @@ class Root(PyMenu):
 
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
-                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
-
-                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                        """
-                                        Argument UseWindowResolution.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
-                                        """
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
+                                        """
+
+                                    class _Height(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -4508,9 +4503,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                        """
+                                        Argument UseWindowResolution.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -4586,24 +4586,19 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
                                         """
 
-                                    class _Width(PyArgumentsNumericalSubItem):
+                                    class _Height(PyArgumentsNumericalSubItem):
                                         """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -4611,9 +4606,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -5292,24 +5292,14 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
                                         self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
-                                        """
-
-                                    class _Width(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Width.
                                         """
 
                                     class _Height(PyArgumentsNumericalSubItem):
@@ -5320,6 +5310,16 @@ class Root(PyMenu):
                                     class _DPI(PyArgumentsNumericalSubItem):
                                         """
                                         Argument DPI.
+                                        """
+
+                                    class _Option(PyArgumentsTextualSubItem):
+                                        """
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -5702,24 +5702,14 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
                                         self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
-                                        """
-
-                                    class _Width(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
                                         """
 
                                     class _Height(PyArgumentsNumericalSubItem):
@@ -5730,6 +5720,16 @@ class Root(PyMenu):
                                     class _DPI(PyArgumentsNumericalSubItem):
                                         """
                                         Argument DPI.
+                                        """
+
+                                    class _Option(PyArgumentsTextualSubItem):
+                                        """
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -5804,25 +5804,15 @@ class Root(PyMenu):
 
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
-                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
                                         self.DPI = self._DPI(self, "DPI", service, rules, path)
-
-                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                        """
-                                        Argument UseWindowResolution.
-                                        """
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
                                         """
 
                                     class _Height(PyArgumentsNumericalSubItem):
@@ -5833,6 +5823,16 @@ class Root(PyMenu):
                                     class _DPI(PyArgumentsNumericalSubItem):
                                         """
                                         Argument DPI.
+                                        """
+
+                                    class _Option(PyArgumentsTextualSubItem):
+                                        """
+                                        Argument Option.
+                                        """
+
+                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                        """
+                                        Argument UseWindowResolution.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -6530,14 +6530,24 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
+                                        self.Height = self._Height(self, "Height", service, rules, path)
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
-                                        self.Height = self._Height(self, "Height", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
+                                        """
+
+                                    class _Height(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Height.
+                                        """
+
+                                    class _DPI(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument DPI.
                                         """
 
                                     class _Option(PyArgumentsTextualSubItem):
@@ -6548,16 +6558,6 @@ class Root(PyMenu):
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
-                                        """
-
-                                    class _DPI(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument DPI.
-                                        """
-
-                                    class _Height(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Height.
                                         """
 
                             def create_instance(self) -> _SaveAnimationArguments:
@@ -6633,24 +6633,14 @@ class Root(PyMenu):
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
                                         self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
                                         self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.Width = self._Width(self, "Width", service, rules, path)
 
                                     class _UseWindowResolution(PyArgumentsParameterSubItem):
                                         """
                                         Argument UseWindowResolution.
-                                        """
-
-                                    class _Width(PyArgumentsNumericalSubItem):
-                                        """
-                                        Argument Width.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
                                         """
 
                                     class _Height(PyArgumentsNumericalSubItem):
@@ -6661,6 +6651,16 @@ class Root(PyMenu):
                                     class _DPI(PyArgumentsNumericalSubItem):
                                         """
                                         Argument DPI.
+                                        """
+
+                                    class _Option(PyArgumentsTextualSubItem):
+                                        """
+                                        Argument Option.
+                                        """
+
+                                    class _Width(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Width.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -7559,25 +7559,20 @@ class Root(PyMenu):
 
                                     def __init__(self, parent, attr, service, rules, path):
                                         super().__init__(parent, attr, service, rules, path)
-                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                        self.Option = self._Option(self, "Option", service, rules, path)
                                         self.Width = self._Width(self, "Width", service, rules, path)
-                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
                                         self.Height = self._Height(self, "Height", service, rules, path)
-
-                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                        """
-                                        Argument UseWindowResolution.
-                                        """
-
-                                    class _Option(PyArgumentsTextualSubItem):
-                                        """
-                                        Argument Option.
-                                        """
+                                        self.DPI = self._DPI(self, "DPI", service, rules, path)
+                                        self.Option = self._Option(self, "Option", service, rules, path)
+                                        self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                                     class _Width(PyArgumentsNumericalSubItem):
                                         """
                                         Argument Width.
+                                        """
+
+                                    class _Height(PyArgumentsNumericalSubItem):
+                                        """
+                                        Argument Height.
                                         """
 
                                     class _DPI(PyArgumentsNumericalSubItem):
@@ -7585,9 +7580,14 @@ class Root(PyMenu):
                                         Argument DPI.
                                         """
 
-                                    class _Height(PyArgumentsNumericalSubItem):
+                                    class _Option(PyArgumentsTextualSubItem):
                                         """
-                                        Argument Height.
+                                        Argument Option.
+                                        """
+
+                                    class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                        """
+                                        Argument UseWindowResolution.
                                         """
 
                             def create_instance(self) -> _SaveImageArguments:
@@ -7848,21 +7848,11 @@ class Root(PyMenu):
 
                             def __init__(self, parent, attr, service, rules, path):
                                 super().__init__(parent, attr, service, rules, path)
-                                self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
-                                self.Option = self._Option(self, "Option", service, rules, path)
                                 self.Width = self._Width(self, "Width", service, rules, path)
                                 self.Height = self._Height(self, "Height", service, rules, path)
                                 self.DPI = self._DPI(self, "DPI", service, rules, path)
-
-                            class _UseWindowResolution(PyArgumentsParameterSubItem):
-                                """
-                                Argument UseWindowResolution.
-                                """
-
-                            class _Option(PyArgumentsTextualSubItem):
-                                """
-                                Argument Option.
-                                """
+                                self.Option = self._Option(self, "Option", service, rules, path)
+                                self.UseWindowResolution = self._UseWindowResolution(self, "UseWindowResolution", service, rules, path)
 
                             class _Width(PyArgumentsNumericalSubItem):
                                 """
@@ -7877,6 +7867,16 @@ class Root(PyMenu):
                             class _DPI(PyArgumentsNumericalSubItem):
                                 """
                                 Argument DPI.
+                                """
+
+                            class _Option(PyArgumentsTextualSubItem):
+                                """
+                                Argument Option.
+                                """
+
+                            class _UseWindowResolution(PyArgumentsParameterSubItem):
+                                """
+                                Argument UseWindowResolution.
                                 """
 
                     def create_instance(self) -> _SaveImageArguments:
@@ -8489,13 +8489,13 @@ class Root(PyMenu):
 
                         def __init__(self, parent, attr, service, rules, path):
                             super().__init__(parent, attr, service, rules, path)
-                            self.X = self._X(self, "X", service, rules, path)
-                            self.Z = self._Z(self, "Z", service, rules, path)
                             self.Y = self._Y(self, "Y", service, rules, path)
+                            self.Z = self._Z(self, "Z", service, rules, path)
+                            self.X = self._X(self, "X", service, rules, path)
 
-                        class _X(PyArgumentsNumericalSubItem):
+                        class _Y(PyArgumentsNumericalSubItem):
                             """
-                            Argument X.
+                            Argument Y.
                             """
 
                         class _Z(PyArgumentsNumericalSubItem):
@@ -8503,9 +8503,9 @@ class Root(PyMenu):
                             Argument Z.
                             """
 
-                        class _Y(PyArgumentsNumericalSubItem):
+                        class _X(PyArgumentsNumericalSubItem):
                             """
-                            Argument Y.
+                            Argument X.
                             """
 
                     class _StartPoint(PyArgumentsSingletonSubItem):
@@ -8515,13 +8515,13 @@ class Root(PyMenu):
 
                         def __init__(self, parent, attr, service, rules, path):
                             super().__init__(parent, attr, service, rules, path)
-                            self.X = self._X(self, "X", service, rules, path)
-                            self.Z = self._Z(self, "Z", service, rules, path)
                             self.Y = self._Y(self, "Y", service, rules, path)
+                            self.Z = self._Z(self, "Z", service, rules, path)
+                            self.X = self._X(self, "X", service, rules, path)
 
-                        class _X(PyArgumentsNumericalSubItem):
+                        class _Y(PyArgumentsNumericalSubItem):
                             """
-                            Argument X.
+                            Argument Y.
                             """
 
                         class _Z(PyArgumentsNumericalSubItem):
@@ -8529,9 +8529,9 @@ class Root(PyMenu):
                             Argument Z.
                             """
 
-                        class _Y(PyArgumentsNumericalSubItem):
+                        class _X(PyArgumentsNumericalSubItem):
                             """
-                            Argument Y.
+                            Argument X.
                             """
 
                     class _EndPoint(PyArgumentsSingletonSubItem):
@@ -8541,13 +8541,13 @@ class Root(PyMenu):
 
                         def __init__(self, parent, attr, service, rules, path):
                             super().__init__(parent, attr, service, rules, path)
-                            self.X = self._X(self, "X", service, rules, path)
-                            self.Z = self._Z(self, "Z", service, rules, path)
                             self.Y = self._Y(self, "Y", service, rules, path)
+                            self.Z = self._Z(self, "Z", service, rules, path)
+                            self.X = self._X(self, "X", service, rules, path)
 
-                        class _X(PyArgumentsNumericalSubItem):
+                        class _Y(PyArgumentsNumericalSubItem):
                             """
-                            Argument X.
+                            Argument Y.
                             """
 
                         class _Z(PyArgumentsNumericalSubItem):
@@ -8555,9 +8555,9 @@ class Root(PyMenu):
                             Argument Z.
                             """
 
-                        class _Y(PyArgumentsNumericalSubItem):
+                        class _X(PyArgumentsNumericalSubItem):
                             """
-                            Argument Y.
+                            Argument X.
                             """
 
                     class _Spacing(PyArgumentsNumericalSubItem):

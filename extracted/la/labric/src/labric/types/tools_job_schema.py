@@ -6,6 +6,7 @@ import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .job_category import JobCategory
 from .job_network_access import JobNetworkAccess
+from .job_sandbox_size import JobSandboxSize
 from .job_trigger_schema import JobTriggerSchema
 from .parameter_definition_schema import ParameterDefinitionSchema
 from .publish_status import PublishStatus
@@ -49,6 +50,11 @@ class ToolsJobSchema(UniversalBaseModel):
     network_allowed_domains: typing.List[str] = pydantic.Field()
     """
     Domains a restricted job reaches in addition to its organization's. Each is a hostname, such as api.example.com, which matches that host only, or *.example.com, which matches its subdomains. Domains apply to HTTP on port 80 and HTTPS on port 443. An organization can forbid per-job domains.
+    """
+
+    sandbox_size: JobSandboxSize = pydantic.Field()
+    """
+    standard runs the script with 2 vCPUs and 2 GiB of memory. large runs it with 8 vCPUs and 8 GiB.
     """
 
     script_version: typing.Optional[int] = pydantic.Field(default=None)

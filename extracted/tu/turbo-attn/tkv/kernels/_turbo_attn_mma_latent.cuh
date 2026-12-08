@@ -167,6 +167,10 @@ __device__ __forceinline__ void tq_decode_latent_mma_split(
     int64_t page_stride, int64_t token_stride,
     int split_start, int split_end, bool is_null,
     int causal_lo, int sliding_window,
+#if TQ_WINDOW_SPAN
+    // Every row's bound clamps to [causal_floor, causal_ceil] (tq_window_span).
+    int causal_floor, int causal_ceil,
+#endif
     uint8_t* smem_raw, const float* codec_smem,
     float* __restrict__ partial_o, int o_off, int o_stride_row, int o_stride_head,
     float* __restrict__ partial_lse, int lse_off, int lse_stride_row, int lse_stride_head)
@@ -231,7 +235,11 @@ __device__ __forceinline__ void tq_decode_latent_mma_split(
         TqLatentCol cs;
         cs.q = reinterpret_cast<const unsigned short*>(q) + q_off + c_row * q_stride_row
              + c_head * q_stride_h;
+#if TQ_WINDOW_SPAN
+        cs.hi = min(split_end, min(max(causal_lo + c_row, causal_floor), causal_ceil));
+#else
         cs.hi = min(split_end, causal_lo + c_row);
+#endif
         cs.lo = sliding_window > 0 ? max(split_start, causal_lo + c_row - sliding_window)
                                    : split_start;
         cs.lim = c_valid ? M::kDv + (M::kDr > 0 ? TAIL_DIM : 0) : 0;
@@ -243,7 +251,12 @@ __device__ __forceinline__ void tq_decode_latent_mma_split(
     // causal bound is the largest; the first's window start the smallest.
     const int walk_lo = sliding_window > 0
         ? max(split_start, causal_lo - sliding_window) : split_start;
+#if TQ_WINDOW_SPAN
+    const int walk_hi =
+        min(split_end, min(max(causal_lo + kRows - 1, causal_floor), causal_ceil));
+#else
     const int walk_hi = min(split_end, causal_lo + kRows - 1);
+#endif
     // Sub-tiles sit at absolute multiples of 16, whatever the split.
     const int loop_start = (walk_lo / M::kT) * M::kT;
 

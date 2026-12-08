@@ -27,3 +27,5 @@ from yookassa.domain.request.payment_method_request import SavePaymentMethodData
 from yookassa.domain.request.payment_method_request_builder import PaymentMethodRequestBuilder
 from yookassa.domain.request.pos_link_request import CreatePosLinkRequest, RecipientPosLinkRequest
 from yookassa.domain.request.pos_link_request_builder import PosLinkRequestBuilder
+from yookassa.domain.request.mark_code_verification_request import MarkCodeVerificationRequest
+from yookassa.domain.request.mark_code_verification_request_builder import MarkCodeVerificationRequestBuilder

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: approvaltests
-Version: 21.1.2
+Version: 21.1.3
 Summary: Assertion/verification library to aid testing
 Home-page: https://github.com/approvals/ApprovalTests.Python
 Author: ApprovalTests Contributors
@@ -33,7 +33,7 @@ Requires-Dist: allpairspy>=2.1.0
 Requires-Dist: testfixtures<12,>=7.1.0
 Requires-Dist: mock>=5.1.0
 Requires-Dist: psutil>=5.9.0
-Requires-Dist: approval_utilities==21.1.2
+Requires-Dist: approval_utilities==21.1.3
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -245,6 +245,19 @@ typing_extensions>=4.16.0
 These dependencies are needed if you are going to use the related functionality.  
 If you want the bare minimum you can use the pypi project
 [approvaltests_minimal](https://pypi.org/project/approvaltests-minimal/).
+It has these extras, which you can install like this: `pip install "approvaltests_minimal[verify_html]"`
+
+<!-- snippet: approvaltests_minimal_extras -->
+<a id='snippet-approvaltests_minimal_extras'></a>
+```py
+extras_require = {
+    "ClipboardReporter": ["pyperclip"],
+    "verify_html": ["beautifulsoup4"],
+    "PairwiseCombinations": ["allpairspy"],
+}
+```
+<sup><a href='/setup/setup.approvaltests_minimal.py#L11-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-approvaltests_minimal_extras' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 <!-- snippet: requirements.prod.extras.txt -->
 <a id='snippet-requirements.prod.extras.txt'></a>

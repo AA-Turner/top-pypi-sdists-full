@@ -12,7 +12,7 @@ use crate::evaluation::cron_window::CronWindow;
 use crate::evaluation::dynamic_string::DynamicString;
 use crate::evaluation::{
     dynamic_returnable::DynamicReturnable,
-    evaluator_value::{EvaluatorArrayKeyMode, EvaluatorValue},
+    evaluator_value::{EvaluatorArrayKeyMode, EvaluatorValue, EvaluatorValueType},
 };
 use crate::gcir::gcir_formatter::GCIRHashable;
 use crate::hashing::opt_bool_to_hashable;
@@ -337,6 +337,25 @@ pub struct GCIRConfig {
 
 // All this macro logic is to ensure that new fields that are added are automatically handled by the merge_from_partial method.
 macro_rules! flatten_struct {
+    // Borrow the exact JSON value to verify a map reference without changing
+    // the public specs types or duplicating the list of metadata fields.
+    (ProtoSpecsPartial, {
+        pub experiment_to_layer: $map:ty,
+        $( $( #[$attr:meta] )* $vis:vis $field:ident : $ty:ty ),* $(,)?
+    }, {}) => {
+        #[derive(Deserialize)]
+        pub(super) struct ProtoSpecsPartial<'a> {
+            #[serde(borrow)]
+            pub experiment_to_layer: &'a serde_json::value::RawValue,
+            $( $( #[$attr] )* $field: $ty, )*
+        }
+
+        impl ProtoSpecsPartial<'_> {
+            pub(super) fn resolve(self, experiment_to_layer: $map) -> SpecsResponsePartial {
+                SpecsResponsePartial { experiment_to_layer, $( $field: self.$field, )* }
+            }
+        }
+    };
     (
         $name:ident,
         { $( $(#[$common_attr:meta])* $common_vis:vis $common_field:ident : $common_ty:ty ),* $(,)? },
@@ -377,11 +396,11 @@ macro_rules! response_struct {
         flatten_struct!(
             $name,
             {
+                pub experiment_to_layer: HashMap<String, String>,
                 pub app_id: Option<DynamicValue>,
                 pub cmab_configs: Option<HashMap<String, CMABConfig>>,
                 pub default_environment: Option<String>,
                 pub diagnostics: Option<HashMap<String, f64>>,
-                pub experiment_to_layer: HashMap<String, String>,
                 pub hashed_sdk_keys_to_app_ids: Option<HashMap<String, DynamicValue>>,
                 pub id_lists: Option<HashMap<String, bool>>,
                 #[serde(default, deserialize_with = "deserialize_inline_only_map")]
@@ -423,6 +442,7 @@ response_struct!(SpecsResponseFull, {
 response_struct!(SpecsResponsePartial, {
     // No Special Fields
 });
+response_struct!(ProtoSpecsPartial, {});
 
 impl SpecsResponseFull {
     pub fn deserialize_json_with_options(
@@ -601,6 +621,17 @@ impl<'de> Deserialize<'de> for WireCondition {
                 compiled_operator.evaluator_array_key_mode(),
             )
         });
+
+        // JSON null deserializes to None. A present target that became Null failed conversion.
+        if crate::specs_response::parse_options::is_strict_full()
+            && target_value
+                .as_ref()
+                .is_some_and(|target| target.as_ref().value_type == EvaluatorValueType::Null)
+        {
+            return Err(serde::de::Error::custom(
+                "Invalid evaluator condition target",
+            ));
+        }
 
         if let Some(ref op) = internal.operator {
             if op == "str_matches" {

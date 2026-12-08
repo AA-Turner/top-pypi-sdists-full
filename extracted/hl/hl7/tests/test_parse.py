@@ -356,6 +356,29 @@ class ParseTest(TestCase):
         self.assertEqual(msg2["MSH.21.1.1"], "COMPONENT 21.1.1")
         self.assertEqual(msg2["MSH.21.1.2.4"], "SUBCOMPONENT 21.1.2.4")
 
+    def test_assign_below_plain_value(self):
+        # Assigning a component or sub-component of a field that holds a
+        # plain value used to raise TypeError ('str' object is not callable),
+        # or AttributeError for an empty field. A plain value is the first
+        # component (and sub-component), so it is kept.
+        cases = [
+            ("PID|1||||Old", "PID-5.2", "PID|1||||Old^New"),
+            ("PID|1||||Old", "PID-5.1", "PID|1||||New"),
+            ("PID|1||||Old", "PID-5.1.2", "PID|1||||Old&New"),
+            ("PID|1||||Old", "PID-5.2.2", "PID|1||||Old^&New"),
+            ("PID|1||A^B~C", "PID-3[2].1.2", "PID|1||A^B~C&New"),
+            ("PID|1||A^B~C", "PID-3[1].2.2", "PID|1||A^B&New~C"),
+            ("PID|1||", "PID-3.2", "PID|1||^New"),
+        ]
+        for segment, key, expected in cases:
+            with self.subTest(segment=segment, key=key):
+                msg = hl7.parse(f"MSH|^~\\&|SENDER\r{segment}\r")
+                msg[key] = "New"
+                self.assertEqual(str(msg.segment("PID")), expected)
+                self.assertEqual(msg[key], "New")
+                # and it round-trips through the parser
+                self.assertEqual(hl7.parse(str(msg))[key], "New")
+
     def test_unescape(self):
         msg = hl7.parse(rep_sample_hl7)
 
@@ -392,6 +415,22 @@ class ParseTest(TestCase):
         # Escape non-ASCII characters
         self.assertEqual(msg.escape("áéíóú"), "\\Xe1\\\\Xe9\\\\Xed\\\\Xf3\\\\Xfa\\")
         self.assertEqual(msg.escape("äsdf"), "\\Xe4\\sdf")
+
+    def test_escape_control_characters(self):
+        # Hex escapes are always two digits. Characters below 0x10 used to be
+        # space padded, e.g. "\n" became "\X a\" instead of "\X0a\".
+        msg = hl7.parse(rep_sample_hl7)
+
+        self.assertEqual(msg.escape("\x00"), "\\X00\\")
+        self.assertEqual(msg.escape("a\tb"), "a\\X09\\b")
+        self.assertEqual(msg.escape("a\nb"), "a\\X0a\\b")
+        self.assertEqual(msg.escape("\x1f"), "\\X1f\\")
+        # \r keeps its own escape sequence
+        self.assertEqual(msg.escape("a\rb"), "a\\.br\\b")
+
+        for text in ["\x00", "a\tb", "a\nb", "\x1f", "a\rb"]:
+            with self.subTest(text=text):
+                self.assertEqual(msg.unescape(msg.escape(text)), text)
 
     def test_file(self):
         # Extract message from file
@@ -458,9 +497,8 @@ class ParseTest(TestCase):
     def test_only_segment_terminators(self):
         # Already handled by the strip() in parse; pinned here as a guard.
         for text in ["", "\r", "\r\r", "\r\n\r\n", "\n\n"]:
-            with self.subTest(text=text):
-                with self.assertRaises(ParseException):
-                    hl7.parse(text)
+            with self.subTest(text=text), self.assertRaises(ParseException):
+                hl7.parse(text)
 
     def test_parse_hl7_empty_segment_line(self):
         msg = hl7.parse_hl7(sample_hl7.replace("\rPID", "\r\rPID"))

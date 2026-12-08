@@ -16,6 +16,17 @@ from typing import Dict, List, Literal, Optional, Union
 from typing_extensions import NotRequired, TypedDict
 
 
+RequiredInputModality = Union[
+    Literal[
+        "text",
+        "image",
+        "audio",
+        "video",
+    ],
+    UnrecognizedStr,
+]
+
+
 SupportedAspectRatio = Union[
     Literal[
         "16:9",
@@ -38,6 +49,15 @@ SupportedFrameImage = Union[
     Literal[
         "first_frame",
         "last_frame",
+    ],
+    UnrecognizedStr,
+]
+
+
+SupportedQuality = Union[
+    Literal[
+        "low",
+        "high",
     ],
     UnrecognizedStr,
 ]
@@ -152,6 +172,16 @@ SupportedSize = Union[
 ]
 
 
+SupportedTask = Union[
+    Literal[
+        "generate",
+        "edit",
+        "extend",
+    ],
+    UnrecognizedStr,
+]
+
+
 class UpscaleFactorTypedDict(TypedDict):
     r"""Supported upscale factor range for video upscaling models"""
 
@@ -202,11 +232,13 @@ class VideoModelTypedDict(TypedDict):
     creativity: Nullable[List[int]]
     r"""Supported creativity levels for video upscaling models"""
     generate_audio: Nullable[bool]
-    r"""Whether the model supports generating audio alongside video"""
+    r"""Whether the model generates audio alongside video by default (models with always-on audio report true here and omit generate_audio from output_modalities supported_parameters)"""
     id: str
     r"""Unique identifier for the model"""
     name: str
     r"""Display name of the model"""
+    required_input_modalities: List[RequiredInputModality]
+    r"""Baseline input modalities required for requests to the model (union of model-declared and adapter-enforced requirements). Empty when none are required. Some models allow a provider passthrough option to substitute for a required modality at request time (for example, HeyGen Avatar IV accepts an allowed provider.options.heygen.voice_id in place of an audio reference)."""
     seed: Nullable[bool]
     r"""Whether the model supports deterministic generation via seed parameter"""
     supported_aspect_ratios: Nullable[List[SupportedAspectRatio]]
@@ -215,10 +247,14 @@ class VideoModelTypedDict(TypedDict):
     r"""Supported video durations in seconds. -1 means the model accepts duration -1 and chooses the length itself."""
     supported_frame_images: Nullable[List[SupportedFrameImage]]
     r"""Supported frame image types (e.g. first_frame, last_frame)"""
+    supported_qualities: Nullable[List[SupportedQuality]]
+    r"""Supported rendering quality tiers (e.g. low, high)"""
     supported_resolutions: Nullable[List[SupportedResolution]]
     r"""Supported output resolutions"""
     supported_sizes: Nullable[List[SupportedSize]]
     r"""Supported output sizes (width x height)"""
+    supported_tasks: Nullable[List[SupportedTask]]
+    r"""Request task values the model accepts (generate, edit, extend). Null means generate only."""
     upscale_factor: Nullable[UpscaleFactorTypedDict]
     r"""Supported upscale factor range for video upscaling models"""
     description: NotRequired[str]
@@ -247,13 +283,16 @@ class VideoModel(BaseModel):
     r"""Supported creativity levels for video upscaling models"""
 
     generate_audio: Nullable[bool]
-    r"""Whether the model supports generating audio alongside video"""
+    r"""Whether the model generates audio alongside video by default (models with always-on audio report true here and omit generate_audio from output_modalities supported_parameters)"""
 
     id: str
     r"""Unique identifier for the model"""
 
     name: str
     r"""Display name of the model"""
+
+    required_input_modalities: List[RequiredInputModality]
+    r"""Baseline input modalities required for requests to the model (union of model-declared and adapter-enforced requirements). Empty when none are required. Some models allow a provider passthrough option to substitute for a required modality at request time (for example, HeyGen Avatar IV accepts an allowed provider.options.heygen.voice_id in place of an audio reference)."""
 
     seed: Nullable[bool]
     r"""Whether the model supports deterministic generation via seed parameter"""
@@ -267,11 +306,17 @@ class VideoModel(BaseModel):
     supported_frame_images: Nullable[List[SupportedFrameImage]]
     r"""Supported frame image types (e.g. first_frame, last_frame)"""
 
+    supported_qualities: Nullable[List[SupportedQuality]]
+    r"""Supported rendering quality tiers (e.g. low, high)"""
+
     supported_resolutions: Nullable[List[SupportedResolution]]
     r"""Supported output resolutions"""
 
     supported_sizes: Nullable[List[SupportedSize]]
     r"""Supported output sizes (width x height)"""
+
+    supported_tasks: Nullable[List[SupportedTask]]
+    r"""Request task values the model accepts (generate, edit, extend). Null means generate only."""
 
     upscale_factor: Nullable[UpscaleFactor]
     r"""Supported upscale factor range for video upscaling models"""
@@ -312,8 +357,10 @@ class VideoModel(BaseModel):
                 "supported_aspect_ratios",
                 "supported_durations",
                 "supported_frame_images",
+                "supported_qualities",
                 "supported_resolutions",
                 "supported_sizes",
+                "supported_tasks",
                 "upscale_factor",
             ]
         )

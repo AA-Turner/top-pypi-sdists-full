@@ -35,7 +35,7 @@ class HostClaimsMixin:
             if process_bound:
                 self._run_lock = run_lock.acquire(self.id)
             else:
-                run_lock.touch_lease(self.id)
+                run_lock.touch_lease(self.id, answered_epoch=getattr(self, "write_epoch", None))
                 self._run_lock_leased = True
         except Exception:  # noqa: BLE001 -- see docstring
             pass

@@ -9,7 +9,6 @@ from typing_extensions import NotRequired, TypedDict
 
 ProviderResponseProviderName = Union[
     Literal[
-        "AnyScale",
         "Atoma",
         "Cent-ML",
         "CrofAI",
@@ -48,6 +47,7 @@ ProviderResponseProviderName = Union[
         "Amazon Bedrock",
         "Amazon Nova",
         "Anthropic",
+        "AnyScale",
         "Arcee AI",
         "AssemblyAI",
         "AtlasCloud",
@@ -78,6 +78,7 @@ ProviderResponseProviderName = Union[
         "DigitalOcean",
         "Doubleword",
         "ElevenLabs",
+        "Fal",
         "Featherless",
         "Fireworks",
         "Fish Audio",

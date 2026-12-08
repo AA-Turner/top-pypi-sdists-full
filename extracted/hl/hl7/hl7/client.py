@@ -142,7 +142,11 @@ def stdout(content):
 
 
 def stdin():
-    return sys.stdin
+    # read_stream works on bytes, so read the binary buffer under sys.stdin.
+    # A text stream with newline translation (Windows stdin, for one) can also
+    # turn the "\r" segment separators into "\n". A sys.stdin that was already
+    # replaced with a binary stream has no buffer and is used as is.
+    return getattr(sys.stdin, "buffer", sys.stdin)
 
 
 def stderr():
@@ -169,7 +173,7 @@ def read_stream(stream):
             yield m.strip(SB + CR)
 
     if len(_buffer.strip()) > 0:
-        raise MLLPException("buffer not terminated: %s" % _buffer)
+        raise MLLPException(f"buffer not terminated: {_buffer}")
 
 
 def read_loose(stream):

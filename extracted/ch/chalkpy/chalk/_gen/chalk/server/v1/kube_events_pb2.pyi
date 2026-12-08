@@ -2,6 +2,7 @@ from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.chart.v1 import densetimeserieschart_pb2 as _densetimeserieschart_pb2
 from chalk._gen.chalk.searchaggregates.v1 import aggregation_pb2 as _aggregation_pb2
 from chalk._gen.chalk.server.v1 import chart_pb2 as _chart_pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers

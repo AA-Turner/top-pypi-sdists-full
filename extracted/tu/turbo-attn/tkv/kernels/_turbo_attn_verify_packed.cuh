@@ -12,11 +12,12 @@
 // (which also transposes them to the softmax layout), every slice warp runs
 // the same softmax on the sums, and each keeps O for its own dims.
 //
-// Arithmetic: Q as one fp16 term per column, K and V as pair-table entries
-// (the centroid pair times a power of two, no norm), each token's K norm
-// multiplied into its scores and its V norm folded into P, P as one fp16 term
-// (TQ_SKV_P2: hi + lo) at a per-sub-tile power of two. A ring row enters as
-// its s8 values, its scale taking the norm's place.
+// Arithmetic (_turbo_attn_verify_arithmetic.cuh, one policy a build): K and
+// V as pair-table entries (the centroid pair at the codebook's scale, no
+// norm), each token's K norm multiplied into its scores and its V norm folded
+// into P at a per-sub-tile scale. FP16: Q and P one fp16 term each (TQ_SKV_P2:
+// P hi + lo). INT8 (TQ_SKV_INT8): s8 Q and K, u8 P, s8 V, int32 MMA sums. A
+// ring row enters as its s8 values, its scale taking the norm's place.
 #pragma once
 
 #ifndef TQ_VERIFY_PACKED
@@ -83,12 +84,20 @@ struct TqSkvShapeFor {
     static constexpr int kCols = kRows * BDY;
     static constexpr int kNT = (kCols + Ar::kColumns - 1) / Ar::kColumns;
     static constexpr int kHP = Ar::kColumns * kNT;
-    static constexpr int kHGLMax = TQ_SKV_OREGS / (4 * kNJ) > 0 ? TQ_SKV_OREGS / (4 * kNJ) : 1;
+    // D256 / 48 packed columns: let a warp run three n-tiles, reusing
+    // each landed K/V fragment across 24 columns instead of 16. Two
+    // groups of four warps keep the larger persistent O within the CTA's
+    // register budget without increasing shared memory or KV traffic.
+    static constexpr bool kReuseNT = kD == 256 && BDY == 6 && TQ_BLOCK_M == 8
+        && TQ_SKV_OREGS == 64 && TQ_SKV_WARPS == 12 && TQ_SKV_GROUPS == 4;
+    static constexpr int kORegs = kReuseNT ? 96 : TQ_SKV_OREGS;
+    static constexpr int kHGLMax = kORegs / (4 * kNJ) > 0 ? kORegs / (4 * kNJ) : 1;
     static constexpr int kNS = (kNT + kHGLMax - 1) / kHGLMax;
     static constexpr int kHGL = (kNT + kNS - 1) / kNS;
     static constexpr int kGW = kDW * kNS;
     static constexpr int kGFit = TQ_SKV_WARPS / kGW > 0 ? TQ_SKV_WARPS / kGW : 1;
-    static constexpr int kG = kGFit < TQ_SKV_GROUPS ? kGFit : TQ_SKV_GROUPS;
+    static constexpr int kGroupLimit = kReuseNT ? 2 : TQ_SKV_GROUPS;
+    static constexpr int kG = kGFit < kGroupLimit ? kGFit : kGroupLimit;
     static constexpr int kWarps = kG * kGW;
     static constexpr int kThreads = 32 * kWarps;
     static constexpr int kStages = TQ_SKV_STAGES;
@@ -117,13 +126,22 @@ struct TqSkvShapeFor {
     static_assert(!kOn || (kWarps <= 32 && kG <= 8), "threads and named barriers");
     static_assert(!kOn || (kGW * 32) % 16 == 0, "a group copies whole rows");
     static_assert(!kOn || (kKB % 16 == 0 && kRowB % 16 == 0), "rows of 16-byte chunks");
+    // A ring-zone tile's two stages: distinct slots, each row an s8 side
+    // plus its scale.
+    static_assert(!kOn || (kStages >= 2 && kRowB >= kD + 4), "ring-zone stages");
     static_assert(!kOn || TQ_SKV_SMEM_HOST < 0 || TQ_SKV_SMEM_HOST == kSmem,
                   "verify_packed_smem_bytes disagrees with this layout's kSmem");
 };
 
 // The host launch and device walk use the same selected compile-time shape.
-// This remains FP16 everywhere until a second policy is independently qualified.
+#ifndef TQ_SKV_INT8
+#define TQ_SKV_INT8 0
+#endif
+#if TQ_SKV_INT8
+using TqSkvArithmetic = TqSkvInt8Arithmetic;
+#else
 using TqSkvArithmetic = TqSkvFp16Arithmetic;
+#endif
 using TqSkvShape = TqSkvShapeFor<TqSkvArithmetic>;
 
 // One piece of the verify block of KV head kvh of sequence b: tokens
@@ -161,6 +179,7 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     __shared__ float s_m[kG][Sh::kHP], s_d[kG][Sh::kHP];
     __shared__ float s_M[Sh::kHP], s_D[Sh::kHP];
     __shared__ float s_tsc[2];
+    __shared__ float s_qscale[Sh::kReuseNT ? Sh::kNT * kDW * 8 : 1];
 #if TQ_RING
     __shared__ int s_ri[kG][kStages][16];
 #endif
@@ -178,6 +197,7 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     const int head0 = kvh * BDY;
     const int block_causal = seq_len - Sh::kRows + 1;
     const int ring_win = Producer::ring_window(lt, block_causal);
+    (void)ring_win;
 
     // ── Q of this warp's slice for each of its n-tiles, one fp16 term, into
     // SMEM (group 0's warps write it; every group reads it). Column c = 8 n + g
@@ -193,46 +213,82 @@ __device__ __forceinline__ void tq_verify_packed_piece(
         const int c = n * 8 + g;
         const bool real = c < Sh::kCols;
         const int r = min(c / BDY, Sh::kRows - 1);
-        const TqIoDtype* qrow = q + (int64_t)b * q_stride_seq + (int64_t)r * q_stride_tok
-                              + (int64_t)(head0 + c % BDY) * q_stride_h + sl * Sh::kSlice;
-        const float qu = Ar::template prepare_q<Sh::kSlice>(
-            [&](int cc) -> float2 {
-                if (!real) return make_float2(0.f, 0.f);
-                const int d = 8 * cc + 2 * qd;
-                return make_float2(tq_elem2float(qrow[d]), tq_elem2float(qrow[d + 1]));
-            },
-            [&](int i, Word word) {
-                if (grp == 0 && n < kNT) *qword(n, i) = word;
-            });
-        qa[nl] = Ar::q_factor(__shfl_sync(kFull, qu, 8 * qd), tsc_k);
-        qb[nl] = Ar::q_factor(__shfl_sync(kFull, qu, 8 * qd + 4), tsc_k);
+        if constexpr (Sh::kReuseNT) {
+            // A single group prepares Q for all token groups.
+            if (grp == 0) {
+                const TqIoDtype* qrow = q + (int64_t)b * q_stride_seq + (int64_t)r * q_stride_tok
+                                      + (int64_t)(head0 + c % BDY) * q_stride_h + sl * Sh::kSlice;
+                const float qu = Ar::template prepare_q<Sh::kSlice>(
+                    qd,
+                    [&](int d) -> float2 {
+                        if (!real) return make_float2(0.f, 0.f);
+                        return make_float2(tq_elem2float(qrow[d]), tq_elem2float(qrow[d + 1]));
+                    },
+                    [&](int i, Word word) {
+                        if (n < kNT) *qword(n, i) = word;
+                    });
+                if (qd == 0 && n < kNT) s_qscale[(n * kDW + sl) * 8 + g] = Ar::q_factor(qu, tsc_k);
+            }
+        } else {
+            const TqIoDtype* qrow = q + (int64_t)b * q_stride_seq + (int64_t)r * q_stride_tok
+                                  + (int64_t)(head0 + c % BDY) * q_stride_h + sl * Sh::kSlice;
+            const float qu = Ar::template prepare_q<Sh::kSlice>(
+                qd,
+                [&](int d) -> float2 {
+                    if (!real) return make_float2(0.f, 0.f);
+                    return make_float2(tq_elem2float(qrow[d]), tq_elem2float(qrow[d + 1]));
+                },
+                [&](int i, Word word) {
+                    if (grp == 0 && n < kNT) *qword(n, i) = word;
+                });
+            qa[nl] = Ar::q_factor(__shfl_sync(kFull, qu, 8 * qd), tsc_k);
+            qb[nl] = Ar::q_factor(__shfl_sync(kFull, qu, 8 * qd + 4), tsc_k);
+        }
         const int hi = block_causal + r;
         c_hi[nl] = min(hi, split_end);
         c_lo[nl] = max(RangePolicy::row_lo_for(hi, sliding_window), split_start);
     }
 
-    // ── this group's sub-tiles of the piece: s_first + grp + kG i.
+    // ── this group's sub-tiles of the piece: s_first + grp + kG i. The first
+    // na are archival (one stage each); the rest are in the ring zone (two
+    // stages each, K then V: Producer::issue_zone_row), so pipeline item j
+    // is archival tile j below na, else half (j - na) & 1 of zone tile
+    // na + (j - na) / 2.
     const int s_first = split_start / 16;
     const int s_end = (split_end + 15) / 16;
     const int first = s_first + grp;
     const int nmine = first < s_end ? (s_end - first + kG - 1) / kG : 0;
+#if TQ_RING
+    const int s_zone = Producer::ring_zone_tile(ring_win);
+    const int na = s_zone <= first ? 0 : min(nmine, (s_zone - first + kG - 1) / kG);
+#else
+    const int na = nmine;
+#endif
     uint8_t* myring = region + grp * Sh::kGroupBytes;
     float* xg = reinterpret_cast<float*>(myring + kStages * Sh::kStageBytes);
     auto bar = [&]() { tq_sk::group_bar(1 + grp, kGT); };
-    auto issue = [&](int i) {
-        if (i < nmine) {
-            const int t0 = (first + kG * i) * 16;
-            const int r = tg / kParts, part = tg % kParts;
-            const int t = t0 + r;
-            uint8_t* dst = myring + (i % kStages) * Sh::kStageBytes + r * kRowB;
-#if TQ_RING
-            int* ri = s_ri[grp][i % kStages];
-#else
-            int* ri = nullptr;
-#endif
+    auto issue_archival = [&](int j) {
+        const int r = tg / kParts, part = tg % kParts;
+        if (j < na)
             Producer::issue_row(lt, cache, page_indices, page_size, page_stride, token_stride,
-                p_start, t, split_start, split_end, ring_win, kvh, part, kParts, dst, ri, r);
+                p_start, (first + kG * j) * 16 + r, split_start, split_end, kvh, part, kParts,
+                myring + (j % kStages) * Sh::kStageBytes + r * kRowB);
+    };
+    auto issue = [&](int j) {
+        if (j < na) issue_archival(j);
+#if TQ_RING
+        else {
+            const int r = tg / kParts, part = tg % kParts;
+            const int i = na + ((j - na) >> 1);
+            const bool v_item = ((j - na) & 1) != 0;
+            if (i < nmine)
+                Producer::issue_zone_row(lt, cache, page_indices, page_size, page_stride,
+                    token_stride, p_start, (first + kG * i) * 16 + r, split_start, split_end,
+                    ring_win, kvh, num_kv_heads, head_dim, part, kParts, v_item,
+                    myring + (j % kStages) * Sh::kStageBytes + r * kRowB,
+                    s_ri[grp][(v_item ? j - 1 : j) % kStages], r);
         }
+#endif
         cp_async_commit();
     };
 
@@ -253,18 +309,21 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     for (int i = 0; i < kStages; ++i) issue(i);
     cp_async_wait<kStages - 1>();
     __syncthreads();  // the tables and stage 0
-    for (int i = 0; i < nmine; ++i) {
-        const uint8_t* st = myring + (i % kStages) * Sh::kStageBytes;
+    if constexpr (Sh::kReuseNT) {
+        #pragma unroll
+        for (int nl = 0; nl < kHGL; ++nl) {
+            const int n = ns * kHGL + nl;
+            qa[nl] = s_qscale[(n * kDW + sl) * 8 + 2 * qd];
+            qb[nl] = s_qscale[(n * kDW + sl) * 8 + 2 * qd + 1];
+        }
+    }
+
+    // One tile through the online attention walk. `operands` hands out the
+    // fragments and factors (Producer::Tile or ZoneTile); `release` runs
+    // between the score exchange and the softmax: it waits for the next
+    // stage, publishes it, and refills the stage this tile's scores used.
+    auto consume = [&](auto& operands, int i, auto&& release) {
         const int t0 = (first + kG * i) * 16;
-        // Decode one landed tile into the producer's fragment handles and
-        // factors. The consumer below does not inspect cache/ring formats.
-#if TQ_RING
-        const int* ri = s_ri[grp][i % kStages];
-#else
-        const int* ri = nullptr;
-#endif
-        typename Producer::Tile operands;
-        operands.load(lt, st, ri, g, qd, sl, kvh, num_kv_heads, head_dim, tsc_k, tsc_v, nshift, vbyte, koff);
         // Partial scores of this slice into the exchange, transposed: row
         // (n-tile, slice, column), token along it.
         float* xb = xg + (i & 1) * Sh::kXBuf;
@@ -293,9 +352,8 @@ __device__ __forceinline__ void tq_verify_packed_piece(
                 xs[(2 * qd + (x & 1)) * Sh::kXStride + g + 8 * (x >> 1)] =
                     Ar::score(acc[x], (x & 1) ? qb[nl] : qa[nl], (x >> 1) ? operands.nk1 : operands.nk0);
         }
-        cp_async_wait<kStages - 2>();
-        bar();
-        issue(i + kStages);
+        release();
+        operands.load_late(tsc_v, qd);
 
         // P's power of two: the sub-tile's largest V factor in [0.5, 1).
         float fmx = 0.0f;
@@ -353,7 +411,7 @@ __device__ __forceinline__ void tq_verify_packed_piece(
         #pragma unroll
         for (int jj = 0; jj < kNJ; ++jj) {
             typename Ar::VFragment va;
-            operands.v_fragment(lt, jj, g, sl, kvh, num_kv_heads, head_dim, tab_v, va);
+            operands.v_fragment(jj, qd, tab_v, va);
             #pragma unroll
             for (int nl = 0; nl < kHGL; ++nl) {
                 if (ns * kHGL + nl >= kNT) continue;
@@ -365,7 +423,54 @@ __device__ __forceinline__ void tq_verify_packed_piece(
                 o[nl][jj][3] = fmaf(o[nl][jj][3], sc_b[nl], acc[3] * upt);
             }
         }
+    };
+
+    // Archival tiles: no ring handling at all. The hot loop refills only
+    // archival stages; the last kStages archival tiles (whose refills may be
+    // ring-zone items) run after it, so no zone code sits inside it.
+#if TQ_RING
+    const int na_hot = max(0, na - kStages);
+#else
+    const int na_hot = na;
+#endif
+    for (int i = 0; i < na_hot; ++i) {
+        typename Producer::Tile operands;
+        operands.load(myring + (i % kStages) * Sh::kStageBytes, g, qd, nshift, vbyte, koff);
+        consume(operands, i, [&]() {
+            cp_async_wait<kStages - 2>();
+            bar();
+            issue_archival(i + kStages);
+            cp_async_commit();
+        });
     }
+#if TQ_RING
+    for (int i = na_hot; i < na; ++i) {
+        typename Producer::Tile operands;
+        operands.load(myring + (i % kStages) * Sh::kStageBytes, g, qd, nshift, vbyte, koff);
+        consume(operands, i, [&]() {
+            cp_async_wait<kStages - 2>();
+            bar();
+            issue(i + kStages);
+        });
+    }
+#endif
+#if TQ_RING
+    // Ring-zone tiles: items j (K) and j + 1 (V).
+    for (int i = na, j = na; i < nmine; ++i, j += 2) {
+        typename Producer::ZoneTile operands;
+        operands.load(myring + (j % kStages) * Sh::kStageBytes,
+                      myring + ((j + 1) % kStages) * Sh::kStageBytes, s_ri[grp][j % kStages], lt,
+                      g, qd, sl, nshift, vbyte, koff, tsc_k);
+        consume(operands, i, [&]() {
+            cp_async_wait<kStages - 2>();  // the V item
+            bar();
+            issue(j + kStages);
+        });
+        cp_async_wait<kStages - 2>();  // the next tile's first item
+        bar();                         // and every read of the V item done
+        issue(j + 1 + kStages);
+    }
+#endif
     cp_async_wait<0>();
 
     // ── the groups' states merge into the piece's (o, m, d).

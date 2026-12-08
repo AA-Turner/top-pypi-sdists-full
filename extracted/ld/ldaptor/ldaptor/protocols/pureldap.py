@@ -20,7 +20,7 @@ from ldaptor.protocols.pureber import (
     berDecodeObject,
     int2berlen,
 )
-from ldaptor._encoder import to_bytes
+from ldaptor._encoder import to_bytes, to_unicode
 
 next_ldap_message_id = 1
 
@@ -41,8 +41,21 @@ def escape(s):
     return s
 
 
+def _escape_value(escaper, value):
+    """
+    Render an assertion value for a filter string. Bytes that aren't
+    valid UTF-8 (binary attributes) are written as \\XX octet escapes.
+    """
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return "".join(f"\\{b:02x}" for b in value)
+    return escaper(value)
+
+
 def binary_escape(s):
-    return "".join("\\{:02x}".format(ord(c)) for c in s)
+    return "".join(f"\\{ord(c):02x}" for c in s)
 
 
 def smart_escape(s, threshold=0.30):
@@ -265,8 +278,8 @@ class LDAPSearchResultReference(LDAPProtocolResponse, BERSequence):
     def __repr__(self):
         return "{}(uris={}{})".format(
             self.__class__.__name__,
-            repr([uri for uri in self.uris]),
-            ", tag={}".format(self.tag) if self.tag != self.__class__.tag else "",
+            repr([*self.uris]),
+            f", tag={self.tag}" if self.tag != self.__class__.tag else "",
         )
 
 
@@ -571,9 +584,9 @@ class LDAPFilter_equalityMatch(LDAPAttributeValueAssertion):
     def asText(self):
         return (
             "("
-            + self.attributeDesc.value
+            + to_unicode(self.attributeDesc.value)
             + "="
-            + self.escaper(self.assertionValue.value)
+            + _escape_value(self.escaper, self.assertionValue.value)
             + ")"
         )
 
@@ -582,21 +595,21 @@ class LDAPFilter_substrings_initial(LDAPString):
     tag = CLASS_CONTEXT | 0x00
 
     def asText(self):
-        return self.escaper(self.value)
+        return _escape_value(self.escaper, self.value)
 
 
 class LDAPFilter_substrings_any(LDAPString):
     tag = CLASS_CONTEXT | 0x01
 
     def asText(self):
-        return self.escaper(self.value)
+        return _escape_value(self.escaper, self.value)
 
 
 class LDAPFilter_substrings_final(LDAPString):
     tag = CLASS_CONTEXT | 0x02
 
     def asText(self):
-        return self.escaper(self.value)
+        return _escape_value(self.escaper, self.value)
 
 
 class LDAPBERDecoderContext_Filter_substrings(BERDecoderContext):
@@ -673,7 +686,13 @@ class LDAPFilter_substrings(BERSequence):
         if final is None:
             final = ""
 
-        return "(" + self.type + "=" + "*".join([initial] + any + [final]) + ")"
+        return (
+            "("
+            + to_unicode(self.type)
+            + "="
+            + "*".join([initial] + any + [final])
+            + ")"
+        )
 
 
 class LDAPFilter_greaterOrEqual(LDAPAttributeValueAssertion):
@@ -682,9 +701,9 @@ class LDAPFilter_greaterOrEqual(LDAPAttributeValueAssertion):
     def asText(self):
         return (
             "("
-            + self.attributeDesc.value
+            + to_unicode(self.attributeDesc.value)
             + ">="
-            + self.escaper(self.assertionValue.value)
+            + _escape_value(self.escaper, self.assertionValue.value)
             + ")"
         )
 
@@ -695,9 +714,9 @@ class LDAPFilter_lessOrEqual(LDAPAttributeValueAssertion):
     def asText(self):
         return (
             "("
-            + self.attributeDesc.value
+            + to_unicode(self.attributeDesc.value)
             + "<="
-            + self.escaper(self.assertionValue.value)
+            + _escape_value(self.escaper, self.assertionValue.value)
             + ")"
         )
 
@@ -706,7 +725,7 @@ class LDAPFilter_present(LDAPAttributeDescription):
     tag = CLASS_CONTEXT | 0x07
 
     def asText(self):
-        return "(%s=*)" % self.value
+        return "(" + to_unicode(self.value) + "=*)"
 
 
 class LDAPFilter_approxMatch(LDAPAttributeValueAssertion):
@@ -715,9 +734,9 @@ class LDAPFilter_approxMatch(LDAPAttributeValueAssertion):
     def asText(self):
         return (
             "("
-            + self.attributeDesc.value
+            + to_unicode(self.attributeDesc.value)
             + "~="
-            + self.escaper(self.assertionValue.value)
+            + _escape_value(self.escaper, self.assertionValue.value)
             + ")"
         )
 
@@ -856,11 +875,11 @@ class LDAPFilter_extensibleMatch(LDAPMatchingRuleAssertion):
     def asText(self):
         return (
             "("
-            + (self.type.value if self.type else "")
+            + (to_unicode(self.type.value) if self.type else "")
             + (":dn" if self.dnAttributes and self.dnAttributes.value else "")
-            + ((":" + self.matchingRule.value) if self.matchingRule else "")
+            + ((":" + to_unicode(self.matchingRule.value)) if self.matchingRule else "")
             + ":="
-            + self.escaper(self.matchValue.value)
+            + _escape_value(self.escaper, self.matchValue.value)
             + ")"
         )
 
@@ -1056,12 +1075,12 @@ class LDAPSearchResultEntry(LDAPProtocolResponse, BERSequence):
 
     def __repr__(self):
         name = self.objectName
-        attributes = [(key, [v for v in value]) for (key, value) in self.attributes]
+        attributes = [(key, [*value]) for (key, value) in self.attributes]
         return "{}(objectName={}, attributes={}{})".format(
             self.__class__.__name__,
             repr(name),
             repr(attributes),
-            ", tag={}".format(self.tag) if self.tag != self.__class__.tag else "",
+            f", tag={self.tag}" if self.tag != self.__class__.tag else "",
         )
 
 
@@ -1440,8 +1459,8 @@ class LDAPCompareRequest(LDAPProtocolRequest, BERSequence):
 
     def __repr__(self):
         l = [
-            "entry={}".format(repr(self.entry)),
-            "ava={}".format(repr(self.ava)),
+            f"entry={repr(self.entry)}",
+            f"ava={repr(self.ava)}",
         ]
         return "{}({})".format(self.__class__.__name__, ", ".join(l))
 
@@ -1545,7 +1564,7 @@ class LDAPPasswordModifyRequest_passwd(BEROctetString):
         return "{}(value={}{})".format(
             self.__class__.__name__,
             repr(value),
-            ", tag={}".format(self.tag) if self.tag != self.__class__.tag else "",
+            f", tag={self.tag}" if self.tag != self.__class__.tag else "",
         )
 
 
@@ -1608,11 +1627,11 @@ class LDAPPasswordModifyRequest(LDAPExtendedRequest):
     def __repr__(self):
         l = []
         if self.userIdentity is not None:
-            l.append("userIdentity={}".format(repr(self.userIdentity)))
+            l.append(f"userIdentity={repr(self.userIdentity)}")
         if self.oldPasswd is not None:
-            l.append("oldPasswd={}".format(repr(self.oldPasswd)))
+            l.append(f"oldPasswd={repr(self.oldPasswd)}")
         if self.newPasswd is not None:
-            l.append("newPasswd={}".format(repr(self.newPasswd)))
+            l.append(f"newPasswd={repr(self.newPasswd)}")
         if self.tag != self.__class__.tag:
             l.append("tag=%d" % self.tag)
         return self.__class__.__name__ + "(" + ", ".join(l) + ")"
@@ -1725,7 +1744,7 @@ class LDAPStartTLSRequest(LDAPExtendedRequest):
     def __repr__(self):
         l = []
         if self.tag != self.__class__.tag:
-            l.append("tag={}".format(self.tag))
+            l.append(f"tag={self.tag}")
         return self.__class__.__name__ + "(" + ", ".join(l) + ")"
 
 
@@ -1763,7 +1782,7 @@ class LDAPStartTLSResponse(LDAPExtendedResponse):
     def __repr__(self):
         l = []
         if self.tag != self.__class__.tag:
-            l.append("tag={}".format(self.tag))
+            l.append(f"tag={self.tag}")
         return self.__class__.__name__ + "(" + ", ".join(l) + ")"
 
 

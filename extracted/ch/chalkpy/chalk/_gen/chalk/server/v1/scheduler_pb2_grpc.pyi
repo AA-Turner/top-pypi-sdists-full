@@ -18,6 +18,8 @@ from chalk._gen.chalk.server.v1.scheduler_pb2 import (
     GetScheduledResolverControlResponse,
     GetScheduledResolverRunRequest,
     GetScheduledResolverRunResponse,
+    ListScheduledJobsRequest,
+    ListScheduledJobsResponse,
     ListScheduledResolverRunsRequest,
     ListScheduledResolverRunsResponse,
     ManualTriggerCronResolverRequest,
@@ -26,6 +28,8 @@ from chalk._gen.chalk.server.v1.scheduler_pb2 import (
     ManualTriggerScheduledAggregateBackfillResponse,
     ManualTriggerScheduledQueryRequest,
     ManualTriggerScheduledQueryResponse,
+    SetScheduledJobStateRequest,
+    SetScheduledJobStateResponse,
     UpdateScheduledResolverControlRequest,
     UpdateScheduledResolverControlResponse,
 )
@@ -38,6 +42,14 @@ from grpc import (
 
 class SchedulerServiceStub:
     def __init__(self, channel: Channel) -> None: ...
+    ListScheduledJobs: UnaryUnaryMultiCallable[
+        ListScheduledJobsRequest,
+        ListScheduledJobsResponse,
+    ]
+    SetScheduledJobState: UnaryUnaryMultiCallable[
+        SetScheduledJobStateRequest,
+        SetScheduledJobStateResponse,
+    ]
     ManualTriggerCronResolver: UnaryUnaryMultiCallable[
         ManualTriggerCronResolverRequest,
         ManualTriggerCronResolverResponse,
@@ -80,6 +92,18 @@ class SchedulerServiceStub:
     ]
 
 class SchedulerServiceServicer(metaclass=ABCMeta):
+    @abstractmethod
+    def ListScheduledJobs(
+        self,
+        request: ListScheduledJobsRequest,
+        context: ServicerContext,
+    ) -> ListScheduledJobsResponse: ...
+    @abstractmethod
+    def SetScheduledJobState(
+        self,
+        request: SetScheduledJobStateRequest,
+        context: ServicerContext,
+    ) -> SetScheduledJobStateResponse: ...
     @abstractmethod
     def ManualTriggerCronResolver(
         self,

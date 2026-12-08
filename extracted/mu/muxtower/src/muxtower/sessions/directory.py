@@ -39,10 +39,12 @@ from muxtower.sessions.ports import (
     PaneInputSource,
     SessionSource,
     SessionSourcePort,
+    TurnEndSource,
 )
 from muxtower.sessions.queued import NO_QUEUE, send_queued
 from muxtower.sessions.service import SessionService
 from muxtower.sessions.transcripts import Transcripts
+from muxtower.sessions.turn_end import after_turn_end
 from muxtower.shared.directory import Sharing
 from muxtower.summaries.service import SummaryService
 from muxtower.teams.ports import Checkout, TeamRecord
@@ -149,6 +151,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _decorate(self, session: Session) -> Session:
         session = decorate(session, self)
+        # Its Remote Control log's turn end, a node's session too: the hub reads that log.
+        source = self.source_of(session.remote_id) if session.remote_id else None
+        if session.remote_id and isinstance(source, TurnEndSource):
+            session = after_turn_end(session, source.turn_end(session.remote_id))
         if session.node is not None or session.archived_at:
             return session
         with self._held_lock:
@@ -420,9 +426,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if body.attachments and source is not None:
             raise Conflict(PICTURES_ONLY)
         remote = self.source_of(session.remote_id) if session.remote_id else None
-        if source is None and remote is not None and body.text is not None and session.runtime != "claude-code":
-            # A Codex pane that is also a shared app-server thread: the message goes to the thread, whole
-            # (its files' paths ahead of the words).
+        if source is None and remote is not None and body.text is not None and session.capabilities.linked_thread:
+            # A pane that is also a thread of its agent's shared server (Codex's app-server): the message goes
+            # to the thread, whole (its files' paths ahead of the words).
             files = self.terminal.attachments.paths(session_id, body.attachments)
             text = "".join(as_pasted(path) for path in files) + body.text
             remote.send_text(session.remote_id or "", text, body.images)

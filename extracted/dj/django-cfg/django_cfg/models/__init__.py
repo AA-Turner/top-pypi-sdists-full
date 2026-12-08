@@ -28,6 +28,8 @@ from .api.drf.spectacular import SpectacularConfig
 from .api.drf.swagger import SwaggerUISettings
 from .api.jwt import JWTConfig
 from .api.keys import ApiKeys
+from .infrastructure.egress import EgressConfig
+from .django.llm import LLMGovernanceConfig
 from .api.limits import LimitsConfig
 from .api.oauth import GitHubOAuthConfig, GoogleOAuthConfig, OAuthConfig
 from .api.twofactor import TwoFactorConfig
@@ -53,7 +55,7 @@ from .django.environment import EnvironmentConfig
 from .django.geo import GeoConfig
 from .django.indexnow import IndexNowConfig, IndexNowSite
 from .django.analytics import AnalyticsConfig
-from .django.chat import AttachmentsConfig, ChatConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate
+from .django.chat import AttachmentsConfig, ChatConfig, ChatHandoffConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate
 from .django.knowledge import KnowledgeBindingConfig, KnowledgeConfig, KnowledgeEmbeddingConfig
 from .django.openapi import OpenAPIClientConfig
 from .django.simple_history import SimpleHistoryConfig
@@ -83,6 +85,8 @@ __all__ = [
     # API
     "APIConfig",
     "ApiKeys",
+    "EgressConfig",
+    "LLMGovernanceConfig",
     "JWTConfig",
     "CORSConfig",
     "LimitsConfig",
@@ -109,7 +113,7 @@ __all__ = [
     "IndexNowConfig", "IndexNowSite",
     "AnalyticsConfig",
     "AttachmentsConfig",
-    "ChatConfig", "ChatProviderConfig", "ChatSpendConfig", "ChatSpendRate", "KnowledgeConfig", "KnowledgeBindingConfig", "KnowledgeEmbeddingConfig",
+    "ChatConfig", "ChatHandoffConfig", "ChatProviderConfig", "ChatSpendConfig", "ChatSpendRate", "KnowledgeConfig", "KnowledgeBindingConfig", "KnowledgeEmbeddingConfig",
     "SimpleHistoryConfig",
     "StorageConfig",
     "FileCleanupConfig",

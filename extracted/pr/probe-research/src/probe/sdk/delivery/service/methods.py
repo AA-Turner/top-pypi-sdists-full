@@ -115,8 +115,11 @@ class SdkMethods:
 
     async def send_telemetry(self, connection: Connection, parameters: dict) -> dict:
         """`telemetry.send` (plan D10): one batch the caller built, POSTed from the service's
-        telemetry thread, the only way a client's telemetry goes out."""
+        telemetry thread, the only way a client's telemetry goes out. `confirm: true`: POSTed
+        before the answer, which says `sent` only after PostHog's 2xx (C4)."""
         entries, batch_id = need_telemetry(parameters)
+        if parameters.get("confirm") is True:
+            return await _check(self.background.post_telemetry, entries, batch_id)
         return self.background.send_telemetry(entries, batch_id)
 
     async def hold_credentials(self, connection: Connection, parameters: dict) -> dict:

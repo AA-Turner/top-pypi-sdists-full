@@ -40,6 +40,11 @@ class SandboxSnapshotServiceStub(object):
             request_serializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotRequest.SerializeToString,
             response_deserializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotResponse.FromString,
         )
+        self.DeleteSandboxSnapshotBlob = channel.unary_unary(
+            "/chalk.sandbox.v2.SandboxSnapshotService/DeleteSandboxSnapshotBlob",
+            request_serializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobRequest.SerializeToString,
+            response_deserializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobResponse.FromString,
+        )
         self.GetSnapshotStoreCredentials = channel.unary_unary(
             "/chalk.sandbox.v2.SandboxSnapshotService/GetSnapshotStoreCredentials",
             request_serializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.GetSnapshotStoreCredentialsRequest.SerializeToString,
@@ -59,7 +64,7 @@ class SandboxSnapshotServiceServicer(object):
         raise NotImplementedError("Method not implemented!")
 
     def CreateSandboxSnapshot(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Use StartSandboxSnapshot and poll GetSandboxSnapshot for completion."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -78,6 +83,15 @@ class SandboxSnapshotServiceServicer(object):
 
     def DeleteSandboxSnapshot(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def DeleteSandboxSnapshotBlob(self, request, context):
+        """Internal RPC served by the dataplane API server. An already-empty prefix
+        is a successful deletion. The caller must authenticate as the metadata API
+        server for the snapshot's environment.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -115,6 +129,11 @@ def add_SandboxSnapshotServiceServicer_to_server(servicer, server):
             servicer.DeleteSandboxSnapshot,
             request_deserializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotRequest.FromString,
             response_serializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotResponse.SerializeToString,
+        ),
+        "DeleteSandboxSnapshotBlob": grpc.unary_unary_rpc_method_handler(
+            servicer.DeleteSandboxSnapshotBlob,
+            request_deserializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobRequest.FromString,
+            response_serializer=chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobResponse.SerializeToString,
         ),
         "GetSnapshotStoreCredentials": grpc.unary_unary_rpc_method_handler(
             servicer.GetSnapshotStoreCredentials,
@@ -267,6 +286,35 @@ class SandboxSnapshotService(object):
             "/chalk.sandbox.v2.SandboxSnapshotService/DeleteSandboxSnapshot",
             chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotRequest.SerializeToString,
             chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def DeleteSandboxSnapshotBlob(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.sandbox.v2.SandboxSnapshotService/DeleteSandboxSnapshotBlob",
+            chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobRequest.SerializeToString,
+            chalk_dot_sandbox_dot_v2_dot_snapshot__service__pb2.DeleteSandboxSnapshotBlobResponse.FromString,
             options,
             channel_credentials,
             insecure,

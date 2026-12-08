@@ -28,7 +28,6 @@ from dreamscale.deploy_bases import (
     CheckpointImport,
     DeployBase,
     ExportedBase,
-    Fact,
     Presentation,
     Session,
     cmd,
@@ -64,54 +63,6 @@ def xr1_robot_line(checkpoint: dict) -> str:
                         if spec.get("full_chunk") else ""))
     parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
-
-
-def _arms_line(spec: dict) -> str | None:
-    arms = [f"{arm.get('side')} ({arm.get('joints')} joints)" for arm in spec.get("arms") or []]
-    if not arms:
-        return None
-    return ", ".join(arms + ["waist"] * bool(spec.get("waist"))
-                     + ["mobile base"] * bool(spec.get("base") or spec.get("base_components")))
-
-
-def _base_components(spec: dict) -> list[str]:
-    return [str(c) for c in spec.get("base_components") or []]
-
-
-def _camera(camera: dict) -> str:
-    crop = camera.get("crop")
-    return f"{camera.get('key')} → {camera.get('view')}" + (
-        f" (crop {', '.join(map(str, crop))})" if crop else "")
-
-
-def _xr1_facts(checkpoint: dict) -> list[Fact]:
-    spec = checkpoint.get("embodiment") or {}
-    arms = _arms_line(spec)
-    cameras = ", ".join(_camera(camera) for camera in spec.get("cameras") or [])
-    base = _base_components(spec)
-    frame = ([Fact("frame", "frame", f"{spec['ee_frame']} · joints {spec.get('joint_unit')} · "
-                                     f"gripper {spec.get('gripper_unit')}")]
-             if spec.get("ee_frame") and spec.get("arms") else [])
-    actions = ("absolute end-effector poses (xyz, 6D rotation, gripper per arm); the robot "
-               "holds its measured pose between chunks")
-    vector = spec.get("vector") or {}
-    if vector:
-        hold = ("holds its measured values" if vector.get("hold", "measured") == "measured"
-                else "holds zeros")
-        actions = (f"{vector.get('action')} values, absolute, in your data's order and units "
-                   f"(from a state of {vector.get('state')}); between chunks the robot {hold}")
-    elif base and not spec.get("arms"):
-        actions = (f"the mobile base's {', '.join(base)}, absolute, in your data's units; "
-                   "between chunks the base holds still (zero velocity)")
-    elif base:
-        actions += f"; then the mobile base's {', '.join(base)} (still between chunks)"
-    return [
-        *([Fact("arms", "arms", arms)] if arms else []),
-        *([Fact("base", "base", f"mobile base ({', '.join(base)})")] if base else []),
-        *([Fact("cameras", "cameras", cameras)] if cameras else []),
-        *frame,
-        Fact("actions", "actions", actions),
-    ]
 
 
 def _trained(found: dict) -> int:
@@ -381,7 +332,6 @@ BASE = DeployBase(
     adapter=Adapter(
         presentation=Presentation(
             robot_line=xr1_robot_line,
-            facts=_xr1_facts,
             found_lines=xr1_found_lines,
         ),
         runtime=Session(

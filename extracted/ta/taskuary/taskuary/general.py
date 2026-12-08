@@ -526,6 +526,14 @@ def on_card(store, task: dict | None, pick=None, brain=None) -> str:
     return p if p.startswith('connector:') else ''
 
 
+def picked_cli(store, tid, tr=None) -> str:
+    """The CLI he picked at the task's head for a coding task since `tr` (its last session) was made, else '' - his pick outranks the CLI
+    that made the conversation, on every road that starts it again (server._take_ai keeps it)."""
+    s = store.saved_session(tid) or {}
+    p, when = str(s.get('Pick') or ''), str(s.get('UpdatedAt') or '')
+    return p[4:] if p.startswith('cli:') and (not tr or when >= str(tr.get('CreatedAt') or '')) else ''
+
+
 def place_coding(store, tid: int) -> str:
     """THE CHECKOUT a coding task on an AI card works in - the one its CLI would open in (terminal.guess_repo, the coding profile's map, else
     a search of the code folders), else the task's own folder. Marked as where its work starts (landing.mark_start), which is what
@@ -3897,7 +3905,7 @@ def waits(store, s) -> bool:
     if _asks(s): return True
     try: return bool(terminal.worker_fields(store, s)['waiting'])
     except Exception: return not _at_work(s)
-def owed(store, tid: int, s=None) -> bool:
+def line_pending(store, tid: int, s=None) -> bool:
     "A line the live agent was handed (the ledger's newest `line`) under two minutes ago, its turn not begun, not stopped and not failed since."
     s = s if s is not None else _live_of(tid)
     if s is None: return False
@@ -3918,7 +3926,7 @@ def owed(store, tid: int, s=None) -> bool:
     return isinstance(s, GeneralSession) or not any(x['T'] > r['At'] for _sid, _live, steps in conversation._session_steps(store, tid) for x in steps)
 def working(store, tid: int) -> bool:
     s = _live_of(tid)
-    return starting(tid) or (s is not None and not waits(store, s)) or owed(store, tid, s)
+    return starting(tid) or (s is not None and not waits(store, s)) or line_pending(store, tid, s)
 def turn_started(tid: int):
     "The clock of the turn at work: from the press that began it (PRESSED), else the session's own start of it."
     s = _live_of(tid)

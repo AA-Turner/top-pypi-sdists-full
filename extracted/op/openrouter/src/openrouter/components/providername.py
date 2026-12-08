@@ -7,6 +7,7 @@ from typing import Literal, Union
 
 ProviderName = Union[
     Literal[
+        "Hyperbolic",
         "Modal",
         "AkashML",
         "AI21",
@@ -18,6 +19,7 @@ ProviderName = Union[
         "Amazon Bedrock",
         "Amazon Nova",
         "Anthropic",
+        "AnyScale",
         "Arcee AI",
         "AssemblyAI",
         "AtlasCloud",
@@ -48,6 +50,7 @@ ProviderName = Union[
         "DigitalOcean",
         "Doubleword",
         "ElevenLabs",
+        "Fal",
         "Featherless",
         "Fireworks",
         "Fish Audio",

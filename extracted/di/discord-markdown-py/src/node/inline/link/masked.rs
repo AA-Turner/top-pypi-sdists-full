@@ -23,7 +23,7 @@ use crate::{
 	util::ByteSet,
 };
 
-use super::{Link, ParsedLink, Scope, auto, detection, is_suspicious_whitespace, verify_url};
+use super::{Link, ParsedLink, Scope, auto, detection, is_suspicious_whitespace};
 
 mod link;
 mod text;
@@ -257,6 +257,59 @@ mod test {
 			}
 			assert!(spoofed, "{s:?} never parsed as a spoof");
 		}
+	}
+
+	/// The destination is only validated once the link is known to close, so one that does not
+	/// costs the same however long its destination is: a scan, and no validation.
+	#[test]
+	fn unclosed_destination_is_not_validated() {
+		let spent = |s: &str| {
+			let context = Context::default();
+			let before = context.remaining_fuel().get();
+			let result = run(s, |input| masked::<()>(input, &context)).map(|_| ());
+			(result, before - context.remaining_fuel().get())
+		};
+		let long = format!("https://example.org/{}", "x".repeat(8 * 1024));
+
+		let (closed, closed_fuel) = spent(&format!("[a]({long})"));
+		closed.expect("unable to parse");
+
+		for (short, long) in [
+			(
+				"[a](https://example.org/x".to_owned(),
+				format!("[a]({long}"),
+			),
+			// a title does not close it either
+			(
+				"[a](https://example.org/x \"t\"".to_owned(),
+				format!("[a]({long} \"t\""),
+			),
+			(
+				"[a](https://example.org/x \"t".to_owned(),
+				format!("[a]({long} \"t"),
+			),
+		] {
+			let (short_result, short_fuel) = spent(&short);
+			let (long_result, long_fuel) = spent(&long);
+			assert_eq!(short_result, Err(Fail::NoMatch), "{short}");
+			assert_eq!(long_result, Err(Fail::NoMatch), "{short}");
+			assert_eq!(short_fuel, long_fuel, "{short}");
+			assert!(long_fuel + 8 <= closed_fuel, "{short}");
+		}
+	}
+
+	/// Whether a link closes is remembered for where its destination ended, and only for there.
+	/// The first destination ends at a space before a quote that never closes; the second ends
+	/// at one before a title and its `)`.
+	#[test]
+	fn unclosed_destination_does_not_unclose_a_later_one() {
+		let nodes = inline_content("[a](https://a.b 't [c](https://c.d \"t\")");
+		let Some(Inline::Link(link)) = nodes.last().map(|node| &node.value) else {
+			panic!("{nodes:?} does not end in a link");
+		};
+		assert_eq!(link.url.as_str(), "https://c.d/");
+		assert_eq!(link.title.as_deref(), Some("t"));
+		assert!(link.text.is_some());
 	}
 
 	/// A schemaless link in the text segment is rejected the same way a URL is.

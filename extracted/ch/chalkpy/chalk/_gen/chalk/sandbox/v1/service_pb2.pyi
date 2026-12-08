@@ -777,25 +777,30 @@ class GetCustomImageBuildUsageResponse(_message.Message):
     ) -> None: ...
 
 class GetImagePullCredentialsRequest(_message.Message):
-    __slots__ = ("image",)
+    __slots__ = ("image", "accepts_pull_image")
     IMAGE_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTS_PULL_IMAGE_FIELD_NUMBER: _ClassVar[int]
     image: str
-    def __init__(self, image: _Optional[str] = ...) -> None: ...
+    accepts_pull_image: bool
+    def __init__(self, image: _Optional[str] = ..., accepts_pull_image: bool = ...) -> None: ...
 
 class GetImagePullCredentialsResponse(_message.Message):
-    __slots__ = ("server_address", "username", "password", "expires_at")
+    __slots__ = ("server_address", "username", "password", "expires_at", "pull_image")
     SERVER_ADDRESS_FIELD_NUMBER: _ClassVar[int]
     USERNAME_FIELD_NUMBER: _ClassVar[int]
     PASSWORD_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    PULL_IMAGE_FIELD_NUMBER: _ClassVar[int]
     server_address: str
     username: str
     password: str
     expires_at: _timestamp_pb2.Timestamp
+    pull_image: str
     def __init__(
         self,
         server_address: _Optional[str] = ...,
         username: _Optional[str] = ...,
         password: _Optional[str] = ...,
         expires_at: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        pull_image: _Optional[str] = ...,
     ) -> None: ...

@@ -21,6 +21,10 @@ from sqlbuild._native import (
     SqlValue,
     render_insert_source_freshness_records_sql,
 )
+from sqlbuild.adapter.contract._helpers.process_memory_databases import (
+    process_memory_connection,
+    reattach_invalidated,
+)
 from sqlbuild.adapter.contract._helpers.seed_csv import get_seed_csv_null_values
 from sqlbuild.adapter.contract.classes.base_adapter import (
     BaseAdapter,
@@ -42,7 +46,11 @@ from sqlbuild.adapter.contract.constants import (
     CANCELLABLE_DURATION_LIMIT_SECONDS,
     DIFF_LEFT_SIDE,
     DIFF_RIGHT_SIDE,
+    DUCKDB_ATTACH_TYPE,
+    DUCKDB_DATABASE_KEY,
     DUCKDB_INTERNAL_ERROR_CLASS_NAME,
+    DUCKDB_MEMORY_DATABASE,
+    DUCKDB_MISSING_DATABASE_CODE,
     DUCKDB_MISSING_OBJECT_MARKER,
     DUCKDB_NOT_FOUND_ERROR_CLASS_NAMES,
     DUCKDB_STORAGE_VERSION_KEY,
@@ -1091,11 +1099,36 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
         return self._quote_sql_string(value)
 
     def connect(self, config: dict[str, Any]) -> Any:
-        """Open DuckDB, waiting up to five seconds for another process's database file lock."""
+        """Open DuckDB; `:memory:x` is shared by the process, a bare `:memory:` is private."""
 
         import duckdb
 
-        database: str = str(config.get("database", ":memory:"))
+        if config.get(DUCKDB_DATABASE_KEY) is None:
+            raise AdapterUserError(
+                message="the DuckDB connection has no `database`",
+                code=DUCKDB_MISSING_DATABASE_CODE,
+                help="Set `database` to a file path, or `:memory:` for a throwaway database.",
+            )
+        database: str = str(config[DUCKDB_DATABASE_KEY])
+        if database.startswith(DUCKDB_MEMORY_DATABASE) and database != DUCKDB_MEMORY_DATABASE:
+            shared: Any = self._configured_connection(
+                raw_connection=process_memory_connection(database), config=config
+            )
+            attached: dict[str, str] = {
+                _quote_duckdb_identifier(
+                    str(entry.get("alias") or Path(str(entry["path"])).name.split(".")[0])
+                ): self.duckdb_build_attach_sql(entry)
+                for entry in config.get("attach", [])
+                if str(entry.get("type") or DUCKDB_ATTACH_TYPE).lower() == DUCKDB_ATTACH_TYPE
+            }
+            reattach_invalidated(
+                connection=shared,
+                probe_and_attach_sqls={
+                    quoted_name: (f"SHOW TABLES FROM {quoted_name}", attach_sql)
+                    for quoted_name, attach_sql in attached.items()
+                },
+            )
+            return shared
         deadline: float = time.monotonic() + 5
         while True:
             try:
@@ -1628,7 +1661,8 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
         columns: tuple[str, ...] | None = None,
     ) -> tuple[str, ...]:
         key_condition: str = " AND ".join(
-            f"{destination}.{self.render_identifier(k)} = __source.{self.render_identifier(k)}"
+            f"{destination}.{self.render_identifier(k)} IS NOT DISTINCT FROM "
+            f"__source.{self.render_identifier(k)}"
             for k in unique_key
         )
         delete_sql: str = (
@@ -2173,29 +2207,14 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
         source_columns: tuple[str, ...] = (),
         exclude_columns: tuple[str, ...] = (),
     ) -> tuple[str, ...]:
-        immutable_columns: frozenset[str] = frozenset(
-            column_name_key(column) for column in (*unique_key, *exclude_columns)
+        return self._render_keyed_merge(
+            destination=destination,
+            sql=sql,
+            unique_key=unique_key,
+            source_columns=source_columns,
+            exclude_columns=exclude_columns,
+            column_key=column_name_key,
         )
-        join_condition: str = " AND ".join(
-            f"__target.{self.render_identifier(k)} = __source.{self.render_identifier(k)}"
-            for k in unique_key
-        )
-        update_assignments: str = ", ".join(
-            f"{self.render_identifier(col)} = __source.{self.render_identifier(col)}"
-            for col in source_columns
-            if column_name_key(col) not in immutable_columns
-        )
-        insert_columns: str = ", ".join(self.render_identifier(col) for col in source_columns)
-        insert_values: str = ", ".join(
-            f"__source.{self.render_identifier(col)}" for col in source_columns
-        )
-        merge_sql: str = (
-            f"MERGE INTO {destination} AS __target USING ({sql}) AS __source ON {join_condition} "
-        )
-        if update_assignments:
-            merge_sql += f"WHEN MATCHED THEN UPDATE SET {update_assignments} "
-        merge_sql += f"WHEN NOT MATCHED THEN INSERT ({insert_columns}) VALUES ({insert_values})"
-        return (merge_sql,)
 
     def render_add_columns(
         self, *, destination: str, columns: tuple[ColumnInfo, ...]

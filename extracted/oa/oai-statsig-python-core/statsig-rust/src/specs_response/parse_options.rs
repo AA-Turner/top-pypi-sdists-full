@@ -4,24 +4,37 @@ use std::cell::Cell;
 ///
 /// The default preserves the existing generic parse path. Callers that build
 /// live client overlays can explicitly preserve `session_update_mode`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpecsResponseParseOptions {
     preserve_session_update_mode: bool,
     skip_unhydrated_dynamic_configs_for_preload: bool,
+    strict_full: bool,
+}
+
+impl Default for SpecsResponseParseOptions {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 impl SpecsResponseParseOptions {
+    const DEFAULT: Self = Self {
+        preserve_session_update_mode: false,
+        skip_unhydrated_dynamic_configs_for_preload: false,
+        strict_full: false,
+    };
+
     pub const fn preserving_session_update_mode() -> Self {
         Self {
             preserve_session_update_mode: true,
-            skip_unhydrated_dynamic_configs_for_preload: false,
+            ..Self::DEFAULT
         }
     }
 
     pub(crate) const fn for_store(preserve_session_update_mode: bool) -> Self {
         Self {
             preserve_session_update_mode,
-            skip_unhydrated_dynamic_configs_for_preload: false,
+            ..Self::DEFAULT
         }
     }
 
@@ -29,9 +42,20 @@ impl SpecsResponseParseOptions {
     /// configs. Live SDK decoding still requires their values to be hydrated.
     pub(crate) fn for_shared_preload() -> Self {
         Self {
-            preserve_session_update_mode: false,
             skip_unhydrated_dynamic_configs_for_preload: true,
+            ..Self::DEFAULT
         }
+    }
+
+    pub(crate) fn for_full_snapshot() -> Self {
+        Self {
+            strict_full: true,
+            ..Self::preserving_session_update_mode()
+        }
+    }
+
+    pub(crate) const fn is_strict_full(self) -> bool {
+        self.strict_full
     }
 
     pub(crate) const fn should_preserve_session_update_mode(self) -> bool {
@@ -45,10 +69,7 @@ impl SpecsResponseParseOptions {
 
 thread_local! {
     static CURRENT_PARSE_OPTIONS: Cell<SpecsResponseParseOptions> =
-        const { Cell::new(SpecsResponseParseOptions {
-            preserve_session_update_mode: false,
-            skip_unhydrated_dynamic_configs_for_preload: false,
-        }) };
+        const { Cell::new(SpecsResponseParseOptions::DEFAULT) };
 }
 
 struct ParseOptionsGuard {
@@ -68,6 +89,10 @@ pub(crate) fn with_parse_options<T>(
     let previous = CURRENT_PARSE_OPTIONS.with(|current| current.replace(options));
     let _guard = ParseOptionsGuard { previous };
     callback()
+}
+
+pub(crate) fn is_strict_full() -> bool {
+    CURRENT_PARSE_OPTIONS.with(Cell::get).is_strict_full()
 }
 
 pub(crate) fn should_preserve_session_update_mode() -> bool {

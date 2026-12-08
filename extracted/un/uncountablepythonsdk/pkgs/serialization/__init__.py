@@ -1,3 +1,4 @@
+# IMPROVE: compatibility re-export of unc.serialization; new code imports unc.serialization
 from .annotation import SerialType as SerialType, unwrap_annotated as unwrap_annotated
 from .missing_sentry import (
     MISSING_SENTRY as MISSING_SENTRY,

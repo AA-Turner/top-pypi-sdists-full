@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use opendal_core::Configurator;
 use opendal_core::OperatorUri;
@@ -35,6 +36,10 @@ pub struct MemcachedConfig {
     ///
     /// For example: "tcp://localhost:11211"
     pub endpoint: Option<String>,
+    /// Enable TLS for TCP connections. Defaults to false.
+    ///
+    /// The server certificate must match the endpoint host and a native trust root.
+    pub enable_tls: bool,
     /// the working directory of the service. Can be "/path/to/dir"
     ///
     /// default is "/"
@@ -44,7 +49,8 @@ pub struct MemcachedConfig {
     /// Memcached password, optional.
     pub password: Option<String>,
     /// The default ttl for put operations.
-    pub default_ttl: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub default_ttl: Option<Duration>,
     /// The maximum number of connections allowed.
     ///
     /// default is 10
@@ -55,6 +61,7 @@ impl Debug for MemcachedConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemcachedConfig")
             .field("endpoint", &self.endpoint)
+            .field("enable_tls", &self.enable_tls)
             .field("root", &self.root)
             .field("username", &self.username)
             .field("default_ttl", &self.default_ttl)
@@ -71,6 +78,16 @@ impl Configurator for MemcachedConfig {
             map.insert("endpoint".to_string(), format!("tcp://{authority}"));
         }
 
+        if let Some(username) = uri.username() {
+            map.entry("username".to_string())
+                .or_insert_with(|| username.to_string());
+        }
+
+        if let Some(password) = uri.password() {
+            map.entry("password".to_string())
+                .or_insert_with(|| password.to_string());
+        }
+
         if let Some(root) = uri.root()
             && !root.is_empty()
         {
@@ -81,10 +98,7 @@ impl Configurator for MemcachedConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        MemcachedBuilder {
-            config: self,
-            default_ttl: None,
-        }
+        MemcachedBuilder { config: self }
     }
 }
 
@@ -102,6 +116,17 @@ mod tests {
         let cfg = MemcachedConfig::from_uri(&uri)?;
         assert_eq!(cfg.endpoint.as_deref(), Some("tcp://cache.local:11211"));
         assert_eq!(cfg.root.as_deref(), Some("app/session"));
+        assert!(!cfg.enable_tls);
+        Ok(())
+    }
+
+    #[test]
+    fn from_uri_enables_tls() -> Result<()> {
+        let uri = OperatorUri::new(
+            "memcached://cache.local:11212/",
+            vec![("enable_tls".to_string(), "true".to_string())],
+        )?;
+        assert!(MemcachedConfig::from_uri(&uri)?.enable_tls);
         Ok(())
     }
 
@@ -109,7 +134,34 @@ mod tests {
     fn from_iter_parses_default_ttl() -> Result<()> {
         let cfg = MemcachedConfig::from_iter([("default_ttl".to_string(), "1500ms".to_string())])?;
 
-        assert_eq!(cfg.default_ttl, Some(SignedDuration::from_millis(1500)));
+        assert_eq!(cfg.default_ttl, Some(Duration::from_millis(1500)));
+        Ok(())
+    }
+
+    #[test]
+    fn from_uri_extracts_userinfo_and_respects_explicit_options() -> Result<()> {
+        let uri = OperatorUri::new(
+            "memcached://alice:s%40cret@cache.local:11211/app/session",
+            Vec::<(String, String)>::new(),
+        )?;
+
+        let cfg = MemcachedConfig::from_uri(&uri)?;
+        assert_eq!(cfg.endpoint.as_deref(), Some("tcp://cache.local:11211"));
+        assert_eq!(cfg.root.as_deref(), Some("app/session"));
+        assert_eq!(cfg.username.as_deref(), Some("alice"));
+        assert_eq!(cfg.password.as_deref(), Some("s@cret"));
+        assert!(!format!("{cfg:?}").contains("s@cret"));
+
+        let uri_with_overrides = OperatorUri::new(
+            "memcached://alice:uri_pass@cache.local:11211/",
+            vec![
+                ("username".to_string(), "bob".to_string()),
+                ("password".to_string(), "opt_pass".to_string()),
+            ],
+        )?;
+        let cfg_override = MemcachedConfig::from_uri(&uri_with_overrides)?;
+        assert_eq!(cfg_override.username.as_deref(), Some("bob"));
+        assert_eq!(cfg_override.password.as_deref(), Some("opt_pass"));
         Ok(())
     }
 }

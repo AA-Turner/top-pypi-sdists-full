@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import typing
 
 import pydantic
@@ -30,6 +31,11 @@ class UserRole(UniversalBaseModel):
     slug: str = pydantic.Field()
     """
     The slug of the role.
+    """
+
+    updated_at: dt.datetime = pydantic.Field()
+    """
+    When the role last changed, in RFC 3339 format. Pass it as expected_updated_at when updating the role.
     """
 
     if IS_PYDANTIC_V2:

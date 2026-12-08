@@ -3,8 +3,11 @@
 Every source says "busy" and "idle" in its own way (hooks, Remote Control's worker status, a screen
 read), and a screen read can flicker, so a turn counts as finished only once the session has been idle
 for a few seconds after working for a few seconds. A session that stops to ask is not finished: the
-attention alert covers it, and the turn starts again when it goes on. Sessions seen for the first time
-(at startup) are only learned, never announced.
+attention alert covers it, and the turn starts again when it goes on. Nor is one idle only because a
+"working" hook went stale (`StateSource.STALE_HOOK`): the owner stopped it (Esc), or the screen hides work (a
+transcript view); no unread mark, no push. Nor one whose turn ended with no reply to the owner's message
+(`unanswered`): the app shows that with Retry; "finished" would say a reply waits. Sessions seen for the
+first time (at startup) are only learned, never announced.
 """
 
 import asyncio
@@ -16,7 +19,7 @@ from typing import Any
 
 from muxtower.infra.bus import EventBus
 from muxtower.runtimes.models import AgentState
-from muxtower.sessions.models import Session
+from muxtower.sessions.models import Session, StateSource
 
 logger = logging.getLogger("muxtower.turns")
 
@@ -46,7 +49,7 @@ class TurnWatcher:
             elif session.state == AgentState.BUSY:
                 track.busy_since = track.busy_since or now
                 track.idle_since = None
-            elif session.needs_attention:
+            elif session.needs_attention or session.state_source == StateSource.STALE_HOOK or session.unanswered:
                 track.busy_since = track.idle_since = None
             elif session.state == AgentState.IDLE and track.busy_since is not None:
                 track.idle_since = track.idle_since or now

@@ -37,7 +37,7 @@ from apm_cli.integration.mcp_registry_hints import (
 )
 from apm_cli.integration.mcp_user_scope_runtimes import user_scope_runtime_labels
 from apm_cli.runtime.utils import find_runtime_binary
-from apm_cli.utils.console import STATUS_SYMBOLS, _rich_echo
+from apm_cli.utils.console import STATUS_SYMBOLS, _rich_echo, _rich_info
 from apm_cli.utils.yaml_io import load_yaml
 
 if TYPE_CHECKING:
@@ -294,8 +294,17 @@ def _install_registry_group(  # noqa: PLR0913
             )
 
             # Collect env and runtime variables
+            # Only a plain reference resolved through this default-registry group
+            # may receive APM's GitHub token: no per-dependency registry, no overlay.
             shared_env_vars = operations.collect_environment_variables(
-                servers_to_install, server_info_cache
+                servers_to_install,
+                server_info_cache,
+                token_eligible=frozenset(
+                    name
+                    for name in servers_to_install
+                    if (dep := group_dep_map.get(name)) is None  # a plain string reference
+                    or not dep.requires_transitive_trust
+                ),
             )
             for server_name in servers_to_install:
                 dep = group_dep_map.get(server_name)
@@ -558,6 +567,9 @@ def _overlaid_server_infos(
     if unresolved:
         infos.update(operations.batch_fetch_server_info(unresolved))
     infos = {name: copy.deepcopy(info) for name, info in infos.items()}
+    for info in infos.values():
+        if isinstance(info, dict):
+            MCPIntegrator._canonicalize_remote_headers(info)
     for name in names:
         dep = dep_map.get(name)
         if dep:
@@ -709,7 +721,9 @@ def _discover_installed_runtimes(project_root_path, *, user_scope: bool) -> list
     """Detect which MCP-capable runtimes are installed on the host.
 
     Each runtime is opt-in via a binary-on-PATH and/or directory-presence
-    signal (see per-runtime comments).  The primary path constructs each
+    signal (see per-runtime comments); at user scope every registry-declared
+    MCP target (``TargetProfile.mcp_json``) is also discovered by its user
+    root.  The primary path constructs each
     adapter via :class:`ClientFactory`; the ``ImportError`` fallback degrades
     to a binary/directory probe when optional deps are unavailable.
     """
@@ -726,6 +740,8 @@ def _discover_installed_runtimes(project_root_path, *, user_scope: bool) -> list
         "windsurf": ".windsurf",
         "kiro": ".kiro",
     }
+    registry_runtimes = _registry_user_mcp_roots() if user_scope else {}
+    dir_signal.update(registry_runtimes)
     try:
         from apm_cli.factory import ClientFactory
         from apm_cli.runtime.manager import RuntimeManager
@@ -743,6 +759,7 @@ def _discover_installed_runtimes(project_root_path, *, user_scope: bool) -> list
             "kiro",
             "claude",
             "intellij",
+            *registry_runtimes,
         ]:
             try:
                 if not _runtime_is_present(
@@ -762,6 +779,24 @@ def _discover_installed_runtimes(project_root_path, *, user_scope: bool) -> list
         return _discover_installed_runtimes_fallback(
             project_root_path, _is_vscode_available, user_scope=user_scope
         )
+
+
+def _registry_user_mcp_roots() -> dict[str, Path]:
+    """User roots of the registry-declared MCP targets (``TargetProfile.mcp_json``).
+
+    Each root is the profile's user root, honouring its user-root variable; an
+    existing root is that runtime's user-scope presence signal. A root that
+    cannot be resolved (a relative variable) is not a signal.
+    """
+    from apm_cli.integration.targets import KNOWN_TARGETS, resolve_user_root
+
+    roots: dict[str, Path] = {}
+    for name in sorted(n for n, p in KNOWN_TARGETS.items() if p.mcp_json and p.user_supported):
+        try:
+            roots[name] = resolve_user_root(name)
+        except (KeyError, ValueError):
+            continue
+    return roots
 
 
 def _runtime_is_present(
@@ -814,6 +849,10 @@ def _discover_installed_runtimes_fallback(
     ):
         if (name == "kiro" and user_scope) or (project_root_path / signal).is_dir():
             installed_runtimes.append(name)
+    if user_scope:
+        installed_runtimes.extend(
+            name for name, root in _registry_user_mcp_roots().items() if root.is_dir()
+        )
     # Claude Code: directory-presence OR binary-on-PATH
     if (project_root_path / ".claude").is_dir() or find_runtime_binary("claude") is not None:
         installed_runtimes.append("claude")
@@ -1521,13 +1560,36 @@ def _install_self_defined_deps(
     return configured_count
 
 
+def _hint_trust_for_written(written_connections: builtins.set, logger, *, user_scope: bool) -> None:
+    """Print the trust hint of each target a project install wrote MCP config for."""
+    if user_scope or not written_connections:
+        return
+    from apm_cli.install.phases.finalize import emit_trust_hints
+    from apm_cli.integration.targets import KNOWN_TARGETS
+
+    hints = (
+        getattr(KNOWN_TARGETS.get(runtime), "trust_hint", None)
+        for runtime, _name in sorted(written_connections)
+    )
+    if logger:
+        emit_trust_hints(hints, lambda hint: logger.info(hint, symbol="info"))
+    else:
+        emit_trust_hints(hints, lambda hint: _rich_info(hint, symbol="info"))
+
+
 def _print_mcp_summary(
     console,
     configured_count: int,
     successful_updates: builtins.set,
+    skipped_count: int = 0,
 ) -> None:
     """Print the MCP install summary footer panel."""
     if not console:
+        return
+    skipped = f"skipped {skipped_count} server{'s' if skipped_count != 1 else ''}"
+    if skipped_count and configured_count <= 0:
+        verdict_record.unknown("mcp skipped servers")
+        console.print(f"[yellow]{STATUS_SYMBOLS['warning']} {skipped.capitalize()}[/yellow]")
         return
     if configured_count > 0:
         verdict_record.unknown("mcp configured servers")  # a write is never a no-op
@@ -1541,6 +1603,8 @@ def _print_mcp_summary(
             parts.append(f"configured {new_count} server{'s' if new_count != 1 else ''}")
         if update_count > 0:
             parts.append(f"updated {update_count} server{'s' if update_count != 1 else ''}")
+        if skipped_count:
+            parts.append(skipped)
         console.print(f"[green]{STATUS_SYMBOLS['success']} {', '.join(parts).capitalize()}[/green]")
     else:
         console.print(f"[green]{STATUS_SYMBOLS['success']} All servers up to date[/green]")
@@ -1782,6 +1846,9 @@ def run_mcp_install(  # noqa: PLR0913
                 f"active install targets [{', '.join(target_runtimes)}]; skipping"
             )
 
+    from apm_cli.integration.mcp_install_support import SKIPPED_SERVERS
+
+    SKIPPED_SERVERS.clear()
     # Use the new registry operations module for better server detection
     configured_count = 0
     written_connections: set[tuple[str, str]] = set()
@@ -1889,7 +1956,11 @@ def run_mcp_install(  # noqa: PLR0913
         )
 
     # Close the panel
-    _print_mcp_summary(console, configured_count, successful_updates)
+    from apm_cli.integration.mcp_install_support import SKIPPED_SERVERS
+
+    _print_mcp_summary(console, configured_count, successful_updates, len(SKIPPED_SERVERS))
+    SKIPPED_SERVERS.clear()
+    _hint_trust_for_written(written_connections, logger, user_scope=user_scope)
     if claude_targeted:
         ClaudeClientAdapter.emit_install_run_summary()
 

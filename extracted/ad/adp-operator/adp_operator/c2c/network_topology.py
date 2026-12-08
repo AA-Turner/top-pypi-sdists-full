@@ -679,7 +679,7 @@ class C2CNetworkTopology:
             if instance_id in reachable:
                 continue
             reachable.add(instance_id)
-            pending.extend(adjacency.get(instance_id, ()) - reachable)
+            pending.extend(adjacency.get(instance_id, set()) - reachable)
         return reachable & set(nodes)
 
     @staticmethod

@@ -71,18 +71,6 @@ class IncidentGroup(_message.Message):
     value: str
     def __init__(self, group_key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
 
-class IncidentSnapshot(_message.Message):
-    __slots__ = ("metric_monitor",)
-    METRIC_MONITOR_FIELD_NUMBER: _ClassVar[int]
-    metric_monitor: MetricMonitorSnapshot
-    def __init__(self, metric_monitor: _Optional[_Union[MetricMonitorSnapshot, _Mapping]] = ...) -> None: ...
-
-class MetricMonitorSnapshot(_message.Message):
-    __slots__ = ("groups",)
-    GROUPS_FIELD_NUMBER: _ClassVar[int]
-    groups: _containers.RepeatedCompositeFieldContainer[IncidentGroup]
-    def __init__(self, groups: _Optional[_Iterable[_Union[IncidentGroup, _Mapping]]] = ...) -> None: ...
-
 class MetricIncident(_message.Message):
     __slots__ = (
         "id",

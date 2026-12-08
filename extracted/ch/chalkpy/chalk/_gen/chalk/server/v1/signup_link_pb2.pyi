@@ -290,24 +290,34 @@ class PreviewSignupLinkRequest(_message.Message):
     def __init__(self, public_id: _Optional[str] = ...) -> None: ...
 
 class PreviewSignupLinkResponse(_message.Message):
-    __slots__ = ("available", "name", "signup_slug")
+    __slots__ = ("available", "name", "signup_slug", "password_required")
     AVAILABLE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SIGNUP_SLUG_FIELD_NUMBER: _ClassVar[int]
+    PASSWORD_REQUIRED_FIELD_NUMBER: _ClassVar[int]
     available: bool
     name: str
     signup_slug: str
+    password_required: bool
     def __init__(
-        self, available: bool = ..., name: _Optional[str] = ..., signup_slug: _Optional[str] = ...
+        self,
+        available: bool = ...,
+        name: _Optional[str] = ...,
+        signup_slug: _Optional[str] = ...,
+        password_required: bool = ...,
     ) -> None: ...
 
 class StartSignupLinkAttemptRequest(_message.Message):
-    __slots__ = ("public_id", "signup_slug")
+    __slots__ = ("public_id", "signup_slug", "password")
     PUBLIC_ID_FIELD_NUMBER: _ClassVar[int]
     SIGNUP_SLUG_FIELD_NUMBER: _ClassVar[int]
+    PASSWORD_FIELD_NUMBER: _ClassVar[int]
     public_id: str
     signup_slug: str
-    def __init__(self, public_id: _Optional[str] = ..., signup_slug: _Optional[str] = ...) -> None: ...
+    password: str
+    def __init__(
+        self, public_id: _Optional[str] = ..., signup_slug: _Optional[str] = ..., password: _Optional[str] = ...
+    ) -> None: ...
 
 class StartSignupLinkAttemptResponse(_message.Message):
     __slots__ = ("token", "signup_slug")

@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: solara-ui
-Version: 1.66.5
+Version: 1.67.0
 Dynamic: Summary
 Project-URL: Home, https://www.github.com/widgetti/solara
 Project-URL: Documentation, https://solara.dev
@@ -38,6 +38,7 @@ Requires-Dist: requests
 Provides-Extra: all
 Requires-Dist: cachetools; extra == 'all'
 Requires-Dist: markdown; extra == 'all'
+Requires-Dist: nh3>=0.2.13; extra == 'all'
 Requires-Dist: numpy; extra == 'all'
 Requires-Dist: pillow; extra == 'all'
 Requires-Dist: pygments; extra == 'all'
@@ -49,6 +50,7 @@ Requires-Dist: numpy; extra == 'extra'
 Requires-Dist: pillow; extra == 'extra'
 Provides-Extra: markdown
 Requires-Dist: markdown; extra == 'markdown'
+Requires-Dist: nh3>=0.2.13; extra == 'markdown'
 Requires-Dist: pygments; extra == 'markdown'
 Requires-Dist: pymdown-extensions; extra == 'markdown'
 Provides-Extra: redis

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-homeassistant"
-version = "2026.12.0"
+version = "2026.12.1"
 license = "Apache-2.0"
 license-files = ["LICENSE.md"]
 description = "Pytest fixtures and test helpers for Home Assistant."
@@ -16,7 +16,7 @@ authors = [
 
 # Dependency pins are synchronized by script.gen_requirements_all.
 dependencies = [
-  "homeassistant==2026.12.0",
+  "homeassistant==2026.12.1",
   "bleak-retry-connector==4.7.1",
   "freezegun==1.5.5",
   "paho-mqtt==2.1.0",
@@ -44,7 +44,7 @@ bluetooth = [
   "habluetooth==7.2.1",
   "serialx==1.15.1",
 ]
-infrared = ["infrared-protocols==10.8.0"]
+infrared = ["infrared-protocols==10.9.0"]
 radio-frequency = ["rf-protocols==4.3.0"]
 
 [project.urls]

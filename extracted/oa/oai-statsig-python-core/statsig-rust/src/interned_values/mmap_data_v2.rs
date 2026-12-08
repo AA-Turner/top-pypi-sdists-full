@@ -26,10 +26,9 @@ use crate::evaluation::rkyv_value::RkyvValue;
 
 use super::interned_store::MapKVVec;
 
-#[cfg(test)]
-pub(crate) use evaluator_value::MmapEvaluatorValueType;
 pub(crate) use evaluator_value::{
     ArchivedMmapEvaluatorValue, ArchivedMmapEvaluatorValueType, MmapEvaluatorValue,
+    MmapEvaluatorValueType,
 };
 #[cfg(test)]
 pub(crate) use spec::MmapReturnable;
@@ -119,6 +118,12 @@ impl SpecLayout for Format<3> {
 impl MmapDataV2 {
     pub(crate) const FORMAT_VERSION: u32 = CURRENT;
 }
+
+// Cargo features unify across dependencies. Both persisted formats require 32-bit offsets.
+const _: () = assert!(
+    rkyv::primitive::FixedUsize::BITS == 32,
+    "V2 and V3 mmap formats require 32-bit rkyv offsets"
+);
 
 #[cfg(test)]
 impl ArchivedMmapDataV2 {

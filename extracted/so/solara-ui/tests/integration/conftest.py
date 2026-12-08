@@ -1,9 +1,10 @@
 import logging
 import os
+import re
 import sys
 import threading
 import traceback
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 
 import playwright.sync_api
 import pytest
@@ -16,6 +17,13 @@ from solara.server import reload
 from solara.server.flask import ServerFlask
 from solara.server.starlette import ServerStarlette
 from solara.server.threaded import ServerBase
+from solara.test.pytest_plugin import (
+    create_runner_jupyter_lab,
+    create_runner_jupyter_notebook,
+    create_runner_solara,
+    create_runner_voila,
+    runners as ipywidgets_runners,
+)
 
 reload.reloader.start()
 logger = logging.getLogger("solara-test.integration")
@@ -113,9 +121,181 @@ def pytest_runtest_call(item):
 
 worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
 # each xdist worker runs its own flask and starlette server (see solara_server below), so workers
-# need to be at least 2 ports apart. Ports up to 18770 are a valid callback for auth0, which keeps
-# all ports valid with 2 workers.
-TEST_PORT = int(os.environ.get("PORT", "18765")) + int(worker[2:]) * 3
+# need 2 ports each. Ports 18765-18770 are valid callbacks for auth0, which keeps all ports valid
+# with up to 3 workers (gw0: 18765-18766, gw1: 18767-18768, gw2: 18769-18770).
+TEST_PORT = int(os.environ.get("PORT", "18765")) + int(worker[2:]) * 2
+
+
+_SUBPROCESS_RUNNERS = ("jupyter_lab", "voila", "jupyter_notebook")
+# Estimated weights (in rough Windows seconds) measured from CI --durations=40 so LPT
+# sharding balances heavy subprocess runner groups and slow Playwright tests across shards.
+_RUNNER_GROUP_WEIGHTS: Dict[str, int] = {
+    "jupyter_lab": 115,
+    "voila": 105,
+    "jupyter_notebook": 65,
+}
+_TEST_NAME_WEIGHTS: Dict[str, int] = {
+    "test_oauth_from_app_auth0": 40,
+    "test_api_file_browser": 30,
+    "test_dataframe": 30,
+    "test_api_style": 30,
+    "test_api_markdown_editor": 25,
+    "test_api_matplotlib": 25,
+    "test_api_cross_filter_select": 25,
+    "test_docs_basics": 22,
+    "test_docs_routes": 22,
+    "test_oauth_private": 15,
+    "test_landing": 14,
+    "test_from_thread_two_users": 10,
+    "test_kernel_asyncio": 10,
+    "test_ipyreact": 8,
+    "test_page_restored_by_back_button_reloads": 8,
+}
+_DEFAULT_TEST_WEIGHT = 3
+
+
+def _strip_xdist_group_suffix(nodeid: str) -> str:
+    # On pytest 8.x, xdist.remote appends @runner-... before our trylast hook runs.
+    return re.sub(r"@runner-[A-Za-z0-9_]+$", "", nodeid)
+
+
+def _test_weight(item) -> int:
+    callspec = getattr(item, "callspec", None)
+    if callspec and callspec.params.get("ipywidgets_runner") == "solara":
+        return 5
+    base_name = getattr(item, "originalname", None) or item.name.split("[", 1)[0]
+    return _TEST_NAME_WEIGHTS.get(base_name, _DEFAULT_TEST_WEIGHT)
+
+
+def _xdist_group_suffix(item) -> str:
+    gnames: Set[str] = set()
+    for mark in item.iter_markers("xdist_group"):
+        name = mark.args[0] if len(mark.args) > 0 else mark.kwargs.get("name", "default")
+        gnames.add(str(name))
+    return f"@{'_'.join(sorted(gnames))}" if gnames else ""
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    # Tag subprocess ipywidgets_runner tests before xdist.remote runs so --dist=loadgroup
+    # keeps every test for a subprocess runner on a single xdist worker.
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if callspec and "ipywidgets_runner" in callspec.params:
+            runner = callspec.params["ipywidgets_runner"]
+            if runner in _SUBPROCESS_RUNNERS:
+                item.add_marker(pytest.mark.xdist_group(f"runner-{runner}"))
+
+
+def _apply_lpt_sharding(config, items) -> None:
+    shard_spec = os.environ.get("SOLARA_TEST_SHARD", "").strip()
+    if not shard_spec:
+        return
+    index_str, total_str = shard_spec.split("/", 1)
+    shard_index = int(index_str) - 1
+    shard_total = int(total_str)
+    if not (0 <= shard_index < shard_total):
+        raise ValueError(f"SOLARA_TEST_SHARD must be 1..{shard_total}/{shard_total}, got {shard_spec!r}")
+
+    # Assign each subprocess ipywidgets_runner group to a single shard so no runner starts
+    # on more than one shard, then balance all units across shards with deterministic LPT.
+    runner_buckets: Dict[str, List[int]] = {}
+    units: List[Tuple[int, str, List[int]]] = []
+    for idx, item in enumerate(items):
+        callspec = getattr(item, "callspec", None)
+        runner = callspec.params.get("ipywidgets_runner") if callspec else None
+        if runner in _SUBPROCESS_RUNNERS:
+            runner_buckets.setdefault(runner, []).append(idx)
+        else:
+            clean_id = _strip_xdist_group_suffix(item.nodeid)
+            units.append((_test_weight(item), clean_id, [idx]))
+
+    for runner, indices in runner_buckets.items():
+        weight = _RUNNER_GROUP_WEIGHTS.get(runner, sum(_test_weight(items[i]) for i in indices))
+        units.append((weight, f"00-runner-{runner}", indices))
+
+    units.sort(key=lambda u: (-u[0], u[1]))
+    shard_loads = [0] * shard_total
+    keep_indices: Set[int] = set()
+    for weight, _key, indices in units:
+        target_shard = min(range(shard_total), key=lambda s: (shard_loads[s], s))
+        shard_loads[target_shard] += weight
+        if target_shard == shard_index:
+            keep_indices.update(indices)
+
+    selected = [item for idx, item in enumerate(items) if idx in keep_indices]
+    deselected = [item for idx, item in enumerate(items) if idx not in keep_indices]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = selected
+
+
+def _ensure_xdist_loadgroup_suffixes(config, items) -> None:
+    if not os.environ.get("PYTEST_XDIST_WORKER") or not getattr(config.option, "loadgroup", False):
+        return
+
+    grouped = [(item, suffix) for item in items if (suffix := _xdist_group_suffix(item))]
+    should_report = worker == "gw0"
+    if not grouped:
+        if should_report:
+            _write_to_stderr("[solara-ci] xdist loadgroup: active (0 grouped items on this shard)\n")
+        return
+
+    # On pytest 8.x (or a pytest-xdist release that supports pytest 9.2), xdist.remote
+    # has already appended the group suffix to item.nodeid.
+    if all(item.nodeid.endswith(suffix) for item, suffix in grouped):
+        if should_report:
+            _write_to_stderr(f"[solara-ci] xdist loadgroup: active (native xdist, {len(grouped)} grouped items)\n")
+        return
+
+    # Workaround for pytest 9.2 + pytest-xdist <=3.8.0: xdist sets item._nodeid, while
+    # pytest 9.2 derives item.nodeid from item._id. Fail safe if pytest internals change.
+    try:
+        from _pytest.nodes import coerce_node_id
+    except Exception as exc:
+        if should_report:
+            _write_to_stderr(
+                f"[solara-ci] WARNING: xdist loadgroup inactive (cannot import _pytest.nodes.coerce_node_id: {exc}); continuing without grouping\n"
+            )
+        return
+
+    if not all(hasattr(item, "_id") for item, _suffix in grouped):
+        if should_report:
+            _write_to_stderr("[solara-ci] WARNING: xdist loadgroup inactive (Item._id attribute missing); continuing without grouping\n")
+        return
+
+    original_ids = [(item, item._id) for item, _suffix in grouped]
+    try:
+        for item, suffix in grouped:
+            if not item.nodeid.endswith(suffix):
+                item._id = coerce_node_id(f"{item.nodeid}{suffix}")
+        if not all(item.nodeid.endswith(suffix) for item, suffix in grouped):
+            raise RuntimeError("item.nodeid did not reflect updated _id")
+    except Exception as exc:
+        for item, orig_id in original_ids:
+            item._id = orig_id
+        if should_report:
+            _write_to_stderr(f"[solara-ci] WARNING: xdist loadgroup inactive (failed to update Item._id: {exc}); continuing without grouping\n")
+        return
+
+    if should_report:
+        _write_to_stderr(f"[solara-ci] xdist loadgroup: active (pytest 9.2 _id shim, {len(grouped)} grouped items)\n")
+
+
+class _IntegrationShardingAndLoadgroupPlugin:
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        # Runs after built-in --deselect (so deselected tests are excluded from LPT weights)
+        # and after xdist.remote (so we can detect whether native loadgroup applied suffixes).
+        _apply_lpt_sharding(config, items)
+        _ensure_xdist_loadgroup_suffixes(config, items)
+
+
+def pytest_configure(config):
+    if not config.pluginmanager.has_plugin("solara-ci-sharding-loadgroup"):
+        config.pluginmanager.register(_IntegrationShardingAndLoadgroupPlugin(), name="solara-ci-sharding-loadgroup")
+
+
 SERVER = os.environ.get("SOLARA_SERVER")
 if SERVER:
     SERVERS = [SERVER]
@@ -208,6 +388,39 @@ def _stop_solara_servers():
     yield
     for webserver in _servers.values():
         webserver.stop_serving()
+
+
+@pytest.fixture(params=ipywidgets_runners)
+def ipywidgets_runner(
+    solara_server,
+    page_session: playwright.sync_api.Page,
+    request,
+    pytestconfig,
+):
+    # Override the plugin fixture strictly for Solara's own integration suite so workers
+    # do not start voila_server or jupyter_server unless they actually run a test for that
+    # runner. Keep solara_server in the static signature so test nodeids and
+    # callspec.params["solara_server"] stay unchanged.
+    runner = request.param
+    require_vuetify_warmup = pytestconfig.getoption("solara_vuetify_warmup")
+    if runner == "solara":
+        solara_app = request.getfixturevalue("solara_app")
+        with create_runner_solara(solara_server, solara_app, page_session, require_vuetify_warmup) as runner_fn:
+            yield runner_fn
+    elif runner == "voila":
+        voila_server = request.getfixturevalue("voila_server")
+        notebook_path = request.getfixturevalue("notebook_path")
+        yield create_runner_voila(voila_server, notebook_path, page_session, require_vuetify_warmup)
+    elif runner == "jupyter_lab":
+        jupyter_server = request.getfixturevalue("jupyter_server")
+        notebook_path = request.getfixturevalue("notebook_path")
+        yield create_runner_jupyter_lab(jupyter_server, notebook_path, page_session, require_vuetify_warmup)
+    elif runner == "jupyter_notebook":
+        jupyter_server = request.getfixturevalue("jupyter_server")
+        notebook_path = request.getfixturevalue("notebook_path")
+        yield create_runner_jupyter_notebook(jupyter_server, notebook_path, page_session, require_vuetify_warmup)
+    else:
+        raise RuntimeError(f"Unknown runner {runner}")
 
 
 @pytest.fixture()  # type: ignore # noqa

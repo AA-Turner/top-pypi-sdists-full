@@ -35,8 +35,8 @@ class ProcessBusinessSupervisor:
         self._lock = threading.RLock()
         self._records = {}
         self._stopping = set()
-        self._lease_timer = None
-        self._lease_timer_generation = 0
+        self._execution_timer = None
+        self._execution_timer_generation = 0
         self.instance_id = None
         self.operator_name = config["name"]
         self.operator_class = _GenerationOperatorClass(config["name"], weight)
@@ -69,7 +69,9 @@ class ProcessBusinessSupervisor:
     def running_tasks(self):
         with self._lock:
             return sum(
-                record["endpoint"].connection_count
+                int(record["endpoint"].get_runtime_info().get(
+                    "running_tasks", 0
+                ))
                 for record in self._records.values()
                 if record["endpoint"] is not None
             )
@@ -109,9 +111,6 @@ class ProcessBusinessSupervisor:
                 self._records[instance_id] = {
                     "instance_id": instance_id,
                     "endpoint": None,
-                    "leases": {},
-                    "lease_managed": False,
-                    "reclaim_after": None,
                 }
                 self.instance_id = instance_id
             target_id = instance_id or self.instance_id
@@ -135,9 +134,6 @@ class ProcessBusinessSupervisor:
             record = {
                 "instance_id": instance_id,
                 "endpoint": None,
-                "leases": {},
-                "lease_managed": False,
-                "reclaim_after": None,
             }
             self._records[instance_id] = record
             if self.instance_id not in self._records:
@@ -220,7 +216,7 @@ class ProcessBusinessSupervisor:
                 self.instance_id = next(iter(self._records), None)
             self._stopping.discard(instance_id)
             became_empty = not self._records
-            self._schedule_lease_timer_locked()
+            self._schedule_execution_timer_locked()
         # 先摘除记录，避免广播、依赖检查和路由线程再次读取即将关闭的
         # multiprocessing.Process；terminate 本身仍负责幂等收口进程。
         self._changed()
@@ -239,7 +235,7 @@ class ProcessBusinessSupervisor:
             if self.instance_id == instance_id:
                 self.instance_id = next(iter(self._records), None)
             became_empty = not self._records
-            self._schedule_lease_timer_locked()
+            self._schedule_execution_timer_locked()
         # 先让 OperatorRegistry 移除这个 Generation，再等待子进程退出。
         # endpoint.terminate() 可能阻塞；若延后发布状态，期间 route_probe
         # 仍能从旧索引解析该 instance_id，但 Supervisor 已经没有对应记录。
@@ -259,7 +255,7 @@ class ProcessBusinessSupervisor:
             self._records = {}
             self._stopping = set()
             self.instance_id = None
-            self._cancel_lease_timer_locked()
+            self._cancel_execution_timer_locked()
         # records 清空后立即撤销 Generation 路由，不能等所有进程停止完毕。
         self._changed()
         for endpoint in endpoints:
@@ -281,6 +277,9 @@ class ProcessBusinessSupervisor:
             if record is None:
                 return None
             endpoint = record["endpoint"]
+            runtime_info = (
+                endpoint.get_runtime_info() if endpoint is not None else {}
+            )
             state = {
                 "instance_id": instance_id,
                 "pid": endpoint.process.pid if endpoint is not None else None,
@@ -288,179 +287,84 @@ class ProcessBusinessSupervisor:
                 "connection_count": (
                     endpoint.connection_count if endpoint is not None else 0
                 ),
+                "running_tasks": int(runtime_info.get("running_tasks") or 0),
+                "run_started_at": runtime_info.get("run_started_at"),
+                "run_finished_at": runtime_info.get("run_finished_at"),
             }
-            leases = self._active_leases_locked(record)
-            if leases:
-                state["lease"] = {
-                    "count": len(leases),
-                    "expires_at": max(
-                        lease["expires_at"] for lease in leases
-                    ),
-                    "pipelines": sorted({
-                        lease["pipeline_id"] for lease in leases
-                    }),
-                    "owners": sorted({
-                        lease["owner_instance_id"] for lease in leases
-                    }),
-                    "entries": [dict(lease) for lease in sorted(
-                        leases,
-                        key=lambda item: (
-                            item["owner_instance_id"], item["pipeline_id"]
-                        ),
-                    )],
-                }
             return state
 
-    @staticmethod
-    def _lease_key(owner_instance_id, pipeline_id):
-        return owner_instance_id, pipeline_id
+    def _cancel_execution_timer_locked(self):
+        if self._execution_timer is not None:
+            self._execution_timer.cancel()
+            self._execution_timer = None
+        self._execution_timer_generation += 1
 
-    def _active_leases_locked(self, record, now=None):
-        now = time.time() if now is None else now
-        leases = record.setdefault("leases", {})
-        expired = [
-            key for key, lease in leases.items()
-            if lease["expires_at"] <= now
-        ]
-        for key in expired:
-            leases.pop(key, None)
-        return tuple(leases.values())
-
-    def acquire_lease(
-        self,
-        instance_id,
-        owner_instance_id,
-        pipeline_id,
-        ttl,
-    ):
-        if not isinstance(owner_instance_id, str) or not owner_instance_id:
-            raise ValueError("租约 owner instance_id 必须是非空字符串")
-        if not isinstance(pipeline_id, str) or not pipeline_id:
-            raise ValueError("租约 pipeline_id 必须是非空字符串")
-        ttl = float(ttl)
-        if ttl <= 0:
-            raise ValueError("租约 ttl 必须大于 0")
-        with self._lock:
-            record = self._records.get(instance_id)
-            if record is None:
-                raise ValueError(f"未登记 Generation: {instance_id}")
-            record["lease_managed"] = True
-            expires_at = time.time() + ttl
-            record.setdefault("leases", {})[
-                self._lease_key(owner_instance_id, pipeline_id)
-            ] = {
-                "owner_instance_id": owner_instance_id,
-                "pipeline_id": pipeline_id,
-                "expires_at": expires_at,
-            }
-            record["reclaim_after"] = max(
-                float(record.get("reclaim_after") or 0),
-                expires_at,
-            )
-            self._schedule_lease_timer_locked()
-            state = self.generation_state(instance_id)
-        self._changed()
-        return state
-
-    def release_lease(self, instance_id, owner_instance_id, pipeline_id):
-        reclaim_expired = False
-        with self._lock:
-            record = self._records.get(instance_id)
-            if record is None:
-                return self.state()
-            leases = record.setdefault("leases", {})
-            leases.pop(self._lease_key(owner_instance_id, pipeline_id), None)
-            self._active_leases_locked(record)
-            reclaim_expired = (
-                record.get("lease_managed")
-                and not leases
-                and float(record.get("reclaim_after") or 0) <= time.time()
-            )
-            self._schedule_lease_timer_locked()
-        self._changed()
-        if reclaim_expired:
-            self._reclaim_generation(instance_id)
-        return self.state()
-
-    def _cancel_lease_timer_locked(self):
-        if self._lease_timer is not None:
-            self._lease_timer.cancel()
-            self._lease_timer = None
-        self._lease_timer_generation += 1
-
-    def _schedule_lease_timer_locked(self, retry_at=None):
-        self._cancel_lease_timer_locked()
-        now = time.time()
-        deadlines = [
-            lease["expires_at"]
-            for record in self._records.values()
-            for lease in record.get("leases", {}).values()
-        ]
-        deadlines.extend(
-            record["reclaim_after"]
-            for record in self._records.values()
-            if record.get("lease_managed")
-            and not record.get("leases")
-            and record.get("reclaim_after") is not None
-            and float(record["reclaim_after"]) > now
-        )
-        if retry_at is not None:
-            deadlines.append(retry_at)
+    def _schedule_execution_timer_locked(self):
+        self._cancel_execution_timer_locked()
+        timeout = float(self.config.get(
+            "generation_execution_timeout", 7200,
+        ))
+        deadlines = []
+        for record in self._records.values():
+            endpoint = record.get("endpoint")
+            if endpoint is None:
+                continue
+            runtime = endpoint.get_runtime_info()
+            started_at = runtime.get("run_started_at")
+            if (
+                int(runtime.get("running_tasks") or 0) > 0
+                and isinstance(started_at, (int, float))
+            ):
+                deadlines.append(float(started_at) + timeout)
         if not deadlines:
             return
-        generation = self._lease_timer_generation
+        generation = self._execution_timer_generation
         timer = threading.Timer(
-            max(0.0, min(deadlines) - now),
-            self._lease_timer_fired,
+            max(1.0, min(deadlines) - time.time()),
+            self._execution_timer_fired,
             args=(generation,),
         )
         timer.daemon = True
-        self._lease_timer = timer
+        self._execution_timer = timer
         timer.start()
 
-    def _lease_timer_fired(self, generation):
-        reclaim = []
-        retry = False
+    def _execution_timer_fired(self, generation):
+        stuck = []
+        timeout = float(self.config.get(
+            "generation_execution_timeout", 7200,
+        ))
         with self._lock:
-            if generation != self._lease_timer_generation:
+            if generation != self._execution_timer_generation:
                 return
-            self._lease_timer = None
+            self._execution_timer = None
             now = time.time()
             for instance_id, record in self._records.items():
-                self._active_leases_locked(record, now)
+                endpoint = record.get("endpoint")
+                if endpoint is None:
+                    continue
+                runtime = endpoint.get_runtime_info()
+                started_at = runtime.get("run_started_at")
                 if (
-                    record.get("lease_managed")
-                    and not record.get("leases")
-                    and float(record.get("reclaim_after") or 0) <= now
+                    int(runtime.get("running_tasks") or 0) > 0
+                    and isinstance(started_at, (int, float))
+                    and now - float(started_at) >= timeout
                 ):
-                    endpoint = record.get("endpoint")
-                    if endpoint is not None and endpoint.connection_count:
-                        retry = True
-                    else:
-                        reclaim.append(instance_id)
-            self._schedule_lease_timer_locked(
-                now + 1.0 if retry else None
+                    stuck.append((instance_id, float(started_at)))
+        for instance_id, started_at in stuck:
+            logging.error(
+                "[执行] Generation 连续运行超过 %.0f 秒，强制终止: "
+                "operator=%s instance_id=%s run_started_at=%s",
+                timeout,
+                self.operator_name,
+                instance_id,
+                started_at,
             )
-        self._changed()
-        for instance_id in reclaim:
-            self._reclaim_generation(instance_id)
-
-    def _reclaim_generation(self, instance_id):
+            try:
+                self.terminate_generation(instance_id)
+            except ValueError:
+                pass
         with self._lock:
-            record = self._records.get(instance_id)
-            if record is None or record.get("leases"):
-                return
-            endpoint = record.get("endpoint")
-            if endpoint is not None and endpoint.connection_count:
-                self._schedule_lease_timer_locked(time.time() + 1.0)
-                return
-        logging.info(
-            "[租约] Generation 已无有效租约，注销: "
-            "operator=%s instance_id=%s",
-            self.operator_name,
-            instance_id,
-        )
-        self.terminate_generation(instance_id)
+            self._schedule_execution_timer_locked()
 
     def route_candidates(self):
         with self._lock:
@@ -471,6 +375,14 @@ class ProcessBusinessSupervisor:
                     "weight": self.weight or "medium",
                     "instance_id": instance_id,
                     "connection_count": record["endpoint"].connection_count,
+                    "running_tasks": int(
+                        record["endpoint"].get_runtime_info().get(
+                            "running_tasks", 0
+                        ) or 0
+                    ),
+                    "run_started_at": record[
+                        "endpoint"
+                    ].get_runtime_info().get("run_started_at"),
                 }
                 for instance_id, record in self._records.items()
                 if record["endpoint"] is not None
@@ -701,21 +613,6 @@ class ProcessBusinessSupervisor:
             if instance_id not in self._records:
                 raise ValueError(f"未登记 Generation: {instance_id}")
 
-    def acquire_business_lease(
-        self, instance_id, owner_instance_id, pipeline_id, ttl,
-    ):
-        self.acquire_lease(
-            instance_id, owner_instance_id, pipeline_id, ttl,
-        )
-        return self.state()
-
-    def release_business_lease(
-        self, instance_id, owner_instance_id, pipeline_id,
-    ):
-        return self.release_lease(
-            instance_id, owner_instance_id, pipeline_id,
-        )
-
     def _changed(self):
         if self.on_change is not None:
             self.on_change()
@@ -732,6 +629,7 @@ class ProcessBusinessSupervisor:
                     endpoint.status() == "offline"
                     and endpoint.instance_id not in self._stopping
                 )
+                self._schedule_execution_timer_locked()
         self._changed()
         if discard:
             threading.Thread(
@@ -751,7 +649,7 @@ class ProcessBusinessSupervisor:
             if self.instance_id == instance_id:
                 self.instance_id = next(iter(self._records), None)
             became_empty = not self._records
-            self._schedule_lease_timer_locked()
+            self._schedule_execution_timer_locked()
         self._changed()
         endpoint.terminate()
         if became_empty and self.on_empty is not None:

@@ -19,10 +19,11 @@ Usage::
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
-from azure.core.exceptions import HttpResponseError
+from azure.core.exceptions import HttpResponseError, ServiceRequestTimeoutError, ServiceResponseTimeoutError
 from azure.core.tracing.decorator_async import distributed_trace_async
 
 from azure.containerapps.sandbox._api_version import ApiVersion
@@ -35,7 +36,7 @@ from azure.containerapps.sandbox._helpers import (
     _ERROR_MAP,
     _build_async_pipeline,
     _validate_endpoint,
-    _validate_segment,
+    _validate_sandbox_scope_segment,
 )
 from azure.containerapps.sandbox._models import (
     AddVolumeMountRequest,
@@ -50,9 +51,11 @@ from azure.containerapps.sandbox.aio._operations import (
     AsyncEgressOperationsMixin,
     AsyncFileOperationsMixin,
     AsyncPortOperationsMixin,
+    AsyncStreamOperationsMixin,
 )
 from azure.containerapps.sandbox.models import AddVolumeMountContent
 from azure.containerapps.sandbox._response_helpers import _normalize_response
+from azure.containerapps.sandbox._resume import _EnsureRunning, _TERMINAL_STATES
 
 if TYPE_CHECKING:
     from azure.core.credentials_async import AsyncTokenCredential
@@ -63,6 +66,7 @@ logger = logging.getLogger("azure.containerapps.sandbox")
 
 
 class SandboxClient(
+    AsyncStreamOperationsMixin,
     AsyncEgressOperationsMixin,
     AsyncPortOperationsMixin,
     AsyncFileOperationsMixin,
@@ -128,9 +132,10 @@ class SandboxClient(
         if not sandbox_id:
             raise ValueError("sandbox_id is required.")
 
-        _validate_segment(resource_group, "resource_group")
-        _validate_segment(sandbox_group, "sandbox_group")
-        _validate_segment(sandbox_id, "sandbox_id")
+        _validate_sandbox_scope_segment(subscription_id, "subscription_id")
+        _validate_sandbox_scope_segment(resource_group, "resource_group")
+        _validate_sandbox_scope_segment(sandbox_group, "sandbox_group")
+        _validate_sandbox_scope_segment(sandbox_id, "sandbox_id")
 
         self._credential = credential
         self._subscription_id = subscription_id
@@ -225,9 +230,6 @@ class SandboxClient(
     # -------------------------------------------------------------------------
     # Sandbox lifecycle
     # -------------------------------------------------------------------------
-
-    _RESUMABLE_STATES = frozenset({"stopped", "suspended", "idle"})
-    _TERMINAL_STATES = frozenset({"deleting", "failed"})
 
     @distributed_trace_async
     async def get(self, **kwargs: Any) -> Sandbox:
@@ -326,7 +328,6 @@ class SandboxClient(
         :raises RuntimeError: If the sandbox enters a terminal state (Deleting, Failed).
         :returns: The sandbox in Running state.
         """
-        import asyncio
         import time
 
         deadline = time.monotonic() + timeout
@@ -335,7 +336,7 @@ class SandboxClient(
             state = (sbx.state or "").lower()
             if state == "running":
                 return sbx
-            if state in self._TERMINAL_STATES:
+            if state in _TERMINAL_STATES:
                 raise RuntimeError(
                     f"Sandbox {self._sandbox_id} entered terminal state '{sbx.state}'"
                 )
@@ -353,49 +354,44 @@ class SandboxClient(
     async def ensure_running(self, *, timeout: int = 300, **kwargs: Any) -> None:
         """Ensure this sandbox is Running, resuming it if necessary.
 
-        If the sandbox is Stopped or Suspended it is resumed automatically,
-        unless ``state_details.stopped_reason`` is ``Disabled``.  If already
-        Running this returns immediately.
+        Stopped sandboxes are resumed unless administratively disabled. After a
+        lock conflict or HTTP 502, 503, or 504, wait five seconds and check
+        state before retrying resume.
 
-        Mirrors the Rust CLI ``ensure_running_with_client()`` pattern.
-
-        :param int timeout: Maximum seconds to wait for Running state (default 300).
+        :param int timeout: Seconds budgeted for state checks, resume, and polling (default 300).
+        :raises TimeoutError: If the operation exceeds the budget.
         :raises RuntimeError: If the sandbox is in a non-resumable terminal state
             or administratively disabled.
         """
-        sbx = await self.get()
-        state = (sbx.state or "").lower()
-
-        if state == "running":
-            return
-
-        if state in self._TERMINAL_STATES:
-            raise RuntimeError(
-                f"Sandbox {self._sandbox_id} is in '{sbx.state}' state and "
-                "cannot be resumed."
-            )
-
-        if state in self._RESUMABLE_STATES:
-            # Check if administratively disabled via state_details
-            if sbx.state_details is not None and sbx.state_details.stopped_reason == "Disabled":
-                raise RuntimeError(
-                    f"Sandbox {self._sandbox_id} is administratively disabled "
-                    "(stopped_reason='Disabled') and cannot be auto-resumed. "
-                    "To re-enable the sandbox and restore auto-resume capability, "
-                    "call the enable endpoint (POST /sandboxes/<id>/enable) "
-                    "or contact your administrator."
-                )
-            logger.info("Auto-resuming sandbox %s (state=%s)...", self._sandbox_id, sbx.state)
-            try:
-                await self.resume()
-            except HttpResponseError:
-                pass  # may already be resuming
-            await self.wait_for_running(timeout=timeout)
-            return
-
-        raise RuntimeError(
-            f"Sandbox {self._sandbox_id} is in unexpected state '{sbx.state}'."
-        )
+        operation = _EnsureRunning(self._sandbox_id, timeout)
+        timeout_scope = asyncio.timeout(operation.remaining())
+        try:
+            async with timeout_scope:
+                while True:
+                    resuming = False
+                    try:
+                        sbx = await self.get(**operation.request_options())
+                        if operation.observe(sbx):
+                            return
+                        if not operation.resume_accepted:
+                            logger.info("Auto-resuming sandbox %s (state=%s)...", self._sandbox_id, sbx.state)
+                            resuming = True
+                            await self.resume(**operation.request_options())
+                            operation.resume_accepted = True
+                            continue
+                        delay = 3
+                    except HttpResponseError as error:
+                        if not operation.record_retryable_error(error, resuming=resuming):
+                            raise
+                        delay = 5
+                    except (ServiceRequestTimeoutError, ServiceResponseTimeoutError):
+                        operation.remaining()
+                        raise
+                    await asyncio.sleep(min(delay, operation.remaining()))
+        except TimeoutError:
+            if timeout_scope.expired():
+                raise operation.timeout_error() from operation.last_error
+            raise
 
     # -------------------------------------------------------------------------
     # Exec

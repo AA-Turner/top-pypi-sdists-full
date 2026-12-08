@@ -1,11 +1,16 @@
 """Logarithm of rotation."""
 
+from __future__ import annotations
+
 import warnings
 
 import numpy as np
+import numpy.typing as npt
 
 
-def check_skew_symmetric_matrix(V, tolerance=1e-6, strict_check=True):
+def check_skew_symmetric_matrix(
+    V: npt.ArrayLike, tolerance: float = 2e-6, strict_check: bool = True
+) -> np.ndarray:
     """Input validation of a skew-symmetric matrix.
 
     Check whether the transpose of the matrix is its negative:
@@ -19,7 +24,7 @@ def check_skew_symmetric_matrix(V, tolerance=1e-6, strict_check=True):
     V : array-like, shape (3, 3)
         Cross-product matrix
 
-    tolerance : float, optional (default: 1e-6)
+    tolerance : float, optional (default: 2e-6)
         Tolerance threshold for checks.
 
     strict_check : bool, optional (default: True)
@@ -40,12 +45,12 @@ def check_skew_symmetric_matrix(V, tolerance=1e-6, strict_check=True):
     if V.ndim != 2 or V.shape[0] != 3 or V.shape[1] != 3:
         raise ValueError(
             "Expected skew-symmetric matrix with shape (3, 3), "
-            "got array-like object with shape %s" % (V.shape,)
+            f"got array-like object with shape {V.shape}"
         )
-    if not np.allclose(V.T, -V, atol=tolerance):
+    if not np.allclose(V.T, -V, atol=tolerance, rtol=0.0):
         error_msg = (
             "Expected skew-symmetric matrix, but it failed the test "
-            "V.T = %r\n-V = %r" % (V.T, -V)
+            f"V.T = {V.T!r}\n-V = {-V!r}"
         )
         if strict_check:
             raise ValueError(error_msg)
@@ -56,7 +61,7 @@ def check_skew_symmetric_matrix(V, tolerance=1e-6, strict_check=True):
 check_rot_log = check_skew_symmetric_matrix
 
 
-def cross_product_matrix(v):
+def cross_product_matrix(v: npt.ArrayLike) -> np.ndarray:
     r"""Generate the cross-product matrix of a vector.
 
     The cross-product matrix :math:`\boldsymbol{V}` satisfies the equation

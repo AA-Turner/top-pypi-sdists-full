@@ -2075,6 +2075,19 @@ _INLINE_TAIL_AUTO = "If you need to do it yourself, run `probe session state inl
 DAEMON_PROFILE_DENY = _DAEMON_PROFILE_DENY_HEAD + _INLINE_TAIL
 DAEMON_PROFILE_DENY_AUTO = _DAEMON_PROFILE_DENY_HEAD + _INLINE_TAIL_AUTO
 
+#: A daemon-profile chat whose stored state is `full` without an inline marker: the daemon
+#: never starts a worker for `full` (`is_daemon_mode` is False) and `probe ask` cannot serve
+#: it, so the refusal must not claim the daemon records this session or point at `probe ask`.
+_DAEMON_PROFILE_NO_DAEMON_HEAD = (
+    "The Probe daemon is not recording this session, so `{matched}` was refused before it ran. "
+    "You instrument your runs with the SDK and can read one by its id (`probe run get <id>`) "
+    "or the team's runs (`probe run list`). "
+)
+DAEMON_PROFILE_NO_DAEMON_DENY = _DAEMON_PROFILE_NO_DAEMON_HEAD + _INLINE_TAIL
+DAEMON_PROFILE_NO_DAEMON_DENY_AUTO = _DAEMON_PROFILE_NO_DAEMON_HEAD + _INLINE_TAIL_AUTO
+DAEMON_PROFILE_NO_DAEMON_DENY_WRITE = DAEMON_PROFILE_NO_DAEMON_DENY + "\n\n" + DIRECTED_RETRY
+DAEMON_PROFILE_NO_DAEMON_DENY_WRITE_AUTO = DAEMON_PROFILE_NO_DAEMON_DENY_AUTO + "\n\n" + DIRECTED_RETRY
+
 #: A daemon-profile chat set `off`: what the profile reserves (`daemon_profile_allows`) stays refused,
 #: in off words (`get_off_profile_refusal`), then `DIRECTED_RETRY` or the inline tail.
 OFF_PROFILE_DENY_HEAD = (
@@ -2090,6 +2103,12 @@ _DAEMON_PROFILE_EVERY_PAGE_HEAD = (
 )
 DAEMON_PROFILE_EVERY_PAGE_DENY = _DAEMON_PROFILE_EVERY_PAGE_HEAD + _INLINE_TAIL
 DAEMON_PROFILE_EVERY_PAGE_DENY_AUTO = _DAEMON_PROFILE_EVERY_PAGE_HEAD + _INLINE_TAIL_AUTO
+_DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD = (
+    "`{matched}` reads one page at a time here, so `{offender}` (every page at once) was refused before it ran. "
+    "Drop it and page with `--cursor`. "
+)
+DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY = _DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD + _INLINE_TAIL
+DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY_AUTO = _DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD + _INLINE_TAIL_AUTO
 
 #: `DAEMON_PROFILE_DENY` for a WRITE: `--directed` admits one the researcher
 #: asked for, and the daemon's writer takes any other (`probe ask --writer`). A
@@ -2098,18 +2117,32 @@ DAEMON_PROFILE_DENY_WRITE = DAEMON_PROFILE_DENY + "\n\n" + DIRECTED_RETRY + " " 
 DAEMON_PROFILE_DENY_WRITE_AUTO = DAEMON_PROFILE_DENY_AUTO + "\n\n" + DIRECTED_RETRY + " " + WRITER_RETRY
 
 
+def _is_daemon_unrecorded_full(session_id: "str | None") -> bool:
+    """True when `session_id` is stored as `full` without an inline marker: the daemon
+    never records `full` (`is_daemon_mode` is False) and `probe ask` cannot serve it."""
+    return bool(session_id and session_state(session_id) == STATE_FULL and not is_inline(session_id, STATE_FULL))
+
+
 def get_daemon_profile_deny(session_id: "str | None", is_write: bool = False) -> str:
-    """The daemon profile's refusal (unformatted): the auto mode one in an auto chat."""
-    if session_id and is_auto_chat(session_id):
+    """The daemon profile's refusal (unformatted): the auto mode one in an auto chat,
+    and the no-daemon wording when the stored state is `full` without an inline marker."""
+    auto = bool(session_id and is_auto_chat(session_id))
+    if _is_daemon_unrecorded_full(session_id):
+        if auto:
+            return DAEMON_PROFILE_NO_DAEMON_DENY_WRITE_AUTO if is_write else DAEMON_PROFILE_NO_DAEMON_DENY_AUTO
+        return DAEMON_PROFILE_NO_DAEMON_DENY_WRITE if is_write else DAEMON_PROFILE_NO_DAEMON_DENY
+    if auto:
         return DAEMON_PROFILE_DENY_WRITE_AUTO if is_write else DAEMON_PROFILE_DENY_AUTO
     return DAEMON_PROFILE_DENY_WRITE if is_write else DAEMON_PROFILE_DENY
 
 
 def get_every_page_deny(session_id: "str | None") -> str:
-    """`DAEMON_PROFILE_EVERY_PAGE_DENY` (unformatted): the auto mode one in an auto chat."""
-    if session_id and is_auto_chat(session_id):
-        return DAEMON_PROFILE_EVERY_PAGE_DENY_AUTO
-    return DAEMON_PROFILE_EVERY_PAGE_DENY
+    """`DAEMON_PROFILE_EVERY_PAGE_DENY` (unformatted): the auto mode one in an auto chat,
+    without the `probe ask` hint when the daemon is not recording this session."""
+    auto = bool(session_id and is_auto_chat(session_id))
+    if _is_daemon_unrecorded_full(session_id):
+        return DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY_AUTO if auto else DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY
+    return DAEMON_PROFILE_EVERY_PAGE_DENY_AUTO if auto else DAEMON_PROFILE_EVERY_PAGE_DENY
 
 #: What the papers hook answers a paper-type web search it holds (`papers_hook.py`):
 #: at most once per `PAPER_FIND_WINDOW_S`, and never after `probe paper find` ran
@@ -2362,12 +2395,12 @@ UPKEEP_FLAG_RULES = {
                "--no-tracking --no-capture --no-auto-update --no-agent-rules --channel --uninstall --folder "
                "--experimental --token --base-url --context --ingest-token --hmac-secret --endpoint-only "
                "<auth_code>"),
-    "login": ("--device --email --team", "--base-url --token --ingest-token --hmac-secret --endpoint-only --context"),
-    "logout": ("", ""),
-    "whoami": ("", ""),
-    "doctor": ("--fix --send --bundle --out --json", ""),
+    "login": ("--device --email --team --json", "--base-url --token --ingest-token --hmac-secret --endpoint-only --context"),
+    "logout": ("--json", ""),
+    "whoami": ("--json", ""),
+    "doctor": ("--fix --send --force --bundle --out --json", ""),
     "repair": ("--json", ""),
-    "update": ("--check --yes -y --plugin", "--no-plugin --channel"),
+    "update": ("--check --yes -y --plugin --json", "--no-plugin --channel"),
     "status": ("--json --refresh --timeout --check --repaste-choice --past-work-choice --demo-choice --gpus-choice "
                "--gpus-targets", ""),
     "uninstall": ("--yes -y --json --backup-unsent --discard-unsent --force --offline", ""),
@@ -2382,15 +2415,15 @@ UPKEEP_FLAG_RULES = {
     "example status": ("--json", ""),
     "example keep": ("--json", ""),
     "example delete": ("--json", ""),
-    "wandb login": ("", ""),
-    "wandb discover": ("<root>", ""),
+    "wandb login": ("--json", ""),
+    "wandb discover": ("<root> --json", ""),
     "wandb find": ("--folder --json", ""),
-    "wandb key set": ("--key", ""),
-    "wandb key status": ("", ""),
+    "wandb key set": ("--key --json", ""),
+    "wandb key status": ("--json", ""),
     "wandb key request": ("--json", ""),
     "wandb key receive": ("--request --wait --json", ""),
-    "session default": ("<value>", "--folder"),
-    "session control": ("<value>", ""),
+    "session default": ("<value> --json", "--folder"),
+    "session control": ("<value> --json", ""),
     "service start": ("--min-version --json", ""),
     "service stop": ("--json", ""),
     "service status": ("--json", ""),
@@ -2419,7 +2452,7 @@ AGENT_DENIED_FLAGS = frozenset(
 PROBE_UPKEEP = {
     "capture off": {"--agent": 1, "--json": 0, "--yes": 0, "-y": 0},
     "capture on": {"--agent": 1, "--json": 0, "--no-browser": 0, "--yes": 0, "-y": 0},
-    "doctor": {"--bundle": 0, "--fix": 0, "--json": 0, "--out": 1, "--send": 0},
+    "doctor": {"--bundle": 0, "--fix": 0, "--force": 0, "--json": 0, "--out": 1, "--send": 0},
     "example delete": {"--json": 0},
     "example keep": {"--json": 0},
     "example status": {"--json": 0},
@@ -2429,26 +2462,26 @@ PROBE_UPKEEP = {
     "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--json": 0, "--renews": 1, "--sessions": 1, "--skip-files-over": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
     "install": {"--agent": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
-    "login": {"--device": 0, "--email": 1, "--team": 1},
-    "logout": {},
+    "login": {"--device": 0, "--email": 1, "--json": 0, "--team": 1},
+    "logout": {"--json": 0},
     "repair": {"--json": 0},
     "service start": {"--json": 0, "--min-version": 1},
     "service status": {"--json": 0},
     "service stop": {"--json": 0},
-    "session control": {"<arguments>": 1},
-    "session default": {"<arguments>": 1},
+    "session control": {"--json": 0, "<arguments>": 1},
+    "session default": {"--json": 0, "<arguments>": 1},
     "setup": {"--action": 1, "--agent": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
     "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
     "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
-    "update": {"--check": 0, "--plugin": 0, "--yes": 0, "-y": 0},
-    "wandb discover": {"<arguments>": 1},
+    "update": {"--check": 0, "--json": 0, "--plugin": 0, "--yes": 0, "-y": 0},
+    "wandb discover": {"--json": 0, "<arguments>": 1},
     "wandb find": {"--folder": 1, "--json": 0},
     "wandb key receive": {"--json": 0, "--request": 1, "--wait": 0},
     "wandb key request": {"--json": 0},
-    "wandb key set": {"--key": 1},
-    "wandb key status": {},
-    "wandb login": {},
-    "whoami": {},
+    "wandb key set": {"--json": 0, "--key": 1},
+    "wandb key status": {"--json": 0},
+    "wandb login": {"--json": 0},
+    "whoami": {"--json": 0},
     "wizard": {"--action": 1, "--agent": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
 }
 # END PROBE_UPKEEP
@@ -4465,7 +4498,8 @@ DAEMON_ASK_LINE = (
 #: paragraph of `agent_rules.POINTER_BODY` and `agent_rules.RUNS_POINTER_BODY`, one text.
 LINKS_RULE = (
     "To the researcher, write a run, experiment or project as `[name](url)` with the `url` Probe gave, never a "
-    "bare id. Only an id: `probe run|experiment|project get id:<uuid>` prints its `url`. No `url`: its name.\n"
+    "bare id. A list prints it when `--fields` names `url`. Only an id: `probe run|experiment|project get "
+    "id:<uuid>` prints its `url`. No `url`: its name.\n"
 )
 #: The same words wrapped at 77 columns, as `agent_rules.POINTER_BODY`'s prose is: the pointer bodies' copy.
 LINKS_RULE_FLOWED = textwrap.fill(LINKS_RULE.rstrip("\n"), 77, break_long_words=False, break_on_hyphens=False) + "\n"
@@ -4501,7 +4535,7 @@ DAEMON_RULES = (
     "It is sent without asking the researcher.\n"
     "\n"
     "`probe doctor --send` - when a `probe` command fails with an error or says the daemon stopped, send the Probe "
-    "team a diagnostic report; quote its id in feedback. You have no Probe MCP tools here; that is not a failure.\n"
+    "team a diagnostic report, once per problem; quote the id it prints in feedback. You have no Probe MCP tools here; that is not a failure.\n"
 )
 #: Above each part; `{part}` is RULES_PART_OF when there is more than one.
 RULES_LEAD = "Probe's rules for this chat, in force while Probe is on or read here{part}:"

@@ -93,18 +93,41 @@ class StreamingLoggerConfig(_message.Message):
         sample_pct_success: _Optional[float] = ...,
     ) -> None: ...
 
+class SqlStreamingPipeline(_message.Message):
+    __slots__ = ("id", "version", "select_sql", "source", "topic")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    SELECT_SQL_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TOPIC_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    version: int
+    select_sql: str
+    source: str
+    topic: str
+    def __init__(
+        self,
+        id: _Optional[str] = ...,
+        version: _Optional[int] = ...,
+        select_sql: _Optional[str] = ...,
+        source: _Optional[str] = ...,
+        topic: _Optional[str] = ...,
+    ) -> None: ...
+
 class SimpleStreamingUnaryInvokeRequest(_message.Message):
-    __slots__ = ("streaming_resolver_fqn", "input_data", "operation_id", "debug", "logger_config")
+    __slots__ = ("streaming_resolver_fqn", "input_data", "operation_id", "debug", "logger_config", "sql_pipeline")
     STREAMING_RESOLVER_FQN_FIELD_NUMBER: _ClassVar[int]
     INPUT_DATA_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     DEBUG_FIELD_NUMBER: _ClassVar[int]
     LOGGER_CONFIG_FIELD_NUMBER: _ClassVar[int]
+    SQL_PIPELINE_FIELD_NUMBER: _ClassVar[int]
     streaming_resolver_fqn: str
     input_data: bytes
     operation_id: str
     debug: bool
     logger_config: StreamingLoggerConfig
+    sql_pipeline: SqlStreamingPipeline
     def __init__(
         self,
         streaming_resolver_fqn: _Optional[str] = ...,
@@ -112,6 +135,7 @@ class SimpleStreamingUnaryInvokeRequest(_message.Message):
         operation_id: _Optional[str] = ...,
         debug: bool = ...,
         logger_config: _Optional[_Union[StreamingLoggerConfig, _Mapping]] = ...,
+        sql_pipeline: _Optional[_Union[SqlStreamingPipeline, _Mapping]] = ...,
     ) -> None: ...
 
 class SimpleStreamingUnaryInvokeResponse(_message.Message):

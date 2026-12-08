@@ -40,6 +40,16 @@ class SandboxServiceStub(object):
             request_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxRequest.SerializeToString,
             response_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxResponse.FromString,
         )
+        self.RefreshSandboxCredentials = channel.unary_unary(
+            "/chalk.sandbox.v2.SandboxService/RefreshSandboxCredentials",
+            request_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsRequest.SerializeToString,
+            response_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsResponse.FromString,
+        )
+        self.GetSandboxCredentialRefreshStatus = channel.unary_unary(
+            "/chalk.sandbox.v2.SandboxService/GetSandboxCredentialRefreshStatus",
+            request_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusRequest.SerializeToString,
+            response_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusResponse.FromString,
+        )
         self.TerminateSandbox = channel.unary_unary(
             "/chalk.sandbox.v2.SandboxService/TerminateSandbox",
             request_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.TerminateSandboxRequest.SerializeToString,
@@ -69,12 +79,24 @@ class SandboxServiceServicer(object):
         raise NotImplementedError("Method not implemented!")
 
     def SuspendSandbox(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Use StartSandboxSnapshot with leave_running = false and poll GetSandboxSnapshot."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
     def ResumeSandbox(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RefreshSandboxCredentials(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def GetSandboxCredentialRefreshStatus(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
@@ -113,6 +135,16 @@ def add_SandboxServiceServicer_to_server(servicer, server):
             servicer.ResumeSandbox,
             request_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxRequest.FromString,
             response_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxResponse.SerializeToString,
+        ),
+        "RefreshSandboxCredentials": grpc.unary_unary_rpc_method_handler(
+            servicer.RefreshSandboxCredentials,
+            request_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsRequest.FromString,
+            response_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsResponse.SerializeToString,
+        ),
+        "GetSandboxCredentialRefreshStatus": grpc.unary_unary_rpc_method_handler(
+            servicer.GetSandboxCredentialRefreshStatus,
+            request_deserializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusRequest.FromString,
+            response_serializer=chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusResponse.SerializeToString,
         ),
         "TerminateSandbox": grpc.unary_unary_rpc_method_handler(
             servicer.TerminateSandbox,
@@ -263,6 +295,64 @@ class SandboxService(object):
             "/chalk.sandbox.v2.SandboxService/ResumeSandbox",
             chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxRequest.SerializeToString,
             chalk_dot_sandbox_dot_v2_dot_service__pb2.ResumeSandboxResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RefreshSandboxCredentials(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.sandbox.v2.SandboxService/RefreshSandboxCredentials",
+            chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsRequest.SerializeToString,
+            chalk_dot_sandbox_dot_v2_dot_service__pb2.RefreshSandboxCredentialsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def GetSandboxCredentialRefreshStatus(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.sandbox.v2.SandboxService/GetSandboxCredentialRefreshStatus",
+            chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusRequest.SerializeToString,
+            chalk_dot_sandbox_dot_v2_dot_service__pb2.GetSandboxCredentialRefreshStatusResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -172,6 +172,7 @@ def sync_dir(
         "delivered": report.delivered,
         "dead_lettered": report.dead_lettered,
         "remaining": report.remaining,
+        "spilled": report.spilled,
         "auth_blocked": report.auth_blocked,
         "amended": amended,
         "errors": list(report.errors),

@@ -2016,6 +2016,21 @@ class read_settings(Command):
     file_name: file_name_1_12
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
+class file_name_10(Filename, _OutputFile):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class write_settings(Command):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    argument_names: list[str]
+    file_name: file_name_10
+    def __call__(self, *, file_name: str = ...) -> StateType | None: ...
+
 class file_name_1_13(Filename, _InputFile):
     exposure_level: ExposureLevel
     _version: str
@@ -2105,7 +2120,7 @@ class stop_macro(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_10(Filename, _OutputFile):
+class file_name_11(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -2117,7 +2132,7 @@ class start_transcript(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_10
+    file_name: file_name_11
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class stop_transcript(Command):
@@ -2208,6 +2223,7 @@ class file(Group):
     write_case_data: write_case_data
     write_profile: write_profile
     read_settings: read_settings
+    write_settings: write_settings
     read_field_functions: read_field_functions
     read_injections: read_injections
     read_profile: read_profile
@@ -5518,7 +5534,7 @@ class web_server(Group):
         Get the web server information.
         """
 
-class file_name_11(Filename, _OutputFile):
+class file_name_12(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -5530,7 +5546,7 @@ class start_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_11
+    file_name: file_name_12
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -5567,7 +5583,7 @@ class write_or_reset_info(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_11
+    file_name: file_name_12
     reset_info: reset_info
     def __call__(self, *, file_name: str = ..., reset_info: bool = ...) -> StateType | None: ...
     _child_aliases: dict
@@ -9805,6 +9821,364 @@ class mass_transfer_list(ListObject[mass_transfer_list_item]):
     resize: resize
     child_object_type: mass_transfer_list_item
 
+class transitioning_phase(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class balancing_phase(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class balancing_species(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class mechanism(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class solver_interval(Integer):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class injection(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class mesh_coarsening(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class parcel_split_cell_volume_factor(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class minimum_1(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class maximum_1(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class equivalent_diameter(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    minimum: minimum_1
+    maximum: maximum_1
+
+class radius_std_deviation(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class radius_surface_orthogonality(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class asphericity_limits(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    radius_std_deviation: radius_std_deviation
+    radius_surface_orthogonality: radius_surface_orthogonality
+
+class lump_criteria(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    equivalent_diameter: equivalent_diameter
+    asphericity_limits: asphericity_limits
+
+class transcript_file(Filename, _OutputFile):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class lump_postprocessing(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class enabled_1(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class minimum_2(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class maximum_2(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class lump_core_volume_fraction(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    minimum: minimum_2
+    maximum: maximum_2
+
+class lump_vol_frac_lower_limit(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class surf_vol_frac_upper_limit(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class diffuse_lump_transition(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    enabled: enabled_1
+    lump_core_volume_fraction: lump_core_volume_fraction
+    lump_vol_frac_lower_limit: lump_vol_frac_lower_limit
+    surf_vol_frac_upper_limit: surf_vol_frac_upper_limit
+
+class force_over_invalid_setup(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class enthalpy_averaging(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class vof_slope_calc_from_node_values(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class significant_figures_in_report(Integer):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class vof_to_dpm_parameters(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    solver_interval: solver_interval
+    injection: injection
+    mesh_coarsening: mesh_coarsening
+    parcel_split_cell_volume_factor: parcel_split_cell_volume_factor
+    lump_criteria: lump_criteria
+    transcript_file: transcript_file
+    lump_postprocessing: lump_postprocessing
+    diffuse_lump_transition: diffuse_lump_transition
+    force_over_invalid_setup: force_over_invalid_setup
+    enthalpy_averaging: enthalpy_averaging
+    vof_slope_calc_from_node_values: vof_slope_calc_from_node_values
+    significant_figures_in_report: significant_figures_in_report
+
+class injections(StringList, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class enabled_2(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class coarsening_enabled(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class mesh_adaption(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    enabled: enabled_2
+    coarsening_enabled: coarsening_enabled
+
+class rigid_particles(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class with_breakup_model(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class wall_film_parcels(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class volume_fraction_thresholds(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    rigid_particles: rigid_particles
+    with_breakup_model: with_breakup_model
+    wall_film_parcels: wall_film_parcels
+
+class enabled_3(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class film_height_threshold(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class max_film_cell_volume_ratio(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class film_to_vof_transition(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    enabled: enabled_3
+    film_height_threshold: film_height_threshold
+    max_film_cell_volume_ratio: max_film_cell_volume_ratio
+
+class enabled_4(Boolean):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class min_vof_volume_fraction(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class vof_to_film_transition(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    enabled: enabled_4
+    min_vof_volume_fraction: min_vof_volume_fraction
+
+class wall_film_transition(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    film_to_vof_transition: film_to_vof_transition
+    vof_to_film_transition: vof_to_film_transition
+
+class search_radius_factor(Real):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+
+class dpm_to_vof_parameters(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    injections: injections
+    mesh_adaption: mesh_adaption
+    volume_fraction_thresholds: volume_fraction_thresholds
+    wall_film_transition: wall_film_transition
+    search_radius_factor: search_radius_factor
+
+class model_transition_list_item(Group):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    child_names: list[str]
+    transitioning_phase: transitioning_phase
+    balancing_phase: balancing_phase
+    balancing_species: balancing_species
+    mechanism: mechanism
+    vof_to_dpm_parameters: vof_to_dpm_parameters
+    dpm_to_vof_parameters: dpm_to_vof_parameters
+
+class model_transition_list(ListObject[model_transition_list_item]):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    command_names: list[str]
+    list_properties: list_properties_2
+    resize: resize
+    child_object_type: model_transition_list_item
+
 class ht_method(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
@@ -10314,6 +10688,7 @@ class phase_interaction(Group):
     child_names: list[str]
     forces: forces
     mass_transfer_list: mass_transfer_list
+    model_transition_list: model_transition_list
     heat_transfer_list: heat_transfer_list
     reactions_list: reactions_list
     intf_area: intf_area
@@ -10480,7 +10855,7 @@ class multiphase_1(Group):
     wet_steam_enabled: wet_steam_enabled
     _child_aliases: dict
 
-class enabled_1(Boolean):
+class enabled_5(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -10630,7 +11005,7 @@ class energy(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_1
+    enabled: enabled_5
     viscous_work: viscous_work
     pressure_work: pressure_work
     kinetic_energy: kinetic_energy
@@ -10909,7 +11284,7 @@ class k_omega_model(String, AllowedValuesMixin):
     WJ_BSL_EARSM: Final[str] = 'wj-bsl-earsm'
     _allowed_values: list[str]
 
-class enabled_2(Boolean):
+class enabled_6(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -10945,7 +11320,7 @@ class k_omega_low_re_correction(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_2
+    enabled: enabled_6
     alpha_0: alpha_0
     r_beta: r_beta
     r_k: r_k
@@ -11867,7 +12242,7 @@ class low_pressure_boundary_slip(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_3(Boolean):
+class enabled_7(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -11919,11 +12294,11 @@ class curvature_correction(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_3
+    enabled: enabled_7
     ccurv: ccurv
     _has_migration_adapter: bool
 
-class enabled_4(Boolean):
+class enabled_8(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -11975,7 +12350,7 @@ class corner_flow_correction(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_4
+    enabled: enabled_8
     ccorner: ccorner
     _has_migration_adapter: bool
 
@@ -11991,7 +12366,7 @@ class production_kato_launder_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_5(Boolean):
+class enabled_9(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -12009,7 +12384,7 @@ class production_limiter(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_5
+    enabled: enabled_9
     clip_factor: clip_factor
 
 class kw_buoyancy_effects(Integer):
@@ -12298,7 +12673,7 @@ class turbulence_expert(Group):
     restore_sst_v61: restore_sst_v61
     _child_aliases: dict
 
-class enabled_6(Boolean):
+class enabled_10(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -12316,7 +12691,7 @@ class crossflow_transition(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_6
+    enabled: enabled_10
     crsf: crsf
     _has_migration_adapter: bool
 
@@ -12494,7 +12869,7 @@ class transition(Group):
     cpg3: cpg3
     csb: csb
 
-class enabled_7(Boolean):
+class enabled_11(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -12537,7 +12912,7 @@ class roughness_correlation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_7
+    enabled: enabled_11
     geometric_roughness_height: geometric_roughness_height
 
 class roughness_correlation_fcn(String, AllowedValuesMixin):
@@ -13206,7 +13581,7 @@ class ambient_radiation_modeling(Group):
     enable_ambient_radiation: enable_ambient_radiation
     ambient_temperature: ambient_temperature
 
-class file_name_12(Filename, _OutputFile):
+class file_name_13(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -13218,7 +13593,7 @@ class compute_write_vf(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_12
+    file_name: file_name_13
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class compute_vf_accelerated(Command):
@@ -13227,7 +13602,7 @@ class compute_vf_accelerated(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_12
+    file_name: file_name_13
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class compute_vf_only(Command):
@@ -13236,7 +13611,7 @@ class compute_vf_only(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_12
+    file_name: file_name_13
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class file_name_1_23(Filename, _InputFile):
@@ -13952,7 +14327,7 @@ class read_table(Command):
     file_name: file_name_1_24
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_13(Filename, _OutputFile):
+class file_name_14(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -13964,7 +14339,7 @@ class write_table(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_13
+    file_name: file_name_14
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class print_table(Command):
@@ -14034,7 +14409,7 @@ class write_table_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_13
+    file_name: file_name_14
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class print_table_1(Command):
@@ -14214,7 +14589,7 @@ class write_to_file(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_14(Filename, _OutputFile):
+class file_name_15(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -14227,7 +14602,7 @@ class heat_exchanger_macro_report(Command):
     _python_name: str
     argument_names: list[str]
     write_to_file: write_to_file
-    file_name: file_name_14
+    file_name: file_name_15
     def __call__(self, *, write_to_file: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class plot_ntu(Command):
@@ -14237,7 +14612,7 @@ class plot_ntu(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_15(Filename, _OutputFile):
+class file_name_16(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -14249,7 +14624,7 @@ class write_ntu(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_15
+    file_name: file_name_16
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class cores_item(Group):
@@ -17380,7 +17755,7 @@ class species(Group):
     import_chemkin: import_chemkin
     _child_aliases: dict
 
-class enabled_8(Boolean):
+class enabled_12(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17399,11 +17774,11 @@ class interaction(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_8
+    enabled: enabled_12
     iteration_interval: iteration_interval_1
     _child_aliases: dict
 
-class enabled_9(Boolean):
+class enabled_13(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17448,7 +17823,7 @@ class unsteady_tracking(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_9
+    enabled: enabled_13
     option: option_30
     create_particles_at: create_particles_at
     dpm_time_step_size: dpm_time_step_size
@@ -17497,7 +17872,7 @@ class pressure_force_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_10(Boolean):
+class enabled_14(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17515,7 +17890,7 @@ class virtual_mass_force(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_10
+    enabled: enabled_14
     virtual_mass_factor: virtual_mass_factor
 
 class saffman_lift_force_enabled(Boolean):
@@ -17578,7 +17953,7 @@ class secondary_breakup_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_11(Boolean):
+class enabled_15(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17620,7 +17995,7 @@ class volume_displacement(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_11
+    enabled: enabled_15
     max_particle_phase_volume_fraction: max_particle_phase_volume_fraction
     drag_scaling_enabled: drag_scaling_enabled
     momentum_source_scaling_enabled: momentum_source_scaling_enabled
@@ -17628,7 +18003,7 @@ class volume_displacement(Group):
     source_scaling_min_particle_phase_volume_fraction: source_scaling_min_particle_phase_volume_fraction
     _child_aliases: dict
 
-class enabled_12(Boolean):
+class enabled_16(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17652,7 +18027,7 @@ class convective_heat_transfer(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_12
+    enabled: enabled_16
     turbulent_approximation: turbulent_approximation
     unheated_length: unheated_length
 
@@ -17702,7 +18077,7 @@ class leidenfrost_temp_postproc_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_13(Boolean):
+class enabled_17(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17721,10 +18096,10 @@ class temperature_limiter(Group):
     _python_name: str
     child_names: list[str]
     leidenfrost_temp_postproc_enabled: leidenfrost_temp_postproc_enabled
-    enabled: enabled_13
+    enabled: enabled_17
     temp_limit_rel_to_boil_point: temp_limit_rel_to_boil_point
 
-class enabled_14(Boolean):
+class enabled_18(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17754,7 +18129,7 @@ class lwf_continuity_formulation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_14
+    enabled: enabled_18
     single: single
     film_flow_stabilization_factor: film_flow_stabilization_factor
     radial_spreading_term: radial_spreading_term
@@ -17896,7 +18271,7 @@ class tracking(Group):
     advanced: advanced
     _child_aliases: dict
 
-class enabled_15(Boolean):
+class enabled_19(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -17926,7 +18301,7 @@ class accuracy_control(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_15
+    enabled: enabled_19
     tolerance: tolerance_1
     max_num_refinements: max_num_refinements
     step_size_fraction: step_size_fraction
@@ -18031,7 +18406,7 @@ class update_every_iteration_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_16(Boolean):
+class enabled_20(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18061,7 +18436,7 @@ class linearization(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_16
+    enabled: enabled_20
     enhanced_formulation_enabled: enhanced_formulation_enabled
     constant_during_iterations: constant_during_iterations
     limiter: limiter
@@ -18112,7 +18487,7 @@ class source_term_settings(Group):
     reset_sources_at_timestep: reset_sources_at_timestep
     linear_change_enabled: linear_change_enabled
 
-class enabled_17(Boolean):
+class enabled_21(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18162,7 +18537,7 @@ class node_based_averaging(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_17
+    enabled: enabled_21
     source_avg_enabled: source_avg_enabled
     average_every_step: average_every_step
     kernel: kernel
@@ -18206,7 +18581,7 @@ class parcel_count_control(Group):
     child_names: list[str]
     data_reduction: data_reduction
 
-class enabled_18(Boolean):
+class enabled_22(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18350,7 +18725,7 @@ class high_res_tracking(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_18
+    enabled: enabled_22
     always_use_face_centroid_with_periodics: always_use_face_centroid_with_periodics
     flow_interpolation: flow_interpolation
     boundary_layer_tracking_enabled: boundary_layer_tracking_enabled
@@ -18389,7 +18764,7 @@ class ordered_accumulation(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_19(Boolean):
+class enabled_23(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18407,7 +18782,7 @@ class dpm_domain(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_19
+    enabled: enabled_23
     partitioning_method: partitioning_method
 
 class hybrid(Group):
@@ -18579,7 +18954,7 @@ class continuous_phase(String, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_20(Boolean, AllowedValuesMixin):
+class enabled_24(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18597,7 +18972,7 @@ class volume_displacement_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_20
+    enabled: enabled_24
     ddpm_phase: ddpm_phase
 
 class interaction_1(Group):
@@ -18817,7 +19192,7 @@ class azimuthal_stop_angle(Real, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_21(Boolean, AllowedValuesMixin):
+class enabled_25(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -18841,7 +19216,7 @@ class spatial_staggering(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_21
+    enabled: enabled_25
     max_distance: max_distance
     only_in_plane: only_in_plane
     _child_aliases: dict
@@ -19452,7 +19827,7 @@ class accumulated_mass_fraction(Boolean, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_22(Boolean, AllowedValuesMixin):
+class enabled_26(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -19470,7 +19845,7 @@ class randomized_sampling(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_22
+    enabled: enabled_26
     option: option_36
 
 class interpolate_between_classes(Boolean, AllowedValuesMixin):
@@ -19631,7 +20006,7 @@ class particle_drag(Group):
     cunningham_factor: cunningham_factor
     brownian_motion_enabled: brownian_motion_enabled
 
-class enabled_23(Boolean, AllowedValuesMixin):
+class enabled_27(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -19673,7 +20048,7 @@ class turbulent_dispersion(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_23
+    enabled: enabled_27
     option: option_38
     random_eddy_lifetime: random_eddy_lifetime
     number_of_tries: number_of_tries
@@ -19708,7 +20083,7 @@ class heat_exchange(Group):
     const_htc: const_htc
     const_nu: const_nu
 
-class enabled_24(Boolean, AllowedValuesMixin):
+class enabled_28(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -19834,7 +20209,7 @@ class droplet_breakup(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_24
+    enabled: enabled_28
     option: option_40
     y0: y0
     number_of_child_droplets: number_of_child_droplets
@@ -19855,7 +20230,7 @@ class droplet_breakup(Group):
     k2: k2
     tb: tb
 
-class enabled_25(Boolean, AllowedValuesMixin):
+class enabled_29(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -19879,7 +20254,7 @@ class particle_rotation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_25
+    enabled: enabled_29
     drag_law: drag_law
     lift_law: lift_law
 
@@ -19895,7 +20270,7 @@ class flash_boiling_enabled(Boolean, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_26(Boolean, AllowedValuesMixin):
+class enabled_30(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -19981,7 +20356,7 @@ class custom_laws(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_26
+    enabled: enabled_30
     law_1: law_1
     law_2: law_2
     law_3: law_3
@@ -20067,7 +20442,7 @@ class user_defined_functions_2(Group):
     injection_init: injection_init
     heat_mass_transfer: heat_mass_transfer
 
-class injections_item(Group):
+class injections_1_item(Group):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -20085,12 +20460,12 @@ class injections_item(Group):
     user_defined_functions: user_defined_functions_2
     _child_aliases: dict
 
-class injections(_NamedObjectCommands, NamedObject[injections_item]):
+class injections_1(_NamedObjectCommands, NamedObject[injections_1_item]):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
-    child_object_type: injections_item
+    child_object_type: injections_1_item
 
 class discrete_phase(Group):
     exposure_level: ExposureLevel
@@ -20105,11 +20480,11 @@ class discrete_phase(Group):
     numerics: numerics
     parallel: parallel_1
     user_defined_functions: user_defined_functions_1
-    injections: injections
+    injections: injections_1
     clear_all_particles: clear_all_particles
     _child_aliases: dict
 
-class enabled_27(Boolean):
+class enabled_31(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -20579,7 +20954,7 @@ class virtual_blade_model(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_27
+    enabled: enabled_31
     mode: mode
     rotor: rotor
     apply: apply
@@ -20948,7 +21323,7 @@ class structure(Group):
     controls: controls
     expert: expert_4
 
-class enabled_28(Boolean):
+class enabled_32(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -20960,9 +21335,9 @@ class ablation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_28
+    enabled: enabled_32
 
-class enabled_29(Boolean):
+class enabled_33(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -23126,7 +23501,7 @@ class echemistry(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_29
+    enabled: enabled_33
     joule_heating: joule_heating
     li_battery_enabled: li_battery_enabled
     electrochemical_devices_enabled: electrochemical_devices_enabled
@@ -23134,7 +23509,7 @@ class echemistry(Group):
     electrolysis: electrolysis
     _child_aliases: dict
 
-class enabled_30(Boolean):
+class enabled_34(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -23351,7 +23726,7 @@ class table_label_1(String):
     fluent_name: str
     _python_name: str
 
-class file_name_16(Filename, _OutputFile):
+class file_name_17(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -23363,7 +23738,7 @@ class write_table_2(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_16
+    file_name: file_name_17
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class file_name_1_25(Filename, _InputFile):
@@ -23428,7 +23803,7 @@ class y_table(Group):
     read_table: read_table_2
     print_table: print_table_2
 
-class file_name_17(Filename, _OutputFile):
+class file_name_18(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -23440,7 +23815,7 @@ class write_table_3(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_17
+    file_name: file_name_18
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class file_name_1_26(Filename, _InputFile):
@@ -24091,7 +24466,7 @@ class table_voc_c(Group):
     read_table: read_table_2
     print_table: print_table_2
 
-class enabled_31(Boolean):
+class enabled_35(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -24109,17 +24484,17 @@ class read_all_data_table(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    enabled: enabled_31
+    enabled: enabled_35
     file_name: file_name_1_27
     def __call__(self, *, enabled: bool = ..., file_name: str = ...) -> StateType | None: ...
 
-class enabled_32(Boolean):
+class enabled_36(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class file_name_18(Filename, _OutputFile):
+class file_name_19(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -24131,8 +24506,8 @@ class write_all_data_table(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    enabled: enabled_32
-    file_name: file_name_18
+    enabled: enabled_36
+    file_name: file_name_19
     def __call__(self, *, enabled: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class ecm_model_settings(Group):
@@ -25369,7 +25744,7 @@ class option_settings(Group):
     heat_correct_table: heat_correct_table
     entropic_heat: entropic_heat
 
-class enabled_33(Boolean):
+class enabled_37(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -25430,7 +25805,7 @@ class cell_clustering(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_33
+    enabled: enabled_37
     clustering_type: clustering_type
     nx: nx
     ny: ny
@@ -25539,7 +25914,7 @@ class contact_resistance_locations(_NamedObjectCommands_3, NamedObject[contact_r
     _python_name: str
     child_object_type: contact_resistance_locations_item
 
-class enabled_34(Boolean):
+class enabled_38(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -25598,7 +25973,7 @@ class orthotropic_k(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_34
+    enabled: enabled_38
     cell_type: cell_type
     cyl_axis_vec: cyl_axis_vec
     prism_axis_vec: prism_axis_vec
@@ -25607,7 +25982,7 @@ class orthotropic_k(Group):
     thermal_conductivity: thermal_conductivity
     udf_name: udf_name_2
 
-class enabled_35(Boolean):
+class enabled_39(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -25958,7 +26333,7 @@ class read_abuse_rate_file(Command):
     file_name: file_name_1_29
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_19(Filename, _OutputFile):
+class file_name_20(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -25970,7 +26345,7 @@ class write_abuse_rate_file(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_19
+    file_name: file_name_20
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class n_equation(Group):
@@ -25984,7 +26359,7 @@ class n_equation(Group):
     read_abuse_rate_file: read_abuse_rate_file
     write_abuse_rate_file: write_abuse_rate_file
 
-class enabled_36(Boolean):
+class enabled_40(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26026,7 +26401,7 @@ class internal_short(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_36
+    enabled: enabled_40
     h: h
     a: a_1
     e: e_1
@@ -26039,7 +26414,7 @@ class thermal_abuse_model(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_35
+    enabled: enabled_39
     model_type: model_type
     only_abuse: only_abuse
     one_equation: one_equation
@@ -26047,7 +26422,7 @@ class thermal_abuse_model(Group):
     n_equation: n_equation
     internal_short: internal_short
 
-class enabled_37(Boolean):
+class enabled_41(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26079,10 +26454,10 @@ class capacity_fade_model(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_37
+    enabled: enabled_41
     capacity_fade_table: capacity_fade_table
 
-class enabled_38(Boolean):
+class enabled_42(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26167,14 +26542,14 @@ class life_model(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_38
+    enabled: enabled_42
     calendar_time: calendar_time
     cycle_number: cycle_number
     operation_temperature: operation_temperature
     calendar_life_params: calendar_life_params
     cycle_life_table: cycle_life_table
 
-class enabled_39(Boolean):
+class enabled_43(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26287,7 +26662,7 @@ class swelling_model_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_39
+    enabled: enabled_43
     omega: omega
     omega_pe: omega_pe
     omega_ne: omega_ne
@@ -26305,7 +26680,7 @@ class swelling_model_1(Group):
     customize_swelling_strain_enabled: customize_swelling_strain_enabled
     strain_udf_name: strain_udf_name_1
 
-class enabled_40(Boolean):
+class enabled_44(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26402,7 +26777,7 @@ class venting_model(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_40
+    enabled: enabled_44
     venting_gas_phase: venting_gas_phase
     gas_release_faces: gas_release_faces
     reacting_model: reacting_model
@@ -26417,7 +26792,7 @@ class venting_model(Group):
     rate_file: rate_file
     gas_composition: gas_composition
 
-class enabled_41(Boolean):
+class enabled_45(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26491,7 +26866,7 @@ class particle_ejecta_model(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_41
+    enabled: enabled_45
     one_mass: one_mass_1
     four_sei: four_sei_1
     four_pe: four_pe_1
@@ -26576,7 +26951,7 @@ class advanced_models(Group):
     particle_ejecta_model: particle_ejecta_model
     udf_hooks: udf_hooks
 
-class enabled_42(Boolean):
+class enabled_46(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -26774,7 +27149,7 @@ class standalone_echem_model(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_42
+    enabled: enabled_46
     life_model_enabled: life_model_enabled
     report_time_step: report_time_step
     total_run_num_cycles: total_run_num_cycles
@@ -27035,7 +27410,7 @@ class thermal_abuse_fitting(Group):
     use_fine_tune_parameter: use_fine_tune_parameter
     _child_aliases: dict
 
-class file_name_20(FilenameList):
+class file_name_21(FilenameList):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -27077,7 +27452,7 @@ class ntgk_curve_fitting(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_20
+    file_name: file_name_21
     capacity: capacity
     number_dod_level: number_dod_level
     min_dod: min_dod
@@ -27086,7 +27461,7 @@ class ntgk_curve_fitting(Command):
     def __call__(self, *, file_name: list[str] = ..., capacity: float | str = ..., number_dod_level: int = ..., min_dod: float | str = ..., max_dod: float | str = ..., capacity_fade_enabled: bool = ...) -> StateType | None: ...
     _child_aliases: dict
 
-class file_name_21(FilenameList):
+class file_name_22(FilenameList):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -27152,7 +27527,7 @@ class ecm_curve_fitting(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_21
+    file_name: file_name_22
     capacity: capacity_1
     circuit_model: circuit_model
     fitting_method: fitting_method
@@ -27293,7 +27668,7 @@ class file_saving_frequency(Group):
     face_temperature_run: face_temperature_run
     joule_heat_run: joule_heat_run
 
-class enabled_43(Boolean):
+class enabled_47(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -27311,7 +27686,7 @@ class joule_heat_parameter(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_43
+    enabled: enabled_47
     value: value_23
 
 class parameter_type(String, AllowedValuesMixin):
@@ -27584,7 +27959,7 @@ class read_location_file(Command):
     file_name: file_name_1_33
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_22(Filename, _OutputFile):
+class file_name_23(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -27596,7 +27971,7 @@ class write_location_file(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_22
+    file_name: file_name_23
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class construct_battery_pack(Command):
@@ -27654,7 +28029,7 @@ class battery(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_30
+    enabled: enabled_34
     solution_method: solution_method_1
     echem_model: echem_model
     zone_assignment: zone_assignment_1
@@ -27853,7 +28228,7 @@ class sc_set_output_parameters_names(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_23(Filename, _OutputFile):
+class file_name_24(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -27865,7 +28240,7 @@ class write_scp_file(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_23
+    file_name: file_name_24
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class schost(String):
@@ -28026,7 +28401,7 @@ class system_coupling(Group):
                 Provide attribute name.
         """
 
-class enabled_44(Boolean):
+class enabled_48(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -28506,7 +28881,7 @@ class electric_field(Group):
     conductive_regions: conductive_regions
     contact_resistance_regions: contact_resistance_regions
 
-class enabled_45(Boolean):
+class enabled_49(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -28539,7 +28914,7 @@ class customized_udf(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_45
+    enabled: enabled_49
     source_file: source_file
     create_customized_addon_lib: create_customized_addon_lib
     copy_user_source_file: copy_user_source_file
@@ -28550,14 +28925,14 @@ class sofc(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_44
+    enabled: enabled_48
     model_parameters: model_parameters
     electrochemistry: electrochemistry
     electrolyte_porous: electrolyte_porous
     electric_field: electric_field
     customized_udf: customized_udf
 
-class enabled_46(Boolean):
+class enabled_50(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -29959,7 +30334,7 @@ class contact_resis_1(ListObject[contact_resis_1_item]):
     delete_zone: delete_zone
     child_object_type: contact_resis_1_item
 
-class enabled_47(Boolean):
+class enabled_51(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -29989,7 +30364,7 @@ class coolant_channel(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_47
+    enabled: enabled_51
     coolant_zone_list: coolant_zone_list
     coolant_locations: coolant_locations
     coolant_density: coolant_density
@@ -30253,7 +30628,7 @@ class degradation(Group):
     standalone_calculate: standalone_calculate
     coupled_calculate: coupled_calculate
 
-class enabled_48(Boolean):
+class enabled_52(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -30271,7 +30646,7 @@ class predefined_workflow(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_48
+    enabled: enabled_52
     num_init_iter: num_init_iter
 
 class advanced_2(Group):
@@ -30314,7 +30689,7 @@ class report_1(Group):
     monitor_enable: monitor_enable
     monitor_frequency: monitor_frequency
 
-class enabled_49(Boolean):
+class enabled_53(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -30327,7 +30702,7 @@ class customized_udf_1(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_49
+    enabled: enabled_53
     source_file: source_file
     create_customized_addon_lib: create_customized_addon_lib
     copy_user_source_file: copy_user_source_file
@@ -30338,7 +30713,7 @@ class pemfc(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_46
+    enabled: enabled_50
     options: options_7
     parameters: parameters_5
     anode: anode_1
@@ -38687,7 +39062,7 @@ class read_polar_dist_func_from_file(Command):
     file_name: file_name_1_34
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_24(Filename, _OutputFile):
+class file_name_25(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -38699,7 +39074,7 @@ class write_polar_dist_func_to_file(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_24
+    file_name: file_name_25
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class polar_distribution_function_settings(Group):
@@ -39462,7 +39837,7 @@ class film_separation(Group):
     separation_angle: separation_angle
     _child_aliases: dict
 
-class enabled_50(Boolean):
+class enabled_54(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39480,11 +39855,11 @@ class film_particle_stripping(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_50
+    enabled: enabled_54
     critical_shear_stress: critical_shear_stress
     _child_aliases: dict
 
-class enabled_51(Boolean):
+class enabled_55(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39518,7 +39893,7 @@ class film_temperature(Real):
     fluent_name: str
     _python_name: str
 
-class injection(String, AllowedValuesMixin):
+class injection_1(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39550,17 +39925,17 @@ class film_initialization(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_51
+    enabled: enabled_55
     film_height: film_height
     film_velocity: film_velocity
     film_temperature: film_temperature
-    injection: injection
+    injection: injection_1
     min_parcels_per_unit_area: min_parcels_per_unit_area
     min_parcels_per_facet: min_parcels_per_facet
     do_initialization_now: do_initialization_now
     _child_aliases: dict
 
-class enabled_52(Boolean):
+class enabled_56(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39613,13 +39988,13 @@ class film_in_situ_data_reduction(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_52
+    enabled: enabled_56
     time_of_first_execution: time_of_first_execution
     execution_time_interval: execution_time_interval
     per_face_parameters: per_face_parameters
     _child_aliases: dict
 
-class enabled_53(Boolean):
+class enabled_57(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39673,13 +40048,13 @@ class generic(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_53
+    enabled: enabled_57
     impact_angle_function: impact_angle_function
     diameter_function: diameter_function
     velocity_exponent_function: velocity_exponent_function
     _child_aliases: dict
 
-class enabled_54(Boolean):
+class enabled_58(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39709,13 +40084,13 @@ class finnie(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_54
+    enabled: enabled_58
     model_constant_k: model_constant_k
     velocity_exponent: velocity_exponent
     angle_of_max_erosion: angle_of_max_erosion
     _child_aliases: dict
 
-class enabled_55(Boolean):
+class enabled_59(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39769,7 +40144,7 @@ class mclaury(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_55
+    enabled: enabled_59
     model_constant_a: model_constant_a
     velocity_exponent: velocity_exponent
     transition_angle: transition_angle
@@ -39780,7 +40155,7 @@ class mclaury(Group):
     impact_angle_constant_y: impact_angle_constant_y
     _child_aliases: dict
 
-class enabled_56(Boolean):
+class enabled_60(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39840,7 +40215,7 @@ class oka(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_56
+    enabled: enabled_60
     reference_erosion_rate_e90: reference_erosion_rate_e90
     wall_vickers_hardness_hv: wall_vickers_hardness_hv
     model_constant_n1: model_constant_n1
@@ -39851,7 +40226,7 @@ class oka(Group):
     reference_velocity_vref: reference_velocity_vref
     _child_aliases: dict
 
-class enabled_57(Boolean):
+class enabled_61(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39875,13 +40250,13 @@ class dnv(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_57
+    enabled: enabled_61
     model_constant_k: model_constant_k
     model_constant_n: model_constant_n
     ductile_material_enabled: ductile_material_enabled
     _child_aliases: dict
 
-class enabled_58(Boolean):
+class enabled_62(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -39917,7 +40292,7 @@ class shear_erosion(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_58
+    enabled: enabled_62
     velocity_exponent_v: velocity_exponent_v
     model_constant_c: model_constant_c
     packing_limit: packing_limit
@@ -43719,6 +44094,29 @@ class momentum_2(Group):
     strength: strength
     _child_aliases: dict
 
+class les_spec(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    NO_PERTURBATIONS: Final[str] = 'No Perturbations'
+    VORTEX_METHOD: Final[str] = 'Vortex Method'
+    SPECTRAL_SYNTHESIZER: Final[str] = 'Spectral Synthesizer'
+    RANDOM_PERTURBATIONS: Final[str] = 'Random Perturbations'
+    _allowed_values: list[str]
+
+class fluctuating_velocity_algorithm(String, AllowedValuesMixin):
+    exposure_level: ExposureLevel
+    _version: str
+    fluent_name: str
+    _python_name: str
+    NO_PERTURBATIONS: Final[str] = 'No Perturbations'
+    VORTEX_METHOD: Final[str] = 'Vortex Method'
+    SPECTRAL_SYNTHESIZER: Final[str] = 'Spectral Synthesizer'
+    RANDOM_PERTURBATIONS: Final[str] = 'Random Perturbations'
+    SYNTHETIC_TURBULENCE_GENERATOR: Final[str] = 'Synthetic Turbulence Generator'
+    _allowed_values: list[str]
+
 class number_of_vortices(Integer):
     exposure_level: ExposureLevel
     _version: str
@@ -43786,29 +44184,6 @@ class volumetric_thickness(Real):
     _version: str
     fluent_name: str
     _python_name: str
-
-class les_spec(String, AllowedValuesMixin):
-    exposure_level: ExposureLevel
-    _version: str
-    fluent_name: str
-    _python_name: str
-    NO_PERTURBATIONS: Final[str] = 'No Perturbations'
-    VORTEX_METHOD: Final[str] = 'Vortex Method'
-    SPECTRAL_SYNTHESIZER: Final[str] = 'Spectral Synthesizer'
-    RANDOM_PERTURBATIONS: Final[str] = 'Random Perturbations'
-    _allowed_values: list[str]
-
-class fluctuating_velocity_algorithm(String, AllowedValuesMixin):
-    exposure_level: ExposureLevel
-    _version: str
-    fluent_name: str
-    _python_name: str
-    NO_PERTURBATIONS: Final[str] = 'No Perturbations'
-    VORTEX_METHOD: Final[str] = 'Vortex Method'
-    SPECTRAL_SYNTHESIZER: Final[str] = 'Spectral Synthesizer'
-    RANDOM_PERTURBATIONS: Final[str] = 'Random Perturbations'
-    SYNTHETIC_TURBULENCE_GENERATOR: Final[str] = 'Synthetic Turbulence Generator'
-    _allowed_values: list[str]
 
 class modified_turbulent_viscosity(Group):
     exposure_level: ExposureLevel
@@ -44028,6 +44403,8 @@ class turbulence_3(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
+    les_spec: les_spec
+    fluctuating_velocity_algorithm: fluctuating_velocity_algorithm
     number_of_vortices: number_of_vortices
     streamwise_fluctuations: streamwise_fluctuations
     satisfy_mass_conservation: satisfy_mass_conservation
@@ -44038,8 +44415,6 @@ class turbulence_3(Group):
     volumetric_forcing: volumetric_forcing
     forcing_zone_thickness: forcing_zone_thickness
     volumetric_thickness: volumetric_thickness
-    les_spec: les_spec
-    fluctuating_velocity_algorithm: fluctuating_velocity_algorithm
     turbulence_specification: turbulence_specification
     modified_turbulent_viscosity: modified_turbulent_viscosity
     laminar_kinetic_energy: laminar_kinetic_energy
@@ -50762,7 +51137,7 @@ class static_setup(Group):
     method: method_10
     static_injection: static_injection
 
-class injection_1_item(Group):
+class injection_2_item(Group):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -50781,7 +51156,7 @@ class injection_1_item(Group):
     dynamic_setup: dynamic_setup
     static_setup: static_setup
 
-class injection_1(ListObject[injection_1_item]):
+class injection_2(ListObject[injection_2_item]):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -50789,7 +51164,7 @@ class injection_1(ListObject[injection_1_item]):
     command_names: list[str]
     list_properties: list_properties_2
     resize: resize
-    child_object_type: injection_1_item
+    child_object_type: injection_2_item
 
 class model_setup(Group):
     exposure_level: ExposureLevel
@@ -50799,7 +51174,7 @@ class model_setup(Group):
     child_names: list[str]
     ninjections: ninjections
     urf: urf
-    injection: injection_1
+    injection: injection_2
 
 class file_name_1_35(Filename, _InputFile):
     exposure_level: ExposureLevel
@@ -52331,7 +52706,7 @@ class make_phaselag_from_periodic(Command):
     periodic_zone_name: periodic_zone_name_1
     def __call__(self, *, periodic_zone_name: str = ...) -> StateType | None: ...
 
-class enabled_59(Boolean):
+class enabled_63(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52352,7 +52727,7 @@ class transfer_motion_across_interfaces(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    enabled: enabled_59
+    enabled: enabled_63
     option_name: option_name
     def __call__(self, *, enabled: bool = ..., option_name: str = ...) -> StateType | None: ...
 
@@ -52436,13 +52811,13 @@ class mesh_interfaces(Group):
         """
     _child_aliases: dict
 
-class enabled_60(Boolean):
+class enabled_64(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class enabled_61(Boolean):
+class enabled_65(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52720,14 +53095,14 @@ class smoothing_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_61
+    enabled: enabled_65
     method: method_11
     spring_settings: spring_settings
     diffusion_settings: diffusion_settings
     linelast_settings: linelast_settings
     radial_settings: radial_settings
 
-class enabled_62(Boolean):
+class enabled_66(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52788,10 +53163,10 @@ class remeshing(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_62
+    enabled: enabled_66
     settings: settings_2
 
-class enabled_63(Boolean):
+class enabled_67(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52831,7 +53206,7 @@ class layering(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_63
+    enabled: enabled_67
     settings: settings_3
 
 class methods(Group):
@@ -52844,7 +53219,7 @@ class methods(Group):
     remeshing: remeshing
     layering: layering
 
-class enabled_64(Boolean):
+class enabled_68(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52968,7 +53343,7 @@ class volumes_1(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_25(String):
+class file_name_26(String):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -52980,7 +53355,7 @@ class write_in_cylinder_ouput(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     write_freq: write_freq
     swirl_center_method: swirl_center_method
     swirl_origin: swirl_origin
@@ -52990,7 +53365,7 @@ class write_in_cylinder_ouput(Group):
     tumble_y: tumble_y
     threads: threads
     volumes: volumes_1
-    file_name: file_name_25
+    file_name: file_name_26
 
 class in_cylinder(Group):
     exposure_level: ExposureLevel
@@ -52998,7 +53373,7 @@ class in_cylinder(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     crank_shaft_speed: crank_shaft_speed
     starting_crank_angle: starting_crank_angle
     crank_period: crank_period
@@ -53112,7 +53487,7 @@ class constraint(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     reference_location: reference_location
     reference_minimum: reference_minimum
     reference_maximum: reference_maximum
@@ -53123,7 +53498,7 @@ class one_dof_translation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     direction: direction_6
     preload: preload
     spring_stiffness: spring_stiffness
@@ -53165,7 +53540,7 @@ class constraint_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     reference_angle: reference_angle
     angle_minimum: angle_minimum
     angle_maximum: angle_maximum
@@ -53182,7 +53557,7 @@ class one_dof_rotation(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     axis: axis_8
     center_of_rotation: center_of_rotation
     preload: preload
@@ -53266,7 +53641,7 @@ class six_dof(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     gravity: gravity_1
     write_motion_history: write_motion_history
     basename: basename
@@ -53297,7 +53672,7 @@ class implicit_update(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     update_interval: update_interval
     relaxation_factor: relaxation_factor_1
     residual_criterion: residual_criterion
@@ -53326,7 +53701,7 @@ class contact_udf(String, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_65(Boolean):
+class enabled_69(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -53407,7 +53782,7 @@ class flow_control(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_65
+    enabled: enabled_69
     method: method_12
     solution_stabilization: solution_stabilization
     create_zone: create_zone
@@ -53427,7 +53802,7 @@ class contact_detection(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     face_zones: face_zones_2
     boundaries: boundaries_1
     proximity_threshold: proximity_threshold
@@ -54675,7 +55050,7 @@ class periodic_displacements(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     fast_mesh_smoothing: fast_mesh_smoothing
     perdisp_group_properties: perdisp_group_properties
     perdisp_properties: perdisp_properties
@@ -54774,7 +55149,7 @@ class six_dof_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     passive: passive
 
 class exclude_motion_bc(Boolean):
@@ -54801,7 +55176,7 @@ class relative_motion(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     relative_zone: relative_zone
     relative_physics_region: relative_physics_region
 
@@ -54918,7 +55293,7 @@ class remeshing_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     parameters: parameters_6
 
 class methods_1(String, AllowedValuesMixin):
@@ -54957,7 +55332,7 @@ class smoothing_2(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     methods: methods_1
     elements: elements
 
@@ -55018,7 +55393,7 @@ class udf_deform(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     max_skew: max_skew
 
 class meshing(Group):
@@ -55116,7 +55491,7 @@ class feature_detection(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     feature_angle: feature_angle
 
 class geometry_11(Group):
@@ -55132,7 +55507,7 @@ class geometry_11(Group):
     geom_udf: geom_udf
     feature_detection: feature_detection
 
-class enabled_66(Boolean):
+class enabled_70(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -55168,7 +55543,7 @@ class stabilization(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_66
+    enabled: enabled_70
     parameters: parameters_7
 
 class solver_1(Group):
@@ -55304,7 +55679,7 @@ class dynamic_mesh(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_60
+    enabled: enabled_64
     methods: methods
     options: options_8
     dynamic_zones: dynamic_zones
@@ -55790,7 +56165,7 @@ class check_cfl_condition(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_67(Boolean):
+class enabled_71(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -55814,7 +56189,7 @@ class extend_gap_regions(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_67
+    enabled: enabled_71
     blocking_gap_layers: blocking_gap_layers
     modeling_gap_layers: modeling_gap_layers
 
@@ -56725,13 +57100,13 @@ class named_expressions(_NamedObjectCommands, NamedObject[named_expressions_item
     compute: compute_2
     child_object_type: named_expressions_item
 
-class enabled_68(Boolean):
+class enabled_72(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class enabled_69(Boolean):
+class enabled_73(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -56743,7 +57118,7 @@ class pre_24r2_mp_discretization(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    enabled: enabled_69
+    enabled: enabled_73
     def __call__(self, *, enabled: bool = ...) -> StateType | None: ...
 
 class backward_compatibility_1(Group):
@@ -56944,7 +57319,7 @@ class general_turbo_interface(Group):
     expert: expert_6
     mixing_plane_model: mixing_plane_model
 
-class enabled_70(Boolean):
+class enabled_74(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -57480,11 +57855,11 @@ class generalized_forces(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_70
+    enabled: enabled_74
     objects: objects
     _child_aliases: dict
 
-class file_name_26(Filename, _OutputFile):
+class file_name_27(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -57508,7 +57883,7 @@ class export_boundary_mesh(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_26
+    file_name: file_name_27
     boundary_list: boundary_list_2
     global_: global_
     def __call__(self, *, file_name: str = ..., boundary_list: list[str] = ..., global_: bool = ...) -> StateType | None: ...
@@ -57521,7 +57896,7 @@ class models_1(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_68
+    enabled: enabled_72
     general_turbo_interface: general_turbo_interface
     generalized_forces: generalized_forces
     export_boundary_mesh: export_boundary_mesh
@@ -62621,7 +62996,7 @@ class stabilization_tools(Group):
     diagnostics_tools: diagnostics_tools
     contingency_tools: contingency_tools
 
-class enabled_71(Boolean):
+class enabled_75(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -62723,7 +63098,7 @@ class dsmc(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_71
+    enabled: enabled_75
     reference_mean_collision_time: reference_mean_collision_time
     time_step: time_step_1
     sampling_begin_iteration: sampling_begin_iteration
@@ -64613,13 +64988,13 @@ class uds_3(Boolean):
     fluent_name: str
     _python_name: str
 
-class minimum_1(Real):
+class minimum_3(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_1(Real):
+class maximum_3(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -64631,8 +65006,8 @@ class mesh_quality_limits(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    minimum: minimum_1
-    maximum: maximum_1
+    minimum: minimum_3
+    maximum: maximum_3
 
 class secondary_gradient_limiting(Group):
     exposure_level: ExposureLevel
@@ -65579,7 +65954,7 @@ class inj_mass_rate_last_tstp(Real):
     fluent_name: str
     _python_name: str
 
-class injection_2_item(Group):
+class injection_3_item(Group):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -65611,12 +65986,12 @@ class injection_2_item(Group):
     create_output_parameter: create_output_parameter
     _child_aliases: dict
 
-class injection_2(_NamedObjectCommands, NamedObject[injection_2_item]):
+class injection_3(_NamedObjectCommands, NamedObject[injection_3_item]):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
-    child_object_type: injection_2_item
+    child_object_type: injection_3_item
 
 class function_name_1(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
@@ -65928,7 +66303,7 @@ class report_definitions(Group):
     time: time_1
     flux: flux_1
     vbm: vbm
-    injection: injection_2
+    injection: injection_3
     user_defined: user_defined_21
     aeromechanics: aeromechanics
     icing: icing_4
@@ -66495,7 +66870,7 @@ class plot(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_27(Filename, _OutputFile):
+class file_name_28(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -66507,7 +66882,7 @@ class write_3(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -67356,13 +67731,13 @@ class volume_change(Real):
     fluent_name: str
     _python_name: str
 
-class minimum_2(Real):
+class minimum_4(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_2(Real):
+class maximum_4(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -67382,8 +67757,8 @@ class range_1(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_2
-    maximum: maximum_2
+    minimum: minimum_4
+    maximum: maximum_4
     compute: compute_5
 
 class volume_4(Group):
@@ -67406,13 +67781,13 @@ class option_70(String, AllowedValuesMixin):
     YSTAR: Final[str] = 'ystar'
     _allowed_values: list[str]
 
-class minimum_3(Real):
+class minimum_5(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_3(Real):
+class maximum_5(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -67425,8 +67800,8 @@ class range_2(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_3
-    maximum: maximum_3
+    minimum: minimum_5
+    maximum: maximum_5
     compute: compute_4
 
 class min_allowed_1(Real):
@@ -67688,7 +68063,7 @@ class defaults(_NamedObjectCommands, NamedObject[defaults_item]):
     _python_name: str
     child_object_type: defaults_item
 
-class enabled_72(Boolean):
+class enabled_76(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -67712,7 +68087,7 @@ class localized_turb_init(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_72
+    enabled: enabled_76
     turbulent_intensity: turbulent_intensity_1
     turbulent_viscosity_ratio: turbulent_viscosity_ratio_1
 
@@ -69022,7 +69397,7 @@ class command_list(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_28(Filename, _OutputFile):
+class file_name_29(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -69035,7 +69410,7 @@ class export_modifications(Command):
     _python_name: str
     argument_names: list[str]
     command_list: command_list
-    file_name: file_name_28
+    file_name: file_name_29
     def __call__(self, *, command_list: list[str] = ..., file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -69255,7 +69630,7 @@ class flow_frequency_1(Real):
     fluent_name: str
     _python_name: str
 
-class file_name_29(Filename, _OutputFile):
+class file_name_30(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -69276,7 +69651,7 @@ class ascii_1_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class ascii_1(_NamedObjectCommands, NamedObject[ascii_1_item]):
     exposure_level: ExposureLevel
@@ -69310,7 +69685,7 @@ class cgns_1_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class cgns_1(_NamedObjectCommands, NamedObject[cgns_1_item]):
     exposure_level: ExposureLevel
@@ -69334,7 +69709,7 @@ class visualize_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class visualize(_NamedObjectCommands, NamedObject[visualize_item]):
     exposure_level: ExposureLevel
@@ -69386,7 +69761,7 @@ class mapdl_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class mapdl(_NamedObjectCommands, NamedObject[mapdl_item]):
     exposure_level: ExposureLevel
@@ -69410,7 +69785,7 @@ class nastran_1_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class nastran_1(_NamedObjectCommands, NamedObject[nastran_1_item]):
     exposure_level: ExposureLevel
@@ -69431,7 +69806,7 @@ class tecplot_1_item(Group):
     frequency_of: frequency_of_3
     frequency: frequency_9
     flow_frequency: flow_frequency_1
-    file_name: file_name_29
+    file_name: file_name_30
 
 class tecplot_1(_NamedObjectCommands, NamedObject[tecplot_1_item]):
     exposure_level: ExposureLevel
@@ -69758,7 +70133,7 @@ class pseudo_time_settings(Group):
     time_step_method: time_step_method
     _child_aliases: dict
 
-class enabled_73(Boolean):
+class enabled_77(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -69806,7 +70181,7 @@ class adaptive_time_stepping(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_73
+    enabled: enabled_77
     user_defined_timestep: user_defined_timestep
     error_tolerance: error_tolerance_3
     time_end: time_end
@@ -69816,7 +70191,7 @@ class adaptive_time_stepping(Group):
     max_step_change_factor: max_step_change_factor
     fixed_time_step_count: fixed_time_step_count
 
-class enabled_74(Boolean):
+class enabled_78(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -69852,7 +70227,7 @@ class cfl_based_adaptive_time_stepping(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_74
+    enabled: enabled_78
     user_defined_timestep: user_defined_timestep
     desired_cfl: desired_cfl
     time_end: time_end
@@ -70104,7 +70479,7 @@ class rotating_mesh_flow_predictor(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_75(Boolean):
+class enabled_79(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -70167,7 +70542,7 @@ class mp_specific_time_stepping(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_75
+    enabled: enabled_79
     time_constraints: time_constraints
     _child_aliases: dict
 
@@ -70177,7 +70552,7 @@ class udf_hook(String, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_76(Boolean):
+class enabled_80(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -70198,7 +70573,7 @@ class fixed_periodic(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_76
+    enabled: enabled_80
     fixed_periodic_type: fixed_periodic_type
     _child_aliases: dict
 
@@ -70318,7 +70693,7 @@ class pollutants(Group):
     postprocess: postprocess
     num_of_post_iter_per_timestep: num_of_post_iter_per_timestep
 
-class enabled_77(Boolean):
+class enabled_81(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -70402,7 +70777,7 @@ class data_sampling(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_77
+    enabled: enabled_81
     sampling_interval: sampling_interval
     time_sampled: time_sampled
     flow_shear_stresses: flow_shear_stresses
@@ -71543,7 +71918,7 @@ class save_2(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -71914,13 +72289,13 @@ class iso_values(RealList):
     fluent_name: str
     _python_name: str
 
-class minimum_4(Real):
+class minimum_6(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_4(Real):
+class maximum_6(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -71940,8 +72315,8 @@ class range_3(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_4
-    maximum: maximum_4
+    minimum: minimum_6
+    maximum: maximum_6
     compute: compute_6
 
 class surfaces_11(StringList, AllowedValuesMixin):
@@ -72007,13 +72382,13 @@ class surfaces_12(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class minimum_5(Real):
+class minimum_7(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_5(Real):
+class maximum_7(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -72033,8 +72408,8 @@ class range_4(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_5
-    maximum: maximum_5
+    minimum: minimum_7
+    maximum: maximum_7
     compute: compute_7
 
 class iso_clip_item(Group):
@@ -73139,13 +73514,13 @@ class clip_to_range(Boolean):
     fluent_name: str
     _python_name: str
 
-class minimum_6(Real):
+class minimum_8(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_6(Real):
+class maximum_8(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -73158,8 +73533,8 @@ class auto_range_off(Group):
     _python_name: str
     child_names: list[str]
     clip_to_range: clip_to_range
-    minimum: minimum_6
-    maximum: maximum_6
+    minimum: minimum_8
+    maximum: maximum_8
 
 class range_option(Group):
     _deprecated_version: str
@@ -73207,8 +73582,8 @@ class range_options(Group):
     global_range: global_range_1
     auto_range: auto_range_1
     clip_to_range: clip_to_range_1
-    minimum: minimum_6
-    maximum: maximum_6
+    minimum: minimum_8
+    maximum: maximum_8
     compute: compute_8
 
 class filled_2(Boolean):
@@ -73762,8 +74137,8 @@ class range_options_1(Group):
     child_names: list[str]
     command_names: list[str]
     auto_range: auto_range_1
-    minimum: minimum_6
-    maximum: maximum_6
+    minimum: minimum_8
+    maximum: maximum_8
     compute: compute_8
 
 class style_1(String, AllowedValuesMixin):
@@ -73947,13 +74322,13 @@ class auto_range_3(Boolean):
     fluent_name: str
     _python_name: str
 
-class minimum_7(Real):
+class minimum_9(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_7(Real):
+class maximum_9(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -73974,11 +74349,11 @@ class range_sphere(Group):
     child_names: list[str]
     command_names: list[str]
     auto_range: auto_range_3
-    minimum: minimum_7
-    maximum: maximum_7
+    minimum: minimum_9
+    maximum: maximum_9
     compute: compute_9
 
-class minimum_8(Real):
+class minimum_10(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -74004,7 +74379,7 @@ class range_ribbon(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_8
+    minimum: minimum_10
     maximun: maximun
     compute: compute_10
 
@@ -74219,7 +74594,7 @@ class on_location(Group):
     geometry: geometry_12
     surfaces: surfaces_9
 
-class enabled_78(Boolean):
+class enabled_82(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -74240,7 +74615,7 @@ class to_file_enabled(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_30(String, AllowedValuesMixin):
+class file_name_31(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -74252,10 +74627,10 @@ class plot_6(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_78
+    enabled: enabled_82
     x_axis_function: x_axis_function
     to_file_enabled: to_file_enabled
-    file_name: file_name_30
+    file_name: file_name_31
 
 class label_1(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
@@ -74769,8 +75144,8 @@ class range_options_2(Group):
     child_names: list[str]
     command_names: list[str]
     auto_range: auto_range_1
-    minimum: minimum_6
-    maximum: maximum_6
+    minimum: minimum_8
+    maximum: maximum_8
     compute: compute_8
 
 class variable_1(Group):
@@ -74872,7 +75247,7 @@ class constant_color(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_64
+    enabled: enabled_68
     color: color_10
 
 class vector_of(String, AllowedValuesMixin):
@@ -74989,7 +75364,7 @@ class track_pdf_particles_1(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_79(Boolean):
+class enabled_83(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -75007,7 +75382,7 @@ class track_single_particle_stream_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_79
+    enabled: enabled_83
     stream_id: stream_id
 
 class skip_5(Integer):
@@ -75063,7 +75438,7 @@ class options_22(Group):
     inside: inside_1
     outside: outside
 
-class enabled_80(Boolean):
+class enabled_84(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -75090,11 +75465,11 @@ class filter_settings(Group):
     child_names: list[str]
     field: field_9
     options: options_22
-    enabled: enabled_80
+    enabled: enabled_84
     filter_minimum: filter_minimum
     filter_maximum: filter_maximum
 
-class enabled_81(Boolean):
+class enabled_85(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -75112,13 +75487,13 @@ class option_83(Boolean):
     fluent_name: str
     _python_name: str
 
-class minimum_9(Real):
+class minimum_11(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_8(Real):
+class maximum_10(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -75138,8 +75513,8 @@ class range_6(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    minimum: minimum_9
-    maximum: maximum_8
+    minimum: minimum_11
+    maximum: maximum_10
     compute: compute_11
 
 class filter_setting(Group):
@@ -75148,7 +75523,7 @@ class filter_setting(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_81
+    enabled: enabled_85
     field: field_10
     option: option_83
     range: range_6
@@ -75161,7 +75536,7 @@ class options_20(Group):
     child_names: list[str]
     node_values: node_values_2
 
-class enabled_82(Boolean):
+class enabled_86(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -75180,7 +75555,7 @@ class track_single_particle_stream(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_82
+    enabled: enabled_86
     stream_id: stream_id_1
 
 class skip_4(Integer):
@@ -75503,8 +75878,8 @@ class range_options_3(Group):
     _python_name: str
     child_names: list[str]
     type: type_26
-    minimum: minimum_6
-    maximum: maximum_6
+    minimum: minimum_8
+    maximum: maximum_8
 
 class color_density(Real):
     exposure_level: ExposureLevel
@@ -76504,7 +76879,7 @@ class preview(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_31(Filename, _OutputFile):
+class file_name_32(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -76516,7 +76891,7 @@ class save_picture_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_31
+    file_name: file_name_32
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class list_color_mode(Command):
@@ -76764,7 +77139,7 @@ class read_4(Command):
     file_name: file_name_1_39
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_32(Filename, _OutputFile):
+class file_name_33(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -76782,7 +77157,7 @@ class write_4(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_32
+    file_name: file_name_33
     state_name: state_name_3
     def __call__(self, *, file_name: str = ..., state_name: list[str] = ...) -> StateType | None: ...
 
@@ -77324,7 +77699,7 @@ class save_view(Command):
     view_name: view_name_3
     def __call__(self, *, view_name: str = ...) -> StateType | None: ...
 
-class file_name_33(Filename, _OutputFile):
+class file_name_34(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -77342,7 +77717,7 @@ class write_views(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_33
+    file_name: file_name_34
     view_list: view_list
     def __call__(self, *, file_name: str = ..., view_list: list[str] = ...) -> StateType | None: ...
 
@@ -78255,7 +78630,7 @@ class write_format(String, AllowedValuesMixin):
     PICTURE_FILES: Final[str] = 'picture-files'
     _allowed_values: list[str]
 
-class file_name_34(String):
+class file_name_35(String):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -78269,7 +78644,7 @@ class write_5(Command):
     argument_names: list[str]
     object_name: object_name_5
     write_format: write_format
-    file_name: file_name_34
+    file_name: file_name_35
     def __call__(self, *, object_name: str = ..., write_format: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class pulse(Group):
@@ -78793,7 +79168,7 @@ class display_16(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_35(Filename, _OutputFile):
+class file_name_36(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -78805,7 +79180,7 @@ class write_to_file_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_35
+    file_name: file_name_36
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -78887,13 +79262,13 @@ class auto_range_5(Boolean):
     fluent_name: str
     _python_name: str
 
-class minimum_10(Real):
+class minimum_12(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
     _python_name: str
 
-class maximum_9(Real):
+class maximum_11(Real):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -78942,7 +79317,7 @@ class write_6(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -78956,8 +79331,8 @@ class histogram(Group):
     query_names: list[str]
     cell_function: cell_function
     auto_range: auto_range_5
-    minimum: minimum_10
-    maximum: maximum_9
+    minimum: minimum_12
+    maximum: maximum_11
     num_divisions: num_divisions
     zones: zones_7
     physics: physics_4
@@ -78999,7 +79374,7 @@ class write_7(Command):
     _python_name: str
     argument_names: list[str]
     object_name: object_name_8
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, object_name: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class print_7(Command):
@@ -79082,7 +79457,7 @@ class write_to_file_2(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -79168,7 +79543,7 @@ class write_8(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -79263,7 +79638,7 @@ class plot_12(Command):
     _python_name: str
     argument_names: list[str]
     node_values: node_values_7
-    file_name: file_name_27
+    file_name: file_name_28
     order_points: order_points
     y_axis_direction_vector: y_axis_direction_vector
     direction_along_y_axis: direction_along_y_axis
@@ -79459,7 +79834,7 @@ class circum_avg_axial(Command):
     surface: surface_4
     number_of_bands: number_of_bands_1
     method: method_21
-    file_name: file_name_35
+    file_name: file_name_36
     order_point: order_point
     def __call__(self, *, field: str = ..., surface: str = ..., number_of_bands: int = ..., method: str = ..., file_name: str = ..., order_point: bool = ...) -> StateType | None: ...
 
@@ -79473,7 +79848,7 @@ class circum_avg_radial(Command):
     surface: surface_4
     number_of_bands: number_of_bands_1
     method: method_21
-    file_name: file_name_35
+    file_name: file_name_36
     order_point: order_point
     def __call__(self, *, field: str = ..., surface: str = ..., number_of_bands: int = ..., method: str = ..., file_name: str = ..., order_point: bool = ...) -> StateType | None: ...
 
@@ -80550,7 +80925,7 @@ class format_name_1(String, AllowedValuesMixin):
     VIDEO: Final[str] = 'video'
     _allowed_values: list[str]
 
-class file_name_36(String):
+class file_name_37(String):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -80563,7 +80938,7 @@ class write_animation_1(Command):
     _python_name: str
     argument_names: list[str]
     format_name: format_name_1
-    file_name: file_name_36
+    file_name: file_name_37
     def __call__(self, *, format_name: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class key(Integer):
@@ -80727,7 +81102,7 @@ class register_with_project_1(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_37(Filename, _OutputFile):
+class file_name_38(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -80741,7 +81116,7 @@ class export_simulation_report_as_pdf(Command):
     argument_names: list[str]
     report_name: report_name_3
     register_with_project: register_with_project_1
-    file_name: file_name_37
+    file_name: file_name_38
     def __call__(self, *, report_name: str = ..., register_with_project: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class report_name_4(String):
@@ -80773,7 +81148,7 @@ class report_name_5(String):
     fluent_name: str
     _python_name: str
 
-class file_name_38(Filename, _OutputFile):
+class file_name_39(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -80787,10 +81162,10 @@ class export_simulation_report_as_pptx(Command):
     argument_names: list[str]
     report_name: report_name_5
     register_with_project: register_with_project_1
-    file_name: file_name_38
+    file_name: file_name_39
     def __call__(self, *, report_name: str = ..., register_with_project: bool = ..., file_name: str = ...) -> StateType | None: ...
 
-class file_name_39(Filename, _OutputFile):
+class file_name_40(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -80803,7 +81178,7 @@ class write_simulation_report_names_to_file(Command):
     _python_name: str
     argument_names: list[str]
     register_with_project: register_with_project_1
-    file_name: file_name_39
+    file_name: file_name_40
     def __call__(self, *, register_with_project: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class report_name_6(String):
@@ -80873,7 +81248,7 @@ class delete_simulation_report(Command):
     report_name: report_name_9
     def __call__(self, *, report_name: str = ...) -> StateType | None: ...
 
-class file_name_40(Filename, _OutputFile):
+class file_name_41(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -80886,7 +81261,7 @@ class write_simulation_report_template_file(Command):
     _python_name: str
     argument_names: list[str]
     register_with_project: register_with_project_1
-    file_name: file_name_40
+    file_name: file_name_41
     def __call__(self, *, register_with_project: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class file_name_1_43(Filename, _InputFile):
@@ -81064,7 +81439,7 @@ class histogram_options(Group):
     diameter_statistics: diameter_statistics
     _child_aliases: dict
 
-class file_name_41(Filename, _OutputFile):
+class file_name_42(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81076,7 +81451,7 @@ class plot_histogram(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_41
+    file_name: file_name_42
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class write_histogram(Command):
@@ -81085,7 +81460,7 @@ class write_histogram(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_41
+    file_name: file_name_42
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class plot_hist_with_args(Command):
@@ -81098,7 +81473,7 @@ class plot_hist_with_args(Command):
     variable_to_sample: variable_to_sample
     weighting_variable: weighting_variable
     correlation_variable: correlation_variable
-    file_name: file_name_41
+    file_name: file_name_42
     def __call__(self, *, sample: str = ..., variable_to_sample: str = ..., weighting_variable: str = ..., correlation_variable: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class write_hist_with_args(Command):
@@ -81111,7 +81486,7 @@ class write_hist_with_args(Command):
     variable_to_sample: variable_to_sample
     weighting_variable: weighting_variable
     correlation_variable: correlation_variable
-    file_name: file_name_41
+    file_name: file_name_42
     def __call__(self, *, sample: str = ..., variable_to_sample: str = ..., weighting_variable: str = ..., correlation_variable: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class plot_write_histogram(Group):
@@ -81337,7 +81712,7 @@ class check_reduction_wt(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_42(Filename, _OutputFile):
+class file_name_43(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81350,7 +81725,7 @@ class reduce_picked_sample(Command):
     _python_name: str
     argument_names: list[str]
     check_reduction_wt: check_reduction_wt
-    file_name: file_name_42
+    file_name: file_name_43
     def __call__(self, *, check_reduction_wt: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class reduction(Group):
@@ -81503,7 +81878,7 @@ class number_of_passes_done(Integer):
     fluent_name: str
     _python_name: str
 
-class injections_1(StringList, AllowedValuesMixin):
+class injections_2(StringList, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81559,7 +81934,7 @@ class compute_samples(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    injections: injections_1
+    injections: injections_2
     boundaries: boundaries_3
     lines: lines
     planes: planes
@@ -81575,7 +81950,7 @@ class start_file_write(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    injections: injections_1
+    injections: injections_2
     boundaries: boundaries_3
     lines: lines
     planes: planes
@@ -81598,7 +81973,7 @@ class compute_erosion_accretion_rates(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    injections: injections_1
+    injections: injections_2
     def __call__(self, *, injections: list[str] = ...) -> StateType | None: ...
 
 class reset_erosion_accretion_rates(Command):
@@ -81649,7 +82024,7 @@ class exch_details_in_dpm_summ_rep_enabled(Boolean, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class enabled_83(Boolean, AllowedValuesMixin):
+class enabled_87(Boolean, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81675,7 +82050,7 @@ class injected_particles_statistics(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_83
+    enabled: enabled_87
     accumulated_statistics_enabled: accumulated_statistics_enabled
     reset_accumulated_statistics: reset_accumulated_statistics
 
@@ -81709,7 +82084,7 @@ class write_to_file_3(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_43(Filename, _OutputFile):
+class file_name_44(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81727,7 +82102,7 @@ class pick_injection(Boolean):
     fluent_name: str
     _python_name: str
 
-class injection_3(String, AllowedValuesMixin):
+class injection_4(String, AllowedValuesMixin):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -81740,10 +82115,10 @@ class extended_summary(Command):
     _python_name: str
     argument_names: list[str]
     write_to_file: write_to_file_3
-    file_name: file_name_43
+    file_name: file_name_44
     include_in_domain_particles: include_in_domain_particles
     pick_injection: pick_injection
-    injection: injection_3
+    injection: injection_4
     def __call__(self, *, write_to_file: bool = ..., file_name: str = ..., include_in_domain_particles: bool = ..., pick_injection: bool = ..., injection: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -81827,7 +82202,7 @@ class mass_flow_2(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81841,7 +82216,7 @@ class heat_transfer(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81855,7 +82230,7 @@ class heat_transfer_sensible(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81869,7 +82244,7 @@ class radiation_heat_transfer(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81883,7 +82258,7 @@ class film_mass_flow(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81897,7 +82272,7 @@ class film_heat_transfer(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81911,7 +82286,7 @@ class electric_current(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81925,7 +82300,7 @@ class pressure_work_1(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -81939,7 +82314,7 @@ class viscous_work_2(Command):
     zones: zones_13
     locations: locations
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, domain: str = ..., zones: list[str] = ..., locations: Any = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82136,7 +82511,7 @@ class modified_setting(Command):
     setting_type: setting_type
     def __call__(self, *, setting_type: list[str] = ...) -> StateType | None: ...
 
-class file_name_44(Filename, _OutputFile):
+class file_name_45(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -82148,7 +82523,7 @@ class write_user_setting(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_44
+    file_name: file_name_45
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class modified_setting_options(Group):
@@ -82218,7 +82593,7 @@ class histogram_2(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_45(Filename, _OutputFile):
+class file_name_46(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -82230,7 +82605,7 @@ class write_to_file_5(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_45
+    file_name: file_name_46
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class number_density(Group):
@@ -82266,7 +82641,7 @@ class moments(Command):
     volume_list: volume_list
     num_of_moments: num_of_moments
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     def __call__(self, *, surface_list: list[str] = ..., volume_list: list[str] = ..., num_of_moments: int = ..., write_to_file: bool = ..., file_name: str = ...) -> StateType | None: ...
     _child_aliases: dict
 
@@ -82316,7 +82691,7 @@ class write_to_file_6(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_46(Filename, _OutputFile):
+class file_name_47(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -82339,7 +82714,7 @@ class computed_heat_rejection(Command):
     boundary_zone: boundary_zone_1
     report_type: report_type_2
     write_to_file: write_to_file_6
-    file_name: file_name_46
+    file_name: file_name_47
     append_file: append_file
     def __call__(self, *, heat_exchanger: str = ..., fluid_zone: str = ..., boundary_zone: str = ..., report_type: str = ..., write_to_file: bool = ..., file_name: str = ..., append_file: bool = ...) -> StateType | None: ...
 
@@ -82354,7 +82729,7 @@ class inlet_temperature_1(Command):
     boundary_zone: boundary_zone_1
     report_type: report_type_2
     write_to_file: write_to_file_6
-    file_name: file_name_46
+    file_name: file_name_47
     append_file: append_file
     def __call__(self, *, heat_exchanger: str = ..., fluid_zone: str = ..., boundary_zone: str = ..., report_type: str = ..., write_to_file: bool = ..., file_name: str = ..., append_file: bool = ...) -> StateType | None: ...
 
@@ -82369,7 +82744,7 @@ class outlet_temperature(Command):
     boundary_zone: boundary_zone_1
     report_type: report_type_2
     write_to_file: write_to_file_6
-    file_name: file_name_46
+    file_name: file_name_47
     append_file: append_file
     def __call__(self, *, heat_exchanger: str = ..., fluid_zone: str = ..., boundary_zone: str = ..., report_type: str = ..., write_to_file: bool = ..., file_name: str = ..., append_file: bool = ...) -> StateType | None: ...
 
@@ -82384,7 +82759,7 @@ class mass_flow_rate_5(Command):
     boundary_zone: boundary_zone_1
     report_type: report_type_2
     write_to_file: write_to_file_6
-    file_name: file_name_46
+    file_name: file_name_47
     append_file: append_file
     def __call__(self, *, heat_exchanger: str = ..., fluid_zone: str = ..., boundary_zone: str = ..., report_type: str = ..., write_to_file: bool = ..., file_name: str = ..., append_file: bool = ...) -> StateType | None: ...
 
@@ -82399,7 +82774,7 @@ class specific_heat_6(Command):
     boundary_zone: boundary_zone_1
     report_type: report_type_2
     write_to_file: write_to_file_6
-    file_name: file_name_46
+    file_name: file_name_47
     append_file: append_file
     def __call__(self, *, heat_exchanger: str = ..., fluid_zone: str = ..., boundary_zone: str = ..., report_type: str = ..., write_to_file: bool = ..., file_name: str = ..., append_file: bool = ...) -> StateType | None: ...
 
@@ -82500,7 +82875,7 @@ class area_3(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82516,7 +82891,7 @@ class area_weighted_avg(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82532,7 +82907,7 @@ class vector_based_flux(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82548,7 +82923,7 @@ class vector_flux(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82564,7 +82939,7 @@ class vector_weighted_average(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82580,7 +82955,7 @@ class facet_avg(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82596,7 +82971,7 @@ class facet_min(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82612,7 +82987,7 @@ class facet_max(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82628,7 +83003,7 @@ class flow_rate_1(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82644,7 +83019,7 @@ class integral(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82660,7 +83035,7 @@ class mass_flow_rate_6(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82676,7 +83051,7 @@ class mass_weighted_avg(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82692,7 +83067,7 @@ class standard_deviation(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82708,7 +83083,7 @@ class sum(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82724,7 +83099,7 @@ class uniformity_index_area_weighted(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82740,7 +83115,7 @@ class uniformity_index_mass_weighted(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82756,7 +83131,7 @@ class vertex_avg(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82772,7 +83147,7 @@ class vertex_min(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82788,7 +83163,7 @@ class vertex_max(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -82804,7 +83179,7 @@ class volume_flow_rate(Command):
     report_of: report_of
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, surface_names: list[str] = ..., locations: Any = ..., cust_vec_func: str = ..., report_of: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83199,7 +83574,7 @@ class mass_average(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83214,7 +83589,7 @@ class mass_integral(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83229,7 +83604,7 @@ class mass_2(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83244,7 +83619,7 @@ class sum_1(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83259,11 +83634,11 @@ class twopisum(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
-class minimum_11(Command):
+class minimum_13(Command):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -83274,11 +83649,11 @@ class minimum_11(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
-class maximum_10(Command):
+class maximum_12(Command):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -83289,7 +83664,7 @@ class maximum_10(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83304,7 +83679,7 @@ class volume_5(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83319,7 +83694,7 @@ class volume_average(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83334,7 +83709,7 @@ class volume_integral(Command):
     cell_function: cell_function_1
     current_domain: current_domain
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, cell_zones: list[str] = ..., locations: Any = ..., cell_function: str = ..., current_domain: str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83350,8 +83725,8 @@ class volume_integrals(Group):
     mass: mass_2
     sum: sum_1
     twopisum: twopisum
-    minimum: minimum_11
-    maximum: maximum_10
+    minimum: minimum_13
+    maximum: maximum_12
     volume: volume_5
     volume_average: volume_average
     volume_integral: volume_integral
@@ -83696,7 +84071,7 @@ class forces_1(Command):
     pressure_coordinate: pressure_coordinate
     coordinate_value: coordinate_value
     write_to_file: write_to_file_4
-    file_name: file_name_27
+    file_name: file_name_28
     append_data: append_data
     def __call__(self, *, option: str = ..., domain: str = ..., locations: Any = ..., wall_zones: list[str] = ..., direction_vector: list[float | str] = ..., momentum_center: list[float | str] = ..., momentum_axis: list[float | str] = ..., pressure_coordinate: str = ..., coordinate_value: float | str = ..., write_to_file: bool = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -83755,7 +84130,7 @@ class write_to_file_7(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_47(Filename, _OutputFile):
+class file_name_48(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -83768,7 +84143,7 @@ class summary(Command):
     _python_name: str
     argument_names: list[str]
     write_to_file: write_to_file_7
-    file_name: file_name_47
+    file_name: file_name_48
     def __call__(self, *, write_to_file: bool = ..., file_name: str = ...) -> StateType | None: ...
 
 class output_quantity(String, AllowedValuesMixin):
@@ -83803,7 +84178,7 @@ class write_to_file_8(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_48(Filename, _OutputFile):
+class file_name_49(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -83825,7 +84200,7 @@ class vbm_1(Command):
     rotor_name: rotor_name
     scale_output: scale_output
     write_to_file: write_to_file_8
-    file_name: file_name_48
+    file_name: file_name_49
     append: append_1
     def __call__(self, *, output_quantity: str = ..., rotor_name: str = ..., scale_output: bool = ..., write_to_file: bool = ..., file_name: str = ..., append: bool = ...) -> StateType | None: ...
 
@@ -83902,7 +84277,7 @@ class results(Group):
     report: report_2
     _child_aliases: dict
 
-class enabled_84(Boolean):
+class enabled_88(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -84480,7 +84855,7 @@ class evaluate(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_49(Filename, _OutputFile):
+class file_name_50(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -84498,7 +84873,7 @@ class write_to_file_9(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_49
+    file_name: file_name_50
     append_data: append_data_1
     def __call__(self, *, file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -85000,7 +85375,7 @@ class initialize_stabilization(Group):
     strategy: strategy_1
     scheme: scheme_1
 
-class file_name_50(String):
+class file_name_51(String):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85024,7 +85399,7 @@ class autosave(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    file_name: file_name_50
+    file_name: file_name_51
     frequency: frequency_11
     max_files: max_files_1
 
@@ -85166,7 +85541,7 @@ class report_3(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_51(Filename):
+class file_name_52(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85178,7 +85553,7 @@ class write_to_file_10(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_51
+    file_name: file_name_52
     append_data: append_data_1
     def __call__(self, *, file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -85254,7 +85629,7 @@ class output_to_file(Boolean):
     fluent_name: str
     _python_name: str
 
-class file_name_52(Filename):
+class file_name_53(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85273,7 +85648,7 @@ class file_output(Group):
     _python_name: str
     child_names: list[str]
     output_to_file: output_to_file
-    file_name: file_name_52
+    file_name: file_name_53
     overwrite: overwrite_1
 
 class sensitivity_plot(Boolean):
@@ -85442,7 +85817,7 @@ class freeform_scaling_scheme(String, AllowedValuesMixin):
     CONTROL_POINT_SPACING: Final[str] = 'control-point-spacing'
     _allowed_values: list[str]
 
-class file_name_53(Filename):
+class file_name_54(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85454,10 +85829,10 @@ class export_sensitivity(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_53
+    file_name: file_name_54
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
-class file_name_54(Filename):
+class file_name_55(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85469,7 +85844,7 @@ class import_sensitivity(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_54
+    file_name: file_name_55
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class file_list_1(StringList, AllowedValuesMixin):
@@ -85949,7 +86324,7 @@ class symmetric(Boolean):
     fluent_name: str
     _python_name: str
 
-class enabled_85(Boolean):
+class enabled_89(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -85967,7 +86342,7 @@ class custom_plane(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_85
+    enabled: enabled_89
     plane: plane_1
 
 class periodicity_1(Integer):
@@ -86060,7 +86435,7 @@ class axial(Group):
     custom_plane: custom_plane
     periodicity: periodicity_1
 
-class enabled_86(Boolean):
+class enabled_90(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -86192,7 +86567,7 @@ class boundary_continuity(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_86
+    enabled: enabled_90
     definition: definition_4
     continuity_order: continuity_order
     specify_boundary: specify_boundary
@@ -86504,7 +86879,7 @@ class orientation_2(Group):
     display_arrows: display_arrows
     reverse_surfaces: reverse_surfaces
 
-class file_name_55(Filename):
+class file_name_56(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -86516,7 +86891,7 @@ class import_surfaces(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_55
+    file_name: file_name_56
     unit: unit
     def __call__(self, *, file_name: str = ..., unit: str = ...) -> StateType | None: ...
 
@@ -87123,7 +87498,7 @@ class parameters_12(_NamedObjectCommands, NamedObject[parameters_12_item]):
     _python_name: str
     child_object_type: parameters_12_item
 
-class file_name_56(String):
+class file_name_57(String):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -87147,7 +87522,7 @@ class results_1_item(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    file_name: file_name_56
+    file_name: file_name_57
     observable: observable_3
     value: value_40
     weight: weight_7
@@ -87160,7 +87535,7 @@ class results_1(_NamedObjectCommands, NamedObject[results_1_item]):
     _python_name: str
     child_object_type: results_1_item
 
-class file_name_57(Filename):
+class file_name_58(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -87172,11 +87547,11 @@ class expected_changes(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_57
+    file_name: file_name_58
     append_data: append_data_1
     def __call__(self, *, file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
-class file_name_58(Filename):
+class file_name_59(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -87188,7 +87563,7 @@ class optimal_displacements(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_58
+    file_name: file_name_59
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class surfaces_22(StringList, AllowedValuesMixin):
@@ -87197,7 +87572,7 @@ class surfaces_22(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_59(Filename):
+class file_name_60(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -87216,7 +87591,7 @@ class stl_surfaces(Command):
     _python_name: str
     argument_names: list[str]
     surfaces: surfaces_22
-    file_name: file_name_59
+    file_name: file_name_60
     merge_surfaces: merge_surfaces
     def __call__(self, *, surfaces: list[str] = ..., file_name: str = ..., merge_surfaces: bool = ...) -> StateType | None: ...
 
@@ -87369,7 +87744,7 @@ class export_stl(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_59
+    file_name: file_name_60
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class preview_1(Group):
@@ -87415,7 +87790,7 @@ class export_displacements(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_58
+    file_name: file_name_59
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class history(Group):
@@ -88101,7 +88476,7 @@ class training_data_files(StringList, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_60(Filename):
+class file_name_61(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -88113,7 +88488,7 @@ class export_data_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_60
+    file_name: file_name_61
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class import_data(Command):
@@ -88122,7 +88497,7 @@ class import_data(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_60
+    file_name: file_name_61
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class files_1(StringList, AllowedValuesMixin):
@@ -88205,7 +88580,7 @@ class clear_model(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_61(Filename):
+class file_name_62(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -88217,7 +88592,7 @@ class export_model_1(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_61
+    file_name: file_name_62
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class import_model(Command):
@@ -88226,7 +88601,7 @@ class import_model(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_61
+    file_name: file_name_62
     def __call__(self, *, file_name: str = ...) -> StateType | None: ...
 
 class model_prefix(String):
@@ -88385,7 +88760,7 @@ class frequency_13(Integer):
     fluent_name: str
     _python_name: str
 
-class maximum_11(Integer):
+class maximum_13(Integer):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -88398,7 +88773,7 @@ class save_files(Group):
     _python_name: str
     child_names: list[str]
     frequency: frequency_13
-    maximum: maximum_11
+    maximum: maximum_13
 
 class save_optimal(Boolean):
     exposure_level: ExposureLevel
@@ -88427,7 +88802,7 @@ class autosave_1(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    file_name: file_name_51
+    file_name: file_name_52
     save_files: save_files
     save_optimal: save_optimal
     export_stl: export_stl_1
@@ -88649,7 +89024,7 @@ class field_14(String, AllowedValuesMixin):
     fluent_name: str
     _python_name: str
 
-class file_name_62(Filename):
+class file_name_63(Filename):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -88662,7 +89037,7 @@ class export_data_2(Command):
     _python_name: str
     argument_names: list[str]
     field: field_14
-    file_name: file_name_62
+    file_name: file_name_63
     def __call__(self, *, field: str = ..., file_name: str = ...) -> StateType | None: ...
 
 class memory_id(Integer):
@@ -88684,7 +89059,7 @@ class import_data_1(Command):
     _python_name: str
     argument_names: list[str]
     memory_id: memory_id
-    file_name: file_name_62
+    file_name: file_name_63
     ok_to_discard_data: ok_to_discard_data
     def __call__(self, *, memory_id: int = ..., file_name: str = ..., ok_to_discard_data: bool = ...) -> StateType | None: ...
 
@@ -88774,7 +89149,7 @@ class gradient_based(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_84
+    enabled: enabled_88
     observables: observables
     design_tool: design_tool
     optimizer: optimizer
@@ -88790,7 +89165,7 @@ class geometry_14(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_84
+    enabled: enabled_88
     enable: enable_54
     _child_aliases: dict
 
@@ -88801,7 +89176,7 @@ class design(Group):
     _python_name: str
     child_names: list[str]
     command_names: list[str]
-    enabled: enabled_84
+    enabled: enabled_88
     observables: observables
     sensitivity_analysis: sensitivity_analysis
     design_tool: design_tool
@@ -88962,7 +89337,7 @@ class write_to_file_11(Command):
     _python_name: str
     argument_names: list[str]
     param_name: param_name
-    file_name: file_name_49
+    file_name: file_name_50
     append_data: append_data_2
     def __call__(self, *, param_name: str = ..., file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -89040,7 +89415,7 @@ class print_all_to_console(Command):
     _python_name: str
     def __call__(self) -> StateType | None: ...
 
-class file_name_63(Filename, _OutputFile):
+class file_name_64(Filename, _OutputFile):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -89058,7 +89433,7 @@ class write_all_to_file(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    file_name: file_name_63
+    file_name: file_name_64
     append_data: append_data_3
     def __call__(self, *, file_name: str = ..., append_data: bool = ...) -> StateType | None: ...
 
@@ -90300,7 +90675,7 @@ class origin_14(RealList):
     fluent_name: str
     _python_name: str
 
-class enabled_87(Boolean):
+class enabled_91(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -90318,7 +90693,7 @@ class laplace_smoothing(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_87
+    enabled: enabled_91
     set: set_4
 
 class nfaces_as_weights_1(Boolean):
@@ -90908,7 +91283,7 @@ class threshold_8(Real):
     fluent_name: str
     _python_name: str
 
-class mesh_adaption(Group):
+class mesh_adaption_1(Group):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -90925,9 +91300,9 @@ class load_balance(Group):
     child_names: list[str]
     physical_models: physical_models_2
     dynamic_mesh: dynamic_mesh_1
-    mesh_adaption: mesh_adaption
+    mesh_adaption: mesh_adaption_1
 
-class enabled_88(Boolean):
+class enabled_92(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -91067,7 +91442,7 @@ class conjugate_heat_transfer(Group):
     fluent_name: str
     _python_name: str
     child_names: list[str]
-    enabled: enabled_88
+    enabled: enabled_92
     set: set_5
 
 class iter_count_4(Integer):
@@ -91402,7 +91777,7 @@ class timestep_selector(Group):
     last: last
     all: all_1
 
-class enabled_89(Boolean):
+class enabled_93(Boolean):
     exposure_level: ExposureLevel
     _version: str
     fluent_name: str
@@ -91414,7 +91789,7 @@ class enable_55(Command):
     fluent_name: str
     _python_name: str
     argument_names: list[str]
-    enabled: enabled_89
+    enabled: enabled_93
     def __call__(self, *, enabled: bool = ...) -> StateType | None: ...
 
 class display_22(String, AllowedValuesMixin):

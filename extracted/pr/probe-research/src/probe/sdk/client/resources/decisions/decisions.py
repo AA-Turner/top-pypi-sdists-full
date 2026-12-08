@@ -12,10 +12,7 @@ from urllib.parse import quote
 from probe.foundation.compat.compat import StrEnum
 
 from .... import errors
-from ....errors import CapabilityUnavailable
-
-#: The server's 403 code when the team's decisions switch is off (`decisions_customers`).
-DECISIONS_OFF = "decisions_off"
+from ....errors import DECISIONS_OFF, CapabilityUnavailable
 #: The server's caps (422 past them), checked here first so the error names the flag.
 MAX_TITLE_CHARS = 80
 MAX_DETAIL_CHARS = 600

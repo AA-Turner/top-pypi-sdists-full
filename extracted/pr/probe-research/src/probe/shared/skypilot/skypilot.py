@@ -101,7 +101,12 @@ def build_changes(view: TaskView, settings: Settings, api: ProbeApi) -> TaskChan
 
 
 def _link_run(view: TaskView, settings: Settings, api: ProbeApi, envs: dict, secrets: dict) -> None:
-    """Reuse the incoming run, or open one in `PROBE_PROJECT` and give the job its token."""
+    """Reuse the incoming run, or open one in `PROBE_PROJECT` and give the job its token.
+
+    Never a deferred `local:` run while Probe is down (outbox T9.8): the job runs on another machine, which writes
+    only with the run token this policy mints (`mint_token`, Probe's to issue), and its hand-off run waits for that
+    job to attach (`awaiting_attach`). A queued create here would hand the job a run it cannot write to, from an
+    outbox on the API server it never reads. So Probe down still launches the job unlinked (fail open)."""
     run_id = (view.envs.get(RUN_ID_ENV) or "").strip()
     if run_id:
         if not api.is_team_run(run_id):

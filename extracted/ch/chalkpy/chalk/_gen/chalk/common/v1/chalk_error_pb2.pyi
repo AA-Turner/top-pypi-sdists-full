@@ -60,6 +60,18 @@ class ChalkException(_message.Message):
         internal_stacktrace: _Optional[str] = ...,
     ) -> None: ...
 
+class SqlParseLocation(_message.Message):
+    __slots__ = ("line", "column", "byte_offset")
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    COLUMN_FIELD_NUMBER: _ClassVar[int]
+    BYTE_OFFSET_FIELD_NUMBER: _ClassVar[int]
+    line: int
+    column: int
+    byte_offset: int
+    def __init__(
+        self, line: _Optional[int] = ..., column: _Optional[int] = ..., byte_offset: _Optional[int] = ...
+    ) -> None: ...
+
 class ChalkError(_message.Message):
     __slots__ = (
         "code",
@@ -70,6 +82,7 @@ class ChalkError(_message.Message):
         "exception",
         "feature",
         "resolver",
+        "sql_parse_location",
     )
     CODE_FIELD_NUMBER: _ClassVar[int]
     CATEGORY_FIELD_NUMBER: _ClassVar[int]
@@ -79,6 +92,7 @@ class ChalkError(_message.Message):
     EXCEPTION_FIELD_NUMBER: _ClassVar[int]
     FEATURE_FIELD_NUMBER: _ClassVar[int]
     RESOLVER_FIELD_NUMBER: _ClassVar[int]
+    SQL_PARSE_LOCATION_FIELD_NUMBER: _ClassVar[int]
     code: ErrorCode
     category: ErrorCodeCategory
     message: str
@@ -87,6 +101,7 @@ class ChalkError(_message.Message):
     exception: ChalkException
     feature: str
     resolver: str
+    sql_parse_location: SqlParseLocation
     def __init__(
         self,
         code: _Optional[_Union[ErrorCode, str]] = ...,
@@ -97,4 +112,5 @@ class ChalkError(_message.Message):
         exception: _Optional[_Union[ChalkException, _Mapping]] = ...,
         feature: _Optional[str] = ...,
         resolver: _Optional[str] = ...,
+        sql_parse_location: _Optional[_Union[SqlParseLocation, _Mapping]] = ...,
     ) -> None: ...

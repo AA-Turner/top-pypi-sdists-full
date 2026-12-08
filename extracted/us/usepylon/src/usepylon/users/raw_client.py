@@ -289,10 +289,13 @@ class RawUsersClient:
         Field | Allowed operators |
         --- | --- |
         `email` | `equals`, `in`, `not_in` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
         See [Search filters](https://docs.usepylon.com/pylon-docs/developer/api/conventions#search-filters) for filter structure and operator definitions. The table above lists the operators supported by each field.
+
+        Use `updated_at` to filter on the user record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
         **Rate limit:** 120 requests per minute
 
@@ -948,10 +951,13 @@ class AsyncRawUsersClient:
         Field | Allowed operators |
         --- | --- |
         `email` | `equals`, `in`, `not_in` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
         See [Search filters](https://docs.usepylon.com/pylon-docs/developer/api/conventions#search-filters) for filter structure and operator definitions. The table above lists the operators supported by each field.
+
+        Use `updated_at` to filter on the user record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
         **Rate limit:** 120 requests per minute
 

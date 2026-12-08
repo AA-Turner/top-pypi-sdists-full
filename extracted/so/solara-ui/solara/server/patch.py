@@ -1,3 +1,4 @@
+import functools
 import logging
 import os
 import pdb
@@ -6,7 +7,7 @@ import threading
 import traceback
 import warnings
 from pathlib import Path
-from typing import Any, Dict, MutableMapping
+from typing import Any, Dict, MutableMapping, Tuple
 
 import ipykernel.kernelbase
 import IPython.display
@@ -17,7 +18,7 @@ from IPython.core.interactiveshell import InteractiveShell
 import solara
 import solara.util
 
-from . import app, kernel_context, reload, settings
+from . import app, kernel_context, reload, settings, vue_templates
 from .utils import pdb_guard
 
 logger = logging.getLogger("solara.server.patch")
@@ -277,21 +278,115 @@ class context_dict_user(context_dict):
 def _update_templates(path: Path):
     logger.info("Vue file changed: %s", path)
     template_content = path.read_text(encoding="utf-8")
+    abs_path = os.path.abspath(str(path))
     for context in list(kernel_context.contexts.values()):
-        with context:
-            for filepath, widget in context.templates.items():
+        with context.lock, context:
+            for filepath, widget in list(context.templates.items()):
+                if isinstance(filepath, str) and filepath.startswith("solara-style://"):
+                    continue
                 if reload._normalize(filepath) == reload._normalize(path):
-                    widget.template = template_content
+                    vue_templates.update_template(widget, template_content, source_path=abs_path)
+
+
+@functools.lru_cache(maxsize=1024)
+def _read_text_cached(abs_path: str) -> str:
+    with open(abs_path, encoding="utf-8") as f:
+        return f.read()
 
 
 def auto_watch_get_template(get_template):
-    """Wraps get_template and adds a file listener for automatic .vue file reloading"""
+    """Wraps get_template and adds a file listener for automatic .vue file reloading.
 
+    In production mode, reuses the per-kernel Template widget without re-reading
+    the file from disk or registering a watcher, and caches file contents across
+    kernels. When HTTP Vue template delivery is enabled, serves templates via
+    template_url in both production and development modes.
+    """
+    template_mod = sys.modules["ipyvue.Template"]
+    has_source_url = "source_url" in template_mod.Template.class_traits()
+
+    def _is_cacheable_comm(comm) -> bool:
+        # Match ipyvue: a Template backed by DummyComm or a detached comm was never
+        # sent to a frontend widget manager, so don't cache it in template_registry.
+        return comm is not None and type(comm).__name__ != "DummyComm" and (not hasattr(comm, "kernel") or comm.kernel is not None)
+
+    @functools.wraps(get_template)
     def wrapper(abs_path):
-        template = get_template(abs_path)
+        norm_path = os.path.normpath(abs_path)
+        resolved_path = os.path.abspath(norm_path)
+        extra_kwargs: Dict[str, Any] = {}
+        if has_source_url:
+            extra_kwargs["source_url"] = os.path.basename(norm_path)
+
+        if settings.main.mode == "production":
+            template = template_mod.template_registry.get(norm_path)
+            if template is not None and template.comm is not None:
+                return template
+
+            template_text = _read_text_cached(resolved_path)
+            template = vue_templates.create_template(template_text, source_path=resolved_path, **extra_kwargs)
+            if _is_cacheable_comm(template.comm):
+                template_mod.template_registry[norm_path] = template
+            return template
+
+        if vue_templates.is_enabled():
+            with open(norm_path, encoding="utf-8") as f:
+                template_text = f.read()
+            template = template_mod.template_registry.get(norm_path)
+            if template is None or template.comm is None:
+                template = vue_templates.create_template(template_text, source_path=resolved_path, **extra_kwargs)
+                if _is_cacheable_comm(template.comm):
+                    template_mod.template_registry[norm_path] = template
+            else:
+                vue_templates.update_template(template, template_text, source_path=resolved_path)
+        else:
+            template = get_template(abs_path)
+
         with kernel_context.without_context():
             reload.watch_file(abs_path, on_change=_update_templates)
         return template
+
+    return wrapper
+
+
+def cache_register_component_from_file(register_component_from_file):
+    """Wraps ipyvue's register_component_from_file to cache file reads in production
+    and serve components via component_url when HTTP Vue template delivery is enabled."""
+    component_mod_vue = sys.modules["ipyvue.VueComponentRegistry"]
+    has_source_url = "source_url" in component_mod_vue.VueComponent.class_traits()
+
+    @functools.wraps(register_component_from_file)
+    def wrapper(name, file_name, relative_to_file=None):
+        in_production = settings.main.mode == "production"
+        if not in_production and not vue_templates.is_enabled():
+            return register_component_from_file(name, file_name, relative_to_file)
+
+        # for backward compatibility with previous argument arrangement
+        if name is None:
+            name = file_name
+            file_name = relative_to_file
+            relative_to_file = None
+
+        if relative_to_file:
+            file_name = os.path.join(os.path.dirname(relative_to_file), file_name)
+        abs_path = os.path.abspath(file_name)
+        if in_production:
+            content = _read_text_cached(abs_path)
+        else:
+            with open(abs_path, encoding="utf-8") as f:
+                content = f.read()
+        component_mod_vue.vue_component_files[abs_path] = name
+
+        source_url = os.path.basename(abs_path) if has_source_url else None
+        components = component_mod_vue.vue_component_registry
+        comp = components.get(name)
+        if comp is not None and comp.comm is not None:
+            vue_templates.update_component(comp, content, source_path=abs_path, source_url=source_url)
+        else:
+            extra_kwargs: Dict[str, Any] = {}
+            if source_url is not None:
+                extra_kwargs["source_url"] = source_url
+            components[name] = vue_templates.create_component(name, content, source_path=abs_path, **extra_kwargs)
 
     return wrapper
 
@@ -522,6 +617,31 @@ def patch_heavy_imports():
         patch_matplotlib()
 
 
+_StackFrames = Tuple[Tuple[str, int, str], ...]
+
+
+def _capture_stack() -> _StackFrames:
+    """Return the stack of the caller as (filename, lineno, name) tuples, outermost first.
+
+    This is the same stack as `traceback.format_stack()` gives, but it does not read or stat
+    the source files, so it is cheap enough to call on every widget close.
+    Use `_format_stack` to get the text.
+    """
+    frame = sys._getframe(1)
+    frames = []
+    while frame is not None:
+        code = frame.f_code
+        frames.append((code.co_filename, frame.f_lineno, code.co_name))
+        frame = frame.f_back  # type: ignore
+    frames.reverse()
+    return tuple(frames)
+
+
+def _format_stack(frames: _StackFrames) -> str:
+    """Format the result of `_capture_stack` like `"".join(traceback.format_stack())`."""
+    return "".join(traceback.format_list([traceback.FrameSummary(filename, lineno, name) for filename, lineno, name in frames]))
+
+
 def patch():
     global _patched
     global global_widgets_dict
@@ -568,6 +688,11 @@ def patch():
     component_mod_vue = sys.modules["ipyvue.VueComponentRegistry"]
     component_mod_vue.vue_component_registry = context_dict_user("vue_component_registry", component_mod_vue.vue_component_registry)  # type: ignore
     component_mod_vue.vue_component_files = context_dict_user("vue_component_files", component_mod_vue.vue_component_files)  # type: ignore
+    cached_register_component_from_file = cache_register_component_from_file(component_mod_vue.register_component_from_file)
+    component_mod_vue.register_component_from_file = cached_register_component_from_file  # type: ignore
+    template_mod.register_component_from_file = cached_register_component_from_file  # type: ignore
+    if "ipyvue" in sys.modules:
+        sys.modules["ipyvue"].register_component_from_file = cached_register_component_from_file  # type: ignore
 
     if ipywidget_version_major < 8:
         global_widgets_dict = ipywidgets.widget.Widget.widgets
@@ -604,18 +729,23 @@ def patch():
 
     original_close = ipywidgets.widget.Widget.close
     closed_ids = set()
-    closed_stack: Dict[int, str] = {}
+    closed_stack: Dict[int, _StackFrames] = {}
+
+    from ipyvue.ForceLoad import force_load_instance
+    import solara.comm
+
+    DummyComm = solara.comm.DummyComm
 
     def model_id_debug(self: ipywidgets.widgets.widget.Widget):
-        from ipyvue.ForceLoad import force_load_instance
+        comm = self.comm
+        if comm is not None and not isinstance(comm, DummyComm):
+            return comm.comm_id
 
-        import solara.comm
+        if comm is None and id(self) in closed_ids and id(self) in closed_stack:
+            raise RuntimeError(f"Widget {type(self)} has been closed, the stacktrace when the widget was closed is:\n{_format_stack(closed_stack[id(self)])}")
 
-        if self.comm is None and id(self) in closed_ids and id(self) in closed_stack:
-            raise RuntimeError(f"Widget {type(self)} has been closed, the stacktrace when the widget was closed is:\n{closed_stack[id(self)]}")
-
-        if self.comm is None or isinstance(self.comm, solara.comm.DummyComm) and force_load_instance.comm is not self.comm:
-            stack = solara.comm.orphan_comm_stacks.get(self.comm)
+        if comm is None or isinstance(comm, DummyComm) and force_load_instance.comm is not comm:
+            stack = solara.comm.orphan_comm_stacks.get(comm)
             if stack:
                 raise RuntimeError(
                     "Widget has no comm, you are probably using a widget that was created at app startup, the stacktrace when the widget was created is:\n"
@@ -624,7 +754,7 @@ def patch():
             else:
                 raise RuntimeError("Widget has no comm, you are probably using a widget that was closed. The widget is:\n" + repr(self))
 
-        return self.comm.comm_id
+        return comm.comm_id
 
     ipywidgets.widget.Widget.model_id = property(model_id_debug)
 
@@ -632,8 +762,8 @@ def patch():
         # only in development mode, since this leaks memory
         # can be called during shutdown/gc, so we need to check if the module is still there
         if settings and settings.main.mode == "development":
-            stacktrace = "".join(traceback.format_stack())
-            closed_stack[id(self)] = stacktrace
+            # a page can close thousands of widgets, so we only format the stack when we need the text
+            closed_stack[id(self)] = _capture_stack()
             closed_ids.add(id(self))
         original_close(self)
 

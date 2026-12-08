@@ -8,7 +8,7 @@ import contextlib
 import logging
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from probe.analytics import core as core
@@ -100,13 +100,17 @@ class TelemetryContext:
         event: str,
         *,
         identity_mode: str | None = None,
+        on_sent: Callable[[], None] | None = None,
+        event_uuid: str | None = None,
         **props,
     ) -> None:
         """Stamp emit-time truth and enqueue; returns in microseconds.
 
         identity_mode defaults to the config's token presence AT EMIT TIME, so a
         forgotten kwarg never mislabels an authenticated event. Pass it only to pin
-        a mode the caller knows better than the config.
+        a mode the caller knows better than the config. `on_sent` runs on the
+        sender's thread once the batch holding it was taken (`sender.ON_SENT`);
+        `event_uuid` is the entry's own `uuid` (a resend counts once).
         """
         if not self.enabled:
             return
@@ -144,6 +148,10 @@ class TelemetryContext:
             }
             if self.pinned_identity is not None:
                 record["identity"] = self.pinned_identity
+            if on_sent is not None:
+                record[sender.ON_SENT] = on_sent
+            if event_uuid is not None:
+                record["uuid"] = event_uuid
             sender._ensure_sender().put(record)
         except Exception:
             pass  # observability must never become observable

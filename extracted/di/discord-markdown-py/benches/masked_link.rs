@@ -92,6 +92,58 @@ fn scaling(text: String) {
 	run(&text);
 }
 
+// The trailing `)` lets the masked-link precheck pass at each opener. Each failed
+// destination must be rejected without scanning the remaining input.
+#[library_benchmark]
+#[bench::closed_333("[](".repeat(333) + ")")]
+#[bench::closed_666("[](".repeat(666) + ")")]
+#[bench::closed_1333("[](".repeat(1333) + ")")]
+#[bench::open_1333("[](".repeat(1333))]
+fn repeated_openers(text: String) {
+	run(&text);
+}
+
+// A scheme gets every destination past that check, and each one then reads to the end of the
+// input. Only the innermost closes, so the rest must share one scan and never be validated.
+#[library_benchmark]
+#[bench::tel_142("[](tel:".repeat(142) + ")")]
+#[bench::tel_285("[](tel:".repeat(285) + ")")]
+#[bench::tel_571("[](tel:".repeat(571) + ")")]
+fn repeated_scheme_openers(text: String) {
+	run(&text);
+}
+
+// The same nested the other way round: each `[` holds the ones after it, so the innermost
+// destination is tried first and every later one contains the ones already scanned.
+#[library_benchmark]
+#[bench::tel_142("[".repeat(142) + &"](tel:".repeat(142) + ")")]
+#[bench::tel_285("[".repeat(285) + &"](tel:".repeat(285) + ")")]
+#[bench::tel_570("[".repeat(570) + &"](tel:".repeat(570) + ")")]
+fn reverse_nested_scheme_openers(text: String) {
+	run(&text);
+}
+
+// Every `[` is tried as a masked link whose text begins with the bracket pair the next one opens.
+// The pairs are matched once for the whole input, not once per opener.
+#[library_benchmark]
+#[bench::open_1000("[".repeat(990) + "[a](tel:1)")]
+#[bench::open_2000("[".repeat(1_990) + "[a](tel:1)")]
+#[bench::open_4000("[".repeat(3_990) + "[a](tel:1)")]
+#[bench::closed_4000("[".repeat(1_995) + "[a](tel:1)" + &"]".repeat(1_995))]
+fn repeated_text_openers(text: String) {
+	run(&text);
+}
+
+// Every destination closes and then fails validation, so each is validated in turn. This one
+// is still quadratic; fuel is what bounds it.
+#[library_benchmark]
+#[bench::dev_83("[](dev://x/".repeat(83) + &")".repeat(83))]
+#[bench::dev_166("[](dev://x/".repeat(166) + &")".repeat(166))]
+#[bench::dev_333("[](dev://x/".repeat(333) + &")".repeat(333))]
+fn nested_closed_destinations(text: String) {
+	run(&text);
+}
+
 // Content that should not be affected by the guard at all.
 #[library_benchmark]
 #[bench::repeated_links("[Discord](https://discord.com) ".repeat(130))]
@@ -107,7 +159,16 @@ library_benchmark_group!(
 	compare_by_id = true,
 	benchmarks = [guard, no_guard]
 );
-library_benchmark_group!(name = masked_link_scaling, benchmarks = scaling);
+library_benchmark_group!(
+	name = masked_link_scaling,
+	benchmarks = [
+		scaling,
+		repeated_openers,
+		repeated_scheme_openers,
+		reverse_nested_scheme_openers,
+		nested_closed_destinations
+	]
+);
 library_benchmark_group!(name = masked_link_benign, benchmarks = benign);
 main!(
 	library_benchmark_groups = masked_link,

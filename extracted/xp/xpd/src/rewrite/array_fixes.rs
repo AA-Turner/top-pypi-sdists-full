@@ -13,9 +13,11 @@ use super::python_edit::{
     rename_import_alias, replace_literal_ext, single_body_stmt, split_call_args, split_callee,
     stmt_line_range, validate_edits,
 };
-use super::scope::{enclosing_scope, fresh_name, indent_of, replace_ranges, scope_allows_rewrite};
+use super::scope::{
+    enclosing_def_or_class, fresh_name, indent_of, replace_ranges, scope_allows_rewrite,
+};
 use crate::names::{FileIndex, is_bound, is_identifier_named, is_parameter_name, statement_around};
-use crate::syntax::{Node, string_literal};
+use crate::syntax::{Node, python_string_literal};
 use crate::text_edit::Replacement;
 
 /// Rewrites `import numpy as X` to `import numpy as np` and updates non-shadowed references.
@@ -165,24 +167,19 @@ fn parse_range_call<'t>(node: &Node<'t>) -> Option<Vec<Node<'t>>> {
     Some(pos)
 }
 
-fn insert_kwarg_into_call(call: &Node<'_>, source: &str, kv: &str) -> Option<String> {
-    let args = call.field("arguments")?;
-    let close = args.range().end.checked_sub(1)?;
-    if source.as_bytes().get(close) != Some(&b')') {
-        return None;
-    }
-    let has_any = args.named_children().any(|c| c.kind() != "comment");
-    let before = &source[call.range().start..close];
-    let sep = if has_any {
-        if before.trim_end().ends_with(',') {
-            " "
-        } else {
-            ", "
-        }
-    } else {
-        ""
-    };
-    Some(format!("{before}{sep}{kv})"))
+fn insert_kwarg_into_call(
+    call: &Node<'_>,
+    source: &str,
+    name: &str,
+    value: &str,
+) -> Option<String> {
+    let rep = super::call_edit::insert_kwarg(call, source, name, value)?;
+    let call_range = call.range();
+    let mut out = String::with_capacity(call_range.len() + rep.text.len());
+    out.push_str(&source[call_range.start..rep.range.start]);
+    out.push_str(&rep.text);
+    out.push_str(&source[rep.range.end..call_range.end]);
+    Some(out)
 }
 
 fn append_text_with_edits(
@@ -437,7 +434,7 @@ fn axis_reduce_column(
     if sub_edits.windows(2).any(|w| w[0].0.end > w[1].0.start) {
         return None;
     }
-    let with_axis = insert_kwarg_into_call(call, source, "axis=0")?;
+    let with_axis = insert_kwarg_into_call(call, source, "axis", "0")?;
     let base_start = call.range().start;
     let mut adjusted = with_axis;
     for (range, repl) in sub_edits.into_iter().rev() {
@@ -554,7 +551,7 @@ fn axis_reduce_norm(
     if count_identifier_uses(call, idx_var) != sub_edits.len() {
         return None;
     }
-    let with_axis = insert_kwarg_into_call(call, source, "axis=1")?;
+    let with_axis = insert_kwarg_into_call(call, source, "axis", "1")?;
     let base_start = call.range().start;
     let mut adjusted = with_axis;
     sub_edits.sort_by_key(|(r, _)| (r.start, r.end));
@@ -589,7 +586,7 @@ pub(super) fn numpy_file_roundtrip(
         RoundtripFormat::Binary
     };
     let file_text = valid_roundtrip_read_file(read_call, format)?;
-    let scope = enclosing_scope(read_call).unwrap_or_else(|| read_call.root().root());
+    let scope = enclosing_def_or_class(read_call).unwrap_or_else(|| read_call.root().root());
     scope_allows_rewrite(&scope)?;
     let mut edits = Vec::new();
     let mut found_write = false;
@@ -920,7 +917,7 @@ pub(super) fn numpy_random_draw_loop(
     if draw_pos.len() > max_pos || find_kw(&draw_kw, "size").is_some() {
         return None;
     }
-    let sized = insert_kwarg_into_call(draw_call, source, &format!("size={count}"))?;
+    let sized = insert_kwarg_into_call(draw_call, source, "size", &count)?;
     Some(vec![Replacement {
         range: loop_node.range(),
         text: format!("{out_var}.extend({sized}.tolist())"),
@@ -936,7 +933,7 @@ pub(super) fn numpy_rng_in_loop(
     if call.kind() != "call" {
         return None;
     }
-    let scope = enclosing_scope(call).unwrap_or_else(|| call.root().root());
+    let scope = enclosing_def_or_class(call).unwrap_or_else(|| call.root().root());
     scope_allows_rewrite(&scope)?;
     let outermost_loop = call
         .ancestors()
@@ -1589,7 +1586,7 @@ pub(super) fn polars_groupby_join_over(
     let (join_pos, join_kw) = call_args(join_call)?;
     let agg_call = join_pos.first().filter(|n| n.kind() == "call")?;
     if let Some(how) = find_kw(&join_kw, "how")
-        && let Some(val) = string_literal(how)
+        && let Some(val) = python_string_literal(how)
         && !matches!(val.as_str(), "left" | "inner")
     {
         return None;
@@ -1643,6 +1640,114 @@ pub(super) fn polars_groupby_join_over(
     }])
 }
 
+fn polars_created_columns(args: &Node<'_>) -> Option<Vec<String>> {
+    let mut cols = Vec::new();
+    for item in args.named_children().filter(|c| c.kind() != "comment") {
+        if matches!(item.kind().as_ref(), "list_splat" | "dictionary_splat") {
+            return None;
+        }
+        if item.kind() == "keyword_argument" {
+            cols.push(item.field("name")?.text().into_owned());
+            continue;
+        }
+        if item.kind() == "call"
+            && let Some(func) = item.field("function").filter(|f| f.kind() == "attribute")
+            && func.field("attribute").is_some_and(|a| a.text() == "alias")
+            && let Some((pos, _)) = call_args(&item)
+            && let Some(first) = pos.first()
+            && let Some(name) = python_string_literal(first)
+        {
+            cols.push(name);
+            continue;
+        }
+        return None;
+    }
+    Some(cols)
+}
+
+fn polars_args_read_any(args: &Node<'_>, created: &[String]) -> bool {
+    for node in args.dfs() {
+        if matches!(node.kind().as_ref(), "list_splat" | "dictionary_splat") {
+            return true;
+        }
+        if node.kind() == "call"
+            && let Some(func) = node.field("function").filter(|f| f.kind() == "attribute")
+            && func
+                .field("attribute")
+                .is_some_and(|a| matches!(a.text().as_ref(), "all" | "exclude"))
+        {
+            return true;
+        }
+        if node.kind() == "string"
+            && let Some(val) = python_string_literal(&node)
+            && created.iter().any(|c| c == &val)
+        {
+            return true;
+        }
+        if node.kind() == "keyword_argument"
+            && let Some(name) = node.field("name")
+            && created.iter().any(|c| c == name.text().as_ref())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn polars_sequential_with_columns(
+    matched: &NodeMatch<'_, StrDoc<SupportLang>>,
+    source: &str,
+) -> Option<Vec<Replacement>> {
+    let outer: &Node<'_> = matched;
+    if outer.kind() != "call" {
+        return None;
+    }
+    let outer_fn = outer
+        .field("function")
+        .filter(|f| f.kind() == "attribute")?;
+    if outer_fn.field("attribute")?.text() != "with_columns" {
+        return None;
+    }
+    let inner = outer_fn.field("object").filter(|o| o.kind() == "call")?;
+    let inner_fn = inner
+        .field("function")
+        .filter(|f| f.kind() == "attribute")?;
+    if inner_fn.field("attribute")?.text() != "with_columns" {
+        return None;
+    }
+    let receiver = inner_fn.field("object")?;
+    let inner_args = inner.field("arguments")?;
+    let outer_args = outer.field("arguments")?;
+    let created = polars_created_columns(&inner_args)?;
+    if polars_args_read_any(&outer_args, &created) {
+        return None;
+    }
+    let inner_has_kw = inner_args
+        .named_children()
+        .any(|c| c.kind() == "keyword_argument");
+    let outer_has_pos = outer_args
+        .named_children()
+        .any(|c| !matches!(c.kind().as_ref(), "keyword_argument" | "comment"));
+    if inner_has_kw && outer_has_pos {
+        return None;
+    }
+    let one = source
+        .get(inner_args.range().start + 1..inner_args.range().end.checked_sub(1)?)?
+        .trim()
+        .trim_end_matches(',');
+    let two = source
+        .get(outer_args.range().start + 1..outer_args.range().end.checked_sub(1)?)?
+        .trim()
+        .trim_end_matches(',');
+    if one.is_empty() || two.is_empty() {
+        return None;
+    }
+    Some(vec![Replacement {
+        range: outer.range(),
+        text: format!("{}.with_columns({one}, {two})", receiver.text()),
+    }])
+}
+
 fn join_keys_match(gb_pos: &[Node<'_>], on_node: &Node<'_>) -> bool {
     if gb_pos.len() == 1 && gb_pos[0].text() == on_node.text() {
         return true;
@@ -1685,7 +1790,7 @@ pub(super) fn polars_sql_frame_globals(
     }
     let (pos, kw) = call_args(call)?;
     let query_node = pos.first().or_else(|| find_kw(&kw, "query"))?;
-    let sql_text = string_literal(query_node)?;
+    let sql_text = python_string_literal(query_node)?;
     let tables = extract_sql_table_names(&sql_text);
     if tables.is_empty() {
         return None;
@@ -1825,7 +1930,7 @@ pub(super) fn polars_row_iteration(
     }
     let sub = body.field("subscript")?;
     let replacement = if named {
-        string_literal(&sub)?;
+        python_string_literal(&sub)?;
         format!("{df_text}[{}].sum()", sub.text())
     } else {
         if sub.kind() != "integer" {
@@ -1906,7 +2011,7 @@ fn rewrite_interp1d(
     let k_val = match kind_node {
         None => "1".to_owned(),
         Some(node) => {
-            if let Some(s) = string_literal(node) {
+            if let Some(s) = python_string_literal(node) {
                 match s.as_str() {
                     "linear" | "slinear" => "1".to_owned(),
                     "quadratic" => "2".to_owned(),
@@ -2172,7 +2277,7 @@ fn rewrite_paired_splrep(
     }
     let lhs = assign.field("left").filter(|l| l.kind() == "identifier")?;
     let tck_var = lhs.text().into_owned();
-    let scope = enclosing_scope(call).unwrap_or_else(|| call.root().root());
+    let scope = enclosing_def_or_class(call).unwrap_or_else(|| call.root().root());
     scope_allows_rewrite(&scope)?;
     let mut edits = Vec::new();
     let bspl_expr = build_make_splrep_expr(call, source, index, &mut edits)?;
@@ -2445,7 +2550,7 @@ pub(super) fn scipy_solve_in_loop(
     }
     let mat_text = pos[0].text().into_owned();
     let rhs_text = pos[1].text().into_owned();
-    let scope = enclosing_scope(call).unwrap_or_else(|| call.root().root());
+    let scope = enclosing_def_or_class(call).unwrap_or_else(|| call.root().root());
     scope_allows_rewrite(&scope)?;
     let loop_node = call
         .ancestors()
@@ -2701,7 +2806,7 @@ fn stats_axis_in_loop(
     if sub_edits.windows(2).any(|w| w[0].0.end > w[1].0.start) {
         return None;
     }
-    let with_axis = insert_kwarg_into_call(call, source, "axis=0")?;
+    let with_axis = insert_kwarg_into_call(call, source, "axis", "0")?;
     let base_start = call.range().start;
     let mut adjusted = with_axis;
     for (range, repl) in sub_edits.into_iter().rev() {

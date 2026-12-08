@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 class FakeContext:
     def __init__(self) -> None:
+        self.id = id(self)
         self.invalidated = False
         self._on_invalidate: List[Callable[[], None]] = []
 
@@ -27,6 +28,14 @@ class FakeDependencyHandler:
 
     def mount(self, path: str, app: Any, *, name: str) -> None:
         self.mounts.append({"path": path, "app": app, "name": name})
+
+    # Starlette's Router exposes .routes (a list of objects with .name);
+    # mirror it so code that checks for an existing mount works on the fake
+    @property
+    def routes(self) -> List[Any]:
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(name=m["name"]) for m in self.mounts]
 
 
 @dataclass
@@ -63,6 +72,7 @@ class FakeSession:
         self._ended_handlers: List[Callable[[], None]] = []
         self._flush_handlers: List[Callable[[], Any]] = []
         self._flushed_handlers: List[Callable[[], Any]] = []
+        self.custom_messages: List[Tuple[str, Any]] = []
 
         # Used by init_shiny_widget() to embed deps into comm-open metadata.
         self._process_ui_calls: List[Any] = []
@@ -88,9 +98,8 @@ class FakeSession:
     def on_flushed(self, fn: Callable[[], Any]) -> None:
         self._flushed_handlers.append(fn)
 
-    async def send_custom_message(self, msg_type: str, msg_txt: str) -> None:
-        # Unit tests inspect scheduled callbacks; they do not need to execute sends.
-        return None
+    async def send_custom_message(self, msg_type: str, message: Any) -> None:
+        self.custom_messages.append((msg_type, message))
 
     def _process_ui(self, x: Any) -> Dict[str, Any]:
         self._process_ui_calls.append(x)
@@ -186,6 +195,8 @@ class FakeReactive:
 
 
 class FakeWidget:
+    keys: List[str] = []
+
     def __init__(self) -> None:
         self._model_id: Optional[str] = None
         self.comm: Any = None
@@ -199,6 +210,10 @@ class FakeWidget:
         self.calls.append("get_state")
         return {"x": 1}
 
+    @property
+    def model_id(self) -> str:
+        return self.comm.comm_id
+
     def close(self) -> None:
         self.closed = True
         # Mimic ipywidgets behavior: closing clears comm.
@@ -207,6 +222,13 @@ class FakeWidget:
 
     def has_trait(self, name: str) -> bool:
         return name in {"value", "x", "a", "b"}
+
+    # ipywidgets' Widget.send() (a no-op here unless a test gives the widget a
+    # comm with a send())
+    def send(self, content: Any, buffers: Any = None) -> None:
+        self.calls.append(f"send:{content}")
+        if self.comm is not None and hasattr(self.comm, "send"):
+            self.comm.send({"method": "custom", "content": content}, buffers=buffers)
 
     def observe(self, fn: Any, names: Any, type: Any) -> None:
         self.calls.append(f"observe:{names}:{type}")

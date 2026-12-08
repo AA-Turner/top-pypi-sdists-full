@@ -24,10 +24,12 @@
 
 #pragma region Private
 
+// In C, a const variable is not a constant expression, so a file-scope
+// initializer can't use one (MSVC rejects it). Hence the literals.
 static const int64_t seconds_per_minute = 60;
-static const int64_t seconds_per_hour = 60 * 60;
-static const int64_t seconds_per_day = 24 * 60 * 60;
-static const int64_t seconds_per_week = 7 * 24 * 60 * 60;
+static const int64_t seconds_per_hour = 3600;    // 60 * seconds_per_minute
+static const int64_t seconds_per_day = 86400;    // 24 * seconds_per_hour
+static const int64_t seconds_per_week = 604800;  // 7 * seconds_per_day
 static const int64_t days_per_400_years = 365 * 400 + 97;
 static const int64_t days_per_100_years = 365 * 100 + 24;
 static const int64_t days_per_4_years = 365 * 4 + 1;
@@ -40,12 +42,11 @@ static const int64_t absolute_zero_year = -292277022399LL;
 // Offsets to convert between internal and absolute or Unix times.
 // = (absoluteZeroYear - internalYear) * 365.2425 * secondsPerDay
 static const int64_t absolute_to_internal = -9223371966579724800LL;
-static const int64_t internal_to_absolute = 9223371966579724800LL;
+static const int64_t internal_to_absolute = 9223371966579724800LL;  // -absolute_to_internal
 
-static const int64_t unix_to_internal =
-    (1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400) * (24 * 60 * 60LL);
-static const int64_t internal_to_unix =
-    -(1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400) * (24 * 60 * 60LL);
+// = (1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400) * seconds_per_day
+static const int64_t unix_to_internal = 62135596800LL;
+static const int64_t internal_to_unix = -62135596800LL;  // -unix_to_internal
 
 // days_before[m] counts the number of days in a non-leap year
 // before month m begins. There is an entry for m=12, counting
@@ -362,14 +363,7 @@ static Time time_date64(int64_t year,
     return (Time){uint64_to_int64(abs + (uint64_t)absolute_to_internal), (int32_t)nsec64};
 }
 
-Time time_date(int year,
-               int month,
-               int day,
-               int hour,
-               int min,
-               int sec,
-               int nsec,
-               int offset_sec) {
+Time time_date(int year, int month, int day, int hour, int min, int sec, int nsec, int offset_sec) {
     return time_date64(year, month, day, hour, min, sec, nsec, offset_sec);
 }
 
@@ -574,8 +568,8 @@ static int clamp_int(int64_t v) {
 
 // time_tm returns the Time corresponding to the given calendar time at the given timezone offset.
 Time time_tm(struct tm tm, int offset_sec) {
-    return time_date64((int64_t)tm.tm_year + 1900, (int64_t)tm.tm_mon + 1, tm.tm_mday,
-                       tm.tm_hour, tm.tm_min, tm.tm_sec, 0, offset_sec);
+    return time_date64((int64_t)tm.tm_year + 1900, (int64_t)tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+                       tm.tm_min, tm.tm_sec, 0, offset_sec);
 }
 
 // time_to_tm returns t in the given timezone offset as a calendar time.
@@ -675,8 +669,7 @@ Duration time_sub(Time t, Time u) {
     // an out-of-range difference cannot reconstruct t, and the result
     // clamps to MIN/MAX_DURATION.
     uint64_t sec = (uint64_t)t.sec - (uint64_t)u.sec;
-    int64_t d =
-        uint64_to_int64(sec * (uint64_t)Second + (uint64_t)(int64_t)(t.nsec - u.nsec));
+    int64_t d = uint64_to_int64(sec * (uint64_t)Second + (uint64_t)(int64_t)(t.nsec - u.nsec));
     if (time_equal(time_add(u, d), t)) {
         return d;  // d is correct
     }

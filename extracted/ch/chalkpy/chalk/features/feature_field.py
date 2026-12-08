@@ -253,6 +253,7 @@ class Feature(Generic[_TPrim, _TRich]):
         "_encoder",
         "_fqn",
         "_hash",
+        "immutable",
         "_is_feature_time",
         "_is_has_many_subfeature",
         "_join",
@@ -322,6 +323,7 @@ class Feature(Generic[_TPrim, _TRich]):
         owner: str | None = None,
         tags: list[str] | None = None,
         primary: bool | None = None,
+        immutable: bool = False,
         default: _TRich | ellipsis = ...,
         underscore_expression: Underscore | None = None,
         offline_underscore_expression: Underscore | None = None,
@@ -435,6 +437,7 @@ class Feature(Generic[_TPrim, _TRich]):
         self._default: Final = default
         self.tags = tags
         self._primary = primary
+        self.immutable = immutable
         self._primary_feature: Optional[Feature] = None
         self.underscore_expression: Underscore | None = underscore_expression
         self.offline_underscore_expression: Underscore | None = offline_underscore_expression
@@ -1955,6 +1958,7 @@ def feature(
     version: Optional[int] = None,
     default_version: int = 1,
     primary: Optional[bool] = None,
+    immutable: bool = False,
     max_staleness: Optional[Union[ellipsis, Duration]] = ...,
     cache_nulls: Optional[CacheNullsType] = None,
     cache_defaults: Optional[CacheDefaultsType] = None,
@@ -2072,6 +2076,9 @@ def feature(
         "user.score@2"
 
         See more at https://docs.chalk.ai/docs/feature-versions
+    immutable
+        When `True`, declares that this value does not change across versions of the same entity.
+        Chalk may use this invariant to push temporal filters into a versioned source scan.
     default_version
         The default version for a feature. When you reference a
         versioned feature without the `@` operator, you reference
@@ -2320,6 +2327,7 @@ def feature(
             tags=None if tags is None else list(ensure_tuple(tags)),
             description=description,
             primary=primary,
+            immutable=immutable,
             max_staleness=max_staleness,
             cache_strategy=cache_strategy,
             etl_offline_to_online=etl_offline_to_online,

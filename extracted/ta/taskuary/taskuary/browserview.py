@@ -232,8 +232,9 @@ def state(sid: str, fresh: bool = False) -> dict:
     up = bool(port) and _listening(port) and chrome_up(sid)
     # ...AND THE TAB'S OWN ADDRESS OVER THE FILE'S: agent-browser rewrites .target only at its next command, so after an open that errored or
     # never finished it named the page before - a sign-in asked and pinned for the last site, a hand-over named for it (2026-11-18)
-    st = {'open': up, 'url': (up and tab_url(sid)) or last.get('url') or url, 'port': port}
-    _CACHE[sid] = (now, st)
+    # ...read live where asked fresh (an act); a read that may come from his screen takes the tabs last seen - never waiting on a busy Chrome
+    st = {'open': up, 'url': (up and tab_url(sid, live=fresh)) or last.get('url') or url, 'port': port}
+    _CACHE[sid] = (time.time(), st)          # ...as of its answer: a read that took seconds is no stale one on arrival
     return _with_fill(sid, st)
 
 
@@ -414,6 +415,8 @@ def shown_tabs(raw: str, tab: str, ts: list) -> str:
 INPUT = {'input_mouse': 'Input.dispatchMouseEvent', 'input_keyboard': 'Input.dispatchKeyEvent', 'input_touch': 'Input.dispatchTouchEvent'}
 def to_cdp(m: dict) -> tuple | None:
     "A view message as the DevTools call that does it on the tab - agent-browser's stream input is DevTools' own fields, `eventType` its `type`."
+    # ...and his paste as a paste (`input_text`, BrowserPane): the words inserted once, the page's own input event - never keys one by one
+    if isinstance(m, dict) and m.get('type') == 'input_text': return ('Input.insertText', {'text': str(m.get('text') or '')}) if m.get('text') else None
     if not isinstance(m, dict) or m.get('type') not in INPUT: return None
     return INPUT[m['type']], {**{k: v for k, v in m.items() if k not in ('type', 'eventType')}, 'type': m.get('eventType')}
 
@@ -475,8 +478,18 @@ async def _cast(ws, sid: str, tab: str, inbox):
 FOLLOW_EVERY = 1.0
 def pages(sid: str) -> list:
     "Session `sid`'s page targets as its own Chrome lists them - [] when it does not answer."
-    try: return [t for t in _devtools(sid, '/json/list') or [] if t.get('type') == 'page']
+    try: ts = [t for t in _devtools(sid, '/json/list') or [] if t.get('type') == 'page']
     except Exception as e: logger.debug(f'browser {sid}: its tabs could not be listed - {e}'); return []      # ...unread: the callers say so
+    if ts: SEEN_TABS[str(sid)] = (time.time(), ts)
+    return ts
+# ...AND THE TABS LAST SEEN, FOR WHAT HIS SCREEN DRAWS (the owner's live app, 2026-12-07: a sign-in handed to him, and his screen's read of the
+# task asked the agent's busy Chrome for its tabs again and again, 3 s each - 47 s before it said the page was his, the page never shown):
+# a read for the screen never waits on the agent's Chrome; an act reads it live (pages)
+# ...as of when they were seen: a list from before a step was handed over (another run, an earlier browser) never says its tab went
+SEEN_TABS: dict = {}
+def seen_pages(sid: str, since: float = 0) -> list:
+    at, ts = SEEN_TABS.get(str(sid)) or (0, [])
+    return ts if at >= since else []
 
 
 def follow(sid: str, stop, every: float = FOLLOW_EVERY, switch=None) -> None:
@@ -843,10 +856,10 @@ def devtools_url(sid: str) -> str:
     return str((_devtools(sid, '/json/version') or {}).get('webSocketDebuggerUrl') or '')
 
 
-def tab_url(sid: str) -> str:
-    "The address of the tab session `sid` works in (the one agent-browser's .target names), as its own Chrome says it now; '' unknown."
+def tab_url(sid: str, live: bool = True) -> str:
+    "The address of the tab session `sid` works in (the one agent-browser's .target names), as its own Chrome says it now - or as last seen (`live` False); '' unknown."
     tab = active_tab(sid)
-    return next((str(t.get('url') or '') for t in (_devtools(sid, '/json/list') or []) if tab and t.get('id') == tab), '') if tab else ''
+    return next((str(t.get('url') or '') for t in (pages(sid) if live else seen_pages(sid)) if tab and t.get('id') == tab), '') if tab else ''
 
 
 def unstick(sid: str, since: float = None, every: bool = False) -> bool:

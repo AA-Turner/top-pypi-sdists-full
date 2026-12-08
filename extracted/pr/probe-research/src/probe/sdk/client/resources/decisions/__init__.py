@@ -1,7 +1,6 @@
 """decisions: a project's or experiment's recorded choices on a client (`decisions.py`; twin: app/projects/decisions)."""
 
 from .decisions import (
-    DECISIONS_OFF,
     DecidedBy,
     DecisionFieldError,
     DecisionPage,
@@ -15,7 +14,6 @@ from .decisions import (
 )
 
 __all__ = [
-    "DECISIONS_OFF",
     "DecidedBy",
     "DecisionFieldError",
     "DecisionPage",

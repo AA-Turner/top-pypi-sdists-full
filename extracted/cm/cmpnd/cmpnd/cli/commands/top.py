@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ... import _deployments, deployment_runs
+from ... import _deployments, deployment_runs, provider_failures
 from ...deployment_metadata import DeploymentMetadataError
 from .. import api_client, deprecation, label_args, pagination, trace_render
 from . import deployments as deployment_commands
@@ -1486,6 +1486,11 @@ def cmd_run(client: api_client.ApiClient, args: Any) -> None:
         if args.json:
             print(json.dumps({"deployment_run_id": getattr(exc, "_cmpnd_deployment_run_id", None), "error": str(exc)}))
         raise
+
+    # The calls a provider refused or failed, which a program that caught them and went on
+    # gives no other sign of. Stderr, so `--json` keeps stdout to the run itself.
+    for line in provider_failures.failed_call_lines(accepted.get("result")):
+        print(_c(line, "yellow"), file=sys.stderr)
 
     if accepted["status"] == "failed":
         # Human mode names the stored error code, message and provider status on

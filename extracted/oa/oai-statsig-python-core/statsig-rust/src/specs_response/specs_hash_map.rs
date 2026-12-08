@@ -1,6 +1,6 @@
 use std::{
     borrow::{Borrow, Cow},
-    cell::Cell,
+    cell::{Cell, LazyCell},
     sync::Arc,
 };
 
@@ -291,6 +291,7 @@ fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
     raw_values: HashMap<InternedString, R>,
     skip_unhydrated_remote_configs: bool,
 ) -> Result<SpecsHashMap, E> {
+    let strict = crate::specs_response::parse_options::is_strict_full();
     let preserve_session_update_mode = should_preserve_session_update_mode();
     let mut result = SpecsHashMap(HashMap::with_capacity(raw_values.len()));
     for (key, raw_value) in raw_values.into_iter() {
@@ -302,44 +303,57 @@ fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
             return Err(E::custom(UNHYDRATED_JSON_REMOTE_CONFIG_METADATA_MESSAGE));
         }
 
-        let mut preloaded = None;
-        if InternedStore::has_preloaded_mmap_v2() {
-            if let Ok(identity) = SpecIdentity::parse(json_string, preserve_session_update_mode) {
-                preloaded = InternedStore::try_get_preloaded_spec(&key, &identity.entity)
-                    .filter(|spec| {
-                        let view = spec.view();
-                        view.served_version() == identity.served_version
-                            && view.checksum().map(|value| value.as_str())
-                                == identity.checksum.as_deref()
-                    })
-                    .and_then(|spec| {
-                        spec.with_session_update_mode(identity.session_update_mode.as_deref())
-                    });
-                if identity.checksum.is_some() {
-                    if let Some(spec) = preloaded {
-                        result.insert(key, spec);
-                        continue;
-                    }
-                }
-            }
+        if strict {
+            // A checksum hit alone cannot prove the payload actually decodes.
+            let spec = serde_json::from_str(json_string).map_err(E::custom)?;
+            result.insert(key, SpecPointer::from_spec(spec));
+            continue;
         }
 
-        let spec: Spec = match serde_json::from_str(json_string) {
-            Ok(spec) => spec,
-            Err(e) => {
-                log_e!(TAG, "Failed to deserialize spec: {}", e);
-                continue;
-            }
-        };
-
-        // Without a checksum, verify the decoded rules and values before reuse.
-        let pointer = preloaded
-            .filter(|p| p.matches_owned_spec(&spec))
-            .unwrap_or_else(|| SpecPointer::from_spec(spec));
-        result.insert(key, pointer);
+        match decode_inline_spec(&key, json_string, preserve_session_update_mode) {
+            Ok(spec) => result.insert(key, spec),
+            Err(e) => log_e!(TAG, "Failed to deserialize spec: {}", e),
+        }
     }
-
     Ok(result)
+}
+
+fn decode_inline_spec(
+    key: &InternedString,
+    json_string: &str,
+    preserve_session_update_mode: bool,
+) -> serde_json::Result<SpecPointer> {
+    let identity =
+        LazyCell::new(|| SpecIdentity::parse(json_string, preserve_session_update_mode).ok());
+    let preloaded = InternedStore::try_reuse_spec(key, |candidate| {
+        let identity = identity.as_ref()?;
+        if candidate.view().entity().as_str() != identity.entity {
+            return None;
+        }
+        candidate.matching_metadata(
+            identity.checksum.as_deref(),
+            identity.served_version,
+            identity.session_update_mode.as_deref(),
+        )
+    });
+
+    match preloaded {
+        Some(mapped)
+            if identity
+                .as_ref()
+                .and_then(|id| id.checksum.as_deref())
+                .is_some_and(|checksum| !checksum.is_empty()) =>
+        {
+            Ok(mapped)
+        }
+        candidate => {
+            let decoded = serde_json::from_str(json_string)?;
+            // Without a checksum, compare the decoded rules and values before reuse.
+            Ok(candidate
+                .filter(|mapped| mapped.matches_owned_spec(&decoded))
+                .unwrap_or_else(|| SpecPointer::from_spec(decoded)))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -498,6 +512,30 @@ impl SpecPointer {
             *handle = handle.with_live(false);
         }
         self
+    }
+
+    /// A checksum can stay the same when serving metadata changes.
+    /// Callers must also compare content if there is no usable checksum.
+    pub(crate) fn matching_metadata(
+        &self,
+        checksum: Option<&str>,
+        served_version: Option<u32>,
+        session_update_mode: Option<&str>,
+    ) -> Option<Self> {
+        let view = self.view();
+        if view.served_version() != served_version
+            || view.checksum().map(|value| value.as_str()) != checksum
+        {
+            return None;
+        }
+        self.with_session_update_mode(session_update_mode)
+    }
+
+    pub(crate) fn stores_served_version(&self) -> bool {
+        match &self.inner {
+            SpecPointerInner::Mmap(handle) => handle.stores_served_version(),
+            _ => true,
+        }
     }
 
     pub(crate) fn with_session_update_mode(&self, mode: Option<&str>) -> Option<Self> {

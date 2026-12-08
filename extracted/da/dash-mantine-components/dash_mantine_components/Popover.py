@@ -89,6 +89,12 @@ Keyword arguments:
     If set dropdown will not be unmounted from the DOM when it is
     hidden, `display: none` styles will be added instead.
 
+- keepMountedMode (a value equal to: 'activity', 'display-none'; default 'display-none'):
+    Controls how the element is hidden when `keepMounted` is set:
+    `'activity'` – hidden with React 19 `Activity` component,
+    `'display-none'` – hidden with `display: none` default
+    'display-none'.
+
 - loading_state (dict; optional):
     Object that holds the loading state object coming from
     dash-renderer. For use with dash<3.
@@ -387,6 +393,7 @@ Keyword arguments:
         position: typing.Optional[Literal["top", "right", "bottom", "left", "top-end", "top-start", "right-end", "right-start", "bottom-end", "bottom-start", "left-end", "left-start"]] = None,
         offset: typing.Optional[typing.Union[NumberType]] = None,
         keepMounted: typing.Optional[bool] = None,
+        keepMountedMode: typing.Optional[Literal["activity", "display-none"]] = None,
         transitionProps: typing.Optional["TransitionProps"] = None,
         width: typing.Optional[typing.Union[str, NumberType]] = None,
         middlewares: typing.Optional["Middlewares"] = None,
@@ -418,9 +425,9 @@ Keyword arguments:
         loading_state: typing.Optional["LoadingState"] = None,
         **kwargs
     ):
-        self._prop_names = ['children', 'id', 'aria-*', 'arrowOffset', 'arrowPosition', 'arrowRadius', 'arrowSize', 'attributes', 'classNames', 'clickOutsideCapture', 'clickOutsideEvents', 'closeOnClickOutside', 'closeOnEscape', 'data-*', 'disabled', 'floatingStrategy', 'hideDetached', 'keepMounted', 'loading_state', 'middlewares', 'offset', 'opened', 'overlayProps', 'portalProps', 'position', 'preventPositionChangeWhenVisible', 'radius', 'returnFocus', 'shadow', 'styles', 'tabIndex', 'transitionProps', 'trapFocus', 'unstyled', 'variant', 'width', 'withArrow', 'withOverlay', 'withRoles', 'withinPortal', 'zIndex']
+        self._prop_names = ['children', 'id', 'aria-*', 'arrowOffset', 'arrowPosition', 'arrowRadius', 'arrowSize', 'attributes', 'classNames', 'clickOutsideCapture', 'clickOutsideEvents', 'closeOnClickOutside', 'closeOnEscape', 'data-*', 'disabled', 'floatingStrategy', 'hideDetached', 'keepMounted', 'keepMountedMode', 'loading_state', 'middlewares', 'offset', 'opened', 'overlayProps', 'portalProps', 'position', 'preventPositionChangeWhenVisible', 'radius', 'returnFocus', 'shadow', 'styles', 'tabIndex', 'transitionProps', 'trapFocus', 'unstyled', 'variant', 'width', 'withArrow', 'withOverlay', 'withRoles', 'withinPortal', 'zIndex']
         self._valid_wildcard_attributes =            ['data-', 'aria-']
-        self.available_properties = ['children', 'id', 'aria-*', 'arrowOffset', 'arrowPosition', 'arrowRadius', 'arrowSize', 'attributes', 'classNames', 'clickOutsideCapture', 'clickOutsideEvents', 'closeOnClickOutside', 'closeOnEscape', 'data-*', 'disabled', 'floatingStrategy', 'hideDetached', 'keepMounted', 'loading_state', 'middlewares', 'offset', 'opened', 'overlayProps', 'portalProps', 'position', 'preventPositionChangeWhenVisible', 'radius', 'returnFocus', 'shadow', 'styles', 'tabIndex', 'transitionProps', 'trapFocus', 'unstyled', 'variant', 'width', 'withArrow', 'withOverlay', 'withRoles', 'withinPortal', 'zIndex']
+        self.available_properties = ['children', 'id', 'aria-*', 'arrowOffset', 'arrowPosition', 'arrowRadius', 'arrowSize', 'attributes', 'classNames', 'clickOutsideCapture', 'clickOutsideEvents', 'closeOnClickOutside', 'closeOnEscape', 'data-*', 'disabled', 'floatingStrategy', 'hideDetached', 'keepMounted', 'keepMountedMode', 'loading_state', 'middlewares', 'offset', 'opened', 'overlayProps', 'portalProps', 'position', 'preventPositionChangeWhenVisible', 'radius', 'returnFocus', 'shadow', 'styles', 'tabIndex', 'transitionProps', 'trapFocus', 'unstyled', 'variant', 'width', 'withArrow', 'withOverlay', 'withRoles', 'withinPortal', 'zIndex']
         self.available_wildcard_properties =            ['data-', 'aria-']
         _explicit_args = kwargs.pop('_explicit_args')
         _locals = locals()

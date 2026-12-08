@@ -1,7 +1,8 @@
 //! `mars agents` — list and inspect agents from the .mars/ canonical store.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::build::policy::PolicyLayer;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
@@ -61,9 +62,12 @@ struct AgentDetail<'a> {
     selected: Selected,
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
-    /// Effective `cross-family` categories (profile with `[agents.<name>]` overlays applied).
+    /// Effective `cross-family` categories: `[agents.<name>]`, else `[settings]`, else the profile.
     #[serde(rename = "cross-family")]
     cross_family: Vec<String>,
+    /// The layer and file that set `cross-family`; `null` when nothing does.
+    #[serde(rename = "cross-family-decided-by")]
+    cross_family_decided_by: Option<DecidedBy>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -90,6 +94,18 @@ pub struct AgentsArgs {
     /// for agents no installed layer has.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
+
+    /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
+    /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable. Needs `--provided-root`,
+    /// checked by the lookup: clap's `requires` on a global flag refuses valid orders such as
+    /// `agents --provided-root DIR list --exclude-provided NAME`.
+    #[arg(
+        long = "exclude-provided",
+        value_name = "NAME",
+        action = clap::ArgAction::Append,
+        global = true
+    )]
+    pub exclude_provided: Vec<String>,
 
     /// Filter by mode (primary or subagent).
     ///
@@ -274,6 +290,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let mut warnings = Vec::new();
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
@@ -371,6 +388,7 @@ fn run_show(
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let mut warnings = Vec::new();
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
@@ -456,7 +474,15 @@ fn run_show(
         effort.unwrap_or("").to_owned(),
     );
 
-    let cross_family = crate::build::policy::effective_cross_family(&profile, overlay).to_vec();
+    let effective = crate::build::policy::effective_cross_family(&profile, overlay, &config);
+    let cross_family_decided_by = effective.layer.map(|layer| DecidedBy {
+        layer: layer.label(),
+        path: match layer {
+            PolicyLayer::Profile => Some(entry.source_path.clone()),
+            PolicyLayer::Overlay | PolicyLayer::Settings => effective.file.map(Path::to_path_buf),
+        },
+    });
+    let cross_family = effective.categories;
 
     if json {
         output::print_json(&AgentDetail {
@@ -467,6 +493,7 @@ fn run_show(
             selected,
             models,
             cross_family,
+            cross_family_decided_by,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
             approval: &approval,
@@ -489,8 +516,16 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
-        if !cross_family.is_empty() {
-            println!("cross-family: {}", cross_family.join(", "));
+        if let Some(DecidedBy { layer, path }) = &cross_family_decided_by {
+            let categories = if cross_family.is_empty() {
+                "off".to_string()
+            } else {
+                cross_family.join(", ")
+            };
+            let from = path.as_deref().map_or(String::new(), |path| {
+                format!("   [{layer}: {}]", path.display())
+            });
+            println!("cross-family: {categories}{from}");
         }
         print_selected(&selected);
         print_rows(&models);
@@ -595,7 +630,7 @@ pub(super) fn installed_agents(
     config: &EffectiveProjectConfig,
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
-    let roots = ContentRoots::new(&ctx.layout, None, None)?;
+    let roots = ContentRoots::new(&ctx.layout, None, None, &[])?;
     let mut warnings = Vec::new();
     let visible = visible_agents(&roots, config, None, &mut warnings)?;
     output::print_diagnostics(&warnings, false);

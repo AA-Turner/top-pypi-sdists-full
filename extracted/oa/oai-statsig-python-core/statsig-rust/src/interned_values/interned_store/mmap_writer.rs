@@ -4,6 +4,7 @@ use std::{
     io::{self, BufWriter, Write},
     path::Path,
     sync::Arc,
+    time::Duration,
 };
 
 use ahash::AHashSet;
@@ -46,8 +47,11 @@ use crate::{
 
 use super::{
     IMMORTAL_DATA, MmapProjectId, MutableData, TAG, mmap_lock_path_for_sdk_key,
-    mmap_manifest::write_mmap_manifest_with_remote_values, mmap_manifest_path_for_sdk_key,
-    mmap_v2_path_for_sdk_key, take_mutable_data,
+    mmap_manifest::{
+        direct::{self, StagedArchive},
+        retire_v2_files, stage_mmap_manifest,
+    },
+    mmap_manifest_path_for_sdk_key, mmap_v2_path_for_sdk_key, take_mutable_data,
 };
 
 const MMAP_WRITE_BUFFER_CAPACITY: usize = 1024 * 1024;
@@ -58,18 +62,58 @@ const MMAP_WRITE_BUFFER_CAPACITY: usize = 1024 * 1024;
 // work to one async runtime worker.
 static MMAP_GRAPH_WRITE_LOCK: Mutex<()> = Mutex::const_new(());
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WriteFormats {
+    V2,
+    Dual,
+    V3,
+}
+
+impl WriteFormats {
+    pub(super) fn from_env() -> Result<Self, StatsigErr> {
+        let v3 = std::env::var_os("STATSIG_ENABLE_MMAP_V3_WRITE").as_deref() == Some("1".as_ref());
+        let disable_v2 =
+            std::env::var_os("STATSIG_DISABLE_MMAP_V2_WRITE").as_deref() == Some("1".as_ref());
+        match (v3, disable_v2) {
+            (false, false) => Ok(Self::V2),
+            (true, false) => Ok(Self::Dual),
+            (true, true) => Ok(Self::V3),
+            (false, true) => Err(StatsigErr::InvalidOperation(
+                "STATSIG_DISABLE_MMAP_V2_WRITE=1 requires STATSIG_ENABLE_MMAP_V3_WRITE=1".into(),
+            )),
+        }
+    }
+
+    pub(super) fn writes_v3(self) -> bool {
+        self != Self::V2
+    }
+}
+
 pub(super) async fn fetch_and_write_mmap(
     sdk_key: &str,
     options: Option<&StatsigOptions>,
     previous: Option<&MmapSyncCursor>,
+    formats: WriteFormats,
 ) -> Result<MmapWriteOutcome, StatsigErr> {
+    let direct = formats.writes_v3();
+    if direct && (super::mmap_reader::is_installed() || IMMORTAL_DATA.get().is_some()) {
+        return Err(StatsigErr::InvalidOperation(
+            "Publish an evaluator mmap from a dedicated writer process without an interned preload"
+                .into(),
+        ));
+    }
+    let specs_url = options.and_then(|o| o.specs_url.as_deref());
+    let project = MmapProjectId::for_sdk_key(sdk_key);
     let result = {
         // Hold the cross-process per-key lock from fetch through publication so
         // a delayed response cannot overwrite a newer generation.
         let _key_lock = acquire_mmap_write_lock(&mmap_lock_path_for_sdk_key(sdk_key)).await?;
+        // A cursor describes source data, not the set of archives committed for it.
+        // Fetch a full snapshot on a format change, even at the same source generation.
+        let plan = direct::conditional_fetch(sdk_key, specs_url, formats, previous)?;
         let adapter = StatsigHttpSpecsAdapter::new(sdk_key, options, None);
         let mut specs_info = SpecsInfo::empty();
-        if let Some(previous) = previous {
+        if let Some(previous) = &plan.cursor {
             specs_info.lcut = Some(previous.lcut);
             specs_info.checksum = previous.checksum.clone();
         }
@@ -81,24 +125,77 @@ pub(super) async fn fetch_and_write_mmap(
             return Ok(MmapWriteOutcome::NoUpdate);
         }
 
-        let project = MmapProjectId::for_sdk_key(sdk_key);
+        if direct && response.data.get_header_ref("x-deltas-used").is_some() {
+            return Err(StatsigErr::InvalidOperation(
+                "An evaluator mmap requires a full config response".into(),
+            ));
+        }
         let _graph_lock = MMAP_GRAPH_WRITE_LOCK.lock().await;
+        // V2 graph construction consumes the intern tables. V3-only writes
+        // must discard their weak entries too, including on error or cancellation.
+        let _clear = direct.then(|| ClearWriterInterns);
         match hydrate_and_resolve_mmap_response(
             adapter,
             response.data,
             &response.request_url,
             project,
-            previous,
+            plan.cursor.as_ref(),
+            direct,
         )
         .await?
         {
-            Some((resolved, verified)) => write_mmap_artifact(resolved, verified, sdk_key, project),
+            Some((resolved, verified)) => {
+                if resolved.cursor.lcut < plan.floor {
+                    drop((resolved, verified));
+                    if !direct {
+                        // A V2 writer can coexist with an SDK. Retain its live handles.
+                        super::MUTABLE_STRINGS.sweep_dead();
+                        super::MUTABLE_RETURNABLES.sweep_dead();
+                        super::MUTABLE_EVALUATOR_VALUES.sweep_dead();
+                    }
+                    if plan.cursor.is_some() {
+                        return Ok(MmapWriteOutcome::NoUpdate);
+                    }
+                    return Err(StatsigErr::InvalidOperation(
+                        "Cannot publish an older config generation".into(),
+                    ));
+                }
+                let archive = if direct {
+                    Some(StagedArchive::new(
+                        &resolved.specs,
+                        &verified,
+                        sdk_key,
+                        specs_url,
+                    )?)
+                } else {
+                    None
+                };
+                write_mmap_artifact(
+                    resolved,
+                    verified,
+                    sdk_key,
+                    project,
+                    archive,
+                    plan.previous_v3,
+                    formats,
+                )
+            }
             None => Ok(MmapWriteOutcome::NoUpdate),
         }
     };
     // Trim only after successful response resolution and after dropping both locks.
     try_release_unused_heap_memory();
     result
+}
+
+struct ClearWriterInterns;
+
+impl Drop for ClearWriterInterns {
+    fn drop(&mut self) {
+        *super::MUTABLE_STRINGS.table.write() = Default::default();
+        *super::MUTABLE_RETURNABLES.table.write() = Default::default();
+        *super::MUTABLE_EVALUATOR_VALUES.table.write() = Default::default();
+    }
 }
 
 // Own the source response and adapter so both are dropped before archive construction.
@@ -108,10 +205,16 @@ async fn hydrate_and_resolve_mmap_response(
     source_url: &str,
     project: MmapProjectId,
     previous: Option<&MmapSyncCursor>,
+    direct: bool,
 ) -> Result<Option<(MmapResolvedUpdate, VerifiedRemoteConfigValues)>, StatsigErr> {
+    let parse_options = if direct {
+        SpecsResponseParseOptions::for_full_snapshot()
+    } else {
+        SpecsResponseParseOptions::preserving_session_update_mode()
+    };
     let hydration_options = StoreHydrationOptions::new(source_url, project)
-        .with_session_update_mode(true)
-        .with_sync_trigger(Some(SpecsSyncTrigger::Manual));
+        .with_sync_trigger(Some(SpecsSyncTrigger::Manual))
+        .with_parse_options(parse_options);
     let (specs, verified) = if is_compressed_protobuf_response(&data) {
         hydrate_protobuf_mmap_response(&adapter, &mut data, hydration_options).await?
     } else {
@@ -125,11 +228,14 @@ async fn hydrate_and_resolve_mmap_response(
             )
             .await?;
         let Some(hydrated) = hydrated else {
-            let parse_options = SpecsResponseParseOptions::preserving_session_update_mode();
-            return Ok(with_parse_options(parse_options, || {
-                resolve_json_response(&mut data, previous)
-            })?
-            .map(|resolved| (resolved, VerifiedRemoteConfigValues::new())));
+            let mut parse =
+                || with_parse_options(parse_options, || resolve_json_response(&mut data, previous));
+            let resolved = if direct {
+                super::InternedStore::with_mmap_project(project, parse)
+            } else {
+                parse()
+            }?;
+            return Ok(resolved.map(|resolved| (resolved, VerifiedRemoteConfigValues::new())));
         };
         (*hydrated.values, hydrated.verified_remote_values)
     };
@@ -170,22 +276,45 @@ fn write_mmap_artifact(
     verified: VerifiedRemoteConfigValues,
     sdk_key: &str,
     project: MmapProjectId,
+    archive: Option<StagedArchive>,
+    previous_v3: Option<direct::ArchiveSlot>,
+    formats: WriteFormats,
 ) -> Result<MmapWriteOutcome, StatsigErr> {
-    let proofs = mmap_remote_value_proofs(&specs, verified);
-    let mmap_v2 = mutable_to_mmap_data_v2(vec![specs])?;
-    let proofs = proofs_referenced_by_archive(proofs, &mmap_v2);
     let path = mmap_v2_path_for_sdk_key(sdk_key);
-    let (file, bytes_written) = serialize_mmap_to_temp_file(mmap_v2, &path, |data, file| {
-        serialize_mmap_v2_data(data, file)
-    })?;
-    let file = commit_mmap_temp_file(file, &path)?;
-    write_mmap_manifest_with_remote_values(
-        &mmap_manifest_path_for_sdk_key(sdk_key),
-        &file,
-        project,
-        proofs,
-    )?;
-    log_d!(TAG, "Wrote {bytes_written} bytes to {}", path.display());
+    let manifest_path = mmap_manifest_path_for_sdk_key(sdk_key);
+    if formats == WriteFormats::V3 {
+        // Commit the V3 reference before unlinking previously published V2 files.
+        stage_mmap_manifest(
+            &manifest_path,
+            None,
+            project,
+            archive,
+            previous_v3,
+            Some(cursor.lcut),
+        )?
+        .commit(&manifest_path)?;
+        retire_v2_files(sdk_key, &path, &manifest_path);
+    } else {
+        let proofs = mmap_remote_value_proofs(&specs, verified);
+        let mmap_v2 = mutable_to_mmap_data_v2(vec![specs])?;
+        let proofs = proofs_referenced_by_archive(proofs, &mmap_v2);
+        let (file, bytes_written) = serialize_mmap_to_temp_file(mmap_v2, &path, |data, file| {
+            serialize_mmap_v2_data(data, file)
+        })?;
+        // The V2 identity survives rename. Stage the manifest while the previous
+        // V2 still occupies its final path, then commit the manifest last.
+        let manifest = stage_mmap_manifest(
+            &manifest_path,
+            Some((file.as_file(), proofs)),
+            project,
+            archive,
+            previous_v3,
+            Some(cursor.lcut),
+        )?;
+        commit_mmap_temp_file(file, &path)?;
+        manifest.commit(&manifest_path)?;
+        log_d!(TAG, "Wrote {bytes_written} bytes to {}", path.display());
+    }
     Ok(MmapWriteOutcome::Published(cursor))
 }
 
@@ -246,6 +375,13 @@ fn serialize_mmap_to_temp_file(
 ) -> Result<(tempfile::NamedTempFile, usize), StatsigErr> {
     let mut file = new_mmap_temp_file(path)?;
     let bytes_written = serialize(&mmap_data, file.as_file_mut())?;
+    #[cfg(unix)]
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o644))
+        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
+    file.as_file()
+        .sync_all()
+        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
     Ok((file, bytes_written))
 }
 
@@ -259,38 +395,41 @@ fn new_mmap_temp_file(path: &Path) -> Result<tempfile::NamedTempFile, StatsigErr
 }
 
 fn commit_mmap_temp_file(file: tempfile::NamedTempFile, path: &Path) -> Result<File, StatsigErr> {
-    #[cfg(unix)]
-    file.as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o644))
-        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    file.as_file()
-        .sync_all()
-        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
     file.persist(path)
         .map_err(|error| StatsigErr::FileError(error.error.to_string()))
 }
 
 async fn acquire_mmap_write_lock(path: &Path) -> Result<File, StatsigErr> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || acquire_mmap_write_lock_blocking(&path))
+    let file = tokio::task::spawn_blocking(move || open_mmap_lock_file(&path))
         .await
-        .map_err(|error| StatsigErr::LockFailure(error.to_string()))?
+        .map_err(|error| StatsigErr::LockFailure(error.to_string()))??;
+    // Runtime shutdown before fork must be able to cancel a contended publisher.
+    loop {
+        match fs4::FileExt::try_lock(&file) {
+            Ok(()) => return Ok(file),
+            Err(fs4::TryLockError::WouldBlock) => {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(fs4::TryLockError::Error(error)) => {
+                return Err(StatsigErr::LockFailure(error.to_string()));
+            }
+        }
+    }
 }
 
-fn acquire_mmap_write_lock_blocking(path: &Path) -> Result<File, StatsigErr> {
+fn open_mmap_lock_file(path: &Path) -> Result<File, StatsigErr> {
     let parent = path
         .parent()
         .ok_or_else(|| StatsigErr::FileError("Mmap lock path has no parent".to_string()))?;
     create_dir_all(parent).map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    fs4::FileExt::lock(&file).map_err(|error| StatsigErr::LockFailure(error.to_string()))?;
-    Ok(file)
+        .map_err(|error| StatsigErr::FileError(error.to_string()))
 }
 
 fn serialize_mmap_v2_data<W: Write>(

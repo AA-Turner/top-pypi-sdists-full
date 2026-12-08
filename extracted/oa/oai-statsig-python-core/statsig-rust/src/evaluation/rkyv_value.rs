@@ -425,6 +425,16 @@ impl serde::Serialize for ArchivedRkyvValue {
     }
 }
 
+pub(super) fn archived_object_eq(
+    owned: &HashMap<String, RkyvValue>,
+    archived: &rkyv::Archived<HashMap<String, RkyvValue>>,
+) -> bool {
+    owned.len() == archived.len()
+        && archived
+            .iter()
+            .all(|(key, value)| owned.get(key.as_str()).is_some_and(|v| v == value))
+}
+
 impl PartialEq<ArchivedRkyvValue> for RkyvValue {
     fn eq(&self, other: &ArchivedRkyvValue) -> bool {
         match (self, other) {
@@ -435,11 +445,7 @@ impl PartialEq<ArchivedRkyvValue> for RkyvValue {
             (RkyvValue::Array(a), ArchivedRkyvValue::Array(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a == b)
             }
-            (RkyvValue::Object(a), ArchivedRkyvValue::Object(b)) => {
-                a.len() == b.len()
-                    && b.iter()
-                        .all(|(key, value)| a.get(key.as_str()).is_some_and(|v| v == value))
-            }
+            (RkyvValue::Object(a), ArchivedRkyvValue::Object(b)) => archived_object_eq(a, b),
             _ => false,
         }
     }

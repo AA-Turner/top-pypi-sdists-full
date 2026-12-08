@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: newton-usd-schemas
-Version: 0.8.0
+Version: 0.9.0
 Summary: OpenUSD schema definitions for the Newton physics engine
 Project-URL: Homepage, https://github.com/newton-physics/newton-usd-schemas
 Project-URL: Repository, https://github.com/newton-physics/newton-usd-schemas
@@ -14,6 +14,8 @@ Requires-Dist: usd-core>=25.5; (python_version < '3.14') and extra == 'usd'
 Requires-Dist: usd-core>=26.11; (python_version >= '3.14') and extra == 'usd'
 Provides-Extra: usdex
 Requires-Dist: usd-exchange>=3.0.1; extra == 'usdex'
+Provides-Extra: validation
+Requires-Dist: usd-validate>=1.24; extra == 'validation'
 Description-Content-Type: text/markdown
 
 # newton-usd-schemas
@@ -64,7 +66,7 @@ Once a USD layer is authored to storage, it can be loaded into a Newton runtime 
 
 # Validation
 
-Some of the Newton USD schemas have automated validation, which can be run with OpenUSD's [UsdValidation](https://openusd.org/release/api/usd_validation_page_front.html) framework. Validation checks that content meets the requirements of the Newton USD schemas, not that it simulates accurately. More of the schemas will gain validation as they evolve.
+Some of the Newton USD schemas have automated validation, which can be run with OpenUSD's [UsdValidation](https://openusd.org/release/api/usd_validation_page_front.html) framework, or as [usd-validate](https://github.com/NVIDIA-Omniverse/usd-validate) rules via the `validation` extra. Validation checks that content meets the requirements of the Newton USD schemas, not that it simulates accurately. More of the schemas will gain validation as they evolve.
 
 See [Validation](https://github.com/newton-physics/newton-usd-schemas/blob/main/docs/validation.md) for how to validate content.
 

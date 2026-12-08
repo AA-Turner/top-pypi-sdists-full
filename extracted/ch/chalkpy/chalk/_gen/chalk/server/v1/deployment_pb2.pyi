@@ -156,6 +156,7 @@ class Deployment(_message.Message):
         "resolved_base_image_tag",
         "source_code_hash",
         "prebuilt_engine_image",
+        "status_message",
     )
     class BuildOptionsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -205,6 +206,7 @@ class Deployment(_message.Message):
     RESOLVED_BASE_IMAGE_TAG_FIELD_NUMBER: _ClassVar[int]
     SOURCE_CODE_HASH_FIELD_NUMBER: _ClassVar[int]
     PREBUILT_ENGINE_IMAGE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_MESSAGE_FIELD_NUMBER: _ClassVar[int]
     id: str
     environment_id: str
     status: DeploymentStatus
@@ -245,6 +247,7 @@ class Deployment(_message.Message):
     resolved_base_image_tag: str
     source_code_hash: str
     prebuilt_engine_image: str
+    status_message: str
     def __init__(
         self,
         id: _Optional[str] = ...,
@@ -287,4 +290,5 @@ class Deployment(_message.Message):
         resolved_base_image_tag: _Optional[str] = ...,
         source_code_hash: _Optional[str] = ...,
         prebuilt_engine_image: _Optional[str] = ...,
+        status_message: _Optional[str] = ...,
     ) -> None: ...

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import atexit
 from collections import deque
-import json
 import os
 import threading
 import time
@@ -333,13 +332,11 @@ def flush_journal(*, deadline: float | None = None, wait: bool = True, warn: boo
 
 
 
-# -- the append backlog (B-3) ----------------------------------------------------------------------------------------
-#: Bytes of op JSON held before a write is dropped as before: counted, and a capture gap once the lock frees.
-BACKLOG_MAX_BYTES = 64 * 1024 * 1024
+# -- the append backlog (B-3, T20) -----------------------------------------------------------------------------------
 #: How long a process exit waits for the backlog when `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` sets no bound.
 _EXIT_WAIT_SECONDS = 5.0
-#: Said for each write a close or exit gave up on (its drop count and capture gap).
-RELEASED_REASON = "dropped: the outbox's append lock stayed busy until this process closed, so the write was NOT queued"
+#: A spilled write the queue could not take for a reason other than the lock (a full disk) is tried again after this.
+_RETRY_PAUSE_S = 1.0
 
 _BACKLOGS: dict[str, AppendBacklog] = {}
 _REGISTRY_LOCK = threading.Lock()
@@ -347,94 +344,92 @@ _appender = threading.local()
 
 
 class _HeldWrite:
-    """One write waiting for the lock; ``is_attempting`` while the appending thread waits for the lock with it."""
+    """One write waiting for the lock, on disk at ``path`` (its spill file)."""
 
-    __slots__ = ("journal", "op", "size", "on_late_drop", "is_attempting")
+    __slots__ = ("journal", "path", "on_late_drop")
 
-    def __init__(self, journal: Any, op: dict, size: int, on_late_drop: Callable[[BaseException], None] | None):
-        self.journal, self.op, self.size, self.on_late_drop = journal, op, size, on_late_drop
-        self.is_attempting = False
+    def __init__(self, journal: Any, path: Any, on_late_drop: Callable[[BaseException], None] | None):
+        self.journal, self.path, self.on_late_drop = journal, path, on_late_drop
 
 
 class AppendBacklog:
-    """Writes waiting for one outbox's append lock, oldest first. A write is removed only once on disk, so while
-    any waits every later write of this process waits behind it (`is_holding`) and the order holds. It lives in
-    memory: a close or exit that cannot wait gives up on the rest, counted (`release_waiting`), never silently."""
+    """Writes waiting for one outbox's append lock, oldest first. Each is spilled to disk (`SpillFolder`) before
+    `log()` returns, so a killed process, a close or an exit loses none: what this process does not land, a drain
+    lands once the process is gone (`move_orphans`). A write leaves the line only once in the queue, so every later
+    write of this process waits behind it (`is_holding`) and the order holds (T20)."""
 
     def __init__(self) -> None:
         self._items: deque[_HeldWrite] = deque()
-        self._bytes = 0
-        #: Writes refused past the cap, each recorded as a capture gap once the lock is free.
-        self._overflowed = 0
+        self._spill: SpillFolder | None = None
         self._changed = threading.Condition()
         self._thread: threading.Thread | None = None
+        #: The process this backlog belongs to: a forked child inherits its exit callback, never its thread.
+        self._pid = os.getpid()
+        #: Landing kept failing (a disk still full): the held writes are a drain's too, and nothing waits on them;
+        #: later writes still line up behind them (`_hand_over`).
+        self._is_handed_over = False
+
+    def count_held(self) -> int:
+        return len(self._items)
 
     def is_holding(self) -> bool:
         return bool(self._items)
 
-    def hold(self, journal: Any, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> bool:
-        """Hold ``op`` for the appending thread; False past `BACKLOG_MAX_BYTES` (the caller drops it).
-        ``on_late_drop(exc)``: told when the write is lost later (a full disk, a close that gave up on it)."""
-        size = len(json.dumps(op, separators=(",", ":"), default=str))
+    def hold(self, journal: Any, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> None:
+        """Spill ``op`` (durable before this returns) and line it up for the appending thread. Raises OSError when it
+        cannot be written (a full disk: the caller counts the drop). ``on_late_drop(exc)``: told when the write is
+        refused later (an outbox full when it lands)."""
         with self._changed:
-            if self._bytes + size > BACKLOG_MAX_BYTES:
-                self._overflowed += 1
-                return False
-            self._items.append(_HeldWrite(journal, op, size, on_late_drop))
-            self._bytes += size
+            if self._spill is None:
+                self._spill = SpillFolder(journal.dir)
+            try:
+                path = self._spill.write(op)
+            except FileNotFoundError:  # its folder is gone (a queue pruned while idle): a new one, once
+                self._spill.release()
+                self._spill = SpillFolder(journal.dir)
+                path = self._spill.write(op)
+            self._items.append(_HeldWrite(journal, path, on_late_drop))
             if self._thread is None:
                 self._start()
             self._changed.notify_all()
-        return True
 
     def wait_until_empty(self, deadline: float | None = None) -> bool:
-        """Wait until every held write is on disk, at most until ``deadline`` (monotonic); True when it is."""
-        if not self._items or getattr(_appender, "active", False):
+        """Wait until every held write is in the queue, at most until ``deadline`` (monotonic); True when it is. A
+        backlog handed over to the drains (`_hand_over`) is waited on no longer: False at once."""
+        if not self._items or getattr(_appender, "active", False) or self._is_handed_over:
             return not self._items
         left = None if deadline is None else deadline - time.monotonic()
         # Bounded even for the lock: a signal may have stopped its holder mid-`hold`.
         if not self._changed.acquire(timeout=-1 if left is None else max(0.0, left)):
             return False
         try:
-            while self._items:
+            while self._items and not self._is_handed_over:
                 left = None if deadline is None else deadline - time.monotonic()
                 if left is not None and left <= 0:
                     return False
                 self._changed.wait(left)
-            return True
+            return not self._items
         finally:
             self._changed.release()
 
-    def release_waiting(self, deadline: float | None, *, attempt_seconds: float) -> int:
-        """Wait for the held writes until ``deadline``, then give up on the rest: each is counted as a drop
-        (``on_late_drop``, one capture gap) and the count returned. A write mid-attempt gets ``attempt_seconds``
-        (its bound) and a second more to land first. For a close or exit only: a running process keeps its backlog."""
+    def release_waiting(self, deadline: float | None) -> int:
+        """A close or exit: wait for the held writes until ``deadline``, then give their spill folder up, so a drain
+        may land the rest; returns how many are left there. None is dropped, and this process keeps landing them."""
+        if os.getpid() != self._pid:
+            return 0  # a forked child's copy: the parent owns these writes and their thread
         if self.wait_until_empty(deadline) or getattr(_appender, "active", False):
             return 0
-        released: list[_HeldWrite] = []
-        give_up_at = time.monotonic() + attempt_seconds + 1.0
-        with self._changed:
-            while self._items:
-                for held in [held for held in self._items if not held.is_attempting]:
-                    self._items.remove(held)
-                    self._bytes -= held.size
-                    released.append(held)
-                left = give_up_at - time.monotonic()
-                if not self._items or left <= 0:
-                    break
-                self._changed.wait(left)  # the attempt ends on disk or back to waiting
-            # Still mid-attempt past its bound: reported as NOT queued all the same, never a silent loss.
-            released.extend(self._items)
-            self._items.clear()
-            self._bytes = 0
-            self._changed.notify_all()
-        for held in released:
-            exc = AppendLockBusy(held.journal.append_lock, 0, RELEASED_REASON)
-            exc.gap_recorded = True  # one gap for the batch, below
-            _report_drop(held.journal, held.op, exc, held.on_late_drop)
-        if released:
-            _record_gap(released[0].journal, f"{len(released)} write(s) {RELEASED_REASON}")
-        return len(released)
+        left_s = 0.0 if deadline is None else deadline - time.monotonic()
+        if not self._changed.acquire(timeout=max(0.1, left_s)):  # a stalled spill write holds it: exit anyway
+            return len(self._items)
+        try:
+            left = len(self._items)
+            if self._spill is not None:
+                self._spill.release()
+                self._spill = None  # a later write of this process starts a new folder, behind these in line
+        finally:
+            self._changed.release()
+        return left
 
     def _start(self) -> None:
         atexit.register(self._release_at_exit)
@@ -443,37 +438,67 @@ class AppendBacklog:
 
     def _run_appends(self) -> None:
         _appender.active = True
+        failing_since: float | None = None
         while True:
             with self._changed:
                 while not self._items:
                     self._changed.wait()
                 held = self._items[0]
-                held.is_attempting = True
             is_done = True
             try:
-                # Bounded, so a close can give up on the writes behind this one (`release_waiting`).
-                held.journal._append(held.op, sync=SYNC_FILE, should_bound_lock=True)
+                # Bounded, so a busy lock costs this thread a retry, never a close its wait.
+                move_spilled(held.journal, held.path, should_bound_lock=True)
             except AppendLockBusy:
-                is_done = False  # still busy: tried again next turn, unless a close gave up on it meanwhile
-            except BaseException as exc:  # noqa: BLE001 -- dropped as an append failing now would be
-                _report_drop(held.journal, held.op, exc, held.on_late_drop)
-            overflowed = 0
+                is_done = False  # still busy: tried again next turn
+            except AlreadyLanded:
+                pass  # a drain landed it after a close gave the folder up
+            except OSError as exc:  # a full disk, EIO, a full outbox: the spilled write stays, tried again
+                is_done = False
+                failing_since = failing_since or time.monotonic()
+                if not self._is_handed_over and time.monotonic() - failing_since >= get_lock_wait_seconds():
+                    self._hand_over(exc)
+                with self._changed:
+                    self._changed.wait(_RETRY_PAUSE_S)
+                continue
+            except BaseException as exc:  # noqa: BLE001 -- refused (an unreadable op), as an append failing now would be
+                self._drop(held, exc)
+            failing_since = None
             with self._changed:
-                held.is_attempting = False
-                if is_done:
-                    if self._items and self._items[0] is held:
-                        self._items.popleft()
-                        self._bytes -= held.size
-                    overflowed, self._overflowed = self._overflowed, 0
+                if is_done and self._items and self._items[0] is held:
+                    self._items.popleft()
+                if not self._items:
+                    self._is_handed_over = False
                 self._changed.notify_all()
-            for _ in range(overflowed):
-                _record_gap(held.journal, "dropped: the outbox's append lock stayed busy and its backlog was full")
+
+    def _hand_over(self, exc: OSError) -> None:
+        """Landing kept failing past the bound (a disk still full): the held writes stay on disk and in line, their
+        folder given up so a drain may land them too, and nothing of this process waits on them any longer (a run's
+        close, an upload). This thread keeps trying; later `log()` writes still line up behind them."""
+        with self._changed:
+            left = len(self._items)
+            self._is_handed_over = True
+            if self._spill is not None:
+                self._spill.release()
+                self._spill = None  # later writes go to a new folder, behind these
+            self._changed.notify_all()
+        _diagnostics.warn(f"probe: {left} write(s) wait on disk ({exc}); they are queued once there is room")
+
+    @staticmethod
+    def _drop(held: _HeldWrite, exc: BaseException) -> None:
+        _report_drop(held.journal, exc, held.on_late_drop)
+        try:
+            held.path.unlink()
+        except OSError:
+            pass
 
     def _release_at_exit(self) -> None:
-        timeout = get_lock_wait_seconds()
-        released = self.release_waiting(time.monotonic() + timeout, attempt_seconds=timeout)
-        if released:
-            _diagnostics.warn(f"probe: {released} write(s) were NOT queued: {RELEASED_REASON}")
+        if os.getpid() != self._pid:
+            return
+        left = self.release_waiting(time.monotonic() + get_lock_wait_seconds())
+        if left:
+            _diagnostics.warn(
+                f"probe: {left} write(s) wait on disk for the outbox's busy append lock; the next drain queues them"
+            )
 
 
 def get_lock_wait_seconds() -> float:
@@ -483,7 +508,7 @@ def get_lock_wait_seconds() -> float:
     return _EXIT_WAIT_SECONDS if timeout is None else timeout
 
 
-def _report_drop(journal: Any, op: dict, exc: BaseException, on_late_drop) -> None:
+def _report_drop(journal: Any, exc: BaseException, on_late_drop) -> None:
     if not getattr(exc, "gap_recorded", False):
         _record_gap(journal, str(exc))
         try:
@@ -526,6 +551,7 @@ def wait_for_backlogs(deadline: float | None) -> bool:
         return False
 
 
-from probe.foundation.durable.durable import AppendLockBusy, SYNC_FILE, fsync_directory  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.foundation.durable.durable import AppendLockBusy, fsync_directory  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.safe_warn import safe_warn as _diagnostics  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.spill.spill import AlreadyLanded, SpillFolder, move_spilled  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import append_lock_timeout  # noqa: E402 -- pieces need each other; the front door loads this one first

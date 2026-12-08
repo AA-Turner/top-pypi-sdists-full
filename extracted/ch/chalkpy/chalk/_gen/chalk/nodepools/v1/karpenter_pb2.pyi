@@ -74,6 +74,7 @@ class KarpenterNodepoolTemplateSpec(_message.Message):
         "node_class_ref",
         "expire_after",
         "termination_grace_period",
+        "use_default_expire_after",
     )
     TAINTS_FIELD_NUMBER: _ClassVar[int]
     STARTUP_TAINTS_FIELD_NUMBER: _ClassVar[int]
@@ -81,12 +82,14 @@ class KarpenterNodepoolTemplateSpec(_message.Message):
     NODE_CLASS_REF_FIELD_NUMBER: _ClassVar[int]
     EXPIRE_AFTER_FIELD_NUMBER: _ClassVar[int]
     TERMINATION_GRACE_PERIOD_FIELD_NUMBER: _ClassVar[int]
+    USE_DEFAULT_EXPIRE_AFTER_FIELD_NUMBER: _ClassVar[int]
     taints: _containers.RepeatedCompositeFieldContainer[_nodes_pb2.KubernetesNodeTaint]
     startup_taints: _containers.RepeatedCompositeFieldContainer[_nodes_pb2.KubernetesNodeTaint]
     requirements: _containers.RepeatedCompositeFieldContainer[KarpenterNodeSelectorRequirement]
     node_class_ref: KarpenterNodeClassRef
     expire_after: _duration_pb2.Duration
     termination_grace_period: _duration_pb2.Duration
+    use_default_expire_after: bool
     def __init__(
         self,
         taints: _Optional[_Iterable[_Union[_nodes_pb2.KubernetesNodeTaint, _Mapping]]] = ...,
@@ -95,6 +98,7 @@ class KarpenterNodepoolTemplateSpec(_message.Message):
         node_class_ref: _Optional[_Union[KarpenterNodeClassRef, _Mapping]] = ...,
         expire_after: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
         termination_grace_period: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
+        use_default_expire_after: bool = ...,
     ) -> None: ...
 
 class KarpenterNodepoolTemplateMetadata(_message.Message):

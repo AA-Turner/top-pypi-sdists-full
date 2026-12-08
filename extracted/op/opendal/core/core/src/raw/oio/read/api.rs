@@ -35,7 +35,18 @@ pub type Reader = Box<dyn ReadDyn>;
 /// This trait returns `impl Future`, so it is not object safe. Use [`ReadDyn`] when
 /// type erasure is required.
 pub trait Read: Unpin + Send + Sync {
-    /// Open a range stream for the given range.
+    /// Validate a range before a caller resolves or splits it into forward reads.
+    /// Wrappers that delegate to another reader forward its range validation.
+    fn check_range(&self, _range: BytesRange) -> Result<()> {
+        Ok(())
+    }
+
+    /// Open a stream of the available bytes within the given range.
+    ///
+    /// A non-empty bounded forward range whose starting byte is at or beyond
+    /// EOF returns [`ErrorKind::RangeNotSatisfied`] when opening or reading the
+    /// stream. After a valid starting byte, reaching object EOF before the end
+    /// of the range is successful. The stream must never exceed the range.
     fn open(
         &self,
         range: BytesRange,
@@ -67,6 +78,9 @@ impl Read for () {
 /// It boxes returned futures to support `Box<dyn ReadDyn>`, adding one allocation
 /// per call at the type-erasure boundary.
 pub trait ReadDyn: Unpin + Send + Sync {
+    /// The dyn version of [`Read::check_range`].
+    fn check_range_dyn(&self, range: BytesRange) -> Result<()>;
+
     /// The dyn version of [`Read::open`].
     fn open_dyn(
         &self,
@@ -78,6 +92,10 @@ pub trait ReadDyn: Unpin + Send + Sync {
 }
 
 impl<T: Read + ?Sized> ReadDyn for T {
+    fn check_range_dyn(&self, range: BytesRange) -> Result<()> {
+        self.check_range(range)
+    }
+
     fn open_dyn(
         &self,
         range: BytesRange,
@@ -91,6 +109,10 @@ impl<T: Read + ?Sized> ReadDyn for T {
 }
 
 impl<T: ReadDyn + ?Sized> Read for Box<T> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.deref().check_range_dyn(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         self.deref().open_dyn(range).await
     }

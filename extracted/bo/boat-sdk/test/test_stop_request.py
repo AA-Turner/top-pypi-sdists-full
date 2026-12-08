@@ -35,7 +35,8 @@ class TestStopRequest(unittest.TestCase):
         model = StopRequest()
         if include_optional:
             return StopRequest(
-                force = True
+                force = True,
+                exact = True
             )
         else:
             return StopRequest(

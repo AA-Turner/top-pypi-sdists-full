@@ -1,11 +1,9 @@
 """Discord Embed."""
 
-import json
 import logging
 from datetime import datetime
-from typing import Any, List, Optional, Union, get_type_hints
-
-from dhooks_lite.serializers import JsonDateTimeEncoder
+from types import UnionType
+from typing import Any, Union, get_origin, get_type_hints
 
 logger = logging.getLogger(__name__)
 
@@ -13,13 +11,17 @@ logger = logging.getLogger(__name__)
 class _EmbedObject:
     """base class for all Embed objects"""
 
+    __hash__ = None  # type: ignore[assignment]  # compared by value
+
     def __eq__(self, other: Any) -> bool:
         """enables comparing all objects by value, including nested objects"""
         if not isinstance(other, type(self)):
             return False
         return all(
             self.__dict__[key1] == other.__dict__[key2]
-            for key1, key2 in zip(self.__dict__.keys(), other.__dict__.keys())
+            for key1, key2 in zip(
+                self.__dict__.keys(), other.__dict__.keys(), strict=False
+            )
         )
 
     def __ne__(self, other: Any) -> bool:
@@ -40,23 +42,24 @@ class _EmbedObject:
                         if isinstance(elem, _EmbedObject):
                             v_list.append(elem.asdict())
                         else:
-                            raise NotImplementedError()
+                            raise NotImplementedError
                     arr[key[1:]] = v_list
+                elif isinstance(value, _EmbedObject):
+                    arr[key[1:]] = value.asdict()
                 else:
-                    if isinstance(value, _EmbedObject):
-                        arr[key[1:]] = value.asdict()
-                    else:
-                        arr[key[1:]] = value
+                    arr[key[1:]] = value
         return arr
 
     @classmethod
     def from_dict(cls, obj_dict: dict):
         """creates a new object from the given dict"""
         args = {}
-        for param_name, param_type in get_type_hints(cls.__init__).items():
+        for param_name, hint in get_type_hints(cls.__init__).items():
             if param_name in obj_dict and param_name != "return":
-                if hasattr(param_type, "__origin__") and param_type.__origin__ == Union:
-                    param_type = param_type.__args__[0]
+                if get_origin(hint) in (Union, UnionType):
+                    param_type = hint.__args__[0]
+                else:
+                    param_type = hint
                 try:
                     origin_type = param_type.__origin__
                 except AttributeError:
@@ -80,17 +83,30 @@ class _EmbedObject:
 class Author(_EmbedObject):
     """Author in an Embed"""
 
+    MAX_CHARACTERS_NAME = 256
+
     def __init__(
         self,
         name: str,
-        url: Optional[str] = None,
-        icon_url: Optional[str] = None,
-        proxy_icon_url: Optional[str] = None,
+        url: str | None = None,
+        icon_url: str | None = None,
+        proxy_icon_url: str | None = None,
     ):
+        """Initialize an author.
+
+        Raises:
+            ValueError: when name is empty or too long
+        """
         if not name:
             raise ValueError("name can not be None")
 
-        self._name = str(name)
+        name = str(name)
+        if len(name) > self.MAX_CHARACTERS_NAME:
+            raise ValueError(
+                f"name can not exceed {self.MAX_CHARACTERS_NAME} characters"
+            )
+
+        self._name = name
         self._url = str(url) if url else None
         self._icon_url = str(icon_url) if icon_url else None
         self._proxy_icon_url = str(proxy_icon_url) if proxy_icon_url else None
@@ -101,17 +117,17 @@ class Author(_EmbedObject):
         return self._name
 
     @property
-    def url(self) -> Optional[str]:
+    def url(self) -> str | None:
         """Return author URL."""
         return self._url
 
     @property
-    def icon_url(self) -> Optional[str]:
+    def icon_url(self) -> str | None:
         """Return author's icon URL."""
         return self._icon_url
 
     @property
-    def proxy_icon_url(self) -> Optional[str]:
+    def proxy_icon_url(self) -> str | None:
         """Return author's proxy icon URL."""
         return self._proxy_icon_url
 
@@ -123,6 +139,12 @@ class Field(_EmbedObject):
     MAX_CHARACTERS_VALUE = 1024
 
     def __init__(self, name: str, value: str, inline: bool = True) -> None:
+        """Initialize a field.
+
+        Raises:
+            ValueError: when name or value is empty or too long
+            TypeError: when inline is not a bool
+        """
         if not name:
             raise ValueError("name can not be None")
         if not value:
@@ -156,7 +178,7 @@ class Field(_EmbedObject):
         return self._value
 
     @property
-    def inline(self) -> Optional[bool]:
+    def inline(self) -> bool | None:
         """Return field inline."""
         return self._inline
 
@@ -164,16 +186,29 @@ class Field(_EmbedObject):
 class Footer(_EmbedObject):
     """Footer in an Embed"""
 
+    MAX_CHARACTERS_TEXT = 2048
+
     def __init__(
         self,
         text: str,
-        icon_url: Optional[str] = None,
-        proxy_icon_url: Optional[str] = None,
+        icon_url: str | None = None,
+        proxy_icon_url: str | None = None,
     ) -> None:
+        """Initialize a footer.
+
+        Raises:
+            ValueError: when text is empty or too long
+        """
         if not text:
             raise ValueError("text can not be None")
 
-        self._text = str(text)
+        text = str(text)
+        if len(text) > self.MAX_CHARACTERS_TEXT:
+            raise ValueError(
+                f"text can not exceed {self.MAX_CHARACTERS_TEXT} characters"
+            )
+
+        self._text = text
         self._icon_url = str(icon_url) if icon_url else None
         self._proxy_icon_url = str(proxy_icon_url) if proxy_icon_url else None
 
@@ -183,12 +218,12 @@ class Footer(_EmbedObject):
         return self._text
 
     @property
-    def icon_url(self) -> Optional[str]:
+    def icon_url(self) -> str | None:
         """Return footer's icon URL."""
         return self._icon_url
 
     @property
-    def proxy_icon_url(self) -> Optional[str]:
+    def proxy_icon_url(self) -> str | None:
         """Return footer's proxy icon URL."""
         return self._proxy_icon_url
 
@@ -199,10 +234,15 @@ class Image(_EmbedObject):
     def __init__(
         self,
         url: str,
-        proxy_url: Optional[str] = None,
-        height: Optional[int] = None,
-        width: Optional[int] = None,
+        proxy_url: str | None = None,
+        height: int | None = None,
+        width: int | None = None,
     ) -> None:
+        """Initialize an image.
+
+        Raises:
+            ValueError: when url is empty or a dimension is not positive
+        """
         if not url:
             raise ValueError("url can not be None")
         if width and width <= 0:
@@ -221,17 +261,17 @@ class Image(_EmbedObject):
         return self._url
 
     @property
-    def proxy_url(self) -> Optional[str]:
+    def proxy_url(self) -> str | None:
         """Return image's proxy URL."""
         return self._proxy_url
 
     @property
-    def height(self) -> Optional[int]:
+    def height(self) -> int | None:
         """Return image height."""
         return self._height
 
     @property
-    def width(self) -> Optional[int]:
+    def width(self) -> int | None:
         """Return image width."""
         return self._width
 
@@ -243,25 +283,23 @@ class Thumbnail(Image):
 class Embed(_EmbedObject):
     """Embedded content for a message."""
 
-    # pylint: disable=too-many-instance-attributes
-
     MAX_CHARACTERS = 6000
     MAX_TITLE = 256
-    MAX_DESCRIPTION = 2048
+    MAX_DESCRIPTION = 4096
     MAX_FIELDS = 25
 
-    def __init__(
+    def __init__(  # noqa: PLR0912, PLR0917
         self,
-        description: Optional[str] = None,
-        title: Optional[str] = None,
-        url: Optional[str] = None,
-        timestamp: Optional[datetime] = None,
-        color: Optional[int] = None,
-        footer: Optional[Footer] = None,
-        image: Optional[Image] = None,
-        thumbnail: Optional[Thumbnail] = None,
-        author: Optional[Author] = None,
-        fields: Optional[List[Field]] = None,
+        description: str | None = None,
+        title: str | None = None,
+        url: str | None = None,
+        timestamp: datetime | None = None,
+        color: int | None = None,
+        footer: Footer | None = None,
+        image: Image | None = None,
+        thumbnail: Thumbnail | None = None,
+        author: Author | None = None,
+        fields: list[Field] | None = None,
     ) -> None:
         """Initialize an Embed object
 
@@ -307,85 +345,97 @@ class Embed(_EmbedObject):
                 if not isinstance(field, Field):
                     raise TypeError("all elements in fields must be a Field")
 
+        description = str(description) if description else None
         if description and len(description) > self.MAX_DESCRIPTION:
             raise ValueError(
                 f"description exceeds max length of {self.MAX_DESCRIPTION} characters"
             )
 
+        title = str(title) if title else None
         if title and len(title) > self.MAX_TITLE:
             raise ValueError(f"title exceeds max length of {self.MAX_TITLE} characters")
 
-        self._title = str(title) if title else None
+        self._title = title
         self._type = "rich"
-        self._description = str(description) if description else None
+        self._description = description
         self._url = str(url) if url else None
         self._timestamp = timestamp
-        self._color = int(color) if color else None
+        self._color = int(color) if color is not None else None
         self._footer = footer
         self._image = image
         self._thumbnail = thumbnail
         self._author = author
         self._fields = fields
 
-        d_json = json.dumps(self.asdict(), cls=JsonDateTimeEncoder)
-        if len(d_json) > self.MAX_CHARACTERS:
-            limit = len(d_json) - self.MAX_CHARACTERS
+        total = self._total_characters()
+        if total > self.MAX_CHARACTERS:
             raise ValueError(
                 f"Embed exceeds maximum allowed char size of {self.MAX_CHARACTERS} "
-                f"by {limit}"
+                f"by {total - self.MAX_CHARACTERS}"
             )
 
+    def _total_characters(self) -> int:
+        """Return the number of characters Discord counts toward the total limit."""
+        texts = [self._title, self._description]
+        if self._footer:
+            texts.append(self._footer.text)
+        if self._author:
+            texts.append(self._author.name)
+        for field in self._fields or []:
+            texts += [field.name, field.value]
+        return sum(len(text) for text in texts if text)
+
     @property
-    def description(self) -> Optional[str]:
+    def description(self) -> str | None:
         """Return embed's description."""
         return self._description
 
     @property
-    def title(self) -> Optional[str]:
+    def title(self) -> str | None:
         """Return embed's title or None."""
         return self._title
 
     @property
-    def type(self) -> Optional[str]:
+    def type(self) -> str | None:
         """Return embed's type or None."""
         return self._type
 
     @property
-    def url(self) -> Optional[str]:
+    def url(self) -> str | None:
         """Return embed's URL or None."""
         return self._url
 
     @property
-    def timestamp(self) -> Optional[datetime]:
+    def timestamp(self) -> datetime | None:
         """Return embed's timestamp or None."""
         return self._timestamp
 
     @property
-    def color(self) -> Optional[int]:
+    def color(self) -> int | None:
         """Return embed's color or None."""
         return self._color
 
     @property
-    def footer(self) -> Optional[Footer]:
+    def footer(self) -> Footer | None:
         """Return embed's footer or None."""
         return self._footer
 
     @property
-    def image(self) -> Optional[Image]:
+    def image(self) -> Image | None:
         """Return embed's image or None."""
         return self._image
 
     @property
-    def thumbnail(self) -> Optional[Thumbnail]:
+    def thumbnail(self) -> Thumbnail | None:
         """Return embed's thumbnail or None."""
         return self._thumbnail
 
     @property
-    def author(self) -> Optional[Author]:
+    def author(self) -> Author | None:
         """Return embed's author or None."""
         return self._author
 
     @property
-    def fields(self) -> Optional[List[Field]]:
+    def fields(self) -> list[Field] | None:
         """Return embed's fields or None."""
         return self._fields

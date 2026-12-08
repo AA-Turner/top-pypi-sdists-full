@@ -244,6 +244,21 @@ class Extension(_message.Message):
         self, name: _Optional[str] = ..., storage_type: _Optional[_Union[ArrowType, _Mapping]] = ...
     ) -> None: ...
 
+class Dictionary(_message.Message):
+    __slots__ = ("index_type", "value_type", "ordered")
+    INDEX_TYPE_FIELD_NUMBER: _ClassVar[int]
+    VALUE_TYPE_FIELD_NUMBER: _ClassVar[int]
+    ORDERED_FIELD_NUMBER: _ClassVar[int]
+    index_type: ArrowType
+    value_type: ArrowType
+    ordered: bool
+    def __init__(
+        self,
+        index_type: _Optional[_Union[ArrowType, _Mapping]] = ...,
+        value_type: _Optional[_Union[ArrowType, _Mapping]] = ...,
+        ordered: bool = ...,
+    ) -> None: ...
+
 class ExtensionValue(_message.Message):
     __slots__ = ("extension_type", "storage_value")
     EXTENSION_TYPE_FIELD_NUMBER: _ClassVar[int]
@@ -437,6 +452,7 @@ class ArrowType(_message.Message):
         "decimal_256",
         "map",
         "extension",
+        "dictionary",
     )
     NONE_FIELD_NUMBER: _ClassVar[int]
     BOOL_FIELD_NUMBER: _ClassVar[int]
@@ -470,6 +486,7 @@ class ArrowType(_message.Message):
     DECIMAL_256_FIELD_NUMBER: _ClassVar[int]
     MAP_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    DICTIONARY_FIELD_NUMBER: _ClassVar[int]
     none: EmptyMessage
     bool: EmptyMessage
     float64: EmptyMessage
@@ -502,6 +519,7 @@ class ArrowType(_message.Message):
     decimal_256: Decimal
     map: Map
     extension: Extension
+    dictionary: Dictionary
     def __init__(
         self,
         none: _Optional[_Union[EmptyMessage, _Mapping]] = ...,
@@ -536,6 +554,7 @@ class ArrowType(_message.Message):
         decimal_256: _Optional[_Union[Decimal, _Mapping]] = ...,
         map: _Optional[_Union[Map, _Mapping]] = ...,
         extension: _Optional[_Union[Extension, _Mapping]] = ...,
+        dictionary: _Optional[_Union[Dictionary, _Mapping]] = ...,
     ) -> None: ...
 
 class EmptyMessage(_message.Message):

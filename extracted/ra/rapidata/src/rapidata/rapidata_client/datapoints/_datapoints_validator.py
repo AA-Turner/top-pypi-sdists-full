@@ -23,6 +23,8 @@ class DatapointsValidator:
         multi_asset: bool = False,
         answer_options: list[list[str]] | None = None,
     ) -> None:
+        if not datapoints:
+            raise ValueError("Datapoints cannot be empty")
         if multi_asset and any(
             isinstance(datapoint, (str, UploadedAsset)) for datapoint in datapoints
         ):

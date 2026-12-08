@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::runs::models::{RecallBatch, RecallRecord};
+use crate::run_output::models::{RecallBatch, RecallRecord};
 use crate::store::main::read_recall_view::read_recall_view;
 use crate::store::models::ControlStore;
 use crate::worker::errors::WorkerError;
@@ -237,7 +237,7 @@ pub(crate) async fn recall_contract(
                     records
                 })
                 .await,
-            Err(WorkerError::Rejected(reqwest::StatusCode::BAD_REQUEST))
+            Err(WorkerError::Unreported(reason)) if reason.starts_with("API refused the request with HTTP 400 Bad Request: ")
         ));
     }
     // A later authorization failure rolls back the preceding valid event, not just validation errors.
@@ -248,7 +248,7 @@ pub(crate) async fn recall_contract(
                 records: vec![batch.records[0].clone(), reference]
             })
             .await,
-        Err(WorkerError::Rejected(reqwest::StatusCode::BAD_REQUEST))
+        Err(WorkerError::Unreported(reason)) if reason.starts_with("API refused the request with HTTP 400 Bad Request: ")
     ));
     assert!(
         read_recall_view(store, ("events", &format!("worker/{claim_id}/foreign")), 10)

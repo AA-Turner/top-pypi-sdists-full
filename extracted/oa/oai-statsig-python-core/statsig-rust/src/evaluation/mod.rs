@@ -13,6 +13,7 @@ pub mod evaluator_value;
 pub(crate) mod raw_json;
 pub mod rkyv_value;
 pub mod secondary_exposure_key;
+mod segment_recovery;
 pub mod user_agent_parsing;
 
 pub(crate) mod cmab_evaluator;

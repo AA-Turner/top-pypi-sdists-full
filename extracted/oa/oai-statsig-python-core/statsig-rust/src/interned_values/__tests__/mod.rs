@@ -6,6 +6,7 @@ mod interned_store_preload_remote_tests;
 mod interned_store_returnable_tests;
 mod interned_store_string_tests;
 mod mmap_format_tests;
+pub(super) mod remote_config;
 
 #[cfg(unix)]
 fn assert_child_exited_successfully(pid: libc::pid_t) {

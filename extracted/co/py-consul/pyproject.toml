@@ -1,6 +1,57 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools-scm>=8"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "py-consul"
+description = "Python client for Consul (http://www.consul.io/)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Criteo", email = "github@criteo.com" }]
+requires-python = ">=3.11"
+dynamic = ["version"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = ["requests>=2.0"]
+
+[project.optional-dependencies]
+asyncio = ["aiohttp"]
+
+[project.urls]
+Homepage = "https://github.com/criteo/py-consul"
+Changelog = "https://github.com/criteo/py-consul/releases"
+
+[dependency-groups]
+dev = [
+    "aiohttp",
+    "docker",
+    "pre-commit",
+    "pylint",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "pytest-rerunfailures",
+    "pytest-xdist",
+    "ruff",
+    "ty",
+    "types-docker",
+]
+docs = [
+    "furo",
+    "myst-parser",
+    "sphinx",
+]
+
+[tool.setuptools.packages.find]
+include = ["consul*"]
 
 [tool.setuptools_scm]
 
@@ -12,7 +63,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.report]
 skip_empty = true
-omit = ["*test*", "setup.py", "docs/*", "*/__init__.py"]
+omit = ["*test*", "docs/*", "*/__init__.py"]
 exclude_also = [
     #  TYPE_CHECKING is always False in runtime
     # https://docs.python.org/3/library/typing.html#typing.TYPE_CHECKING
@@ -43,7 +94,7 @@ disable = [
 ]
 
 [tool.ruff]
-target-version = 'py310'
+target-version = 'py311'
 line-length = 120
 exclude = [
     "docs/"
@@ -127,16 +178,6 @@ max-complexity = 15
 # Preserve types, even if a file imports `from __future__ import annotations`.
 keep-runtime-typing = true
 
-[tool.mypy]
-# error whenever it encounters a function definition without type annotations
-#disallow_untyped_defs = true
-# error whenever a function with type annotations calls a function defined without annotations
-disallow_untyped_calls = true
-# stop treating arguments with a None default value as having an implicit Optional type
-no_implicit_optional = true
-# error whenever your code uses an unnecessary cast that can safely be removed
-warn_redundant_casts = true
-# Shows a warning when encountering any code inferred to be unreachable or redundant after performing type analysis.
-warn_unreachable = true
-# Prohibit equality checks, identity checks, and container checks between non-overlapping types.
-strict_equality = true
+[tool.ty.terminal]
+# Fail on warnings too, as on errors.
+error-on-warning = true

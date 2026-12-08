@@ -1,8 +1,12 @@
 from os import PathLike
-from typing import Any, BinaryIO, Dict, Iterator, Optional, Union
+from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Union
 
+from .attachments import AttachmentList, Portfolio
 from .cache import CacheLimits
+from .forms import AcroForm, FormField
 from .index import PersistentIndex
+from .safety import RecoveryReport, SafetyLimits
+from .signatures import Signature
 
 
 class PDFDocument:
@@ -19,7 +23,13 @@ class PDFDocument:
         cache_limits: Optional[CacheLimits] = ...,
         index: Optional[PersistentIndex] = ...,
         use_mmap: bool = ...,
+        limits: Optional[SafetyLimits] = ...,
     ) -> None: ...
+
+    limits: SafetyLimits
+
+    @property
+    def recovery(self) -> RecoveryReport: ...
 
     def __enter__(self) -> "PDFDocument": ...
 
@@ -68,3 +78,18 @@ class PDFDocument:
 
     @property
     def metadata(self) -> Optional[Dict[Any, Any]]: ...
+
+    @property
+    def signatures(self) -> List[Signature]: ...
+
+    @property
+    def form(self) -> Optional[AcroForm]: ...
+
+    @property
+    def form_fields(self) -> List[FormField]: ...
+
+    @property
+    def attachments(self) -> AttachmentList: ...
+
+    @property
+    def portfolio(self) -> Optional[Portfolio]: ...

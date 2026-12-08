@@ -366,18 +366,22 @@ class RolloutCapture:
             is_answered = True
             return row
         finally:
-            self._settle_temp(attachment, row, is_answered)
+            self._settle_upload(attachment, row, is_answered)
 
     @staticmethod
-    def _settle_temp(attachment: Attachment, row: Any, is_answered: bool) -> None:
-        """An attached text's temp copy goes once its bytes are stored or the outbox holds its own copy (PR5 "keep temp
-        copy"): a failed upload's pointer row, or a raise, hands it to the outbox (S3) first; None (`log_artifact` queued
-        a copy, or could not say) and a refusal (`upload_error`: sent again it is refused again) keep it, since a
-        pointer to a deleted temp file is the bytes gone."""
-        if not attachment.temp_path:
-            return
+    def _settle_upload(attachment: Attachment, row: Any, is_answered: bool) -> None:
+        """A raise hands the file to the outbox (S3), an on-disk file too (outbox T9.10: a pointer to a pod's disk is
+        the bytes gone); an attached text's failed upload's pointer row too. An on-disk file's pointer row is a real
+        refusal (`log_artifact` queues every failure worth waiting out itself), so it is never queued again. An
+        attached text's temp copy goes once its bytes are stored or the outbox holds its own copy (PR5 "keep temp
+        copy"); None (`log_artifact` queued a copy, or could not say) and a refusal (`upload_error`: sent again it is
+        refused again) keep it."""
         if attachment.to_file(row) is not None:
             attachment.delete_temp()
+            return
+        if not attachment.temp_path:
+            if not is_answered and attachment.queue is not None:
+                attachment.queue()
             return
         meta = row.get("meta") if isinstance(row, dict) else None
         is_refused = isinstance(meta, dict) and bool(meta.get("upload_error"))

@@ -93,6 +93,8 @@ class Permission(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PERMISSION_MCP_GATEWAY_CALL: _ClassVar[Permission]
     PERMISSION_IMAGE_PULL: _ClassVar[Permission]
     PERMISSION_HOST_REGISTER: _ClassVar[Permission]
+    PERMISSION_BILLING_PUBLISH_USAGE: _ClassVar[Permission]
+    PERMISSION_INTERNAL_FUNCTION_COMPILE: _ClassVar[Permission]
 
 PERMISSION_PRINCIPAL_UNSPECIFIED: PermissionPrincipal
 PERMISSION_PRINCIPAL_SERVICE_TOKEN: PermissionPrincipal
@@ -176,6 +178,8 @@ PERMISSION_MODEL_GATEWAY_MANAGE: Permission
 PERMISSION_MCP_GATEWAY_CALL: Permission
 PERMISSION_IMAGE_PULL: Permission
 PERMISSION_HOST_REGISTER: Permission
+PERMISSION_BILLING_PUBLISH_USAGE: Permission
+PERMISSION_INTERNAL_FUNCTION_COMPILE: Permission
 DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
 description: _descriptor.FieldDescriptor
 SLUG_FIELD_NUMBER: _ClassVar[int]

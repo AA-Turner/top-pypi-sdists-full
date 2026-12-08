@@ -174,6 +174,8 @@ def discover_route_group(
             "instance_id": target_instance_id,
             "weight": weight,
             "connection_count": connection_count(match.get("connection_count")),
+            "running_tasks": connection_count(match.get("running_tasks")),
+            "run_started_at": match.get("run_started_at"),
             "route": local_route,
         })
 
@@ -238,6 +240,8 @@ def discover_route_group(
                 "instance_id": target_instance_id,
                 "weight": weight,
                 "connection_count": connection_count(item.get("connection_count")),
+                "running_tasks": connection_count(item.get("running_tasks")),
+                "run_started_at": item.get("run_started_at"),
                 "route": [source_id, *route],
             })
         return valid

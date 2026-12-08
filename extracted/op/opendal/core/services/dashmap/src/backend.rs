@@ -85,21 +85,15 @@ pub struct DashmapBackend {
 impl DashmapBackend {
     fn new(core: DashmapCore, root: String) -> Self {
         let info = ServiceInfo::new(DASHMAP_SCHEME, &root, "dashmap");
-        let capability = Capability {
-            read: true,
-
-            write: true,
-            write_can_empty: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-
-            delete: true,
-            stat: true,
-            list: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -126,20 +120,27 @@ impl Service for DashmapBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
+
+        if p == build_absolute_path(&self.root, "") {
+            return Ok(RpStat::new(MetadataBuilder::dir().build()));
+        }
 
         match self.core.get(&p)? {
             Some(value) => {
@@ -171,7 +172,7 @@ impl Service for DashmapBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let output: DashmapWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(DashmapWriter::new(self.core.clone(), p, args))
         }?;
 
@@ -235,5 +236,102 @@ impl Service for DashmapBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opendal_core::raw::oio::Write as _;
+
+    #[tokio::test]
+    async fn test_create_dir_root_and_list() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let builder = if root == "/" {
+                DashmapBuilder::default()
+            } else {
+                DashmapBuilder::default().root(root)
+            };
+            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+
+            op.create_dir("/").await?;
+
+            for entries in [
+                op.list("/").await?,
+                op.list_with("/").recursive(true).await?,
+            ] {
+                assert!(entries.is_empty(), "root {root}");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_root_stat_and_writer_metadata() -> Result<()> {
+        let ctx = OperationContext::default();
+        for root in ["/", "/sub/"] {
+            let builder = if root == "/" {
+                DashmapBuilder::default()
+            } else {
+                DashmapBuilder::default().root(root)
+            };
+            let service = builder.build()?;
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+
+            let mut writer = service.write(&ctx, "/", OpWrite::default())?;
+            let meta = writer.close().await?;
+            assert_eq!(meta.mode(), EntryMode::DIR, "root {root}");
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_recursive_list_without_simulation() -> Result<()> {
+        let service = DashmapBuilder::default().build()?;
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+        assert!(op.info().capability().list_with_recursive());
+
+        op.write("dir/a.txt", "a").await?;
+        op.write("dir/sub/b.txt", "b").await?;
+
+        let mut recursive: Vec<_> = op
+            .list_with("dir/")
+            .recursive(true)
+            .await?
+            .into_iter()
+            .map(|e| e.path().to_owned())
+            .collect();
+        recursive.sort();
+        assert_eq!(recursive, ["dir/a.txt", "dir/sub/b.txt"]);
+
+        let mut flat: Vec<_> = op
+            .list("dir/")
+            .await?
+            .into_iter()
+            .map(|e| e.path().to_owned())
+            .collect();
+        flat.sort();
+        assert_eq!(flat, ["dir/a.txt", "dir/sub/"]);
+
+        Ok(())
     }
 }

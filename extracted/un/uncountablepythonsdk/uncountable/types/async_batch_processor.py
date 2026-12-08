@@ -79,7 +79,7 @@ class AsyncBatchProcessorBase(ABC):
     ) -> async_batch_t.QueuedAsyncBatchRequest:
         """Adds a comment to an entity, creating the entity's comment thread when one does not exist yet. Watchers of the entity and of its comment thread are notified. Comments are not idempotent: each call adds a new comment.
 
-        :param entity_identifier: Identifier of the entity to add the comment to
+        :param entity_identifier: Identifier of the entity to add the comment to. The comment anchors on this entity: a `notebook_cell` identifier anchors it on that notebook cell, and a `notebook` identifier anchors it on the whole notebook. The comment listing reports both anchors in `core_comment_notebookId`.
         :param content: The text content of the comment
         :param depends_on: A list of batch reference keys to process before processing this request
         """
@@ -1074,7 +1074,7 @@ class AsyncBatchProcessorBase(ABC):
         depends_on: list[str] | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> async_batch_t.QueuedAsyncBatchRequest:
-        """Transitions an entity from one workflow phase to another. Fails if no valid transition exists between the specified phases, or if multiple transitions exist for the same phase pair.
+        """Transitions an entity from one workflow phase to another. For a phase pair, the call first matches a transition from the requested from phase. If none matches, it uses a transition with no from phase when the requested from phase belongs to the requested to phase workflow or the empty workflow. The call returns an expected HTTP 422 error when no transition or more than one transition matches. It also fails when the entity is not in the requested from phase or is already in the requested to phase.
 
         :param entity: Entity to transition. If entity_identifier is provided, this should be omitted.
         :param entity_identifier: Identifier of the entity to transition. If entity is provided, this should be omitted.

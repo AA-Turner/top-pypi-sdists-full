@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// The current compact K4V4 producer. The scheduler requests a stage, then
-// consumes per-warp logical K/V fragments plus their FP32 factors. This is
-// the boundary at which a future producer can prepare ring and archive
-// operands into one layout, without changing the online attention walk.
-// For this refactor the existing cp.async schedule and ring handling are
-// deliberately preserved; no new buffer, scan or arithmetic is introduced.
+// The compact K4V4 producer. The scheduler requests a stage, then consumes
+// per-warp logical K/V fragments plus their FP32 factors. An archival tile
+// (every token before the recent ring's window) is one stage of codes; a
+// ring-zone tile is two stages, K then V, filled by cp.async ahead of the
+// walk like every other stage: s8 ring rows where the ring holds the token,
+// codes otherwise. Only ring-zone tiles carry any ring handling.
 template <typename Loader, typename Arithmetic, typename Shape>
 struct TqSkvCodecProducer {
     using Ar = Arithmetic;
@@ -57,29 +57,76 @@ struct TqSkvCodecProducer {
 #endif
     }
 
+    // The first sub-tile with a token at or after ring_win: the ring zone.
+    // Every earlier sub-tile is archival and never looks at the ring.
+    __device__ __forceinline__ static int ring_zone_tile(int ring_win)
+    {
+        return ring_win == 0x7fffffff ? 0x7fffffff : max(ring_win, 0) / Ar::kTokenTile;
+    }
+
+    // An archival row: its codes and norms.
     __device__ __forceinline__ static void issue_row(
         const Tensors& lt, const uint8_t* cache, const int32_t* page_indices,
         int page_size, int64_t page_stride, int64_t token_stride,
-        int p_start, int t, int split_start, int split_end, int ring_win,
-        int kvh, int part, int parts, uint8_t* dst, int* ring_indices, int row)
+        int p_start, int t, int split_start, int split_end,
+        int kvh, int part, int parts, uint8_t* dst)
     {
-        int ri = -1;
         if (t >= split_start && t < split_end) {
             int pidx, entry;
             tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
-#if TQ_RING
-            if (t >= ring_win)
-                ri = (int)Loader::ring_entry(lt, (int64_t)pidx * page_size + entry);
-#endif
-            if (ri < 0)
-                Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
-                    dst, cache + tq_slot_offset(pidx, page_stride, entry, token_stride), entry,
-                    kvh, part, parts, lt);
+            Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                dst, cache + tq_slot_offset(pidx, page_stride, entry, token_stride), entry,
+                kvh, part, parts, lt);
         }
-#if TQ_RING
-        if (part == 0) ring_indices[row] = ri;
-#endif
     }
+
+#if TQ_RING
+    // A ring-zone sub-tile lands as two pipeline items in two stage slots.
+    // Its K item holds, per row, the ring row's s8 K and its scale at byte
+    // kD, or (not in the ring) the row's codes and norms as an archival row.
+    // Its V item holds a ring row's s8 V and scale at the same places. Every
+    // copying thread of the row resolves the row and records it in `ri`
+    // (the K item's slot); the V item reads it back from the same thread.
+    __device__ __forceinline__ static void issue_zone_row(
+        const Tensors& lt, const uint8_t* cache, const int32_t* page_indices,
+        int page_size, int64_t page_stride, int64_t token_stride,
+        int p_start, int t, int split_start, int split_end, int ring_win,
+        int kvh, int num_kv_heads, int head_dim, int part, int parts, bool v_item,
+        uint8_t* dst, int* ri_k, int row)
+    {
+        constexpr int kC = Sh::kD / 16;
+        if (!v_item) {
+            int ri = -1;
+            if (t >= split_start && t < split_end) {
+                int pidx, entry;
+                tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
+                if (t >= ring_win)
+                    ri = (int)Loader::ring_entry(lt, (int64_t)pidx * page_size + entry);
+                if (ri >= 0) {
+                    const int64_t rk = (int64_t)ri * num_kv_heads + kvh;
+                    for (int i = part; i < kC + 1; i += parts) {
+                        if (i < kC) tq_mma::cp_async16(dst + i * 16, lt.ring_q + rk * head_dim + i * 16);
+                        else tq_mma::cp_async4(dst + Sh::kD, lt.ring_s + rk);
+                    }
+                } else {
+                    Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                        dst, cache + tq_slot_offset(pidx, page_stride, entry, token_stride), entry,
+                        kvh, part, parts, lt);
+                }
+            }
+            ri_k[row] = ri;
+        } else {
+            const int ri = ri_k[row];
+            if (ri >= 0) {
+                const int64_t rv = ((int64_t)lt.ring_entries + ri) * num_kv_heads + kvh;
+                for (int i = part; i < kC + 1; i += parts) {
+                    if (i < kC) tq_mma::cp_async16(dst + i * 16, lt.ring_q + rv * head_dim + i * 16);
+                    else tq_mma::cp_async4(dst + Sh::kD, lt.ring_s + rv);
+                }
+            }
+        }
+    }
+#endif
 
     __device__ __forceinline__ static float norm_of(
         const uint8_t* row, int side_off, int nshift)
@@ -88,7 +135,12 @@ struct TqSkvCodecProducer {
         return tq_sk::bf16_bits_to_float((word >> nshift) & 0xFFFFu);
     }
 
-    // Per-lane handles for one logical tile. Keep V code words live across
+    __device__ __forceinline__ static int v_row(int qd, int k)
+    {
+        return 2 * qd + (k & 1) + 8 * (k >> 1);
+    }
+
+    // Per-lane handles for one archival tile. Keep V code words live across
     // the producer-stage release; do not retain/expand a second KV tile.
     struct Tile {
         static constexpr int kVW = Sh::kNJ / 4;
@@ -97,99 +149,135 @@ struct TqSkvCodecProducer {
         float nk0, nk1;
         uint32_t vc[4][kVW];
         float nv[4];
-#if TQ_RING
-        const int8_t* rka;
-        const int8_t* rkb;
-        int vri[4];
-        bool zone;
-#endif
 
         __device__ __forceinline__ void load(
-            const Tensors& lt, const uint8_t* st, const int* ri, int g, int qd,
-            int sl, int kvh, int num_kv_heads, int head_dim, float tsc_k, float tsc_v,
-            int nshift, int vbyte, int koff)
+            const uint8_t* st, int g, int qd, int nshift, int vbyte, int koff)
         {
             const uint8_t* ra = st + g * Sh::kRowB;
             const uint8_t* rb = st + (g + 8) * Sh::kRowB;
-#if TQ_RING
-            const int ri_a = ri[g], ri_b = ri[g + 8];
-            #pragma unroll
-            for (int k = 0; k < 4; ++k) vri[k] = ri[2 * qd + (k & 1) + 8 * (k >> 1)];
-            zone = __any_sync(
-                tq_mma::kFull, ri_a >= 0 || ri_b >= 0 || vri[0] >= 0 || vri[1] >= 0 || vri[2] >= 0 || vri[3] >= 0);
-#endif
             nk0 = norm_of(ra, 0, nshift);
             nk1 = norm_of(rb, 0, nshift);
-#if TQ_RING
-            rka = nullptr;
-            rkb = nullptr;
-            if (zone) {
-                if (ri_a >= 0) {
-                    const int64_t rk = (int64_t)ri_a * num_kv_heads + kvh;
-                    rka = lt.ring_q + rk * head_dim + sl * Sh::kSlice;
-                    nk0 = Ar::ring_factor(__ldg(lt.ring_s + rk), tsc_k);
-                }
-                if (ri_b >= 0) {
-                    const int64_t rk = (int64_t)ri_b * num_kv_heads + kvh;
-                    rkb = lt.ring_q + rk * head_dim + sl * Sh::kSlice;
-                    nk1 = Ar::ring_factor(__ldg(lt.ring_s + rk), tsc_k);
-                }
-            }
-#endif
             ka = ra + koff;
             kb = rb + koff;
             #pragma unroll
             for (int k = 0; k < 4; ++k) {
-                const uint8_t* row = st + (2 * qd + (k & 1) + 8 * (k >> 1)) * Sh::kRowB;
+                const uint8_t* row = st + v_row(qd, k) * Sh::kRowB;
                 tq_mma::lds_words<kVW, (Sh::kNJ % 16 == 0 ? 16 : (Sh::kNJ % 8 == 0 ? 8 : 4))>(
                     vc[k], row + vbyte);
                 nv[k] = norm_of(row, 4, nshift);
-#if TQ_RING
-                if (zone && vri[k] >= 0)
-                    nv[k] = Ar::ring_factor(
-                        __ldg(lt.ring_s + ((int64_t)lt.ring_entries + vri[k]) * num_kv_heads + kvh), tsc_v);
-#endif
             }
         }
+
+        // The V factors are known at load.
+        __device__ __forceinline__ void load_late(float, int) {}
 
         __device__ __forceinline__ void k_fragment(
             int j, int qd, const Word* tab_k, typename Ar::KFragment& f) const
         {
-            f[0] = tab_k[ka[qd + 8 * j]];
-            f[1] = tab_k[kb[qd + 8 * j]];
-            f[2] = tab_k[ka[qd + 8 * j + 4]];
-            f[3] = tab_k[kb[qd + 8 * j + 4]];
-#if TQ_RING
-            if (zone) {
-                if (rka != nullptr) {
-                    f[0] = Ar::pack_ring_pair(rka + 16 * j + 2 * qd);
-                    f[2] = Ar::pack_ring_pair(rka + 16 * j + 8 + 2 * qd);
-                }
-                if (rkb != nullptr) {
-                    f[1] = Ar::pack_ring_pair(rkb + 16 * j + 2 * qd);
-                    f[3] = Ar::pack_ring_pair(rkb + 16 * j + 8 + 2 * qd);
-                }
-            }
-#endif
+            f[0] = Ar::template k_code_word<0>(tab_k, ka, j, qd);
+            f[1] = Ar::template k_code_word<0>(tab_k, kb, j, qd);
+            f[2] = Ar::template k_code_word<1>(tab_k, ka, j, qd);
+            f[3] = Ar::template k_code_word<1>(tab_k, kb, j, qd);
         }
 
         __device__ __forceinline__ void v_fragment(
-            const Tensors& lt, int jj, int g, int sl, int kvh, int num_kv_heads,
-            int head_dim, const Word* tab_v, typename Ar::VFragment& va) const
+            int jj, int, const Word* tab_v, typename Ar::VFragment& va) const
         {
             Word e[4];
             #pragma unroll
             for (int k = 0; k < 4; ++k) {
                 const uint32_t byte = (vc[k][jj >> 2] >> (8 * (jj & 3))) & 0xFFu;
                 e[k] = tab_v[byte];
-#if TQ_RING
-                if (zone && vri[k] >= 0)
-                    e[k] = Ar::pack_ring_pair(lt.ring_q
-                                + (((int64_t)lt.ring_entries + vri[k]) * num_kv_heads + kvh) * head_dim
-                                + 2 * (g * Sh::kMB + sl * Sh::kNJ + jj));
-#endif
             }
             Ar::v_fragment(e, va);
         }
     };
+
+#if TQ_RING
+    // Per-lane handles for one ring-zone tile (issue_zone_row's two slots).
+    // A row is a ring row or an archival row; the fragments select per row,
+    // so the consumer sees the same fragment and factor interface.
+    struct ZoneTile {
+        static constexpr int kVW = Sh::kNJ / 4;
+        const uint8_t* ka;
+        const uint8_t* kb;
+        const int8_t* rka;
+        const int8_t* rkb;
+        bool ring_a, ring_b;
+        float nk0, nk1;
+        uint32_t vc[4][kVW];
+        float nv[4];
+        int vri[4];
+        const uint8_t* stv;
+        int vdim;
+
+        __device__ __forceinline__ void load(
+            const uint8_t* st, const uint8_t* st_v, const int* ri, const Tensors& lt,
+            int g, int qd, int sl, int nshift, int vbyte, int koff, float tsc_k)
+        {
+            (void)lt;
+            const uint8_t* ra = st + g * Sh::kRowB;
+            const uint8_t* rb = st + (g + 8) * Sh::kRowB;
+            ring_a = ri[g] >= 0;
+            ring_b = ri[g + 8] >= 0;
+            nk0 = ring_a ? Ar::ring_factor(*reinterpret_cast<const float*>(ra + Sh::kD), tsc_k)
+                         : norm_of(ra, 0, nshift);
+            nk1 = ring_b ? Ar::ring_factor(*reinterpret_cast<const float*>(rb + Sh::kD), tsc_k)
+                         : norm_of(rb, 0, nshift);
+            ka = ra + koff;
+            kb = rb + koff;
+            rka = reinterpret_cast<const int8_t*>(ra) + sl * Sh::kSlice;
+            rkb = reinterpret_cast<const int8_t*>(rb) + sl * Sh::kSlice;
+            stv = st_v;
+            vdim = 2 * (g * Sh::kMB + sl * Sh::kNJ);
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const uint8_t* row = st + v_row(qd, k) * Sh::kRowB;
+                vri[k] = ri[v_row(qd, k)];
+                tq_mma::lds_words<kVW, (Sh::kNJ % 16 == 0 ? 16 : (Sh::kNJ % 8 == 0 ? 8 : 4))>(
+                    vc[k], row + vbyte);
+                nv[k] = norm_of(row, 4, nshift);
+            }
+        }
+
+        // A ring row's V scale is in the V item, landed by the release.
+        __device__ __forceinline__ void load_late(float tsc_v, int qd)
+        {
+            #pragma unroll
+            for (int k = 0; k < 4; ++k)
+                if (vri[k] >= 0)
+                    nv[k] = Ar::ring_factor(
+                        *reinterpret_cast<const float*>(stv + v_row(qd, k) * Sh::kRowB + Sh::kD), tsc_v);
+        }
+
+        __device__ __forceinline__ void k_fragment(
+            int j, int qd, const Word* tab_k, typename Ar::KFragment& f) const
+        {
+            const Word a0 = Ar::template k_code_word<0>(tab_k, ka, j, qd);
+            const Word b0 = Ar::template k_code_word<0>(tab_k, kb, j, qd);
+            const Word a1 = Ar::template k_code_word<1>(tab_k, ka, j, qd);
+            const Word b1 = Ar::template k_code_word<1>(tab_k, kb, j, qd);
+            f[0] = ring_a ? Ar::template k_ring_word<0>(rka, j, qd) : a0;
+            f[1] = ring_b ? Ar::template k_ring_word<0>(rkb, j, qd) : b0;
+            f[2] = ring_a ? Ar::template k_ring_word<1>(rka, j, qd) : a1;
+            f[3] = ring_b ? Ar::template k_ring_word<1>(rkb, j, qd) : b1;
+        }
+
+        __device__ __forceinline__ void v_fragment(
+            int jj, int qd, const Word* tab_v, typename Ar::VFragment& va) const
+        {
+            Word e[4];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const uint32_t byte = (vc[k][jj >> 2] >> (8 * (jj & 3))) & 0xFFu;
+                const Word w = tab_v[byte];
+                e[k] = vri[k] >= 0
+                    ? Ar::pack_ring_pair(reinterpret_cast<const int8_t*>(stv + v_row(qd, k) * Sh::kRowB)
+                                         + vdim + 2 * jj)
+                    : w;
+            }
+            Ar::v_fragment(e, va);
+        }
+    };
+#endif
 };

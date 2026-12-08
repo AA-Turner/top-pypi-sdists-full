@@ -269,6 +269,13 @@ tests = [
 ]
 
 [[rule]]
+id = "runtime-import-report"
+prs = [7819]
+incident = "a client runtime change added two standard library imports; the stored runtime import report moved and no selected test ran it"
+paths = ["src/datamodel_code_generator/_runtime/*"]
+tests = ["tests/model_codecs/test_wire_values.py::test_runtime_imports_stay_embeddable"]
+
+[[rule]]
 id = "client-runtime-e2e"
 prs = [6600, 6636]
 incident = "the client runtime and plans ran only in client-e2e: a changed websocket line and new scenario calls were missed by the full suite"
@@ -307,7 +314,16 @@ paths = [
   "src/datamodel_code_generator/_fastapi/*",
   "src/datamodel_code_generator/_openapi_codec_plan.py",
   "src/datamodel_code_generator/_openapi_wire_plan.py",
+  "tests/api_generation/support/strict_typing.py",
 ]
+envs = ["typing-nocov-e2e", "typing-pydantic214-nocov-e2e"]
+
+[[rule]]
+id = "type-checker-pin"
+prs = [7775]
+incident = "a ty bump renamed rules that the typing environments pass to ty and store per line; only those environments failed on hosted CI, in two rounds"
+paths = ["pyproject.toml"]
+pattern = "\"ty[=<>~!]"
 envs = ["typing-nocov-e2e", "typing-pydantic214-nocov-e2e"]
 
 [[rule]]
@@ -462,5 +478,5 @@ tests = ["tests/test_build_heki_contracts_script.py::test_the_package_has_no_hek
 id = "heki-pin"
 prs = [7515]
 incident = "the move to heki 0.4.0 passed the local quick check and failed seven tests that run heki on seeded packages in CI: a pin rewrites scripts/heki.toml, and no row selected those tests"
-paths = ["scripts/heki.toml"]
+paths = ["scripts/heki.toml", "scripts/heki_contracts/*"]
 tests = ["tests/test_build_heki_contracts_script.py"]

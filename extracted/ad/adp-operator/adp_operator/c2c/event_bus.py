@@ -100,6 +100,7 @@ class EventBus:
             "event_id": uuid.uuid4().hex,
             "node_id": node_id,
             "sender_node_id": node_id,
+            "sender_instance_id": instance_id,
             "created_at": now,
             "expires_at": now + EVENT_TTL_SECONDS,
             "event": event,
@@ -133,7 +134,7 @@ class EventBus:
             self.tracker.seen_or_add(dedupe_key, envelope["expires_at"])
         self.queue.put(envelope)
 
-    def receive(self, envelope: dict) -> str:
+    def receive(self, envelope: dict, *, mark_received: bool = True) -> str:
         event_id = envelope.get("event_id")
         expires_at = envelope.get("expires_at")
         if not isinstance(event_id, str) or not isinstance(expires_at, (int, float)):
@@ -161,7 +162,7 @@ class EventBus:
         ):
             return "duplicate"
         received = dict(envelope)
-        if received.get("relay") is False:
+        if mark_received and received.get("relay") is False:
             received["_received"] = True
         self.queue.put(received)
         return "accepted"
@@ -211,11 +212,32 @@ class EventBus:
                 self.queue.task_done()
 
     def _forward(self, envelope: dict) -> None:
-        node_id = self.identity_state.identity()[0] if self.identity_state else self.node_id
-        sender_node_id = envelope.get("sender_node_id")
         if envelope.get("relay") is False and envelope.get("_received") is True:
             return
-        forwarded = {**envelope, "sender_node_id": node_id}
+        if self.identity_state is None:
+            node_id = self.node_id
+            instance_id = None
+        else:
+            node_id, instance_id = self.identity_state.identity()
+            if self.identity_state.parent_instance_id is not None:
+                if (
+                    envelope.get("sender_instance_id")
+                    == self.identity_state.parent_instance_id
+                ):
+                    return
+                self.identity_state.publish_parent_event({
+                    **envelope,
+                    "sender_node_id": node_id,
+                    "sender_instance_id": instance_id,
+                })
+                return
+        sender_node_id = envelope.get("sender_node_id")
+        sender_instance_id = envelope.get("sender_instance_id")
+        forwarded = {
+            **envelope,
+            "sender_node_id": node_id,
+            "sender_instance_id": instance_id,
+        }
         event = envelope.get("event") or {}
         subject_instance_id = (
             (event.get("node") or {}).get("instance_id")
@@ -239,6 +261,8 @@ class EventBus:
             if peer_id in (node_id, sender_node_id):
                 continue
             peer_instance_id = peer.get("instance_id")
+            if peer_instance_id == sender_instance_id:
+                continue
             if peer_instance_id == excluded_target_instance_id:
                 # 已确认离线的节点，或本次断边的对端，不需要接收描述自己
                 # 已断开的事件。避免退出与 Registry 清理之间的正常竞态告警。

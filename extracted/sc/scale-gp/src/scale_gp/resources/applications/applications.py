@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Dict, Iterable
+from typing import Dict, Mapping, Iterable, cast
 from typing_extensions import Literal
 
 import httpx
 
 from ...types import application_process_params, application_validate_params, application_upload_files_params
-from ..._types import Body, Omit, Query, Headers, NotGiven, SequenceNotStr, omit, not_given
-from ..._utils import maybe_transform, async_maybe_transform
+from ..._files import deepcopy_with_paths
+from ..._types import (
+    Body,
+    Omit,
+    Query,
+    Headers,
+    NotGiven,
+    FileTypes,
+    SequenceNotStr,
+    omit,
+    not_given,
+)
+from ..._utils import extract_files, maybe_transform, async_maybe_transform
 from ..._compat import cached_property
 from .dashboards import (
     DashboardsResource,
@@ -155,7 +166,7 @@ class ApplicationsResource(SyncAPIResource):
     def upload_files(
         self,
         *,
-        files: SequenceNotStr[str],
+        files: SequenceNotStr[FileTypes],
         account_id: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
@@ -181,13 +192,18 @@ class ApplicationsResource(SyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
+        body = deepcopy_with_paths({"files": files}, [["files", "<array>"]])
+        extracted_files = extract_files(
+            cast(Mapping[str, object], body), paths=[["files", "<array>"]], array_format="repeat"
+        )
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.
         # multipart/form-data; boundary=---abc--
         extra_headers = {"Content-Type": "multipart/form-data", **(extra_headers or {})}
         return self._post(
             "/v4/applications/upload-files",
-            body=maybe_transform({"files": files}, application_upload_files_params.ApplicationUploadFilesParams),
+            body=maybe_transform(body, application_upload_files_params.ApplicationUploadFilesParams),
+            files=extracted_files,
             options=make_request_options(
                 extra_headers=extra_headers,
                 extra_query=extra_query,
@@ -357,7 +373,7 @@ class AsyncApplicationsResource(AsyncAPIResource):
     async def upload_files(
         self,
         *,
-        files: SequenceNotStr[str],
+        files: SequenceNotStr[FileTypes],
         account_id: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
@@ -383,15 +399,18 @@ class AsyncApplicationsResource(AsyncAPIResource):
 
           timeout: Override the client-level default timeout for this request, in seconds
         """
+        body = deepcopy_with_paths({"files": files}, [["files", "<array>"]])
+        extracted_files = extract_files(
+            cast(Mapping[str, object], body), paths=[["files", "<array>"]], array_format="repeat"
+        )
         # It should be noted that the actual Content-Type header that will be
         # sent to the server will contain a `boundary` parameter, e.g.
         # multipart/form-data; boundary=---abc--
         extra_headers = {"Content-Type": "multipart/form-data", **(extra_headers or {})}
         return await self._post(
             "/v4/applications/upload-files",
-            body=await async_maybe_transform(
-                {"files": files}, application_upload_files_params.ApplicationUploadFilesParams
-            ),
+            body=await async_maybe_transform(body, application_upload_files_params.ApplicationUploadFilesParams),
+            files=extracted_files,
             options=make_request_options(
                 extra_headers=extra_headers,
                 extra_query=extra_query,

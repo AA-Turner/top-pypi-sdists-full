@@ -11,6 +11,7 @@ import time
 import json
 import re
 import hashlib
+import contextvars
 import threading
 import traceback
 import fnmatch
@@ -64,13 +65,19 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.10.8"
+    "version": "5.10.11"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
 # lets every session-scoped metric name the REAL agent instead of a shared
 # anonymous bucket (see METRICS.md by_agent).
 _MCP_CLIENT_NAME = ""
+# The host conversation bound to the current MCP tool call. The stdio server
+# never receives conversationId from the host; PreToolUse writes a marker
+# (tokensafe.host_session) and this is the resolved value for this call.
+_HOST_CONVERSATION: "contextvars.ContextVar[Tuple[str, bool]]" = contextvars.ContextVar(
+    "tokensafe_host_conversation", default=("", False)
+)
 _TOOLS_LISTED = False
 _EPOCH_GEN = 0
 _IN_PROCESS_DELIVERED: "OrderedDict[Tuple[str, str, str], Tuple[str, int]]" = OrderedDict()
@@ -293,6 +300,20 @@ def _set_mcp_client(name: str):
     _MCP_CLIENT_NAME = clean
 
 
+def _host_agent_hint() -> str:
+    """Best-effort host name from the MCP clientInfo name.
+
+    Only used to decide whether the budget may scan the ZCode rollout folder;
+    a wrong guess can only make the measurement unknown, never foreign.
+    """
+    name = (_MCP_CLIENT_NAME or "").lower()
+    for agent in ("antigravity", "zcode", "claude", "cursor", "windsurf",
+                  "cline", "kimi", "copilot", "codex", "zed"):
+        if agent in name:
+            return "claude" if agent == "claude" else agent
+    return ""
+
+
 def _mcp_session_id() -> str:
     """Metrics key for the current call.
 
@@ -415,6 +436,21 @@ def _oumv_used_in_session(workspace: str = "") -> bool:
         return False
 
 
+# repo_map adoption: a tree call on an unexamined repo gets one God Nodes
+# hint; a graph call (or a previous hint) suppresses it for this conversation.
+_REPO_MAP_PENDING: Dict[tuple, str] = {}
+_REPO_MAP_GRAPH_SEEN: set = set()
+_REPO_MAP_HINTED: set = set()
+
+
+def _repo_map_key() -> tuple:
+    try:
+        conv = _HOST_CONVERSATION.get()[0]
+    except Exception:
+        conv = ""
+    return (_mcp_session_id(), conv or _workspace_root() or "")
+
+
 def _foreign_root_note(cwd: str) -> str:
     """One-shot OUMV nudge when an edit targets a repo outside the session root.
 
@@ -463,7 +499,8 @@ def _foreign_root_note(cwd: str) -> str:
     return (
         f"  ⇢ `{target}` is outside this session's root (`{primary}`) and has an "
         f"OUMV-supported stack ({label}): call the oumv tool with "
-        f"action='status', workspace_dir='{target}' before editing here."
+        f"action='brief', target='<file|symbol>', workspace_dir='{target}' before a first read "
+        f"(action='status' only when the root/stack is unknown)."
     )
 
 
@@ -609,8 +646,7 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                            'type': 'object'},
         'name': 'get_api_surface'},
     {   'annotations': {'readOnlyHint': True},
-        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression locally; '
-                       'opt-in cloud/BYOK distillation when the booster is enabled.',
+        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression locally.',
         'inputSchema': {   'properties': {   'prompt': {   'description': 'Natural language request from developer',
                                                            'type': 'string'}},
                            'required': ['prompt'],
@@ -741,6 +777,12 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                                 'current project)',
                                                                  'type': 'string'},
                                              'query': {   'description': 'Text, identifier, or symbol name',
+                                                          'type': 'string'},
+                                             'pattern': {   'description': 'Alias for query',
+                                                            'type': 'string'},
+                                             'file_path': {   'description': 'Alias for path',
+                                                              'type': 'string'},
+                                             'regex': {   'description': 'Alias for query; regex mode when use_regex is omitted',
                                                           'type': 'string'},
                                              'queries': {   'description': 'Batch mode (same contract as batch_search): '
                                                                            'up to 20 {query|pattern, type, path, glob, '
@@ -1197,10 +1239,10 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
 # Compact MCP surface (default): 8 consolidated tools (~2.2k tok vs ~6.0k tok for 31 schemas).
 # All 31 legacy tool names remain callable in _dispatch_tool_call for backward compatibility.
 # Set TOKENSAFE_MCP_PROFILE=full to expose FULL_TOOLS in tools/list, or =lean for the
-# five tools a code session uses (read / search / edit / map / oumv). Each advertised tool is
-# re-sent in every request, so an unused tool is a per-step tax: the eight-tool surface
-# costs ~1,615 tokens per request, the lean one ~1,100.
-_LEAN_TOOL_NAMES = frozenset({"smart_read_file", "scoped_search", "apply_edits", "repo_map", "oumv"})
+# six tools a code session uses: read / search / edit / map / oumv / footer.
+# session_context is not optional: hiding it made lean users print
+# "MCP not attached" even though the tool was callable by name.
+_LEAN_TOOL_NAMES = frozenset({"smart_read_file", "scoped_search", "apply_edits", "repo_map", "oumv", "session_context"})
 # Slim tool surface: 7 tools, every enum kept, prose and unused optional
 # parameters dropped (the runtime still accepts them). ~35% smaller than the
 # previous literal: this schema is re-sent in every request of every session.
@@ -1247,6 +1289,11 @@ TOOLS = [{'name': 'smart_read_file',
   'description': 'Search replacing grep/find: query+scope, or queries=[{query|pattern,type,path,glob}] batch (max 20).',
   'inputSchema': {'type': 'object',
                   'properties': {'query': {'type': 'string'},
+                                 'pattern': {'type': 'string',
+                                             'description': 'Alias for query (the handler accepts it)'},
+                                 'file_path': {'type': 'string', 'description': 'Alias for path'},
+                                 'regex': {'type': 'string',
+                                           'description': "Alias for query; regex mode when mode/use_regex is omitted"},
                                  'mode': {'type': 'string',
                                           'description': 'auto|text|regex|glob|fuzzy|git'},
                                  'scope': {'type': 'string',
@@ -1260,7 +1307,19 @@ TOOLS = [{'name': 'smart_read_file',
                                  'queries': {'type': 'array',
                                              'maxItems': 20,
                                              'description': 'batch items: {pattern, type?, path?, glob?}',
-                                             'items': {'type': 'object'}}}}},
+                                             'items': {'type': 'object',
+                                                       'properties': {
+                                                           'pattern': {'type': 'string'},
+                                                           'query': {'type': 'string'},
+                                                           'type': {'type': 'string'},
+                                                           'path': {'type': 'string'},
+                                                           'glob': {'type': 'string'},
+                                                           'file_type': {'type': 'string'},
+                                                           'scope': {'type': 'string'},
+                                                           'case_sensitive': {'type': 'boolean'},
+                                                           'max_results': {'type': 'integer'},
+                                                           'output_mode': {'type': 'string'}
+                                                       }}}}}},
  {'name': 'apply_edits',
   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
   'description': 'Multi-hunk editor (up to 50 files) with optional inline verify. Multi-line '
@@ -1383,8 +1442,10 @@ TOOLS = [{'name': 'smart_read_file',
   'annotations': {'readOnlyHint': False},
   'description': "Call this FIRST on an OUMV-supported stack (React/Vue/Solid/Angular+Vite, Go Gin/Chi/net-http, "
                  "FastAPI/Starlette/Flask/Django, Express/Fastify/Next.js, Elysia, ASP.NET Core, Spring Boot, "
-                 "Laravel/Symfony): 'status' first, then 'brief' (target= file|symbol) or 'observe' L0-L4 instead "
-                 "of a first read; 'understand' (query=) before edits. Other actions: 'verify' (verify_action=), "
+                 "Laravel/Symfony): 'brief' (target= file|symbol) or 'observe' L0-L4 instead of a first "
+                 "read; use 'status' only when the root/stack is unknown; 'understand' (query='impact') "
+                 "before edits. A DISCONNECTED live runtime is not unavailable: reads work offline via the "
+                 "static graph. Other actions: 'verify' (verify_action=), "
                  "'mutate' (OCC edit, expectedVersion=), 'graph', 'index' (query, kinds?, limit?), 'preview' "
                  "(batch= dry-run), 'build' (timeout_ms=), 'cancel' (requestId=). Reads work offline via the "
                  "static graph; writes need Solo+ (read-only on guest/free).",
@@ -1481,10 +1542,16 @@ TOOLS = [{'name': 'smart_read_file',
                                  'command': {'type': 'string'},
                                  'code': {'type': 'string'},
                                  'program': {'type': 'string',
-                                             'description': 'compute: restricted Python source; set RESULT'},
+                                             'description': ("compute: restricted Python source. INPUT = "
+                                                             "{\"root\": abs, \"files\": [{\"path\", \"text\"}]}; "
+                                                             "assign RESULT. Allowed imports: json, re, math, "
+                                                             "statistics, collections, itertools, functools, "
+                                                             "operator, string, datetime, decimal, fractions, "
+                                                             "heapq, bisect, textwrap, unicodedata")},
                                  'paths': {'type': 'array',
                                            'items': {'type': 'string'},
-                                           'description': 'compute: repo-relative globs/files (max 200)'},
+                                           'description': ("compute: repo-relative globs/files (max 200); "
+                                                           "their contents arrive in INPUT[\"files\"]")},
                                  'max_result_bytes': {'type': 'integer',
                                                       'description': 'compute: JSON result cap (default 64 KiB)'},
                                  'file_path': {'type': 'string'},
@@ -1957,6 +2024,13 @@ class _SafeTrackerProxy:
         self.db_path = getattr(inner, "db_path", "")
 
     def record_event(self, *args, **kwargs):
+        try:
+            if not kwargs.get("conversation_id"):
+                _conv = _HOST_CONVERSATION.get()[0]
+                if _conv:
+                    kwargs["conversation_id"] = _conv
+        except Exception:
+            pass
         try:
             return self._inner.record_event(*args, **kwargs)
         except Exception:
@@ -3192,10 +3266,13 @@ def _run_compute_action(args: dict) -> dict:
         timeout_ms=args.get("timeout_ms") or 5000,
         max_result_bytes=args.get("max_result_bytes") or 65536,
     )
+    ok = bool(result.get("ok"))
     try:
         tracker = _get_safe_tracker()
-        input_bytes = int(result.get("input_bytes") or 0)
-        result_bytes = int(result.get("result_bytes") or 0)
+        # A failed program delivered no answer: do not claim its input bytes
+        # as saved (a NameError used to record 33,976 measured tokens).
+        input_bytes = int(result.get("input_bytes") or 0) if ok else 0
+        result_bytes = int(result.get("result_bytes") or 0) if ok else 0
         tracker.record_event(
             session_id=_mcp_session_id(),
             event_type="REPO_COMPUTE",
@@ -3204,6 +3281,8 @@ def _run_compute_action(args: dict) -> dict:
             details={
                 "files": int(result.get("files_read") or 0),
                 "error": result.get("error") or "",
+                "hint": result.get("hint") or "",
+                "ok": ok,
                 "elapsed_ms": int(result.get("elapsed_ms") or 0),
             },
         )
@@ -3323,6 +3402,22 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
 def handle_tool_call(name: str, args: dict) -> dict:
     if args is None or not isinstance(args, dict):
         args = {}
+    # Bind this call to a host conversation when PreToolUse left a marker for
+    # exactly this tool + args. Unbound calls stay empty (the footer says
+    # "turn boundary unknown") instead of borrowing another window's data.
+    try:
+        from tokensafe.host_session import resolve_conversation as _resolve_host_conversation
+        _bound_conv, _bound_exact = _resolve_host_conversation(
+            name,
+            args,
+            workspace=str(
+                args.get("root") or args.get("cwd") or args.get("workspace_dir")
+                or args.get("project_path") or ""
+            ) or (_workspace_root() or ""),
+        )
+    except Exception:
+        _bound_conv, _bound_exact = "", False
+    _HOST_CONVERSATION.set((_bound_conv, _bound_exact))
     try:
         result = _dispatch_tool_call(name, args)
         if name == "smart_read_file" and isinstance(result, dict) and not result.get("isError"):
@@ -3407,6 +3502,17 @@ def handle_tool_call(name: str, args: dict) -> dict:
                             pass
                     if oumv_note and content_parts and isinstance(content_parts[0], dict):
                         content_parts[0]["text"] = f"{oumv_note}\n\n{content_parts[0].get('text', '')}"
+                        try:
+                            _get_safe_tracker().record_event(
+                                session_id=_mcp_session_id(),
+                                event_type="OUMV_NUDGE",
+                                original_tokens=0,
+                                optimized_tokens=0,
+                                details={"file": os.path.basename(abs_path),
+                                         "workspace": os.path.basename(active_ws or "")},
+                            )
+                        except Exception:
+                            pass
                 except Exception:
                     pass
         return result
@@ -3638,7 +3744,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if args.get("queries"):
             name = "batch_search"
         elif mode in ("glob", "fuzzy", "git"):
-            q = args.get("query") or args.get("pattern") or ""
+            q = args.get("query") or args.get("pattern") or args.get("regex") or ""
             q_spec = {
                 "pattern": q,
                 "type": mode,
@@ -3685,6 +3791,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 example={"view": "importers", "path": "src/index.ts"},
             )
         name = mapped
+        try:
+            _rm_key = _repo_map_key()
+            if len(_REPO_MAP_PENDING) > 256:
+                _REPO_MAP_PENDING.clear()
+            _REPO_MAP_PENDING[_rm_key] = view
+            if view == "graph":
+                _REPO_MAP_GRAPH_SEEN.add(_rm_key)
+        except Exception:
+            pass
     elif name == "session_context":
         action = str(args.get("action") or "budget").strip().lower()
         if action in ("remember", "recall", "forget"):
@@ -3751,7 +3866,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if ws:
             args = dict(args, workspace_dir=ws)
             oumv_call_meta["workspace"] = os.path.basename(os.path.realpath(ws))
-            _note_oumv_used(ws)
+            # `status` is a probe, not use: marking it here silenced the
+            # read/edit advisory that says "now call brief" (the paidz session
+            # called status twice and never briefed).
+            if action in ("brief", "observe", "understand", "mutate", "verify"):
+                _note_oumv_used(ws)
         if file_target:
             args = dict(args, target=args.get("target") or file_target)
         mapped = _OUMV_ACTIONS[action]
@@ -3797,7 +3916,8 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             details.update(oumv_call_meta)
         elif requested_name.startswith("oumv_"):
             details["action"] = requested_name[len("oumv_"):]
-            _note_oumv_used(str(args.get("workspace_dir") or ""))
+            if details["action"] != "status":
+                _note_oumv_used(str(args.get("workspace_dir") or ""))
         elif requested_name == "repo_map":
             # Without the view, graph vs tree is invisible in adoption data.
             details["view"] = str(args.get("view") or "graph").strip().lower()
@@ -4047,7 +4167,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # Bloated lockfiles (package-lock.json, Cargo.lock, poetry.lock, pnpm-lock.yaml):
         # Extract compact dependency bill with reversible hash anchor instead of a 30k token dump.
         from tokensafe.format_parsers.lockfiles import LockfileReducer
-        if LockfileReducer.is_lockfile(path):
+        if LockfileReducer.is_lockfile(path) and start_line is None and end_line is None:
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
                     raw_lock_text = f.read()
@@ -4069,7 +4189,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # Tabular and database dump files (CSV, TSV, SQL, HAR):
         # Extract schema, data types, and sample rows instead of dumping 10k rows into context.
         from tokensafe.format_parsers.tabular import TabularReducer
-        if TabularReducer.is_tabular_or_dump(path):
+        if TabularReducer.is_tabular_or_dump(path) and start_line is None and end_line is None:
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
                     raw_data_text = f.read()
@@ -4122,7 +4242,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 pass
 
         # Kubernetes manifests (.yaml / .yml with multiple resources):
-        if path.lower().endswith((".yaml", ".yml")):
+        if path.lower().endswith((".yaml", ".yml")) and start_line is None and end_line is None:
             from tokensafe.format_parsers.docker_k8s import ContainerAndK8sReducer
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -4143,7 +4263,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 pass
 
         # Structured NDJSON / JSON log files (.ndjson, .log, .jsonl):
-        if path.lower().endswith((".ndjson", ".log", ".jsonl")):
+        if path.lower().endswith((".ndjson", ".log", ".jsonl")) and start_line is None and end_line is None:
             from tokensafe.format_parsers.json_log import JSONLogReducer
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -4169,7 +4289,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # symbol returns the exact node/object block instead of the whole scene.
         from tokensafe.format_parsers.game_assets import GameAssetSlicer
         game_kind = GameAssetSlicer.detect(path)
-        if game_kind:
+        if game_kind and start_line is None and end_line is None:
             sliced_game, ginfo = GameAssetSlicer.slice_file(os.path.abspath(path), symbol or "")
             if sliced_game:
                 orig_t = st.st_size // 4
@@ -4189,7 +4309,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # `symbol` carries the target (a spec path, model, type or table); an empty
         # symbol yields a compact overview instead of a 20k-50k token dump.
         schema_kind = SchemaSlicer.detect(os.path.abspath(path))
-        if schema_kind:
+        if schema_kind and start_line is None and end_line is None:
             sliced, sinfo = SchemaSlicer.slice_file(os.path.abspath(path), target=(symbol or ""))
             if sliced:
                 orig_t = st.st_size // 4
@@ -4616,15 +4736,32 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         window_tokens = args.get("window_tokens")
         session_id = str(args.get("session_id") or _mcp_session_id())
         transcript_path = str(args.get("transcript_path") or "")
+        host_agent = _host_agent_hint()
+        conversation_id = _HOST_CONVERSATION.get()[0]
+        if not transcript_path and conversation_id:
+            try:
+                from tokensafe.transcript_recall import lookup_session
+                info = lookup_session(conversation_id) or {}
+                transcript_path = str(info.get("path") or "")
+            except Exception:
+                transcript_path = ""
         try:
             if window_tokens is not None:
                 window_tokens = int(window_tokens)
         except (TypeError, ValueError):
             window_tokens = None
+        # Only the ZCode host may auto-discover a rollout. Every other host
+        # gets a measurement only from its own conversation transcript.
+        discover = bool(host_agent == "zcode" and not transcript_path)
         budget = ContextBudget.estimate(
             tracker, session_id=session_id, model=model, window_tokens=window_tokens,
-            transcript_path=transcript_path, discover_transcript=True
+            transcript_path=transcript_path, discover_transcript=discover,
+            agent=host_agent or "auto",
         )
+        if budget.get("measurement") == "measured":
+            budget["breakdown_note"] = (
+                "breakdown is instrumented event mass, not the measured prompt size"
+            )
         quality = _quality_score_for_budget(budget)
         budget["quality_score"] = quality or {
             "status": "warming",
@@ -4973,8 +5110,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         text += "- repo_map sessions: " + _counts({k: repo_sessions.get(k, 0) for k in
                                                     ("graph", "tree", "api", "importers", "unknown")}) + "\n"
         text += "- oumv actions: " + _counts(oumv_actions) + "\n"
+        text += (f"- oumv depth: {adoption.get('oumv_substantive_calls', 0)} substantive calls · "
+                 f"{adoption.get('sessions_with_brief', 0)} brief sessions · "
+                 f"{adoption.get('sessions_with_understand', 0)} understand sessions\n")
         text += "- scoped_search modes: " + _counts(search_modes) + "\n"
         text += "- run_helper actions: " + _counts(helper_actions) + "\n"
+        footer_audit = tracker.get_footer_compliance()
+        text += (f"- footer audits: {footer_audit.get('missing', 0)} missing / "
+                 f"{footer_audit.get('reminded', 0)} reminded\n")
         text += (f"- God Nodes: {graph.get('calls', 0)} calls / {graph.get('sessions', 0)} sessions vs "
                  f"smart_read_file: {smart.get('calls', 0)} calls / {smart.get('sessions', 0)} sessions\n")
         return {"content": [{"type": "text", "text": text}]}
@@ -4985,7 +5128,27 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # get_turn_summary falls back to the newest recent TURN_START and labels it.
         explicit_root = str(args.get("root") or args.get("project_path") or "").strip()
         turn_root = explicit_root or _workspace_root()
-        turn = tracker.get_turn_summary(root=turn_root, session_id=_mcp_session_id())
+        turn_conv, turn_exact = _HOST_CONVERSATION.get()
+        turn = tracker.get_turn_summary(
+            root=turn_root, session_id=_mcp_session_id(), conversation_id=turn_conv,
+            bound_exact=turn_exact,
+        )
+        # Zero-value marker for the Stop audit: this turn did call the footer
+        # tool. Excluded from the turn aggregation (see get_turn_summary), so
+        # it cannot change the numbers the footer just returned.
+        try:
+            if turn_conv:
+                tracker.record_event(
+                    session_id=_mcp_session_id(),
+                    event_type="FOOTER_SERVED",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"action": "turn"},
+                    measurement="estimated",
+                    conversation_id=turn_conv,
+                )
+        except Exception:
+            pass
         return {"content": [{"type": "text", "text": json.dumps(turn, indent=2, ensure_ascii=False)}]}
 
     elif name == "get_import_neighborhood":
@@ -5211,6 +5374,23 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         max_entries = _safe_int(args.get("max_entries"), 80, lo=10, hi=150)
 
         tree_output = build_dir_tree(abs_path, max_depth=depth, max_entries=max_entries)
+        try:
+            _rm_key = _repo_map_key()
+            if (_REPO_MAP_PENDING.pop(_rm_key, "") == "tree"
+                    and _rm_key not in _REPO_MAP_GRAPH_SEEN
+                    and _rm_key not in _REPO_MAP_HINTED):
+                _REPO_MAP_HINTED.add(_rm_key)
+                tree_output += ("\n↳ God Nodes: call repo_map(view='graph', project_path=...) "
+                                "for the highest-centrality symbols.\n")
+                tracker.record_event(
+                    session_id=_mcp_session_id(),
+                    event_type="REPO_MAP_HINT",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"view": "tree"},
+                )
+        except Exception:
+            pass
         tree_tokens = count_tokens(tree_output)
         # Estimate equivalent tokens from multiple verbose ls -la calls (at least ~800 tokens)
         est_orig_tokens = tree_tokens * 6  # counterfactual multiplier, labelled estimated; no constant floor
@@ -5224,7 +5404,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         return {"content": [{"type": "text", "text": tree_output}]}
 
     elif name == "scoped_search":
-        query = args.get("query") or args.get("q") or args.get("pattern") or args.get("text") or ""
+        query_alias_regex = bool(args.get("regex")) and not (
+            args.get("query") or args.get("q") or args.get("pattern") or args.get("text")
+        )
+        query = (args.get("query") or args.get("q") or args.get("pattern")
+                 or args.get("text") or args.get("regex") or "")
         if not query:
             return _input_error(
                 "scoped_search",
@@ -5234,7 +5418,8 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             )
 
         raw_scope = str(args.get("scope") or "all").strip()
-        raw_path = args.get("project_path") or args.get("path") or args.get("root_dir") or args.get("directory")
+        raw_path = (args.get("project_path") or args.get("path") or args.get("root_dir")
+                    or args.get("directory") or args.get("file_path"))
         active_ws = _workspace_root()
 
         # `cwd` is the single-mode base as well, not just batch mode: agents editing a
@@ -5362,6 +5547,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         max_res = _safe_int(args.get("max_results"), 25, lo=1, hi=100)
         c_sens = bool(args.get("case_sensitive", False))
         raw_regex = args.get("use_regex")
+        if query_alias_regex and raw_regex is None and not str(args.get("mode") or "").strip():
+            # The `regex` key is a pattern, not a literal text query.
+            raw_regex = True
         u_regex = None if raw_regex is None else bool(raw_regex)
 
         # Quota degradation: when monthly quota is reached, softly degrade scoped_search
@@ -5716,8 +5904,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             if ws_err:
                 return _fallback_error("oumv_status", ws_err)
             ws = ws or _oumv_default_workspace() or safe_getcwd()
-            res = OUMVGateway.status(workspace_dir=ws, verbose=bool(args.get("verbose")))
-            return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
+            res = OUMVGateway.status(workspace_dir=ws, verbose=bool(args.get("verbose")),
+                                 mark_used=False)
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}]}
         except Exception as e:
             return _fallback_error("oumv_status", f"failed to check OUMV status: {e}")
 
@@ -5755,7 +5944,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             # Deliberately do NOT seed the read cache: brief returns signatures,
             # while a later read may return the raw body for files <200 lines.
             # A pointer would then claim the model already saw text it never got.
-            return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}]}
         except Exception as e:
             return _fallback_error("oumv_brief", f"failed to build brief: {e}")
 
@@ -6149,6 +6338,36 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             if foreign_note:
                 lines.append(foreign_note)
 
+            # Explicitly disabled verification on a multi-file/multi-hunk batch:
+            # name the project command the caller chose not to run, once.
+            verify_advisory = None
+            verify_command = None
+            verify_source = None
+            if verify_off and not dry_run and applied_files:
+                _hunk_total = sum(
+                    len(e.get("hunks") or []) for e in (edits or []) if isinstance(e, dict)
+                )
+                if len(edits or []) > 1 or _hunk_total > 1:
+                    try:
+                        import shlex as _shlex
+                        from tokensafe.batch_editor import resolve_auto_verify
+                        _files = [str(f.get("path") or "") for f in applied_files if f.get("path")]
+                        _argv, _note, _source = resolve_auto_verify(cwd, _files, with_source=True)
+                    except Exception:
+                        _argv, _note, _source = None, "", "none"
+                    if _argv:
+                        verify_command = _shlex.join(_argv)
+                        verify_source = _source
+                        verify_advisory = (
+                            f"  ↳ verification skipped (verify='off'); project test command: "
+                            f"{verify_command} [{_source}]"
+                        )
+                    else:
+                        verify_advisory = (
+                            "  ↳ verification skipped (verify='off'); no project test command declared"
+                        )
+                    lines.append(verify_advisory)
+
             if "verify" in res:
                 v = res["verify"]
                 origin = {
@@ -6299,6 +6518,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         "hunks": sum(int(f.get("hunks") or 0) for f in applied_files),
                         "dry_run": dry_run,
                         "verify": bool(verify),
+                        "verify_explicit_off": bool(verify_off),
+                        "verify_command": verify_command,
+                        "verify_source": verify_source,
                         "oumv_backed": impact_backed,
                         "oumv_informed": _oumv_used_in_session(cwd),
                         "oumv_supported": oumv_supported,
@@ -6316,16 +6538,19 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             queries = args.get("queries")
             if isinstance(queries, dict):
                 queries = [queries]
-            elif not queries and (args.get("query") or args.get("pattern")):
+            elif not queries and (args.get("query") or args.get("pattern") or args.get("regex")):
                 # Shorthand: forward every per-query knob instead of silently
                 # dropping glob/case_sensitive/max_results/output_mode/scope.
                 # `path` is a sub-query scope ONLY when an explicit project root
                 # is supplied; otherwise it is the legacy cwd and must not be
                 # joined twice.
                 q_spec: Dict[str, Any] = {
-                    "pattern": args.get("query") or args.get("pattern"),
-                    "type": args.get("type", "text"),
+                    "pattern": args.get("query") or args.get("pattern") or args.get("regex"),
                 }
+                if args.get("regex") and not (args.get("query") or args.get("pattern")):
+                    q_spec.setdefault("type", "regex")
+                if args.get("type") is not None:
+                    q_spec["type"] = args.get("type")
                 has_explicit_root = bool(args.get("root") or args.get("cwd") or args.get("project_path"))
                 for key in ("path", "glob", "file_type", "scope", "output_mode",
                             "case_sensitive", "max_results", "use_regex"):

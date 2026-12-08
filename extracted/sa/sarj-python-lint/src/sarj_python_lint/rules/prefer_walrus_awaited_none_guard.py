@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, final, override
 
 from sarj_python_lint.rule_base import (
     AutofixPolicy,
     Diagnostic,
-    ExampleFile,
     ExampleOutcome,
     Rule,
     RuleCategory,
@@ -75,80 +73,62 @@ class PreferWalrusAwaitedNoneGuard(Rule):
         category=RuleCategory.STYLE,
         autofix=AutofixPolicy.SAFE,
         limitations=(
-            "Safe fixes reuse the proven assignment/guard candidate and preserve the original condition, lookup expression, body, sentinel and any trailing comment on the guard line.",
+            "Safe fixes preserve the original condition, lookup expression, body and sentinel. The assignment and guard header must both be free of comments so a coverage pragma or other directive cannot change which code it applies to.",
+            "The fix keeps the assignment when its removal would leave a single nested if and neither if has an alternate branch, which Ruff flags as SIM102.",
             "One-line awaited calls followed immediately by an exact `is None` or `is not None` guard ending in return or raise are checked. Synchronous calls, including calls through a subscripted dispatch table, are checked for the `is None` form; SARJ589 owns their `is not None` form and SARJ081 owns regex matches. Falsy guards such as `if not value:` are excluded because they conflate empty with missing.",
             "Statements before the terminal operation must be simple assignments or expression statements such as a log call; compound control flow is excluded.",
             "An `is None` guard requires a later use on the surviving path and must not use or rebind the name inside the guard; an `is not None` guard must consume the binding inside the terminal branch and leave no later use before rebinding.",
             "The lookup must contain exactly one call, and the combined guard line, including a trailing guard comment, must fit 100 columns. A comment on the assignment line, comments inside the guard condition, else branches, ambiguous name flow, generated files, and broader assignment-expression preferences are excluded.",
             "A final awaited one-line call assignment in a with/async-with block followed by an outer terminal None guard receives a manual-review warning. Keep the await inside its resource context; folding the guard inward must preserve context-manager exit, exception suppression and return semantics. This cross-context form is never automatically fixed.",
         ),
-        examples=(
-            RuleExample(
-                example_id="awaited-optional-lookup",
+        examples={
+            "awaited-optional-lookup": RuleExample(
                 title="An awaited lookup is split from its absence guard",
                 outcome=ExampleOutcome.MATCH,
-                files=(
-                    ExampleFile.python(
-                        "service.py",
-                        "async def load(store, item_id):\n"
-                        "    item = await store.get(item_id)\n"
-                        "    if item is None:\n"
-                        "        return\n"
-                        "    return item.name\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("service.py"),
+                files={
+                    "service.py": "async def load(store, item_id):\n"
+                    "    item = await store.get(item_id)\n"
+                    "    if item is None:\n"
+                    "        return\n"
+                    "    return item.name\n"
+                },
+                focus_path="service.py",
                 expected_count=1,
                 public=True,
             ),
-            RuleExample(
-                example_id="guard-bound-lookup",
+            "guard-bound-lookup": RuleExample(
                 title="An explicit identity guard binds the awaited lookup once",
                 outcome=ExampleOutcome.NO_MATCH,
-                files=(
-                    ExampleFile.python(
-                        "service.py",
-                        "async def load(store, item_id):\n"
-                        "    if (item := await store.get(item_id)) is None:\n"
-                        "        return\n"
-                        "    return item.name\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("service.py"),
+                files={
+                    "service.py": "async def load(store, item_id):\n"
+                    "    if (item := await store.get(item_id)) is None:\n"
+                    "        return\n"
+                    "    return item.name\n"
+                },
+                focus_path="service.py",
                 expected_count=0,
                 public=True,
             ),
-            RuleExample(
-                example_id="safe-autofix-subset",
+            "safe-autofix-subset": RuleExample(
                 title="A proven subset has a convergent automatic fix",
                 outcome=ExampleOutcome.MATCH,
-                files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        (
-                            "async def load(store):\n"
-                            "    item = await store.get()\n"
-                            "    if item is not None:\n"
-                            "        return item.name\n"
-                            "    return 'missing'\n"
-                        ),
-                    ),
-                ),
-                fixed_files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        (
-                            "async def load(store):\n"
-                            "    if (item := await store.get()) is not None:\n"
-                            "        return item.name\n"
-                            "    return 'missing'\n"
-                        ),
-                    ),
-                ),
-                focus_path=PurePosixPath("app/service.py"),
+                files={
+                    "app/service.py": "async def load(store):\n"
+                    "    item = await store.get()\n"
+                    "    if item is not None:\n"
+                    "        return item.name\n"
+                    "    return 'missing'\n"
+                },
+                fixed_files={
+                    "app/service.py": "async def load(store):\n"
+                    "    if (item := await store.get()) is not None:\n"
+                    "        return item.name\n"
+                    "    return 'missing'\n"
+                },
+                focus_path="app/service.py",
                 expected_count=1,
             ),
-        ),
+        },
     )
     description = documentation.summary
 

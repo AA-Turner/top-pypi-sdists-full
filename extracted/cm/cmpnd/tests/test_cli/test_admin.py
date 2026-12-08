@@ -379,6 +379,63 @@ class TestAdminOrgPlanPayer:
         assert result["plan_source"]["payer_user_id"] == "u_1"
 
 
+class TestAdminOrgComp:
+    def test_comp_for_days_puts_the_plan_the_days_and_the_reason(self, mock_client):
+        mock_client.put.return_value = {"org_id": "o_1", "plan": "pro", "plan_source": {"attested_until": "x"}}
+        args = _parse("org", "comp", "o_1", "--plan", "pro", "--days", "30", "--reason", "Workshop")
+        result = args.func(mock_client, args)
+        mock_client.put.assert_called_once_with(
+            "/api/v1/admin/organizations/o_1/plan", json={"plan": "pro", "days": 30, "reason": "Workshop"}
+        )
+        assert result["plan"] == "pro"
+
+    def test_comp_until_a_date_sends_the_date_for_serve_to_read(self, mock_client):
+        args = _parse("org", "comp", "o_1", "--plan", "pro", "--until", "2027-01-07", "--reason", "Workshop")
+        args.func(mock_client, args)
+        mock_client.put.assert_called_once_with(
+            "/api/v1/admin/organizations/o_1/plan", json={"plan": "pro", "until": "2027-01-07", "reason": "Workshop"}
+        )
+
+    def test_end_deletes_the_comp(self, mock_client):
+        mock_client.delete.return_value = {"org_id": "o_1", "plan": "free"}
+        args = _parse("org", "comp", "o_1", "--end")
+        result = args.func(mock_client, args)
+        mock_client.delete.assert_called_once_with("/api/v1/admin/organizations/o_1/plan-comp")
+        assert result["plan"] == "free"
+
+    def test_until_and_days_exclude_each_other(self):
+        with pytest.raises(SystemExit):
+            _parse("org", "comp", "o_1", "--plan", "pro", "--until", "2027-01-07", "--days", "3", "--reason", "x")
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ("--plan", "pro", "--reason", "x"),
+            ("--plan", "pro", "--days", "3"),
+            ("--days", "3", "--reason", "x"),
+            ("--end", "--plan", "pro"),
+            ("--end", "--days", "3"),
+        ],
+    )
+    def test_a_comp_names_plan_end_and_reason_and_end_names_nothing_else(self, mock_client, argv):
+        args = _parse("org", "comp", "o_1", *argv)
+        with pytest.raises(SystemExit):
+            args.func(mock_client, args)
+        mock_client.put.assert_not_called()
+        mock_client.delete.assert_not_called()
+
+    def test_days_is_a_whole_number(self):
+        with pytest.raises(SystemExit):
+            _parse("org", "comp", "o_1", "--plan", "pro", "--days", "soon", "--reason", "x")
+
+    @pytest.mark.parametrize("days", ["0", "-3"])
+    def test_days_is_one_or_more(self, mock_client, days):
+        args = _parse("org", "comp", "o_1", "--plan", "pro", "--days", days, "--reason", "x")
+        with pytest.raises(SystemExit, match="one or more"):
+            args.func(mock_client, args)
+        mock_client.put.assert_not_called()
+
+
 class TestAdminOrgPlan:
     def test_plan_shows_the_orgs_plan(self, mock_client):
         mock_client.get.return_value = {"org_id": "o_1", "plan": "free", "limits": []}

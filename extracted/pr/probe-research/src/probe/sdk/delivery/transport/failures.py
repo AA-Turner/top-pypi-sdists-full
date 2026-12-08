@@ -35,6 +35,22 @@ def outcome_unknown(exc: BaseException) -> bool:
     return isinstance(exc, errors.RosError) and exc.status in _AMBIGUOUS_STATUSES
 
 
+def is_possibly_landed(exc: BaseException) -> bool:
+    """Whether a failed write may have been stored (T9.1, D1): a 5xx, a 409 `idempotency_in_progress`
+    (the same key still running), or no answer after any attempt got past connect (E17). A 4xx answer
+    (408 and 429 included) is not stored; a request that never got past connect never arrived, nor did
+    one an offline run's transport refused (`offline`): it was never sent."""
+    if getattr(exc, "offline", False):
+        return False
+    if isinstance(exc, errors.DeadlineExceeded):
+        return exc.sent
+    if isinstance(exc, errors.TransportError):
+        return not exc.unreachable
+    if not isinstance(exc, errors.RosError) or exc.status is None:
+        return False
+    return exc.status >= 500 or (exc.status == 409 and errors.get_idempotency_code(exc) == errors.IDEMPOTENCY_IN_PROGRESS)
+
+
 def _presigned_put_error(resp: httpx.Response, url: str) -> errors.RosError:
     """The error for a presigned PUT's failed answer. 401/403 is the upload's own
     capability refused, not the credential (none sent): `UploadRefused` (#2073). Else as
@@ -91,6 +107,8 @@ def _add_refusal_cause(error: errors.RosError, response: httpx.Response) -> None
     except RuntimeError:  # a Response built without a request (tests)
         return
     error.route = routes.get_route_template(request.method, request.url.path)
+    # The key the refused write went under (`reads.report_error` names it for a reused one).
+    error.idempotency_key = request.headers.get("Idempotency-Key")
 
 
 class ErrorMappingMixin:

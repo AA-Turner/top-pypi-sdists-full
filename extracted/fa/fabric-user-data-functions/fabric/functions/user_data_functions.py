@@ -17,6 +17,7 @@ from fabric.internal.decorators.constants import SpecConstants, BatchConstants
 from typing_extensions import deprecated
 
 from fabric.internal.item_binding import FabricItemInput
+from fabric.internal.custom_audience import validate_custom_audience
 
 from fabric.internal.user_data_function_context_binding import (
     UserDataFunctionContextInput,
@@ -214,8 +215,9 @@ class UserDataFunctions(FunctionApp):
         # If no alias, try to see if there is a type to validate for generic connections
         if alias is None:
             audienceType = kwargs.get("audienceType")
-            if audienceType is None:
-                raise ValueError("Either alias or audienceType must be provided.")
+            audience = kwargs.get("audience")
+            if audienceType is None and audience is None:
+                raise ValueError("Either alias, audienceType, or audience must be provided.")
             return self.generic_connection(argName, **kwargs)
 
         # If no argName provided, use the alias
@@ -282,6 +284,9 @@ class UserDataFunctions(FunctionApp):
 
         :param audienceType: The audience type of the data connection that is being used.
         :type audienceType: str
+        :param audience: A custom resource (application ID or https:// / api:// URI) to get an item identity token for.
+            Mutually exclusive with audienceType; requires argName.
+        :type audience: str
         :param argName: The name of the parameter in the function signature. If not provided, the audience type will be used.
         :type argName: str
 
@@ -300,9 +305,20 @@ class UserDataFunctions(FunctionApp):
         """
 
         audienceType = kwargs.pop("audienceType", None)
+        audience = kwargs.pop("audience", None)
+
+        if audience is not None:
+            if audienceType is not None:
+                raise ValueError("Specify either audienceType or audience for a generic connection, not both.")
+            validate_custom_audience(audience)
+            if not argName:
+                raise ValueError("argName is required for a connection with a custom audience.")
 
         # Register DI types and optional libraries
         self.register_needed_modules(audienceType)
+
+        # Custom audiences are keyed by the audience itself; audienceType is omitted from the binding.
+        audience_binding_args = {"audience": audience} if audience is not None else {"audienceType": audienceType}
 
         @self._configure_function_builder
         def wrap(fb):
@@ -317,7 +333,7 @@ class UserDataFunctions(FunctionApp):
             fb.add_binding(
                 binding=FabricItemInput(
                     name=argName,
-                    audienceType=audienceType,
+                    **audience_binding_args,
                     **kwargs,
                 )
             )

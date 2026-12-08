@@ -12,7 +12,7 @@ authors = [
 description = "Priority Tags for Airflow Dags"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-version = "1.6.5"
+version = "1.7.0"
 requires-python = ">=3.11"
 keywords = []
 
@@ -40,7 +40,7 @@ develop = [
     "codespell",
     "hatchling",
     "mdformat",
-    "mdformat-frontmatter",
+    "mdformat-myst",
     "mdformat-tables>=1",
     "pytest",
     "pytest-cov",
@@ -64,6 +64,7 @@ develop = [
     "opsgenie-sdk",
     "pagerduty",
     "slack-sdk",
+    "spaday>=0.14.5,<0.15",
     # Config
     "airflow-config>=1.9",
 ]
@@ -98,6 +99,9 @@ slack = [
 symphony = [
     "httpx",
 ]
+viewer = [
+    "spaday>=0.14.5,<0.15",
+]
 
 [project.scripts]
 
@@ -109,7 +113,7 @@ Repository = "https://github.com/airflow-laminar/airflow-priority"
 Homepage = "https://github.com/airflow-laminar/airflow-priority"
 
 [tool.bumpversion]
-current_version = "1.6.5"
+current_version = "1.7.0"
 commit = true
 tag = true
 commit_args = "-s"
@@ -161,6 +165,9 @@ addopts = [
     "--junitxml=junit.xml",
 ]
 testpaths = "airflow_priority/tests"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["airflow.api_fastapi.**", "airflow.auth.managers.**", "airflow.www.**", "fastapi.**", "flask.**", "flask_wtf.csrf"]
 
 [tool.ruff]
 line-length = 150

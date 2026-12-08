@@ -71,6 +71,40 @@ def test_get_version() -> None:
     assert get_version()
 
 
+@pytest.mark.parametrize("config_key", ["remote_url", "remote-url"])
+@pytest.mark.parametrize("cli_override", [False, True])
+@pytest.mark.parametrize("is_pyproject", [False, True])
+def test_remote_url_option(repo: GitRepo, config_key: str, cli_override: bool, is_pyproject: bool) -> None:
+    """Render links using the configured URL, with CLI arguments taking precedence."""
+    repo.tag("1.0.0")
+    commit_hash = repo.commit("fix: Resolve a bug\n\nFixes #12.")
+
+    config_file = repo.path / ("pyproject.toml" if is_pyproject else "conf.toml")
+    config = {config_key: "https://gitlab.com/config/project.git"}
+    config_file.write_text(
+        tomli_w.dumps({"tool": {"git-changelog": config}} if is_pyproject else config),
+        encoding="utf8",
+    )
+    output_file = repo.path / "changelog.md"
+    args = [str(repo.path), "--config-file", str(config_file), "--output", str(output_file), "--parse-refs"]
+    expected_url = "https://gitlab.com/config/project"
+    if cli_override:
+        args.extend(["--remote-url", "https://github.com/cli/project.git"])
+        expected_url = "https://github.com/cli/project"
+
+    result = main(args)
+
+    # Rendered commit, issue, tag, and comparison links all use the selected URL.
+    rendered = output_file.read_text(encoding="utf8")
+    tag_path = "releases/tag" if cli_override else "tags"
+    assert result == 0
+    assert f"{expected_url}/commit/{commit_hash}" in rendered
+    assert f"{expected_url}/issues/12" in rendered
+    assert f"{expected_url}/{tag_path}/1.0.0" in rendered
+    assert f"{expected_url}/compare/1.0.0...HEAD" in rendered
+    assert "https://github.com/example/example" not in rendered
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -107,6 +141,74 @@ def test_sections_all_parameter(tmp_path: Path) -> None:
     assert parsed_settings["sections"] == [":all:"]
     assert parsed_settings["repository"] == "."
     assert parsed_settings["convention"] == "angular"
+
+
+@pytest.mark.parametrize("is_pyproject", [True, False])
+def test_custom_type_settings(tmp_path: Path, is_pyproject: bool) -> None:
+    """CLI mappings extend configured types and override matching prefixes."""
+    config = {"types": {"enh": "Enhancements", "sty": "Style"}}
+    config_file = tmp_path / ("pyproject.toml" if is_pyproject else "conf.toml")
+    config_file.write_text(
+        tomli_w.dumps({"tool": {"git-changelog": config}} if is_pyproject else config), encoding="utf8"
+    )
+
+    settings = parse_settings(["--config-file", str(config_file), "--type", "enh=Features", "--type", "bug=Bug Fixes"])
+
+    assert settings["types"] == {"enh": "Features", "sty": "Style", "bug": "Bug Fixes"}
+    assert read_config(config_file)["types"] == {"enh": "Enhancements", "sty": "Style"}
+    assert DEFAULT_SETTINGS["types"] == {}
+
+
+@pytest.mark.parametrize("mapping", ["enh", "=Features", "enh=", " =Features", "enh= "])
+def test_invalid_custom_type(mapping: str, capsys: pytest.CaptureFixture) -> None:
+    """Malformed mappings produce an argparse error."""
+    with pytest.raises(SystemExit) as error:
+        parse_settings(["--config-file", "no", "--type", mapping])
+
+    assert error.value.code == 2
+    assert "Expected TYPE=SECTION" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("use_config", [False, True])
+@pytest.mark.parametrize("sections", ["enh,sty", ":all:"])
+def test_render_custom_types(repo: GitRepo, use_config: bool, sections: str) -> None:
+    """Custom prefixes share sections with built-in prefixes and render once."""
+    repo.commit("feat: Original feature")
+    repo.commit("enh: Custom feature")
+    repo.commit("sty: Custom style")
+    output = repo.path / "changelog.md"
+    config_file = repo.path / "conf.toml"
+    args = [str(repo.path), "--config-file", str(config_file), "-c", "angular", "-s", sections, "-o", str(output)]
+    if use_config:
+        config_file.write_text(tomli_w.dumps({"types": {"enh": "Features", "sty": "Style"}}), encoding="utf8")
+    else:
+        args.extend(["--type", "enh=Features", "--type", "sty=Style"])
+
+    result = main(args)
+
+    assert result == 0
+    rendered = output.read_text(encoding="utf8")
+    assert rendered.count("### Features") == 1
+    assert rendered.count("### Style") == 1
+    assert "Original feature" in rendered
+    assert "Custom feature" in rendered
+    assert "Custom style" in rendered
+
+
+@pytest.mark.parametrize("convention", CONVENTIONS)
+def test_custom_type_bumped_version(repo: GitRepo, convention: str, capsys: pytest.CaptureFixture) -> None:
+    """The version-only CLI uses custom feature prefixes for automatic bumps."""
+    repo.tag("1.2.3")
+    component = "parser: " if convention == "linux" else ""
+    repo.commit(f"{component}enh: Custom feature")
+    feature_title = "Added" if convention in {"basic", "linux"} else "Features"
+
+    result = main(
+        [str(repo.path), "--config-file", "no", "-c", convention, "--type", f"enh={feature_title}", "--bumped-version"]
+    )
+
+    assert result == 0
+    assert capsys.readouterr().out.strip() == "1.3.0"
 
 
 @pytest.mark.parametrize("is_pyproject", [True, False, None])

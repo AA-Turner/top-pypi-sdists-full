@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-from dreamscale_transport.robocasa import CAMERA_KEYS, ROBOCASA_REVISION, ROBOSUITE_REVISION
+from dreamscale_core.robocasa import CAMERA_KEYS, ROBOCASA_REVISION, ROBOSUITE_REVISION
 
 from dreamscale.config import dreamscale_home
 from dreamscale.sim.native_runtime import NativeSimProcess, _source_checkout, write_native_video

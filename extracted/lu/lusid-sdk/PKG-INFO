@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lusid-sdk
-Version: 2.3.353
+Version: 2.3.356
 Summary: LUSID API
 License: MIT
 Keywords: OpenAPI,OpenAPI-Generator,LUSID API,lusid-sdk
@@ -1078,6 +1078,9 @@ Class | Method | HTTP request | Description
  - [AddBusinessDaysToDateRequest](docs/AddBusinessDaysToDateRequest.md)
  - [AddBusinessDaysToDateResponse](docs/AddBusinessDaysToDateResponse.md)
  - [AdditionalPayment](docs/AdditionalPayment.md)
+ - [AdditionalRecipeFailure](docs/AdditionalRecipeFailure.md)
+ - [AdditionalRecipeReference](docs/AdditionalRecipeReference.md)
+ - [AdditionalRecipeResultOfListAggregationBlock](docs/AdditionalRecipeResultOfListAggregationBlock.md)
  - [AddressDefinition](docs/AddressDefinition.md)
  - [AddressKeyAlias](docs/AddressKeyAlias.md)
  - [AddressKeyComplianceParameter](docs/AddressKeyComplianceParameter.md)
@@ -2067,6 +2070,7 @@ Class | Method | HTTP request | Description
  - [LineageMember](docs/LineageMember.md)
  - [Link](docs/Link.md)
  - [LiquidationPaymentEvent](docs/LiquidationPaymentEvent.md)
+ - [ListAggregationBlock](docs/ListAggregationBlock.md)
  - [ListAggregationReconciliation](docs/ListAggregationReconciliation.md)
  - [ListAggregationResponse](docs/ListAggregationResponse.md)
  - [ListComplexMarketDataWithMetaDataResponse](docs/ListComplexMarketDataWithMetaDataResponse.md)
@@ -2639,7 +2643,6 @@ Class | Method | HTTP request | Description
  - [RecReviewConfiguration](docs/RecReviewConfiguration.md)
  - [RecReviewRequiredApproval](docs/RecReviewRequiredApproval.md)
  - [RecReviewRequirementRule](docs/RecReviewRequirementRule.md)
- - [RecReviewSubmission](docs/RecReviewSubmission.md)
  - [RecRunLog](docs/RecRunLog.md)
  - [RecRunLogEntry](docs/RecRunLogEntry.md)
  - [RecSubmission](docs/RecSubmission.md)
@@ -2926,6 +2929,9 @@ Class | Method | HTTP request | Description
  - [SideConfigurationDataRequest](docs/SideConfigurationDataRequest.md)
  - [SideDefinition](docs/SideDefinition.md)
  - [SideDefinitionRequest](docs/SideDefinitionRequest.md)
+ - [SideHoldingNotPriced](docs/SideHoldingNotPriced.md)
+ - [SideHoldingReadAtMid](docs/SideHoldingReadAtMid.md)
+ - [SideMarketDataReadAtMid](docs/SideMarketDataReadAtMid.md)
  - [SidesDefinitionRequest](docs/SidesDefinitionRequest.md)
  - [SimpleCashFlowLoan](docs/SimpleCashFlowLoan.md)
  - [SimpleInstrument](docs/SimpleInstrument.md)

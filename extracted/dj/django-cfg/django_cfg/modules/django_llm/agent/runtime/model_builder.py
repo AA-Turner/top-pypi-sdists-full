@@ -36,6 +36,7 @@ malformed-body case and nothing else.
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -49,8 +50,43 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from django_cfg.modules.django_llm.agent.runtime.errors import describe
+from django_cfg.modules.django_llm.governance import check_paused, record_spend, scoped_purpose
 
 logger = logging.getLogger(__name__)
+
+
+class PurposeGatedChatModel(OpenAIChatModel):
+    """An ``OpenAIChatModel`` that checks the LLM purpose pause before EVERY model request.
+
+    Not at construction: a model built once serves many runs, and the pause can be switched on between them. The
+    check raises ``LLMPurposePaused`` from the model itself, before the SDK is called, so it surfaces as itself: an
+    exception raised inside an httpx transport would reach the agent as a connection error (``ModelAPIError``), and
+    ``FallbackModel`` would fall over to the next slug as if the model had failed. ``is_malformed_response`` does not
+    match it, so a fallback chain stops here.
+
+    Purpose: the innermost ``llm_purpose`` scope where the request runs, else the one bound here (``"chat"`` for chat
+    turns, titles and attachment reads), else ``"default"``.
+    """
+
+    def __init__(self, *args, llm_purpose: str | None = None, **kwargs):
+        self._llm_purpose = llm_purpose
+        super().__init__(*args, **kwargs)
+
+    def _check_purpose(self) -> None:
+        purpose = check_paused(scoped_purpose() or self._llm_purpose)
+        # The agent plane does not see the provider's cost: one unpriced call per model request, queued so the
+        # event loop never waits on the database (the paid chat path settles in its own ledger).
+        record_spend(purpose, None, wait=False)
+
+    async def request(self, messages, model_settings, model_request_parameters):
+        self._check_purpose()
+        return await super().request(messages, model_settings, model_request_parameters)
+
+    @asynccontextmanager
+    async def request_stream(self, messages, model_settings, model_request_parameters, run_context=None):
+        self._check_purpose()
+        async with super().request_stream(messages, model_settings, model_request_parameters, run_context=run_context) as response:
+            yield response
 
 
 def is_malformed_response(exc: Exception) -> bool:
@@ -130,8 +166,12 @@ def build_chat_model(
     provider_prefs: "ProviderPolicy | dict | None" = None,
     extra_body: dict | None = None,
     paid_attempt: "BoundedAttempt | None" = None,
+    purpose: str | None = None,
 ) -> OpenAIChatModel:
     """Build one chat model on an explicit connection or the legacy global provider.
+
+    ``purpose`` is the LLM purpose its requests run under when no ``llm_purpose`` scope is set where they run; every
+    request checks the pause (``PurposeGatedChatModel``). The paid model carries its attempt's purpose.
 
     ``provider_prefs`` and ``extra_body`` mean what they mean on the transport
     router: OpenRouter's ``provider`` object (e.g. ``data_collection:
@@ -151,15 +191,41 @@ def build_chat_model(
 
     from django_cfg.modules.django_llm.routing.providers import ProviderPolicy
 
-    _, api_key, base_url = resolve_provider(provider)
+    provider_name, api_key, base_url = resolve_provider(provider)
     resolved_name = provider.model_name(model_name) if provider is not None else model_name
-    model_provider = OpenAIProvider(base_url=base_url, api_key=api_key)
+    if provider is None and provider_name == "openai" and resolved_name.startswith("openai/"):
+        # Only an OpenAI key is configured: api.openai.com knows "gpt-4o-mini", not "openai/gpt-4o-mini".
+        resolved_name = resolved_name[len("openai/"):]
+    # Egress: an explicit connection uses its own proxy_url, else DjangoConfig.egress (effective_proxy); the legacy
+    # global provider goes through the same helper as every other framework client (vault > egress > SDK default).
+    proxy = provider.effective_proxy() if provider is not None else None
+    legacy_client = None
+    if provider is None:
+        from django_cfg.core import egress
+
+        legacy_client = egress.openai_http_client(
+            "openrouter" if base_url and "openrouter" in base_url else "openai", asynchronous=True)
+    if proxy:
+        import httpx
+        from openai import AsyncOpenAI
+
+        # The explicit proxy replaces the SDK's ambient HTTP(S)_PROXY lookup for this connection
+        # (the same client shape as the paid path in bounded_model.py).
+        client = httpx.AsyncClient(proxy=proxy, trust_env=False, timeout=httpx.Timeout(600.0, connect=10.0))
+        model_provider = OpenAIProvider(openai_client=AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=client))
+    elif legacy_client is not None:
+        from openai import AsyncOpenAI
+
+        model_provider = OpenAIProvider(
+            openai_client=AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=legacy_client))
+    else:
+        model_provider = OpenAIProvider(base_url=base_url, api_key=api_key)
     body = dict(extra_body or {})
     if provider_prefs:
         prefs = provider_prefs.to_dict() if isinstance(provider_prefs, ProviderPolicy) else dict(provider_prefs)
         body["provider"] = {**body.get("provider", {}), **prefs}
     settings = {"extra_body": body} if body else None
-    return OpenAIChatModel(resolved_name, provider=model_provider, settings=settings)
+    return PurposeGatedChatModel(resolved_name, provider=model_provider, settings=settings, llm_purpose=purpose)
 
 
 def parse_fallbacks(raw: str) -> tuple[str, ...]:
@@ -181,6 +247,7 @@ def build_fallback_model(
     provider_prefs: "ProviderPolicy | dict | None" = None,
     extra_body: dict | None = None,
     paid_attempt: "BoundedAttempt | None" = None,
+    purpose: str | None = None,
 ) -> Model:
     """Compose a ``FallbackModel`` (or a plain model if nothing distinct follows).
 
@@ -205,7 +272,7 @@ def build_fallback_model(
         for name in (primary_name, *fallback_names):
             if name:
                 provider.model_name(name)
-    kw = {"provider": provider, "provider_prefs": provider_prefs, "extra_body": extra_body}
+    kw = {"provider": provider, "provider_prefs": provider_prefs, "extra_body": extra_body, "purpose": purpose}
     primary = build_chat_model(primary_name, **kw)
     fallbacks = tuple(
         build_chat_model(name, **kw)

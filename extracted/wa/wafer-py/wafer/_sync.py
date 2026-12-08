@@ -48,6 +48,7 @@ from wafer._challenge import (
     is_akamai_api_refusal,
     is_cloudflare_origin_refusal,
     is_kasada_api_refusal,
+    is_px_captcha_page,
     page_runs_turnstile,
 )
 from wafer._cookies import (
@@ -107,6 +108,7 @@ from wafer._solvers import (
     REDDIT_OUTCOME_VERIFICATION_TOO_LARGE,
     REDDIT_VERIFICATION_MAX_BYTES,
     akamai_interstitial_next,
+    amazon_session_url,
     format_reddit_cookie_names,
     is_reddit_captcha_gate,
     parse_akamai_interstitial,
@@ -747,6 +749,65 @@ class SyncSession(BaseSession):
                 logger.debug("TMD homepage fetch failed")
 
         return False
+
+    def _warm_amazon_session(
+        self, homepage: str, deadline: float | None
+    ) -> bool:
+        """Visit Amazon's homepage after its error page answered a request.
+
+        Returns whether the session now holds the homepage's cookies. The
+        homepage may itself be an AWS WAF challenge, which only the browser
+        solver can answer.
+        """
+        domain = extract_domain(homepage) or homepage
+        try:
+            if self._rate_limiter:
+                self._rate_limiter.wait_sync(
+                    domain,
+                    max_wait=(
+                        deadline - time.monotonic() if deadline is not None else None
+                    ),
+                )
+            request_kwargs = {}
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                request_kwargs["timeout"] = datetime.timedelta(seconds=remaining)
+            resp = self._client.get(
+                _canonicalize_url_host(homepage) if self._resolve else homepage,
+                headers=self._build_headers(homepage, {"Referer": ""}),
+                **request_kwargs,
+            )
+            if self._rate_limiter:
+                self._rate_limiter.record(domain)
+            status = resp.status.as_int()
+            headers = _decode_headers(resp.headers)
+            content = _read_body_capped(resp, 5_000_000, truncate=True)
+            body = content.decode(
+                resolve_charset(headers, content), errors="replace"
+            )
+            challenge = detect_challenge(status, headers, body, url=homepage)
+            self._cache_response_cookies(homepage, resp)
+        except Exception as exc:
+            logger.debug("Amazon homepage fetch failed (%s)", type(exc).__name__)
+            return False
+        if challenge == ChallengeType.AMAZON:
+            # The homepage itself asks to "Continue shopping" first.
+            if not self._try_inline_solve(challenge, body, homepage, deadline):
+                return False
+        elif challenge == ChallengeType.AWSWAF and self._browser_solver is not None:
+            if not self._try_browser_solve(
+                challenge, homepage, deadline, use_solve_origin=False
+            ):
+                return False
+        elif challenge is not None or not 200 <= status < 300:
+            logger.debug("Amazon homepage gave no session (HTTP %d)", status)
+            return False
+        # The replay is a navigation on from the homepage, and says so.
+        self._record_url(homepage)
+        logger.info("Amazon session established from the homepage")
+        return True
 
     def _page_runs_turnstile(
         self, page: str, url: str, deadline: float | None
@@ -2052,6 +2113,7 @@ class SyncSession(BaseSession):
         # The bootstrap ran and earned the anonymous cookie set this request.
         reddit_bootstrap_solved = False
         tmd_inline_attempted = False
+        amazon_warmed = False
         # Clearance the last Radware replay rode on, so an identical reissue is
         # not counted as a fresh solve.
         radware_clearance_seen: str | None = None
@@ -2323,7 +2385,13 @@ class SyncSession(BaseSession):
                         ) from e
                     raise ConnectionFailed(
                         current_url,
-                        _connection_failure_reason(current_url, e),
+                        _connection_failure_reason(
+                            current_url,
+                            e,
+                            self._cert_failure_note(current_url)
+                            if is_certificate_verify_failure(e)
+                            else None,
+                        ),
                     ) from e
                 state.use_retry()
                 delay = calculate_backoff(state.normal_retries - 1)
@@ -2421,6 +2489,7 @@ class SyncSession(BaseSession):
                 or state.rotation_retries > 0
                 or state.inline_solves > 0
                 or bool(browser_attempted)
+                or amazon_warmed
             )
             content_type = headers.get("content-type", "")
             reddit_response = reddit_solve_origin(current_url) is not None
@@ -2483,6 +2552,23 @@ class SyncSession(BaseSession):
                 )
                 time.sleep(self._clamp_delay(delay, deadline))
                 continue
+
+            # Amazon's error page can mean "no session yet": earn one from the
+            # homepage, once, and send the request again. Failing that it is
+            # the server error it looks like.
+            if (
+                status == 503
+                and not amazon_warmed
+                and m == Method.GET
+                and not self._embed
+                and self._profile not in (Profile.OPERA_MINI, Profile.DART)
+            ):
+                homepage = amazon_session_url(status, current_url, body)
+                if homepage is not None:
+                    amazon_warmed = True
+                    logger.info("Amazon error page; visiting the homepage")
+                    if self._warm_amazon_session(homepage, deadline):
+                        continue
 
             # 5xx → backoff + normal retry
             if 500 <= status < 600:
@@ -2705,7 +2791,15 @@ class SyncSession(BaseSession):
             # 429 without detected challenge → rate limit retry
             if status == 429 and challenge is None:
                 retry_after = parse_retry_after(headers.get("retry-after", ""))
-                if not state.can_rotate:
+                # A wait the deadline cannot cover ends now, as the rate limit
+                # it is. Sleeping out the budget ended in WaferTimeout, which
+                # told the caller nothing about when to come back.
+                cannot_wait = (
+                    retry_after is not None
+                    and deadline is not None
+                    and retry_after >= deadline - time.monotonic()
+                )
+                if not state.can_rotate or cannot_wait:
                     if self.max_rotations == 0:
                         return self._make_response(
                             status_code=status,
@@ -2793,6 +2887,32 @@ class SyncSession(BaseSession):
                 # origin's health record rather than the WAF's, and every path
                 # out of here - inline replay, rotation, or the raised error -
                 # has to name the caller's request, not the captcha page.
+                # PerimeterX's captcha can be a redirect target too:
+                # www.samsclub.com answers a product page with a 307 to
+                # /are-you-human, whose 200 body is the captcha. The verdict
+                # was reached for the original request, and the page that
+                # asked is what a browser must load -- a stock Chrome loading
+                # the product URL is served it directly, while the redirect
+                # target shows the captcha to everyone. Rewind the same way,
+                # but only a read: a POST the server answered with a redirect
+                # may have been processed, and rewinding would send it again.
+                if (
+                    challenge is ChallengeType.PERIMETERX
+                    and str(original_method).upper() in ("GET", "HEAD")
+                    and current_url != url
+                    and history
+                    and isinstance(body, str)
+                    and is_px_captcha_page(body)
+                ):
+                    current_url = url
+                    domain = extract_domain(url) or url
+                    redirects_followed = 0
+                    history = []
+                    m = original_m
+                    method = original_method
+                    kwargs.update(original_body_kwargs)
+                    extra_headers = original_extra_headers
+
                 if challenge is ChallengeType.RADWARE and current_url != url:
                     current_url = url
                     domain = extract_domain(url) or url
@@ -2992,13 +3112,26 @@ class SyncSession(BaseSession):
                         self._record_success(domain)
                         continue
 
+                # A Cloudflare challenge served as 429 is also a rate limit
+                # (metro.ca). Once the browser has had its one solve, rotating
+                # only adds requests to the count, and costs the session its
+                # identity and cookies.
+                cloudflare_429_tried = (
+                    status == 429
+                    and challenge is ChallengeType.CLOUDFLARE
+                    and _browser_attempt_key(challenge, current_url)
+                    in browser_attempted
+                )
+
                 # Akamai API refusal is final after the single browser attempt
                 # (or immediately without a browser). Rotating here discards
                 # the clearance identity and repeats the refused API call.
                 if (
-                    self._browser_solver is None and challenge in JS_ONLY_CHALLENGES
-                ) or akamai_api_refusal or challenge in (
-                    ChallengeType.AKAMAI_DENIED, ChallengeType.BRAVE,
+                    (self._browser_solver is None and challenge in JS_ONLY_CHALLENGES)
+                    or cloudflare_429_tried
+                    or akamai_api_refusal
+                    or challenge
+                    in (ChallengeType.AKAMAI_DENIED, ChallengeType.BRAVE)
                 ):
                     rendered = self._render_after_cleared(
                         browser_attempt_log, challenge, current_url, method, kwargs,

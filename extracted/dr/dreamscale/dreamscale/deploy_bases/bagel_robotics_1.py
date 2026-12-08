@@ -40,8 +40,8 @@ bagel_robotics_1_robot_line = partial(joint_camera_summary, C.BAGEL_ROBOTICS_1_P
 
 
 def bagel_robotics_1_found_lines(found: dict) -> list[str]:
-    """What Detect read from a Bagel-Robotics-1 export (its robot, its cameras by role; RTC is
-    off), as `deployments inspect` prints it."""
+    """What Detect read from a Bagel-Robotics-1 export (its robot, its cameras by role, and
+    whether it was trained for RTC), as `deployments inspect` prints it."""
     detected = found.get("detected") or {}
     lines = ["Robot: " + bagel_robotics_1_robot_line({"embodiment": detected})]
     cameras = detected.get("cameras") or []
@@ -50,7 +50,12 @@ def bagel_robotics_1_found_lines(found: dict) -> list[str]:
                                              for c in cameras))
     if detected.get("action_space") == "model_defined":
         lines.append("Actions: the robot's own targets (it waits for each chunk)")
-    lines.append("RTC: off")
+    rtc = found.get("rtc") or {}
+    delay = rtc.get("trained_max_delay") or detected.get("trained_rtc_max_delay") or 0
+    if rtc.get("method") == "trained" or delay > 0:
+        lines.append(f"RTC: trained (up to {int(delay)} steps)")
+    else:
+        lines.append("RTC: off")
     lines += [f"Note: {warning}" for warning in found.get("warnings") or []]
     return lines
 
@@ -75,6 +80,8 @@ EXPORTED = ExportedBase(
     "Bagel-Robotics-1",
     "dreamscale.policy.bagel_robotics_1_deployment:BagelRobotics1SessionDeployment",
     "dreamscale.policy.bagel_robotics_1_deployment:runtime_contract",
+    # Its server reads one state vector; a two-arm robot's state is flattened to it.
+    state="convert",
 )
 BASE = DeployBase(
     family="bagel_robotics_1",
@@ -86,7 +93,10 @@ BASE = DeployBase(
             robot_line=bagel_robotics_1_robot_line,
             found_lines=bagel_robotics_1_found_lines,
         ),
-        runtime=Session(exported=EXPORTED),
+        runtime=Session(
+            exported=EXPORTED,
+            catalog_exports={C.BAGEL_ROBOTICS_1_YAM_CATALOG_MODEL: EXPORTED},
+        ),
         refuse_import=refuse_import,
     ),
 )

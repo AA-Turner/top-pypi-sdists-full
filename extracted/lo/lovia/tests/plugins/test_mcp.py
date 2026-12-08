@@ -246,14 +246,18 @@ class FakeSession:
         self._error = error
         self.list_calls = 0
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.progress_callbacks: list[Any] = []
 
     async def list_tools(self, *, params: Any = None) -> SimpleNamespace:
         self.list_calls += 1
         idx = 0 if params is None else int(params.cursor)
         return self._pages[idx]
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> SimpleNamespace:
+    async def call_tool(
+        self, name: str, args: dict[str, Any], progress_callback: Any = None
+    ) -> SimpleNamespace:
         self.calls.append((name, args))
+        self.progress_callbacks.append(progress_callback)
         if self._error is not None:
             raise self._error
         out = self._results.get(name, _result([_text(f"{name}-ok")]))
@@ -989,6 +993,39 @@ async def test_a_run_outlives_a_stdio_server_that_dies_mid_call() -> None:
     assert outputs["c3"][1] and "may or may not have taken effect" in outputs["c3"][0]
 
 
+async def test_a_servers_progress_notifications_become_progress_events() -> None:
+    from lovia import Agent, Runner, events
+    from lovia.testing import ScriptedProvider, call, text
+
+    script = Path(__file__).with_name("mcp_stub_server.py")
+    server = MCPServerStdio(command=sys.executable, args=[str(script)])
+    provider = ScriptedProvider(
+        [call("add", {"a": 2, "b": 3, "progress": True}, call_id="c1"), text("done")]
+    )
+    agent = Agent(name="a", model=provider, plugins=[MCP(server)])
+
+    async def run() -> list[events.Event]:
+        return [ev async for ev in Runner.stream(agent, "go")]
+
+    seen = await asyncio.wait_for(run(), timeout=30)
+
+    progress = [ev for ev in seen if isinstance(ev, events.ToolCallProgress)]
+    assert [(p.call.id, p.message, p.progress, p.total) for p in progress] == [
+        ("c1", "halfway", 1, 2)
+    ]
+    kinds = [type(ev).__name__ for ev in seen if isinstance(ev, events.ToolEvent)]
+    assert kinds == ["ToolCallStarted", "ToolCallProgress", "ToolCallCompleted"]
+
+
+async def test_no_progress_is_asked_for_outside_a_run() -> None:
+    session = FakeSession(pages=[_page([_tool("echo")], None)])
+    conn = await _loaded(session)
+    tool = conn.tools()[0]
+    await run_tool(tool, {}, _ctx())  # a tool call made by hand, not by a run
+    await conn.call("echo", {})
+    assert session.progress_callbacks == [None, None]
+
+
 async def test_a_stdio_server_starts_in_its_cwd() -> None:
     script = Path(__file__).with_name("mcp_stub_server.py")
     # Named relative to the directory it is told to start in.
@@ -997,3 +1034,101 @@ async def test_a_stdio_server_starts_in_its_cwd() -> None:
     )
     async with server.session() as conn:
         assert [t.name for t in conn.tools()][0] == "stub__add"
+
+
+async def test_a_connection_closes_from_any_task() -> None:
+    # The SDK's task scopes are left by the task that entered them, whichever
+    # task asks for the close: the one that opened it is not cancelled for it.
+    script = Path(__file__).with_name("mcp_stub_server.py")
+    conn = await MCPServerStdio(command=sys.executable, args=[str(script)]).open()
+    await asyncio.wait_for(asyncio.create_task(conn.close()), timeout=10)
+    await asyncio.sleep(0.2)  # a cancel aimed at this task would land here
+    with pytest.raises(MCPError, match="closed"):
+        await conn.call("add", {"a": 1, "b": 2})
+    await conn.close()  # again: waits on the same, finished teardown
+
+
+async def test_a_close_cut_short_still_lets_the_next_one_wait() -> None:
+    script = Path(__file__).with_name("mcp_stub_server.py")
+    conn = await MCPServerStdio(command=sys.executable, args=[str(script)]).open()
+    first = asyncio.create_task(conn.close())
+    await asyncio.sleep(0)
+    first.cancel()  # its caller gives up; the teardown goes on
+    await asyncio.gather(first, return_exceptions=True)
+    await asyncio.wait_for(conn.close(), timeout=10)
+    assert conn._holder is not None and conn._holder.done()
+
+
+async def test_a_failed_handshake_reaches_the_opener_as_raised() -> None:
+    # Unwound without it: not wrapped by the SDK's task groups on the way out.
+    class Refused(Exception):
+        pass
+
+    from mcp import ClientSession
+
+    async def refuse(self: Any) -> Any:
+        raise Refused("handshake refused")
+
+    script = Path(__file__).with_name("mcp_stub_server.py")
+    server = MCPServerStdio(command=sys.executable, args=[str(script)])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ClientSession, "initialize", refuse)
+        with pytest.raises(Refused):
+            await server.open()
+
+
+async def test_a_run_dropped_mid_call_leaves_its_caller_running() -> None:
+    # A bare break, then the handle is dropped: the run is torn down from a
+    # finalizer's task (#804). Neither its MCP connection nor its tracer may
+    # cancel or fail the task that was reading it.
+    import gc
+    import logging
+    from dataclasses import replace
+
+    from lovia import Agent, Runner, events, tool
+    from lovia.testing import ScriptedProvider, call, text
+    from lovia.tools import progress_reporter
+    from lovia.tracing import ConsoleTracer
+
+    stopped = asyncio.Event()
+
+    @tool
+    async def slow() -> str:
+        progress_reporter()("working")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+        return "never"
+
+    script = Path(__file__).with_name("mcp_stub_server.py")
+    agent = Agent(
+        name="a",
+        model=ScriptedProvider([call("slow", {}), text("done")]),
+        tools=[replace(slow, parallel=False)],
+        plugins=[MCP(MCPServerStdio(command=sys.executable, args=[str(script)]))],
+    )
+    errors: list[object] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+    try:
+        tracer = ConsoleTracer(logger=logging.getLogger("lovia.test.dropped"))
+        handle = Runner.stream(agent, "go", tracer=tracer)
+        async for ev in handle:
+            if isinstance(ev, events.ToolCallProgress):
+                break
+        del handle
+        gc.collect()
+        await asyncio.wait_for(stopped.wait(), timeout=10)  # torn down all the same
+        for _ in range(100):  # the rest of the teardown, the transport's included
+            if len(asyncio.all_tasks()) == 1:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)  # a cancel aimed at this task would land here
+        left = [
+            t.get_name() for t in asyncio.all_tasks() if t is not asyncio.current_task()
+        ]
+    finally:
+        loop.set_exception_handler(None)
+    assert left == []  # the server's holder too: the connection was closed
+    assert errors == []

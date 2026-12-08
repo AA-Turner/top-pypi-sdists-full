@@ -1,11 +1,15 @@
 """Common interface to load meshes."""
 
+from __future__ import annotations
+
 import abc
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 
-def load_mesh(filename):
+def load_mesh(filename: str) -> MeshBase:
     """Load mesh from file.
 
     This feature relies on optional dependencies. It can use trimesh or
@@ -42,8 +46,8 @@ def load_mesh(filename):
 
     if not mesh_loaded:  # pragma: no cover
         raise ImportError(
-            "Could not load mesh from '%s'. Please install one of the "
-            "optional dependencies 'trimesh' or 'open3d'." % filename
+            f"Could not load mesh from '{filename}'. Please install one of the "
+            "optional dependencies 'trimesh' or 'open3d'."
         )
 
     return mesh
@@ -58,11 +62,13 @@ class MeshBase(abc.ABC):
         File in which the mesh is stored.
     """
 
-    def __init__(self, filename):
+    filename: str
+
+    def __init__(self, filename: str):
         self.filename = filename
 
     @abc.abstractmethod
-    def load(self):
+    def load(self) -> bool:
         """Load mesh from file.
 
         Returns
@@ -72,11 +78,11 @@ class MeshBase(abc.ABC):
         """
 
     @abc.abstractmethod
-    def convex_hull(self):
+    def convex_hull(self) -> None:
         """Compute convex hull of mesh."""
 
     @abc.abstractmethod
-    def get_open3d_mesh(self):
+    def get_open3d_mesh(self) -> Any:
         """Return Open3D mesh.
 
         Returns
@@ -87,18 +93,18 @@ class MeshBase(abc.ABC):
 
     @property
     @abc.abstractmethod
-    def vertices(self):
+    def vertices(self) -> npt.ArrayLike:
         """Vertices."""
 
     @property
     @abc.abstractmethod
-    def triangles(self):
+    def triangles(self) -> npt.ArrayLike:
         """Triangles."""
 
 
 class _Trimesh(MeshBase):
     def __init__(self, filename):
-        super(_Trimesh, self).__init__(filename)
+        super().__init__(filename)
         self.mesh = None
 
     def load(self):
@@ -169,7 +175,7 @@ class _Trimesh(MeshBase):
 
 class _Open3DMesh(MeshBase):  # pragma: no cover
     def __init__(self, filename):
-        super(_Open3DMesh, self).__init__(filename)
+        super().__init__(filename)
         self.mesh = None
 
     def load(self):

@@ -1,4 +1,4 @@
-"""直接调用 adp-operator C2C 网络。"""
+"""直接调用 adp_operator C2C 网络。"""
 
 from pathlib import Path
 from typing import Callable, Optional, Union
@@ -91,7 +91,6 @@ class ADPOperatorClient:
             with self._connect() as session:
                 session.send({"type": "kill", "pipeline_id": pipeline_id})
                 response = session.receive()
-                session.call("AdpCpuDispatch", "release", pipeline_id)
         except (RuntimeError, ConnectionError, OSError, ValueError):
             pass
         return response

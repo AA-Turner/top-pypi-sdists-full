@@ -1310,30 +1310,40 @@ class Root(PyMenu):
 
                     def __init__(self, parent, attr, service, rules, path):
                         super().__init__(parent, attr, service, rules, path)
+                        self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
+                        self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
                         self.PerLabelList = self._PerLabelList(self, "PerLabelList", service, rules, path)
-                        self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
+                        self.FluidLabelWildcard = self._FluidLabelWildcard(self, "FluidLabelWildcard", service, rules, path)
                         self.ModelIsPeriodic = self._ModelIsPeriodic(self, "ModelIsPeriodic", service, rules, path)
                         self.STToleranceIncrement = self._STToleranceIncrement(self, "STToleranceIncrement", service, rules, path)
-                        self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
-                        self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
-                        self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
-                        self.Operation = self._Operation(self, "Operation", service, rules, path)
-                        self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
-                        self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
                         self.IntfLabelList = self._IntfLabelList(self, "IntfLabelList", service, rules, path)
+                        self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
                         self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
                         self.NumberOfJoinTries = self._NumberOfJoinTries(self, "NumberOfJoinTries", service, rules, path)
-                        self.FluidLabelWildcard = self._FluidLabelWildcard(self, "FluidLabelWildcard", service, rules, path)
+                        self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
+                        self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
                         self.STRenameInternals = self._STRenameInternals(self, "STRenameInternals", service, rules, path)
+                        self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
+                        self.Operation = self._Operation(self, "Operation", service, rules, path)
+
+                    class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
+                        """
+                        Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                        """
+
+                    class _AdvancedImprove(PyArgumentsTextualSubItem):
+                        """
+                        Argument AdvancedImprove.
+                        """
 
                     class _PerLabelList(PyArgumentsTextualSubItem):
                         """
                         Argument PerLabelList.
                         """
 
-                    class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
+                    class _FluidLabelWildcard(PyArgumentsTextualSubItem):
                         """
-                        Specify the threshold angle for joining face pairs.
+                        Argument FluidLabelWildcard.
                         """
 
                     class _ModelIsPeriodic(PyArgumentsTextualSubItem):
@@ -1346,39 +1356,14 @@ class Root(PyMenu):
                         Specify the increment by which the tolerance changes for each attempt to join face pairs.
                         """
 
-                    class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
-                        """
-                        Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
-                        """
-
-                    class _AdvancedImprove(PyArgumentsTextualSubItem):
-                        """
-                        Argument AdvancedImprove.
-                        """
-
-                    class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
-                        """
-                        Choose whether the system will only join faces, only intersect faces, or do both.
-                        """
-
-                    class _Operation(PyArgumentsTextualSubItem):
-                        """
-                        Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
-                        """
-
-                    class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
-                        """
-                        Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                        """
-
-                    class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
-                        """
-                        Display advanced options that you may want to apply to the task.
-                        """
-
                     class _IntfLabelList(PyArgumentsTextualSubItem):
                         """
                         Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                        """
+
+                    class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
+                        """
+                        Specify the threshold angle for joining face pairs.
                         """
 
                     class _AllowDefeaturing(PyArgumentsTextualSubItem):
@@ -1391,14 +1376,29 @@ class Root(PyMenu):
                         Specify the number of attempts that will be made to join face pairs under the given criteria.
                         """
 
-                    class _FluidLabelWildcard(PyArgumentsTextualSubItem):
+                    class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
                         """
-                        Argument FluidLabelWildcard.
+                        Display advanced options that you may want to apply to the task.
+                        """
+
+                    class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
+                        """
+                        Choose whether the system will only join faces, only intersect faces, or do both.
                         """
 
                     class _STRenameInternals(PyArgumentsTextualSubItem):
                         """
                         Choose whether or not to apply body names from the imported geometry and use them in naming internal boundaries.  For instance, the internal face between two regions solid and body would be renamed to solid-body.
+                        """
+
+                    class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
+                        """
+                        Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
+                        """
+
+                    class _Operation(PyArgumentsTextualSubItem):
+                        """
+                        Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
                         """
 
             def create_instance(self) -> _MarkGapsArguments:
@@ -1536,33 +1536,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ExposeSide = self._ExposeSide(self, "ExposeSide", service, rules, path)
-                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
                     self.LastRatioNumLayers = self._LastRatioNumLayers(self, "LastRatioNumLayers", service, rules, path)
-                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
                     self.AdjacentAttachAngle = self._AdjacentAttachAngle(self, "AdjacentAttachAngle", service, rules, path)
                     self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
-                    self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
                     self.ShowShellBLAdvancedOptions = self._ShowShellBLAdvancedOptions(self, "ShowShellBLAdvancedOptions", service, rules, path)
-
-                class _ExposeSide(PyArgumentsTextualSubItem):
-                    """
-                    Argument ExposeSide.
-                    """
-
-                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxAspectRatio.
-                    """
+                    self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
+                    self.ExposeSide = self._ExposeSide(self, "ExposeSide", service, rules, path)
+                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
+                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
 
                 class _LastRatioNumLayers(PyArgumentsNumericalSubItem):
                     """
                     Argument LastRatioNumLayers.
-                    """
-
-                class _GapFactor(PyArgumentsNumericalSubItem):
-                    """
-                    Argument GapFactor.
                     """
 
                 class _AdjacentAttachAngle(PyArgumentsNumericalSubItem):
@@ -1575,14 +1560,29 @@ class Root(PyMenu):
                     Argument LastRatioPercentage.
                     """
 
+                class _ShowShellBLAdvancedOptions(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowShellBLAdvancedOptions.
+                    """
+
                 class _MinAspectRatio(PyArgumentsNumericalSubItem):
                     """
                     Argument MinAspectRatio.
                     """
 
-                class _ShowShellBLAdvancedOptions(PyArgumentsParameterSubItem):
+                class _ExposeSide(PyArgumentsTextualSubItem):
                     """
-                    Argument ShowShellBLAdvancedOptions.
+                    Argument ExposeSide.
+                    """
+
+                class _GapFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument GapFactor.
+                    """
+
+                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxAspectRatio.
                     """
 
         def create_instance(self) -> _Add2DBoundaryLayersArguments:
@@ -1742,19 +1742,19 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
                     self.FaceScopeMeshObject = self._FaceScopeMeshObject(self, "FaceScopeMeshObject", service, rules, path)
-                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
                     self.GrowOn = self._GrowOn(self, "GrowOn", service, rules, path)
-
-                class _TopologyList(PyArgumentsTextualSubItem):
-                    """
-                    Argument TopologyList.
-                    """
+                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
+                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
 
                 class _FaceScopeMeshObject(PyArgumentsTextualSubItem):
                     """
                     Argument FaceScopeMeshObject.
+                    """
+
+                class _GrowOn(PyArgumentsTextualSubItem):
+                    """
+                    Specify where you would like to develop the boundary layers: either along only walls, all zones, along solid-fluid interfaces, or specifically selected zones or labels.
                     """
 
                 class _RegionsType(PyArgumentsTextualSubItem):
@@ -1762,9 +1762,9 @@ class Root(PyMenu):
                     Specify what regions you would like to add the boundary layers: solid regions, fluid regions, or specifically named regions.
                     """
 
-                class _GrowOn(PyArgumentsTextualSubItem):
+                class _TopologyList(PyArgumentsTextualSubItem):
                     """
-                    Specify where you would like to develop the boundary layers: either along only walls, all zones, along solid-fluid interfaces, or specifically selected zones or labels.
+                    Argument TopologyList.
                     """
 
             class _RegionScope(PyArgumentsTextualSubItem):
@@ -1795,58 +1795,23 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.AdditionalIgnoredLayers = self._AdditionalIgnoredLayers(self, "AdditionalIgnoredLayers", service, rules, path)
-                    self.RemeshAtInvalidNormals = self._RemeshAtInvalidNormals(self, "RemeshAtInvalidNormals", service, rules, path)
-                    self.LastRatioNumLayers = self._LastRatioNumLayers(self, "LastRatioNumLayers", service, rules, path)
-                    self.InvalidNormalMethod = self._InvalidNormalMethod(self, "InvalidNormalMethod", service, rules, path)
-                    self.IgnoreBoundaryLayers = self._IgnoreBoundaryLayers(self, "IgnoreBoundaryLayers", service, rules, path)
-                    self.LastRatio = self._LastRatio(self, "LastRatio", service, rules, path)
-                    self.ShowLocalPrismPreferences = self._ShowLocalPrismPreferences(self, "ShowLocalPrismPreferences", service, rules, path)
-                    self.SphereRadiusFactorAtInvalidNormals = self._SphereRadiusFactorAtInvalidNormals(self, "SphereRadiusFactorAtInvalidNormals", service, rules, path)
                     self.SmoothRingsAtInvalidNormals = self._SmoothRingsAtInvalidNormals(self, "SmoothRingsAtInvalidNormals", service, rules, path)
-                    self.AllowedTangencyAtInvalidNormals = self._AllowedTangencyAtInvalidNormals(self, "AllowedTangencyAtInvalidNormals", service, rules, path)
-                    self.NumberOfSplitLayers = self._NumberOfSplitLayers(self, "NumberOfSplitLayers", service, rules, path)
+                    self.LastRatioNumLayers = self._LastRatioNumLayers(self, "LastRatioNumLayers", service, rules, path)
                     self.ModifyAtInvalidNormals = self._ModifyAtInvalidNormals(self, "ModifyAtInvalidNormals", service, rules, path)
-                    self.Continuous = self._Continuous(self, "Continuous", service, rules, path)
+                    self.AllowedTangencyAtInvalidNormals = self._AllowedTangencyAtInvalidNormals(self, "AllowedTangencyAtInvalidNormals", service, rules, path)
+                    self.IgnoreBoundaryLayers = self._IgnoreBoundaryLayers(self, "IgnoreBoundaryLayers", service, rules, path)
+                    self.InvalidNormalMethod = self._InvalidNormalMethod(self, "InvalidNormalMethod", service, rules, path)
+                    self.LastRatio = self._LastRatio(self, "LastRatio", service, rules, path)
+                    self.SphereRadiusFactorAtInvalidNormals = self._SphereRadiusFactorAtInvalidNormals(self, "SphereRadiusFactorAtInvalidNormals", service, rules, path)
                     self.SplitPrism = self._SplitPrism(self, "SplitPrism", service, rules, path)
+                    self.NumberOfSplitLayers = self._NumberOfSplitLayers(self, "NumberOfSplitLayers", service, rules, path)
+                    self.ShowLocalPrismPreferences = self._ShowLocalPrismPreferences(self, "ShowLocalPrismPreferences", service, rules, path)
+                    self.RemeshAtInvalidNormals = self._RemeshAtInvalidNormals(self, "RemeshAtInvalidNormals", service, rules, path)
+                    self.Continuous = self._Continuous(self, "Continuous", service, rules, path)
 
                 class _AdditionalIgnoredLayers(PyArgumentsNumericalSubItem):
                     """
                     Indicate the number of buffer layers that can be placed around ignored boundary layer faces, extending the ignored regions around sharp angles. Increasing the value increases the number of faces for which the boundary layer will be ignored at acute angles.
-                    """
-
-                class _RemeshAtInvalidNormals(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not to remesh around the area of the invalid normal(s). When enabled, a local (non-size function-based) remeshing procedure is performed to obtain similar sizes around the sphere with a reasonable transition to the surrounding mesh.
-                    """
-
-                class _LastRatioNumLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Argument LastRatioNumLayers.
-                    """
-
-                class _InvalidNormalMethod(PyArgumentsTextualSubItem):
-                    """
-                    Argument InvalidNormalMethod.
-                    """
-
-                class _IgnoreBoundaryLayers(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether to automatically ignore boundary layers where there is an acute angle. Note that if there are sharp angles adjacent to other regions with boundary layers, some boundary layer removal may occur in those adjacent regions.
-                    """
-
-                class _LastRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument LastRatio.
-                    """
-
-                class _ShowLocalPrismPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to this task.
-                    """
-
-                class _SphereRadiusFactorAtInvalidNormals(PyArgumentsNumericalSubItem):
-                    """
-                    This factor is used to determine the size of the spheres created at the invalid normal location. The spheres have a radius of one half of the average mesh edge length adjacent to the invalid location. The default factor of 0.8 ensures a sphere size that is slightly smaller than that.
                     """
 
                 class _SmoothRingsAtInvalidNormals(PyArgumentsNumericalSubItem):
@@ -1854,14 +1819,9 @@ class Root(PyMenu):
                     Argument SmoothRingsAtInvalidNormals.
                     """
 
-                class _AllowedTangencyAtInvalidNormals(PyArgumentsNumericalSubItem):
+                class _LastRatioNumLayers(PyArgumentsNumericalSubItem):
                     """
-                    Controls the tangency of the invalid normal faces. An invalid normal location with all 90 degree angles has a tangency of 1. So, faces are still treated as an invalid normal even if the angle deviates slightly from 90 degrees (resulting in a tangency of 0.98).
-                    """
-
-                class _NumberOfSplitLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Indicate the number of split prism layers you wish to apply to each layer that you specified for the boundary layer definition.
+                    Argument LastRatioNumLayers.
                     """
 
                 class _ModifyAtInvalidNormals(PyArgumentsTextualSubItem):
@@ -1869,14 +1829,54 @@ class Root(PyMenu):
                     Specify whether to automatically change the surface mesh where invalid normal faces are detected. To grow the boundary layer mesh in the proper direction (away from the boundary), normal vectors (valid) are required at the boundary face nodes of the surface mesh. More...
                     """
 
-                class _Continuous(PyArgumentsTextualSubItem):
+                class _AllowedTangencyAtInvalidNormals(PyArgumentsNumericalSubItem):
                     """
-                    Specify how you would like to improve the generated boundary layer: as a continuous or stair-stepped boundary layer in the specified area(s).
+                    Controls the tangency of the invalid normal faces. An invalid normal location with all 90 degree angles has a tangency of 1. So, faces are still treated as an invalid normal even if the angle deviates slightly from 90 degrees (resulting in a tangency of 0.98).
+                    """
+
+                class _IgnoreBoundaryLayers(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether to automatically ignore boundary layers where there is an acute angle. Note that if there are sharp angles adjacent to other regions with boundary layers, some boundary layer removal may occur in those adjacent regions.
+                    """
+
+                class _InvalidNormalMethod(PyArgumentsTextualSubItem):
+                    """
+                    Argument InvalidNormalMethod.
+                    """
+
+                class _LastRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument LastRatio.
+                    """
+
+                class _SphereRadiusFactorAtInvalidNormals(PyArgumentsNumericalSubItem):
+                    """
+                    This factor is used to determine the size of the spheres created at the invalid normal location. The spheres have a radius of one half of the average mesh edge length adjacent to the invalid location. The default factor of 0.8 ensures a sphere size that is slightly smaller than that.
                     """
 
                 class _SplitPrism(PyArgumentsTextualSubItem):
                     """
                     Choose whether or not to add split prisms to each layer along the boundary. Not available when the Offset Method Type is set to last-ratio.
+                    """
+
+                class _NumberOfSplitLayers(PyArgumentsNumericalSubItem):
+                    """
+                    Indicate the number of split prism layers you wish to apply to each layer that you specified for the boundary layer definition.
+                    """
+
+                class _ShowLocalPrismPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Display advanced options that you may want to apply to this task.
+                    """
+
+                class _RemeshAtInvalidNormals(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not to remesh around the area of the invalid normal(s). When enabled, a local (non-size function-based) remeshing procedure is performed to obtain similar sizes around the sphere with a reasonable transition to the surrounding mesh.
+                    """
+
+                class _Continuous(PyArgumentsTextualSubItem):
+                    """
+                    Specify how you would like to improve the generated boundary layer: as a continuous or stair-stepped boundary layer in the specified area(s).
                     """
 
             class _BLZoneList(PyArgumentsTextualSubItem):
@@ -2080,18 +2080,18 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.FaceScopeMeshObject = self._FaceScopeMeshObject(self, "FaceScopeMeshObject", service, rules, path)
-                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
-                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
                     self.GrowOn = self._GrowOn(self, "GrowOn", service, rules, path)
+                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
+                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
 
                 class _FaceScopeMeshObject(PyArgumentsTextualSubItem):
                     """
                     Argument FaceScopeMeshObject.
                     """
 
-                class _TopologyList(PyArgumentsTextualSubItem):
+                class _GrowOn(PyArgumentsTextualSubItem):
                     """
-                    Argument TopologyList.
+                    Specify where you would like to develop the boundary layers: either along only walls, all zones, along solid-fluid interfaces, or specifically selected zones or labels.
                     """
 
                 class _RegionsType(PyArgumentsTextualSubItem):
@@ -2099,9 +2099,9 @@ class Root(PyMenu):
                     Specify what regions you would like to add the boundary layers: solid regions, fluid regions, or specifically named regions.
                     """
 
-                class _GrowOn(PyArgumentsTextualSubItem):
+                class _TopologyList(PyArgumentsTextualSubItem):
                     """
-                    Specify where you would like to develop the boundary layers: either along only walls, all zones, along solid-fluid interfaces, or specifically selected zones or labels.
+                    Argument TopologyList.
                     """
 
             class _RegionScope(PyArgumentsTextualSubItem):
@@ -2131,54 +2131,24 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.AdditionalIgnoredLayers = self._AdditionalIgnoredLayers(self, "AdditionalIgnoredLayers", service, rules, path)
-                    self.RemeshAtInvalidNormals = self._RemeshAtInvalidNormals(self, "RemeshAtInvalidNormals", service, rules, path)
                     self.LastRatioNumLayers = self._LastRatioNumLayers(self, "LastRatioNumLayers", service, rules, path)
-                    self.InvalidNormalMethod = self._InvalidNormalMethod(self, "InvalidNormalMethod", service, rules, path)
-                    self.IgnoreBoundaryLayers = self._IgnoreBoundaryLayers(self, "IgnoreBoundaryLayers", service, rules, path)
-                    self.LastRatio = self._LastRatio(self, "LastRatio", service, rules, path)
-                    self.ModifyAtInvalidNormals = self._ModifyAtInvalidNormals(self, "ModifyAtInvalidNormals", service, rules, path)
                     self.SphereRadiusFactorAtInvalidNormals = self._SphereRadiusFactorAtInvalidNormals(self, "SphereRadiusFactorAtInvalidNormals", service, rules, path)
-                    self.SmoothRingsAtInvalidNormals = self._SmoothRingsAtInvalidNormals(self, "SmoothRingsAtInvalidNormals", service, rules, path)
                     self.AllowedTangencyAtInvalidNormals = self._AllowedTangencyAtInvalidNormals(self, "AllowedTangencyAtInvalidNormals", service, rules, path)
+                    self.ModifyAtInvalidNormals = self._ModifyAtInvalidNormals(self, "ModifyAtInvalidNormals", service, rules, path)
+                    self.SmoothRingsAtInvalidNormals = self._SmoothRingsAtInvalidNormals(self, "SmoothRingsAtInvalidNormals", service, rules, path)
+                    self.IgnoreBoundaryLayers = self._IgnoreBoundaryLayers(self, "IgnoreBoundaryLayers", service, rules, path)
+                    self.InvalidNormalMethod = self._InvalidNormalMethod(self, "InvalidNormalMethod", service, rules, path)
+                    self.LastRatio = self._LastRatio(self, "LastRatio", service, rules, path)
+                    self.AdditionalIgnoredLayers = self._AdditionalIgnoredLayers(self, "AdditionalIgnoredLayers", service, rules, path)
+                    self.SplitPrism = self._SplitPrism(self, "SplitPrism", service, rules, path)
                     self.NumberOfSplitLayers = self._NumberOfSplitLayers(self, "NumberOfSplitLayers", service, rules, path)
+                    self.RemeshAtInvalidNormals = self._RemeshAtInvalidNormals(self, "RemeshAtInvalidNormals", service, rules, path)
                     self.ShowLocalPrismPreferences = self._ShowLocalPrismPreferences(self, "ShowLocalPrismPreferences", service, rules, path)
                     self.Continuous = self._Continuous(self, "Continuous", service, rules, path)
-                    self.SplitPrism = self._SplitPrism(self, "SplitPrism", service, rules, path)
-
-                class _AdditionalIgnoredLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Indicate the number of buffer layers that can be placed around ignored boundary layer faces, extending the ignored regions around sharp angles. Increasing the value increases the number of faces for which the boundary layer will be ignored at acute angles.
-                    """
-
-                class _RemeshAtInvalidNormals(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not to remesh around the area of the invalid normal(s). When enabled, a local (non-size function-based) remeshing procedure is performed to obtain similar sizes around the sphere with a reasonable transition to the surrounding mesh.
-                    """
 
                 class _LastRatioNumLayers(PyArgumentsNumericalSubItem):
                     """
                     Argument LastRatioNumLayers.
-                    """
-
-                class _InvalidNormalMethod(PyArgumentsTextualSubItem):
-                    """
-                    Argument InvalidNormalMethod.
-                    """
-
-                class _IgnoreBoundaryLayers(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether to automatically ignore boundary layers where there is an acute angle. Note that if there are sharp angles adjacent to other regions with boundary layers, some boundary layer removal may occur in those adjacent regions.
-                    """
-
-                class _LastRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument LastRatio.
-                    """
-
-                class _ModifyAtInvalidNormals(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether to automatically change the surface mesh where invalid normal faces are detected. To grow the boundary layer mesh in the proper direction (away from the boundary), normal vectors (valid) are required at the boundary face nodes of the surface mesh. More...
                     """
 
                 class _SphereRadiusFactorAtInvalidNormals(PyArgumentsNumericalSubItem):
@@ -2186,19 +2156,54 @@ class Root(PyMenu):
                     This factor is used to determine the size of the spheres created at the invalid normal location. The spheres have a radius of one half of the average mesh edge length adjacent to the invalid location. The default factor of 0.8 ensures a sphere size that is slightly smaller than that.
                     """
 
-                class _SmoothRingsAtInvalidNormals(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SmoothRingsAtInvalidNormals.
-                    """
-
                 class _AllowedTangencyAtInvalidNormals(PyArgumentsNumericalSubItem):
                     """
                     Controls the tangency of the invalid normal faces. An invalid normal location with all 90 degree angles has a tangency of 1. So, faces are still treated as an invalid normal even if the angle deviates slightly from 90 degrees (resulting in a tangency of 0.98).
                     """
 
+                class _ModifyAtInvalidNormals(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether to automatically change the surface mesh where invalid normal faces are detected. To grow the boundary layer mesh in the proper direction (away from the boundary), normal vectors (valid) are required at the boundary face nodes of the surface mesh. More...
+                    """
+
+                class _SmoothRingsAtInvalidNormals(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SmoothRingsAtInvalidNormals.
+                    """
+
+                class _IgnoreBoundaryLayers(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether to automatically ignore boundary layers where there is an acute angle. Note that if there are sharp angles adjacent to other regions with boundary layers, some boundary layer removal may occur in those adjacent regions.
+                    """
+
+                class _InvalidNormalMethod(PyArgumentsTextualSubItem):
+                    """
+                    Argument InvalidNormalMethod.
+                    """
+
+                class _LastRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument LastRatio.
+                    """
+
+                class _AdditionalIgnoredLayers(PyArgumentsNumericalSubItem):
+                    """
+                    Indicate the number of buffer layers that can be placed around ignored boundary layer faces, extending the ignored regions around sharp angles. Increasing the value increases the number of faces for which the boundary layer will be ignored at acute angles.
+                    """
+
+                class _SplitPrism(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not to add split prisms to each layer along the boundary. Not available when the Offset Method Type is set to last-ratio.
+                    """
+
                 class _NumberOfSplitLayers(PyArgumentsNumericalSubItem):
                     """
                     Indicate the number of split prism layers you wish to apply to each layer that you specified for the boundary layer definition.
+                    """
+
+                class _RemeshAtInvalidNormals(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not to remesh around the area of the invalid normal(s). When enabled, a local (non-size function-based) remeshing procedure is performed to obtain similar sizes around the sphere with a reasonable transition to the surrounding mesh.
                     """
 
                 class _ShowLocalPrismPreferences(PyArgumentsParameterSubItem):
@@ -2209,11 +2214,6 @@ class Root(PyMenu):
                 class _Continuous(PyArgumentsTextualSubItem):
                     """
                     Specify how you would like to improve the generated boundary layer: as a continuous or stair-stepped boundary layer in the specified area(s).
-                    """
-
-                class _SplitPrism(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether or not to add split prisms to each layer along the boundary. Not available when the Offset Method Type is set to last-ratio.
                     """
 
             class _BLZoneList(PyArgumentsTextualSubItem):
@@ -2455,76 +2455,26 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
-                    self.WrapMin = self._WrapMin(self, "WrapMin", service, rules, path)
                     self.WrapCellsPerGap = self._WrapCellsPerGap(self, "WrapCellsPerGap", service, rules, path)
-                    self.SizingType = self._SizingType(self, "SizingType", service, rules, path)
-                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
-                    self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
-                    self.IgnoreSelf = self._IgnoreSelf(self, "IgnoreSelf", service, rules, path)
-                    self.WrapGrowthRate = self._WrapGrowthRate(self, "WrapGrowthRate", service, rules, path)
-                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
-                    self.InitialSizeControl = self._InitialSizeControl(self, "InitialSizeControl", service, rules, path)
                     self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.WrapCurvatureNormalAngle = self._WrapCurvatureNormalAngle(self, "WrapCurvatureNormalAngle", service, rules, path)
-                    self.WrapMax = self._WrapMax(self, "WrapMax", service, rules, path)
+                    self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
+                    self.WrapGrowthRate = self._WrapGrowthRate(self, "WrapGrowthRate", service, rules, path)
+                    self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
                     self.TargetSizeControl = self._TargetSizeControl(self, "TargetSizeControl", service, rules, path)
-
-                class _ScopeProximityTo(PyArgumentsTextualSubItem):
-                    """
-                    Set proximity based refinement. The edges option considers edge-to-edge proximity, while faces considers face-to-face proximity, and faces and edges considers both. Note that when you use the faces and edges option, you can only select objects.
-                    """
-
-                class _WrapMin(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a value for the minimum wrapping size for the size control. It will wrap with this minimum size and later coarsen through remeshing to the given target size. One of the advantages of the wrapper is that it can automatically de-feature unnecessary small details. The wrap size is used to wrap the geometry and target size is used to remesh. Feature capturing highly depends on the value of the wrap size. The default wrap size is 1/1.5 times smaller than the target size, and you can change the value.
-                    """
+                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
+                    self.WrapMax = self._WrapMax(self, "WrapMax", service, rules, path)
+                    self.WrapCurvatureNormalAngle = self._WrapCurvatureNormalAngle(self, "WrapCurvatureNormalAngle", service, rules, path)
+                    self.IgnoreSelf = self._IgnoreSelf(self, "IgnoreSelf", service, rules, path)
+                    self.SizingType = self._SizingType(self, "SizingType", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
+                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
+                    self.WrapMin = self._WrapMin(self, "WrapMin", service, rules, path)
+                    self.InitialSizeControl = self._InitialSizeControl(self, "InitialSizeControl", service, rules, path)
 
                 class _WrapCellsPerGap(PyArgumentsNumericalSubItem):
                     """
                     Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
-                    """
-
-                class _SizingType(PyArgumentsTextualSubItem):
-                    """
-                    Choose the type of sizing control (curvature, proximity, soft, or boi).
-                    """
-
-                class _GrowthRate(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increase in element edge length with each succeeding layer of elements.
-                    """
-
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
-                    """
-
-                class _AdvancedOptions(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced wrap-specific options that are also applied to the task. See this description  for more information about wrap (and target) mesh size controls.
-                    """
-
-                class _IgnoreSelf(PyArgumentsParameterSubItem):
-                    """
-                    Select this option to ignore the proximity computation between facets within a face zone, and avoid over-refinement.
-                    """
-
-                class _WrapGrowthRate(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increase in element edge length with each succeeding layer of elements.
-                    """
-
-                class _MinSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum size of the elements for the surface mesh.
-                    """
-
-                class _InitialSizeControl(PyArgumentsParameterSubItem):
-                    """
-                    Enable this field to display the initial size control in the graphics window.
                     """
 
                 class _MaxSize(PyArgumentsNumericalSubItem):
@@ -2532,14 +2482,34 @@ class Root(PyMenu):
                     Specify the maximum size of the elements for the surface mesh.
                     """
 
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                class _AdvancedOptions(PyArgumentsParameterSubItem):
                     """
-                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    Display advanced wrap-specific options that are also applied to the task. See this description  for more information about wrap (and target) mesh size controls.
                     """
 
-                class _WrapCurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                class _WrapGrowthRate(PyArgumentsNumericalSubItem):
                     """
-                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    Specify the increase in element edge length with each succeeding layer of elements.
+                    """
+
+                class _ScopeProximityTo(PyArgumentsTextualSubItem):
+                    """
+                    Set proximity based refinement. The edges option considers edge-to-edge proximity, while faces considers face-to-face proximity, and faces and edges considers both. Note that when you use the faces and edges option, you can only select objects.
+                    """
+
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
+                    """
+
+                class _TargetSizeControl(PyArgumentsParameterSubItem):
+                    """
+                    Enable this field to display the target size control in the graphics window.
+                    """
+
+                class _GrowthRate(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the increase in element edge length with each succeeding layer of elements.
                     """
 
                 class _WrapMax(PyArgumentsNumericalSubItem):
@@ -2547,9 +2517,39 @@ class Root(PyMenu):
                     Specify a value for the maximum wrapping size for the size control. It will wrap with this maximum size and later coarsen through remeshing to the given target size.
                     """
 
-                class _TargetSizeControl(PyArgumentsParameterSubItem):
+                class _WrapCurvatureNormalAngle(PyArgumentsNumericalSubItem):
                     """
-                    Enable this field to display the target size control in the graphics window.
+                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    """
+
+                class _IgnoreSelf(PyArgumentsParameterSubItem):
+                    """
+                    Select this option to ignore the proximity computation between facets within a face zone, and avoid over-refinement.
+                    """
+
+                class _SizingType(PyArgumentsTextualSubItem):
+                    """
+                    Choose the type of sizing control (curvature, proximity, soft, or boi).
+                    """
+
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    """
+
+                class _MinSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum size of the elements for the surface mesh.
+                    """
+
+                class _WrapMin(PyArgumentsNumericalSubItem):
+                    """
+                    Specify a value for the minimum wrapping size for the size control. It will wrap with this minimum size and later coarsen through remeshing to the given target size. One of the advantages of the wrapper is that it can automatically de-feature unnecessary small details. The wrap size is used to wrap the geometry and target size is used to remesh. Feature capturing highly depends on the value of the wrap size. The default wrap size is 1/1.5 times smaller than the target size, and you can change the value.
+                    """
+
+                class _InitialSizeControl(PyArgumentsParameterSubItem):
+                    """
+                    Enable this field to display the initial size control in the graphics window.
                     """
 
             class _ValueChanged(PyArgumentsTextualSubItem):
@@ -3114,29 +3114,34 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
+                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
+                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
                     self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
-                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
                     self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
+                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
                     self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
-                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
+                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
+                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
                     self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
                     self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
                     self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
-                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
-                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
-                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
                     self.SizeFieldFile = self._SizeFieldFile(self, "SizeFieldFile", service, rules, path)
                     self.RemeshImportedMesh = self._RemeshImportedMesh(self, "RemeshImportedMesh", service, rules, path)
 
-                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
                     """
-                    Argument ObjectBasedControls.
+                    Argument SaveSizeFieldFile.
+                    """
+
+                class _MaxSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum size for the edge-based multizone control.
                     """
 
                 class _ScopeProximityTo(PyArgumentsTextualSubItem):
@@ -3144,14 +3149,19 @@ class Root(PyMenu):
                     Argument ScopeProximityTo.
                     """
 
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CellsPerGap.
+                    """
+
+                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoCreateScopedSizing.
+                    """
+
                 class _SizeFunctions(PyArgumentsTextualSubItem):
                     """
                     Argument SizeFunctions.
-                    """
-
-                class _PreviewSizefield(PyArgumentsParameterSubItem):
-                    """
-                    Argument PreviewSizefield.
                     """
 
                 class _GrowthRate(PyArgumentsNumericalSubItem):
@@ -3164,24 +3174,39 @@ class Root(PyMenu):
                     Argument Refacet.
                     """
 
+                class _SaveSizeField(PyArgumentsParameterSubItem):
+                    """
+                    Argument SaveSizeField.
+                    """
+
                 class _DrawSizeControl(PyArgumentsParameterSubItem):
                     """
                     Argument DrawSizeControl.
                     """
 
-                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                class _PreviewSizefield(PyArgumentsParameterSubItem):
                     """
-                    Argument AutoCreateScopedSizing.
+                    Argument PreviewSizefield.
                     """
 
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                class _UseSizeFiles(PyArgumentsTextualSubItem):
                     """
-                    Argument CellsPerGap.
+                    Argument UseSizeFiles.
+                    """
+
+                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                    """
+                    Argument ObjectBasedControls.
                     """
 
                 class _SizeControlFile(PyArgumentsTextualSubItem):
                     """
                     Argument SizeControlFile.
+                    """
+
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CurvatureNormalAngle.
                     """
 
                 class _MinSize(PyArgumentsNumericalSubItem):
@@ -3192,31 +3217,6 @@ class Root(PyMenu):
                 class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
                     """
                     Choose a multi-zone meshing technique: Standard or the Thin volume technique (for only a single layer)
-                    """
-
-                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
-                    """
-                    Argument SaveSizeFieldFile.
-                    """
-
-                class _SaveSizeField(PyArgumentsParameterSubItem):
-                    """
-                    Argument SaveSizeField.
-                    """
-
-                class _MaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum size for the edge-based multizone control.
-                    """
-
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CurvatureNormalAngle.
-                    """
-
-                class _UseSizeFiles(PyArgumentsTextualSubItem):
-                    """
-                    Argument UseSizeFiles.
                     """
 
                 class _SizeFieldFile(PyArgumentsTextualSubItem):
@@ -3374,38 +3374,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ExposeSide = self._ExposeSide(self, "ExposeSide", service, rules, path)
                     self.LastRatioNumLayers = self._LastRatioNumLayers(self, "LastRatioNumLayers", service, rules, path)
-                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
-                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
-                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
                     self.AdjacentAttachAngle = self._AdjacentAttachAngle(self, "AdjacentAttachAngle", service, rules, path)
-                    self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
+                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
                     self.ShowShellBLAdvancedOptions = self._ShowShellBLAdvancedOptions(self, "ShowShellBLAdvancedOptions", service, rules, path)
-
-                class _ExposeSide(PyArgumentsTextualSubItem):
-                    """
-                    Argument ExposeSide.
-                    """
+                    self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
+                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
+                    self.ExposeSide = self._ExposeSide(self, "ExposeSide", service, rules, path)
+                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
 
                 class _LastRatioNumLayers(PyArgumentsNumericalSubItem):
                     """
                     Argument LastRatioNumLayers.
-                    """
-
-                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxAspectRatio.
-                    """
-
-                class _GapFactor(PyArgumentsNumericalSubItem):
-                    """
-                    Argument GapFactor.
-                    """
-
-                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
-                    """
-                    Argument LastRatioPercentage.
                     """
 
                 class _AdjacentAttachAngle(PyArgumentsNumericalSubItem):
@@ -3413,14 +3393,34 @@ class Root(PyMenu):
                     Argument AdjacentAttachAngle.
                     """
 
-                class _MinAspectRatio(PyArgumentsNumericalSubItem):
+                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
                     """
-                    Argument MinAspectRatio.
+                    Argument LastRatioPercentage.
                     """
 
                 class _ShowShellBLAdvancedOptions(PyArgumentsParameterSubItem):
                     """
                     Argument ShowShellBLAdvancedOptions.
+                    """
+
+                class _MinAspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MinAspectRatio.
+                    """
+
+                class _GapFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument GapFactor.
+                    """
+
+                class _ExposeSide(PyArgumentsTextualSubItem):
+                    """
+                    Argument ExposeSide.
+                    """
+
+                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxAspectRatio.
                     """
 
         def create_instance(self) -> _AddShellBoundaryLayerControlsArguments:
@@ -3788,26 +3788,11 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.IncludeAdjacent = self._IncludeAdjacent(self, "IncludeAdjacent", service, rules, path)
-                    self.IgnoreExtraSources = self._IgnoreExtraSources(self, "IgnoreExtraSources", service, rules, path)
-                    self.MaxGapSize = self._MaxGapSize(self, "MaxGapSize", service, rules, path)
                     self.StackedPlateTolerance = self._StackedPlateTolerance(self, "StackedPlateTolerance", service, rules, path)
                     self.ShowThinVolumePreferences = self._ShowThinVolumePreferences(self, "ShowThinVolumePreferences", service, rules, path)
-
-                class _IncludeAdjacent(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not adjacent stacked plate(s) are included in the thin mesh. This option is set to Yes by default.
-                    """
-
-                class _IgnoreExtraSources(PyArgumentsTextualSubItem):
-                    """
-                    Choose to have Standard or Aggressive unstructured fill. This option applies unstructured meshing in complex regions of the thin volume mesh.
-                    """
-
-                class _MaxGapSize(PyArgumentsNumericalSubItem):
-                    """
-                    The maximum gap distance between thin mesh layers. This size is will default to 0 mm when Auto Control Creation is disabled and will default to 1 mm when Auto Control Creation is turned on. When auto control creation is disabled, note that the default value of 0 mm indicates automatic computation. When auto control creation is enabled, although the default value is 1 mm, this value should be manually specified based on plate thickness. Any plates thicker than the specified value will be excluded from thin meshing.
-                    """
+                    self.MaxGapSize = self._MaxGapSize(self, "MaxGapSize", service, rules, path)
+                    self.IncludeAdjacent = self._IncludeAdjacent(self, "IncludeAdjacent", service, rules, path)
+                    self.IgnoreExtraSources = self._IgnoreExtraSources(self, "IgnoreExtraSources", service, rules, path)
 
                 class _StackedPlateTolerance(PyArgumentsNumericalSubItem):
                     """
@@ -3817,6 +3802,21 @@ class Root(PyMenu):
                 class _ShowThinVolumePreferences(PyArgumentsParameterSubItem):
                     """
                     Advanced settings for thin volume meshing controls.
+                    """
+
+                class _MaxGapSize(PyArgumentsNumericalSubItem):
+                    """
+                    The maximum gap distance between thin mesh layers. This size is will default to 0 mm when Auto Control Creation is disabled and will default to 1 mm when Auto Control Creation is turned on. When auto control creation is disabled, note that the default value of 0 mm indicates automatic computation. When auto control creation is enabled, although the default value is 1 mm, this value should be manually specified based on plate thickness. Any plates thicker than the specified value will be excluded from thin meshing.
+                    """
+
+                class _IncludeAdjacent(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not adjacent stacked plate(s) are included in the thin mesh. This option is set to Yes by default.
+                    """
+
+                class _IgnoreExtraSources(PyArgumentsTextualSubItem):
+                    """
+                    Choose to have Standard or Aggressive unstructured fill. This option applies unstructured meshing in complex regions of the thin volume mesh.
                     """
 
             class _ZoneLocation(PyArgumentsTextualSubItem):
@@ -3966,13 +3966,13 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
-                    self.X = self._X(self, "X", service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
+                    self.X = self._X(self, "X", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
 
-                class _Y(PyArgumentsNumericalSubItem):
+                class _Z(PyArgumentsNumericalSubItem):
                     """
-                    Specify the Y component for the currently active axis definition (axis origin or axis direction).
+                    Specify the Z component for the currently active axis definition (axis origin or axis direction).
                     """
 
                 class _X(PyArgumentsNumericalSubItem):
@@ -3980,9 +3980,9 @@ class Root(PyMenu):
                     Specify the X component for the currently active axis definition (axis origin or axis direction).
                     """
 
-                class _Z(PyArgumentsNumericalSubItem):
+                class _Y(PyArgumentsNumericalSubItem):
                     """
-                    Specify the Z component for the currently active axis definition (axis origin or axis direction).
+                    Specify the Y component for the currently active axis definition (axis origin or axis direction).
                     """
 
             class _AxisDirection(PyArgumentsSingletonSubItem):
@@ -3992,18 +3992,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.X = self._X(self, "X", service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
+                    self.X = self._X(self, "X", service, rules, path)
                     self.Y = self._Y(self, "Y", service, rules, path)
-
-                class _X(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the X component for the currently active axis definition (axis origin or axis direction).
-                    """
 
                 class _Z(PyArgumentsNumericalSubItem):
                     """
                     Specify the Z component for the currently active axis definition (axis origin or axis direction).
+                    """
+
+                class _X(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X component for the currently active axis definition (axis origin or axis direction).
                     """
 
                 class _Y(PyArgumentsNumericalSubItem):
@@ -4136,13 +4136,13 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.MaxCapLimit = self._MaxCapLimit(self, "MaxCapLimit", service, rules, path)
-                    self.CAPIntersectionCheck = self._CAPIntersectionCheck(self, "CAPIntersectionCheck", service, rules, path)
                     self.ShowCreatePatchPreferences = self._ShowCreatePatchPreferences(self, "ShowCreatePatchPreferences", service, rules, path)
+                    self.CAPIntersectionCheck = self._CAPIntersectionCheck(self, "CAPIntersectionCheck", service, rules, path)
+                    self.MaxCapLimit = self._MaxCapLimit(self, "MaxCapLimit", service, rules, path)
 
-                class _MaxCapLimit(PyArgumentsNumericalSubItem):
+                class _ShowCreatePatchPreferences(PyArgumentsParameterSubItem):
                     """
-                    Specify the upper limit for the number of edges that can be present on the capping surface.
+                    Display advanced options that you may want to apply to the task.
                     """
 
                 class _CAPIntersectionCheck(PyArgumentsTextualSubItem):
@@ -4150,9 +4150,9 @@ class Root(PyMenu):
                     Choose whether or not the system will detect if the capping surface intersects with any other face in the model. If an intersected face is found, it is automatically deleted. To increase the efficiency of the capping task, this option should be set to "no".
                     """
 
-                class _ShowCreatePatchPreferences(PyArgumentsParameterSubItem):
+                class _MaxCapLimit(PyArgumentsNumericalSubItem):
                     """
-                    Display advanced options that you may want to apply to the task.
+                    Specify the upper limit for the number of edges that can be present on the capping surface.
                     """
 
             class _ObjectAssociation(PyArgumentsTextualSubItem):
@@ -4344,28 +4344,48 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.ExistingSizeField = self._ExistingSizeField(self, "ExistingSizeField", service, rules, path)
+                    self.WrapTargetSizeFieldRatio = self._WrapTargetSizeFieldRatio(self, "WrapTargetSizeFieldRatio", service, rules, path)
+                    self.EdgeProximityComputation = self._EdgeProximityComputation(self, "EdgeProximityComputation", service, rules, path)
                     self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
-                    self.SolidFluidRatio = self._SolidFluidRatio(self, "SolidFluidRatio", service, rules, path)
+                    self.TargetSizeFieldFileName = self._TargetSizeFieldFileName(self, "TargetSizeFieldFileName", service, rules, path)
+                    self.SolidFluidRaio = self._SolidFluidRaio(self, "SolidFluidRaio", service, rules, path)
                     self.WrapTargetRatio = self._WrapTargetRatio(self, "WrapTargetRatio", service, rules, path)
                     self.WrapSizeFieldFileName = self._WrapSizeFieldFileName(self, "WrapSizeFieldFileName", service, rules, path)
-                    self.ExistingSizeField = self._ExistingSizeField(self, "ExistingSizeField", service, rules, path)
-                    self.WrapTargetBothOptions = self._WrapTargetBothOptions(self, "WrapTargetBothOptions", service, rules, path)
                     self.WrapTargetRaio = self._WrapTargetRaio(self, "WrapTargetRaio", service, rules, path)
-                    self.SolidFluidRaio = self._SolidFluidRaio(self, "SolidFluidRaio", service, rules, path)
-                    self.EdgeProximityComputation = self._EdgeProximityComputation(self, "EdgeProximityComputation", service, rules, path)
-                    self.TargetSizeFieldFileName = self._TargetSizeFieldFileName(self, "TargetSizeFieldFileName", service, rules, path)
-                    self.TargeSizeFieldFileName = self._TargeSizeFieldFileName(self, "TargeSizeFieldFileName", service, rules, path)
-                    self.WrapTargetSizeFieldRatio = self._WrapTargetSizeFieldRatio(self, "WrapTargetSizeFieldRatio", service, rules, path)
+                    self.SolidFluidRatio = self._SolidFluidRatio(self, "SolidFluidRatio", service, rules, path)
+                    self.WrapTargetBothOptions = self._WrapTargetBothOptions(self, "WrapTargetBothOptions", service, rules, path)
                     self.BoundaryLayers = self._BoundaryLayers(self, "BoundaryLayers", service, rules, path)
+                    self.TargeSizeFieldFileName = self._TargeSizeFieldFileName(self, "TargeSizeFieldFileName", service, rules, path)
+
+                class _ExistingSizeField(PyArgumentsTextualSubItem):
+                    """
+                    Determine which existing size field files will be used: Both Wrap and Target (the default), Target Only, or Wrap Only. For complex models, computational expense can be lowered by choosing one of the other options. If either Wrap Only or Target Only is selected, then the other values are determined using the Wrap/Target Size Ratio value.
+                    """
+
+                class _WrapTargetSizeFieldRatio(PyArgumentsNumericalSubItem):
+                    """
+                    The ratio of the initial wrap size field and the local target size field.
+                    """
+
+                class _EdgeProximityComputation(PyArgumentsTextualSubItem):
+                    """
+                    For geometries having a very large number of small feature edges, select Yes to speed up the calculation and reduce memory requirements when using a proximity size function.
+                    """
 
                 class _AdvancedOptions(PyArgumentsParameterSubItem):
                     """
                     Display advanced options that you may want to apply to the task.
                     """
 
-                class _SolidFluidRatio(PyArgumentsNumericalSubItem):
+                class _TargetSizeFieldFileName(PyArgumentsTextualSubItem):
                     """
-                    Argument SolidFluidRatio.
+                    The file name defining the target size field.
+                    """
+
+                class _SolidFluidRaio(PyArgumentsNumericalSubItem):
+                    """
+                    The ratio of the actual size of the solid and the actual size of the fluid.
                     """
 
                 class _WrapTargetRatio(PyArgumentsNumericalSubItem):
@@ -4378,9 +4398,14 @@ class Root(PyMenu):
                     The name and path of the wrap size field file (\\*.sf).
                     """
 
-                class _ExistingSizeField(PyArgumentsTextualSubItem):
+                class _WrapTargetRaio(PyArgumentsNumericalSubItem):
                     """
-                    Determine which existing size field files will be used: Both Wrap and Target (the default), Target Only, or Wrap Only. For complex models, computational expense can be lowered by choosing one of the other options. If either Wrap Only or Target Only is selected, then the other values are determined using the Wrap/Target Size Ratio value.
+                    This is the ratio of the wrap size and the target size controls. For example, if this ratio is 0.67 and the initial minimum target size is 1 and initial maximum target size is 16, then the initial minimum wrap size will be 0.67 and the initial maximum wrap size will be 10.72 . This value does not affect BOI or soft size controls, since, in such cases, the Wrap/Target Size Control Ratio is set to 1.
+                    """
+
+                class _SolidFluidRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SolidFluidRatio.
                     """
 
                 class _WrapTargetBothOptions(PyArgumentsTextualSubItem):
@@ -4388,39 +4413,14 @@ class Root(PyMenu):
                     Determine how the size controls are calculated in the Add Local Sizing task: using Both Wrap and Target values, by Target Only (the default), or by Wrap Only. For complex models, computational expense can be lowered by choosing one of the other options. If either Wrap Only or Target Only is selected, then the other values are determined using the Wrap/Target Size Ratio value.
                     """
 
-                class _WrapTargetRaio(PyArgumentsNumericalSubItem):
+                class _BoundaryLayers(PyArgumentsTextualSubItem):
                     """
-                    This is the ratio of the wrap size and the target size controls. For example, if this ratio is 0.67 and the initial minimum target size is 1 and initial maximum target size is 16, then the initial minimum wrap size will be 0.67 and the initial maximum wrap size will be 10.72 . This value does not affect BOI or soft size controls, since, in such cases, the Wrap/Target Size Control Ratio is set to 1.
-                    """
-
-                class _SolidFluidRaio(PyArgumentsNumericalSubItem):
-                    """
-                    The ratio of the actual size of the solid and the actual size of the fluid.
-                    """
-
-                class _EdgeProximityComputation(PyArgumentsTextualSubItem):
-                    """
-                    For geometries having a very large number of small feature edges, select Yes to speed up the calculation and reduce memory requirements when using a proximity size function.
-                    """
-
-                class _TargetSizeFieldFileName(PyArgumentsTextualSubItem):
-                    """
-                    The file name defining the target size field.
+                    Argument BoundaryLayers.
                     """
 
                 class _TargeSizeFieldFileName(PyArgumentsTextualSubItem):
                     """
                     The name and location of the target size field file (\\*.sf).
-                    """
-
-                class _WrapTargetSizeFieldRatio(PyArgumentsNumericalSubItem):
-                    """
-                    The ratio of the initial wrap size field and the local target size field.
-                    """
-
-                class _BoundaryLayers(PyArgumentsTextualSubItem):
-                    """
-                    Argument BoundaryLayers.
                     """
 
         def create_instance(self) -> _ChooseMeshControlOptionsArguments:
@@ -4698,48 +4698,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
-                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
-                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
-                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
-                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
-                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
                     self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
+                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
+                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
+                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
                     self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
+                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
                     self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
                     self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
+                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
+                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
 
-                class _YmaxRatio(PyArgumentsNumericalSubItem):
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
                     """
-                    Argument YmaxRatio.
-                    """
-
-                class _XmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument XmaxRatio.
-                    """
-
-                class _Ymin(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Ymin.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument ZmaxRatio.
-                    """
-
-                class _Xmin(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Xmin.
-                    """
-
-                class _Ymax(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Ymax.
+                    Argument SizeRelativeLength.
                     """
 
                 class _Xmax(PyArgumentsNumericalSubItem):
@@ -4747,14 +4722,14 @@ class Root(PyMenu):
                     Argument Xmax.
                     """
 
+                class _YmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument YmaxRatio.
+                    """
+
                 class _XminRatio(PyArgumentsNumericalSubItem):
                     """
                     Argument XminRatio.
-                    """
-
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
-                    """
-                    Argument SizeRelativeLength.
                     """
 
                 class _Zmax(PyArgumentsNumericalSubItem):
@@ -4762,19 +4737,44 @@ class Root(PyMenu):
                     Argument Zmax.
                     """
 
+                class _Xmin(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Xmin.
+                    """
+
+                class _Ymin(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Ymin.
+                    """
+
                 class _ZminRatio(PyArgumentsNumericalSubItem):
                     """
                     Argument ZminRatio.
                     """
 
-                class _YminRatio(PyArgumentsNumericalSubItem):
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
                     """
-                    Argument YminRatio.
+                    Argument ZmaxRatio.
                     """
 
                 class _Zmin(PyArgumentsNumericalSubItem):
                     """
                     Argument Zmin.
+                    """
+
+                class _Ymax(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Ymax.
+                    """
+
+                class _XmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument XmaxRatio.
+                    """
+
+                class _YminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument YminRatio.
                     """
 
             class _OffsetObject(PyArgumentsSingletonSubItem):
@@ -4784,35 +4784,50 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
-                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
+                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
+                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
+                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
+                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
+                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
                     self.Rate = self._Rate(self, "Rate", service, rules, path)
-                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
-                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
-                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
-                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
                     self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
-                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
                     self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
-                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
-                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
-                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
-                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
-                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
-                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
                     self.X = self._X(self, "X", service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
+                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
+                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
+                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
+                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
                     self.MptMethodType = self._MptMethodType(self, "MptMethodType", service, rules, path)
+                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
+                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
 
-                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
+                class _FlowDirection(PyArgumentsTextualSubItem):
                     """
-                    Argument BoundaryLayerLevels.
+                    Argument FlowDirection.
                     """
 
-                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
+                class _EdgeSelectionList(PyArgumentsTextualSubItem):
                     """
-                    Argument CrossWakeGrowthFactor.
+                    Argument EdgeSelectionList.
+                    """
+
+                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                    """
+                    Argument LastRatioPercentage.
+                    """
+
+                class _FirstHeight(PyArgumentsNumericalSubItem):
+                    """
+                    Argument FirstHeight.
+                    """
+
+                class _AspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument AspectRatio.
                     """
 
                 class _Z(PyArgumentsNumericalSubItem):
@@ -4825,34 +4840,9 @@ class Root(PyMenu):
                     Argument Rate.
                     """
 
-                class _FlowDirection(PyArgumentsTextualSubItem):
-                    """
-                    Argument FlowDirection.
-                    """
-
-                class _AspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument AspectRatio.
-                    """
-
-                class _NumberOfLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Argument NumberOfLayers.
-                    """
-
-                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoundaryLayerHeight.
-                    """
-
                 class _DefeaturingSize(PyArgumentsNumericalSubItem):
                     """
                     Argument DefeaturingSize.
-                    """
-
-                class _EdgeSelectionList(PyArgumentsTextualSubItem):
-                    """
-                    Argument EdgeSelectionList.
                     """
 
                 class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
@@ -4860,24 +4850,19 @@ class Root(PyMenu):
                     Argument WakeGrowthFactor.
                     """
 
-                class _FirstHeight(PyArgumentsNumericalSubItem):
+                class _X(PyArgumentsNumericalSubItem):
                     """
-                    Argument FirstHeight.
-                    """
-
-                class _OffsetMethodType(PyArgumentsTextualSubItem):
-                    """
-                    Argument OffsetMethodType.
+                    Argument X.
                     """
 
-                class _FlipDirection(PyArgumentsParameterSubItem):
+                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
                     """
-                    Argument FlipDirection.
+                    Argument BoundaryLayerHeight.
                     """
 
-                class _ShowCoordinates(PyArgumentsParameterSubItem):
+                class _NumberOfLayers(PyArgumentsNumericalSubItem):
                     """
-                    Argument ShowCoordinates.
+                    Argument NumberOfLayers.
                     """
 
                 class _WakeLevels(PyArgumentsNumericalSubItem):
@@ -4885,14 +4870,24 @@ class Root(PyMenu):
                     Argument WakeLevels.
                     """
 
-                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                class _FlipDirection(PyArgumentsParameterSubItem):
                     """
-                    Argument LastRatioPercentage.
+                    Argument FlipDirection.
                     """
 
-                class _X(PyArgumentsNumericalSubItem):
+                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
                     """
-                    Argument X.
+                    Argument BoundaryLayerLevels.
+                    """
+
+                class _MptMethodType(PyArgumentsTextualSubItem):
+                    """
+                    Argument MptMethodType.
+                    """
+
+                class _ShowCoordinates(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowCoordinates.
                     """
 
                 class _Y(PyArgumentsNumericalSubItem):
@@ -4900,9 +4895,14 @@ class Root(PyMenu):
                     Argument Y.
                     """
 
-                class _MptMethodType(PyArgumentsTextualSubItem):
+                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
                     """
-                    Argument MptMethodType.
+                    Argument CrossWakeGrowthFactor.
+                    """
+
+                class _OffsetMethodType(PyArgumentsTextualSubItem):
+                    """
+                    Argument OffsetMethodType.
                     """
 
             class _CylinderMethod(PyArgumentsTextualSubItem):
@@ -4917,32 +4917,42 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
-                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
+                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
+                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
+                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
+                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
                     self.Node1 = self._Node1(self, "Node1", service, rules, path)
+                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
+                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
+                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
+                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
                     self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
+                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
+                    self.X1 = self._X1(self, "X1", service, rules, path)
+                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
                     self.Z1 = self._Z1(self, "Z1", service, rules, path)
                     self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
-                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
                     self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
                     self.X2 = self._X2(self, "X2", service, rules, path)
-                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
-                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
-                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
-                    self.X1 = self._X1(self, "X1", service, rules, path)
-                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
-                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
-                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
-                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
 
-                class _Radius2(PyArgumentsNumericalSubItem):
+                class _Y_Offset(PyArgumentsNumericalSubItem):
                     """
-                    Argument Radius2.
+                    Argument Y-Offset.
                     """
 
-                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                class _Y2(PyArgumentsNumericalSubItem):
                     """
-                    Argument HeightBackInc.
+                    Argument Y2.
+                    """
+
+                class _Radius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius1.
+                    """
+
+                class _Node2(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node2.
                     """
 
                 class _Node1(PyArgumentsTextualSubItem):
@@ -4950,9 +4960,44 @@ class Root(PyMenu):
                     Argument Node1.
                     """
 
+                class _Z2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z2.
+                    """
+
+                class _Radius2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius2.
+                    """
+
+                class _HeightFrontInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightFrontInc.
+                    """
+
+                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightBackInc.
+                    """
+
                 class _HeightNode(PyArgumentsTextualSubItem):
                     """
                     Argument HeightNode.
+                    """
+
+                class _Node3(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node3.
+                    """
+
+                class _X1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument X1.
+                    """
+
+                class _Y1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y1.
                     """
 
                 class _Z1(PyArgumentsNumericalSubItem):
@@ -4965,11 +5010,6 @@ class Root(PyMenu):
                     Argument Z-Offset.
                     """
 
-                class _Node2(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node2.
-                    """
-
                 class _X_Offset(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Offset.
@@ -4980,46 +5020,6 @@ class Root(PyMenu):
                     Argument X2.
                     """
 
-                class _Y2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y2.
-                    """
-
-                class _Z2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z2.
-                    """
-
-                class _Y1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y1.
-                    """
-
-                class _X1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X1.
-                    """
-
-                class _Y_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y-Offset.
-                    """
-
-                class _Node3(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node3.
-                    """
-
-                class _Radius1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Radius1.
-                    """
-
-                class _HeightFrontInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightFrontInc.
-                    """
-
             class _Axis(PyArgumentsSingletonSubItem):
                 """
                 Argument Axis.
@@ -5027,18 +5027,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.X_Comp = self._X_Comp(self, "X-Comp", service, rules, path)
+                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
-
-                class _Y_Comp(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y-Comp.
-                    """
 
                 class _X_Comp(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Comp.
+                    """
+
+                class _Y_Comp(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y-Comp.
                     """
 
                 class _Z_Comp(PyArgumentsNumericalSubItem):
@@ -5063,59 +5063,24 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
-                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
                     self.BoxCenterZ = self._BoxCenterZ(self, "BoxCenterZ", service, rules, path)
-                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
-                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
-                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
-                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
-                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
                     self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
-                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
-                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
+                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
+                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
                     self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
-                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
+                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
                     self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
-
-                class _CylinderRadius1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderRadius1.
-                    """
-
-                class _CylinderX1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderX1.
-                    """
+                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
+                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
+                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
+                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
+                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
 
                 class _BoxCenterZ(PyArgumentsNumericalSubItem):
                     """
                     Argument BoxCenterZ.
-                    """
-
-                class _CylinderZ2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderZ2.
-                    """
-
-                class _BoxXLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxXLength.
-                    """
-
-                class _BoxZLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxZLength.
-                    """
-
-                class _CylinderZ1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderZ1.
-                    """
-
-                class _BoxCenterY(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxCenterY.
                     """
 
                 class _BoxCenterX(PyArgumentsNumericalSubItem):
@@ -5123,14 +5088,14 @@ class Root(PyMenu):
                     Argument BoxCenterX.
                     """
 
-                class _CylinderRadius2(PyArgumentsNumericalSubItem):
+                class _CylinderX1(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderRadius2.
+                    Argument CylinderX1.
                     """
 
-                class _CylinderX2(PyArgumentsNumericalSubItem):
+                class _BoxZLength(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderX2.
+                    Argument BoxZLength.
                     """
 
                 class _CylinderY2(PyArgumentsNumericalSubItem):
@@ -5138,14 +5103,49 @@ class Root(PyMenu):
                     Argument CylinderY2.
                     """
 
-                class _CylinderY1(PyArgumentsNumericalSubItem):
+                class _BoxXLength(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderY1.
+                    Argument BoxXLength.
+                    """
+
+                class _CylinderRadius2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderRadius2.
                     """
 
                 class _BoxYLength(PyArgumentsNumericalSubItem):
                     """
                     Argument BoxYLength.
+                    """
+
+                class _CylinderX2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderX2.
+                    """
+
+                class _CylinderZ2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderZ2.
+                    """
+
+                class _CylinderY1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderY1.
+                    """
+
+                class _BoxCenterY(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxCenterY.
+                    """
+
+                class _CylinderRadius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderRadius1.
+                    """
+
+                class _CylinderZ1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderZ1.
                     """
 
         def create_instance(self) -> _CreateBackgroundMeshArguments:
@@ -5296,38 +5296,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
-                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
-                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
                     self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
-                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
-                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
-                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
-                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
+                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
                     self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
+                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
+                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
+                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
+                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
+                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
+                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
                     self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
 
-                class _YminRatio(PyArgumentsNumericalSubItem):
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
                     """
-                    Argument YminRatio.
-                    """
-
-                class _XmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument XmaxRatio.
-                    """
-
-                class _Ymin(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Ymin.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument ZmaxRatio.
+                    Argument SizeRelativeLength.
                     """
 
                 class _Xmax(PyArgumentsNumericalSubItem):
@@ -5335,14 +5320,9 @@ class Root(PyMenu):
                     Specify the x-coordinate of the offset collar mesh.
                     """
 
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
+                class _YmaxRatio(PyArgumentsNumericalSubItem):
                     """
-                    Argument SizeRelativeLength.
-                    """
-
-                class _Ymax(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the x-coordinate of the offset collar mesh.
+                    Argument YmaxRatio.
                     """
 
                 class _XminRatio(PyArgumentsNumericalSubItem):
@@ -5350,9 +5330,9 @@ class Root(PyMenu):
                     Argument XminRatio.
                     """
 
-                class _Zmax(PyArgumentsNumericalSubItem):
+                class _XmaxRatio(PyArgumentsNumericalSubItem):
                     """
-                    Specify the x-coordinate of the offset collar mesh.
+                    Argument XmaxRatio.
                     """
 
                 class _Xmin(PyArgumentsNumericalSubItem):
@@ -5360,14 +5340,34 @@ class Root(PyMenu):
                     Argument Xmin.
                     """
 
+                class _Ymin(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Ymin.
+                    """
+
+                class _YminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument YminRatio.
+                    """
+
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument ZmaxRatio.
+                    """
+
                 class _ZminRatio(PyArgumentsNumericalSubItem):
                     """
                     Argument ZminRatio.
                     """
 
-                class _YmaxRatio(PyArgumentsNumericalSubItem):
+                class _Ymax(PyArgumentsNumericalSubItem):
                     """
-                    Argument YmaxRatio.
+                    Specify the x-coordinate of the offset collar mesh.
+                    """
+
+                class _Zmax(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the x-coordinate of the offset collar mesh.
                     """
 
                 class _Zmin(PyArgumentsNumericalSubItem):
@@ -5382,35 +5382,50 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
-                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
+                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
+                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
+                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
+                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
+                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
                     self.Rate = self._Rate(self, "Rate", service, rules, path)
-                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
-                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
-                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
-                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
                     self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
-                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
                     self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
-                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
-                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
-                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
-                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
-                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
-                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
                     self.X = self._X(self, "X", service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
+                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
+                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
+                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
+                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
                     self.MptMethodType = self._MptMethodType(self, "MptMethodType", service, rules, path)
+                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
+                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
 
-                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
+                class _FlowDirection(PyArgumentsTextualSubItem):
                     """
-                    Argument BoundaryLayerLevels.
+                    Argument FlowDirection.
                     """
 
-                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
+                class _EdgeSelectionList(PyArgumentsTextualSubItem):
                     """
-                    Argument CrossWakeGrowthFactor.
+                    Choose a single edge zone from the list below for your edge-based collar mesh. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                    """
+
+                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                    """
+                    Argument LastRatioPercentage.
+                    """
+
+                class _FirstHeight(PyArgumentsNumericalSubItem):
+                    """
+                    Argument FirstHeight.
+                    """
+
+                class _AspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument AspectRatio.
                     """
 
                 class _Z(PyArgumentsNumericalSubItem):
@@ -5423,34 +5438,9 @@ class Root(PyMenu):
                     Argument Rate.
                     """
 
-                class _FlowDirection(PyArgumentsTextualSubItem):
-                    """
-                    Argument FlowDirection.
-                    """
-
-                class _AspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument AspectRatio.
-                    """
-
-                class _NumberOfLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Argument NumberOfLayers.
-                    """
-
-                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the total height of the boundary layer for this refinement region (this is flow in the vicinity).
-                    """
-
                 class _DefeaturingSize(PyArgumentsNumericalSubItem):
                     """
                     Argument DefeaturingSize.
-                    """
-
-                class _EdgeSelectionList(PyArgumentsTextualSubItem):
-                    """
-                    Choose a single edge zone from the list below for your edge-based collar mesh. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
                     """
 
                 class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
@@ -5458,24 +5448,19 @@ class Root(PyMenu):
                     Argument WakeGrowthFactor.
                     """
 
-                class _OffsetMethodType(PyArgumentsTextualSubItem):
+                class _X(PyArgumentsNumericalSubItem):
                     """
-                    Argument OffsetMethodType.
-                    """
-
-                class _FirstHeight(PyArgumentsNumericalSubItem):
-                    """
-                    Argument FirstHeight.
+                    Specify the x-coordinate of the offset collar mesh.
                     """
 
-                class _FlipDirection(PyArgumentsParameterSubItem):
+                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
                     """
-                    Argument FlipDirection.
+                    Specify the total height of the boundary layer for this refinement region (this is flow in the vicinity).
                     """
 
-                class _ShowCoordinates(PyArgumentsParameterSubItem):
+                class _NumberOfLayers(PyArgumentsNumericalSubItem):
                     """
-                    Display the X, Y, and Z coordinate fields
+                    Argument NumberOfLayers.
                     """
 
                 class _WakeLevels(PyArgumentsNumericalSubItem):
@@ -5483,14 +5468,24 @@ class Root(PyMenu):
                     Argument WakeLevels.
                     """
 
-                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
                     """
-                    Argument LastRatioPercentage.
+                    Argument BoundaryLayerLevels.
                     """
 
-                class _X(PyArgumentsNumericalSubItem):
+                class _FlipDirection(PyArgumentsParameterSubItem):
                     """
-                    Specify the x-coordinate of the offset collar mesh.
+                    Argument FlipDirection.
+                    """
+
+                class _MptMethodType(PyArgumentsTextualSubItem):
+                    """
+                    Choose how you want to assign the location of the offset collar mesh. You can choose Automatic to have the system determine the best place for the collar mesh based on the intersected bodies or zones, or you can choose to use distinct Numerical Inputs.
+                    """
+
+                class _ShowCoordinates(PyArgumentsParameterSubItem):
+                    """
+                    Display the X, Y, and Z coordinate fields
                     """
 
                 class _Y(PyArgumentsNumericalSubItem):
@@ -5498,9 +5493,14 @@ class Root(PyMenu):
                     Specify the y-coordinate of the offset collar mesh.
                     """
 
-                class _MptMethodType(PyArgumentsTextualSubItem):
+                class _OffsetMethodType(PyArgumentsTextualSubItem):
                     """
-                    Choose how you want to assign the location of the offset collar mesh. You can choose Automatic to have the system determine the best place for the collar mesh based on the intersected bodies or zones, or you can choose to use distinct Numerical Inputs.
+                    Argument OffsetMethodType.
+                    """
+
+                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CrossWakeGrowthFactor.
                     """
 
             class _CylinderMethod(PyArgumentsTextualSubItem):
@@ -5515,32 +5515,42 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
-                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
-                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
-                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
-                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
                     self.X2 = self._X2(self, "X2", service, rules, path)
+                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
+                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
                     self.Node2 = self._Node2(self, "Node2", service, rules, path)
+                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
+                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
+                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
+                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
+                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
+                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
+                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
+                    self.X1 = self._X1(self, "X1", service, rules, path)
+                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
+                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
                     self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
                     self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
-                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
-                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
-                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
-                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
                     self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
-                    self.X1 = self._X1(self, "X1", service, rules, path)
-                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
-                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
 
-                class _Radius2(PyArgumentsNumericalSubItem):
+                class _X2(PyArgumentsNumericalSubItem):
                     """
-                    Argument Radius2.
+                    Argument X2.
                     """
 
-                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                class _Y2(PyArgumentsNumericalSubItem):
                     """
-                    Argument HeightBackInc.
+                    Argument Y2.
+                    """
+
+                class _Radius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius1.
+                    """
+
+                class _Node2(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node2.
                     """
 
                 class _Node1(PyArgumentsTextualSubItem):
@@ -5548,24 +5558,49 @@ class Root(PyMenu):
                     Argument Node1.
                     """
 
+                class _Z2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z2.
+                    """
+
+                class _Radius2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius2.
+                    """
+
+                class _HeightFrontInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightFrontInc.
+                    """
+
+                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightBackInc.
+                    """
+
                 class _HeightNode(PyArgumentsTextualSubItem):
                     """
                     Argument HeightNode.
                     """
 
+                class _Node3(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node3.
+                    """
+
+                class _X1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument X1.
+                    """
+
+                class _Y1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y1.
+                    """
+
                 class _Z1(PyArgumentsNumericalSubItem):
                     """
                     Argument Z1.
-                    """
-
-                class _X2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X2.
-                    """
-
-                class _Node2(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node2.
                     """
 
                 class _Z_Offset(PyArgumentsNumericalSubItem):
@@ -5578,44 +5613,9 @@ class Root(PyMenu):
                     Argument X-Offset.
                     """
 
-                class _Y2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y2.
-                    """
-
-                class _Z2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z2.
-                    """
-
-                class _Y1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y1.
-                    """
-
-                class _Node3(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node3.
-                    """
-
                 class _Y_Offset(PyArgumentsNumericalSubItem):
                     """
                     Argument Y-Offset.
-                    """
-
-                class _X1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X1.
-                    """
-
-                class _Radius1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Radius1.
-                    """
-
-                class _HeightFrontInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightFrontInc.
                     """
 
             class _Axis(PyArgumentsSingletonSubItem):
@@ -5625,18 +5625,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.X_Comp = self._X_Comp(self, "X-Comp", service, rules, path)
+                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
-
-                class _Y_Comp(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y-Comp.
-                    """
 
                 class _X_Comp(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Comp.
+                    """
+
+                class _Y_Comp(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y-Comp.
                     """
 
                 class _Z_Comp(PyArgumentsNumericalSubItem):
@@ -5661,24 +5661,24 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
-                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
-                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
-                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
-                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
-                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
-                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
                     self.BoxCenterZ = self._BoxCenterZ(self, "BoxCenterZ", service, rules, path)
-                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
-                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
-                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
-                    self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
-                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
+                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
                     self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
+                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
+                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
+                    self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
+                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
+                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
+                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
+                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
+                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
+                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
+                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
 
-                class _CylinderRadius1(PyArgumentsNumericalSubItem):
+                class _BoxCenterZ(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderRadius1.
+                    Specify the z-coordinate of the offset collar mesh.
                     """
 
                 class _CylinderZ2(PyArgumentsNumericalSubItem):
@@ -5686,14 +5686,14 @@ class Root(PyMenu):
                     Argument CylinderZ2.
                     """
 
-                class _BoxYLength(PyArgumentsNumericalSubItem):
+                class _CylinderX1(PyArgumentsNumericalSubItem):
                     """
-                    Argument BoxYLength.
+                    Argument CylinderX1.
                     """
 
-                class _CylinderY1(PyArgumentsNumericalSubItem):
+                class _CylinderRadius1(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderY1.
+                    Argument CylinderRadius1.
                     """
 
                 class _BoxXLength(PyArgumentsNumericalSubItem):
@@ -5701,24 +5701,9 @@ class Root(PyMenu):
                     Argument BoxXLength.
                     """
 
-                class _BoxZLength(PyArgumentsNumericalSubItem):
+                class _CylinderY2(PyArgumentsNumericalSubItem):
                     """
-                    Argument BoxZLength.
-                    """
-
-                class _CylinderZ1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderZ1.
-                    """
-
-                class _BoxCenterZ(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the z-coordinate of the offset collar mesh.
-                    """
-
-                class _BoxCenterX(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the x-coordinate of the offset collar mesh.
+                    Argument CylinderY2.
                     """
 
                 class _CylinderRadius2(PyArgumentsNumericalSubItem):
@@ -5726,14 +5711,24 @@ class Root(PyMenu):
                     Argument CylinderRadius2.
                     """
 
+                class _BoxYLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxYLength.
+                    """
+
+                class _BoxZLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxZLength.
+                    """
+
                 class _CylinderX2(PyArgumentsNumericalSubItem):
                     """
                     Argument CylinderX2.
                     """
 
-                class _CylinderY2(PyArgumentsNumericalSubItem):
+                class _CylinderY1(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderY2.
+                    Argument CylinderY1.
                     """
 
                 class _BoxCenterY(PyArgumentsNumericalSubItem):
@@ -5741,9 +5736,14 @@ class Root(PyMenu):
                     Specify the y-coordinate of the offset collar mesh.
                     """
 
-                class _CylinderX1(PyArgumentsNumericalSubItem):
+                class _BoxCenterX(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderX1.
+                    Specify the x-coordinate of the offset collar mesh.
+                    """
+
+                class _CylinderZ1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderZ1.
                     """
 
         def create_instance(self) -> _CreateCollarMeshArguments:
@@ -5896,23 +5896,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
-                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
-                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
                     self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
+                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
                     self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
+                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
+                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
+                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
                     self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
                     self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
-                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
                     self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
 
-                class _YmaxRatio(PyArgumentsNumericalSubItem):
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
                     """
-                    Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    Determine if you would like to specify the bounding box for the component mesh as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
                     """
 
                 class _XmaxRatio(PyArgumentsNumericalSubItem):
@@ -5920,24 +5920,19 @@ class Root(PyMenu):
                     Extends the maximum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
                     """
 
-                class _Ymin(PyArgumentsNumericalSubItem):
+                class _YmaxRatio(PyArgumentsNumericalSubItem):
                     """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
+                    Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
                     """
 
-                class _Xmax(PyArgumentsNumericalSubItem):
+                class _XminRatio(PyArgumentsNumericalSubItem):
                     """
-                    Extends the maximum size of the bounding box in the X direction by the specified value.
+                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
                     """
 
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
+                class _YminRatio(PyArgumentsNumericalSubItem):
                     """
-                    Determine if you would like to specify the bounding box for the component mesh as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
+                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
                     """
 
                 class _Xmin(PyArgumentsNumericalSubItem):
@@ -5945,9 +5940,24 @@ class Root(PyMenu):
                     Extends the minimum size of the bounding box in the X direction by the specified value.
                     """
 
-                class _XminRatio(PyArgumentsNumericalSubItem):
+                class _Ymin(PyArgumentsNumericalSubItem):
                     """
-                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
+                    Extends the minimum size of the bounding box in the Y direction by the specified value.
+                    """
+
+                class _Xmax(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the X direction by the specified value.
+                    """
+
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
+                    """
+
+                class _ZminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
                     """
 
                 class _Ymax(PyArgumentsNumericalSubItem):
@@ -5958,16 +5968,6 @@ class Root(PyMenu):
                 class _Zmax(PyArgumentsNumericalSubItem):
                     """
                     Extends the maximum size of the bounding box in the Z direction by the specified value.
-                    """
-
-                class _ZminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _YminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
                     """
 
                 class _Zmin(PyArgumentsNumericalSubItem):
@@ -5982,70 +5982,30 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
-                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
-                    self.Z = self._Z(self, "Z", service, rules, path)
-                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
                     self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
-                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
-                    self.Rate = self._Rate(self, "Rate", service, rules, path)
-                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
-                    self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
                     self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
-                    self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
-                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
-                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
-                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
-                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
-                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
                     self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
+                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
+                    self.Rate = self._Rate(self, "Rate", service, rules, path)
+                    self.Z = self._Z(self, "Z", service, rules, path)
+                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
+                    self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
+                    self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
                     self.X = self._X(self, "X", service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
+                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
+                    self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
+                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
+                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
                     self.MptMethodType = self._MptMethodType(self, "MptMethodType", service, rules, path)
-
-                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoundaryLayerLevels.
-                    """
-
-                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CrossWakeGrowthFactor.
-                    """
-
-                class _Z(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z.
-                    """
-
-                class _NumberOfLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Select the number of boundary layers to be generated.
-                    """
+                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
+                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
 
                 class _FlowDirection(PyArgumentsTextualSubItem):
                     """
                     Argument FlowDirection.
-                    """
-
-                class _AspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the ratio of the prism base length to the prism layer height.
-                    """
-
-                class _Rate(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the rate of growth of the boundary layer.
-                    """
-
-                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the total height of the boundary layer for this refinement region (this is flow in the vicinity).
-                    """
-
-                class _DefeaturingSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument DefeaturingSize.
                     """
 
                 class _EdgeSelectionList(PyArgumentsTextualSubItem):
@@ -6053,14 +6013,9 @@ class Root(PyMenu):
                     Argument EdgeSelectionList.
                     """
 
-                class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
+                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
                     """
-                    Argument WakeGrowthFactor.
-                    """
-
-                class _OffsetMethodType(PyArgumentsTextualSubItem):
-                    """
-                    Choose the method that will be used to create the boundary layer, or prism, controls.
+                    Specify the offset height of the last layer as a percentage of the local base mesh size.
                     """
 
                 class _FirstHeight(PyArgumentsNumericalSubItem):
@@ -6068,24 +6023,29 @@ class Root(PyMenu):
                     Specify the height of the first layer of cells in the boundary layer.
                     """
 
-                class _FlipDirection(PyArgumentsParameterSubItem):
+                class _Rate(PyArgumentsNumericalSubItem):
                     """
-                    Argument FlipDirection.
-                    """
-
-                class _ShowCoordinates(PyArgumentsParameterSubItem):
-                    """
-                    Argument ShowCoordinates.
+                    Specify the rate of growth of the boundary layer.
                     """
 
-                class _WakeLevels(PyArgumentsNumericalSubItem):
+                class _Z(PyArgumentsNumericalSubItem):
                     """
-                    Argument WakeLevels.
+                    Argument Z.
                     """
 
-                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                class _AspectRatio(PyArgumentsNumericalSubItem):
                     """
-                    Specify the offset height of the last layer as a percentage of the local base mesh size.
+                    Specify the ratio of the prism base length to the prism layer height.
+                    """
+
+                class _DefeaturingSize(PyArgumentsNumericalSubItem):
+                    """
+                    Argument DefeaturingSize.
+                    """
+
+                class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument WakeGrowthFactor.
                     """
 
                 class _X(PyArgumentsNumericalSubItem):
@@ -6093,14 +6053,54 @@ class Root(PyMenu):
                     Argument X.
                     """
 
-                class _Y(PyArgumentsNumericalSubItem):
+                class _WakeLevels(PyArgumentsNumericalSubItem):
                     """
-                    Argument Y.
+                    Argument WakeLevels.
+                    """
+
+                class _NumberOfLayers(PyArgumentsNumericalSubItem):
+                    """
+                    Select the number of boundary layers to be generated.
+                    """
+
+                class _BoundaryLayerHeight(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the total height of the boundary layer for this refinement region (this is flow in the vicinity).
+                    """
+
+                class _FlipDirection(PyArgumentsParameterSubItem):
+                    """
+                    Argument FlipDirection.
+                    """
+
+                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoundaryLayerLevels.
                     """
 
                 class _MptMethodType(PyArgumentsTextualSubItem):
                     """
                     Argument MptMethodType.
+                    """
+
+                class _ShowCoordinates(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowCoordinates.
+                    """
+
+                class _Y(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y.
+                    """
+
+                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CrossWakeGrowthFactor.
+                    """
+
+                class _OffsetMethodType(PyArgumentsTextualSubItem):
+                    """
+                    Choose the method that will be used to create the boundary layer, or prism, controls.
                     """
 
             class _CylinderMethod(PyArgumentsTextualSubItem):
@@ -6115,67 +6115,27 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
-                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
-                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
-                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
-                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
-                    self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
-                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
                     self.X2 = self._X2(self, "X2", service, rules, path)
-                    self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
                     self.Y2 = self._Y2(self, "Y2", service, rules, path)
-                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
-                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
-                    self.X1 = self._X1(self, "X1", service, rules, path)
-                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
-                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
                     self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
+                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
+                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
+                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
+                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
                     self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
-
-                class _Radius2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Radius2.
-                    """
-
-                class _HeightBackInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightBackInc.
-                    """
-
-                class _Node1(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node1.
-                    """
-
-                class _HeightNode(PyArgumentsTextualSubItem):
-                    """
-                    Argument HeightNode.
-                    """
-
-                class _Z1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z1.
-                    """
-
-                class _X_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X-Offset.
-                    """
-
-                class _Node2(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node2.
-                    """
+                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
+                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
+                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
+                    self.X1 = self._X1(self, "X1", service, rules, path)
+                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
+                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
+                    self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
+                    self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
+                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
 
                 class _X2(PyArgumentsNumericalSubItem):
                     """
                     Argument X2.
-                    """
-
-                class _Z_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z-Offset.
                     """
 
                 class _Y2(PyArgumentsNumericalSubItem):
@@ -6183,24 +6143,44 @@ class Root(PyMenu):
                     Argument Y2.
                     """
 
+                class _Radius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius1.
+                    """
+
+                class _Node2(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node2.
+                    """
+
+                class _Node1(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node1.
+                    """
+
                 class _Z2(PyArgumentsNumericalSubItem):
                     """
                     Argument Z2.
                     """
 
-                class _Y1(PyArgumentsNumericalSubItem):
+                class _Radius2(PyArgumentsNumericalSubItem):
                     """
-                    Argument Y1.
-                    """
-
-                class _X1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X1.
+                    Argument Radius2.
                     """
 
-                class _Y_Offset(PyArgumentsNumericalSubItem):
+                class _HeightFrontInc(PyArgumentsNumericalSubItem):
                     """
-                    Argument Y-Offset.
+                    Argument HeightFrontInc.
+                    """
+
+                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightBackInc.
+                    """
+
+                class _HeightNode(PyArgumentsTextualSubItem):
+                    """
+                    Argument HeightNode.
                     """
 
                 class _Node3(PyArgumentsTextualSubItem):
@@ -6208,14 +6188,34 @@ class Root(PyMenu):
                     Argument Node3.
                     """
 
-                class _Radius1(PyArgumentsNumericalSubItem):
+                class _X1(PyArgumentsNumericalSubItem):
                     """
-                    Argument Radius1.
+                    Argument X1.
                     """
 
-                class _HeightFrontInc(PyArgumentsNumericalSubItem):
+                class _Y1(PyArgumentsNumericalSubItem):
                     """
-                    Argument HeightFrontInc.
+                    Argument Y1.
+                    """
+
+                class _Z1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z1.
+                    """
+
+                class _Z_Offset(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z-Offset.
+                    """
+
+                class _X_Offset(PyArgumentsNumericalSubItem):
+                    """
+                    Argument X-Offset.
+                    """
+
+                class _Y_Offset(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y-Offset.
                     """
 
             class _Axis(PyArgumentsSingletonSubItem):
@@ -6225,18 +6225,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.X_Comp = self._X_Comp(self, "X-Comp", service, rules, path)
+                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
-
-                class _Y_Comp(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y-Comp.
-                    """
 
                 class _X_Comp(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Comp.
+                    """
+
+                class _Y_Comp(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y-Comp.
                     """
 
                 class _Z_Comp(PyArgumentsNumericalSubItem):
@@ -6261,59 +6261,24 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
-                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
-                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
-                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
-                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
-                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
-                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
-                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
-                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
-                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
-                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
-                    self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
-                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
                     self.BoxCenterZ = self._BoxCenterZ(self, "BoxCenterZ", service, rules, path)
+                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
+                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
+                    self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
+                    self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
+                    self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
+                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
+                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
+                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
+                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
+                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
+                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
+                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
 
-                class _CylinderRadius1(PyArgumentsNumericalSubItem):
+                class _BoxCenterZ(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderRadius1.
-                    """
-
-                class _CylinderY1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderY1.
-                    """
-
-                class _BoxXLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxXLength.
-                    """
-
-                class _CylinderX1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderX1.
-                    """
-
-                class _CylinderZ2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderZ2.
-                    """
-
-                class _BoxZLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxZLength.
-                    """
-
-                class _CylinderZ1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CylinderZ1.
-                    """
-
-                class _BoxCenterY(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxCenterY.
+                    Argument BoxCenterZ.
                     """
 
                 class _BoxCenterX(PyArgumentsNumericalSubItem):
@@ -6321,14 +6286,19 @@ class Root(PyMenu):
                     Argument BoxCenterX.
                     """
 
-                class _CylinderRadius2(PyArgumentsNumericalSubItem):
+                class _CylinderX1(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderRadius2.
+                    Argument CylinderX1.
                     """
 
-                class _CylinderX2(PyArgumentsNumericalSubItem):
+                class _BoxCenterY(PyArgumentsNumericalSubItem):
                     """
-                    Argument CylinderX2.
+                    Argument BoxCenterY.
+                    """
+
+                class _BoxXLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxXLength.
                     """
 
                 class _CylinderY2(PyArgumentsNumericalSubItem):
@@ -6336,14 +6306,44 @@ class Root(PyMenu):
                     Argument CylinderY2.
                     """
 
+                class _CylinderRadius2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderRadius2.
+                    """
+
+                class _BoxZLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxZLength.
+                    """
+
+                class _CylinderZ2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderZ2.
+                    """
+
                 class _BoxYLength(PyArgumentsNumericalSubItem):
                     """
                     Argument BoxYLength.
                     """
 
-                class _BoxCenterZ(PyArgumentsNumericalSubItem):
+                class _CylinderY1(PyArgumentsNumericalSubItem):
                     """
-                    Argument BoxCenterZ.
+                    Argument CylinderY1.
+                    """
+
+                class _CylinderX2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderX2.
+                    """
+
+                class _CylinderRadius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderRadius1.
+                    """
+
+                class _CylinderZ1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CylinderZ1.
                     """
 
         def create_instance(self) -> _CreateComponentMeshArguments:
@@ -6607,63 +6607,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
-                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
-                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
-                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
-                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
-                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
-                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
                     self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
+                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
                     self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
+                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
                     self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
+                    self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
+                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
+                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
 
-                class _YminRatio(PyArgumentsNumericalSubItem):
+                class _ZminRatio(PyArgumentsNumericalSubItem):
                     """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
-                    """
-
-                class _XmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
-                    """
-
-                class _Ymin(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _Xmax(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the X direction by the specified value.
-                    """
-
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
-                    """
-                    Determine if you would like to specify the bounding box as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
-                    """
-
-                class _Xmin(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the X direction by the specified value.
-                    """
-
-                class _XminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
-                    """
-
-                class _Ymax(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Y direction by the specified value.
+                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
                     """
 
                 class _Zmax(PyArgumentsNumericalSubItem):
@@ -6671,19 +6631,59 @@ class Root(PyMenu):
                     Extends the maximum size of the bounding box in the Z direction by the specified value.
                     """
 
-                class _ZminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
                 class _YmaxRatio(PyArgumentsNumericalSubItem):
                     """
                     Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
                     """
 
+                class _XminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
+                    """
+
                 class _Zmin(PyArgumentsNumericalSubItem):
                     """
                     Extends the minimum size of the bounding box in the Z direction by the specified value.
+                    """
+
+                class _Xmin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value.
+                    """
+
+                class _Ymin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Y direction by the specified value.
+                    """
+
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
+                    """
+                    Determine if you would like to specify the bounding box as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
+                    """
+
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
+                    """
+
+                class _YminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    """
+
+                class _Ymax(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Y direction by the specified value.
+                    """
+
+                class _XmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
+                    """
+
+                class _Xmax(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the X direction by the specified value.
                     """
 
         def create_instance(self) -> _CreateExternalFlowBoundariesArguments:
@@ -7160,23 +7160,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
                     self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
+                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
                     self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
-                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
+                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
                     self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
                     self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
-                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
-                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
-                    self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
+                    self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
                     self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
 
-                class _YminRatio(PyArgumentsNumericalSubItem):
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
                     """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    Determine if you would like to specify the bounding box for the refinement region as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
                     """
 
                 class _XmaxRatio(PyArgumentsNumericalSubItem):
@@ -7184,14 +7184,39 @@ class Root(PyMenu):
                     Extends the maximum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
                     """
 
+                class _YmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    """
+
+                class _XminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
+                    """
+
+                class _YminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    """
+
+                class _Xmin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value.
+                    """
+
                 class _Ymin(PyArgumentsNumericalSubItem):
                     """
                     Extends the minimum size of the bounding box in the Y direction by the specified value.
                     """
 
-                class _Zmax(PyArgumentsNumericalSubItem):
+                class _ZminRatio(PyArgumentsNumericalSubItem):
                     """
-                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
+                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
+                    """
+
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
                     """
 
                 class _Xmax(PyArgumentsNumericalSubItem):
@@ -7204,34 +7229,9 @@ class Root(PyMenu):
                     Specify the X-coordinate for the initial position of the cylindrical refinement region.
                     """
 
-                class _Xmin(PyArgumentsNumericalSubItem):
+                class _Zmax(PyArgumentsNumericalSubItem):
                     """
-                    Extends the minimum size of the bounding box in the X direction by the specified value.
-                    """
-
-                class _XminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
-                    """
-                    Determine if you would like to specify the bounding box for the refinement region as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
-                    """
-
-                class _ZminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _YmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
                     """
 
                 class _Zmin(PyArgumentsNumericalSubItem):
@@ -7246,35 +7246,50 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
-                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
+                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
+                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
+                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
+                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
+                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
                     self.Rate = self._Rate(self, "Rate", service, rules, path)
-                    self.FlowDirection = self._FlowDirection(self, "FlowDirection", service, rules, path)
-                    self.AspectRatio = self._AspectRatio(self, "AspectRatio", service, rules, path)
+                    self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
+                    self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
+                    self.X = self._X(self, "X", service, rules, path)
+                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
                     self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
                     self.BoundaryLayerHeight = self._BoundaryLayerHeight(self, "BoundaryLayerHeight", service, rules, path)
-                    self.DefeaturingSize = self._DefeaturingSize(self, "DefeaturingSize", service, rules, path)
-                    self.EdgeSelectionList = self._EdgeSelectionList(self, "EdgeSelectionList", service, rules, path)
-                    self.WakeGrowthFactor = self._WakeGrowthFactor(self, "WakeGrowthFactor", service, rules, path)
-                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
-                    self.FirstHeight = self._FirstHeight(self, "FirstHeight", service, rules, path)
+                    self.BoundaryLayerLevels = self._BoundaryLayerLevels(self, "BoundaryLayerLevels", service, rules, path)
                     self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
-                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
-                    self.WakeLevels = self._WakeLevels(self, "WakeLevels", service, rules, path)
-                    self.LastRatioPercentage = self._LastRatioPercentage(self, "LastRatioPercentage", service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
-                    self.X = self._X(self, "X", service, rules, path)
                     self.MptMethodType = self._MptMethodType(self, "MptMethodType", service, rules, path)
+                    self.ShowCoordinates = self._ShowCoordinates(self, "ShowCoordinates", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
+                    self.OffsetMethodType = self._OffsetMethodType(self, "OffsetMethodType", service, rules, path)
+                    self.CrossWakeGrowthFactor = self._CrossWakeGrowthFactor(self, "CrossWakeGrowthFactor", service, rules, path)
 
-                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
+                class _FlowDirection(PyArgumentsTextualSubItem):
                     """
-                    Specify the number of boundary layers that are to be captured in the refinement region.
+                    Specify the direction that the flow through this refinement region.
                     """
 
-                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
+                class _EdgeSelectionList(PyArgumentsTextualSubItem):
                     """
-                    Specify the factor by which the refinement region expands in the rest of the directions.
+                    Argument EdgeSelectionList.
+                    """
+
+                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
+                    """
+                    Argument LastRatioPercentage.
+                    """
+
+                class _FirstHeight(PyArgumentsNumericalSubItem):
+                    """
+                    Argument FirstHeight.
+                    """
+
+                class _AspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument AspectRatio.
                     """
 
                 class _Z(PyArgumentsNumericalSubItem):
@@ -7287,14 +7302,24 @@ class Root(PyMenu):
                     Argument Rate.
                     """
 
-                class _FlowDirection(PyArgumentsTextualSubItem):
+                class _DefeaturingSize(PyArgumentsNumericalSubItem):
                     """
-                    Specify the direction that the flow through this refinement region.
+                    Specify a value that is used to obtain a rough shape of the selected object(s). The larger the value, the more approximate the shape.
                     """
 
-                class _AspectRatio(PyArgumentsNumericalSubItem):
+                class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
                     """
-                    Argument AspectRatio.
+                    Specify the factor by which the refinement region expands in the wake of the flow direction.
+                    """
+
+                class _X(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
+                    """
+
+                class _WakeLevels(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the number of refinement layers that will appear in the wake.
                     """
 
                 class _NumberOfLayers(PyArgumentsNumericalSubItem):
@@ -7307,29 +7332,9 @@ class Root(PyMenu):
                     Specify the total height of the boundary layer for this refinement region (this is flow in the vicinity).
                     """
 
-                class _DefeaturingSize(PyArgumentsNumericalSubItem):
+                class _BoundaryLayerLevels(PyArgumentsNumericalSubItem):
                     """
-                    Specify a value that is used to obtain a rough shape of the selected object(s). The larger the value, the more approximate the shape.
-                    """
-
-                class _EdgeSelectionList(PyArgumentsTextualSubItem):
-                    """
-                    Argument EdgeSelectionList.
-                    """
-
-                class _WakeGrowthFactor(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the factor by which the refinement region expands in the wake of the flow direction.
-                    """
-
-                class _OffsetMethodType(PyArgumentsTextualSubItem):
-                    """
-                    Argument OffsetMethodType.
-                    """
-
-                class _FirstHeight(PyArgumentsNumericalSubItem):
-                    """
-                    Argument FirstHeight.
+                    Specify the number of boundary layers that are to be captured in the refinement region.
                     """
 
                 class _FlipDirection(PyArgumentsParameterSubItem):
@@ -7337,19 +7342,14 @@ class Root(PyMenu):
                     Reverses the orientation of the refinement region.
                     """
 
+                class _MptMethodType(PyArgumentsTextualSubItem):
+                    """
+                    Argument MptMethodType.
+                    """
+
                 class _ShowCoordinates(PyArgumentsParameterSubItem):
                     """
                     Argument ShowCoordinates.
-                    """
-
-                class _WakeLevels(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of refinement layers that will appear in the wake.
-                    """
-
-                class _LastRatioPercentage(PyArgumentsNumericalSubItem):
-                    """
-                    Argument LastRatioPercentage.
                     """
 
                 class _Y(PyArgumentsNumericalSubItem):
@@ -7357,14 +7357,14 @@ class Root(PyMenu):
                     Specify the Y-coordinate for the initial position of the cylindrical refinement region.
                     """
 
-                class _X(PyArgumentsNumericalSubItem):
+                class _OffsetMethodType(PyArgumentsTextualSubItem):
                     """
-                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
+                    Argument OffsetMethodType.
                     """
 
-                class _MptMethodType(PyArgumentsTextualSubItem):
+                class _CrossWakeGrowthFactor(PyArgumentsNumericalSubItem):
                     """
-                    Argument MptMethodType.
+                    Specify the factor by which the refinement region expands in the rest of the directions.
                     """
 
             class _CylinderMethod(PyArgumentsTextualSubItem):
@@ -7379,67 +7379,27 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
-                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
-                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
-                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
-                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
                     self.X2 = self._X2(self, "X2", service, rules, path)
-                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
-                    self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
-                    self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
                     self.Y2 = self._Y2(self, "Y2", service, rules, path)
+                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
+                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
+                    self.Node1 = self._Node1(self, "Node1", service, rules, path)
                     self.Z2 = self._Z2(self, "Z2", service, rules, path)
+                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
+                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
+                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
+                    self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
+                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
                     self.X1 = self._X1(self, "X1", service, rules, path)
                     self.Y1 = self._Y1(self, "Y1", service, rules, path)
+                    self.Z1 = self._Z1(self, "Z1", service, rules, path)
+                    self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
+                    self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
                     self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
-                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
-                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
-                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
-
-                class _Radius2(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the radius of the cylinder at the second position.
-                    """
-
-                class _HeightBackInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightBackInc.
-                    """
-
-                class _Node1(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node1.
-                    """
-
-                class _HeightNode(PyArgumentsTextualSubItem):
-                    """
-                    Argument HeightNode.
-                    """
-
-                class _Z1(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate of the first position of the cylinder.
-                    """
 
                 class _X2(PyArgumentsNumericalSubItem):
                     """
                     Specify the X-coordinate of the second position of the cylinder.
-                    """
-
-                class _Node2(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node2.
-                    """
-
-                class _Z_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate for the offset of the initial position of the cylinder.
-                    """
-
-                class _X_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the X-coordinate for the offset of the initial position of the cylinder.
                     """
 
                 class _Y2(PyArgumentsNumericalSubItem):
@@ -7447,9 +7407,49 @@ class Root(PyMenu):
                     Specify the Y-coordinate of the second position of the cylinder.
                     """
 
+                class _Radius1(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the radius of the cylinder at the initial position.
+                    """
+
+                class _Node2(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node2.
+                    """
+
+                class _Node1(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node1.
+                    """
+
                 class _Z2(PyArgumentsNumericalSubItem):
                     """
                     Specify the Z-coordinate of the second position of the cylinder.
+                    """
+
+                class _Radius2(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the radius of the cylinder at the second position.
+                    """
+
+                class _HeightFrontInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightFrontInc.
+                    """
+
+                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightBackInc.
+                    """
+
+                class _HeightNode(PyArgumentsTextualSubItem):
+                    """
+                    Argument HeightNode.
+                    """
+
+                class _Node3(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node3.
                     """
 
                 class _X1(PyArgumentsNumericalSubItem):
@@ -7462,24 +7462,24 @@ class Root(PyMenu):
                     Specify the Y-coordinate of the first position of the cylinder.
                     """
 
+                class _Z1(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate of the first position of the cylinder.
+                    """
+
+                class _Z_Offset(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate for the offset of the initial position of the cylinder.
+                    """
+
+                class _X_Offset(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate for the offset of the initial position of the cylinder.
+                    """
+
                 class _Y_Offset(PyArgumentsNumericalSubItem):
                     """
                     Specify the Y-coordinate for the offset of the initial position of the cylinder.
-                    """
-
-                class _Node3(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node3.
-                    """
-
-                class _Radius1(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the radius of the cylinder at the initial position.
-                    """
-
-                class _HeightFrontInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightFrontInc.
                     """
 
             class _Axis(PyArgumentsSingletonSubItem):
@@ -7489,18 +7489,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.X_Comp = self._X_Comp(self, "X-Comp", service, rules, path)
+                    self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
-
-                class _Y_Comp(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Y-component of the cylindrical vector.
-                    """
 
                 class _X_Comp(PyArgumentsNumericalSubItem):
                     """
                     Specify the X-component of the cylindrical vector.
+                    """
+
+                class _Y_Comp(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Y-component of the cylindrical vector.
                     """
 
                 class _Z_Comp(PyArgumentsNumericalSubItem):
@@ -7525,54 +7525,24 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
                     self.BoxCenterZ = self._BoxCenterZ(self, "BoxCenterZ", service, rules, path)
-                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
-                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
-                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
-                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
-                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
                     self.BoxCenterY = self._BoxCenterY(self, "BoxCenterY", service, rules, path)
-                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
-                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
-                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
+                    self.CylinderRadius1 = self._CylinderRadius1(self, "CylinderRadius1", service, rules, path)
                     self.CylinderY2 = self._CylinderY2(self, "CylinderY2", service, rules, path)
                     self.BoxXLength = self._BoxXLength(self, "BoxXLength", service, rules, path)
-                    self.CylinderX1 = self._CylinderX1(self, "CylinderX1", service, rules, path)
-
-                class _CylinderRadius1(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the radius of the cylinder at the initial position.
-                    """
+                    self.CylinderRadius2 = self._CylinderRadius2(self, "CylinderRadius2", service, rules, path)
+                    self.CylinderX2 = self._CylinderX2(self, "CylinderX2", service, rules, path)
+                    self.BoxZLength = self._BoxZLength(self, "BoxZLength", service, rules, path)
+                    self.BoxYLength = self._BoxYLength(self, "BoxYLength", service, rules, path)
+                    self.CylinderY1 = self._CylinderY1(self, "CylinderY1", service, rules, path)
+                    self.CylinderZ2 = self._CylinderZ2(self, "CylinderZ2", service, rules, path)
+                    self.BoxCenterX = self._BoxCenterX(self, "BoxCenterX", service, rules, path)
+                    self.CylinderZ1 = self._CylinderZ1(self, "CylinderZ1", service, rules, path)
 
                 class _BoxCenterZ(PyArgumentsNumericalSubItem):
                     """
                     Specify the Z-coordinate for the initial position of the cylindrical refinement region.
-                    """
-
-                class _CylinderZ2(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate of the second position of the cylinder.
-                    """
-
-                class _CylinderX2(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the X-coordinate of the second position of the cylinder.
-                    """
-
-                class _BoxYLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxYLength.
-                    """
-
-                class _BoxZLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument BoxZLength.
-                    """
-
-                class _CylinderZ1(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate of the first position of the cylinder.
                     """
 
                 class _BoxCenterY(PyArgumentsNumericalSubItem):
@@ -7580,19 +7550,14 @@ class Root(PyMenu):
                     Specify the Y-coordinate for the initial position of the cylindrical refinement region.
                     """
 
-                class _BoxCenterX(PyArgumentsNumericalSubItem):
+                class _CylinderX1(PyArgumentsNumericalSubItem):
                     """
-                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
-                    """
-
-                class _CylinderRadius2(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the radius of the cylinder at the second position.
+                    Specify the X-coordinate of the first position of the cylinder.
                     """
 
-                class _CylinderY1(PyArgumentsNumericalSubItem):
+                class _CylinderRadius1(PyArgumentsNumericalSubItem):
                     """
-                    Specify the Y-coordinate of the first position of the cylinder.
+                    Specify the radius of the cylinder at the initial position.
                     """
 
                 class _CylinderY2(PyArgumentsNumericalSubItem):
@@ -7605,9 +7570,44 @@ class Root(PyMenu):
                     Argument BoxXLength.
                     """
 
-                class _CylinderX1(PyArgumentsNumericalSubItem):
+                class _CylinderRadius2(PyArgumentsNumericalSubItem):
                     """
-                    Specify the X-coordinate of the first position of the cylinder.
+                    Specify the radius of the cylinder at the second position.
+                    """
+
+                class _CylinderX2(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate of the second position of the cylinder.
+                    """
+
+                class _BoxZLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxZLength.
+                    """
+
+                class _BoxYLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument BoxYLength.
+                    """
+
+                class _CylinderY1(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Y-coordinate of the first position of the cylinder.
+                    """
+
+                class _CylinderZ2(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate of the second position of the cylinder.
+                    """
+
+                class _BoxCenterX(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate for the initial position of the cylindrical refinement region.
+                    """
+
+                class _CylinderZ1(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate of the first position of the cylinder.
                     """
 
         def create_instance(self) -> _CreateLocalRefinementRegionsArguments:
@@ -7819,31 +7819,26 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
-                    self.ObjectSelectionList = self._ObjectSelectionList(self, "ObjectSelectionList", service, rules, path)
-                    self.BufferSize = self._BufferSize(self, "BufferSize", service, rules, path)
+                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
+                    self.ZoneSelectionList = self._ZoneSelectionList(self, "ZoneSelectionList", service, rules, path)
                     self.LabelSelectionList = self._LabelSelectionList(self, "LabelSelectionList", service, rules, path)
                     self.SelectionType = self._SelectionType(self, "SelectionType", service, rules, path)
                     self.Thickness = self._Thickness(self, "Thickness", service, rules, path)
+                    self.BufferSize = self._BufferSize(self, "BufferSize", service, rules, path)
+                    self.ObjectSelectionList = self._ObjectSelectionList(self, "ObjectSelectionList", service, rules, path)
+                    self.MeshSize = self._MeshSize(self, "MeshSize", service, rules, path)
                     self.FeatureAngle = self._FeatureAngle(self, "FeatureAngle", service, rules, path)
                     self.NonRectangularBufferSize = self._NonRectangularBufferSize(self, "NonRectangularBufferSize", service, rules, path)
-                    self.ZoneSelectionList = self._ZoneSelectionList(self, "ZoneSelectionList", service, rules, path)
-                    self.MeshSize = self._MeshSize(self, "MeshSize", service, rules, path)
-                    self.FlipDirection = self._FlipDirection(self, "FlipDirection", service, rules, path)
+                    self.NumberOfLayers = self._NumberOfLayers(self, "NumberOfLayers", service, rules, path)
 
-                class _NumberOfLayers(PyArgumentsNumericalSubItem):
+                class _FlipDirection(PyArgumentsParameterSubItem):
                     """
-                    Specify the number of layers, or divisions, along the thickness of the porous region.
+                    Reverses the orientation of the porous region.
                     """
 
-                class _ObjectSelectionList(PyArgumentsTextualSubItem):
+                class _ZoneSelectionList(PyArgumentsTextualSubItem):
                     """
-                    Choose a single object (or void) from the list below. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                    """
-
-                class _BufferSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a value for the buffer size. The buffer is created as an extra layer. The thickness is equivalent to the product of the buffer size ratio and the core thickness. The core thickness is the distance between P1 and P4.
+                    Choose a single face zone from the list below. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
                     """
 
                 class _LabelSelectionList(PyArgumentsTextualSubItem):
@@ -7861,6 +7856,21 @@ class Root(PyMenu):
                     Specify the thickness (or the total height) of the porous region.
                     """
 
+                class _BufferSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify a value for the buffer size. The buffer is created as an extra layer. The thickness is equivalent to the product of the buffer size ratio and the core thickness. The core thickness is the distance between P1 and P4.
+                    """
+
+                class _ObjectSelectionList(PyArgumentsTextualSubItem):
+                    """
+                    Choose a single object (or void) from the list below. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                    """
+
+                class _MeshSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the cell size for the porous region mesh.
+                    """
+
                 class _FeatureAngle(PyArgumentsNumericalSubItem):
                     """
                     Specify the angle at which features will be extracted for the porous region.
@@ -7871,19 +7881,9 @@ class Root(PyMenu):
                     Specify a value for the buffer size. The buffer is created as an extra layer. The thickness is equivalent to the product of the buffer size ratio and the core thickness. The core thickness is the distance between P1 and P4.
                     """
 
-                class _ZoneSelectionList(PyArgumentsTextualSubItem):
+                class _NumberOfLayers(PyArgumentsNumericalSubItem):
                     """
-                    Choose a single face zone from the list below. Use the Filter Text field to provide text and/or regular expressions in filtering the list. The matching list item(s) are automatically displayed in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                    """
-
-                class _MeshSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the cell size for the porous region mesh.
-                    """
-
-                class _FlipDirection(PyArgumentsParameterSubItem):
-                    """
-                    Reverses the orientation of the porous region.
+                    Specify the number of layers, or divisions, along the thickness of the porous region.
                     """
 
         def create_instance(self) -> _CreatePorousRegionsArguments:
@@ -8213,35 +8213,30 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.PorousRegions = self._PorousRegions(self, "PorousRegions", service, rules, path)
+                    self.ExtractEdgeFeatures = self._ExtractEdgeFeatures(self, "ExtractEdgeFeatures", service, rules, path)
                     self.CloseLeakages = self._CloseLeakages(self, "CloseLeakages", service, rules, path)
-                    self.EnableOverset = self._EnableOverset(self, "EnableOverset", service, rules, path)
-                    self.IdentifyRegions = self._IdentifyRegions(self, "IdentifyRegions", service, rules, path)
-                    self.EnablePrimeWrapper = self._EnablePrimeWrapper(self, "EnablePrimeWrapper", service, rules, path)
                     self.ZeroThickness = self._ZeroThickness(self, "ZeroThickness", service, rules, path)
                     self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
-                    self.CloseLeakges = self._CloseLeakges(self, "CloseLeakges", service, rules, path)
+                    self.IdentifyRegions = self._IdentifyRegions(self, "IdentifyRegions", service, rules, path)
+                    self.EnableOverset = self._EnableOverset(self, "EnableOverset", service, rules, path)
                     self.MovingObjects = self._MovingObjects(self, "MovingObjects", service, rules, path)
-                    self.ExtractEdgeFeatures = self._ExtractEdgeFeatures(self, "ExtractEdgeFeatures", service, rules, path)
-                    self.PorousRegions = self._PorousRegions(self, "PorousRegions", service, rules, path)
+                    self.CloseLeakges = self._CloseLeakges(self, "CloseLeakges", service, rules, path)
+                    self.EnablePrimeWrapper = self._EnablePrimeWrapper(self, "EnablePrimeWrapper", service, rules, path)
+
+                class _PorousRegions(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not you will have any porous regions in your geometry. If so, then a Create Porous Regions task will be added to the workflow. A simple primitive rectangle will be placed over complex and detailed geometry of a porous region (for example, fins and tubes of a heat exchanger).  With buffer layer:
+                    """
+
+                class _ExtractEdgeFeatures(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not you will need to extract additional edge features from your imported geometry. These edge features will be captured. If so, then an Extract Edge Features task will be added to the workflow.
+                    """
 
                 class _CloseLeakages(PyArgumentsTextualSubItem):
                     """
                     Argument CloseLeakages.
-                    """
-
-                class _EnableOverset(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not you will need to create any overlapping or overset meshes. Such types of meshes can provide better mesh resolution in and around complicated, intersected portions of your geometry.
-                    """
-
-                class _IdentifyRegions(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not you need to specifically identify and analyze particular regions. If so, then an Identify Regions task is added to the workflow.
-                    """
-
-                class _EnablePrimeWrapper(PyArgumentsTextualSubItem):
-                    """
-                    Enable parallel execution of the geometry wrapping operations during the Fault-Tolerant Meshing workflow. When enabled, the wrapper uses multiple CPU threads to accelerate surface extraction and wrapping for large or complex geometries.
                     """
 
                 class _ZeroThickness(PyArgumentsTextualSubItem):
@@ -8254,9 +8249,14 @@ class Root(PyMenu):
                     Display advanced options that you may want to apply to the workflow.
                     """
 
-                class _CloseLeakges(PyArgumentsTextualSubItem):
+                class _IdentifyRegions(PyArgumentsTextualSubItem):
                     """
-                    Specify whether or not your geometry contains any problems (such as gaps or overlapping/intersecting surfaces) that may create leakages that need to be closed. If so, then a Define Leakage Threshold task is added to the workflow.
+                    Specify whether or not you need to specifically identify and analyze particular regions. If so, then an Identify Regions task is added to the workflow.
+                    """
+
+                class _EnableOverset(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not you will need to create any overlapping or overset meshes. Such types of meshes can provide better mesh resolution in and around complicated, intersected portions of your geometry.
                     """
 
                 class _MovingObjects(PyArgumentsTextualSubItem):
@@ -8264,14 +8264,14 @@ class Root(PyMenu):
                     Specify whether or not you will need to create or identify any specialized construction surfaces within your geometry or flow that need to be identified (such as capping surfaces or cylindrical surfaces to be used for moving reference frames, etc.). If so, then an Identify Construction Surfaces task will be added to the workflow. More...
                     """
 
-                class _ExtractEdgeFeatures(PyArgumentsTextualSubItem):
+                class _CloseLeakges(PyArgumentsTextualSubItem):
                     """
-                    Specify whether or not you will need to extract additional edge features from your imported geometry. These edge features will be captured. If so, then an Extract Edge Features task will be added to the workflow.
+                    Specify whether or not your geometry contains any problems (such as gaps or overlapping/intersecting surfaces) that may create leakages that need to be closed. If so, then a Define Leakage Threshold task is added to the workflow.
                     """
 
-                class _PorousRegions(PyArgumentsTextualSubItem):
+                class _EnablePrimeWrapper(PyArgumentsTextualSubItem):
                     """
-                    Specify whether or not you will have any porous regions in your geometry. If so, then a Create Porous Regions task will be added to the workflow. A simple primitive rectangle will be placed over complex and detailed geometry of a porous region (for example, fins and tubes of a heat exchanger).  With buffer layer:
+                    Enable parallel execution of the geometry wrapping operations during the Fault-Tolerant Meshing workflow. When enabled, the wrapper uses multiple CPU threads to accelerate surface extraction and wrapping for large or complex geometries.
                     """
 
             class _AllTaskList(PyArgumentsTextualSubItem):
@@ -8623,8 +8623,8 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.ShowVMExtrudePreferences = self._ShowVMExtrudePreferences(self, "ShowVMExtrudePreferences", service, rules, path)
-                    self.BiasMethod = self._BiasMethod(self, "BiasMethod", service, rules, path)
                     self.MergeCellZones = self._MergeCellZones(self, "MergeCellZones", service, rules, path)
+                    self.BiasMethod = self._BiasMethod(self, "BiasMethod", service, rules, path)
                     self.MaxLayerHeight = self._MaxLayerHeight(self, "MaxLayerHeight", service, rules, path)
 
                 class _ShowVMExtrudePreferences(PyArgumentsParameterSubItem):
@@ -8632,14 +8632,14 @@ class Root(PyMenu):
                     Display advanced options that you may want to apply to the task.
                     """
 
-                class _BiasMethod(PyArgumentsTextualSubItem):
-                    """
-                    Select from a choice of patterns that you want to apply to your volume mesh extrusion.
-                    """
-
                 class _MergeCellZones(PyArgumentsParameterSubItem):
                     """
                     Indicate whether or not you want to merge the extruded layers with any adjacent regions.
+                    """
+
+                class _BiasMethod(PyArgumentsTextualSubItem):
+                    """
+                    Select from a choice of patterns that you want to apply to your volume mesh extrusion.
                     """
 
                 class _MaxLayerHeight(PyArgumentsNumericalSubItem):
@@ -8712,55 +8712,25 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ShowPrism2DPreferences = self._ShowPrism2DPreferences(self, "ShowPrism2DPreferences", service, rules, path)
-                    self.RefineStretchedQuads = self._RefineStretchedQuads(self, "RefineStretchedQuads", service, rules, path)
-                    self.RemeshGrowthRate = self._RemeshGrowthRate(self, "RemeshGrowthRate", service, rules, path)
-                    self.LocalRemesh = self._LocalRemesh(self, "LocalRemesh", service, rules, path)
-                    self.nOrthogonalLayers = self._nOrthogonalLayers(self, "nOrthogonalLayers", service, rules, path)
-                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
-                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
                     self.MaxFaceSkew = self._MaxFaceSkew(self, "MaxFaceSkew", service, rules, path)
+                    self.LocalRemesh = self._LocalRemesh(self, "LocalRemesh", service, rules, path)
                     self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
                     self.SplitQuads = self._SplitQuads(self, "SplitQuads", service, rules, path)
+                    self.nOrthogonalLayers = self._nOrthogonalLayers(self, "nOrthogonalLayers", service, rules, path)
+                    self.RefineStretchedQuads = self._RefineStretchedQuads(self, "RefineStretchedQuads", service, rules, path)
+                    self.GapFactor = self._GapFactor(self, "GapFactor", service, rules, path)
+                    self.ShowPrism2DPreferences = self._ShowPrism2DPreferences(self, "ShowPrism2DPreferences", service, rules, path)
+                    self.MaxAspectRatio = self._MaxAspectRatio(self, "MaxAspectRatio", service, rules, path)
+                    self.RemeshGrowthRate = self._RemeshGrowthRate(self, "RemeshGrowthRate", service, rules, path)
 
-                class _ShowPrism2DPreferences(PyArgumentsParameterSubItem):
+                class _MaxFaceSkew(PyArgumentsNumericalSubItem):
                     """
-                    Argument ShowPrism2DPreferences.
-                    """
-
-                class _RefineStretchedQuads(PyArgumentsTextualSubItem):
-                    """
-                    Argument RefineStretchedQuads.
-                    """
-
-                class _RemeshGrowthRate(PyArgumentsNumericalSubItem):
-                    """
-                    Argument RemeshGrowthRate.
+                    Argument MaxFaceSkew.
                     """
 
                 class _LocalRemesh(PyArgumentsTextualSubItem):
                     """
                     Argument LocalRemesh.
-                    """
-
-                class _nOrthogonalLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Argument nOrthogonalLayers.
-                    """
-
-                class _GapFactor(PyArgumentsNumericalSubItem):
-                    """
-                    Argument GapFactor.
-                    """
-
-                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxAspectRatio.
-                    """
-
-                class _MaxFaceSkew(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxFaceSkew.
                     """
 
                 class _MinAspectRatio(PyArgumentsNumericalSubItem):
@@ -8773,6 +8743,36 @@ class Root(PyMenu):
                     Argument SplitQuads.
                     """
 
+                class _nOrthogonalLayers(PyArgumentsNumericalSubItem):
+                    """
+                    Argument nOrthogonalLayers.
+                    """
+
+                class _RefineStretchedQuads(PyArgumentsTextualSubItem):
+                    """
+                    Argument RefineStretchedQuads.
+                    """
+
+                class _GapFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Argument GapFactor.
+                    """
+
+                class _ShowPrism2DPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowPrism2DPreferences.
+                    """
+
+                class _MaxAspectRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxAspectRatio.
+                    """
+
+                class _RemeshGrowthRate(PyArgumentsNumericalSubItem):
+                    """
+                    Argument RemeshGrowthRate.
+                    """
+
             class _Surface2DPreferences(PyArgumentsSingletonSubItem):
                 """
                 Argument Surface2DPreferences.
@@ -8780,14 +8780,9 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ShowAdvancedOptions = self._ShowAdvancedOptions(self, "ShowAdvancedOptions", service, rules, path)
                     self.MergeEdgeZonesBasedOnLabels = self._MergeEdgeZonesBasedOnLabels(self, "MergeEdgeZonesBasedOnLabels", service, rules, path)
                     self.MergeFaceZonesBasedOnLabels = self._MergeFaceZonesBasedOnLabels(self, "MergeFaceZonesBasedOnLabels", service, rules, path)
-
-                class _ShowAdvancedOptions(PyArgumentsParameterSubItem):
-                    """
-                    Argument ShowAdvancedOptions.
-                    """
+                    self.ShowAdvancedOptions = self._ShowAdvancedOptions(self, "ShowAdvancedOptions", service, rules, path)
 
                 class _MergeEdgeZonesBasedOnLabels(PyArgumentsTextualSubItem):
                     """
@@ -8797,6 +8792,11 @@ class Root(PyMenu):
                 class _MergeFaceZonesBasedOnLabels(PyArgumentsTextualSubItem):
                     """
                     Argument MergeFaceZonesBasedOnLabels.
+                    """
+
+                class _ShowAdvancedOptions(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowAdvancedOptions.
                     """
 
         def create_instance(self) -> _GenerateInitialSurfaceMeshArguments:
@@ -9112,29 +9112,34 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
+                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
                     self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
-                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
                     self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
-                    self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
-                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
-                    self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
-                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
-                    self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
-                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
                     self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
-                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
+                    self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
+                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
                     self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
+                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
+                    self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
+                    self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
+                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
+                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
                     self.SizeFieldFile = self._SizeFieldFile(self, "SizeFieldFile", service, rules, path)
                     self.RemeshImportedMesh = self._RemeshImportedMesh(self, "RemeshImportedMesh", service, rules, path)
 
-                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument ObjectBasedControls.
+                    Argument CurvatureNormalAngle.
+                    """
+
+                class _MaxSize(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxSize.
                     """
 
                 class _ScopeProximityTo(PyArgumentsTextualSubItem):
@@ -9142,14 +9147,19 @@ class Root(PyMenu):
                     Argument ScopeProximityTo.
                     """
 
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CellsPerGap.
+                    """
+
+                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoCreateScopedSizing.
+                    """
+
                 class _SizeFunctions(PyArgumentsTextualSubItem):
                     """
                     Argument SizeFunctions.
-                    """
-
-                class _PreviewSizefield(PyArgumentsParameterSubItem):
-                    """
-                    Argument PreviewSizefield.
                     """
 
                 class _GrowthRate(PyArgumentsNumericalSubItem):
@@ -9162,34 +9172,24 @@ class Root(PyMenu):
                     Argument Refacet.
                     """
 
+                class _SaveSizeField(PyArgumentsParameterSubItem):
+                    """
+                    Argument SaveSizeField.
+                    """
+
                 class _DrawSizeControl(PyArgumentsParameterSubItem):
                     """
                     Argument DrawSizeControl.
                     """
 
-                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                class _PreviewSizefield(PyArgumentsParameterSubItem):
                     """
-                    Argument AutoCreateScopedSizing.
-                    """
-
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CellsPerGap.
+                    Argument PreviewSizefield.
                     """
 
-                class _SizeControlFile(PyArgumentsTextualSubItem):
+                class _UseSizeFiles(PyArgumentsTextualSubItem):
                     """
-                    Argument SizeControlFile.
-                    """
-
-                class _MinSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MinSize.
-                    """
-
-                class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
-                    """
-                    Argument SurfaceMeshMethod.
+                    Argument UseSizeFiles.
                     """
 
                 class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
@@ -9197,24 +9197,24 @@ class Root(PyMenu):
                     Argument SaveSizeFieldFile.
                     """
 
-                class _SaveSizeField(PyArgumentsParameterSubItem):
+                class _SizeControlFile(PyArgumentsTextualSubItem):
                     """
-                    Argument SaveSizeField.
-                    """
-
-                class _MaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxSize.
+                    Argument SizeControlFile.
                     """
 
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
                     """
-                    Argument CurvatureNormalAngle.
+                    Argument SurfaceMeshMethod.
                     """
 
-                class _UseSizeFiles(PyArgumentsTextualSubItem):
+                class _MinSize(PyArgumentsNumericalSubItem):
                     """
-                    Argument UseSizeFiles.
+                    Argument MinSize.
+                    """
+
+                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                    """
+                    Argument ObjectBasedControls.
                     """
 
                 class _SizeFieldFile(PyArgumentsTextualSubItem):
@@ -9537,22 +9537,22 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
-                    self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
+                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
-                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
+                    self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
                     self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
-                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
+                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
                     self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
+                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
+                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
                     self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
                     self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
                     self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
-                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
-                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
-                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
                     self.SizeFieldFile = self._SizeFieldFile(self, "SizeFieldFile", service, rules, path)
                     self.RemeshImportedMesh = self._RemeshImportedMesh(self, "RemeshImportedMesh", service, rules, path)
 
@@ -9561,9 +9561,9 @@ class Root(PyMenu):
                     Choose if you would like to ignore any small artificial gaps that may exist between two objects/bodies; especially applicable to assemblies that typically have duplicate faces and edges in between each body.
                     """
 
-                class _SizeFunctions(PyArgumentsTextualSubItem):
+                class _MaxSize(PyArgumentsNumericalSubItem):
                     """
-                    Choose the type of size function that you want to apply to the surface mesh: based on curvature, proximity, or both.
+                    Specify the maximum size of the elements for the surface mesh.
                     """
 
                 class _ScopeProximityTo(PyArgumentsTextualSubItem):
@@ -9571,9 +9571,19 @@ class Root(PyMenu):
                     Set proximity based refinement. Edges considers edge-to-edge proximity, while Faces considers face-to-face proximity, and Faces and Edges considers both.  More...
                     """
 
-                class _PreviewSizefield(PyArgumentsParameterSubItem):
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
                     """
-                    Enable this option to visualize the size field in the graphics window.
+                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
+                    """
+
+                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoCreateScopedSizing.
+                    """
+
+                class _SizeFunctions(PyArgumentsTextualSubItem):
+                    """
+                    Choose the type of size function that you want to apply to the surface mesh: based on curvature, proximity, or both.
                     """
 
                 class _GrowthRate(PyArgumentsNumericalSubItem):
@@ -9586,9 +9596,9 @@ class Root(PyMenu):
                     Argument Refacet.
                     """
 
-                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                class _SaveSizeField(PyArgumentsParameterSubItem):
                     """
-                    Argument AutoCreateScopedSizing.
+                    Argument SaveSizeField.
                     """
 
                 class _DrawSizeControl(PyArgumentsParameterSubItem):
@@ -9596,14 +9606,29 @@ class Root(PyMenu):
                     Enable this field to display the size boxes in the graphics window.
                     """
 
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                class _PreviewSizefield(PyArgumentsParameterSubItem):
                     """
-                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
+                    Enable this option to visualize the size field in the graphics window.
+                    """
+
+                class _UseSizeFiles(PyArgumentsTextualSubItem):
+                    """
+                    Specify whether or not you want to use your own size field file and/or your own size control file when generating the surface mesh.
+                    """
+
+                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
+                    """
+                    Specify a size field file that contains the size function definitions based on specified parameters.
                     """
 
                 class _SizeControlFile(PyArgumentsTextualSubItem):
                     """
                     Specify a size controls file (\\*.szcontrol) that contains the scoped sizing control definitions. The control name and type, and the scope of the control will be included in the size control file along with global size parameters.
+                    """
+
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.  More...
                     """
 
                 class _MinSize(PyArgumentsNumericalSubItem):
@@ -9614,31 +9639,6 @@ class Root(PyMenu):
                 class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
                     """
                     Argument SurfaceMeshMethod.
-                    """
-
-                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
-                    """
-                    Specify a size field file that contains the size function definitions based on specified parameters.
-                    """
-
-                class _SaveSizeField(PyArgumentsParameterSubItem):
-                    """
-                    Argument SaveSizeField.
-                    """
-
-                class _MaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the maximum size of the elements for the surface mesh.
-                    """
-
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.  More...
-                    """
-
-                class _UseSizeFiles(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not you want to use your own size field file and/or your own size control file when generating the surface mesh.
                     """
 
                 class _SizeFieldFile(PyArgumentsTextualSubItem):
@@ -9683,98 +9683,38 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.FoldFaceLimit = self._FoldFaceLimit(self, "FoldFaceLimit", service, rules, path)
-                    self.SetVolumeMeshMaxSize = self._SetVolumeMeshMaxSize(self, "SetVolumeMeshMaxSize", service, rules, path)
-                    self.VolumeMeshMaxSize = self._VolumeMeshMaxSize(self, "VolumeMeshMaxSize", service, rules, path)
-                    self.SMQualityCollapseLimit = self._SMQualityCollapseLimit(self, "SMQualityCollapseLimit", service, rules, path)
-                    self.SMRemoveStep = self._SMRemoveStep(self, "SMRemoveStep", service, rules, path)
-                    self.TVMAutoControlCreation = self._TVMAutoControlCreation(self, "TVMAutoControlCreation", service, rules, path)
-                    self.SMQualityMaxAngle = self._SMQualityMaxAngle(self, "SMQualityMaxAngle", service, rules, path)
-                    self.AutoAssignZoneTypes = self._AutoAssignZoneTypes(self, "AutoAssignZoneTypes", service, rules, path)
-                    self.SMQualityImproveLimit = self._SMQualityImproveLimit(self, "SMQualityImproveLimit", service, rules, path)
-                    self.SMSeparationAngle = self._SMSeparationAngle(self, "SMSeparationAngle", service, rules, path)
                     self.SMSeparation = self._SMSeparation(self, "SMSeparation", service, rules, path)
-                    self.SMQualityImprove = self._SMQualityImprove(self, "SMQualityImprove", service, rules, path)
-                    self.AutoMerge = self._AutoMerge(self, "AutoMerge", service, rules, path)
-                    self.SMStepWidth = self._SMStepWidth(self, "SMStepWidth", service, rules, path)
-                    self.SelfIntersectCheck = self._SelfIntersectCheck(self, "SelfIntersectCheck", service, rules, path)
+                    self.FoldFaceLimit = self._FoldFaceLimit(self, "FoldFaceLimit", service, rules, path)
+                    self.SMSeparationAngle = self._SMSeparationAngle(self, "SMSeparationAngle", service, rules, path)
                     self.AutoSurfaceRemesh = self._AutoSurfaceRemesh(self, "AutoSurfaceRemesh", service, rules, path)
                     self.ShowSurfaceMeshPreferences = self._ShowSurfaceMeshPreferences(self, "ShowSurfaceMeshPreferences", service, rules, path)
+                    self.SMRemoveStep = self._SMRemoveStep(self, "SMRemoveStep", service, rules, path)
+                    self.SMQualityImproveLimit = self._SMQualityImproveLimit(self, "SMQualityImproveLimit", service, rules, path)
+                    self.TVMAutoControlCreation = self._TVMAutoControlCreation(self, "TVMAutoControlCreation", service, rules, path)
+                    self.VolumeMeshMaxSize = self._VolumeMeshMaxSize(self, "VolumeMeshMaxSize", service, rules, path)
+                    self.SMQualityMaxAngle = self._SMQualityMaxAngle(self, "SMQualityMaxAngle", service, rules, path)
                     self.ParallelRegionCompute = self._ParallelRegionCompute(self, "ParallelRegionCompute", service, rules, path)
-
-                class _FoldFaceLimit(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the value limiting when folded faces are smoothed or resolved. Folded faces are resolved while under this limit. Set this value to 0 if the number of free nodes (due to a zero-thickness wall such as a baffle for instance) falls below 10.
-                    """
-
-                class _SetVolumeMeshMaxSize(PyArgumentsTextualSubItem):
-                    """
-                    Specify the maximum size of the elements for the surface mesh.
-                    """
-
-                class _VolumeMeshMaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the maximum size of the elements for the surface mesh.
-                    """
-
-                class _SMQualityCollapseLimit(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the limiting skewness value for cell collapse to improve the mesh. If any remaining triangles are above this limit, these triangles will be aggressively removed using a fixed maximum angle of 120 degrees.
-                    """
-
-                class _SMRemoveStep(PyArgumentsTextualSubItem):
-                    """
-                    Indicate if there are any small imperfections (ledge or step artifacts from the original CAD geometry) that can be removed as part of this task. If you select yes, then you must specify a Max Step Width.
-                    """
-
-                class _TVMAutoControlCreation(PyArgumentsTextualSubItem):
-                    """
-                    If your geometry contains small edges, you can choose to extract these edge features when generating the surface mesh by selecting yes. Note that selecting yes , will always extract small edge features regardless of your selection for the Auto Remesh to Remove Clustering? option.
-                    """
-
-                class _SMQualityMaxAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the maximum angle between the normals of adjacent faces. This quality measure is useful in locating sharp corners in complicated geometries. The angle value ranges from 0 to 180 degrees. Four consecutive attempts are made to improve the quality, each using a larger adjacent angle, until this maximum value.
-                    """
-
-                class _AutoAssignZoneTypes(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether or not to automatically assign boundary types to zones.
-                    """
-
-                class _SMQualityImproveLimit(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a limiting value for skewness to improve the quality of the surface mesh. Quality improvement is attempted on those triangles where the skewness is above this limit.
-                    """
-
-                class _SMSeparationAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a desired angle for determining separation. Assigning a smaller separation angle will produce more zones.
-                    """
+                    self.AutoAssignZoneTypes = self._AutoAssignZoneTypes(self, "AutoAssignZoneTypes", service, rules, path)
+                    self.SetVolumeMeshMaxSize = self._SetVolumeMeshMaxSize(self, "SetVolumeMeshMaxSize", service, rules, path)
+                    self.AutoMerge = self._AutoMerge(self, "AutoMerge", service, rules, path)
+                    self.SMQualityCollapseLimit = self._SMQualityCollapseLimit(self, "SMQualityCollapseLimit", service, rules, path)
+                    self.SMQualityImprove = self._SMQualityImprove(self, "SMQualityImprove", service, rules, path)
+                    self.SMStepWidth = self._SMStepWidth(self, "SMStepWidth", service, rules, path)
+                    self.SelfIntersectCheck = self._SelfIntersectCheck(self, "SelfIntersectCheck", service, rules, path)
 
                 class _SMSeparation(PyArgumentsTextualSubItem):
                     """
                     Choose whether or not to separate zones. This is required to select faces for capping. If Named Selections have already been defined at these locations, then separation is not needed. Performance may be improved if this is disabled.
                     """
 
-                class _SMQualityImprove(PyArgumentsTextualSubItem):
+                class _FoldFaceLimit(PyArgumentsNumericalSubItem):
                     """
-                    Choose whether or not to apply quality measures during surface mesh generation. You should disable this option when using Multizone meshing of very thin structures, relative to the minimum size.
-                    """
-
-                class _AutoMerge(PyArgumentsParameterSubItem):
-                    """
-                    Argument AutoMerge.
+                    Specify the value limiting when folded faces are smoothed or resolved. Folded faces are resolved while under this limit. Set this value to 0 if the number of free nodes (due to a zero-thickness wall such as a baffle for instance) falls below 10.
                     """
 
-                class _SMStepWidth(PyArgumentsNumericalSubItem):
+                class _SMSeparationAngle(PyArgumentsNumericalSubItem):
                     """
-                    Specify the width of the step that you wish to remove.
-                    """
-
-                class _SelfIntersectCheck(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether or not to check for self-intersecting faces. Performance may be improved if this is disabled.
+                    Specify a desired angle for determining separation. Assigning a smaller separation angle will produce more zones.
                     """
 
                 class _AutoSurfaceRemesh(PyArgumentsTextualSubItem):
@@ -9787,9 +9727,69 @@ class Root(PyMenu):
                     Display advanced options that you may want to apply to the task.
                     """
 
+                class _SMRemoveStep(PyArgumentsTextualSubItem):
+                    """
+                    Indicate if there are any small imperfections (ledge or step artifacts from the original CAD geometry) that can be removed as part of this task. If you select yes, then you must specify a Max Step Width.
+                    """
+
+                class _SMQualityImproveLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Specify a limiting value for skewness to improve the quality of the surface mesh. Quality improvement is attempted on those triangles where the skewness is above this limit.
+                    """
+
+                class _TVMAutoControlCreation(PyArgumentsTextualSubItem):
+                    """
+                    If your geometry contains small edges, you can choose to extract these edge features when generating the surface mesh by selecting yes. Note that selecting yes , will always extract small edge features regardless of your selection for the Auto Remesh to Remove Clustering? option.
+                    """
+
+                class _VolumeMeshMaxSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the maximum size of the elements for the surface mesh.
+                    """
+
+                class _SMQualityMaxAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the maximum angle between the normals of adjacent faces. This quality measure is useful in locating sharp corners in complicated geometries. The angle value ranges from 0 to 180 degrees. Four consecutive attempts are made to improve the quality, each using a larger adjacent angle, until this maximum value.
+                    """
+
                 class _ParallelRegionCompute(PyArgumentsTextualSubItem):
                     """
                     If your geometry contains conformal regions, you can choose whether or not to compute regions in parallel. Selecting yes for this option may speed up the computation if your geometry has a large number of regions. Note that when computing regions in parallel, nodal curvature data will be lost which may affect surface remeshing.
+                    """
+
+                class _AutoAssignZoneTypes(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not to automatically assign boundary types to zones.
+                    """
+
+                class _SetVolumeMeshMaxSize(PyArgumentsTextualSubItem):
+                    """
+                    Specify the maximum size of the elements for the surface mesh.
+                    """
+
+                class _AutoMerge(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoMerge.
+                    """
+
+                class _SMQualityCollapseLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the limiting skewness value for cell collapse to improve the mesh. If any remaining triangles are above this limit, these triangles will be aggressively removed using a fixed maximum angle of 120 degrees.
+                    """
+
+                class _SMQualityImprove(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not to apply quality measures during surface mesh generation. You should disable this option when using Multizone meshing of very thin structures, relative to the minimum size.
+                    """
+
+                class _SMStepWidth(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the width of the step that you wish to remove.
+                    """
+
+                class _SelfIntersectCheck(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not to check for self-intersecting faces. Performance may be improved if this is disabled.
                     """
 
             class _ImportType(PyArgumentsTextualSubItem):
@@ -9870,22 +9870,17 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.ImportNamedSelections = self._ImportNamedSelections(self, "ImportNamedSelections", service, rules, path)
                     self.SavePMDBIntermediateFile = self._SavePMDBIntermediateFile(self, "SavePMDBIntermediateFile", service, rules, path)
+                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.ImportPartNames = self._ImportPartNames(self, "ImportPartNames", service, rules, path)
-                    self.OneObjectPer = self._OneObjectPer(self, "OneObjectPer", service, rules, path)
-                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
                     self.OneZonePer = self._OneZonePer(self, "OneZonePer", service, rules, path)
                     self.FeatureAngle = self._FeatureAngle(self, "FeatureAngle", service, rules, path)
-                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
-                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
                     self.ExtractFeatures = self._ExtractFeatures(self, "ExtractFeatures", service, rules, path)
-
-                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
-                    """
-                    Argument OpenAllCadInSubdirectories.
-                    """
+                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
+                    self.OneObjectPer = self._OneObjectPer(self, "OneObjectPer", service, rules, path)
+                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
+                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
 
                 class _ImportNamedSelections(PyArgumentsParameterSubItem):
                     """
@@ -9897,19 +9892,14 @@ class Root(PyMenu):
                     Argument SavePMDBIntermediateFile.
                     """
 
+                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
+                    """
+                    Argument OpenAllCadInSubdirectories.
+                    """
+
                 class _ImportPartNames(PyArgumentsParameterSubItem):
                     """
                     Argument ImportPartNames.
-                    """
-
-                class _OneObjectPer(PyArgumentsTextualSubItem):
-                    """
-                    Argument OneObjectPer.
-                    """
-
-                class _UsePartOrBodyAsSuffix(PyArgumentsParameterSubItem):
-                    """
-                    Argument UsePartOrBodyAsSuffix.
                     """
 
                 class _OneZonePer(PyArgumentsTextualSubItem):
@@ -9922,9 +9912,19 @@ class Root(PyMenu):
                     Argument FeatureAngle.
                     """
 
-                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
+                class _ExtractFeatures(PyArgumentsParameterSubItem):
                     """
-                    Argument CreateCADAssemblies.
+                    Argument ExtractFeatures.
+                    """
+
+                class _UsePartOrBodyAsSuffix(PyArgumentsParameterSubItem):
+                    """
+                    Argument UsePartOrBodyAsSuffix.
+                    """
+
+                class _OneObjectPer(PyArgumentsTextualSubItem):
+                    """
+                    Argument OneObjectPer.
                     """
 
                 class _ImportCurvatureDataFromCAD(PyArgumentsParameterSubItem):
@@ -9932,9 +9932,9 @@ class Root(PyMenu):
                     Argument ImportCurvatureDataFromCAD.
                     """
 
-                class _ExtractFeatures(PyArgumentsParameterSubItem):
+                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
                     """
-                    Argument ExtractFeatures.
+                    Argument CreateCADAssemblies.
                     """
 
             class _ShareTopologyPreferences(PyArgumentsSingletonSubItem):
@@ -9944,45 +9944,25 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.PerLabelList = self._PerLabelList(self, "PerLabelList", service, rules, path)
-                    self.ModelIsPeriodic = self._ModelIsPeriodic(self, "ModelIsPeriodic", service, rules, path)
-                    self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
-                    self.STToleranceIncrement = self._STToleranceIncrement(self, "STToleranceIncrement", service, rules, path)
-                    self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
-                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
-                    self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
                     self.Operation = self._Operation(self, "Operation", service, rules, path)
-                    self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
-                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
-                    self.IntfLabelList = self._IntfLabelList(self, "IntfLabelList", service, rules, path)
-                    self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
-                    self.NumberOfJoinTries = self._NumberOfJoinTries(self, "NumberOfJoinTries", service, rules, path)
+                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
+                    self.PerLabelList = self._PerLabelList(self, "PerLabelList", service, rules, path)
                     self.FluidLabelWildcard = self._FluidLabelWildcard(self, "FluidLabelWildcard", service, rules, path)
+                    self.ModelIsPeriodic = self._ModelIsPeriodic(self, "ModelIsPeriodic", service, rules, path)
+                    self.STToleranceIncrement = self._STToleranceIncrement(self, "STToleranceIncrement", service, rules, path)
+                    self.IntfLabelList = self._IntfLabelList(self, "IntfLabelList", service, rules, path)
+                    self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
+                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
+                    self.NumberOfJoinTries = self._NumberOfJoinTries(self, "NumberOfJoinTries", service, rules, path)
+                    self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
                     self.STRenameInternals = self._STRenameInternals(self, "STRenameInternals", service, rules, path)
+                    self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
+                    self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
+                    self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
 
-                class _PerLabelList(PyArgumentsTextualSubItem):
+                class _Operation(PyArgumentsTextualSubItem):
                     """
-                    Argument PerLabelList.
-                    """
-
-                class _ModelIsPeriodic(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether or not you need to set up periodic boundaries. If you select yes, then choose your periodic boundaries from the list of available boundaries.
-                    """
-
-                class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the threshold angle for joining face pairs.
-                    """
-
-                class _STToleranceIncrement(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increment by which the tolerance changes for each attempt to join face pairs.
-                    """
-
-                class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
+                    Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
                     """
 
                 class _AdvancedImprove(PyArgumentsTextualSubItem):
@@ -9990,39 +9970,9 @@ class Root(PyMenu):
                     Argument AdvancedImprove.
                     """
 
-                class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
+                class _PerLabelList(PyArgumentsTextualSubItem):
                     """
-                    Choose whether the system will only join faces, only intersect faces, or do both.
-                    """
-
-                class _Operation(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
-                    """
-
-                class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
-                    """
-                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                    """
-
-                class _AllowDefeaturing(PyArgumentsTextualSubItem):
-                    """
-                    Argument AllowDefeaturing.
-                    """
-
-                class _IntfLabelList(PyArgumentsTextualSubItem):
-                    """
-                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                    """
-
-                class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to the task.
-                    """
-
-                class _NumberOfJoinTries(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of attempts that will be made to join face pairs under the given criteria.
+                    Argument PerLabelList.
                     """
 
                 class _FluidLabelWildcard(PyArgumentsTextualSubItem):
@@ -10030,9 +9980,59 @@ class Root(PyMenu):
                     Argument FluidLabelWildcard.
                     """
 
+                class _ModelIsPeriodic(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not you need to set up periodic boundaries. If you select yes, then choose your periodic boundaries from the list of available boundaries.
+                    """
+
+                class _STToleranceIncrement(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the increment by which the tolerance changes for each attempt to join face pairs.
+                    """
+
+                class _IntfLabelList(PyArgumentsTextualSubItem):
+                    """
+                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                    """
+
+                class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the threshold angle for joining face pairs.
+                    """
+
+                class _AllowDefeaturing(PyArgumentsTextualSubItem):
+                    """
+                    Argument AllowDefeaturing.
+                    """
+
+                class _NumberOfJoinTries(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the number of attempts that will be made to join face pairs under the given criteria.
+                    """
+
+                class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Display advanced options that you may want to apply to the task.
+                    """
+
                 class _STRenameInternals(PyArgumentsTextualSubItem):
                     """
                     Choose whether or not to apply body names from the imported geometry and use them in naming internal boundaries.  For instance, the internal face between two regions solid and body would be renamed to solid-body.
+                    """
+
+                class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether the system will only join faces, only intersect faces, or do both.
+                    """
+
+                class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
+                    """
+
+                class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
+                    """
+                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
                     """
 
             class _PreviewSizeToggle(PyArgumentsParameterSubItem):
@@ -10516,35 +10516,20 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.HexMinCellLength = self._HexMinCellLength(self, "HexMinCellLength", service, rules, path)
-                    self.HexMaxCellLength = self._HexMaxCellLength(self, "HexMaxCellLength", service, rules, path)
-                    self.Type = self._Type(self, "Type", service, rules, path)
-                    self.BufferLayers = self._BufferLayers(self, "BufferLayers", service, rules, path)
+                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.CellSizing = self._CellSizing(self, "CellSizing", service, rules, path)
-                    self.PeelLayers = self._PeelLayers(self, "PeelLayers", service, rules, path)
-                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
-                    self.TetPolyMaxCellLength = self._TetPolyMaxCellLength(self, "TetPolyMaxCellLength", service, rules, path)
                     self.HexMaxSize = self._HexMaxSize(self, "HexMaxSize", service, rules, path)
+                    self.HexMaxCellLength = self._HexMaxCellLength(self, "HexMaxCellLength", service, rules, path)
+                    self.TetPolyMaxCellLength = self._TetPolyMaxCellLength(self, "TetPolyMaxCellLength", service, rules, path)
+                    self.PeelLayers = self._PeelLayers(self, "PeelLayers", service, rules, path)
+                    self.Type = self._Type(self, "Type", service, rules, path)
+                    self.BufferLayers = self._BufferLayers(self, "BufferLayers", service, rules, path)
+                    self.HexMinCellLength = self._HexMinCellLength(self, "HexMinCellLength", service, rules, path)
 
-                class _HexMinCellLength(PyArgumentsNumericalSubItem):
+                class _GrowthRate(PyArgumentsNumericalSubItem):
                     """
-                    The minimum cell length for the hexcore or  poly-hexcore volume fill types.
-                    """
-
-                class _HexMaxCellLength(PyArgumentsNumericalSubItem):
-                    """
-                    The maximum cell length for the hexahedron volume fill type.
-                    """
-
-                class _Type(PyArgumentsTextualSubItem):
-                    """
-                    Argument Type.
-                    """
-
-                class _BufferLayers(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of additional layers required to cover the rapid transition between finer cells in the boundary mesh and the coarser cells in the initial Cartesian mesh.
+                    Specify the rate of growth for a tetrahedron or polyhedron mesh.
                     """
 
                 class _MaxSize(PyArgumentsNumericalSubItem):
@@ -10557,14 +10542,14 @@ class Root(PyMenu):
                     Argument CellSizing.
                     """
 
-                class _PeelLayers(PyArgumentsNumericalSubItem):
+                class _HexMaxSize(PyArgumentsNumericalSubItem):
                     """
-                    Specify the number of layers that control the gap between the hexahedra core and the geometry.  This distance is assumed to be the height of an ideal tetrahedral cell on the boundary face.
+                    Argument HexMaxSize.
                     """
 
-                class _GrowthRate(PyArgumentsNumericalSubItem):
+                class _HexMaxCellLength(PyArgumentsNumericalSubItem):
                     """
-                    Specify the rate of growth for a tetrahedron or polyhedron mesh.
+                    The maximum cell length for the hexahedron volume fill type.
                     """
 
                 class _TetPolyMaxCellLength(PyArgumentsNumericalSubItem):
@@ -10572,9 +10557,24 @@ class Root(PyMenu):
                     The maximum cell length for either the tetrahedron, polyhedron, or poly-hexcore volume fill types.
                     """
 
-                class _HexMaxSize(PyArgumentsNumericalSubItem):
+                class _PeelLayers(PyArgumentsNumericalSubItem):
                     """
-                    Argument HexMaxSize.
+                    Specify the number of layers that control the gap between the hexahedra core and the geometry.  This distance is assumed to be the height of an ideal tetrahedral cell on the boundary face.
+                    """
+
+                class _Type(PyArgumentsTextualSubItem):
+                    """
+                    Argument Type.
+                    """
+
+                class _BufferLayers(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the number of additional layers required to cover the rapid transition between finer cells in the boundary mesh and the coarser cells in the initial Cartesian mesh.
+                    """
+
+                class _HexMinCellLength(PyArgumentsNumericalSubItem):
+                    """
+                    The minimum cell length for the hexcore or  poly-hexcore volume fill types.
                     """
 
             class _RegionBasedPreferences(PyArgumentsParameterSubItem):
@@ -10609,35 +10609,45 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ShowVolumeMeshPreferences = self._ShowVolumeMeshPreferences(self, "ShowVolumeMeshPreferences", service, rules, path)
                     self.TetInSolids = self._TetInSolids(self, "TetInSolids", service, rules, path)
+                    self.MinFaceArea = self._MinFaceArea(self, "MinFaceArea", service, rules, path)
+                    self.PrepareZoneNames = self._PrepareZoneNames(self, "PrepareZoneNames", service, rules, path)
+                    self.QualityWarningLimit = self._QualityWarningLimit(self, "QualityWarningLimit", service, rules, path)
                     self.MinPolySize = self._MinPolySize(self, "MinPolySize", service, rules, path)
                     self.UseSizeFieldInSolids = self._UseSizeFieldInSolids(self, "UseSizeFieldInSolids", service, rules, path)
-                    self.SizeFieldPeriodicity = self._SizeFieldPeriodicity(self, "SizeFieldPeriodicity", service, rules, path)
+                    self.MaxCellSizeChange = self._MaxCellSizeChange(self, "MaxCellSizeChange", service, rules, path)
                     self.PolyFeatureAngle = self._PolyFeatureAngle(self, "PolyFeatureAngle", service, rules, path)
+                    self.SizeFieldPeriodicity = self._SizeFieldPeriodicity(self, "SizeFieldPeriodicity", service, rules, path)
+                    self.PolyInSolids = self._PolyInSolids(self, "PolyInSolids", service, rules, path)
+                    self.MinEdgeLength = self._MinEdgeLength(self, "MinEdgeLength", service, rules, path)
+                    self.WritePrismControlFile = self._WritePrismControlFile(self, "WritePrismControlFile", service, rules, path)
+                    self.MergeBodyLabels = self._MergeBodyLabels(self, "MergeBodyLabels", service, rules, path)
+                    self.Avoid1_8Transition = self._Avoid1_8Transition(self, "Avoid1_8Transition", service, rules, path)
+                    self.AddMultipleQualityMethods = self._AddMultipleQualityMethods(self, "AddMultipleQualityMethods", service, rules, path)
                     self.QualityMethod = self._QualityMethod(self, "QualityMethod", service, rules, path)
                     self.SolidGrowthRate = self._SolidGrowthRate(self, "SolidGrowthRate", service, rules, path)
-                    self.Avoid1_8Transition = self._Avoid1_8Transition(self, "Avoid1_8Transition", service, rules, path)
-                    self.MergeBodyLabels = self._MergeBodyLabels(self, "MergeBodyLabels", service, rules, path)
-                    self.AddMultipleQualityMethods = self._AddMultipleQualityMethods(self, "AddMultipleQualityMethods", service, rules, path)
-                    self.PolyInSolids = self._PolyInSolids(self, "PolyInSolids", service, rules, path)
-                    self.PrepareZoneNames = self._PrepareZoneNames(self, "PrepareZoneNames", service, rules, path)
-                    self.WritePrismControlFile = self._WritePrismControlFile(self, "WritePrismControlFile", service, rules, path)
-                    self.MinFaceArea = self._MinFaceArea(self, "MinFaceArea", service, rules, path)
-                    self.MinEdgeLength = self._MinEdgeLength(self, "MinEdgeLength", service, rules, path)
-                    self.MaxCellSizeChange = self._MaxCellSizeChange(self, "MaxCellSizeChange", service, rules, path)
-                    self.CheckSelfProximity = self._CheckSelfProximity(self, "CheckSelfProximity", service, rules, path)
-                    self.QualityWarningLimit = self._QualityWarningLimit(self, "QualityWarningLimit", service, rules, path)
                     self.UseSizeField = self._UseSizeField(self, "UseSizeField", service, rules, path)
-
-                class _ShowVolumeMeshPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to the task.
-                    """
+                    self.CheckSelfProximity = self._CheckSelfProximity(self, "CheckSelfProximity", service, rules, path)
+                    self.ShowVolumeMeshPreferences = self._ShowVolumeMeshPreferences(self, "ShowVolumeMeshPreferences", service, rules, path)
 
                 class _TetInSolids(PyArgumentsTextualSubItem):
                     """
                     Argument TetInSolids.
+                    """
+
+                class _MinFaceArea(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MinFaceArea.
+                    """
+
+                class _PrepareZoneNames(PyArgumentsTextualSubItem):
+                    """
+                    Indicate whether or not you want to persistently rename volume mesh components. This will make zone names equivalent to region names, and will make cell and face zone names unique.  Using this field is highly recommended for any parametric study. Persistent renaming only works if all body names are unique.
+                    """
+
+                class _QualityWarningLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the threshold for when mesh quality improvements are automatically invoked that employ the orthogonal quality limit.
                     """
 
                 class _MinPolySize(PyArgumentsNumericalSubItem):
@@ -10650,14 +10660,49 @@ class Root(PyMenu):
                     This option is available when both the Use Size Field? and Fill Polyhedra in Solids? options are enabled for the poly-hexcore fill method. By default this option is set to no, which specifies growth-rate-based sizing for polyhedra regions during poly-hexcore generation. Selecting yes for this option specifies the sizing for polyhedra regions to be size-field based and is recommended when BOI(s) or body sizing have been defined that include the polyhedra region.
                     """
 
-                class _SizeFieldPeriodicity(PyArgumentsTextualSubItem):
+                class _MaxCellSizeChange(PyArgumentsNumericalSubItem):
                     """
-                    You can use the Size Field Periodicity option (set to no by default) to specify how the size field is generated when periodic boundaries are present. Selecting yes for this option will enforce a consistent size field across periodic boundaries. This option should only be enabled if periodic boundaries are well defined prior to generating the surface mesh.
+                    Argument MaxCellSizeChange.
                     """
 
                 class _PolyFeatureAngle(PyArgumentsNumericalSubItem):
                     """
                     Specify the angle to preserve features when using a polyhedral-based mesh.
+                    """
+
+                class _SizeFieldPeriodicity(PyArgumentsTextualSubItem):
+                    """
+                    You can use the Size Field Periodicity option (set to no by default) to specify how the size field is generated when periodic boundaries are present. Selecting yes for this option will enforce a consistent size field across periodic boundaries. This option should only be enabled if periodic boundaries are well defined prior to generating the surface mesh.
+                    """
+
+                class _PolyInSolids(PyArgumentsTextualSubItem):
+                    """
+                    Indicate whether or not to fill only polyhedra cells in all solid regions during volume meshing using the poly-hexcore volume fill method.  The default value is no. Setting this to yes may improve meshing efficiency.
+                    """
+
+                class _MinEdgeLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MinEdgeLength.
+                    """
+
+                class _WritePrismControlFile(PyArgumentsTextualSubItem):
+                    """
+                    Indicate whether or not you want to save a .pzmcontrol file to your working folder that will contain the boundary (prism) layer specifications.
+                    """
+
+                class _MergeBodyLabels(PyArgumentsTextualSubItem):
+                    """
+                    Determine whether or not you would like to merge bodies that contain multiple body labels when generating the volume mesh (the default is yes)
+                    """
+
+                class _Avoid1_8Transition(PyArgumentsTextualSubItem):
+                    """
+                    Indicate whether or not you want to avoid any potential 1:8 cell transition in the hexcore region of the volume mesh, replacing any abrupt change in the cell size with polyhedral cells to improve solver performance in such transitional areas.
+                    """
+
+                class _AddMultipleQualityMethods(PyArgumentsTextualSubItem):
+                    """
+                    Argument AddMultipleQualityMethods.
                     """
 
                 class _QualityMethod(PyArgumentsTextualSubItem):
@@ -10670,49 +10715,9 @@ class Root(PyMenu):
                     Specify the rate of growth for a tetrahedron or polyhedron mesh.
                     """
 
-                class _Avoid1_8Transition(PyArgumentsTextualSubItem):
+                class _UseSizeField(PyArgumentsTextualSubItem):
                     """
-                    Indicate whether or not you want to avoid any potential 1:8 cell transition in the hexcore region of the volume mesh, replacing any abrupt change in the cell size with polyhedral cells to improve solver performance in such transitional areas.
-                    """
-
-                class _MergeBodyLabels(PyArgumentsTextualSubItem):
-                    """
-                    Determine whether or not you would like to merge bodies that contain multiple body labels when generating the volume mesh (the default is yes)
-                    """
-
-                class _AddMultipleQualityMethods(PyArgumentsTextualSubItem):
-                    """
-                    Argument AddMultipleQualityMethods.
-                    """
-
-                class _PolyInSolids(PyArgumentsTextualSubItem):
-                    """
-                    Indicate whether or not to fill only polyhedra cells in all solid regions during volume meshing using the poly-hexcore volume fill method.  The default value is no. Setting this to yes may improve meshing efficiency.
-                    """
-
-                class _PrepareZoneNames(PyArgumentsTextualSubItem):
-                    """
-                    Indicate whether or not you want to persistently rename volume mesh components. This will make zone names equivalent to region names, and will make cell and face zone names unique.  Using this field is highly recommended for any parametric study. Persistent renaming only works if all body names are unique.
-                    """
-
-                class _WritePrismControlFile(PyArgumentsTextualSubItem):
-                    """
-                    Indicate whether or not you want to save a .pzmcontrol file to your working folder that will contain the boundary (prism) layer specifications.
-                    """
-
-                class _MinFaceArea(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MinFaceArea.
-                    """
-
-                class _MinEdgeLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MinEdgeLength.
-                    """
-
-                class _MaxCellSizeChange(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxCellSizeChange.
+                    Specify whether or not to use size fields as part of generating the volume mesh. By default, this is set to yes when a BOI or body sizing has been defined in the Add Local Sizing task, however, for large cases, it can be turned off for the hexcore and poly-hexcore volume fill methods.
                     """
 
                 class _CheckSelfProximity(PyArgumentsTextualSubItem):
@@ -10720,14 +10725,9 @@ class Root(PyMenu):
                     Choose whether or not you would like to check for proximity issues (such as overlapping surfaces, very small gaps between surfaces, very sharp angles, etc.). Problematic areas will be highlighted in the graphics window if this option is set to yes.
                     """
 
-                class _QualityWarningLimit(PyArgumentsNumericalSubItem):
+                class _ShowVolumeMeshPreferences(PyArgumentsParameterSubItem):
                     """
-                    Specify the threshold for when mesh quality improvements are automatically invoked that employ the orthogonal quality limit.
-                    """
-
-                class _UseSizeField(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether or not to use size fields as part of generating the volume mesh. By default, this is set to yes when a BOI or body sizing has been defined in the Add Local Sizing task, however, for large cases, it can be turned off for the hexcore and poly-hexcore volume fill methods.
+                    Display advanced options that you may want to apply to the task.
                     """
 
             class _PrismPreferences(PyArgumentsSingletonSubItem):
@@ -10737,22 +10737,27 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.PrismGapFactor = self._PrismGapFactor(self, "PrismGapFactor", service, rules, path)
-                    self.NormalSmoothRelaxationFactor = self._NormalSmoothRelaxationFactor(self, "NormalSmoothRelaxationFactor", service, rules, path)
-                    self.StairstepExposedQuads = self._StairstepExposedQuads(self, "StairstepExposedQuads", service, rules, path)
-                    self.MergeBoundaryLayers = self._MergeBoundaryLayers(self, "MergeBoundaryLayers", service, rules, path)
-                    self.IgnoreInflation = self._IgnoreInflation(self, "IgnoreInflation", service, rules, path)
-                    self.ShowPrismPreferences = self._ShowPrismPreferences(self, "ShowPrismPreferences", service, rules, path)
-                    self.PrismAdjacentAngle = self._PrismAdjacentAngle(self, "PrismAdjacentAngle", service, rules, path)
-                    self.PrismKeepFirstLayer = self._PrismKeepFirstLayer(self, "PrismKeepFirstLayer", service, rules, path)
-                    self.PrismMinAspectRatio = self._PrismMinAspectRatio(self, "PrismMinAspectRatio", service, rules, path)
                     self.PrismMaxAspectRatio = self._PrismMaxAspectRatio(self, "PrismMaxAspectRatio", service, rules, path)
                     self.PrismStairStepOptions = self._PrismStairStepOptions(self, "PrismStairStepOptions", service, rules, path)
+                    self.NormalSmoothRelaxationFactor = self._NormalSmoothRelaxationFactor(self, "NormalSmoothRelaxationFactor", service, rules, path)
+                    self.MergeBoundaryLayers = self._MergeBoundaryLayers(self, "MergeBoundaryLayers", service, rules, path)
+                    self.ShowPrismPreferences = self._ShowPrismPreferences(self, "ShowPrismPreferences", service, rules, path)
+                    self.PrismKeepFirstLayer = self._PrismKeepFirstLayer(self, "PrismKeepFirstLayer", service, rules, path)
+                    self.PrismMinAspectRatio = self._PrismMinAspectRatio(self, "PrismMinAspectRatio", service, rules, path)
+                    self.IgnoreInflation = self._IgnoreInflation(self, "IgnoreInflation", service, rules, path)
+                    self.StairstepExposedQuads = self._StairstepExposedQuads(self, "StairstepExposedQuads", service, rules, path)
+                    self.PrismAdjacentAngle = self._PrismAdjacentAngle(self, "PrismAdjacentAngle", service, rules, path)
                     self.StairStepIcemQualityLimit = self._StairStepIcemQualityLimit(self, "StairStepIcemQualityLimit", service, rules, path)
+                    self.PrismGapFactor = self._PrismGapFactor(self, "PrismGapFactor", service, rules, path)
 
-                class _PrismGapFactor(PyArgumentsNumericalSubItem):
+                class _PrismMaxAspectRatio(PyArgumentsNumericalSubItem):
                     """
-                    Specify the relative gap-size (based on local mesh size) between two boundary layer caps. If this limit is exceeded, the boundary layer will automatically be compressed.
+                    Specify the maximum aspect ratio for the boundary layer when proximity compression is applied.
+                    """
+
+                class _PrismStairStepOptions(PyArgumentsTextualSubItem):
+                    """
+                    Use this option to reduce the stair-stepping at certain locations based on quality or proximity criteria. By default, Yes allows you to retain the default stair-step handling, otherwise you can also choose No, Exclude proximity check, No, Exclude quality check, or No, Exclude both checks.
                     """
 
                 class _NormalSmoothRelaxationFactor(PyArgumentsNumericalSubItem):
@@ -10760,29 +10765,14 @@ class Root(PyMenu):
                     Specify the smoothness factor for normal prism layers. Increasing this value will generate more prism layers especially near sharp corners.
                     """
 
-                class _StairstepExposedQuads(PyArgumentsTextualSubItem):
-                    """
-                    This option can be used when generating a tetrahedral mesh with prism cells and is set to No by default. Selecting Yes for this option will enable stair-stepping for exposed quadrilateral faces (exposed quads) on prism cells. Stair-stepping will prevent pyramids from being created on these exposed quads, which generally would lead to poor quality in the exposed quad location.
-                    """
-
                 class _MergeBoundaryLayers(PyArgumentsTextualSubItem):
                     """
                     Choose whether or not you want to have the boundary layer mesh merged into the bulk mesh.
                     """
 
-                class _IgnoreInflation(PyArgumentsTextualSubItem):
-                    """
-                    Specify whether to automatically ignore boundary layers where there is an acute angle.
-                    """
-
                 class _ShowPrismPreferences(PyArgumentsParameterSubItem):
                     """
                     Display global settings for your boundary layers. Note that these settings are not applied for Multizone boundary layers
-                    """
-
-                class _PrismAdjacentAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the angle for which the boundary layer would imprint on an adjacent boundary.
                     """
 
                 class _PrismKeepFirstLayer(PyArgumentsTextualSubItem):
@@ -10795,19 +10785,29 @@ class Root(PyMenu):
                     Controls the minimum aspect ratio for cells at the boundary of the thin volume mesh regions. By default, this option is set to 0.3, other than for Stacked Plates, where it is set to 0.1. For flat parallel plates (not including stacked plates), it is recommended to use a value of 0.1 to produce a high quality thin volume mesh.
                     """
 
-                class _PrismMaxAspectRatio(PyArgumentsNumericalSubItem):
+                class _IgnoreInflation(PyArgumentsTextualSubItem):
                     """
-                    Specify the maximum aspect ratio for the boundary layer when proximity compression is applied.
+                    Specify whether to automatically ignore boundary layers where there is an acute angle.
                     """
 
-                class _PrismStairStepOptions(PyArgumentsTextualSubItem):
+                class _StairstepExposedQuads(PyArgumentsTextualSubItem):
                     """
-                    Use this option to reduce the stair-stepping at certain locations based on quality or proximity criteria. By default, Yes allows you to retain the default stair-step handling, otherwise you can also choose No, Exclude proximity check, No, Exclude quality check, or No, Exclude both checks.
+                    This option can be used when generating a tetrahedral mesh with prism cells and is set to No by default. Selecting Yes for this option will enable stair-stepping for exposed quadrilateral faces (exposed quads) on prism cells. Stair-stepping will prevent pyramids from being created on these exposed quads, which generally would lead to poor quality in the exposed quad location.
+                    """
+
+                class _PrismAdjacentAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the angle for which the boundary layer would imprint on an adjacent boundary.
                     """
 
                 class _StairStepIcemQualityLimit(PyArgumentsNumericalSubItem):
                     """
                     Argument StairStepIcemQualityLimit.
+                    """
+
+                class _PrismGapFactor(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the relative gap-size (based on local mesh size) between two boundary layer caps. If this limit is exceeded, the boundary layer will automatically be compressed.
                     """
 
             class _GlobalThinVolumePreferences(PyArgumentsSingletonSubItem):
@@ -10818,8 +10818,8 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.AutoOrderControls = self._AutoOrderControls(self, "AutoOrderControls", service, rules, path)
-                    self.StairStep = self._StairStep(self, "StairStep", service, rules, path)
                     self.MinAspectRatio = self._MinAspectRatio(self, "MinAspectRatio", service, rules, path)
+                    self.StairStep = self._StairStep(self, "StairStep", service, rules, path)
                     self.ShowGlobalThinVolumePreferences = self._ShowGlobalThinVolumePreferences(self, "ShowGlobalThinVolumePreferences", service, rules, path)
 
                 class _AutoOrderControls(PyArgumentsTextualSubItem):
@@ -10827,14 +10827,14 @@ class Root(PyMenu):
                     When set to yes, will automatically swap source and target faces in order to increase the success rate of the thin volume mesh generation. This option is set to yes by default for conventional thin volume meshing and is set to no when Stacked Plates is enabled.
                     """
 
-                class _StairStep(PyArgumentsTextualSubItem):
-                    """
-                    Use this option to invoke stair-stepping at thin volume mesh regions.
-                    """
-
                 class _MinAspectRatio(PyArgumentsNumericalSubItem):
                     """
                     Controls the minimum aspect ratio for cells at the boundary of the thin volume mesh regions. By default, this option is set to 0.3, other than for Stacked Plates, where it is set to 0.1. For flat parallel plates (not including stacked plates), it is recommended to use a value of 0.1 to produce a high quality thin volume mesh.
+                    """
+
+                class _StairStep(PyArgumentsTextualSubItem):
+                    """
+                    Use this option to invoke stair-stepping at thin volume mesh regions.
                     """
 
                 class _ShowGlobalThinVolumePreferences(PyArgumentsParameterSubItem):
@@ -10920,18 +10920,18 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.FaceScopeMeshObject = self._FaceScopeMeshObject(self, "FaceScopeMeshObject", service, rules, path)
-                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
-                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
                     self.GrowOn = self._GrowOn(self, "GrowOn", service, rules, path)
+                    self.RegionsType = self._RegionsType(self, "RegionsType", service, rules, path)
+                    self.TopologyList = self._TopologyList(self, "TopologyList", service, rules, path)
 
                 class _FaceScopeMeshObject(PyArgumentsTextualSubItem):
                     """
                     Argument FaceScopeMeshObject.
                     """
 
-                class _TopologyList(PyArgumentsTextualSubItem):
+                class _GrowOn(PyArgumentsTextualSubItem):
                     """
-                    Argument TopologyList.
+                    Argument GrowOn.
                     """
 
                 class _RegionsType(PyArgumentsTextualSubItem):
@@ -10939,9 +10939,9 @@ class Root(PyMenu):
                     Argument RegionsType.
                     """
 
-                class _GrowOn(PyArgumentsTextualSubItem):
+                class _TopologyList(PyArgumentsTextualSubItem):
                     """
-                    Argument GrowOn.
+                    Argument TopologyList.
                     """
 
             class _RegionTetNameList(PyArgumentsTextualSubItem):
@@ -10991,29 +10991,34 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
+                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
+                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
                     self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
-                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
                     self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
+                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
                     self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
-                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
-                    self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
+                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
+                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
+                    self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
                     self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
                     self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
                     self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
-                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
-                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
                     self.SizeFieldFile = self._SizeFieldFile(self, "SizeFieldFile", service, rules, path)
                     self.RemeshImportedMesh = self._RemeshImportedMesh(self, "RemeshImportedMesh", service, rules, path)
 
-                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
                     """
-                    Argument ObjectBasedControls.
+                    Argument SaveSizeFieldFile.
+                    """
+
+                class _MaxSize(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxSize.
                     """
 
                 class _ScopeProximityTo(PyArgumentsTextualSubItem):
@@ -11021,14 +11026,19 @@ class Root(PyMenu):
                     Argument ScopeProximityTo.
                     """
 
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CellsPerGap.
+                    """
+
+                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoCreateScopedSizing.
+                    """
+
                 class _SizeFunctions(PyArgumentsTextualSubItem):
                     """
                     Argument SizeFunctions.
-                    """
-
-                class _PreviewSizefield(PyArgumentsParameterSubItem):
-                    """
-                    Argument PreviewSizefield.
                     """
 
                 class _GrowthRate(PyArgumentsNumericalSubItem):
@@ -11041,24 +11051,39 @@ class Root(PyMenu):
                     Argument Refacet.
                     """
 
+                class _SaveSizeField(PyArgumentsParameterSubItem):
+                    """
+                    Argument SaveSizeField.
+                    """
+
                 class _DrawSizeControl(PyArgumentsParameterSubItem):
                     """
                     Argument DrawSizeControl.
                     """
 
-                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                class _UseSizeFiles(PyArgumentsTextualSubItem):
                     """
-                    Argument AutoCreateScopedSizing.
+                    Argument UseSizeFiles.
                     """
 
-                class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
+                class _PreviewSizefield(PyArgumentsParameterSubItem):
                     """
-                    Argument SaveSizeFieldFile.
+                    Argument PreviewSizefield.
+                    """
+
+                class _ObjectBasedControls(PyArgumentsTextualSubItem):
+                    """
+                    Argument ObjectBasedControls.
                     """
 
                 class _SizeControlFile(PyArgumentsTextualSubItem):
                     """
                     Argument SizeControlFile.
+                    """
+
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CurvatureNormalAngle.
                     """
 
                 class _MinSize(PyArgumentsNumericalSubItem):
@@ -11069,31 +11094,6 @@ class Root(PyMenu):
                 class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
                     """
                     Argument SurfaceMeshMethod.
-                    """
-
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CellsPerGap.
-                    """
-
-                class _SaveSizeField(PyArgumentsParameterSubItem):
-                    """
-                    Argument SaveSizeField.
-                    """
-
-                class _MaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxSize.
-                    """
-
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CurvatureNormalAngle.
-                    """
-
-                class _UseSizeFiles(PyArgumentsTextualSubItem):
-                    """
-                    Argument UseSizeFiles.
                     """
 
                 class _SizeFieldFile(PyArgumentsTextualSubItem):
@@ -11257,21 +11257,36 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
-                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
-                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
-                    self.ShowSMImprovePreferences = self._ShowSMImprovePreferences(self, "ShowSMImprovePreferences", service, rules, path)
-                    self.SIStepWidth = self._SIStepWidth(self, "SIStepWidth", service, rules, path)
-                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
-                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
-                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
-                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
                     self.SIDihedralAngle = self._SIDihedralAngle(self, "SIDihedralAngle", service, rules, path)
                     self.SIRemoveStep = self._SIRemoveStep(self, "SIRemoveStep", service, rules, path)
+                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
+                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
+                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
+                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
+                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
+                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
+                    self.ShowSMImprovePreferences = self._ShowSMImprovePreferences(self, "ShowSMImprovePreferences", service, rules, path)
+                    self.SIStepWidth = self._SIStepWidth(self, "SIStepWidth", service, rules, path)
+                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
 
-                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument SIStepQualityLimit.
+                    Argument SIDihedralAngle.
+                    """
+
+                class _SIRemoveStep(PyArgumentsTextualSubItem):
+                    """
+                    Argument SIRemoveStep.
+                    """
+
+                class _SIQualityCollapseLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SIQualityCollapseLimit.
+                    """
+
+                class _AdvancedImprove(PyArgumentsTextualSubItem):
+                    """
+                    Argument AdvancedImprove.
                     """
 
                 class _AllowDefeaturing(PyArgumentsTextualSubItem):
@@ -11279,9 +11294,19 @@ class Root(PyMenu):
                     Argument AllowDefeaturing.
                     """
 
-                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
+                class _SIQualityIterations(PyArgumentsNumericalSubItem):
                     """
-                    Argument SIQualityMaxAngle.
+                    Argument SIQualityIterations.
+                    """
+
+                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SIStepQualityLimit.
+                    """
+
+                class _SIImproveDihedralAngle(PyArgumentsTextualSubItem):
+                    """
+                    Argument SIImproveDihedralAngle.
                     """
 
                 class _ShowSMImprovePreferences(PyArgumentsParameterSubItem):
@@ -11294,34 +11319,9 @@ class Root(PyMenu):
                     Argument SIStepWidth.
                     """
 
-                class _AdvancedImprove(PyArgumentsTextualSubItem):
+                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument AdvancedImprove.
-                    """
-
-                class _SIQualityCollapseLimit(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIQualityCollapseLimit.
-                    """
-
-                class _SIQualityIterations(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIQualityIterations.
-                    """
-
-                class _SIImproveDihedralAngle(PyArgumentsTextualSubItem):
-                    """
-                    Argument SIImproveDihedralAngle.
-                    """
-
-                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIDihedralAngle.
-                    """
-
-                class _SIRemoveStep(PyArgumentsTextualSubItem):
-                    """
-                    Argument SIRemoveStep.
+                    Argument SIQualityMaxAngle.
                     """
 
         def create_instance(self) -> _GeometrySetupArguments:
@@ -11472,22 +11472,22 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.Z = self._Z(self, "Z", service, rules, path)
-                    self.Y = self._Y(self, "Y", service, rules, path)
                     self.X = self._X(self, "X", service, rules, path)
+                    self.Y = self._Y(self, "Y", service, rules, path)
 
                 class _Z(PyArgumentsNumericalSubItem):
                     """
                     Argument Z.
                     """
 
-                class _Y(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y.
-                    """
-
                 class _X(PyArgumentsNumericalSubItem):
                     """
                     Argument X.
+                    """
+
+                class _Y(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y.
                     """
 
             class _Axis(PyArgumentsSingletonSubItem):
@@ -11497,9 +11497,14 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
                     self.Y_Comp = self._Y_Comp(self, "Y-Comp", service, rules, path)
                     self.X_Comp = self._X_Comp(self, "X-Comp", service, rules, path)
-                    self.Z_Comp = self._Z_Comp(self, "Z-Comp", service, rules, path)
+
+                class _Z_Comp(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z-Comp.
+                    """
 
                 class _Y_Comp(PyArgumentsNumericalSubItem):
                     """
@@ -11509,11 +11514,6 @@ class Root(PyMenu):
                 class _X_Comp(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Comp.
-                    """
-
-                class _Z_Comp(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z-Comp.
                     """
 
             class _Rotation(PyArgumentsSingletonSubItem):
@@ -11543,32 +11543,42 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
-                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
+                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
+                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
+                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
+                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
                     self.Node1 = self._Node1(self, "Node1", service, rules, path)
+                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
+                    self.Radius2 = self._Radius2(self, "Radius2", service, rules, path)
+                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
+                    self.HeightBackInc = self._HeightBackInc(self, "HeightBackInc", service, rules, path)
                     self.HeightNode = self._HeightNode(self, "HeightNode", service, rules, path)
+                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
+                    self.X1 = self._X1(self, "X1", service, rules, path)
+                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
                     self.Z1 = self._Z1(self, "Z1", service, rules, path)
                     self.Z_Offset = self._Z_Offset(self, "Z-Offset", service, rules, path)
-                    self.Node2 = self._Node2(self, "Node2", service, rules, path)
                     self.X_Offset = self._X_Offset(self, "X-Offset", service, rules, path)
                     self.X2 = self._X2(self, "X2", service, rules, path)
-                    self.Y2 = self._Y2(self, "Y2", service, rules, path)
-                    self.Z2 = self._Z2(self, "Z2", service, rules, path)
-                    self.X1 = self._X1(self, "X1", service, rules, path)
-                    self.Node3 = self._Node3(self, "Node3", service, rules, path)
-                    self.Y_Offset = self._Y_Offset(self, "Y-Offset", service, rules, path)
-                    self.Y1 = self._Y1(self, "Y1", service, rules, path)
-                    self.Radius1 = self._Radius1(self, "Radius1", service, rules, path)
-                    self.HeightFrontInc = self._HeightFrontInc(self, "HeightFrontInc", service, rules, path)
 
-                class _Radius2(PyArgumentsNumericalSubItem):
+                class _Y_Offset(PyArgumentsNumericalSubItem):
                     """
-                    Argument Radius2.
+                    Argument Y-Offset.
                     """
 
-                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                class _Y2(PyArgumentsNumericalSubItem):
                     """
-                    Argument HeightBackInc.
+                    Argument Y2.
+                    """
+
+                class _Radius1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius1.
+                    """
+
+                class _Node2(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node2.
                     """
 
                 class _Node1(PyArgumentsTextualSubItem):
@@ -11576,9 +11586,44 @@ class Root(PyMenu):
                     Argument Node1.
                     """
 
+                class _Z2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Z2.
+                    """
+
+                class _Radius2(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Radius2.
+                    """
+
+                class _HeightFrontInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightFrontInc.
+                    """
+
+                class _HeightBackInc(PyArgumentsNumericalSubItem):
+                    """
+                    Argument HeightBackInc.
+                    """
+
                 class _HeightNode(PyArgumentsTextualSubItem):
                     """
                     Argument HeightNode.
+                    """
+
+                class _Node3(PyArgumentsTextualSubItem):
+                    """
+                    Argument Node3.
+                    """
+
+                class _X1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument X1.
+                    """
+
+                class _Y1(PyArgumentsNumericalSubItem):
+                    """
+                    Argument Y1.
                     """
 
                 class _Z1(PyArgumentsNumericalSubItem):
@@ -11591,11 +11636,6 @@ class Root(PyMenu):
                     Argument Z-Offset.
                     """
 
-                class _Node2(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node2.
-                    """
-
                 class _X_Offset(PyArgumentsNumericalSubItem):
                     """
                     Argument X-Offset.
@@ -11604,46 +11644,6 @@ class Root(PyMenu):
                 class _X2(PyArgumentsNumericalSubItem):
                     """
                     Argument X2.
-                    """
-
-                class _Y2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y2.
-                    """
-
-                class _Z2(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Z2.
-                    """
-
-                class _X1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument X1.
-                    """
-
-                class _Node3(PyArgumentsTextualSubItem):
-                    """
-                    Argument Node3.
-                    """
-
-                class _Y_Offset(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y-Offset.
-                    """
-
-                class _Y1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Y1.
-                    """
-
-                class _Radius1(PyArgumentsNumericalSubItem):
-                    """
-                    Argument Radius1.
-                    """
-
-                class _HeightFrontInc(PyArgumentsNumericalSubItem):
-                    """
-                    Argument HeightFrontInc.
                     """
 
             class _CylinderMethod(PyArgumentsTextualSubItem):
@@ -11658,23 +11658,63 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
+                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
                     self.YmaxRatio = self._YmaxRatio(self, "YmaxRatio", service, rules, path)
-                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
+                    self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
+                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
                     self.Ymin = self._Ymin(self, "Ymin", service, rules, path)
+                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
+                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
+                    self.XmaxRatio = self._XmaxRatio(self, "XmaxRatio", service, rules, path)
+                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
                     self.Zmax = self._Zmax(self, "Zmax", service, rules, path)
                     self.Xmax = self._Xmax(self, "Xmax", service, rules, path)
-                    self.Ymax = self._Ymax(self, "Ymax", service, rules, path)
-                    self.ZmaxRatio = self._ZmaxRatio(self, "ZmaxRatio", service, rules, path)
-                    self.XminRatio = self._XminRatio(self, "XminRatio", service, rules, path)
-                    self.SizeRelativeLength = self._SizeRelativeLength(self, "SizeRelativeLength", service, rules, path)
-                    self.Xmin = self._Xmin(self, "Xmin", service, rules, path)
-                    self.ZminRatio = self._ZminRatio(self, "ZminRatio", service, rules, path)
-                    self.YminRatio = self._YminRatio(self, "YminRatio", service, rules, path)
-                    self.Zmin = self._Zmin(self, "Zmin", service, rules, path)
+
+                class _ZminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
+                    """
+
+                class _SizeRelativeLength(PyArgumentsTextualSubItem):
+                    """
+                    Determine if you would like to specify the bounding box for the construction surface as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
+                    """
 
                 class _YmaxRatio(PyArgumentsNumericalSubItem):
                     """
                     Extends the maximum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    """
+
+                class _XminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
+                    """
+
+                class _Zmin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Z direction by the specified value.
+                    """
+
+                class _Xmin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the X direction by the specified value.
+                    """
+
+                class _Ymin(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Y direction by the specified value.
+                    """
+
+                class _YminRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
+                    """
+
+                class _ZmaxRatio(PyArgumentsNumericalSubItem):
+                    """
+                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
                     """
 
                 class _XmaxRatio(PyArgumentsNumericalSubItem):
@@ -11682,9 +11722,9 @@ class Root(PyMenu):
                     Extends the maximum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
                     """
 
-                class _Ymin(PyArgumentsNumericalSubItem):
+                class _Ymax(PyArgumentsNumericalSubItem):
                     """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value.
+                    Extends the maximum size of the bounding box in the Y direction by the specified value.
                     """
 
                 class _Zmax(PyArgumentsNumericalSubItem):
@@ -11695,46 +11735,6 @@ class Root(PyMenu):
                 class _Xmax(PyArgumentsNumericalSubItem):
                     """
                     Extends the maximum size of the bounding box in the X direction by the specified value.
-                    """
-
-                class _Ymax(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Y direction by the specified value.
-                    """
-
-                class _ZmaxRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the maximum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _XminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the X direction by the specified value. The value is the ratio relative to the geometry size in the X direction.
-                    """
-
-                class _SizeRelativeLength(PyArgumentsTextualSubItem):
-                    """
-                    Determine if you would like to specify the bounding box for the construction surface as a ratio of the geometry length, or by specifying a specific location for the minimum and maximum coordinates.
-                    """
-
-                class _Xmin(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the X direction by the specified value.
-                    """
-
-                class _ZminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Z direction by the specified value. The value is the ratio relative to the geometry size in the Z direction.
-                    """
-
-                class _YminRatio(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Y direction by the specified value. The value is the ratio relative to the geometry size in the Y direction.
-                    """
-
-                class _Zmin(PyArgumentsNumericalSubItem):
-                    """
-                    Extends the minimum size of the bounding box in the Z direction by the specified value.
                     """
 
         def create_instance(self) -> _IdentifyConstructionSurfacesArguments:
@@ -12198,22 +12198,17 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.ImportNamedSelections = self._ImportNamedSelections(self, "ImportNamedSelections", service, rules, path)
                     self.SavePMDBIntermediateFile = self._SavePMDBIntermediateFile(self, "SavePMDBIntermediateFile", service, rules, path)
-                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
-                    self.ImportPartNames = self._ImportPartNames(self, "ImportPartNames", service, rules, path)
+                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.OneZonePer = self._OneZonePer(self, "OneZonePer", service, rules, path)
-                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
+                    self.ImportPartNames = self._ImportPartNames(self, "ImportPartNames", service, rules, path)
                     self.FeatureAngle = self._FeatureAngle(self, "FeatureAngle", service, rules, path)
-                    self.OneObjectPer = self._OneObjectPer(self, "OneObjectPer", service, rules, path)
-                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
                     self.ExtractFeatures = self._ExtractFeatures(self, "ExtractFeatures", service, rules, path)
-
-                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
-                    """
-                    Argument OpenAllCadInSubdirectories.
-                    """
+                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
+                    self.OneObjectPer = self._OneObjectPer(self, "OneObjectPer", service, rules, path)
+                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
+                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
 
                 class _ImportNamedSelections(PyArgumentsParameterSubItem):
                     """
@@ -12225,14 +12220,9 @@ class Root(PyMenu):
                     Argument SavePMDBIntermediateFile.
                     """
 
-                class _ImportCurvatureDataFromCAD(PyArgumentsParameterSubItem):
+                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
                     """
-                    Argument ImportCurvatureDataFromCAD.
-                    """
-
-                class _ImportPartNames(PyArgumentsParameterSubItem):
-                    """
-                    Argument ImportPartNames.
+                    Argument OpenAllCadInSubdirectories.
                     """
 
                 class _OneZonePer(PyArgumentsTextualSubItem):
@@ -12240,9 +12230,9 @@ class Root(PyMenu):
                     Argument OneZonePer.
                     """
 
-                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
+                class _ImportPartNames(PyArgumentsParameterSubItem):
                     """
-                    Argument CreateCADAssemblies.
+                    Argument ImportPartNames.
                     """
 
                 class _FeatureAngle(PyArgumentsNumericalSubItem):
@@ -12250,9 +12240,9 @@ class Root(PyMenu):
                     Argument FeatureAngle.
                     """
 
-                class _OneObjectPer(PyArgumentsTextualSubItem):
+                class _ExtractFeatures(PyArgumentsParameterSubItem):
                     """
-                    Argument OneObjectPer.
+                    Argument ExtractFeatures.
                     """
 
                 class _UsePartOrBodyAsSuffix(PyArgumentsParameterSubItem):
@@ -12260,9 +12250,19 @@ class Root(PyMenu):
                     Argument UsePartOrBodyAsSuffix.
                     """
 
-                class _ExtractFeatures(PyArgumentsParameterSubItem):
+                class _OneObjectPer(PyArgumentsTextualSubItem):
                     """
-                    Argument ExtractFeatures.
+                    Argument OneObjectPer.
+                    """
+
+                class _ImportCurvatureDataFromCAD(PyArgumentsParameterSubItem):
+                    """
+                    Argument ImportCurvatureDataFromCAD.
+                    """
+
+                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
+                    """
+                    Argument CreateCADAssemblies.
                     """
 
         def create_instance(self) -> _ImportBodyOfInfluenceGeometryArguments:
@@ -12361,28 +12361,23 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ExtractAngle = self._ExtractAngle(self, "ExtractAngle", service, rules, path)
-                    self.ShowImportCadPreferences = self._ShowImportCadPreferences(self, "ShowImportCadPreferences", service, rules, path)
+                    self.AutomaticObjectCreation = self._AutomaticObjectCreation(self, "AutomaticObjectCreation", service, rules, path)
                     self.CISeparation = self._CISeparation(self, "CISeparation", service, rules, path)
                     self.MaxFacetLengthRatio = self._MaxFacetLengthRatio(self, "MaxFacetLengthRatio", service, rules, path)
-                    self.CITolerence = self._CITolerence(self, "CITolerence", service, rules, path)
-                    self.CIRefaceting = self._CIRefaceting(self, "CIRefaceting", service, rules, path)
-                    self.CISeparationAngle = self._CISeparationAngle(self, "CISeparationAngle", service, rules, path)
-                    self.MaxFacetLength = self._MaxFacetLength(self, "MaxFacetLength", service, rules, path)
-                    self.MergeNodes = self._MergeNodes(self, "MergeNodes", service, rules, path)
-                    self.FacetedBodies = self._FacetedBodies(self, "FacetedBodies", service, rules, path)
                     self.EdgeLabel = self._EdgeLabel(self, "EdgeLabel", service, rules, path)
+                    self.FacetedBodies = self._FacetedBodies(self, "FacetedBodies", service, rules, path)
+                    self.CITolerence = self._CITolerence(self, "CITolerence", service, rules, path)
+                    self.MergeNodes = self._MergeNodes(self, "MergeNodes", service, rules, path)
+                    self.MaxFacetLength = self._MaxFacetLength(self, "MaxFacetLength", service, rules, path)
+                    self.ShowImportCadPreferences = self._ShowImportCadPreferences(self, "ShowImportCadPreferences", service, rules, path)
+                    self.CISeparationAngle = self._CISeparationAngle(self, "CISeparationAngle", service, rules, path)
                     self.MaxFacetLengthOption = self._MaxFacetLengthOption(self, "MaxFacetLengthOption", service, rules, path)
-                    self.AutomaticObjectCreation = self._AutomaticObjectCreation(self, "AutomaticObjectCreation", service, rules, path)
+                    self.ExtractAngle = self._ExtractAngle(self, "ExtractAngle", service, rules, path)
+                    self.CIRefaceting = self._CIRefaceting(self, "CIRefaceting", service, rules, path)
 
-                class _ExtractAngle(PyArgumentsNumericalSubItem):
+                class _AutomaticObjectCreation(PyArgumentsTextualSubItem):
                     """
-                    Argument ExtractAngle.
-                    """
-
-                class _ShowImportCadPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to the task.
+                    Determine whether or not mesh objects and labels are automatically created upon import, potentially and dramatically increasing the mesh import speed for very large cases. By default, this is set to yes however, if it is set to no, then no labels are created and a single mesh object is created employing all zones.
                     """
 
                 class _CISeparation(PyArgumentsTextualSubItem):
@@ -12395,29 +12390,9 @@ class Root(PyMenu):
                     Specify a factor that scales the target size to compute the maximum facet edge length during tessellation. Larger factors allow longer facet edges.
                     """
 
-                class _CITolerence(PyArgumentsNumericalSubItem):
+                class _EdgeLabel(PyArgumentsTextualSubItem):
                     """
-                    Specify the level of facet refinement during import. A value approximately 1/10 of the intended minimum size is recommended. Using a value of 0 results in the coarsest possible faceting.
-                    """
-
-                class _CIRefaceting(PyArgumentsParameterSubItem):
-                    """
-                    Enable this option to be able to set the Tolerance and the Max Facet Length custom faceting options for the imported geometry.
-                    """
-
-                class _CISeparationAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the angle at which features will be extracted from the CAD model on import. Assigning a smaller separation angle will produce more zones.
-                    """
-
-                class _MaxFacetLength(PyArgumentsNumericalSubItem):
-                    """
-                    Enables you to specify a maximum facet size for the imported model to avoid very large facets during the file import. Depending on the CAD geometry, this may yield more accuracy.
-                    """
-
-                class _MergeNodes(PyArgumentsTextualSubItem):
-                    """
-                    Argument MergeNodes.
+                    Specify whether or not the imported CAD geometry already includes specific edges with assigned names (named selections). These named edges can be available later in the workflow when you are adding local size controls.
                     """
 
                 class _FacetedBodies(PyArgumentsTextualSubItem):
@@ -12425,9 +12400,29 @@ class Root(PyMenu):
                     When performing faceting and wrapping operations in your CAD tool lead to non-CAD geometries, set this option to yes to be able to use such geometries in the workflow. To ensure a relatively good quality surface mesh, you should shrink wrap any faceted bodies. In addition, each shrink-wrapped faceted body should be defined in its own unique component within the CAD environment.
                     """
 
-                class _EdgeLabel(PyArgumentsTextualSubItem):
+                class _CITolerence(PyArgumentsNumericalSubItem):
                     """
-                    Specify whether or not the imported CAD geometry already includes specific edges with assigned names (named selections). These named edges can be available later in the workflow when you are adding local size controls.
+                    Specify the level of facet refinement during import. A value approximately 1/10 of the intended minimum size is recommended. Using a value of 0 results in the coarsest possible faceting.
+                    """
+
+                class _MergeNodes(PyArgumentsTextualSubItem):
+                    """
+                    Argument MergeNodes.
+                    """
+
+                class _MaxFacetLength(PyArgumentsNumericalSubItem):
+                    """
+                    Enables you to specify a maximum facet size for the imported model to avoid very large facets during the file import. Depending on the CAD geometry, this may yield more accuracy.
+                    """
+
+                class _ShowImportCadPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Display advanced options that you may want to apply to the task.
+                    """
+
+                class _CISeparationAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the angle at which features will be extracted from the CAD model on import. Assigning a smaller separation angle will produce more zones.
                     """
 
                 class _MaxFacetLengthOption(PyArgumentsTextualSubItem):
@@ -12435,9 +12430,14 @@ class Root(PyMenu):
                     Set a maximum allowed edge length for faceted CAD import. Enabling this option helps limit overly long triangles during tessellation.
                     """
 
-                class _AutomaticObjectCreation(PyArgumentsTextualSubItem):
+                class _ExtractAngle(PyArgumentsNumericalSubItem):
                     """
-                    Determine whether or not mesh objects and labels are automatically created upon import, potentially and dramatically increasing the mesh import speed for very large cases. By default, this is set to yes however, if it is set to no, then no labels are created and a single mesh object is created employing all zones.
+                    Argument ExtractAngle.
+                    """
+
+                class _CIRefaceting(PyArgumentsParameterSubItem):
+                    """
+                    Enable this option to be able to set the Tolerance and the Max Facet Length custom faceting options for the imported geometry.
                     """
 
             class _FileName(PyArgumentsTextualSubItem):
@@ -12482,22 +12482,17 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.ImportNamedSelections = self._ImportNamedSelections(self, "ImportNamedSelections", service, rules, path)
                     self.SavePMDBIntermediateFile = self._SavePMDBIntermediateFile(self, "SavePMDBIntermediateFile", service, rules, path)
+                    self.OpenAllCadInSubdirectories = self._OpenAllCadInSubdirectories(self, "OpenAllCadInSubdirectories", service, rules, path)
                     self.ImportPartNames = self._ImportPartNames(self, "ImportPartNames", service, rules, path)
-                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
-                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
                     self.OneZonePer = self._OneZonePer(self, "OneZonePer", service, rules, path)
                     self.FeatureAngle = self._FeatureAngle(self, "FeatureAngle", service, rules, path)
-                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
                     self.OneObjectPer = self._OneObjectPer(self, "OneObjectPer", service, rules, path)
+                    self.UsePartOrBodyAsSuffix = self._UsePartOrBodyAsSuffix(self, "UsePartOrBodyAsSuffix", service, rules, path)
                     self.ExtractFeatures = self._ExtractFeatures(self, "ExtractFeatures", service, rules, path)
-
-                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
-                    """
-                    Argument OpenAllCadInSubdirectories.
-                    """
+                    self.ImportCurvatureDataFromCAD = self._ImportCurvatureDataFromCAD(self, "ImportCurvatureDataFromCAD", service, rules, path)
+                    self.CreateCADAssemblies = self._CreateCADAssemblies(self, "CreateCADAssemblies", service, rules, path)
 
                 class _ImportNamedSelections(PyArgumentsParameterSubItem):
                     """
@@ -12509,19 +12504,14 @@ class Root(PyMenu):
                     Argument SavePMDBIntermediateFile.
                     """
 
+                class _OpenAllCadInSubdirectories(PyArgumentsParameterSubItem):
+                    """
+                    Argument OpenAllCadInSubdirectories.
+                    """
+
                 class _ImportPartNames(PyArgumentsParameterSubItem):
                     """
                     Argument ImportPartNames.
-                    """
-
-                class _ImportCurvatureDataFromCAD(PyArgumentsParameterSubItem):
-                    """
-                    Argument ImportCurvatureDataFromCAD.
-                    """
-
-                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
-                    """
-                    Argument CreateCADAssemblies.
                     """
 
                 class _OneZonePer(PyArgumentsTextualSubItem):
@@ -12534,19 +12524,29 @@ class Root(PyMenu):
                     Argument FeatureAngle.
                     """
 
-                class _UsePartOrBodyAsSuffix(PyArgumentsParameterSubItem):
-                    """
-                    Argument UsePartOrBodyAsSuffix.
-                    """
-
                 class _OneObjectPer(PyArgumentsTextualSubItem):
                     """
                     Argument OneObjectPer.
                     """
 
+                class _UsePartOrBodyAsSuffix(PyArgumentsParameterSubItem):
+                    """
+                    Argument UsePartOrBodyAsSuffix.
+                    """
+
                 class _ExtractFeatures(PyArgumentsParameterSubItem):
                     """
                     Argument ExtractFeatures.
+                    """
+
+                class _ImportCurvatureDataFromCAD(PyArgumentsParameterSubItem):
+                    """
+                    Argument ImportCurvatureDataFromCAD.
+                    """
+
+                class _CreateCADAssemblies(PyArgumentsParameterSubItem):
+                    """
+                    Argument CreateCADAssemblies.
                     """
 
         def create_instance(self) -> _ImportGeometryArguments:
@@ -12608,21 +12608,36 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
+                    self.SIDihedralAngle = self._SIDihedralAngle(self, "SIDihedralAngle", service, rules, path)
+                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
+                    self.SIRemoveStep = self._SIRemoveStep(self, "SIRemoveStep", service, rules, path)
+                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
                     self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
-                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
+                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
+                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
+                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
                     self.ShowSMImprovePreferences = self._ShowSMImprovePreferences(self, "ShowSMImprovePreferences", service, rules, path)
                     self.SIStepWidth = self._SIStepWidth(self, "SIStepWidth", service, rules, path)
-                    self.SIRemoveStep = self._SIRemoveStep(self, "SIRemoveStep", service, rules, path)
-                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
-                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
-                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
-                    self.SIDihedralAngle = self._SIDihedralAngle(self, "SIDihedralAngle", service, rules, path)
-                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
+                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
 
-                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
                     """
-                    Specify the limiting skewness quality for the step(s) to be removed.
+                    Argument SIDihedralAngle.
+                    """
+
+                class _SIQualityCollapseLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the limiting skewness value for cell collapse to improve the mesh. The default value changes automatically when you change the Face Quality Limit.
+                    """
+
+                class _SIRemoveStep(PyArgumentsTextualSubItem):
+                    """
+                    Indicate if there are any small imperfections (ledge or step artifacts from the original CAD geometry) that can be removed as part of this task. If you select yes, then you must specify a Max Step Width and the Step Skewness Quality Limit.
+                    """
+
+                class _AdvancedImprove(PyArgumentsTextualSubItem):
+                    """
+                    Argument AdvancedImprove.
                     """
 
                 class _AllowDefeaturing(PyArgumentsTextualSubItem):
@@ -12630,9 +12645,19 @@ class Root(PyMenu):
                     Argument AllowDefeaturing.
                     """
 
-                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
+                class _SIQualityIterations(PyArgumentsNumericalSubItem):
                     """
-                    Specify the maximum angle between the normals of adjacent faces during mesh improvement. This quality measure is useful in locating sharp corners in complicated geometries. The angle value ranges from 0-180 degrees.
+                    Specify the number of iterations that will be performed to improve the mesh.
+                    """
+
+                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the limiting skewness quality for the step(s) to be removed.
+                    """
+
+                class _SIImproveDihedralAngle(PyArgumentsTextualSubItem):
+                    """
+                    Argument SIImproveDihedralAngle.
                     """
 
                 class _ShowSMImprovePreferences(PyArgumentsParameterSubItem):
@@ -12645,34 +12670,9 @@ class Root(PyMenu):
                     Specify the width of the step that you wish to remove.
                     """
 
-                class _SIRemoveStep(PyArgumentsTextualSubItem):
+                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
                     """
-                    Indicate if there are any small imperfections (ledge or step artifacts from the original CAD geometry) that can be removed as part of this task. If you select yes, then you must specify a Max Step Width and the Step Skewness Quality Limit.
-                    """
-
-                class _SIQualityIterations(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of iterations that will be performed to improve the mesh.
-                    """
-
-                class _SIQualityCollapseLimit(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the limiting skewness value for cell collapse to improve the mesh. The default value changes automatically when you change the Face Quality Limit.
-                    """
-
-                class _SIImproveDihedralAngle(PyArgumentsTextualSubItem):
-                    """
-                    Argument SIImproveDihedralAngle.
-                    """
-
-                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIDihedralAngle.
-                    """
-
-                class _AdvancedImprove(PyArgumentsTextualSubItem):
-                    """
-                    Argument AdvancedImprove.
+                    Specify the maximum angle between the normals of adjacent faces during mesh improvement. This quality measure is useful in locating sharp corners in complicated geometries. The angle value ranges from 0-180 degrees.
                     """
 
         def create_instance(self) -> _ImproveSurfaceMeshArguments:
@@ -12759,20 +12759,10 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.VIQualityIterations = self._VIQualityIterations(self, "VIQualityIterations", service, rules, path)
-                    self.ShowVMImprovePreferences = self._ShowVMImprovePreferences(self, "ShowVMImprovePreferences", service, rules, path)
                     self.VIgnoreFeature = self._VIgnoreFeature(self, "VIgnoreFeature", service, rules, path)
                     self.VIQualityMinAngle = self._VIQualityMinAngle(self, "VIQualityMinAngle", service, rules, path)
-
-                class _VIQualityIterations(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of iterations that will be performed to improve the mesh.
-                    """
-
-                class _ShowVMImprovePreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to the task.
-                    """
+                    self.VIQualityIterations = self._VIQualityIterations(self, "VIQualityIterations", service, rules, path)
+                    self.ShowVMImprovePreferences = self._ShowVMImprovePreferences(self, "ShowVMImprovePreferences", service, rules, path)
 
                 class _VIgnoreFeature(PyArgumentsTextualSubItem):
                     """
@@ -12782,6 +12772,16 @@ class Root(PyMenu):
                 class _VIQualityMinAngle(PyArgumentsNumericalSubItem):
                     """
                     Specify the minimum angle between the normals of adjacent faces during mesh improvement. This quality measure is useful in locating sharp corners in complicated geometries. The angle value ranges from 0 to 180 degrees.
+                    """
+
+                class _VIQualityIterations(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the number of iterations that will be performed to improve the mesh.
+                    """
+
+                class _ShowVMImprovePreferences(PyArgumentsParameterSubItem):
+                    """
+                    Display advanced options that you may want to apply to the task.
                     """
 
         def create_instance(self) -> _ImproveVolumeMeshArguments:
@@ -12897,25 +12897,15 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.NbCellsPerUnit = self._NbCellsPerUnit(self, "NbCellsPerUnit", service, rules, path)
-                    self.CustomPatternString = self._CustomPatternString(self, "CustomPatternString", service, rules, path)
-                    self.UseCustomPattern = self._UseCustomPattern(self, "UseCustomPattern", service, rules, path)
-                    self.FirstNumber = self._FirstNumber(self, "FirstNumber", service, rules, path)
                     self.InvokeBatteryModelingOptions = self._InvokeBatteryModelingOptions(self, "InvokeBatteryModelingOptions", service, rules, path)
+                    self.FirstNumber = self._FirstNumber(self, "FirstNumber", service, rules, path)
+                    self.NbCellsPerUnit = self._NbCellsPerUnit(self, "NbCellsPerUnit", service, rules, path)
+                    self.UseCustomPattern = self._UseCustomPattern(self, "UseCustomPattern", service, rules, path)
+                    self.CustomPatternString = self._CustomPatternString(self, "CustomPatternString", service, rules, path)
 
-                class _NbCellsPerUnit(PyArgumentsNumericalSubItem):
+                class _InvokeBatteryModelingOptions(PyArgumentsTextualSubItem):
                     """
-                    Specify the numerical value that will be appended to the name of the first unit associated with the meshing pattern object. This value also dictates the labeling for mesh objects associated with this mesh pattern.   More...
-                    """
-
-                class _CustomPatternString(PyArgumentsTextualSubItem):
-                    """
-                    Argument CustomPatternString.
-                    """
-
-                class _UseCustomPattern(PyArgumentsTextualSubItem):
-                    """
-                    Indicate whether or not you want to create a customized pattern based on your own specifications. Enter the pattern specification in the field below.  More...
+                    Specify whether or not you are interested in creating a pattern based on custom numbering/labeling and setting dual unit labeling options (often useful in battery modeling).   More...
                     """
 
                 class _FirstNumber(PyArgumentsNumericalSubItem):
@@ -12923,9 +12913,19 @@ class Root(PyMenu):
                     Specify the numerical value that will be appended to the name of the first unit associated with the meshing pattern object. This value also dictates the labeling for mesh objects associated with this mesh pattern.  More...
                     """
 
-                class _InvokeBatteryModelingOptions(PyArgumentsTextualSubItem):
+                class _NbCellsPerUnit(PyArgumentsNumericalSubItem):
                     """
-                    Specify whether or not you are interested in creating a pattern based on custom numbering/labeling and setting dual unit labeling options (often useful in battery modeling).   More...
+                    Specify the numerical value that will be appended to the name of the first unit associated with the meshing pattern object. This value also dictates the labeling for mesh objects associated with this mesh pattern.   More...
+                    """
+
+                class _UseCustomPattern(PyArgumentsTextualSubItem):
+                    """
+                    Indicate whether or not you want to create a customized pattern based on your own specifications. Enter the pattern specification in the field below.  More...
+                    """
+
+                class _CustomPatternString(PyArgumentsTextualSubItem):
+                    """
+                    Argument CustomPatternString.
                     """
 
         def create_instance(self) -> _LinearMeshPatternArguments:
@@ -13007,15 +13007,30 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.MaxEdgeLength = self._MaxEdgeLength(self, "MaxEdgeLength", service, rules, path)
+                    self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
+                    self.FacetResolution = self._FacetResolution(self, "FacetResolution", service, rules, path)
                     self.MaxEdgeLengthFactor = self._MaxEdgeLengthFactor(self, "MaxEdgeLengthFactor", service, rules, path)
                     self.Deviation = self._Deviation(self, "Deviation", service, rules, path)
-                    self.MaxEdgeLength = self._MaxEdgeLength(self, "MaxEdgeLength", service, rules, path)
                     self.CustomNormalAngle = self._CustomNormalAngle(self, "CustomNormalAngle", service, rules, path)
                     self.CustomDeviation = self._CustomDeviation(self, "CustomDeviation", service, rules, path)
-                    self.NormalAngle = self._NormalAngle(self, "NormalAngle", service, rules, path)
-                    self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
                     self.FacetMaxEdgeLength = self._FacetMaxEdgeLength(self, "FacetMaxEdgeLength", service, rules, path)
-                    self.FacetResolution = self._FacetResolution(self, "FacetResolution", service, rules, path)
+                    self.NormalAngle = self._NormalAngle(self, "NormalAngle", service, rules, path)
+
+                class _MaxEdgeLength(PyArgumentsNumericalSubItem):
+                    """
+                    Argument MaxEdgeLength.
+                    """
+
+                class _Refacet(PyArgumentsParameterSubItem):
+                    """
+                    Argument Refacet.
+                    """
+
+                class _FacetResolution(PyArgumentsTextualSubItem):
+                    """
+                    Argument FacetResolution.
+                    """
 
                 class _MaxEdgeLengthFactor(PyArgumentsNumericalSubItem):
                     """
@@ -13025,11 +13040,6 @@ class Root(PyMenu):
                 class _Deviation(PyArgumentsNumericalSubItem):
                     """
                     Argument Deviation.
-                    """
-
-                class _MaxEdgeLength(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxEdgeLength.
                     """
 
                 class _CustomNormalAngle(PyArgumentsNumericalSubItem):
@@ -13042,24 +13052,14 @@ class Root(PyMenu):
                     Argument CustomDeviation.
                     """
 
-                class _NormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument NormalAngle.
-                    """
-
-                class _Refacet(PyArgumentsParameterSubItem):
-                    """
-                    Argument Refacet.
-                    """
-
                 class _FacetMaxEdgeLength(PyArgumentsTextualSubItem):
                     """
                     Argument FacetMaxEdgeLength.
                     """
 
-                class _FacetResolution(PyArgumentsTextualSubItem):
+                class _NormalAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument FacetResolution.
+                    Argument NormalAngle.
                     """
 
         def create_instance(self) -> _LoadCADGeometryArguments:
@@ -13166,76 +13166,26 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
-                    self.WrapMin = self._WrapMin(self, "WrapMin", service, rules, path)
-                    self.SizingType = self._SizingType(self, "SizingType", service, rules, path)
                     self.WrapCellsPerGap = self._WrapCellsPerGap(self, "WrapCellsPerGap", service, rules, path)
-                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
-                    self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
-                    self.IgnoreSelf = self._IgnoreSelf(self, "IgnoreSelf", service, rules, path)
-                    self.WrapGrowthRate = self._WrapGrowthRate(self, "WrapGrowthRate", service, rules, path)
-                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
-                    self.InitialSizeControl = self._InitialSizeControl(self, "InitialSizeControl", service, rules, path)
                     self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.WrapCurvatureNormalAngle = self._WrapCurvatureNormalAngle(self, "WrapCurvatureNormalAngle", service, rules, path)
-                    self.WrapMax = self._WrapMax(self, "WrapMax", service, rules, path)
+                    self.AdvancedOptions = self._AdvancedOptions(self, "AdvancedOptions", service, rules, path)
+                    self.WrapGrowthRate = self._WrapGrowthRate(self, "WrapGrowthRate", service, rules, path)
+                    self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
                     self.TargetSizeControl = self._TargetSizeControl(self, "TargetSizeControl", service, rules, path)
-
-                class _ScopeProximityTo(PyArgumentsTextualSubItem):
-                    """
-                    Set proximity based refinement. The edges option considers edge-to-edge proximity, while faces considers face-to-face proximity, and faces and edges considers both. Note that when you use the faces and edges option, you can only select objects.
-                    """
-
-                class _WrapMin(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a value for the minimum wrapping size for the size control. It will wrap with this minimum size and later coarsen through remeshing to the given target size. One of the advantages of the wrapper is that it can automatically de-feature unnecessary small details. The wrap size is used to wrap the geometry and target size is used to remesh. Feature capturing highly depends on the value of the wrap size. The default wrap size is 1/1.5 times smaller than the target size, and you can change the value.
-                    """
-
-                class _SizingType(PyArgumentsTextualSubItem):
-                    """
-                    Choose the type of sizing control (curvature, proximity, soft, or boi).
-                    """
+                    self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
+                    self.WrapMax = self._WrapMax(self, "WrapMax", service, rules, path)
+                    self.WrapCurvatureNormalAngle = self._WrapCurvatureNormalAngle(self, "WrapCurvatureNormalAngle", service, rules, path)
+                    self.IgnoreSelf = self._IgnoreSelf(self, "IgnoreSelf", service, rules, path)
+                    self.SizingType = self._SizingType(self, "SizingType", service, rules, path)
+                    self.InitialSizeControl = self._InitialSizeControl(self, "InitialSizeControl", service, rules, path)
+                    self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
+                    self.WrapMin = self._WrapMin(self, "WrapMin", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
 
                 class _WrapCellsPerGap(PyArgumentsNumericalSubItem):
                     """
                     Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
-                    """
-
-                class _GrowthRate(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increase in element edge length with each succeeding layer of elements.
-                    """
-
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
-                    """
-
-                class _AdvancedOptions(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced wrap-specific options that are also applied to the task. See this description  for more information about wrap (and target) mesh size controls.
-                    """
-
-                class _IgnoreSelf(PyArgumentsParameterSubItem):
-                    """
-                    Select this option to ignore the proximity computation between facets within a face zone, and avoid over-refinement.
-                    """
-
-                class _WrapGrowthRate(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increase in element edge length with each succeeding layer of elements.
-                    """
-
-                class _MinSize(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum size of the elements for the surface mesh.
-                    """
-
-                class _InitialSizeControl(PyArgumentsParameterSubItem):
-                    """
-                    Enable this field to display the initial size control in the graphics window.
                     """
 
                 class _MaxSize(PyArgumentsNumericalSubItem):
@@ -13243,14 +13193,34 @@ class Root(PyMenu):
                     Specify the maximum size of the elements for the surface mesh.
                     """
 
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                class _AdvancedOptions(PyArgumentsParameterSubItem):
                     """
-                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    Display advanced wrap-specific options that are also applied to the task. See this description  for more information about wrap (and target) mesh size controls.
                     """
 
-                class _WrapCurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                class _WrapGrowthRate(PyArgumentsNumericalSubItem):
                     """
-                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    Specify the increase in element edge length with each succeeding layer of elements.
+                    """
+
+                class _ScopeProximityTo(PyArgumentsTextualSubItem):
+                    """
+                    Set proximity based refinement. The edges option considers edge-to-edge proximity, while faces considers face-to-face proximity, and faces and edges considers both. Note that when you use the faces and edges option, you can only select objects.
+                    """
+
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum number of layers of elements to be generated in the gaps. The number of cells per gap can be a real value, with a minimum value of 0.01.
+                    """
+
+                class _TargetSizeControl(PyArgumentsParameterSubItem):
+                    """
+                    Enable this field to display the target size control in the graphics window.
+                    """
+
+                class _GrowthRate(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the increase in element edge length with each succeeding layer of elements.
                     """
 
                 class _WrapMax(PyArgumentsNumericalSubItem):
@@ -13258,9 +13228,39 @@ class Root(PyMenu):
                     Specify a value for the maximum wrapping size for the size control. It will wrap with this maximum size and later coarsen through remeshing to the given target size.
                     """
 
-                class _TargetSizeControl(PyArgumentsParameterSubItem):
+                class _WrapCurvatureNormalAngle(PyArgumentsNumericalSubItem):
                     """
-                    Enable this field to display the target size control in the graphics window.
+                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
+                    """
+
+                class _IgnoreSelf(PyArgumentsParameterSubItem):
+                    """
+                    Select this option to ignore the proximity computation between facets within a face zone, and avoid over-refinement.
+                    """
+
+                class _SizingType(PyArgumentsTextualSubItem):
+                    """
+                    Choose the type of sizing control (curvature, proximity, soft, or boi).
+                    """
+
+                class _InitialSizeControl(PyArgumentsParameterSubItem):
+                    """
+                    Enable this field to display the initial size control in the graphics window.
+                    """
+
+                class _MinSize(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum size of the elements for the surface mesh.
+                    """
+
+                class _WrapMin(PyArgumentsNumericalSubItem):
+                    """
+                    Specify a value for the minimum wrapping size for the size control. It will wrap with this minimum size and later coarsen through remeshing to the given target size. One of the advantages of the wrapper is that it can automatically de-feature unnecessary small details. The wrap size is used to wrap the geometry and target size is used to remesh. Feature capturing highly depends on the value of the wrap size. The default wrap size is 1/1.5 times smaller than the target size, and you can change the value.
+                    """
+
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the maximum allowable angle (from 0 to 180 degrees) that one element edge is allowed to span given a particular geometry curvature. You can use this field to limit the number of elements that are generated along a curve or surface if the minimum size is too small for that particular curve.
                     """
 
             class _ValueChanged(PyArgumentsTextualSubItem):
@@ -13657,22 +13657,22 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.ObjectBasedControls = self._ObjectBasedControls(self, "ObjectBasedControls", service, rules, path)
-                    self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
+                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
                     self.ScopeProximityTo = self._ScopeProximityTo(self, "ScopeProximityTo", service, rules, path)
-                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
+                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
+                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
+                    self.SizeFunctions = self._SizeFunctions(self, "SizeFunctions", service, rules, path)
                     self.GrowthRate = self._GrowthRate(self, "GrowthRate", service, rules, path)
                     self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
-                    self.AutoCreateScopedSizing = self._AutoCreateScopedSizing(self, "AutoCreateScopedSizing", service, rules, path)
+                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
                     self.DrawSizeControl = self._DrawSizeControl(self, "DrawSizeControl", service, rules, path)
+                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
+                    self.PreviewSizefield = self._PreviewSizefield(self, "PreviewSizefield", service, rules, path)
                     self.SaveSizeFieldFile = self._SaveSizeFieldFile(self, "SaveSizeFieldFile", service, rules, path)
                     self.SizeControlFile = self._SizeControlFile(self, "SizeControlFile", service, rules, path)
+                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
                     self.MinSize = self._MinSize(self, "MinSize", service, rules, path)
                     self.SurfaceMeshMethod = self._SurfaceMeshMethod(self, "SurfaceMeshMethod", service, rules, path)
-                    self.CellsPerGap = self._CellsPerGap(self, "CellsPerGap", service, rules, path)
-                    self.SaveSizeField = self._SaveSizeField(self, "SaveSizeField", service, rules, path)
-                    self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.CurvatureNormalAngle = self._CurvatureNormalAngle(self, "CurvatureNormalAngle", service, rules, path)
-                    self.UseSizeFiles = self._UseSizeFiles(self, "UseSizeFiles", service, rules, path)
                     self.SizeFieldFile = self._SizeFieldFile(self, "SizeFieldFile", service, rules, path)
                     self.RemeshImportedMesh = self._RemeshImportedMesh(self, "RemeshImportedMesh", service, rules, path)
 
@@ -13681,9 +13681,9 @@ class Root(PyMenu):
                     Argument ObjectBasedControls.
                     """
 
-                class _SizeFunctions(PyArgumentsTextualSubItem):
+                class _MaxSize(PyArgumentsNumericalSubItem):
                     """
-                    Argument SizeFunctions.
+                    Argument MaxSize.
                     """
 
                 class _ScopeProximityTo(PyArgumentsTextualSubItem):
@@ -13691,9 +13691,19 @@ class Root(PyMenu):
                     Argument ScopeProximityTo.
                     """
 
-                class _PreviewSizefield(PyArgumentsParameterSubItem):
+                class _CellsPerGap(PyArgumentsNumericalSubItem):
                     """
-                    Argument PreviewSizefield.
+                    Argument CellsPerGap.
+                    """
+
+                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                    """
+                    Argument AutoCreateScopedSizing.
+                    """
+
+                class _SizeFunctions(PyArgumentsTextualSubItem):
+                    """
+                    Argument SizeFunctions.
                     """
 
                 class _GrowthRate(PyArgumentsNumericalSubItem):
@@ -13706,14 +13716,24 @@ class Root(PyMenu):
                     Argument Refacet.
                     """
 
-                class _AutoCreateScopedSizing(PyArgumentsParameterSubItem):
+                class _SaveSizeField(PyArgumentsParameterSubItem):
                     """
-                    Argument AutoCreateScopedSizing.
+                    Argument SaveSizeField.
                     """
 
                 class _DrawSizeControl(PyArgumentsParameterSubItem):
                     """
                     Enable this field to display the size boxes in the graphics window.
+                    """
+
+                class _UseSizeFiles(PyArgumentsTextualSubItem):
+                    """
+                    Argument UseSizeFiles.
+                    """
+
+                class _PreviewSizefield(PyArgumentsParameterSubItem):
+                    """
+                    Argument PreviewSizefield.
                     """
 
                 class _SaveSizeFieldFile(PyArgumentsTextualSubItem):
@@ -13726,6 +13746,11 @@ class Root(PyMenu):
                     Argument SizeControlFile.
                     """
 
+                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Argument CurvatureNormalAngle.
+                    """
+
                 class _MinSize(PyArgumentsNumericalSubItem):
                     """
                     Argument MinSize.
@@ -13734,31 +13759,6 @@ class Root(PyMenu):
                 class _SurfaceMeshMethod(PyArgumentsTextualSubItem):
                     """
                     Argument SurfaceMeshMethod.
-                    """
-
-                class _CellsPerGap(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CellsPerGap.
-                    """
-
-                class _SaveSizeField(PyArgumentsParameterSubItem):
-                    """
-                    Argument SaveSizeField.
-                    """
-
-                class _MaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument MaxSize.
-                    """
-
-                class _CurvatureNormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument CurvatureNormalAngle.
-                    """
-
-                class _UseSizeFiles(PyArgumentsTextualSubItem):
-                    """
-                    Argument UseSizeFiles.
                     """
 
                 class _SizeFieldFile(PyArgumentsTextualSubItem):
@@ -13779,8 +13779,8 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.RMCornerAngle = self._RMCornerAngle(self, "RMCornerAngle", service, rules, path)
-                    self.RMFeatureMinAngle = self._RMFeatureMinAngle(self, "RMFeatureMinAngle", service, rules, path)
                     self.ShowRemeshPreferences = self._ShowRemeshPreferences(self, "ShowRemeshPreferences", service, rules, path)
+                    self.RMFeatureMinAngle = self._RMFeatureMinAngle(self, "RMFeatureMinAngle", service, rules, path)
                     self.RMFeatureMaxAngle = self._RMFeatureMaxAngle(self, "RMFeatureMaxAngle", service, rules, path)
 
                 class _RMCornerAngle(PyArgumentsNumericalSubItem):
@@ -13788,14 +13788,14 @@ class Root(PyMenu):
                     Specify the corner angle for remeshing.
                     """
 
-                class _RMFeatureMinAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the minimum angle for which features will be preserved upon remeshing.
-                    """
-
                 class _ShowRemeshPreferences(PyArgumentsParameterSubItem):
                     """
                     Display advanced options that you may want to apply to the task.
+                    """
+
+                class _RMFeatureMinAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the minimum angle for which features will be preserved upon remeshing.
                     """
 
                 class _RMFeatureMaxAngle(PyArgumentsNumericalSubItem):
@@ -14003,21 +14003,21 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
                     self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
-                    self.NormalAngle = self._NormalAngle(self, "NormalAngle", service, rules, path)
                     self.MaxEdgeLengthFactor = self._MaxEdgeLengthFactor(self, "MaxEdgeLengthFactor", service, rules, path)
                     self.Deviation = self._Deviation(self, "Deviation", service, rules, path)
-                    self.Refacet = self._Refacet(self, "Refacet", service, rules, path)
+                    self.NormalAngle = self._NormalAngle(self, "NormalAngle", service, rules, path)
                     self.FacetMaxEdgeLength = self._FacetMaxEdgeLength(self, "FacetMaxEdgeLength", service, rules, path)
+
+                class _Refacet(PyArgumentsParameterSubItem):
+                    """
+                    Select this option when you want to change faceting of the selected object. Refaceting will refacet the original CAD geometry. Only the faceted CAD geometry is used during the meshing process. The refaceting settings control how far the facet edges are from the model and the size of the facets.  More...
+                    """
 
                 class _MaxSize(PyArgumentsNumericalSubItem):
                     """
                     Specify a maximum element size for the imported model to avoid very large facets during the file import.
-                    """
-
-                class _NormalAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify a rotational angle (in degrees) of transformation.
                     """
 
                 class _MaxEdgeLengthFactor(PyArgumentsNumericalSubItem):
@@ -14030,9 +14030,9 @@ class Root(PyMenu):
                     Specify the distance between facet edges and the geometry edges. Decreasing this value will result in more facets along curved edges.
                     """
 
-                class _Refacet(PyArgumentsParameterSubItem):
+                class _NormalAngle(PyArgumentsNumericalSubItem):
                     """
-                    Select this option when you want to change faceting of the selected object. Refaceting will refacet the original CAD geometry. Only the faceted CAD geometry is used during the meshing process. The refaceting settings control how far the facet edges are from the model and the size of the facets.  More...
+                    Specify a rotational angle (in degrees) of transformation.
                     """
 
                 class _FacetMaxEdgeLength(PyArgumentsTextualSubItem):
@@ -14099,13 +14099,18 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.MaxSize = self._MaxSize(self, "MaxSize", service, rules, path)
+                    self.RefacetDuringLoad = self._RefacetDuringLoad(self, "RefacetDuringLoad", service, rules, path)
                     self.Deviation = self._Deviation(self, "Deviation", service, rules, path)
                     self.NormalAngle = self._NormalAngle(self, "NormalAngle", service, rules, path)
-                    self.RefacetDuringLoad = self._RefacetDuringLoad(self, "RefacetDuringLoad", service, rules, path)
 
                 class _MaxSize(PyArgumentsNumericalSubItem):
                     """
                     Specify a maximum element size for the imported model to avoid very large facets during the file import.
+                    """
+
+                class _RefacetDuringLoad(PyArgumentsParameterSubItem):
+                    """
+                    This option is available when DSCO is selected for the Import Route. When enabled, this option will refacet the geometry as it is converted to a .fmd file. This option eliminates the need for any refaceting operation after the geometry is loaded, which can be expensive.
                     """
 
                 class _Deviation(PyArgumentsNumericalSubItem):
@@ -14116,11 +14121,6 @@ class Root(PyMenu):
                 class _NormalAngle(PyArgumentsNumericalSubItem):
                     """
                     Specify a rotational angle (in degrees) of transformation.
-                    """
-
-                class _RefacetDuringLoad(PyArgumentsParameterSubItem):
-                    """
-                    This option is available when DSCO is selected for the Import Route. When enabled, this option will refacet the geometry as it is converted to a .fmd file. This option eliminates the need for any refaceting operation after the geometry is loaded, which can be expensive.
                     """
 
         def create_instance(self) -> _PartManagementArguments:
@@ -14501,18 +14501,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.OriginZ = self._OriginZ(self, "OriginZ", service, rules, path)
                     self.OriginX = self._OriginX(self, "OriginX", service, rules, path)
+                    self.OriginZ = self._OriginZ(self, "OriginZ", service, rules, path)
                     self.OriginY = self._OriginY(self, "OriginY", service, rules, path)
-
-                class _OriginZ(PyArgumentsNumericalSubItem):
-                    """
-                    The Z component of the origin point for the periodic boundary.
-                    """
 
                 class _OriginX(PyArgumentsNumericalSubItem):
                     """
                     The X component of the origin point for the periodic boundary.
+                    """
+
+                class _OriginZ(PyArgumentsNumericalSubItem):
+                    """
+                    The Z component of the origin point for the periodic boundary.
                     """
 
                 class _OriginY(PyArgumentsNumericalSubItem):
@@ -14528,22 +14528,22 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.VectorY = self._VectorY(self, "VectorY", service, rules, path)
-                    self.VectorZ = self._VectorZ(self, "VectorZ", service, rules, path)
                     self.VectorX = self._VectorX(self, "VectorX", service, rules, path)
+                    self.VectorZ = self._VectorZ(self, "VectorZ", service, rules, path)
 
                 class _VectorY(PyArgumentsNumericalSubItem):
                     """
                     The Y component of the vector for the periodic boundary.
                     """
 
-                class _VectorZ(PyArgumentsNumericalSubItem):
-                    """
-                    The Z component of the vector for the periodic boundary.
-                    """
-
                 class _VectorX(PyArgumentsNumericalSubItem):
                     """
                     The X component of the vector for the periodic boundary.
+                    """
+
+                class _VectorZ(PyArgumentsNumericalSubItem):
+                    """
+                    The Z component of the vector for the periodic boundary.
                     """
 
             class _TransShift(PyArgumentsSingletonSubItem):
@@ -14553,14 +14553,9 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ShiftX = self._ShiftX(self, "ShiftX", service, rules, path)
                     self.ShiftZ = self._ShiftZ(self, "ShiftZ", service, rules, path)
                     self.ShiftY = self._ShiftY(self, "ShiftY", service, rules, path)
-
-                class _ShiftX(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the X-coordinate of the translational shift.
-                    """
+                    self.ShiftX = self._ShiftX(self, "ShiftX", service, rules, path)
 
                 class _ShiftZ(PyArgumentsNumericalSubItem):
                     """
@@ -14570,6 +14565,11 @@ class Root(PyMenu):
                 class _ShiftY(PyArgumentsNumericalSubItem):
                     """
                     Specify the Y-coordinate of the translational shift.
+                    """
+
+                class _ShiftX(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate of the translational shift.
                     """
 
             class _SelectionType(PyArgumentsTextualSubItem):
@@ -14792,45 +14792,25 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.PerLabelList = self._PerLabelList(self, "PerLabelList", service, rules, path)
-                    self.ModelIsPeriodic = self._ModelIsPeriodic(self, "ModelIsPeriodic", service, rules, path)
-                    self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
-                    self.STToleranceIncrement = self._STToleranceIncrement(self, "STToleranceIncrement", service, rules, path)
-                    self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
-                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
-                    self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
                     self.Operation = self._Operation(self, "Operation", service, rules, path)
-                    self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
-                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
-                    self.IntfLabelList = self._IntfLabelList(self, "IntfLabelList", service, rules, path)
-                    self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
-                    self.NumberOfJoinTries = self._NumberOfJoinTries(self, "NumberOfJoinTries", service, rules, path)
+                    self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
+                    self.PerLabelList = self._PerLabelList(self, "PerLabelList", service, rules, path)
                     self.FluidLabelWildcard = self._FluidLabelWildcard(self, "FluidLabelWildcard", service, rules, path)
+                    self.ModelIsPeriodic = self._ModelIsPeriodic(self, "ModelIsPeriodic", service, rules, path)
+                    self.STToleranceIncrement = self._STToleranceIncrement(self, "STToleranceIncrement", service, rules, path)
+                    self.IntfLabelList = self._IntfLabelList(self, "IntfLabelList", service, rules, path)
+                    self.ShareTopologyAngle = self._ShareTopologyAngle(self, "ShareTopologyAngle", service, rules, path)
+                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
+                    self.NumberOfJoinTries = self._NumberOfJoinTries(self, "NumberOfJoinTries", service, rules, path)
+                    self.ShowShareTopologyPreferences = self._ShowShareTopologyPreferences(self, "ShowShareTopologyPreferences", service, rules, path)
                     self.STRenameInternals = self._STRenameInternals(self, "STRenameInternals", service, rules, path)
+                    self.ExecuteJoinIntersect = self._ExecuteJoinIntersect(self, "ExecuteJoinIntersect", service, rules, path)
+                    self.RelativeShareTopologyTolerance = self._RelativeShareTopologyTolerance(self, "RelativeShareTopologyTolerance", service, rules, path)
+                    self.ConnectLabelWildcard = self._ConnectLabelWildcard(self, "ConnectLabelWildcard", service, rules, path)
 
-                class _PerLabelList(PyArgumentsTextualSubItem):
+                class _Operation(PyArgumentsTextualSubItem):
                     """
-                    Argument PerLabelList.
-                    """
-
-                class _ModelIsPeriodic(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether or not you need to set up periodic boundaries. If you select yes, then choose your periodic boundaries from the list of available boundaries.
-                    """
-
-                class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the threshold angle for joining face pairs.
-                    """
-
-                class _STToleranceIncrement(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the increment by which the tolerance changes for each attempt to join face pairs.
-                    """
-
-                class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
-                    """
-                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                    Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
                     """
 
                 class _AdvancedImprove(PyArgumentsTextualSubItem):
@@ -14838,39 +14818,9 @@ class Root(PyMenu):
                     Argument AdvancedImprove.
                     """
 
-                class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
+                class _PerLabelList(PyArgumentsTextualSubItem):
                     """
-                    Choose whether the system will only join faces, only intersect faces, or do both.
-                    """
-
-                class _Operation(PyArgumentsTextualSubItem):
-                    """
-                    Choose whether to apply share topology using the Join-Intersect method where you join and/or intersect the problematic faces, or using the Interface Connect method where you connect edges of overlapping face pairs. Note that imprinting of overlapping faces in SCDM/Discovery is highly recommended for the Interface Connect method.
-                    """
-
-                class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
-                    """
-
-                class _AllowDefeaturing(PyArgumentsTextualSubItem):
-                    """
-                    Argument AllowDefeaturing.
-                    """
-
-                class _IntfLabelList(PyArgumentsTextualSubItem):
-                    """
-                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
-                    """
-
-                class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Display advanced options that you may want to apply to the task.
-                    """
-
-                class _NumberOfJoinTries(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the number of attempts that will be made to join face pairs under the given criteria.
+                    Argument PerLabelList.
                     """
 
                 class _FluidLabelWildcard(PyArgumentsTextualSubItem):
@@ -14878,9 +14828,59 @@ class Root(PyMenu):
                     Argument FluidLabelWildcard.
                     """
 
+                class _ModelIsPeriodic(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether or not you need to set up periodic boundaries. If you select yes, then choose your periodic boundaries from the list of available boundaries.
+                    """
+
+                class _STToleranceIncrement(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the increment by which the tolerance changes for each attempt to join face pairs.
+                    """
+
+                class _IntfLabelList(PyArgumentsTextualSubItem):
+                    """
+                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
+                    """
+
+                class _ShareTopologyAngle(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the threshold angle for joining face pairs.
+                    """
+
+                class _AllowDefeaturing(PyArgumentsTextualSubItem):
+                    """
+                    Argument AllowDefeaturing.
+                    """
+
+                class _NumberOfJoinTries(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the number of attempts that will be made to join face pairs under the given criteria.
+                    """
+
+                class _ShowShareTopologyPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Display advanced options that you may want to apply to the task.
+                    """
+
                 class _STRenameInternals(PyArgumentsTextualSubItem):
                     """
                     Choose whether or not to apply body names from the imported geometry and use them in naming internal boundaries.  For instance, the internal face between two regions solid and body would be renamed to solid-body.
+                    """
+
+                class _ExecuteJoinIntersect(PyArgumentsTextualSubItem):
+                    """
+                    Choose whether the system will only join faces, only intersect faces, or do both.
+                    """
+
+                class _RelativeShareTopologyTolerance(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the relative tolerance for joining or intersecting face pairs, or the relative tolerance for connecting edge and face pairs.
+                    """
+
+                class _ConnectLabelWildcard(PyArgumentsTextualSubItem):
+                    """
+                    Enter a text string to filter out the list of labels. Use the Filter Text drop-down to provide text and/or regular expressions in filtering the list (for example, using \\*, ?, and []). Choose Use Wildcard to provide wildcard expressions in filtering the list. When you use either ? or \\* in your expression, the matching list item(s) are automatically selected in the list. Use ^, |, and & in your expression to indicate boolean operations for NOT, OR, and AND, respectively.  More...
                     """
 
             class _SMImprovePreferences(PyArgumentsSingletonSubItem):
@@ -14890,46 +14890,21 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
-                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
-                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
-                    self.ShowSMImprovePreferences = self._ShowSMImprovePreferences(self, "ShowSMImprovePreferences", service, rules, path)
-                    self.SIStepWidth = self._SIStepWidth(self, "SIStepWidth", service, rules, path)
-                    self.SIRemoveStep = self._SIRemoveStep(self, "SIRemoveStep", service, rules, path)
-                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
-                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
-                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
                     self.SIDihedralAngle = self._SIDihedralAngle(self, "SIDihedralAngle", service, rules, path)
+                    self.SIQualityCollapseLimit = self._SIQualityCollapseLimit(self, "SIQualityCollapseLimit", service, rules, path)
+                    self.SIRemoveStep = self._SIRemoveStep(self, "SIRemoveStep", service, rules, path)
                     self.AdvancedImprove = self._AdvancedImprove(self, "AdvancedImprove", service, rules, path)
+                    self.AllowDefeaturing = self._AllowDefeaturing(self, "AllowDefeaturing", service, rules, path)
+                    self.SIQualityIterations = self._SIQualityIterations(self, "SIQualityIterations", service, rules, path)
+                    self.SIStepQualityLimit = self._SIStepQualityLimit(self, "SIStepQualityLimit", service, rules, path)
+                    self.ShowSMImprovePreferences = self._ShowSMImprovePreferences(self, "ShowSMImprovePreferences", service, rules, path)
+                    self.SIImproveDihedralAngle = self._SIImproveDihedralAngle(self, "SIImproveDihedralAngle", service, rules, path)
+                    self.SIStepWidth = self._SIStepWidth(self, "SIStepWidth", service, rules, path)
+                    self.SIQualityMaxAngle = self._SIQualityMaxAngle(self, "SIQualityMaxAngle", service, rules, path)
 
-                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument SIStepQualityLimit.
-                    """
-
-                class _AllowDefeaturing(PyArgumentsTextualSubItem):
-                    """
-                    Argument AllowDefeaturing.
-                    """
-
-                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIQualityMaxAngle.
-                    """
-
-                class _ShowSMImprovePreferences(PyArgumentsParameterSubItem):
-                    """
-                    Argument ShowSMImprovePreferences.
-                    """
-
-                class _SIStepWidth(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SIStepWidth.
-                    """
-
-                class _SIRemoveStep(PyArgumentsTextualSubItem):
-                    """
-                    Argument SIRemoveStep.
+                    Argument SIDihedralAngle.
                     """
 
                 class _SIQualityCollapseLimit(PyArgumentsNumericalSubItem):
@@ -14937,9 +14912,34 @@ class Root(PyMenu):
                     Argument SIQualityCollapseLimit.
                     """
 
+                class _SIRemoveStep(PyArgumentsTextualSubItem):
+                    """
+                    Argument SIRemoveStep.
+                    """
+
+                class _AdvancedImprove(PyArgumentsTextualSubItem):
+                    """
+                    Argument AdvancedImprove.
+                    """
+
+                class _AllowDefeaturing(PyArgumentsTextualSubItem):
+                    """
+                    Argument AllowDefeaturing.
+                    """
+
                 class _SIQualityIterations(PyArgumentsNumericalSubItem):
                     """
                     Argument SIQualityIterations.
+                    """
+
+                class _SIStepQualityLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SIStepQualityLimit.
+                    """
+
+                class _ShowSMImprovePreferences(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowSMImprovePreferences.
                     """
 
                 class _SIImproveDihedralAngle(PyArgumentsTextualSubItem):
@@ -14947,14 +14947,14 @@ class Root(PyMenu):
                     Argument SIImproveDihedralAngle.
                     """
 
-                class _SIDihedralAngle(PyArgumentsNumericalSubItem):
+                class _SIStepWidth(PyArgumentsNumericalSubItem):
                     """
-                    Argument SIDihedralAngle.
+                    Argument SIStepWidth.
                     """
 
-                class _AdvancedImprove(PyArgumentsTextualSubItem):
+                class _SIQualityMaxAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument AdvancedImprove.
+                    Argument SIQualityMaxAngle.
                     """
 
             class _SurfaceMeshPreferences(PyArgumentsSingletonSubItem):
@@ -14964,43 +14964,48 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
+                    self.SMQualityImproveLimit = self._SMQualityImproveLimit(self, "SMQualityImproveLimit", service, rules, path)
                     self.FoldFaceLimit = self._FoldFaceLimit(self, "FoldFaceLimit", service, rules, path)
-                    self.SetVolumeMeshMaxSize = self._SetVolumeMeshMaxSize(self, "SetVolumeMeshMaxSize", service, rules, path)
-                    self.VolumeMeshMaxSize = self._VolumeMeshMaxSize(self, "VolumeMeshMaxSize", service, rules, path)
-                    self.SMQualityCollapseLimit = self._SMQualityCollapseLimit(self, "SMQualityCollapseLimit", service, rules, path)
+                    self.SMSeparationAngle = self._SMSeparationAngle(self, "SMSeparationAngle", service, rules, path)
+                    self.AutoSurfaceRemesh = self._AutoSurfaceRemesh(self, "AutoSurfaceRemesh", service, rules, path)
+                    self.ShowSurfaceMeshPreferences = self._ShowSurfaceMeshPreferences(self, "ShowSurfaceMeshPreferences", service, rules, path)
                     self.SMRemoveStep = self._SMRemoveStep(self, "SMRemoveStep", service, rules, path)
+                    self.SMSeparation = self._SMSeparation(self, "SMSeparation", service, rules, path)
                     self.TVMAutoControlCreation = self._TVMAutoControlCreation(self, "TVMAutoControlCreation", service, rules, path)
+                    self.VolumeMeshMaxSize = self._VolumeMeshMaxSize(self, "VolumeMeshMaxSize", service, rules, path)
                     self.SMQualityMaxAngle = self._SMQualityMaxAngle(self, "SMQualityMaxAngle", service, rules, path)
                     self.AutoAssignZoneTypes = self._AutoAssignZoneTypes(self, "AutoAssignZoneTypes", service, rules, path)
-                    self.SMQualityImproveLimit = self._SMQualityImproveLimit(self, "SMQualityImproveLimit", service, rules, path)
-                    self.SMSeparationAngle = self._SMSeparationAngle(self, "SMSeparationAngle", service, rules, path)
-                    self.SMSeparation = self._SMSeparation(self, "SMSeparation", service, rules, path)
+                    self.ParallelRegionCompute = self._ParallelRegionCompute(self, "ParallelRegionCompute", service, rules, path)
+                    self.SetVolumeMeshMaxSize = self._SetVolumeMeshMaxSize(self, "SetVolumeMeshMaxSize", service, rules, path)
                     self.AutoMerge = self._AutoMerge(self, "AutoMerge", service, rules, path)
+                    self.SMQualityCollapseLimit = self._SMQualityCollapseLimit(self, "SMQualityCollapseLimit", service, rules, path)
                     self.SMQualityImprove = self._SMQualityImprove(self, "SMQualityImprove", service, rules, path)
                     self.SMStepWidth = self._SMStepWidth(self, "SMStepWidth", service, rules, path)
                     self.SelfIntersectCheck = self._SelfIntersectCheck(self, "SelfIntersectCheck", service, rules, path)
-                    self.AutoSurfaceRemesh = self._AutoSurfaceRemesh(self, "AutoSurfaceRemesh", service, rules, path)
-                    self.ShowSurfaceMeshPreferences = self._ShowSurfaceMeshPreferences(self, "ShowSurfaceMeshPreferences", service, rules, path)
-                    self.ParallelRegionCompute = self._ParallelRegionCompute(self, "ParallelRegionCompute", service, rules, path)
+
+                class _SMQualityImproveLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SMQualityImproveLimit.
+                    """
 
                 class _FoldFaceLimit(PyArgumentsNumericalSubItem):
                     """
                     Argument FoldFaceLimit.
                     """
 
-                class _SetVolumeMeshMaxSize(PyArgumentsTextualSubItem):
+                class _SMSeparationAngle(PyArgumentsNumericalSubItem):
                     """
-                    Argument SetVolumeMeshMaxSize.
-                    """
-
-                class _VolumeMeshMaxSize(PyArgumentsNumericalSubItem):
-                    """
-                    Argument VolumeMeshMaxSize.
+                    Argument SMSeparationAngle.
                     """
 
-                class _SMQualityCollapseLimit(PyArgumentsNumericalSubItem):
+                class _AutoSurfaceRemesh(PyArgumentsTextualSubItem):
                     """
-                    Argument SMQualityCollapseLimit.
+                    Argument AutoSurfaceRemesh.
+                    """
+
+                class _ShowSurfaceMeshPreferences(PyArgumentsParameterSubItem):
+                    """
+                    Argument ShowSurfaceMeshPreferences.
                     """
 
                 class _SMRemoveStep(PyArgumentsTextualSubItem):
@@ -15008,9 +15013,19 @@ class Root(PyMenu):
                     Argument SMRemoveStep.
                     """
 
+                class _SMSeparation(PyArgumentsTextualSubItem):
+                    """
+                    Argument SMSeparation.
+                    """
+
                 class _TVMAutoControlCreation(PyArgumentsTextualSubItem):
                     """
                     Argument TVMAutoControlCreation.
+                    """
+
+                class _VolumeMeshMaxSize(PyArgumentsNumericalSubItem):
+                    """
+                    Argument VolumeMeshMaxSize.
                     """
 
                 class _SMQualityMaxAngle(PyArgumentsNumericalSubItem):
@@ -15023,24 +15038,24 @@ class Root(PyMenu):
                     Argument AutoAssignZoneTypes.
                     """
 
-                class _SMQualityImproveLimit(PyArgumentsNumericalSubItem):
+                class _ParallelRegionCompute(PyArgumentsTextualSubItem):
                     """
-                    Argument SMQualityImproveLimit.
-                    """
-
-                class _SMSeparationAngle(PyArgumentsNumericalSubItem):
-                    """
-                    Argument SMSeparationAngle.
+                    Argument ParallelRegionCompute.
                     """
 
-                class _SMSeparation(PyArgumentsTextualSubItem):
+                class _SetVolumeMeshMaxSize(PyArgumentsTextualSubItem):
                     """
-                    Argument SMSeparation.
+                    Argument SetVolumeMeshMaxSize.
                     """
 
                 class _AutoMerge(PyArgumentsParameterSubItem):
                     """
                     Argument AutoMerge.
+                    """
+
+                class _SMQualityCollapseLimit(PyArgumentsNumericalSubItem):
+                    """
+                    Argument SMQualityCollapseLimit.
                     """
 
                 class _SMQualityImprove(PyArgumentsTextualSubItem):
@@ -15056,21 +15071,6 @@ class Root(PyMenu):
                 class _SelfIntersectCheck(PyArgumentsTextualSubItem):
                     """
                     Argument SelfIntersectCheck.
-                    """
-
-                class _AutoSurfaceRemesh(PyArgumentsTextualSubItem):
-                    """
-                    Argument AutoSurfaceRemesh.
-                    """
-
-                class _ShowSurfaceMeshPreferences(PyArgumentsParameterSubItem):
-                    """
-                    Argument ShowSurfaceMeshPreferences.
-                    """
-
-                class _ParallelRegionCompute(PyArgumentsTextualSubItem):
-                    """
-                    Argument ParallelRegionCompute.
                     """
 
         def create_instance(self) -> _ShareTopologyArguments:
@@ -15159,24 +15159,19 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.NewLabelObjects = self._NewLabelObjects(self, "NewLabelObjects", service, rules, path)
-                    self.NewLabelResolution = self._NewLabelResolution(self, "NewLabelResolution", service, rules, path)
-                    self.NewLabelCells = self._NewLabelCells(self, "NewLabelCells", service, rules, path)
-                    self.NewLabelType = self._NewLabelType(self, "NewLabelType", service, rules, path)
                     self.NewLabelMin = self._NewLabelMin(self, "NewLabelMin", service, rules, path)
+                    self.NewLabelCells = self._NewLabelCells(self, "NewLabelCells", service, rules, path)
                     self.NewLabelCurvature = self._NewLabelCurvature(self, "NewLabelCurvature", service, rules, path)
-                    self.NewLabels = self._NewLabels(self, "NewLabels", service, rules, path)
+                    self.NewLabelObjects = self._NewLabelObjects(self, "NewLabelObjects", service, rules, path)
                     self.NewLabelMax = self._NewLabelMax(self, "NewLabelMax", service, rules, path)
+                    self.NewLabelType = self._NewLabelType(self, "NewLabelType", service, rules, path)
+                    self.NewLabels = self._NewLabels(self, "NewLabels", service, rules, path)
                     self.NewZoneType = self._NewZoneType(self, "NewZoneType", service, rules, path)
+                    self.NewLabelResolution = self._NewLabelResolution(self, "NewLabelResolution", service, rules, path)
 
-                class _NewLabelObjects(PyArgumentsTextualSubItem):
+                class _NewLabelMin(PyArgumentsTextualSubItem):
                     """
-                    Argument NewLabelObjects.
-                    """
-
-                class _NewLabelResolution(PyArgumentsTextualSubItem):
-                    """
-                    Argument NewLabelResolution.
+                    Argument NewLabelMin.
                     """
 
                 class _NewLabelCells(PyArgumentsTextualSubItem):
@@ -15184,24 +15179,14 @@ class Root(PyMenu):
                     Argument NewLabelCells.
                     """
 
-                class _NewLabelType(PyArgumentsTextualSubItem):
-                    """
-                    Argument NewLabelType.
-                    """
-
-                class _NewLabelMin(PyArgumentsTextualSubItem):
-                    """
-                    Argument NewLabelMin.
-                    """
-
                 class _NewLabelCurvature(PyArgumentsTextualSubItem):
                     """
                     Argument NewLabelCurvature.
                     """
 
-                class _NewLabels(PyArgumentsTextualSubItem):
+                class _NewLabelObjects(PyArgumentsTextualSubItem):
                     """
-                    Argument NewLabels.
+                    Argument NewLabelObjects.
                     """
 
                 class _NewLabelMax(PyArgumentsTextualSubItem):
@@ -15209,9 +15194,24 @@ class Root(PyMenu):
                     Argument NewLabelMax.
                     """
 
+                class _NewLabelType(PyArgumentsTextualSubItem):
+                    """
+                    Argument NewLabelType.
+                    """
+
+                class _NewLabels(PyArgumentsTextualSubItem):
+                    """
+                    Argument NewLabels.
+                    """
+
                 class _NewZoneType(PyArgumentsTextualSubItem):
                     """
                     Argument NewZoneType.
+                    """
+
+                class _NewLabelResolution(PyArgumentsTextualSubItem):
+                    """
+                    Argument NewLabelResolution.
                     """
 
         def create_instance(self) -> _SizeControlsTableArguments:
@@ -15347,18 +15347,18 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.OriginZ = self._OriginZ(self, "OriginZ", service, rules, path)
                     self.OriginX = self._OriginX(self, "OriginX", service, rules, path)
+                    self.OriginZ = self._OriginZ(self, "OriginZ", service, rules, path)
                     self.OriginY = self._OriginY(self, "OriginY", service, rules, path)
-
-                class _OriginZ(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate of the rotational origin.
-                    """
 
                 class _OriginX(PyArgumentsNumericalSubItem):
                     """
                     Specify the X-coordinate of the rotational origin.
+                    """
+
+                class _OriginZ(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate of the rotational origin.
                     """
 
                 class _OriginY(PyArgumentsNumericalSubItem):
@@ -15374,22 +15374,22 @@ class Root(PyMenu):
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
                     self.VectorY = self._VectorY(self, "VectorY", service, rules, path)
-                    self.VectorZ = self._VectorZ(self, "VectorZ", service, rules, path)
                     self.VectorX = self._VectorX(self, "VectorX", service, rules, path)
+                    self.VectorZ = self._VectorZ(self, "VectorZ", service, rules, path)
 
                 class _VectorY(PyArgumentsNumericalSubItem):
                     """
                     Specify the Y-coordinate of the rotational vector.
                     """
 
-                class _VectorZ(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the Z-coordinate of the rotational vector.
-                    """
-
                 class _VectorX(PyArgumentsNumericalSubItem):
                     """
                     Specify the X-coordinate of the rotational vector.
+                    """
+
+                class _VectorZ(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the Z-coordinate of the rotational vector.
                     """
 
             class _TransShift(PyArgumentsSingletonSubItem):
@@ -15399,14 +15399,9 @@ class Root(PyMenu):
 
                 def __init__(self, parent, attr, service, rules, path):
                     super().__init__(parent, attr, service, rules, path)
-                    self.ShiftX = self._ShiftX(self, "ShiftX", service, rules, path)
                     self.ShiftZ = self._ShiftZ(self, "ShiftZ", service, rules, path)
                     self.ShiftY = self._ShiftY(self, "ShiftY", service, rules, path)
-
-                class _ShiftX(PyArgumentsNumericalSubItem):
-                    """
-                    Specify the X-coordinate of the translational shift.
-                    """
+                    self.ShiftX = self._ShiftX(self, "ShiftX", service, rules, path)
 
                 class _ShiftZ(PyArgumentsNumericalSubItem):
                     """
@@ -15416,6 +15411,11 @@ class Root(PyMenu):
                 class _ShiftY(PyArgumentsNumericalSubItem):
                     """
                     Specify the Y-coordinate of the translational shift.
+                    """
+
+                class _ShiftX(PyArgumentsNumericalSubItem):
+                    """
+                    Specify the X-coordinate of the translational shift.
                     """
 
             class _Angle(PyArgumentsNumericalSubItem):

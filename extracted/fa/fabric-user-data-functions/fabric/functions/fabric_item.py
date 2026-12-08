@@ -23,12 +23,22 @@ class FabricItem:
     def endpoints(self) -> typing.Optional[typing.Dict[str, typing.Dict[str, str]]]: # noqa TAE002
         return self.__endpoints
     
-    def get_access_token(self) -> TokenCredential:
+    def get_access_token(self, audience: typing.Optional[str] = None) -> TokenCredential:
         """Get the access token for the Fabric item.
 
+        :param audience: The audienceType or custom audience whose token to return. If omitted, the connection's
+            own token is returned.
+        :type audience: str
         :return: The access token.
         :rtype: TokenCredential
         """
-        token = self.__endpoints[next(iter(self.__endpoints))]["AccessToken"]
+        if audience is None:
+            key = next(iter(self.__endpoints))
+        else:
+            key = next((k for k in self.__endpoints if k.lower() == audience.lower()), None)
+            if key is None:
+                raise KeyError(f"No access token for audience '{audience}' on connection '{self.__alias_name}'.")
+
+        token = self.__endpoints[key]["AccessToken"]
 
         return CustomTokenCredential(token)

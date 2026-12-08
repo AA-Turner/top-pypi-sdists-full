@@ -2,6 +2,7 @@ use std::{collections::HashMap, io::Read};
 
 use bytes::Bytes;
 use prost::Message;
+use sha2::{Digest, Sha256};
 
 use crate::{
     StatsigErr,
@@ -12,8 +13,9 @@ use crate::{
         declares_unsupported_remote_metadata, unsupported_entity_error,
     },
     specs_response::{
+        parse_options::SpecsResponseParseOptions,
         proto_stream_reader::ProtoStreamReader,
-        spec_types::SpecsResponseFull,
+        spec_types::{ProtoSpecsPartial, SpecsResponseFull, SpecsResponsePartial},
         specs_hash_map::{SpecDecodeStats, SpecPointer, seed_spec_decode_stats},
         statsig_config_specs as pb,
     },
@@ -21,8 +23,12 @@ use crate::{
 
 use super::{
     ProtobufUpdate, SpecsFieldChecksums, TAG, decode_deletions_update, deletions_are_empty,
-    log_parse_result, make_proto_parse_error, map_decode_err, map_unknown_enum_value,
+    log_parse_result, make_proto_parse_error, map_decode_err, map_serde_json_err,
+    map_unknown_enum_value, validate_envelope_data,
 };
+
+// Smaller maps rarely justify advertising a digest on every poll.
+const MIN_REUSABLE_LAYER_MAP_BYTES: usize = 4096;
 
 /// Protocol state shared by the synchronous and hydrating parsers. Methods are
 /// synchronous so callers can scope mmap accounting without crossing an await.
@@ -34,9 +40,12 @@ pub(super) struct ProtobufParser<'a> {
     previous_spec_decode_stats: SpecDecodeStats,
     pub(super) next_specs: &'a mut SpecsResponseFull,
     pub(super) next_field_checksums: SpecsFieldChecksums,
+    pub(super) options: SpecsResponseParseOptions,
     state: ParseState,
     parsed_envelopes_count: usize,
     remote_metadata_hint: Option<bool>,
+    reuse_layer_map: bool,
+    top_level_envelope_checksum: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,10 +68,12 @@ impl ParseState {
 impl<'a> ProtobufParser<'a> {
     pub(super) fn new(
         ops_stats: &'a OpsStatsForInstance,
+        reuse_layer_map: bool,
         current_specs: &'a SpecsResponseFull,
         previous_spec_decode_stats: SpecDecodeStats,
         current_field_checksums: &'a SpecsFieldChecksums,
         next_specs: &'a mut SpecsResponseFull,
+        options: SpecsResponseParseOptions,
     ) -> Result<Self, StatsigErr> {
         // The caller is responsible for resetting the candidate snapshot.
         if !next_specs.is_empty() {
@@ -79,9 +90,12 @@ impl<'a> ProtobufParser<'a> {
             previous_spec_decode_stats,
             next_specs,
             next_field_checksums: SpecsFieldChecksums::default(),
+            options,
             state: ParseState::Initial,
             parsed_envelopes_count: 0,
             remote_metadata_hint: None,
+            reuse_layer_map,
+            top_level_envelope_checksum: None,
         })
     }
 
@@ -99,6 +113,10 @@ impl<'a> ProtobufParser<'a> {
             self.copy_previous_values();
             self.state = ParseState::DeltaMaterialized;
         }
+    }
+
+    fn tolerates_malformed_input(&self) -> bool {
+        !self.options.is_strict_full() && !self.state.is_delta()
     }
 
     pub(super) fn is_delta(&self) -> bool {
@@ -154,17 +172,20 @@ impl<'a> ProtobufParser<'a> {
                 log_parse_result(self.ops_stats, Err(unsupported_entity_error()))
             }
             Ok(envelope) => Ok(Some(envelope)),
-            Err(error) if self.state.is_delta() => Err(error),
+            Err(error) if !self.tolerates_malformed_input() => Err(error),
             Err(_) => Ok(None),
         }
     }
 
-    /// Returns whether this top-level was accepted. A malformed full-response
-    /// top-level is tolerated without changing the state or metadata hint.
+    /// Returns false when an ordinary full response skips a malformed top level.
+    /// Prepared snapshots and deltas reject it.
     pub(super) fn handle_top_level(
         &mut self,
         envelope: pb::SpecsEnvelope,
     ) -> Result<bool, StatsigErr> {
+        if self.options.is_strict_full() && self.state != ParseState::Initial {
+            return make_proto_parse_error("SpecsEnvelope", "Duplicate full snapshot top level");
+        }
         let next_state = match self.state {
             ParseState::Initial | ParseState::Full => ParseState::Full,
             ParseState::DeltaAwaitingTopLevel => ParseState::DeltaDeferred,
@@ -175,23 +196,77 @@ impl<'a> ProtobufParser<'a> {
                 );
             }
         };
-        match log_parse_result(
-            self.ops_stats,
-            self.next_specs.handle_top_level_update(envelope),
-        ) {
+        match log_parse_result(self.ops_stats, self.decode_top_level(envelope.data)) {
             Ok(hint) => {
+                if self.options.is_strict_full() {
+                    if !envelope.checksum.is_empty() {
+                        self.validate_control_checksum(&envelope.checksum)?;
+                        self.top_level_envelope_checksum = Some(envelope.checksum);
+                    }
+                    // Proto3 represents an omitted format as the empty string.
+                    if self.next_specs.response_format.as_deref() == Some("") {
+                        self.next_specs.response_format = None;
+                    }
+                }
                 self.remote_metadata_hint = hint;
                 self.state = next_state;
                 Ok(true)
             }
-            Err(error) if self.state.is_delta() => Err(error),
+            Err(error) if !self.tolerates_malformed_input() => Err(error),
             Err(_) => Ok(false),
         }
     }
 
+    fn decode_top_level(&mut self, data: Option<Vec<u8>>) -> Result<Option<bool>, StatsigErr> {
+        let data = validate_envelope_data("TopLevel", data)?;
+        let top_level =
+            pb::SpecsTopLevel::decode(data).map_err(|e| map_decode_err("SpecsTopLevel", e))?;
+        let partial = if self.reuse_layer_map {
+            self.resolve_layer_map(&top_level.rest)?
+        } else {
+            serde_json::from_slice(&top_level.rest)
+                .map_err(|e| map_serde_json_err("SpecsResponsePartial", e))?
+        };
+
+        self.next_specs.merge_from_partial(partial);
+        self.next_specs.checksum = Some(top_level.checksum);
+        self.next_specs.time = top_level.time;
+        self.next_specs.has_updates = top_level.has_updates;
+        self.next_specs.response_format = Some(top_level.response_format);
+        self.next_specs.company_id = Some(top_level.company_id);
+        Ok(top_level.may_have_remote_config_metadata)
+    }
+
+    fn resolve_layer_map(&mut self, rest: &[u8]) -> Result<SpecsResponsePartial, StatsigErr> {
+        let partial: ProtoSpecsPartial<'_> = serde_json::from_slice(rest)
+            .map_err(|e| map_serde_json_err("SpecsResponsePartial", e))?;
+        let raw = partial.experiment_to_layer.get();
+        if raw.starts_with('"') {
+            // Entity checksums do not cover this map. Validate the exact digest against
+            // the immutable parse base even if the store advanced since the request.
+            let digest = self.current_field_checksums.experiment_to_layer_sha256;
+            if self.is_delta()
+                && digest.is_some_and(|hash| {
+                    raw == format!("\"sha256:{}\"", crate::hashing::lowercase_hex(&hash))
+                })
+            {
+                return Ok(partial.resolve(self.current_specs.experiment_to_layer.clone()));
+            }
+            return Err(StatsigErr::ChecksumFailure(
+                "Unverifiable experiment_to_layer reference".into(),
+            ));
+        }
+
+        let map =
+            serde_json::from_str(raw).map_err(|e| map_serde_json_err("experiment_to_layer", e))?;
+        self.next_field_checksums.experiment_to_layer_sha256 =
+            (raw.len() >= MIN_REUSABLE_LAYER_MAP_BYTES).then(|| Sha256::digest(raw).into());
+        Ok(partial.resolve(map))
+    }
+
     pub(super) fn prepare_entity_update(&mut self) -> Result<bool, StatsigErr> {
         match self.state {
-            ParseState::Full => Ok(true),
+            ParseState::Full => Ok(self.tolerates_malformed_input()),
             ParseState::DeltaDeferred | ParseState::DeltaMaterialized => {
                 self.materialize_delta();
                 Ok(false)
@@ -209,7 +284,7 @@ impl<'a> ProtobufParser<'a> {
     }
 
     /// Return successfully applied dynamic-config deletions when requested;
-    /// malformed full-response deletions and empty delta deletions return none.
+    /// ordinary full responses skip malformed deletions, and deltas skip empty ones.
     pub(super) fn handle_deletions(
         &mut self,
         envelope: pb::SpecsEnvelope,
@@ -222,7 +297,7 @@ impl<'a> ProtobufParser<'a> {
         };
         let deletions = match log_parse_result(self.ops_stats, decode_deletions_update(envelope)) {
             Ok(deletions) => deletions,
-            Err(_) if is_full => return Ok(None),
+            Err(_) if self.tolerates_malformed_input() => return Ok(None),
             Err(error) => return Err(error),
         };
         if !is_full && deletions_are_empty(&deletions) {
@@ -270,6 +345,9 @@ impl<'a> ProtobufParser<'a> {
     }
 
     pub(super) fn handle_copy_prev(&mut self) -> Result<(), StatsigErr> {
+        if self.options.is_strict_full() {
+            return make_proto_parse_error("SpecsEnvelope", "Expected full snapshot, found delta");
+        }
         if self.state != ParseState::Initial || self.parsed_envelopes_count != 1 {
             return make_proto_parse_error(
                 "SpecsEnvelope",
@@ -281,7 +359,21 @@ impl<'a> ProtobufParser<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<ProtobufUpdate, StatsigErr> {
+    fn validate_control_checksum(&self, checksum: &str) -> Result<(), StatsigErr> {
+        let expected = self
+            .top_level_envelope_checksum
+            .as_deref()
+            .or(self.next_specs.checksum.as_deref());
+        if !checksum.is_empty() && expected.is_some_and(|s| !s.is_empty() && s != checksum) {
+            return make_proto_parse_error("SpecsEnvelope", "Conflicting full snapshot checksums");
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self, done_checksum: &str) -> Result<ProtobufUpdate, StatsigErr> {
+        if self.options.is_strict_full() {
+            self.validate_control_checksum(done_checksum)?;
+        }
         match self.state {
             ParseState::Full => Ok(ProtobufUpdate::Materialized {
                 field_checksums: self.next_field_checksums,
@@ -306,6 +398,9 @@ impl<'a> ProtobufParser<'a> {
                         return Ok(ProtobufUpdate::CursorOnly {
                             lcut: self.next_specs.time,
                             checksum: checksum.clone(),
+                            // Equal maps can have different wire bytes, or a JSON
+                            // bootstrap may not have established a digest yet.
+                            field_checksums: self.next_field_checksums,
                         });
                     }
                 }

@@ -84,6 +84,10 @@ class Assets(BaseSettings):
     # where solara-assets2 installs its files. We only read from here, and pip owns these files,
     # so they stay apart from the cache, and from the files of the old solara-assets package.
     preinstalled_dir: Path = Path(prefix + "/share/solara-assets2/cdn/")
+    # serve only preinstalled and already-cached assets; never fetch from the upstream CDN
+    proxy_local_only: bool = False
+    proxy_cache_max_file_size: str = "50MB"
+    proxy_cache_max_size: str = "256MB"
     fontawesome_enabled: bool = True
     fontawesome_path: str = "/font-awesome@4.5.0/css/font-awesome.min.css"
     extra_locations: List[str] = []
@@ -232,6 +236,19 @@ class Server(BaseSettings):
     # Requires uvicorn's websockets implementation; falls back to the default
     # path (with a log message) when unavailable. See starlette.py.
     sync_ws_write: bool = False
+    # widget implementation for eligible ipyvue widgets (SOLARA_SERVER_WIDGET_BACKEND).
+    # "default" uses standard ipywidgets; "fast" uses lightweight __slots__ DictWidget proxies.
+    widget_backend: str = "default"
+    # coalesce DictWidget comm frames emitted during a Reacton render pass into a single
+    # solara_batch websocket frame (SOLARA_SERVER_WIDGET_BATCH). Only takes effect when
+    # widget_backend == "fast".
+    widget_batch: bool = False
+    # serve file-backed ipyvue Template, VueComponent, and solara.Style(Path)
+    # sources over HTTP at /_solara/vue-template/<sha>.vue with immutable caching
+    # instead of sending them inline over the WebSocket on every page load
+    # (SOLARA_SERVER_VUE_TEMPLATES_HTTP). Dynamic/inline strings stay on the comm.
+    # Requires ipyvue with template_url support.
+    vue_templates_http: bool = False
 
     class Config:
         env_prefix = "solara_server_"
@@ -260,6 +277,17 @@ class MainSettings(BaseSettings):
     # `Authorization: Bearer <token>` unlocks the un-redacted per-key/per-kernel tables; when
     # empty, production serves aggregates + hashed key labels only. Never gates /readyz.
     resourcez_token: str = ""
+    # Extra comma-separated comm targets that the browser may open via comm_open, in addition to
+    # Solara's built-in targets ("jupyter.widget.control", "solara.control").
+    allowed_comm_targets: str = ""
+
+    def allowed_comm_target_list(self) -> List[str]:
+        return [target.strip() for target in self.allowed_comm_targets.split(",") if target.strip()]
+
+    # Extra origins whose pages may open the kernel websocket (SOLARA_ALLOWED_ORIGINS), comma
+    # separated, e.g. https://a.example,https://b.example. The app's own origin is always allowed.
+    # "*" turns the origin check off. See solara/server/websocket_origin.py.
+    allowed_origins: List[str] = []
 
     class Config:
         env_prefix = "solara_"
@@ -280,8 +308,15 @@ kernel = Kernel()
 state = State()
 # fail early
 solara.util.parse_timedelta(kernel.cull_timeout)
+VALID_WIDGET_BACKENDS = ("default", "fast")
+if server.widget_backend not in VALID_WIDGET_BACKENDS:
+    raise ValueError(f"Unknown SOLARA_SERVER_WIDGET_BACKEND={server.widget_backend!r}; expected one of {VALID_WIDGET_BACKENDS}")
+if solara.util.parse_size(assets.proxy_cache_max_file_size) < 0:
+    raise ValueError("SOLARA_ASSETS_PROXY_CACHE_MAX_FILE_SIZE must be non-negative")
+if solara.util.parse_size(assets.proxy_cache_max_size) < 0:
+    raise ValueError("SOLARA_ASSETS_PROXY_CACHE_MAX_SIZE must be non-negative")
 
-if settings.assets.proxy:
+if settings.assets.proxy and not assets.proxy_local_only:
     try:
         assets.proxy_cache_dir.mkdir(exist_ok=True, parents=True)
     except OSError as e:

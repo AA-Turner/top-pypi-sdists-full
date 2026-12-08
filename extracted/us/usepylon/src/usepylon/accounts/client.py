@@ -363,6 +363,7 @@ class AccountsClient:
         `state` | `equals`, `in`, `not_in`, `does_not_contain` |
         `tags` | `equals`, `contains`, `does_not_contain`, `in`, `not_in` |
         `type` | `equals`, `in`, `not_in`, `does_not_contain` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
@@ -378,6 +379,7 @@ class AccountsClient:
         `name` | `contains` is an alias for `string_contains`. |
         `account_id` | `id` is also accepted as a field name. |
         `tags` | A tag name or ID. |
+        `updated_at` | The account record's stored update timestamp. |
 
         ### Custom fields
 
@@ -1090,6 +1092,7 @@ class AsyncAccountsClient:
         `state` | `equals`, `in`, `not_in`, `does_not_contain` |
         `tags` | `equals`, `contains`, `does_not_contain`, `in`, `not_in` |
         `type` | `equals`, `in`, `not_in`, `does_not_contain` |
+        `updated_at` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last` |
 
         ### Filter syntax and operators
 
@@ -1105,6 +1108,7 @@ class AsyncAccountsClient:
         `name` | `contains` is an alias for `string_contains`. |
         `account_id` | `id` is also accepted as a field name. |
         `tags` | A tag name or ID. |
+        `updated_at` | The account record's stored update timestamp. |
 
         ### Custom fields
 

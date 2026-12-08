@@ -176,7 +176,8 @@ class AsyncQueueRecorder(Recorder):
         if not self.tracker.is_recording():
             return
         rows = self.tracker.rows
-        loop = ProbeRolloutLoop(worker._loop_cls, run_id=str(self.tracker.run.id),
+        run = self.tracker.run
+        loop = ProbeRolloutLoop(worker._loop_cls, run_id=str(run.id), write_epoch=getattr(run, "write_epoch", None),
                                 rows=rows if _is_picklable(rows) else RowReader(), reward_max=self.tracker.live.reward_max)
         pickle.dumps(loop)
         self.tracker.install(worker, "_loop_cls", loop)

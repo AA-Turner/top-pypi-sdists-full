@@ -1,3 +1,6 @@
+use super::remote_config::{lowercase_hex, remote_protobuf_config_response};
+#[cfg(target_os = "linux")]
+use crate::interned_values::interned_store::committed_mmap_paths;
 #[cfg(any(unix, windows))]
 use crate::interned_values::interned_store::open_committed_mmap_v2_for_test;
 use crate::{
@@ -14,13 +17,9 @@ use crate::{
         },
         mmap_data_v2::{ArchivedMmapDataV2, MmapDataV2},
     },
-    specs_response::{
-        spec_types::SpecsResponseFull,
-        statsig_config_specs::{self as pb, return_value},
-    },
+    specs_response::spec_types::SpecsResponseFull,
 };
 use memmap2::Mmap;
-use prost::Message;
 use rusty_fork::rusty_fork_test;
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -31,7 +30,7 @@ use std::{
     collections::HashMap,
     fs,
     fs::File,
-    io::{Read, Write},
+    io::Read,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -55,7 +54,6 @@ const MMAP_PROTO_NUMERIC_SDK_KEY: &str = "interned-store-proto-numeric-mmap";
 const MMAP_PROTO_GENERATION_SDK_KEY: &str = "interned-store-conditional-proto-mmap";
 const MMAP_REMOTE_PROTO_SDK_KEY: &str = "interned-store-remote-proto-mmap";
 const MMAP_NO_UPDATE_SDK_KEY: &str = "interned-store-conditional-no-update-mmap";
-const MMAP_GENERATION_SDK_KEY: &str = "interned-store-conditional-generation-mmap";
 const MMAP_STALE_SDK_KEY: &str = "interned-store-conditional-stale-mmap";
 const MMAP_NO_CHECKSUM_SDK_KEY: &str = "interned-store-conditional-no-checksum-mmap";
 const MMAP_SAME_LCUT_REPAIR_SDK_KEY: &str = "interned-store-same-lcut-repair-mmap";
@@ -63,7 +61,6 @@ const MMAP_BODY_IDENTITY_SDK_KEY: &str = "interned-store-body-identity";
 const MMAP_V2_PUBLIC_SDK_KEY: &str = "interned-store-v2-public-mmap";
 const MMAP_CONCURRENT_A_SDK_KEY: &str = "interned-store-concurrent-a";
 const MMAP_CONCURRENT_B_SDK_KEY: &str = "interned-store-concurrent-b";
-const MMAP_CONCURRENT_SAME_KEY: &str = "interned-store-concurrent-same-key";
 const EVAL_PROJ_JSON: &str = include_str!("../../../tests/data/eval_proj_dcs.json");
 const EVAL_PROJ_PROTO: &[u8] = include_bytes!("../../../tests/data/eval_proj_dcs.pb.br");
 const BIG_NUMBER_JSON: &str = include_str!("../../../tests/data/big_number_dcs.json");
@@ -102,78 +99,6 @@ fn config_response(body: String, lcut: u64, checksum: Option<&str>) -> ResponseT
         response = response.insert_header("x-checksum", checksum);
     }
     response
-}
-
-fn remote_protobuf_config_response(
-    server: &MockServer,
-    download_path: &str,
-    sha: &str,
-    byte_length: usize,
-) -> Vec<u8> {
-    let placeholder = serde_json::to_vec(&format!("{}{download_path}", server.uri())).unwrap();
-    let top_level = pb::SpecsTopLevel {
-        has_updates: true,
-        time: 1,
-        company_id: "company".to_string(),
-        response_format: "dcs-v2".to_string(),
-        checksum: "remote-mmap-checksum".to_string(),
-        rest: br#"{"experiment_to_layer":{},"condition_map":{}}"#.to_vec(),
-        may_have_remote_config_metadata: Some(true),
-    };
-    let dynamic_config = pb::Spec {
-        session_update_mode: Some("live".into()),
-        salt: "salt".to_string(),
-        enabled: true,
-        entity: pb::EntityType::EntityDynamicConfig as i32,
-        default_value: Some(pb::ReturnValue {
-            value: Some(return_value::Value::RawValue(placeholder)),
-        }),
-        remote_config_metadata: Some(pb::RemoteConfigValueMetadata {
-            sha256: sha.to_string(),
-            byte_length: byte_length as u64,
-            content_type: "application/json".to_string(),
-            compression: "none".to_string(),
-        }),
-        ..Default::default()
-    };
-    let envelopes = [
-        pb::SpecsEnvelope {
-            kind: pb::SpecsEnvelopeKind::TopLevel as i32,
-            data: Some(top_level.encode_to_vec()),
-            ..Default::default()
-        },
-        pb::SpecsEnvelope {
-            kind: pb::SpecsEnvelopeKind::DynamicConfig as i32,
-            name: "large_config".to_string(),
-            checksum: "remote-config-checksum".to_string(),
-            data: Some(dynamic_config.encode_to_vec()),
-        },
-        pb::SpecsEnvelope {
-            kind: pb::SpecsEnvelopeKind::Done as i32,
-            ..Default::default()
-        },
-    ];
-    let mut uncompressed = Vec::new();
-    for envelope in envelopes {
-        envelope.encode_length_delimited(&mut uncompressed).unwrap();
-    }
-
-    let mut compressed = Vec::new();
-    {
-        let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, 5, 22);
-        writer.write_all(&uncompressed).unwrap();
-    }
-    compressed
-}
-
-fn lowercase_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        result.push(HEX[(byte >> 4) as usize] as char);
-        result.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    result
 }
 
 fn query_params(request: &Request) -> HashMap<String, String> {
@@ -231,9 +156,6 @@ async fn fetch_and_write_mmap_uses_header_auth_and_authoritative_storage_key() {
         0o644
     );
     assert!(manifest_path.exists());
-    let manifest =
-        serde_json::from_slice::<serde_json::Value>(&fs::read(&manifest_path).unwrap()).unwrap();
-    assert!(manifest.get("v1").is_none());
     #[cfg(unix)]
     assert_eq!(
         fs::metadata(&manifest_path).unwrap().permissions().mode() & 0o777,
@@ -317,6 +239,7 @@ async fn conditional_fetch_preserves_artifact_on_json_no_update() {
 
 #[tokio::test]
 async fn conditional_fetch_publishes_body_generations_despite_stale_headers() {
+    let key = format!("conditional-generation-{}", uuid::Uuid::new_v4());
     let server = MockServer::start().await;
     let initial_body = config_json_with_cursor(100, Some("checksum100"));
     let higher_body = config_json_with_cursor(101, Some("checksum101"));
@@ -340,22 +263,19 @@ async fn conditional_fetch_publishes_body_generations_despite_stale_headers() {
         .await;
 
     let specs_url = format!("{}/v2/download_config_specs", server.uri());
-    let first = InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
-        MMAP_GENERATION_SDK_KEY,
-        &specs_url,
-        None,
-    )
-    .await
-    .unwrap();
+    let first =
+        InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(&key, &specs_url, None)
+            .await
+            .unwrap();
     let MmapWriteOutcome::Published(first_cursor) = first else {
         panic!("first fetch did not publish");
     };
-    let artifact_path = mmap_v2_path_for_sdk_key(MMAP_GENERATION_SDK_KEY);
+    let artifact_path = mmap_v2_path_for_sdk_key(&key);
     #[cfg(unix)]
     let first_inode = fs::metadata(&artifact_path).unwrap().ino();
 
     let second = InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
-        MMAP_GENERATION_SDK_KEY,
+        &key,
         &specs_url,
         Some(&first_cursor),
     )
@@ -372,7 +292,7 @@ async fn conditional_fetch_publishes_body_generations_despite_stale_headers() {
     assert_ne!(second_inode, first_inode);
 
     let third = InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
-        MMAP_GENERATION_SDK_KEY,
+        &key,
         &specs_url,
         Some(&second_cursor),
     )
@@ -387,6 +307,7 @@ async fn conditional_fetch_publishes_body_generations_despite_stale_headers() {
     );
     #[cfg(unix)]
     assert_ne!(fs::metadata(&artifact_path).unwrap().ino(), second_inode);
+    remove_mmap_artifacts(&key);
 }
 
 #[tokio::test]
@@ -844,9 +765,12 @@ rusty_fork_test! {
                 let specs_url = format!("{}/v2/download_config_specs", server.uri());
                 let first_url = specs_url.clone();
                 let first_previous = previous.clone();
+                let key = format!("concurrent-same-key-{}", uuid::Uuid::new_v4());
+                let first_key = key.clone();
+                let second_key = key.clone();
                 let first = tokio::spawn(async move {
                     InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
-                        MMAP_CONCURRENT_SAME_KEY,
+                        &first_key,
                         &first_url,
                         Some(&first_previous),
                     )
@@ -854,7 +778,7 @@ rusty_fork_test! {
                 });
                 let second = tokio::spawn(async move {
                     InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
-                        MMAP_CONCURRENT_SAME_KEY,
+                        &second_key,
                         &specs_url,
                         Some(&previous),
                     )
@@ -869,7 +793,7 @@ rusty_fork_test! {
                 published_lcuts.sort_unstable();
                 assert_eq!(published_lcuts, [101, 102]);
 
-                let v2_path = mmap_v2_path_for_sdk_key(MMAP_CONCURRENT_SAME_KEY);
+                let v2_path = mmap_v2_path_for_sdk_key(&key);
                 let v2_file = File::open(v2_path).unwrap();
                 let v2_mmap = unsafe { Mmap::map(&v2_file).unwrap() };
                 let archived =
@@ -882,6 +806,8 @@ rusty_fork_test! {
                 ));
                 assert!(archived.feature_gates.get(&newest_hash).is_some());
                 assert!(archived.feature_gates.get(&stale_hash).is_none());
+                drop((v2_mmap, v2_file));
+                remove_mmap_artifacts(&key);
             });
     }
 
@@ -1164,32 +1090,11 @@ async fn uid_10001_can_preload_artifact_written_by_uid_1000() {
 
     assert!(run_as("writer", 1000).success());
 
-    let v1_artifact_path = shared_mount
-        .path()
-        .join("statsig-interned-store")
-        .join(format!(
-            "{}_v1_interned_store.mmap",
-            hashing::djb2(MMAP_CROSS_UID_SDK_KEY)
-        ));
-    assert!(!v1_artifact_path.exists());
-    let v2_artifact_path = shared_mount
-        .path()
-        .join("statsig-interned-store")
-        .join(format!(
-            "{}_v{}_interned_store.mmap",
-            hashing::djb2(MMAP_CROSS_UID_SDK_KEY),
-            MmapDataV2::FORMAT_VERSION,
-        ));
+    let (manifest_path, v2_artifact_path) =
+        committed_mmap_paths(MMAP_CROSS_UID_SDK_KEY, Some(shared_mount.path()));
     let v2_metadata = fs::metadata(&v2_artifact_path).unwrap();
     assert_eq!(v2_metadata.uid(), 1000);
     assert_eq!(v2_metadata.permissions().mode() & 0o777, 0o644);
-    let manifest_path = shared_mount
-        .path()
-        .join("statsig-interned-store")
-        .join(format!(
-            "{}_interned_store_manifest.json",
-            hashing::djb2(MMAP_CROSS_UID_SDK_KEY)
-        ));
     let manifest_metadata = fs::metadata(&manifest_path).unwrap();
     assert_eq!(manifest_metadata.uid(), 1000);
     assert_eq!(manifest_metadata.permissions().mode() & 0o777, 0o644);
@@ -1214,26 +1119,19 @@ fn mmap_paths_are_scoped_by_sdk_key() {
 }
 
 #[test]
-fn inspect_mmap_artifact_ignores_retired_v1_artifacts() {
-    let sdk_key = "interned-store-inspect-retired-v1";
+fn inspect_mmap_artifact_reports_missing_publication() {
+    let sdk_key = "interned-store-inspect-missing";
     remove_mmap_artifacts(sdk_key);
-    let retired_path = std::env::temp_dir()
-        .join("statsig-interned-store")
-        .join(format!("{}_v1_interned_store.mmap", hashing::djb2(sdk_key)));
-    fs::create_dir_all(retired_path.parent().unwrap()).unwrap();
-    fs::write(&retired_path, b"retired artifact is ignored").unwrap();
 
     let missing = InternedStore::inspect_mmap_artifact(sdk_key).unwrap();
     assert_eq!(missing.state, MmapArtifactState::Missing);
     assert_eq!(missing.state.as_str(), "missing");
     assert_eq!(missing.format_version, None);
-    assert_eq!(missing.v1_bytes, None);
     assert_eq!(missing.v2_bytes, None);
     assert_eq!(missing.manifest_bytes, None);
     assert_eq!(missing.total_linked_bytes, 0);
     assert_eq!(missing.linked_file_count, 0);
     assert_eq!(missing.newest_linked_modified_unix_seconds, None);
-    fs::remove_file(retired_path).unwrap();
 }
 
 #[test]
@@ -1252,7 +1150,6 @@ fn inspect_mmap_artifact_reports_committed_and_incomplete_v2() {
     assert_eq!(committed.state, MmapArtifactState::CommittedV2);
     assert_eq!(committed.state.as_str(), "committed_v2");
     assert_eq!(committed.format_version, Some(MmapDataV2::FORMAT_VERSION));
-    assert_eq!(committed.v1_bytes, None);
     assert_eq!(committed.v2_bytes, Some(v2_bytes));
     assert_eq!(committed.manifest_bytes, Some(manifest_bytes));
     assert_eq!(committed.total_linked_bytes, v2_bytes + manifest_bytes);
@@ -1296,7 +1193,6 @@ fn inspect_mmap_artifact_reports_invalid_manifest() {
     assert_eq!(invalid.state, MmapArtifactState::Invalid);
     assert_eq!(invalid.state.as_str(), "invalid");
     assert_eq!(invalid.format_version, None);
-    assert_eq!(invalid.v1_bytes, None);
     assert_eq!(invalid.v2_bytes, Some(fs::metadata(v2_path).unwrap().len()));
     assert_eq!(
         invalid.manifest_bytes,
@@ -1324,10 +1220,10 @@ fn inspect_mmap_artifact_rejects_an_oversized_manifest() {
     assert_eq!(snapshot.manifest_bytes, Some(64 * 1024 + 1));
 }
 
-#[test]
-fn sdk_key_write_lock_rejects_a_second_file_handle() {
+#[tokio::test]
+async fn sdk_key_write_lock_rejects_a_second_file_handle() {
     let path = mmap_lock_path_for_sdk_key("interned-store-file-lock");
-    let first = acquire_mmap_write_lock_for_test(&path).unwrap();
+    let first = acquire_mmap_write_lock_for_test(&path).await.unwrap();
     let second = fs::OpenOptions::new()
         .read(true)
         .write(true)

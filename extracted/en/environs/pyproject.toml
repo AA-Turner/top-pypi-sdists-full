@@ -1,6 +1,6 @@
 [project]
 name = "environs"
-version = "15.2.0"
+version = "15.3.0"
 description = "simplified environment variable parsing"
 readme = "README.md"
 license = "MIT"
@@ -9,17 +9,16 @@ classifiers = [
   "Intended Audience :: Developers",
   "Natural Language :: English",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "python-dotenv",
   "marshmallow>=4.0.0",
-  "typing-extensions; python_version < '3.11'",
 ]
 
 [project.urls]
@@ -37,7 +36,6 @@ mypy = ["mypy"]
 tests = [
   { include-group = "django" },
   "pytest",
-  "backports.strenum; python_version < '3.11'",
 ]
 dev = [
   { include-group = "tests" },
@@ -48,7 +46,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["flit_core<4"]
+requires = ["flit_core<5"]
 build-backend = "flit_core.buildapi"
 
 [tool.flit.sdist]

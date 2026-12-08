@@ -103,8 +103,9 @@ def mirror_receipt(
 ) -> tuple[str, bool] | None:
     """The mirror's kernel-wants receipt as one line and whether it is absent; None off a mirror.
 
-    A list is marked under the sha256 of its sorted lines, so a receipt names this list's mark
-    only when one build marked exactly this list.
+    A builder marks the module directories of its list under the sha256 of their sorted lines;
+    the receipt gives each mark's ``ids``, the same digest over the entry IDs, which is what
+    names this list's mark (a mirror older than that names it only by a mark of bare IDs).
     """
     status = os.path.join(os.path.dirname(os.path.normpath(root)), _MIRROR_STATUS)
     if not os.path.isdir(status):
@@ -133,7 +134,7 @@ def mirror_receipt(
         f"{data.get('resolved')}/{data.get('requested')} IDs resolved"
     )
     for mark in data.get("marks") or []:
-        if isinstance(mark, dict) and mark.get("name") == name:
+        if isinstance(mark, dict) and name in (mark.get("ids"), mark.get("name")):
             return (
                 f"{line}; this list's mark {name[:12]}: {mark.get('resolved')}/"
                 f"{mark.get('requested')} resolved, done={mark.get('done')}",

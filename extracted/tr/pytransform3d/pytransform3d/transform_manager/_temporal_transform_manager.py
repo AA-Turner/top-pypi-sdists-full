@@ -1,8 +1,13 @@
 """Temporal transform manager."""
 
+from __future__ import annotations
+
 import abc
+from itertools import pairwise
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 
 from ._transform_graph_base import TransformGraphBase
 from ..batch_rotations import norm_vectors
@@ -17,6 +22,10 @@ from ..trajectories import (
 from ..transformations import check_transform
 
 
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Hashable
+
+
 class TimeVaryingTransform(abc.ABC):
     """Time-varying rigid transformation.
 
@@ -27,7 +36,7 @@ class TimeVaryingTransform(abc.ABC):
     """
 
     @abc.abstractmethod
-    def as_matrix(self, query_time):
+    def as_matrix(self, query_time: float | np.ndarray) -> np.ndarray:
         """Get transformation matrix at given time.
 
         Parameters
@@ -42,7 +51,7 @@ class TimeVaryingTransform(abc.ABC):
         """
 
     @abc.abstractmethod
-    def check_transforms(self):
+    def check_transforms(self) -> TimeVaryingTransform:
         """Checks all transformations.
 
         Returns
@@ -61,13 +70,15 @@ class StaticTransform(TimeVaryingTransform):
         Homogeneous transformation matrix.
     """
 
-    def __init__(self, A2B):
+    _A2B: npt.ArrayLike
+
+    def __init__(self, A2B: npt.ArrayLike):
         self._A2B = A2B
 
-    def as_matrix(self, query_time):
+    def as_matrix(self, query_time: float | np.ndarray) -> np.ndarray:
         return self._A2B
 
-    def check_transforms(self):
+    def check_transforms(self) -> StaticTransform:
         self._A2B = check_transform(self._A2B)
         return self
 
@@ -95,7 +106,18 @@ class NumpyTimeseriesTransform(TimeVaryingTransform):
         ValueError when the query time is out of range.
     """
 
-    def __init__(self, time, pqs, time_clipping=False):
+    time: np.ndarray
+    _pqs: np.ndarray
+    time_clipping: bool
+    _min_time: float
+    _max_time: float
+
+    def __init__(
+        self,
+        time: npt.ArrayLike,
+        pqs: npt.ArrayLike,
+        time_clipping: bool = False,
+    ):
         self.time = np.asarray(time)
         self._pqs = np.asarray(pqs)
         self.time_clipping = time_clipping
@@ -114,7 +136,7 @@ class NumpyTimeseriesTransform(TimeVaryingTransform):
         self._min_time = min(self.time)
         self._max_time = max(self.time)
 
-    def as_matrix(self, query_time):
+    def as_matrix(self, query_time: float | np.ndarray) -> np.ndarray:
         """Get transformation matrix at given time.
 
         Parameters
@@ -133,11 +155,13 @@ class NumpyTimeseriesTransform(TimeVaryingTransform):
         output_shape = list(query_time.shape) + [4, 4]
         return transforms.reshape(*output_shape)
 
-    def check_transforms(self):
+    def check_transforms(self) -> NumpyTimeseriesTransform:
         self._pqs[:, 3:] = norm_vectors(self._pqs[:, 3:])
         return self
 
-    def _interpolate_pq_using_sclerp(self, query_time_arr):
+    def _interpolate_pq_using_sclerp(
+        self, query_time_arr: float | np.ndarray
+    ) -> np.ndarray:
         # identify the index of the preceding sample
         idxs_timestep_earlier_wrt_query_time = (
             np.searchsorted(self.time, query_time_arr, side="right") - 1
@@ -157,8 +181,8 @@ class NumpyTimeseriesTransform(TimeVaryingTransform):
             indices = np.where(out_of_range)[0]
             times = query_time_arr[indices]
             raise ValueError(
-                "Query time at indices %s, time(s): %s is/are out of range of "
-                "time series." % (indices, times)
+                f"Query time at indices {indices}, time(s): {times} is/are "
+                "out of range of time series."
             )
 
         # At the final timestamp, both samples refer to the final pose.
@@ -217,30 +241,38 @@ class TemporalTransformManager(TransformGraphBase):
         which might significantly slow down some operations.
     """
 
-    def __init__(self, strict_check=True, check=True):
-        super(TemporalTransformManager, self).__init__(strict_check, check)
+    _transforms: dict[tuple[Hashable, Hashable], TimeVaryingTransform]
+    _current_time: float | np.ndarray
+
+    def __init__(self, strict_check: bool = True, check: bool = True):
+        super().__init__(strict_check, check)
         self._transforms = {}
         self._current_time = np.array([0.0])
 
     @property
-    def current_time(self):
+    def current_time(self) -> float | np.ndarray:
         """Current time at which we evaluate transformations."""
         return self._current_time
 
     @current_time.setter
-    def current_time(self, time):
+    def current_time(self, time: float | np.ndarray):
         """Set current time at which we evaluate transformations."""
         self._current_time = time
 
     @property
-    def transforms(self):
+    def transforms(self) -> dict[tuple[Hashable, Hashable], np.ndarray]:
         """Rigid transformations between nodes."""
         return {
             transform_key: transform.as_matrix(self.current_time)
             for transform_key, transform in self._transforms.items()
         }
 
-    def get_transform_at_time(self, from_frame, to_frame, time):
+    def get_transform_at_time(
+        self,
+        from_frame: Hashable,
+        to_frame: Hashable,
+        time: float | npt.ArrayLike,
+    ) -> np.ndarray:
         """Request a transformation at a given time.
 
         Parameters
@@ -277,7 +309,9 @@ class TemporalTransformManager(TransformGraphBase):
             # Revert internal state even if evaluating the transform fails.
             self.current_time = previous_time
 
-    def get_transform(self, from_frame, to_frame):
+    def get_transform(
+        self, from_frame: Hashable, to_frame: Hashable
+    ) -> np.ndarray:
         """Request a transformation.
 
         The internal current_time will be used for time based transformations.
@@ -306,9 +340,9 @@ class TemporalTransformManager(TransformGraphBase):
         """
         if self.check:
             if from_frame not in self.nodes:
-                raise KeyError("Unknown frame '%s'" % from_frame)
+                raise KeyError(f"Unknown frame '{from_frame}'")
             if to_frame not in self.nodes:
-                raise KeyError("Unknown frame '%s'" % to_frame)
+                raise KeyError(f"Unknown frame '{to_frame}'")
 
         if self._transform_available((from_frame, to_frame)):
             return self._get_transform((from_frame, to_frame))
@@ -322,31 +356,35 @@ class TemporalTransformManager(TransformGraphBase):
         j = self.nodes.index(to_frame)
         if not np.isfinite(self.dist[i, j]):
             raise KeyError(
-                "Cannot compute path from frame '%s' to frame '%s'."
-                % (from_frame, to_frame)
+                f"Cannot compute path from frame '{from_frame}' to frame "
+                f"'{to_frame}'."
             )
 
         path = self._shortest_path(i, j)
         return self._path_transform(path)
 
-    def _transform_available(self, key):
+    def _transform_available(self, key: tuple[Hashable, Hashable]) -> bool:
         return key in self._transforms
 
-    def _set_transform(self, key, A2B):
+    def _set_transform(
+        self, key: tuple[Hashable, Hashable], A2B: TimeVaryingTransform
+    ):
         self._transforms[key] = A2B
 
-    def _get_transform(self, key):
+    def _get_transform(self, key: tuple[Hashable, Hashable]) -> Any:
         return self._transforms[key].as_matrix(self._current_time)
 
-    def _del_transform(self, key):
+    def _del_transform(self, key: tuple[Hashable, Hashable]):
         del self._transforms[key]
 
-    def _check_transform(self, A2B):
+    def _check_transform(
+        self, A2B: TimeVaryingTransform
+    ) -> TimeVaryingTransform:
         return A2B.check_transforms()
 
     def _path_transform(self, path):
         """Convert sequence of node names to rigid transformation."""
         A2B = np.eye(4)
-        for from_f, to_f in zip(path[:-1], path[1:]):
+        for from_f, to_f in pairwise(path):
             A2B = concat_dynamic(A2B, self.get_transform(from_f, to_f))
         return A2B

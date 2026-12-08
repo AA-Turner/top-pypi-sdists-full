@@ -41,6 +41,7 @@ class LogCreateToolExecutionParams(TypedDict, total=False):
     cursor: NotRequired[str | None]
     filters: NotRequired[Iterable[FilterVariant0 | FilterVariant1]]
     time_range: NotRequired[TimeRange]
+    order_direction: NotRequired[Literal["asc", "desc"]]
 
 
 __all__ = [

@@ -53,7 +53,7 @@ class RawSelectOptionsClient:
             The display label of the option.
 
         slug : str
-            The API slug stored as the option value.
+            The API slug stored as the option value. May contain only letters, numbers, and underscores.
 
         ai_description : typing.Optional[str]
             The AI description used to help AI-enabled fields select this option.
@@ -315,7 +315,7 @@ class RawSelectOptionsClient:
             A replacement display label.
 
         slug : typing.Optional[str]
-            A replacement API slug. Existing object values and persisted filters are migrated to this slug.
+            A replacement API slug. New slugs may contain only letters, numbers, and underscores. Existing object values and persisted filters are migrated to this slug.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -455,7 +455,7 @@ class AsyncRawSelectOptionsClient:
             The display label of the option.
 
         slug : str
-            The API slug stored as the option value.
+            The API slug stored as the option value. May contain only letters, numbers, and underscores.
 
         ai_description : typing.Optional[str]
             The AI description used to help AI-enabled fields select this option.
@@ -717,7 +717,7 @@ class AsyncRawSelectOptionsClient:
             A replacement display label.
 
         slug : typing.Optional[str]
-            A replacement API slug. Existing object values and persisted filters are migrated to this slug.
+            A replacement API slug. New slugs may contain only letters, numbers, and underscores. Existing object values and persisted filters are migrated to this slug.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

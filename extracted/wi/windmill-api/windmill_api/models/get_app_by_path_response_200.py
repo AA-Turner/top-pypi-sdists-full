@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.get_app_by_path_response_200_draft import GetAppByPathResponse200Draft
     from ..models.get_app_by_path_response_200_extra_perms import GetAppByPathResponse200ExtraPerms
+    from ..models.get_app_by_path_response_200_icon import GetAppByPathResponse200Icon
     from ..models.get_app_by_path_response_200_other_drafts_users_item import (
         GetAppByPathResponse200OtherDraftsUsersItem,
     )
@@ -40,6 +41,13 @@ class GetAppByPathResponse200:
         custom_path (Union[Unset, str]):
         bundle_secret (Union[Unset, str]):
         labels (Union[Unset, List[str]]):
+        icon (Union[Unset, GetAppByPathResponse200Icon]): The icon an app's author picks: a Lucide icon on a color, or
+            an uploaded image.
+            An image carries `src` where the image itself is sent or read whole (create, update,
+            the full get) and `hash` where it is not (the app list, the lite get): the image is
+            then at `/apps/icon/{path}?v={hash}`. An update may name an image by `hash` alone to
+            set the image the app stores under it: setting a Lucide icon keeps the stored image,
+            and removing the icon (`null`) deletes it.
         draft_saved_at (Union[Unset, datetime.datetime]):
         draft_base (Union[Unset, str]): The deployed version the draft forked from, as text whatever the
             kind (script hash, flow version id, app version id). Compare to the
@@ -71,6 +79,7 @@ class GetAppByPathResponse200:
     custom_path: Union[Unset, str] = UNSET
     bundle_secret: Union[Unset, str] = UNSET
     labels: Union[Unset, List[str]] = UNSET
+    icon: Union[Unset, "GetAppByPathResponse200Icon"] = UNSET
     draft_saved_at: Union[Unset, datetime.datetime] = UNSET
     draft_base: Union[Unset, str] = UNSET
     no_deployed: Union[Unset, bool] = UNSET
@@ -102,6 +111,10 @@ class GetAppByPathResponse200:
         labels: Union[Unset, List[str]] = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels
+
+        icon: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict()
 
         draft_saved_at: Union[Unset, str] = UNSET
         if not isinstance(self.draft_saved_at, Unset):
@@ -146,6 +159,8 @@ class GetAppByPathResponse200:
             field_dict["bundle_secret"] = bundle_secret
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if icon is not UNSET:
+            field_dict["icon"] = icon
         if draft_saved_at is not UNSET:
             field_dict["draft_saved_at"] = draft_saved_at
         if draft_base is not UNSET:
@@ -163,6 +178,7 @@ class GetAppByPathResponse200:
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.get_app_by_path_response_200_draft import GetAppByPathResponse200Draft
         from ..models.get_app_by_path_response_200_extra_perms import GetAppByPathResponse200ExtraPerms
+        from ..models.get_app_by_path_response_200_icon import GetAppByPathResponse200Icon
         from ..models.get_app_by_path_response_200_other_drafts_users_item import (
             GetAppByPathResponse200OtherDraftsUsersItem,
         )
@@ -200,6 +216,13 @@ class GetAppByPathResponse200:
         bundle_secret = d.pop("bundle_secret", UNSET)
 
         labels = cast(List[str], d.pop("labels", UNSET))
+
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, GetAppByPathResponse200Icon]
+        if isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = GetAppByPathResponse200Icon.from_dict(_icon)
 
         _draft_saved_at = d.pop("draft_saved_at", UNSET)
         draft_saved_at: Union[Unset, datetime.datetime]
@@ -245,6 +268,7 @@ class GetAppByPathResponse200:
             custom_path=custom_path,
             bundle_secret=bundle_secret,
             labels=labels,
+            icon=icon,
             draft_saved_at=draft_saved_at,
             draft_base=draft_base,
             no_deployed=no_deployed,

@@ -1,0 +1,100 @@
+"""
+Accessors for `render_reactable`, backed by shinywidgets' reactable state bridge.
+
+reactable-py's widget never calls `model.send()` itself, but its JavaScript
+bundle exports R reactable's state API (`getState`/`onStateChange`), keyed by
+the table's `elementId` prop (which `render_reactable` defaults to a unique
+value when the user didn't set one). Every accessor attaches at render (the
+shinywidgets norm): the bridge in `js/src/reactable.ts` subscribes to that
+API and forwards a pruned table state (page, sort, filters, search,
+selection) as custom messages. The frontend's `getState` reports the full
+current state on bind, so the attach also seeds the accessor -- a sort or
+selection made before the first read is reflected in it.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from ._accessors import AccessorSpec, Attach, Emit
+
+# Sent when an accessor attaches; the JS bridge binds once per model.
+BIND_MESSAGE = {"shinywidgets": "bind-reactable"}
+
+
+def unreported(raw: object) -> bool:
+    """No state has arrived from the browser yet (it seeds right after binding)."""
+    return raw is None
+
+
+_USE_NATIVE = object()
+
+
+def state_attach(key: str, none_as: object = _USE_NATIVE) -> Attach:
+    """
+    Attach for one slice of the table state.
+
+    The bridge always reports the full pruned state, so every accessor shares
+    a single subscription; each emits only its `key` slice. `none_as`
+    replaces a null value (an accessor must never emit None: the helper
+    reads that as "not reported yet"), e.g. the empty search box reports
+    "".
+    """
+
+    def attach(widget: Any, emit: Emit) -> Callable[[], None]:
+        # ipywidgets swallows exceptions raised here, so this must not raise.
+        def on_msg(_widget: object, content: object, _buffers: object) -> None:
+            if (
+                not isinstance(content, dict)
+                or content.get("shinywidgets") != "reactable-state"
+            ):
+                return
+            state = content.get("state")
+            if isinstance(state, dict) and key in state:
+                value = state[key]
+                if value is None and none_as is not _USE_NATIVE:
+                    value = none_as
+                emit(value)
+
+        widget.on_msg(on_msg)
+        # Idempotent on the JS side, so several accessors may each send it.
+        widget.send(dict(BIND_MESSAGE))
+        return lambda: widget.on_msg(on_msg, remove=True)
+
+    return attach
+
+
+SELECTED = AccessorSpec(
+    name="selected",
+    kind="state",
+    attach=state_attach("selected"),
+    not_ready=unreported,
+)
+PAGE = AccessorSpec(
+    name="page",
+    kind="state",
+    attach=state_attach("page"),
+    not_ready=unreported,
+)
+SORTED = AccessorSpec(
+    name="sorted",
+    kind="state",
+    attach=state_attach("sorted"),
+    not_ready=unreported,
+)
+FILTERED = AccessorSpec(
+    name="filtered",
+    kind="state",
+    attach=state_attach("filters"),
+    rate_policy="debounce",
+    not_ready=unreported,
+)
+SEARCH = AccessorSpec(
+    name="search",
+    kind="state",
+    attach=state_attach("searchValue", none_as=""),
+    rate_policy="debounce",
+    not_ready=unreported,
+)
+
+REACTABLE_ACCESSORS = (SELECTED, PAGE, SORTED, FILTERED, SEARCH)

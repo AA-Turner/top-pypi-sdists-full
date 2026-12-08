@@ -58,6 +58,7 @@ def construct_uncountable_client(
     *,
     request_context: RequestContext | None = None,
     headers: dict[str, str] | None = None,
+    read_attempt_timeout_secs: int | None = None,
 ) -> Client:
     extra_headers = {}
     allow_insecure_tls = False
@@ -75,6 +76,7 @@ def construct_uncountable_client(
             extra_headers=extra_headers,
             logger=logger,
             request_context=request_context,
+            read_attempt_timeout_secs=read_attempt_timeout_secs,
         ),
         app_base_url=profile_meta.app_base_url,
     )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fido2
-Version: 2.2.1
+Version: 2.3.0
 Summary: FIDO2/WebAuthn library for implementing clients and servers.
 License: Copyright (c) 2018 Yubico AB
          All rights reserved.
@@ -34,7 +34,7 @@ License-File: COPYING.MPLv2
 Keywords: fido2,webauthn,ctap,u2f
 Author: Dain Nilsson
 Author-email: <dain@yubico.com>
-Requires-Python: >=3.10, <4
+Requires-Python: >=3.11, <4
 Classifier: License :: OSI Approved :: BSD License
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)
@@ -48,7 +48,7 @@ Classifier: Topic :: Internet
 Classifier: Topic :: Security :: Cryptography
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: pcsc
-Requires-Dist: cryptography (>=2.6,!=35,<52)
+Requires-Dist: cryptography (>=40,<54)
 Requires-Dist: pyscard (>=1.9,<3) ; extra == "pcsc"
 Project-URL: Homepage, https://github.com/Yubico/python-fido2
 Description-Content-Type: text/plain
@@ -100,7 +100,7 @@ or the _COPYING.MPLv2_ file for the full license text.
 
 
 === Requirements
-fido2 is compatible with Python 3.10 and later, and is tested on Windows, MacOS,
+fido2 is compatible with Python 3.11 and later, and is tested on Windows, MacOS,
 and Linux. Support for OpenBSD, FreeBSD, and NetBSD is provided as-is and
 relies on community contributions.
 
@@ -145,6 +145,11 @@ to /etc/devd.conf, which can be automated by installing security/u2f-devd:
 This project depends on Cryptography. For instructions on installing this
 dependency, see https://cryptography.io/en/latest/installation/.
 
+Experimental ARKG functionality requires cryptography 45 or later and is not
+part of the stable API. Other functionality remains available with the library's
+declared minimum version. Applications using ARKG should explicitly declare
+`cryptography>=45` alongside `fido2`.
+
 NFC support is optionally available via PC/SC, using the pyscard library. For
 instructions on installing this dependency, see
 https://github.com/LudovicRousseau/pyscard/blob/master/INSTALL.md.
@@ -166,5 +171,4 @@ As a safety precaution, the tests will only run on a device that is in a newly r
 state, as far as the test runner can tell.
 
   uv run pytest
-
 

@@ -74,6 +74,16 @@ class ParserException(ParseException):
     """
 
 
+class ParserLimitError(ParserException):
+    """A document safety limit was reached (see :class:`pdfreader.SafetyLimits`).
+
+    ``context["resource"]`` names the limit (``"max_objects"``,
+    ``"max_xref_sections"``) and ``recovery_action`` says how to raise it. The
+    parser never recovers from it: the file is either too large for the limit
+    or built to exhaust it.
+    """
+
+
 class TokenNotFound(ParserException):
     """A required PDF token was not found.
 
@@ -174,3 +184,17 @@ class ImageConversionError(ExtractionException):
     components. It remains a ``ValueError`` through
     :class:`ExtractionException`.
     """
+
+
+class AttachmentError(ExtractionException):
+    """The data of an embedded file cannot be read.
+
+    Raised by :meth:`pdfreader.attachments.Attachment.read` for a file
+    specification without embedded data (for example an external reference) or
+    with a stream that cannot be decoded. It remains a ``ValueError`` through
+    :class:`ExtractionException`.
+    """
+
+
+class AttachmentLimitError(AttachmentError):
+    """An embedded file is larger, once decoded, than the ``max_bytes`` asked for."""

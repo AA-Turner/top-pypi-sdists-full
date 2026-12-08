@@ -50,6 +50,13 @@ user hit (:data:`IMPACT_LOCATION_PCT`, :data:`IMPACT_FACE`;
 :mod:`autoware_carla_scenario.impact` measures them).  Like the weaving, they
 read the run so far, from the frames the replay hands this module.
 
+Five more read the ego's stack's localization estimate against where the
+ego really was at the estimate's stamp (:data:`LOCALIZATION_METRICS`): how
+far off it is (:data:`LOCALIZATION_ERROR_M`), across and along the ego's
+heading, in heading, and how old it is.  Like the weight, the replay of a
+run's frames publishes them, from the estimates the run recorded
+(:mod:`autoware_carla_scenario.ego_localization`).
+
 Fourteen read the criticality of the frame with TU Munich's CommonRoad tools:
 eleven CriMe measures (:data:`CRIME_TTC_S`, :data:`CRIME_HW_M`,
 :data:`CRIME_BTN`, :data:`CRIME_TTR_S`, ...), the area the ego can still reach by CommonRoad-Reach
@@ -127,6 +134,12 @@ __all__ = [
     "IMPACT_SPEED_KMH",
     "IMPORTANCE_SAMPLING_WEIGHT",
     "LATERAL_REVERSALS",
+    "LOCALIZATION_AGE_S",
+    "LOCALIZATION_ERROR_M",
+    "LOCALIZATION_LATERAL_ERROR_M",
+    "LOCALIZATION_LONGITUDINAL_ERROR_M",
+    "LOCALIZATION_METRICS",
+    "LOCALIZATION_YAW_ERROR_DEG",
     "LATERAL_WOBBLE_M",
     "MIN_DISTANCE_TO_LANE_BOUNDARY_M",
     "MIN_DISTANCE_TO_OBSTACLE_M",
@@ -205,6 +218,29 @@ IMPACT_LOCATION_PCT = "impact_location_pct"
 #: :data:`IMPACT_FACE_REAR`, :data:`IMPACT_FACE_LEFT` or
 #: :data:`IMPACT_FACE_RIGHT`; nothing until it hits a road user.
 IMPACT_FACE = "impact_face"
+#: m: how far the ego's stack's localization estimate puts its ``base_link``
+#: from where it was at the estimate's stamp, horizontally; nothing without
+#: an estimate (docs/metrics.md, "Localization").
+LOCALIZATION_ERROR_M = "localization_error_m"
+#: m: the part of :data:`LOCALIZATION_ERROR_M` across the ego's heading.
+LOCALIZATION_LATERAL_ERROR_M = "localization_lateral_error_m"
+#: m: the part of :data:`LOCALIZATION_ERROR_M` along the ego's heading.
+LOCALIZATION_LONGITUDINAL_ERROR_M = "localization_longitudinal_error_m"
+#: deg: how far the estimated heading is from the ego's at the stamp.
+LOCALIZATION_YAW_ERROR_DEG = "localization_yaw_error_deg"
+#: s: how old the newest estimate is in the frame: the frame's simulated time
+#: less the estimate's stamp.  A stack whose localization stalls reads it
+#: growing.
+LOCALIZATION_AGE_S = "localization_age_s"
+#: The localization metrics, read from the estimates a run recorded once it
+#: is over (:mod:`autoware_carla_scenario.metric_batch`).
+LOCALIZATION_METRICS: tuple[str, str, str, str, str] = (
+    LOCALIZATION_ERROR_M,
+    LOCALIZATION_LATERAL_ERROR_M,
+    LOCALIZATION_LONGITUDINAL_ERROR_M,
+    LOCALIZATION_YAW_ERROR_DEG,
+    LOCALIZATION_AGE_S,
+)
 #: What :data:`IMPACT_FACE` reads for a hit on the ego's front.
 IMPACT_FACE_FRONT = 1.0
 #: ... on its rear.
@@ -534,8 +570,9 @@ class _Cache:
 _CACHE = _Cache()
 
 
-def _hold(world: "carla.World") -> None:
-    """Make *world* the one the cache holds, dropping another's."""
+def _hold(world: Optional["carla.World"]) -> None:
+    """Make *world* the one the cache holds, dropping another's (``None``
+    holds none)."""
     held = _CACHE.world
     if held is None or held is not world:
         _CACHE.world = world
@@ -816,7 +853,8 @@ def _collision_at_fault(world: "carla.World") -> Optional[float]:
 
 
 #: The importance-sampling weight of the frame read, which the replay of a
-#: run's frames publishes every frame (:func:`set_importance_sampling_weight`);
+#: run's frames publishes every frame (:func:`set_importance_sampling_weight`),
+#: and the localization metrics' values, which it publishes under their keys;
 #: None outside one.  Published rather than read off the scenario, which this
 #: module, imported by everything that reads a metric, cannot import.
 _RUN: dict[str, Optional[float]] = {"weight": None}
@@ -832,6 +870,35 @@ def set_importance_sampling_weight(weight: Optional[float]) -> None:
 def _importance_sampling_weight(world: "carla.World") -> Optional[float]:
     """The weight of the frame read, or None outside a replay."""
     return _RUN["weight"]
+
+
+# The localization metrics read the frame's values the replay publishes into
+# _RUN under their keys (metric_batch), as the weight is; None outside one.
+
+
+def _published(key: str) -> Optional[float]:
+    """The value the replay published under *key*, or None."""
+    return _RUN.get(key)
+
+
+def _localization_error_m(world: "carla.World") -> Optional[float]:
+    return _published(LOCALIZATION_ERROR_M)
+
+
+def _localization_lateral_error_m(world: "carla.World") -> Optional[float]:
+    return _published(LOCALIZATION_LATERAL_ERROR_M)
+
+
+def _localization_longitudinal_error_m(world: "carla.World") -> Optional[float]:
+    return _published(LOCALIZATION_LONGITUDINAL_ERROR_M)
+
+
+def _localization_yaw_error_deg(world: "carla.World") -> Optional[float]:
+    return _published(LOCALIZATION_YAW_ERROR_DEG)
+
+
+def _localization_age_s(world: "carla.World") -> Optional[float]:
+    return _published(LOCALIZATION_AGE_S)
 
 
 class _Reversals:
@@ -1246,7 +1313,6 @@ def _before(
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
     span = -1.0
     earlier: Optional[_Before] = None
@@ -1335,7 +1401,6 @@ def _measure_from(
     velocities = (_velocity(ego), _velocity(actor))
     swept: Optional[tuple[Box, Box]] = None
     if before is not None:
-        # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
         pre: _Before = before
         key = int(actor.id)
         if key in pre.others:
@@ -1360,7 +1425,6 @@ def _impact_in(
     on_frame = frame.ego
     if on_frame is None or not frame.has_ego:
         return None
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     ego: "carla.Actor" = on_frame
     best: Optional[_Found] = None
     best_face = math.inf
@@ -1398,8 +1462,6 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
     tracked = _tracked(world)
     if tracked is None:
         return None
-    # Annotated, so Codon unwraps the Optional before it is assigned through
-    # (docs/typecheck.md).
     motion: _Motion = tracked
     if motion.impact is None and motion.impact_looked_at != motion.at:
         motion.impact_looked_at = motion.at
@@ -1410,7 +1472,6 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
                 frame, motion.max_speed_mps, motion.at, motion.before
             )
         else:
-            # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
             impact: _Found = found
             motion.impact = impact.impact
             motion.impact_max_speed_mps = impact.max_speed_mps
@@ -1433,7 +1494,6 @@ def _impact_speed_kmh(world: "carla.World") -> Optional[float]:
         return None
     if impact is None:
         return 0.0
-    # Annotated, so Codon unwraps the Optional (docs/typecheck.md).
     found: ImpactMeasurement = impact
     return found.ego_speed_mps * MPS_TO_KMH
 
@@ -2009,6 +2069,52 @@ BUILT_IN_METRICS: dict[str, Metric] = {
             text="The face of the ego hit at its first impact: 1 front, 2 "
             "rear, 3 left, 4 right; unread until it hits a road user",
             aggregation="last",
+        ),
+        Metric(
+            LOCALIZATION_ERROR_M,
+            _localization_error_m,
+            title="Localization error",
+            unit="m",
+            text="How far the ego's stack's localization estimate puts its "
+            "base_link from where it was at the estimate's stamp, "
+            "horizontally; unread without an estimate",
+            aggregation="max",
+        ),
+        Metric(
+            LOCALIZATION_LATERAL_ERROR_M,
+            _localization_lateral_error_m,
+            title="Localization error (lateral)",
+            unit="m",
+            text="The localization error across the ego's heading; unread "
+            "without an estimate",
+            aggregation="max",
+        ),
+        Metric(
+            LOCALIZATION_LONGITUDINAL_ERROR_M,
+            _localization_longitudinal_error_m,
+            title="Localization error (longitudinal)",
+            unit="m",
+            text="The localization error along the ego's heading; unread "
+            "without an estimate",
+            aggregation="max",
+        ),
+        Metric(
+            LOCALIZATION_YAW_ERROR_DEG,
+            _localization_yaw_error_deg,
+            title="Localization error (heading)",
+            unit="deg",
+            text="How far the estimated heading is from the ego's at the "
+            "estimate's stamp; unread without an estimate",
+            aggregation="max",
+        ),
+        Metric(
+            LOCALIZATION_AGE_S,
+            _localization_age_s,
+            title="Localization age",
+            unit="s",
+            text="How old the newest localization estimate is: the frame's "
+            "simulated time less its stamp; unread before the first",
+            aggregation="max",
         ),
         Metric(
             CRIME_TTC_S,

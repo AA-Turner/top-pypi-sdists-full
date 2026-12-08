@@ -37,7 +37,6 @@ from enum import unique
 from typing import Any, Callable, Mapping, Sequence
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
 
 from .attestation import (
     Attestation,
@@ -220,12 +219,8 @@ class MetadataStatement(_JsonDataObject):
     schema: int
     upv: Sequence[Version]
     attestation_types: Sequence[str]
-    user_verification_details: Sequence[Sequence[VerificationMethodDescriptor]] = field(
-        metadata=dict(serialize=lambda xss: [[dict(x) for x in xs] for xs in xss])
-    )
     key_protection: Sequence[str]
     matcher_protection: Sequence[str]
-    attachment_hint: Sequence[str]
     tc_display: Sequence[str]
     attestation_root_certificates: Sequence[bytes] = field(
         metadata=dict(
@@ -254,6 +249,13 @@ class MetadataStatement(_JsonDataObject):
     protocol_family: str | None = None
     authentication_algorithms: Sequence[str] | None = None
     public_key_alg_and_encodings: Sequence[str] | None = None
+    user_verification_details: (
+        Sequence[Sequence[VerificationMethodDescriptor]] | None
+    ) = field(
+        metadata=dict(serialize=lambda xss: [[dict(x) for x in xs] for xs in xss]),
+        default=None,
+    )
+    attachment_hint: Sequence[str] | None = None
     is_key_restricted: bool | None = None
     is_fresh_user_verification_required: bool | None = None
     crypto_strength: int | None = None
@@ -429,7 +431,7 @@ class MdsAttestationVerifier(AttestationVerifier):
         This method does not take the attestation_filter into account.
         """
         for der in certificate_chain:
-            cert = x509.load_der_x509_certificate(der, default_backend())
+            cert = x509.load_der_x509_certificate(der)
             ski = x509.SubjectKeyIdentifier.from_public_key(cert.public_key()).digest
             if ski in self._ski_table:
                 return self._ski_table[ski]
@@ -461,13 +463,11 @@ class MdsAttestationVerifier(AttestationVerifier):
                 return None
 
             issuer = x509.load_der_x509_certificate(
-                attestation_result.trust_path[-1], default_backend()
+                attestation_result.trust_path[-1]
             ).issuer
 
             for root in entry.metadata_statement.attestation_root_certificates:
-                subject = x509.load_der_x509_certificate(
-                    root, default_backend()
-                ).subject
+                subject = x509.load_der_x509_certificate(root).subject
                 if subject == issuer:
                     _last_entry.set(entry)
                     return root
@@ -515,7 +515,7 @@ def parse_blob(blob: bytes, trust_root: bytes | None) -> MetadataBlobPayload:
         verify_x509_chain(chain)
 
         # Verify blob signature using leaf
-        leaf = x509.load_der_x509_certificate(chain[0], default_backend())
+        leaf = x509.load_der_x509_certificate(chain[0])
         public_key = CoseKey.for_name(header["alg"]).from_cryptography_key(
             leaf.public_key()
         )

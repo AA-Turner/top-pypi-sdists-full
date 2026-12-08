@@ -415,8 +415,8 @@ rusty_fork_test! {
         let directory = tempfile::tempdir().unwrap();
         let path_a = directory.path().join("interned-store-multi-a.mmap");
         let path_b = directory.path().join("interned-store-multi-b.mmap");
-        let payload_a = multi_sdk_payload("checksum-a", "salt-a", true);
-        let payload_b = multi_sdk_payload("checksum-b", "salt-b", false);
+        let payload_a = multi_sdk_payload("same-checksum", "salt-a", true);
+        let payload_b = multi_sdk_payload("same-checksum", "salt-b", false);
 
         write_mmap_v2_for_test(&payload_a, &path_a).unwrap();
         write_mmap_v2_for_test(&payload_b, &path_b).unwrap();
@@ -1633,6 +1633,25 @@ rusty_fork_test! {
         let copied_live_spec = next.feature_gates.get(&live).unwrap();
         assert!(copied_live_spec.is_mmap());
         assert_eq!(copied_live_spec.session_update_mode(), Some("live"));
+    }
+
+    #[test]
+    fn empty_checksum_requires_matching_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("empty-checksum.mmap");
+        let payload = multi_sdk_payload("", "original", true);
+        write_mmap_v2_for_test(&payload, &path).unwrap();
+        preload_mmap_v2_for_test(&path).unwrap();
+
+        let name = crate::interned_string::InternedString::from_str_ref("shared_gate");
+        let original: SpecsResponseFull = serde_json::from_slice(&payload).unwrap();
+        assert!(original.feature_gates.get(&name).unwrap().is_mmap());
+
+        let changed: SpecsResponseFull =
+            serde_json::from_slice(&multi_sdk_payload("", "updated", true)).unwrap();
+        let gate = changed.feature_gates.get(&name).unwrap();
+        assert!(!gate.is_mmap());
+        assert_eq!(gate.view().salt().as_str(), "updated");
     }
 
     #[test]

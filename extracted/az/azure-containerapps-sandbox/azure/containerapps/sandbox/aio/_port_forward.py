@@ -6,23 +6,21 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidHandshake, InvalidStatus
 
 from azure.containerapps.sandbox._port_forward_helpers import (
     PortForwardError,
     _binary_payload,
     _check_control_message,
-    _connection_options,
     _start_message,
+)
+from azure.containerapps.sandbox._websocket_helpers import (
+    _NoRedirectConnect,
+    _close_async_websocket,
+    _connection_options,
     _validate_timeout,
 )
-
-
-class _NoRedirectConnect(connect):
-    def process_redirect(self, exc: Exception) -> Exception:
-        # Never replay the authenticated upgrade, even to a same-origin URL.
-        return exc
 
 
 class PortForwardSession:
@@ -104,12 +102,7 @@ class PortForwardSession:
         """Close only this tunnel, idempotently, within its close timeout."""
         if not self._closed:
             self._closed = True
-            try:
-                await self._connection.close()
-            except BaseException:
-                # Cancellation must not leave a socket or keepalive task alive.
-                self._connection.transport.abort()
-                raise
+            await _close_async_websocket(self._connection)
 
     async def __aenter__(self) -> PortForwardSession:
         if self._closed:

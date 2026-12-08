@@ -830,6 +830,8 @@ async fn write_once_store_retries_failed_publication_without_an_upstream_change(
                         "content-type".to_string(),
                         "application/octet-stream".to_string(),
                     ),
+                    ("x-since-time".to_string(), "1".to_string()),
+                    ("x-checksum".to_string(), "response-checksum".to_string()),
                     ("content-encoding".to_string(), "statsig-br".to_string()),
                 ])),
             ),

@@ -10,15 +10,20 @@ name: Update aqua checksums
 # release from changing under us later; they are not a review of the new
 # release.
 
+# No `paths` filter: this job is a required check, so it has to report on
+# every PR. Branch protection counts the skip on non-Renovate PRs as a pass,
+# and on Renovate PRs the job is still running when it pushes the hashes, so
+# auto-merge can never fire on the unhashed commit.
 on:
   pull_request:
     branches: [master]
-    paths:
-      - .vibepod/overlay/aqua.yaml
-      - .vibepod/overlay/Dockerfile
 
 jobs:
-  update-checksums:
+  update-aqua-checksums:
+    env:
+      # Also the loop guard below: the job reruns on its own pushed commit
+      # and must not try to commit again.
+      COMMIT_MESSAGE: Update aqua checksums
     # Only on Renovate's bumps; skips manual or fork PRs.
     if: startsWith(github.head_ref, 'renovate/')
     runs-on: ubuntu-latest
@@ -37,7 +42,7 @@ jobs:
 
       - name: Get last commit message
         # %s = subject line only; %B (full body) breaks $GITHUB_ENV on multi-line messages.
-        run: echo "commit_message=$(git log -1 --pretty=%s)" >> "$GITHUB_ENV"
+        run: echo "last_commit_message=$(git log -1 --pretty=%s)" >> "$GITHUB_ENV"
 
       - name: Read pinned aqua version
         id: aqua
@@ -49,7 +54,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install aqua
-        uses: aquaproj/aqua-installer@96a9bc20066c5bf5e275b41019cfc165b25f4e2e  # v4.0.5
+        uses: aquaproj/aqua-installer@b8be739961814ee66b9e0d505f4d5de0d2eff047  # v4.1.2
         with:
           aqua_version: ${{ steps.aqua.outputs.version }}
           # No aqua.yaml at the repo root; this job only regenerates hashes.
@@ -74,9 +79,10 @@ jobs:
           sha="$(curl -sSfL "https://raw.githubusercontent.com/aquaproj/aqua-installer/${version}/aqua-installer" | sha256sum | cut -d' ' -f1)"
           sed -i "s|^ARG AQUA_INSTALLER_SHA256=.*|ARG AQUA_INSTALLER_SHA256=${sha}|" Dockerfile
 
-      - uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d  # v7.2.0
-        if: ${{ env.commit_message != 'Apply automatic changes' }}
+      - uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c  # v7.2.1
+        if: ${{ env.last_commit_message != env.COMMIT_MESSAGE }}
         with:
+          commit_message: ${{ env.COMMIT_MESSAGE }}
           # Renovate reads the author *and* the committer of every commit on
           # its branch, and stops rebasing the PR as soon as it sees an email
           # it doesn't know. The action would otherwise take the author from

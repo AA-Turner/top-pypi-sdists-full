@@ -1,6 +1,11 @@
 """Figure based on Open3D's visualizer."""
 
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
+import numpy.typing as npt
 import open3d as o3d
 
 from ._artists import (
@@ -23,6 +28,12 @@ from ._artists import (
 from .. import rotations as pr
 from .. import trajectories as ptr
 from .. import transformations as pt
+from ._artists import Artist
+
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable
+    from ..transform_manager import TransformManager
 
 
 class Figure:
@@ -44,24 +55,37 @@ class Figure:
     with_key_callbacks : bool, optional (default: False)
         Creates a visualizer that allows to register callbacks
         for keys.
+
+    Raises
+    ------
+    RuntimeError
+        If Open3D cannot create the window or its OpenGL context, e.g., in a
+        Wayland session or without a display.
     """
 
     def __init__(
         self,
-        window_name="Open3D",
-        width=1920,
-        height=1080,
-        with_key_callbacks=False,
+        window_name: str = "Open3D",
+        width: int = 1920,
+        height: int = 1080,
+        with_key_callbacks: bool = False,
     ):
         if with_key_callbacks:
             self.visualizer = o3d.visualization.VisualizerWithKeyCallback()
         else:
             self.visualizer = o3d.visualization.Visualizer()
-        self.visualizer.create_window(
+        window_created = self.visualizer.create_window(
             window_name=window_name, width=width, height=height
         )
+        if not window_created or self.visualizer.get_view_control() is None:
+            raise RuntimeError(
+                "Could not create the Open3D window with an OpenGL context. "
+                "In a Wayland session, run Open3D through XWayland by setting "
+                "the environment variable XDG_SESSION_TYPE=x11. Without a "
+                "display, use a virtual one, e.g., with xvfb-run."
+            )
 
-    def add_geometry(self, geometry):
+    def add_geometry(self, geometry: o3d.geometry.Geometry3D):
         """Add geometry to visualizer.
 
         Parameters
@@ -71,7 +95,7 @@ class Figure:
         """
         self.visualizer.add_geometry(geometry)
 
-    def _remove_geometry(self, geometry):
+    def _remove_geometry(self, geometry: o3d.geometry.Geometry3D):
         """Remove geometry to visualizer.
 
         .. warning::
@@ -87,7 +111,7 @@ class Figure:
         """
         self.visualizer.remove_geometry(geometry)
 
-    def update_geometry(self, geometry):
+    def update_geometry(self, geometry: o3d.geometry.Geometry3D):
         """Indicate that geometry has been updated.
 
         Parameters
@@ -97,7 +121,7 @@ class Figure:
         """
         self.visualizer.update_geometry(geometry)
 
-    def remove_artist(self, artist):
+    def remove_artist(self, artist: Artist):
         """Remove artist from visualizer.
 
         Parameters
@@ -108,7 +132,7 @@ class Figure:
         for g in artist.geometries:
             self._remove_geometry(g)
 
-    def set_line_width(self, line_width):
+    def set_line_width(self, line_width: float):
         """Set render option line width.
 
         Note: this feature does not work in Open3D's visualizer at the
@@ -122,7 +146,7 @@ class Figure:
         self.visualizer.get_render_option().line_width = line_width
         self.visualizer.update_renderer()
 
-    def set_zoom(self, zoom):
+    def set_zoom(self, zoom: float):
         """Set zoom.
 
         Parameters
@@ -132,7 +156,13 @@ class Figure:
         """
         self.visualizer.get_view_control().set_zoom(zoom)
 
-    def animate(self, callback, n_frames, loop=False, fargs=()):
+    def animate(
+        self,
+        callback: Callable,
+        n_frames: int,
+        loop: bool = False,
+        fargs: tuple[Any, ...] = (),
+    ):
         """Make animation with callback.
 
         Parameters
@@ -184,7 +214,7 @@ class Figure:
                 self.visualizer.update_renderer()
             initialized = True
 
-    def view_init(self, azim=-60, elev=30):
+    def view_init(self, azim: float = -60, elev: float = 30):
         """Set the elevation and azimuth of the axes.
 
         Parameters
@@ -216,7 +246,7 @@ class Figure:
         except TypeError:
             vc.convert_from_pinhole_camera_parameters(pcp)
 
-    def plot(self, P, c=(0, 0, 0)):
+    def plot(self, P: npt.ArrayLike, c: npt.ArrayLike = (0, 0, 0)):
         """Plot line.
 
         Parameters
@@ -239,7 +269,9 @@ class Figure:
         line3d.add_artist(self)
         return line3d
 
-    def scatter(self, P, s=0.05, c=None):
+    def scatter(
+        self, P: npt.ArrayLike, s: float = 0.05, c: npt.ArrayLike | None = None
+    ):
         """Plot collection of points.
 
         Parameters
@@ -264,7 +296,10 @@ class Figure:
         return point_collection
 
     def plot_vector(
-        self, start=np.zeros(3), direction=np.array([1, 0, 0]), c=(0, 0, 0)
+        self,
+        start: npt.ArrayLike | None = None,
+        direction: npt.ArrayLike | None = None,
+        c: npt.ArrayLike = (0, 0, 0),
     ):
         """Plot vector.
 
@@ -285,11 +320,21 @@ class Figure:
         vector : Vector3D
             New vector.
         """
+        if start is None:
+            start = np.zeros(3)
+        if direction is None:
+            direction = np.array([1, 0, 0])
         vector3d = Vector3D(start, direction, c)
         vector3d.add_artist(self)
         return vector3d
 
-    def plot_basis(self, R=None, p=np.zeros(3), s=1.0, strict_check=True):
+    def plot_basis(
+        self,
+        R: npt.ArrayLike | None = None,
+        p: npt.ArrayLike | None = None,
+        s: float = 1.0,
+        strict_check: bool = True,
+    ) -> Frame:
         """Plot basis.
 
         Parameters
@@ -313,6 +358,8 @@ class Figure:
         Frame : frame
             New frame.
         """
+        if p is None:
+            p = np.zeros(3)
         if R is None:
             R = np.eye(3)
         R = pr.check_matrix(R, strict_check=strict_check)
@@ -322,7 +369,13 @@ class Figure:
 
         return frame
 
-    def plot_transform(self, A2B=None, s=1.0, name=None, strict_check=True):
+    def plot_transform(
+        self,
+        A2B: npt.ArrayLike | None = None,
+        s: float = 1.0,
+        name: str | None = None,
+        strict_check: bool = True,
+    ) -> Frame:
         """Plot coordinate frame.
 
         Parameters
@@ -355,7 +408,13 @@ class Figure:
 
         return frame
 
-    def plot_trajectory(self, P, n_frames=10, s=1.0, c=(0, 0, 0)):
+    def plot_trajectory(
+        self,
+        P: npt.ArrayLike,
+        n_frames: int = 10,
+        s: float = 1.0,
+        c: npt.ArrayLike = (0, 0, 0),
+    ) -> Trajectory:
         """Trajectory of poses.
 
         Parameters
@@ -385,7 +444,13 @@ class Figure:
         trajectory.add_artist(self)
         return trajectory
 
-    def plot_sphere(self, radius=1.0, A2B=np.eye(4), resolution=20, c=None):
+    def plot_sphere(
+        self,
+        radius: float = 1.0,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ) -> Sphere:
         """Plot sphere.
 
         Parameters
@@ -411,11 +476,18 @@ class Figure:
         sphere : Sphere
             New sphere.
         """
+        if A2B is None:
+            A2B = np.eye(4)
         sphere = Sphere(radius, A2B, resolution, c)
         sphere.add_artist(self)
         return sphere
 
-    def plot_box(self, size=np.ones(3), A2B=np.eye(4), c=None):
+    def plot_box(
+        self,
+        size: npt.ArrayLike | None = None,
+        A2B: npt.ArrayLike | None = None,
+        c: npt.ArrayLike | None = None,
+    ) -> Box:
         """Plot box.
 
         Parameters
@@ -434,19 +506,23 @@ class Figure:
         box : Box
             New box.
         """
+        if size is None:
+            size = np.ones(3)
+        if A2B is None:
+            A2B = np.eye(4)
         box = Box(size, A2B, c)
         box.add_artist(self)
         return box
 
     def plot_cylinder(
         self,
-        length=2.0,
-        radius=1.0,
-        A2B=np.eye(4),
-        resolution=20,
-        split=4,
-        c=None,
-    ):
+        length: float = 2.0,
+        radius: float = 1.0,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        split: int = 4,
+        c: npt.ArrayLike | None = None,
+    ) -> Cylinder:
         """Plot cylinder.
 
         Parameters
@@ -475,11 +551,19 @@ class Figure:
         cylinder : Cylinder
             New cylinder.
         """
+        if A2B is None:
+            A2B = np.eye(4)
         cylinder = Cylinder(length, radius, A2B, resolution, split, c)
         cylinder.add_artist(self)
         return cylinder
 
-    def plot_mesh(self, filename, A2B=np.eye(4), s=np.ones(3), c=None):
+    def plot_mesh(
+        self,
+        filename: str,
+        A2B: npt.ArrayLike | None = None,
+        s: npt.ArrayLike | None = None,
+        c: npt.ArrayLike | None = None,
+    ) -> Mesh:
         """Plot mesh.
 
         Parameters
@@ -501,13 +585,21 @@ class Figure:
         mesh : Mesh
             New mesh.
         """
+        if A2B is None:
+            A2B = np.eye(4)
+        if s is None:
+            s = np.ones(3)
         mesh = Mesh(filename, A2B, s, c)
         mesh.add_artist(self)
         return mesh
 
     def plot_ellipsoid(
-        self, radii=np.ones(3), A2B=np.eye(4), resolution=20, c=None
-    ):
+        self,
+        radii: npt.ArrayLike | None = None,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ) -> Ellipsoid:
         """Plot ellipsoid.
 
         Parameters
@@ -533,13 +625,22 @@ class Figure:
         ellipsoid : Ellipsoid
             New ellipsoid.
         """
+        if radii is None:
+            radii = np.ones(3)
+        if A2B is None:
+            A2B = np.eye(4)
         ellipsoid = Ellipsoid(radii, A2B, resolution, c)
         ellipsoid.add_artist(self)
         return ellipsoid
 
     def plot_capsule(
-        self, height=1, radius=1, A2B=np.eye(4), resolution=20, c=None
-    ):
+        self,
+        height: float = 1,
+        radius: float = 1,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ) -> Capsule:
         """Plot capsule.
 
         A capsule is the volume covered by a sphere moving along a line
@@ -572,13 +673,20 @@ class Figure:
         capsule : Capsule
             New capsule.
         """
+        if A2B is None:
+            A2B = np.eye(4)
         capsule = Capsule(height, radius, A2B, resolution, c)
         capsule.add_artist(self)
         return capsule
 
     def plot_cone(
-        self, height=1, radius=1, A2B=np.eye(4), resolution=20, c=None
-    ):
+        self,
+        height: float = 1,
+        radius: float = 1,
+        A2B: npt.ArrayLike | None = None,
+        resolution: int = 20,
+        c: npt.ArrayLike | None = None,
+    ) -> Cone:
         """Plot cone.
 
         Parameters
@@ -603,18 +711,20 @@ class Figure:
         cone : Cone
             New cone.
         """
+        if A2B is None:
+            A2B = np.eye(4)
         cone = Cone(height, radius, A2B, resolution, c)
         cone.add_artist(self)
         return cone
 
     def plot_plane(
         self,
-        normal=np.array([0.0, 0.0, 1.0]),
-        d=None,
-        point_in_plane=None,
-        s=1.0,
-        c=None,
-    ):
+        normal: npt.ArrayLike | None = None,
+        d: float | None = None,
+        point_in_plane: npt.ArrayLike | None = None,
+        s: float = 1.0,
+        c: npt.ArrayLike | None = None,
+    ) -> Plane:
         """Plot plane.
 
         Parameters
@@ -639,23 +749,25 @@ class Figure:
         plane : Plane
             New plane.
         """
+        if normal is None:
+            normal = np.array([0.0, 0.0, 1.0])
         plane = Plane(normal, d, point_in_plane, s, c)
         plane.add_artist(self)
         return plane
 
     def plot_graph(
         self,
-        tm,
-        frame,
-        show_frames=False,
-        show_connections=False,
-        show_visuals=False,
-        show_collision_objects=False,
-        show_name=False,
-        whitelist=None,
-        convex_hull_of_collision_objects=False,
-        s=1.0,
-    ):
+        tm: TransformManager,
+        frame: str,
+        show_frames: bool = False,
+        show_connections: bool = False,
+        show_visuals: bool = False,
+        show_collision_objects: bool = False,
+        show_name: bool = False,
+        whitelist: list[str] | None = None,
+        convex_hull_of_collision_objects: bool = False,
+        s: float = 1.0,
+    ) -> Graph:
         """Plot graph of connected frames.
 
         Parameters
@@ -712,12 +824,12 @@ class Figure:
 
     def plot_camera(
         self,
-        M,
-        cam2world=None,
-        virtual_image_distance=1,
-        sensor_size=(1920, 1080),
-        strict_check=True,
-    ):
+        M: npt.ArrayLike,
+        cam2world: npt.ArrayLike | None = None,
+        virtual_image_distance: float = 1,
+        sensor_size: npt.ArrayLike = (1920, 1080),
+        strict_check: bool = True,
+    ) -> Camera:
         """Plot camera in world coordinates.
 
         This function is inspired by Blender's camera visualization. It will
@@ -763,7 +875,7 @@ class Figure:
         camera.add_artist(self)
         return camera
 
-    def save_image(self, filename):
+    def save_image(self, filename: str):
         """Save rendered image to file.
 
         Parameters
@@ -773,15 +885,18 @@ class Figure:
         """
         self.visualizer.capture_screen_image(filename, True)
 
-    def show(self):
+    def show(self) -> None:
         """Display the figure window."""
         self.visualizer.run()
         self.visualizer.destroy_window()
 
 
 def figure(
-    window_name="Open3D", width=1920, height=1080, with_key_callbacks=False
-):
+    window_name: str = "Open3D",
+    width: int = 1920,
+    height: int = 1080,
+    with_key_callbacks: bool = False,
+) -> Figure:
     """Create a new figure.
 
     Parameters

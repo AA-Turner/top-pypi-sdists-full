@@ -3,7 +3,9 @@
 
 The planner, the bake, the boot warm-up and the dispatch decide a layer's kernel routes from one
 :class:`LayerRouteSpec`, never from per-call state: a fact the dispatch sees and the planner does not
-is a module the boot never builds.
+is a module the boot never builds. The one launch fact a route may add is the batch width, which a
+captured graph fixes (the live context it does not): the planner, which does not know it, builds
+every body some width takes.
 """
 
 from __future__ import annotations

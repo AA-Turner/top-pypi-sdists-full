@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import fnmatch
 import math
+import os
 import re
+import shutil
+import tempfile
+import weakref
 from functools import lru_cache, cached_property
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping
 
 from . import raw
@@ -18,6 +22,9 @@ if TYPE_CHECKING:
     from .graph import DocumentGraph
 
 SUPPORTED_VERSIONS = {"AC1012", "AC1014", "AC1015", "AC1018", "AC1021", "AC1024", "AC1027", "AC1032"}
+# AutoCAD R11/R12. The layout has nothing in common with R13 and later, so these
+# drawings are rebuilt as AC1015 and read from that copy (``Document.decode_path``).
+PRE_R13_VERSIONS = {"AC1009"}
 SUPPORTED_ENTITY_TYPES = (
     "LINE",
     "LWPOLYLINE",
@@ -160,9 +167,41 @@ _HEADER_VARIABLE_KEYS = (
 
 def read(path: str, lineweight_table: Mapping[int, int] | None = None) -> "Document":
     version = raw.detect_version(path)
+    if version in PRE_R13_VERSIONS:
+        return _read_pre_r13(path, version, lineweight_table)
     if version not in SUPPORTED_VERSIONS:
         raise ValueError(f"unsupported DWG version: {version}")
     return Document(path=path, version=version, lineweight_table=lineweight_table)
+
+
+def _read_pre_r13(
+    path: str, version: str, lineweight_table: Mapping[int, int] | None
+) -> "Document":
+    """Read an R11/R12 drawing through a copy rebuilt as AC1015.
+
+    The copy lives in a temporary directory that is removed when the document
+    is garbage collected. ``Document.version`` stays the version of the file,
+    ``decode_version`` is ``AC1015`` and ``conversion`` reports what the rebuild
+    kept, changed and left out. Handles are those of the copy: an R11/R12
+    drawing does not need to store any.
+    """
+    directory = tempfile.mkdtemp(prefix="ezdwg-")
+    converted = os.path.join(directory, "converted.dwg")
+    try:
+        report = raw.convert_pre_r13_dwg(path, converted)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    document = Document(
+        path=path,
+        version=version,
+        decode_path=converted,
+        decode_version="AC1015",
+        lineweight_table=lineweight_table,
+        conversion=report,
+    )
+    weakref.finalize(document, shutil.rmtree, directory, True)
+    return document
 
 
 def clear_decode_caches() -> None:
@@ -200,6 +239,12 @@ class Document:
     decode_path: str | None = None
     decode_version: str | None = None
     lineweight_table: Mapping[int, int] | None = None
+    #: Report of the rebuild a pre-R13 drawing is read through (``None`` for
+    #: R13 and later): ``source_version``, ``target_version``, ``source_codepage``,
+    #: ``codepage`` and the counts ``records`` (read, per kind), ``written``
+    #: (per kind), ``changes`` (written differently), ``skipped`` (left out) and
+    #: ``partial`` (kept, but not read completely), the last three per reason.
+    conversion: Mapping[str, Any] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.decode_path is None:
@@ -1782,6 +1827,7 @@ class Layout:
 
         if dxftype == "HATCH":
             hatch_patterns = _hatch_pattern_map(decode_path)
+            hatch_boundaries = _hatch_boundary_map(decode_path)
             for (
                 handle,
                 name,
@@ -1791,17 +1837,21 @@ class Layout:
                 extrusion,
                 path_rows,
             ) in raw.decode_hatch_entities(decode_path):
+                boundaries = hatch_boundaries.get(handle)
+                if boundaries is not None and len(boundaries) != len(path_rows):
+                    boundaries = None
                 paths = []
-                for closed, points in path_rows:
+                for index, (closed, points) in enumerate(path_rows):
                     path_points = [(x, y, elevation) for x, y in points]
                     if bool(closed) and len(path_points) > 1 and path_points[0] != path_points[-1]:
                         path_points.append(path_points[0])
-                    paths.append(
-                        {
-                            "closed": bool(closed),
-                            "points": path_points,
-                        }
-                    )
+                    path = {
+                        "closed": bool(closed),
+                        "points": path_points,
+                    }
+                    if boundaries is not None:
+                        path["boundary"] = boundaries[index]
+                    paths.append(path)
                 hatch_dxf = {
                     "pattern_name": name,
                     "solid_fill": bool(solid_fill),
@@ -4463,6 +4513,14 @@ def _hatch_pattern_map(path: str) -> dict[int, dict[str, Any]]:
         }
         for handle, angle, scale, double, lines in rows
     }
+
+
+def _hatch_boundary_map(path: str) -> dict[int, list[tuple[Any, ...]]]:
+    """Boundary paths of every hatch before flattening, as ``raw.decode_hatch_boundaries`` rows."""
+    try:
+        return dict(raw.decode_hatch_boundaries(path))
+    except Exception:
+        return {}
 
 
 @lru_cache(maxsize=16)

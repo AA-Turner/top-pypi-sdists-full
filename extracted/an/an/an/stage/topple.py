@@ -26,7 +26,11 @@ the body along its floor at ``shove`` times the knocker's speed along the floor 
 they touched, slowing at ``slide`` x gravity (:func:`slide_distance`), so a body that
 really stood a few px short of a target is brought to it by one friction number rather
 than by moving the scene; the tip then starts from where it stopped (the report's
-``slide_px``, a ``slide`` event at the contact).
+``slide_px``, a ``slide`` event at the contact). The slide is not stopped by what is
+in its way: a prop or character standing on the same floor line that the body would
+pass through is named in the report (``slides_into``) and warned about
+(:func:`sweeps_into`). So is a slide that carries it off the prop or character it
+stands on (``slides_off``): it does not drop.
 
 **A rest** (``rests_on:``, an#807): the fall stops where a point of the body reaches
 the top edge of another body that stays put (its ink where the topple starts), not the
@@ -41,10 +45,11 @@ cue can be timed by (``at: {when: cam, event: land}``, :mod:`an.sound_anchors`).
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from an.stage.compile import CutoutCompileError
+from an.stage.compile import CutoutCompileError, CutoutCompileWarning
 
 __all__ = [
     "TOPPLE_EXTENSION",
@@ -53,6 +58,7 @@ __all__ = [
     "hull_bottom",
     "slide_distance",
     "support_height",
+    "sweeps_into",
     "topple_pass",
 ]
 
@@ -122,6 +128,76 @@ def _touch(a: Sequence[Point], b: Sequence[Point]) -> Point | None:
     return None
 
 
+def _overlap(a: Sequence[Point], b: Sequence[Point]) -> bool:
+    """Whether convex polygons ``a`` and ``b`` share some area (touching is not
+    sharing): no edge of either separates them."""
+    for poly in (a, b):
+        for (x0, y0), (x1, y1) in zip(poly, [*poly[1:], poly[0]]):
+            nx, ny = y0 - y1, x1 - x0
+            if math.hypot(nx, ny) < 1e-9:
+                continue
+            pa = [nx * x + ny * y for x, y in a]
+            pb = [nx * x + ny * y for x, y in b]
+            if max(pa) <= min(pb) + 1e-9 or max(pb) <= min(pa) + 1e-9:
+                return False
+    return True
+
+
+def _beyond(poly: Sequence[Point], x0: float, side: float) -> list[Point]:
+    """The part of convex ``poly`` past the vertical line ``x0``, toward ``side``."""
+    out: list[Point] = []
+    for (ax, ay), (bx, by) in zip(poly, [*poly[1:], poly[0]]):
+        a, b = (ax - x0) * side, (bx - x0) * side
+        if a > 0:
+            out.append((ax, ay))
+        if (a > 0) != (b > 0):
+            t = a / (a - b)
+            out.append((ax + t * (bx - ax), ay + t * (by - ay)))
+    return out
+
+
+def sweeps_into(
+    hull: Sequence[Point], dx: float, other: Sequence[Point], *, slack: float = 1.0
+) -> bool:
+    """Whether convex ``hull``, slid ``dx`` px along the floor, runs into ``other``.
+
+    A body already overlapping ``other`` before it moves counts only if the slide
+    carries it on past the other's middle, or into a part of the other lying more
+    than ``slack`` px ahead of its front edge: art that touches at the edges is
+    staging, pushing further in is not.
+
+    >>> box = [(0, 0), (10, 0), (10, 10), (0, 10)]
+    >>> post = [(20, -5), (22, -5), (22, 15), (20, 15)]
+    >>> sweeps_into(box, 30, post), sweeps_into(box, 10, post), sweeps_into(box, -30, post)
+    (True, False, False)
+    >>> near = [(9, -5), (11, -5), (11, 15), (9, 15)]  # overlaps by 1 px
+    >>> sweeps_into(box, 30, near), sweeps_into(box, 2, near), sweeps_into(box, -30, near)
+    (True, False, False)
+    >>> wall = [(9, -5), (109, -5), (109, 15), (9, 15)]
+    >>> sweeps_into(box, 40, wall), sweeps_into(box, -40, wall)
+    (True, False)
+    """
+    from an.stage.rigid import _hull
+
+    if len(hull) < 3 or len(other) < 3:
+        return False
+    swept = _hull([*hull, *((x + dx, y) for x, y in hull)])
+    if _overlap(hull, other):
+
+        def middle(points: Sequence[Point]) -> float:
+            xs = [x for x, _ in points]
+            return (min(xs) + max(xs)) / 2.0
+
+        ahead = middle(other) - middle(hull)
+        if ahead * dx > 0 and abs(dx) > abs(ahead):
+            return True
+        side = math.copysign(1.0, dx)
+        front = max(x * side for x, _ in hull) * side
+        deeper = _beyond(other, front + side * slack, side)
+        return bool(dx) and len(deeper) >= 3 and _overlap(swept, deeper)
+    return _overlap(swept, other)
+
+
 def _affine(doc: Any, path: str, pose: Any) -> tuple[float, ...]:
     """``path``'s node-to-stage affine ``(a, b, c, d, x, y)`` at ``pose`` (before the camera)."""
     from an.stage.timeline import screen_position
@@ -145,20 +221,26 @@ def _nodes_under(doc: Any, root: str) -> list[tuple[str, Any]]:
     ]
 
 
-def _ink(doc: Any, mall: Any, path: str, pose: Any) -> list[Point]:
-    """The drawn ink of ``path`` and everything under it, as stage points at ``pose``."""
+def _ink_by_node(doc: Any, mall: Any, path: str, pose: Any) -> list[list[Point]]:
+    """The drawn ink of ``path`` and everything under it, as stage points at ``pose``,
+    one list per drawn node."""
     from an.stage.hold import ink_points
     from an.stage.solve import _apply
 
-    pts: list[Point] = []
+    out: list[list[Point]] = []
     for sub, node in _nodes_under(doc, path.split("/", 1)[0]):
         if not (sub == path or sub.startswith(path + "/")):
             continue
         if node.visual is None or not (node.visual.width and node.visual.height):
             continue
         m = _affine(doc, sub, pose)
-        pts.extend(_apply(m, p) for p in ink_points(doc, node, mall))
-    return pts
+        out.append([_apply(m, p) for p in ink_points(doc, node, mall)])
+    return out
+
+
+def _ink(doc: Any, mall: Any, path: str, pose: Any) -> list[Point]:
+    """The drawn ink of ``path`` and everything under it, as stage points at ``pose``."""
+    return [p for node in _ink_by_node(doc, mall, path, pose) for p in node]
 
 
 def _point(doc: Any, ref: str, pose: Any, *, where: str, scope: Any = None) -> Point:
@@ -360,6 +442,63 @@ def topple_pass(state: Any) -> None:
                 out.append(item)
         return out
 
+    def _unseen(entity_id: str, pose_at: Any) -> bool:
+        """Faded out: nothing there to stand on or run into."""
+        from an.stage.timeline import entity_alpha
+
+        try:
+            return entity_alpha(doc, pose_at, entity_id) <= 0.0
+        except KeyError:  # not drawn: it has no ink either
+            return True
+
+    def _slid_off(
+        hull: Sequence[Point], dx: float, *, skip: set[str], pose_at: Any
+    ) -> str | None:
+        """The prop or character ``hull`` stands on and slides off: one whose top is
+        at its floor line under the middle of its feet before the slide, when no such
+        top is under them after."""
+        floor = max(p[1] for p in hull)
+        feet = [p[0] for p in hull if p[1] >= floor - FOOT_BAND_PX]
+        mid = (min(feet) + max(feet)) / 2.0
+        tops = []  # (entity id, left, right) of each part level with its floor
+        for entity in shot.entities:
+            if entity.id in skip or entity.kind not in ("prop", "character"):
+                continue
+            if _unseen(entity.id, pose_at):
+                continue
+            for part in _ink_by_node(doc, state.mall, entity.id, pose_at):
+                if part and abs(min(p[1] for p in part) - floor) <= FOOT_BAND_PX:
+                    xs = [p[0] for p in part]
+                    tops.append((entity.id, min(xs), max(xs)))
+        under = [name for name, left, right in tops if left <= mid <= right]
+        if not under or any(left <= mid + dx <= right for _, left, right in tops):
+            return None
+        return under[0]
+
+    def _in_the_way(
+        hull: Sequence[Point], dx: float, *, skip: set[str], pose_at: Any
+    ) -> list[str]:
+        """The props and characters standing on ``hull``'s floor line that it would
+        slide through (a body farther back stands on another line: not in the way).
+
+        Each drawn part is tested on its own, so passing under an outstretched one is
+        not a hit. Others are read where ``pose_at`` has them: one that moves during
+        the slide, or toppled earlier in the shot, is judged standing."""
+        floor = max(p[1] for p in hull)
+        out = []
+        for entity in shot.entities:
+            if entity.id in skip or entity.kind not in ("prop", "character"):
+                continue
+            if _unseen(entity.id, pose_at):
+                continue
+            parts = _ink_by_node(doc, state.mall, entity.id, pose_at)
+            low = max((p[1] for part in parts for p in part), default=None)
+            if low is None or abs(low - floor) > FOOT_BAND_PX:
+                continue
+            if any(sweeps_into(hull, dx, _hull(part)) for part in parts):
+                out.append(entity.id)
+        return out
+
     report: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     plans: dict[str, dict[str, Any]] = {}  # topple id or body -> its fall
@@ -410,6 +549,37 @@ def topple_pass(state: Any) -> None:
                 pts.extend(_ink(doc, state.mall, item, p0))
             if not pts:
                 raise ToppleError(f"{where}: {a.body!r} draws nothing to topple")
+            struck, left_behind = [], None
+            if slid:
+                # Not itself, what knocks it, or what either carries.
+                own = {
+                    p.split("/", 1)[0]
+                    for p in [
+                        a.body,
+                        *items,
+                        knocker["body"],
+                        *carried(knocker["body"], t_hit),
+                    ]
+                }
+                struck = _in_the_way(_hull(pts), slid, skip=own, pose_at=p0)
+                left_behind = _slid_off(_hull(pts), slid, skip=own, pose_at=p0)
+            if left_behind:
+                warnings.warn(
+                    f"{where}: {a.body!r} slides {abs(slid):.0f} px off "
+                    f"{left_behind!r}, which it stands on, and does not drop: "
+                    "raise `slide`, lower `shove`, or end the shot before it",
+                    CutoutCompileWarning,
+                    stacklevel=2,
+                )
+            if struck:
+                warnings.warn(
+                    f"{where}: {a.body!r} slides {abs(slid):.0f} px through "
+                    f"{', '.join(map(repr, struck))}, standing on the same floor line "
+                    "(a slide is not stopped by a body): move them apart, raise "
+                    "`slide` or lower `shove`",
+                    CutoutCompileWarning,
+                    stacklevel=2,
+                )
             pts = [(x + slid, y) for x, y in pts]  # where the shove left it
             hull = _hull(pts)
             com = _centroid(hull)
@@ -744,6 +914,8 @@ def topple_pass(state: Any) -> None:
                     "carries": items,
                     **({"after": a.after} if a.after else {}),
                     **({"slide_px": round(slid, 2)} if a.slide is not None else {}),
+                    **({"slides_into": struck} if struck else {}),
+                    **({"slides_off": left_behind} if left_behind else {}),
                     **({"rests_on": a.rests_on} if a.rests_on else {}),
                 }
             )

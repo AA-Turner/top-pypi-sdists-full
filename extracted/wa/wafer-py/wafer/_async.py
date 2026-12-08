@@ -50,6 +50,7 @@ from wafer._challenge import (
     is_akamai_api_refusal,
     is_cloudflare_origin_refusal,
     is_kasada_api_refusal,
+    is_px_captcha_page,
     page_runs_turnstile,
 )
 from wafer._cookies import (
@@ -110,6 +111,7 @@ from wafer._solvers import (
     REDDIT_OUTCOME_VERIFICATION_TOO_LARGE,
     REDDIT_VERIFICATION_MAX_BYTES,
     akamai_interstitial_next,
+    amazon_session_url,
     format_reddit_cookie_names,
     is_reddit_captcha_gate,
     parse_akamai_interstitial,
@@ -131,6 +133,59 @@ logger = logging.getLogger("wafer")
 # browser worker cannot hang the caller during shutdown.
 _OWNED_SOLVER_CLOSE_SECONDS = 10.0
 
+# A request that queued for another's browser solve starts none of its own
+# with less than this left: it would only be cut off mid-solve. Not Kasada,
+# whose solves and signed calls take 4-6s and are worth that try.
+_MIN_QUEUED_SOLVE_SECONDS = 8.0
+
+
+class _LoopLock:
+    """An ``asyncio.Lock`` for a session that outlives an event loop.
+
+    A contended ``asyncio.Lock`` is bound to its loop for good, so a new one is
+    made whenever nothing holds or awaits the last, or the loop has changed.
+    """
+
+    def __init__(self):
+        self._loop = None
+        self._lock = None
+        self.users = 0  # holding or awaiting
+
+    def in_use(self) -> bool:
+        """Whether an acquire on the running loop would have to queue."""
+        return self.users > 0 and self._loop is asyncio.get_running_loop()
+
+    def locked(self) -> bool:
+        return self.users > 0 and self._lock.locked()
+
+    async def acquire(self) -> None:
+        if not self.in_use():
+            self._loop = asyncio.get_running_loop()
+            self._lock = asyncio.Lock()
+            self.users = 0
+        lock = self._lock
+        self.users += 1
+        try:
+            await lock.acquire()
+        except BaseException:
+            self._leave()
+            raise
+
+    def release(self) -> None:
+        self._lock.release()
+        self._leave()
+
+    def _leave(self) -> None:
+        self.users -= 1
+        if not self.users:
+            self._loop = None
+
+    async def __aenter__(self):
+        await self.acquire()
+
+    async def __aexit__(self, *exc):
+        self.release()
+
 
 class AsyncSession(BaseSession):
     """Asynchronous HTTP session with anti-detection defaults."""
@@ -144,9 +199,15 @@ class AsyncSession(BaseSession):
             self._client = wreq.Client(**self._build_client_kwargs())
             self._hydrate_jar_from_cache()
         self._rotate_lock = asyncio.Lock()
-        self._reddit_bootstrap_lock = asyncio.Lock()
+        self._reddit_bootstrap_lock = _LoopLock()
         self._reddit_bootstrap_generation = 0
         self._reddit_bootstrap_client_generation: int | None = None
+        # See _browser_solve_in_turn; both are keyed by (challenge type,
+        # host). A turn is kept while a request holds or awaits it, and the
+        # time a solve last left reusable cookies while any request is out.
+        self._solve_turns: dict[tuple[str, str], _LoopLock] = {}
+        self._solved_at: dict[tuple[str, str], float] = {}
+        self._requests_in_flight = 0
 
     def _hydrate_jar_from_cache(self) -> None:
         """Load cached cookies from disk into the client's jar."""
@@ -906,6 +967,65 @@ class AsyncSession(BaseSession):
             return async_render, True
         return self._browser_solver.render, False
 
+    async def _warm_amazon_session(
+        self, homepage: str, deadline: float | None
+    ) -> bool:
+        """Visit Amazon's homepage after its error page answered a request.
+
+        Returns whether the session now holds the homepage's cookies. The
+        homepage may itself be an AWS WAF challenge, which only the browser
+        solver can answer.
+        """
+        domain = extract_domain(homepage) or homepage
+        try:
+            if self._rate_limiter:
+                await self._rate_limiter.wait_async(
+                    domain,
+                    max_wait=(
+                        deadline - time.monotonic() if deadline is not None else None
+                    ),
+                )
+            request_kwargs = {}
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                request_kwargs["timeout"] = datetime.timedelta(seconds=remaining)
+            resp = await self._client.get(
+                _canonicalize_url_host(homepage) if self._resolve else homepage,
+                headers=self._build_headers(homepage, {"Referer": ""}),
+                **request_kwargs,
+            )
+            if self._rate_limiter:
+                self._rate_limiter.record(domain)
+            status = resp.status.as_int()
+            headers = _decode_headers(resp.headers)
+            content = await _aread_body_capped(resp, 5_000_000, truncate=True)
+            body = content.decode(
+                resolve_charset(headers, content), errors="replace"
+            )
+            challenge = detect_challenge(status, headers, body, url=homepage)
+            await self._cache_response_cookies(homepage, resp)
+        except Exception as exc:
+            logger.debug("Amazon homepage fetch failed (%s)", type(exc).__name__)
+            return False
+        if challenge == ChallengeType.AMAZON:
+            # The homepage itself asks to "Continue shopping" first.
+            if not await self._try_inline_solve(challenge, body, homepage, deadline):
+                return False
+        elif challenge == ChallengeType.AWSWAF and self._browser_solver is not None:
+            if not await self._try_browser_solve(
+                challenge, homepage, deadline, use_solve_origin=False
+            ):
+                return False
+        elif challenge is not None or not 200 <= status < 300:
+            logger.debug("Amazon homepage gave no session (HTTP %d)", status)
+            return False
+        # The replay is a navigation on from the homepage, and says so.
+        self._record_url(homepage)
+        logger.info("Amazon session established from the homepage")
+        return True
+
     async def _page_runs_turnstile(
         self, page: str, url: str, deadline: float | None
     ) -> bool:
@@ -986,6 +1106,81 @@ class AsyncSession(BaseSession):
             )
             return runs
         return False
+
+    async def _browser_solve_in_turn(
+        self,
+        challenge: ChallengeType,
+        url: str,
+        deadline: float,
+        *,
+        sent_at: float | None,
+        state: RetryState,
+        attempt_log: list,
+        **solve_kwargs,
+    ) -> WaferResponse | bool | None:
+        """``_try_browser_solve``, one at a time per challenge type and host.
+
+        Requests challenged together otherwise each ran their own solve, one
+        after another on the solver's single worker, each inside its own
+        timeout, so the last in line was cut off mid-solve although the first
+        had already earned cookies all of them could use.
+
+        Returns None when another request's solve left reusable cookies after
+        *sent_at* (when this request went out; None to solve regardless): the
+        caller sends again with them. A request that queued and has no time for
+        a solve of its own counts as a failed one and rotates no further: that
+        would change the session under whoever is solving.
+        """
+        key = _browser_attempt_key(challenge, url)
+        turn = self._solve_turns.setdefault(key, _LoopLock())
+        queued = turn.in_use()
+        held = False
+        try:
+            if not queued:
+                # Free: taken at once, however little time is left.
+                await turn.acquire()
+                held = True
+            else:
+                try:
+                    await asyncio.wait_for(
+                        turn.acquire(),
+                        _browser_solve_timeout(deadline - time.monotonic()),
+                    )
+                    held = True
+                except TimeoutError:
+                    pass
+            if held and sent_at is not None:
+                if self._solved_at.get(key, 0.0) > sent_at:
+                    return None
+            too_late = (
+                queued
+                and challenge is not ChallengeType.KASADA
+                and deadline - time.monotonic() < _MIN_QUEUED_SOLVE_SECONDS
+            )
+            if not held or too_late:
+                logger.warning(
+                    "Skipping browser solve for %s: too little time left after "
+                    "waiting for another request's solve (challenge_type=%s)",
+                    url,
+                    challenge.value,
+                )
+                self._new_browser_attempt(attempt_log).update(
+                    url=_attempt_url_key(url), result="failed"
+                )
+                state.max_rotations = state.rotation_retries
+                return False
+            attempt = self._new_browser_attempt(attempt_log)
+            result = await self._try_browser_solve(
+                challenge, url, deadline, attempt=attempt, **solve_kwargs
+            )
+            if attempt.get("reusable"):
+                self._solved_at[key] = time.monotonic()
+            return result
+        finally:
+            if held:
+                turn.release()
+            if not turn.users and self._solve_turns.get(key) is turn:
+                del self._solve_turns[key]
 
     async def _try_browser_solve(
         self,
@@ -1415,6 +1610,17 @@ class AsyncSession(BaseSession):
 
         # Passthrough: browser got validated real content.
         if passthrough:
+            # Whether another request can use what this left in the jar. A
+            # Brave token cookie is spent by one search, and a signed Kasada
+            # call (made in the page) earns nothing: each signature is
+            # single-use.
+            if attempt is not None:
+                attempt["reusable"] = (
+                    bool(target_cookies)
+                    and not challenge_absent_passthrough
+                    and challenge is not ChallengeType.BRAVE
+                    and not (challenge is ChallengeType.KASADA and embedder)
+                )
             if state_only:
                 _mark("cleared" if target_cookies else "refused")
                 return bool(target_cookies)
@@ -1449,6 +1655,8 @@ class AsyncSession(BaseSession):
             len(target_cookies),
         )
         _mark("cleared")
+        if attempt is not None:
+            attempt["reusable"] = True
         return True
 
     async def _render_after_cleared(
@@ -1823,7 +2031,7 @@ class AsyncSession(BaseSession):
         reads on a cold session share one mint.
         """
         if self._reddit_app_mint_lock is None:
-            self._reddit_app_mint_lock = asyncio.Lock()
+            self._reddit_app_mint_lock = _LoopLock()
         async with self._reddit_app_mint_lock:
             token = self._reddit_app_fresh_token()
             if token is not None:
@@ -2085,11 +2293,16 @@ class AsyncSession(BaseSession):
         # call ends: a timeout or an exhausted retry right after a solve must
         # not cost the next call a solve.
         pending_browser_cookies: list = []
+        self._requests_in_flight += 1
         try:
             return await self._request_loop(
                 method, url, pending_browser_cookies, **kwargs
             )
         finally:
+            self._requests_in_flight -= 1
+            if not self._requests_in_flight:
+                # Nothing sent before a recorded solve is still out.
+                self._solved_at.clear()
             self._flush_browser_cookies(pending_browser_cookies)
 
     async def _request_loop(
@@ -2255,6 +2468,9 @@ class AsyncSession(BaseSession):
         # One browser solve per (challenge type, host): a redirect onto
         # another host behind the same WAF needs that host's own clearance.
         browser_attempted: set[tuple[str, str]] = set()
+        sent_at = 0.0
+        # One retry on a clearance another request earned, per request.
+        shared_clearance_used = False
         # How each browser attempt of this request ended, for
         # ChallengeDetected.browser_outcome (BaseSession._browser_outcome).
         browser_attempt_log: list[dict] = []
@@ -2265,6 +2481,7 @@ class AsyncSession(BaseSession):
         # The bootstrap ran and earned the anonymous cookie set this request.
         reddit_bootstrap_solved = False
         tmd_inline_attempted = False
+        amazon_warmed = False
         # Clearance the last Radware replay rode on, so an identical reissue is
         # not counted as a fresh solve.
         radware_clearance_seen: str | None = None
@@ -2438,6 +2655,7 @@ class AsyncSession(BaseSession):
                 )
                 request_kwargs = {**kwargs, **script_options, "headers": script_headers}
             try:
+                sent_at = time.monotonic()
                 resp = await request_client.request(m, wreq_url, **request_kwargs)
             except Exception as e:
                 # Every attempt now carries a timeout kwarg -- attempt_timeout
@@ -2555,7 +2773,13 @@ class AsyncSession(BaseSession):
                         ) from e
                     raise ConnectionFailed(
                         current_url,
-                        _connection_failure_reason(current_url, e),
+                        _connection_failure_reason(
+                            current_url,
+                            e,
+                            self._cert_failure_note(current_url)
+                            if is_certificate_verify_failure(e)
+                            else None,
+                        ),
                     ) from e
                 state.use_retry()
                 delay = calculate_backoff(state.normal_retries - 1)
@@ -2653,6 +2877,7 @@ class AsyncSession(BaseSession):
                 or state.rotation_retries > 0
                 or state.inline_solves > 0
                 or bool(browser_attempted)
+                or amazon_warmed
             )
             content_type = headers.get("content-type", "")
             reddit_response = reddit_solve_origin(current_url) is not None
@@ -2715,6 +2940,23 @@ class AsyncSession(BaseSession):
                 )
                 await asyncio.sleep(self._clamp_delay(delay, deadline))
                 continue
+
+            # Amazon's error page can mean "no session yet": earn one from the
+            # homepage, once, and send the request again. Failing that it is
+            # the server error it looks like.
+            if (
+                status == 503
+                and not amazon_warmed
+                and m == Method.GET
+                and not self._embed
+                and self._profile not in (Profile.OPERA_MINI, Profile.DART)
+            ):
+                homepage = amazon_session_url(status, current_url, body)
+                if homepage is not None:
+                    amazon_warmed = True
+                    logger.info("Amazon error page; visiting the homepage")
+                    if await self._warm_amazon_session(homepage, deadline):
+                        continue
 
             # 5xx → backoff + normal retry
             if 500 <= status < 600:
@@ -2941,7 +3183,15 @@ class AsyncSession(BaseSession):
             # 429 without detected challenge → rate limit retry
             if status == 429 and challenge is None:
                 retry_after = parse_retry_after(headers.get("retry-after", ""))
-                if not state.can_rotate:
+                # A wait the deadline cannot cover ends now, as the rate limit
+                # it is. Sleeping out the budget ended in WaferTimeout, which
+                # told the caller nothing about when to come back.
+                cannot_wait = (
+                    retry_after is not None
+                    and deadline is not None
+                    and retry_after >= deadline - time.monotonic()
+                )
+                if not state.can_rotate or cannot_wait:
                     if self.max_rotations == 0:
                         return self._make_response(
                             status_code=status,
@@ -3029,6 +3279,32 @@ class AsyncSession(BaseSession):
                 # origin's health record rather than the WAF's, and every path
                 # out of here - inline replay, rotation, or the raised error -
                 # has to name the caller's request, not the captcha page.
+                # PerimeterX's captcha can be a redirect target too:
+                # www.samsclub.com answers a product page with a 307 to
+                # /are-you-human, whose 200 body is the captcha. The verdict
+                # was reached for the original request, and the page that
+                # asked is what a browser must load -- a stock Chrome loading
+                # the product URL is served it directly, while the redirect
+                # target shows the captcha to everyone. Rewind the same way,
+                # but only a read: a POST the server answered with a redirect
+                # may have been processed, and rewinding would send it again.
+                if (
+                    challenge is ChallengeType.PERIMETERX
+                    and str(original_method).upper() in ("GET", "HEAD")
+                    and current_url != url
+                    and history
+                    and isinstance(body, str)
+                    and is_px_captcha_page(body)
+                ):
+                    current_url = url
+                    domain = extract_domain(url) or url
+                    redirects_followed = 0
+                    history = []
+                    m = original_m
+                    method = original_method
+                    kwargs.update(original_body_kwargs)
+                    extra_headers = original_extra_headers
+
                 if challenge is ChallengeType.RADWARE and current_url != url:
                     current_url = url
                     domain = extract_domain(url) or url
@@ -3192,11 +3468,13 @@ class AsyncSession(BaseSession):
                     not in browser_attempted
                     and self._browser_solver is not None
                 ):
-                    browser_attempted.add(_browser_attempt_key(challenge, current_url))
-                    browser_result = await self._try_browser_solve(
+                    browser_result = await self._browser_solve_in_turn(
                         challenge,
                         current_url,
                         deadline,
+                        sent_at=None if shared_clearance_used else sent_at,
+                        state=state,
+                        attempt_log=browser_attempt_log,
                         embedder=self._solve_embedder(
                             challenge, current_url, extra_headers, kwargs, body,
                             method, content_type,
@@ -3212,7 +3490,13 @@ class AsyncSession(BaseSession):
                             else None
                         ),
                         defer_cache=pending_browser_cookies,
-                        attempt=self._new_browser_attempt(browser_attempt_log),
+                    )
+                    if browser_result is None:
+                        shared_clearance_used = True
+                        self._record_success(domain)
+                        continue
+                    browser_attempted.add(
+                        _browser_attempt_key(challenge, current_url)
                     )
                     if isinstance(browser_result, WaferResponse):
                         self._record_success(domain)
@@ -3226,13 +3510,26 @@ class AsyncSession(BaseSession):
                         self._record_success(domain)
                         continue
 
+                # A Cloudflare challenge served as 429 is also a rate limit
+                # (metro.ca). Once the browser has had its one solve, rotating
+                # only adds requests to the count, and costs the session its
+                # identity and cookies.
+                cloudflare_429_tried = (
+                    status == 429
+                    and challenge is ChallengeType.CLOUDFLARE
+                    and _browser_attempt_key(challenge, current_url)
+                    in browser_attempted
+                )
+
                 # Akamai API refusal is final after the single browser attempt
                 # (or immediately without a browser). Rotating here discards
                 # the clearance identity and repeats the refused API call.
                 if (
-                    self._browser_solver is None and challenge in JS_ONLY_CHALLENGES
-                ) or akamai_api_refusal or challenge in (
-                    ChallengeType.AKAMAI_DENIED, ChallengeType.BRAVE,
+                    (self._browser_solver is None and challenge in JS_ONLY_CHALLENGES)
+                    or cloudflare_429_tried
+                    or akamai_api_refusal
+                    or challenge
+                    in (ChallengeType.AKAMAI_DENIED, ChallengeType.BRAVE)
                 ):
                     rendered = await self._render_after_cleared(
                         browser_attempt_log, challenge, current_url, method, kwargs,
@@ -3289,13 +3586,13 @@ class AsyncSession(BaseSession):
                     not in browser_attempted
                         and self._browser_solver is not None
                     ):
-                        browser_attempted.add(
-                            _browser_attempt_key(challenge, current_url)
-                        )
-                        browser_result = await self._try_browser_solve(
+                        browser_result = await self._browser_solve_in_turn(
                             challenge,
                             current_url,
                             deadline,
+                            sent_at=None if shared_clearance_used else sent_at,
+                            state=state,
+                            attempt_log=browser_attempt_log,
                             embedder=self._solve_embedder(
                                 challenge,
                                 current_url,
@@ -3311,7 +3608,13 @@ class AsyncSession(BaseSession):
                             ),
                             max_size=max_response_size,
                             defer_cache=pending_browser_cookies,
-                            attempt=self._new_browser_attempt(browser_attempt_log),
+                        )
+                        if browser_result is None:
+                            shared_clearance_used = True
+                            self._record_success(domain)
+                            continue
+                        browser_attempted.add(
+                            _browser_attempt_key(challenge, current_url)
                         )
                         if isinstance(browser_result, WaferResponse):
                             self._record_success(domain)

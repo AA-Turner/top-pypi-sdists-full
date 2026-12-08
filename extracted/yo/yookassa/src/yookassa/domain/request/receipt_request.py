@@ -3,6 +3,7 @@ from yookassa.domain.common.receipt_type import ReceiptType
 from yookassa.domain.common.request_object import RequestObject
 from yookassa.domain.models.receipt_data.receipt_customer import ReceiptCustomer
 from yookassa.domain.models.receipt_data.additional_user_props import AdditionalUserProps
+from yookassa.domain.models.receipt_data.fiscalization_process_options import FiscalizationProcessOptions
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
 from yookassa.domain.models.receipt_data.operational_details import OperationalDetails
 from yookassa.domain.models.settlement import Settlement
@@ -54,7 +55,9 @@ class ReceiptRequest(RequestObject):
     """Перечень совершенных расчетов."""  # noqa: E501
 
     __on_behalf_of = None
-    """Идентификатор магазина в ЮKassa."""  # noqa: E501
+    """Идентификатор магазина в ЮKassa."""
+
+    __fiscalization_process_options = None
 
     @property
     def type(self):
@@ -446,6 +449,32 @@ class ReceiptRequest(RequestObject):
         :type value: str
         """
         self.__on_behalf_of = str(value)
+
+    @property
+    def fiscalization_process_options(self):
+        """
+        Возвращает fiscalization_process_options модели ReceiptRequest.
+
+        :return: fiscalization_process_options модели ReceiptRequest.
+        :rtype: FiscalizationProcessOptions
+        """
+        return self.__fiscalization_process_options
+
+    @fiscalization_process_options.setter
+    def fiscalization_process_options(self, value):
+        """
+        Устанавливает fiscalization_process_options модели ReceiptRequest.
+
+        :param value: fiscalization_process_options модели ReceiptRequest.
+        :type value: FiscalizationProcessOptions
+        """
+        if isinstance(value, dict):
+            self.__fiscalization_process_options = FiscalizationProcessOptions(value)
+        elif isinstance(value, FiscalizationProcessOptions):
+            self.__fiscalization_process_options = value
+        else:
+            raise TypeError('Invalid fiscalization_process_options data type in '
+                            'ReceiptRequest.fiscalization_process_options')
 
     def validate(self):
         """

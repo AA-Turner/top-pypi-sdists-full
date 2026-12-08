@@ -253,6 +253,14 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
     Counter tree_search_hypergraph_maximum_number_of_states = 1 << 22;
 
     /**
+     * Start the thresholds of the 'tree_search_hypergraph' algorithm at the
+     * knapsack goal of the instance (see
+     * 'TreeSearchHypergraphParameters::start_at_knapsack_goal'). Set for the
+     * 'PricingType::Dual' calls of the pricing of the column generation.
+     */
+    bool tree_search_hypergraph_start_at_knapsack_goal = false;
+
+    /**
      * For VariableSizedBinPacking, in the sequential value correction
      * algorithm, restrict the bin types tried at each step to the ones in
      * which the remaining item type which fits in the smallest number of
@@ -308,8 +316,24 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
     /**
      * Size of the queue in the tree search maximal spaces algorithm for the pricing knapsack
      * subproblem of the column generation algorithm.
+     *
+     * With a larger queue, it finds more of the columns that the other
+     * pricing algorithms miss, which saves pricing calls.
      */
-    NodeId column_generation_subproblem_tree_search_maximal_spaces_queue_size = 16;
+    NodeId column_generation_subproblem_tree_search_maximal_spaces_queue_size = 64;
+
+    /**
+     * Maximum number of elementary operations of the 'tree_search_hypergraph'
+     * algorithm, per item, for the pricing knapsack subproblem of the column
+     * generation algorithm (see
+     * 'not_anytime_tree_search_hypergraph_number_of_operations_per_item').
+     *
+     * It runs in parallel with the tree search maximal spaces algorithm: with
+     * this value, it takes about as long on the pricing subproblems, and its
+     * bound proves more often that there is no column of positive reduced
+     * cost.
+     */
+    Counter column_generation_subproblem_tree_search_hypergraph_number_of_operations_per_item = 20000;
 
     /*
      * Parameters for non-anytime mode

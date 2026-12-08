@@ -1,0 +1,583 @@
+//! Commit the evaluator mmap by replacing its manifest after the selected archives.
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{MAX_MMAP_MANIFEST_BYTES, MmapArtifactIdentity, new_manifest_temp_file};
+use crate::{
+    StatsigErr,
+    evaluation::evaluator_value::EvaluatorArrayKeyMode,
+    hashing,
+    interned_values::{
+        interned_store::{
+            MmapProjectId, MmapSyncCursor, evaluator_value_hash, mmap_manifest_path_for_sdk_key,
+        },
+        mmap_data_v3::MmapDataV3,
+    },
+    specs_response::{proto_specs::VerifiedRemoteConfigValues, spec_types::SpecsResponseFull},
+};
+
+const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
+
+mod parts;
+use parts::{FileReference, StagedFile, part_path};
+
+#[derive(Deserialize, Serialize)]
+struct Metadata {
+    #[serde(default, skip_serializing_if = "is_primary")]
+    alternate: bool,
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hash_fingerprint: Option<[u8; 32]>,
+    sdk_key_hash: [u8; 32],
+    specs_url_hash: Option<[u8; 32]>,
+    published_at_ms: u64,
+    len: u64,
+    sha256: [u8; 32],
+}
+
+#[serde_with::serde_as]
+#[derive(Deserialize, Serialize)]
+pub(super) struct DirectReference {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<FileReference>,
+    metadata: Metadata,
+    // Bind the V2 identity, or its absence, to this evaluator archive.
+    metadata_sha256: [u8; 32],
+    // Older readers hash Metadata with their own schema. Keep this optional
+    // capability outside it and bind it to the same verified publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde_as(deserialize_as = "serde_with::DefaultOnError")]
+    session_update_modes_for: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde_as(deserialize_as = "serde_with::DefaultOnError")]
+    cursor: Option<CommittedCursor>,
+}
+
+// Kept outside Metadata so older readers can still verify their original digest.
+#[derive(Deserialize, Serialize)]
+struct CommittedCursor {
+    checksum: Option<String>,
+    sha256: [u8; 32],
+}
+
+impl CommittedCursor {
+    fn digest(archive_sha256: &[u8; 32], lcut: u64, checksum: Option<&str>) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        // Republishing identical specs can change the timestamp or V2 file identity.
+        // The archive digest identifies the source snapshot across those changes.
+        digest.update(archive_sha256);
+        digest.update(lcut.to_le_bytes());
+        digest.update([u8::from(checksum.is_some())]);
+        digest.update(checksum.unwrap_or_default().as_bytes());
+        digest.finalize().into()
+    }
+}
+
+/// Split slots count the main archive and config files. Single files have no parts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::interned_values::interned_store) struct ArchiveSlot {
+    pub(super) alternate: bool,
+    parts: usize,
+}
+
+impl DirectReference {
+    pub(super) fn slot(&self) -> ArchiveSlot {
+        ArchiveSlot {
+            alternate: self.metadata.alternate,
+            parts: if self.split() { self.files.len() } else { 0 },
+        }
+    }
+
+    pub(super) fn split(&self) -> bool {
+        self.files.len() > 1
+    }
+
+    fn preserves_session_update_mode(&self) -> bool {
+        self.session_update_modes_for == Some(self.metadata_sha256)
+    }
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    v2: Option<MmapArtifactIdentity>,
+    #[serde(alias = "v3_split")]
+    v3: DirectReference,
+}
+
+impl Metadata {
+    fn matches_project(&self, key: &str) -> bool {
+        self.sdk_key_hash == MmapProjectId::for_sdk_key(key).sdk_key_hash
+    }
+}
+
+impl DirectReference {
+    fn slot_for_writer(&self, key: &str) -> Result<ArchiveSlot, StatsigErr> {
+        if !self.metadata.matches_project(key) {
+            return Err(StatsigErr::InvalidOperation(
+                "Mmap publication belongs to a different SDK key".into(),
+            ));
+        }
+        Ok(self.slot())
+    }
+
+    fn is_compatible(&self) -> bool {
+        let meta = &self.metadata;
+        if meta.version != MmapDataV3::FORMAT_VERSION
+            || meta.hash_fingerprint != Some(hash_fingerprint())
+        {
+            return false;
+        }
+        if self.files.is_empty() {
+            // Earlier single-file manifests describe the file entirely in metadata.
+            return (1..=MAX_ARCHIVE_BYTES).contains(&meta.len);
+        }
+        self.files.len() <= parts::MAX_FILES
+            && self
+                .files
+                .iter()
+                .all(|file| (1..=MAX_ARCHIVE_BYTES).contains(&file.len))
+            && self
+                .files
+                .iter()
+                .try_fold(0u64, |sum, f| sum.checked_add(f.len))
+                == Some(meta.len)
+            && parts::generation(&self.files) == meta.sha256
+    }
+
+    // Derive paths from the key and slot. Never open a path supplied by a manifest.
+    fn members(&self, path: &Path) -> Result<Vec<(PathBuf, u64, [u8; 32])>, StatsigErr> {
+        if self.files.is_empty() {
+            return Ok(vec![(
+                archive_path(path, self.metadata.alternate),
+                self.metadata.len,
+                self.metadata.sha256,
+            )]);
+        }
+        self.files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| {
+                let expected = if self.split() {
+                    part_path(path, self.metadata.alternate, index)
+                } else {
+                    archive_path(path, self.metadata.alternate)
+                };
+                if expected.file_name().and_then(|n| n.to_str()) != Some(file.name.as_str()) {
+                    return Err(StatsigErr::SerializationError(
+                        "Unexpected evaluator part name".into(),
+                    ));
+                }
+                Ok((expected, file.len, file.sha256))
+            })
+            .collect()
+    }
+
+    fn inspect_files(&self, path: &Path) -> Result<(Vec<std::fs::Metadata>, bool), StatsigErr> {
+        let mut linked = Vec::new();
+        let mut complete = true;
+        let Ok(members) = self.members(path) else {
+            return Ok((linked, false));
+        };
+        for (path, len, _) in members {
+            if let Some(file) = super::super::mmap_artifact::metadata_if_linked(&path)? {
+                complete &= file.is_file() && file.len() == len;
+                linked.push(file);
+            } else {
+                complete = false;
+            }
+        }
+        Ok((linked, complete))
+    }
+}
+
+fn is_primary(alternate: &bool) -> bool {
+    !alternate
+}
+
+pub(super) fn archive_path(manifest: &Path, alternate: bool) -> PathBuf {
+    manifest.with_extension(if alternate {
+        "alternate.v3.mmap"
+    } else {
+        "v3.mmap"
+    })
+}
+
+// Only retire files after committing the new manifest. Derive every path locally.
+pub(super) fn retire_unused(
+    path: &Path,
+    active: Option<ArchiveSlot>,
+    previous: Option<ArchiveSlot>,
+) {
+    for alternate in [false, true] {
+        let keep = active.filter(|slot| slot.alternate == alternate);
+        if keep.is_none_or(|slot| slot.parts > 0) {
+            let _ = std::fs::remove_file(archive_path(path, alternate));
+        }
+        let first = keep.map_or(0, |slot| slot.parts);
+        let recorded = previous
+            .filter(|slot| slot.alternate == alternate)
+            .map_or(0, |slot| slot.parts);
+        for index in first..parts::MAX_FILES {
+            // Visit every recorded part, even across gaps. Beyond the recorded
+            // set, an interrupted write may have left a contiguous run of files.
+            if std::fs::remove_file(part_path(path, alternate, index)).is_err() && index >= recorded
+            {
+                break;
+            }
+        }
+    }
+}
+
+pub(in crate::interned_values::interned_store) struct StagedArchive {
+    files: Vec<StagedFile>,
+    metadata: Metadata,
+    lcut: u64,
+    checksum: Option<String>,
+}
+
+fn file_error(error: std::io::Error) -> StatsigErr {
+    StatsigErr::FileError(error.to_string())
+}
+
+fn url_hash(url: Option<&str>) -> Option<[u8; 32]> {
+    url.map(|s| Sha256::digest(s.as_bytes()).into())
+}
+
+// V3 stores hashes for interned bytes, dynamic strings, evaluator targets and
+// JSON returnables. AHash can select different implementations at build time.
+fn hash_fingerprint() -> [u8; 32] {
+    const SAMPLE: &str = "statsig-evaluator-mmap-hash-compatibility-probe-for-published-values";
+    let mut digest = Sha256::new();
+    digest.update(usize::BITS.to_le_bytes());
+    // The writer also caches lowercase strings and normalized array keys.
+    let (major, minor, patch) = char::UNICODE_VERSION;
+    digest.update([major, minor, patch]);
+    for len in [1, 5, 12, 24, 48, SAMPLE.len()] {
+        let text = &SAMPLE[..len];
+        digest.update(hashing::hash_one(text.as_bytes()).to_le_bytes());
+        digest.update(hashing::ahash_str(text).to_le_bytes());
+    }
+    digest.update(
+        evaluator_value_hash(SAMPLE.as_bytes(), EvaluatorArrayKeyMode::ExactCase).to_le_bytes(),
+    );
+    digest.update(hashing::hash_u64_slice(&[1, 0x0123_4567_89ab_cdef]).to_le_bytes());
+    digest.finalize().into()
+}
+
+fn metadata_hash(
+    metadata: &Metadata,
+    v2: Option<&MmapArtifactIdentity>,
+) -> Result<[u8; 32], StatsigErr> {
+    let bytes = serde_json::to_vec(&(metadata, v2))
+        .map_err(|e| StatsigErr::SerializationError(e.to_string()))?;
+    Ok(Sha256::digest(bytes).into())
+}
+
+impl StagedArchive {
+    pub(in crate::interned_values::interned_store) fn new(
+        specs: &SpecsResponseFull,
+        verified: &VerifiedRemoteConfigValues,
+        sdk_key: &str,
+        source_url: Option<&str>,
+    ) -> Result<Self, StatsigErr> {
+        Self::with_limit(specs, verified, sdk_key, source_url, MAX_ARCHIVE_BYTES)
+    }
+
+    fn with_limit(
+        specs: &SpecsResponseFull,
+        verified: &VerifiedRemoteConfigValues,
+        sdk_key: &str,
+        source_url: Option<&str>,
+        limit: u64,
+    ) -> Result<Self, StatsigErr> {
+        if !MmapDataV3::supports_response_format(specs.response_format.as_deref()) {
+            return Err(StatsigErr::InvalidOperation(
+                "Unsupported evaluator snapshot format".into(),
+            ));
+        }
+        let files = parts::stage(
+            &mmap_manifest_path_for_sdk_key(sdk_key),
+            MmapDataV3::from_specs(specs, verified)?,
+            limit,
+        )?;
+        let metadata = Metadata {
+            alternate: false,
+            version: MmapDataV3::FORMAT_VERSION,
+            hash_fingerprint: Some(hash_fingerprint()),
+            sdk_key_hash: MmapProjectId::for_sdk_key(sdk_key).sdk_key_hash,
+            specs_url_hash: url_hash(source_url),
+            published_at_ms: 0,
+            len: files.iter().map(|f| f.len).sum(),
+            sha256: files[0].sha256,
+        };
+        Ok(Self {
+            files,
+            metadata,
+            lcut: specs.time,
+            checksum: specs.checksum.clone().filter(|s| !s.is_empty()),
+        })
+    }
+
+    pub(super) fn publish(
+        mut self,
+        path: &Path,
+        v2: Option<&MmapArtifactIdentity>,
+        alternate: bool,
+    ) -> Result<DirectReference, StatsigErr> {
+        self.metadata.published_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| d.as_millis().try_into().ok())
+            .ok_or_else(|| StatsigErr::InvalidOperation("Invalid mmap publication clock".into()))?;
+        // Under the per-key writer lock, replace only the slot the committed
+        // manifest does not reference. The tempfile retains its private mode.
+        self.metadata.alternate = alternate;
+        let split = self.files.len() > 1;
+        let mut files = Vec::with_capacity(self.files.len());
+        for (index, file) in self.files.into_iter().enumerate() {
+            let dest = if split {
+                part_path(path, alternate, index)
+            } else {
+                archive_path(path, alternate)
+            };
+            files.push(FileReference {
+                name: dest.file_name().unwrap().to_string_lossy().into_owned(),
+                len: file.len,
+                sha256: file.sha256,
+            });
+            file.file.persist(dest).map_err(|e| file_error(e.error))?;
+        }
+        self.metadata.sha256 = parts::generation(&files);
+        let metadata_sha256 = metadata_hash(&self.metadata, v2)?;
+        // The cursor is optional. Leave room in the bounded manifest even if
+        // every checksum byte needs six bytes of JSON escaping.
+        let cursor = (self.checksum.as_ref().map_or(0, String::len)
+            <= MAX_MMAP_MANIFEST_BYTES / 12)
+            .then(|| CommittedCursor {
+                sha256: CommittedCursor::digest(
+                    &self.metadata.sha256,
+                    self.lcut,
+                    self.checksum.as_deref(),
+                ),
+                checksum: self.checksum,
+            });
+        Ok(DirectReference {
+            files,
+            metadata: self.metadata,
+            metadata_sha256,
+            session_update_modes_for: Some(metadata_sha256),
+            cursor,
+        })
+    }
+}
+
+fn open(path: &Path) -> Result<Option<File>, StatsigErr> {
+    match File::open(path) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(file_error(e)),
+    }
+}
+
+fn read_manifest_bytes(path: &Path) -> Result<Option<Vec<u8>>, StatsigErr> {
+    let Some(file) = open(path)? else {
+        return Ok(None);
+    };
+    let mut raw = Vec::new();
+    file.take(MAX_MMAP_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(file_error)?;
+    Ok(Some(raw))
+}
+
+#[cfg(test)]
+fn read_manifest(path: &Path) -> Result<Option<Manifest>, StatsigErr> {
+    let Some(raw) = read_manifest_bytes(path)? else {
+        return Ok(None);
+    };
+    parse_manifest(&raw)
+}
+
+fn parse_manifest(raw: &[u8]) -> Result<Option<Manifest>, StatsigErr> {
+    if raw.len() > MAX_MMAP_MANIFEST_BYTES {
+        return Ok(None);
+    }
+    let Ok(manifest) = serde_json::from_slice::<Manifest>(raw) else {
+        return Ok(None);
+    };
+    if metadata_hash(&manifest.v3.metadata, manifest.v2.as_ref())? != manifest.v3.metadata_sha256 {
+        return Ok(None);
+    }
+    Ok(Some(manifest))
+}
+
+pub(in crate::interned_values::interned_store) struct InspectedV3 {
+    pub(in crate::interned_values::interned_store) files: Vec<std::fs::Metadata>,
+    pub(in crate::interned_values::interned_store) committed_v3_only: bool,
+}
+
+pub(in crate::interned_values::interned_store) fn inspect(
+    raw: &[u8],
+    path: &Path,
+    key: &str,
+) -> Result<Option<InspectedV3>, StatsigErr> {
+    let Some(manifest) = parse_manifest(raw)? else {
+        return Ok(None);
+    };
+    if !manifest.v3.metadata.matches_project(key) || !manifest.v3.is_compatible() {
+        return Ok(None);
+    }
+    let (files, complete) = manifest.v3.inspect_files(path)?;
+    let committed_v3_only = manifest.v2.is_none() && complete;
+    Ok(Some(InspectedV3 {
+        files,
+        committed_v3_only,
+    }))
+}
+
+pub(super) fn is_v3_only_manifest(raw: &[u8]) -> Result<bool, StatsigErr> {
+    Ok(parse_manifest(raw)?.is_some_and(|manifest| manifest.v2.is_none()))
+}
+
+pub(in crate::interned_values::interned_store) struct FetchPlan {
+    pub(in crate::interned_values::interned_store) cursor: Option<MmapSyncCursor>,
+    pub(in crate::interned_values::interned_store) floor: u64,
+    pub(in crate::interned_values::interned_store) previous_v3: Option<ArchiveSlot>,
+}
+
+// The per-key lock keeps the generation and selected slot stable until commit.
+pub(in crate::interned_values::interned_store) fn conditional_fetch(
+    key: &str,
+    source_url: Option<&str>,
+    formats: super::super::mmap_writer::WriteFormats,
+    previous: Option<&MmapSyncCursor>,
+) -> Result<FetchPlan, StatsigErr> {
+    use super::super::{mmap_v2_path_for_sdk_key, mmap_writer::WriteFormats, previous_mmap_path};
+
+    #[derive(Deserialize)]
+    struct Publication<'a> {
+        #[serde(default, borrow)]
+        format_version: Option<&'a serde_json::value::RawValue>,
+        #[serde(default, borrow)]
+        session_update_modes: Option<&'a serde_json::value::RawValue>,
+        v2: Option<MmapArtifactIdentity>,
+        #[serde(default, borrow, alias = "v3_split")]
+        v3: Option<&'a serde_json::value::RawValue>,
+        lcut: Option<u64>,
+    }
+
+    let path = mmap_manifest_path_for_sdk_key(key);
+    let mut plan = FetchPlan {
+        cursor: None,
+        floor: previous.map_or(0, |cursor| cursor.lcut),
+        previous_v3: None,
+    };
+    let Some(raw) = read_manifest_bytes(&path)? else {
+        // Legacy V2 callers may supply a cursor without a local publication.
+        plan.cursor = previous.filter(|_| formats == WriteFormats::V2).cloned();
+        return Ok(plan);
+    };
+    if raw.len() > MAX_MMAP_MANIFEST_BYTES {
+        return Ok(plan);
+    }
+    let Ok(publication) = serde_json::from_slice::<Publication>(&raw) else {
+        // V3 readers ignore top-level writer fields such as lcut. Preserve
+        // their selected slot even if one of those fields needs repair.
+        if let Some(manifest) = parse_manifest(&raw)?.filter(|m| m.v3.metadata.len != 0) {
+            plan.previous_v3 = Some(manifest.v3.slot_for_writer(key)?);
+        }
+        return Ok(plan);
+    };
+    let committed_formats = match (publication.v2.is_some(), publication.v3.is_some()) {
+        (true, false) => WriteFormats::V2,
+        (true, true) => WriteFormats::Dual,
+        (false, true) => WriteFormats::V3,
+        (false, false) => return Ok(plan),
+    };
+    // V3 readers ignore the V2 format marker. If it is damaged, keep the
+    // generation floor from the surviving archive and fetch full specs to repair it.
+    let current_version = crate::interned_values::INTERNED_MMAP_FORMAT_VERSION;
+    let format_version = publication
+        .format_version
+        .map_or(Some(current_version), |value| {
+            serde_json::from_str::<u32>(value.get()).ok()
+        });
+    let mut use_cursor = committed_formats == formats && format_version.is_some();
+    let lcut = publication.lcut.unwrap_or_default();
+    // A matching V2 protects the generation even if the optional V3 reference
+    // cannot be decoded or verified. A full fetch can then repair V3.
+    if let Some(identity) = &publication.v2 {
+        let matches = |path: &Path| -> Result<bool, StatsigErr> {
+            let linked = open(path)?
+                .as_ref()
+                .map(MmapArtifactIdentity::from_file)
+                .transpose()?;
+            Ok(linked.as_ref() == Some(identity))
+        };
+        let current = mmap_v2_path_for_sdk_key(key);
+        let current_matches = matches(&current)?;
+        // A previous layout still establishes the generation floor. Fetch full
+        // specs to upgrade it even if the source cursor has not changed.
+        if current_matches
+            || previous_mmap_path(key, &current)
+                .map(|(_, path)| matches(&path))
+                .transpose()?
+                .unwrap_or(false)
+        {
+            plan.floor = plan.floor.max(lcut);
+        }
+        use_cursor &= current_matches
+            && format_version == Some(current_version)
+            && publication
+                .session_update_modes
+                .is_some_and(|value| value.get() == "true");
+    }
+    if let Some(raw_v3) = publication.v3 {
+        let Ok(reference) = serde_json::from_str::<DirectReference>(raw_v3.get()) else {
+            return Ok(plan);
+        };
+        let meta = &reference.metadata;
+        if meta.len == 0
+            || metadata_hash(meta, publication.v2.as_ref())? != reference.metadata_sha256
+        {
+            return Ok(plan);
+        }
+        plan.previous_v3 = Some(reference.slot_for_writer(key)?);
+        let (_, matches) = reference.inspect_files(&path)?;
+        if matches {
+            plan.floor = plan.floor.max(lcut);
+        }
+        // An incompatible archive still establishes the committed generation.
+        // Fetch full specs so this build can publish a compatible replacement.
+        use_cursor &= matches
+            && reference.is_compatible()
+            && meta.specs_url_hash == url_hash(source_url)
+            && reference.preserves_session_update_mode();
+        if use_cursor && previous.is_some() {
+            // Another publisher may have committed a different checksum at the same LCUT.
+            // Request and resolve changes against the archive currently selected on disk.
+            plan.cursor = reference.cursor.and_then(|cursor| {
+                let lcut = publication.lcut?;
+                let digest =
+                    CommittedCursor::digest(&meta.sha256, lcut, cursor.checksum.as_deref());
+                (digest == cursor.sha256).then_some(MmapSyncCursor {
+                    lcut,
+                    checksum: cursor.checksum,
+                })
+            });
+        }
+    } else if use_cursor {
+        plan.cursor = previous.cloned();
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+mod tests;

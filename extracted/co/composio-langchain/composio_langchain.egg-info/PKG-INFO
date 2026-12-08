@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: composio-langchain
-Version: 0.35.1
+Version: 0.36.0
 Summary: Use Composio to get an array of tools with your Langchain agent.
 Home-page: https://github.com/ComposioHQ/composio
 Author: composio
@@ -12,7 +12,7 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.11,<3.16
 Description-Content-Type: text/markdown
 Requires-Dist: langchain<2.0.0,>=1.3.14
-Requires-Dist: composio
+Requires-Dist: composio<1,>=0.36.0
 Dynamic: author
 Dynamic: home-page
 Dynamic: requires-python

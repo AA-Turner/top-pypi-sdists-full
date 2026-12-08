@@ -68,39 +68,12 @@ const REPOSITORY: &str = "https://git.cafe/dynd/xpd";
 const UTILS: &str = "utils";
 /// The pinned legacy exceptions of the rule admission gate, which may only shrink.
 const RULE_ADMISSION_RATCHET: &str = ".github/rule-admission-ratchet.json";
-/// The manifest of the plugin that this repository is. Claude Code and Codex both read it.
-const PLUGIN: &str = ".claude-plugin/plugin.json";
-/// The plugin's file that starts xpd with `uvx xpd@VERSION`.
-const PLUGIN_MCP: &str = "mcp.json";
 /// The vector of each index record, by the record's name. `xpd find --write-vectors` writes it.
 const VECTORS: &str = "indexes/vectors.bin";
 use search::{
     DIMENSIONS, TAG_ARRAY, TAG_FALSE, TAG_NULL, TAG_OBJECT, TAG_STRING, TAG_TRUE, VECTORS_HEADER,
+    parse_vectors_map, text_hash,
 };
-
-fn text_hash(name: &str, summary: &str) -> u64 {
-    name.bytes()
-        .chain([0])
-        .chain(summary.bytes())
-        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
-}
-/// Fails the build when the plugin names another version than the crate, so a release
-/// cannot ship skills under an old version or start an old xpd.
-fn plugin_version() -> Result<()> {
-    let version = env::var("CARGO_PKG_VERSION").context("cargo sets CARGO_PKG_VERSION")?;
-    let manifest = fs::read_to_string(PLUGIN).with_context(|| format!("cannot read {PLUGIN}"))?;
-    if !manifest.contains(&format!("\"version\": \"{version}\"")) {
-        bail!("{PLUGIN} must have \"version\": \"{version}\", as Cargo.toml does");
-    }
-    let servers =
-        fs::read_to_string(PLUGIN_MCP).with_context(|| format!("cannot read {PLUGIN_MCP}"))?;
-    if !servers.contains(&format!("\"xpd@{version}\"")) {
-        bail!("{PLUGIN_MCP} must start \"xpd@{version}\", as Cargo.toml does");
-    }
-    Ok(())
-}
 
 fn git_path(arg: &str) -> Option<PathBuf> {
     std::process::Command::new("git")
@@ -154,9 +127,6 @@ fn main() -> Result<()> {
     let root = Path::new("rules");
     println!("cargo:rerun-if-changed={}", root.display());
     println!("cargo:rerun-if-changed=skills");
-    println!("cargo:rerun-if-changed={PLUGIN}");
-    println!("cargo:rerun-if-changed={PLUGIN_MCP}");
-    plugin_version()?;
     verify_workflows()?;
     println!("cargo:rerun-if-changed=indexes");
     let mut admission = Admission::load()?;
@@ -339,7 +309,7 @@ fn pack_source<'a>(
             let doc_tokens = doc_tokens_literal(&documents, &pack_utils);
             admission.admit_rule(&path, &documents, &pack_utils);
             rules.push(format!(
-                "            RuleSource {{ document_offsets: &[{offsets}], doc_tokens: &[{doc_tokens}], public_id: {public:?}, path: {path:?}, yaml: {include} }},\n"
+                "            RuleSource {{ document_offsets: &[{offsets}], doc_tokens: &[{doc_tokens}], path: {path:?}, yaml: {include} }},\n"
             ));
             if let Some(first) = owners.insert(id.to_owned(), module) {
                 bail!("rules/{module}: the id {id} is also a rule of rules/{first}");
@@ -744,7 +714,7 @@ fn util_sources(module: &str, utils: &Path) -> Result<(Vec<String>, BTreeMap<Str
         }
         let include = include(&format!("/{path}"));
         sources.push(format!(
-            "            RuleSource {{ document_offsets: &[], doc_tokens: &[], public_id: \"\", path: {path:?}, yaml: {include} }},\n"
+            "            RuleSource {{ document_offsets: &[], doc_tokens: &[], path: {path:?}, yaml: {include} }},\n"
         ));
     }
     Ok((sources, parsed))
@@ -1122,34 +1092,14 @@ fn vectors_source(out: &Path, entries: &[serde_json::Value]) -> Result<()> {
     } else {
         VECTORS_HEADER.to_vec()
     };
-    let mut rest = bytes
-        .strip_prefix(VECTORS_HEADER)
-        .with_context(|| format!("{VECTORS} does not start with {VECTORS_HEADER:?}"))?;
-    let mut found = BTreeMap::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<2>() {
-        let (name, tail) = tail
-            .split_at_checked(usize::from(u16::from_le_bytes(*length)))
-            .with_context(|| format!("{VECTORS} ends inside a name"))?;
-        let (hash, tail) = tail
-            .split_first_chunk::<8>()
-            .with_context(|| format!("{VECTORS} ends inside a text hash"))?;
-        let (vector, tail) = tail
-            .split_at_checked(DIMENSIONS)
-            .with_context(|| format!("{VECTORS} ends inside a vector"))?;
-        found.insert(
-            std::str::from_utf8(name)?,
-            (u64::from_le_bytes(*hash), vector),
-        );
-        rest = tail;
-    }
-    ensure!(rest.is_empty(), "{VECTORS} ends inside a name length");
+    let found = parse_vectors_map(&bytes, VECTORS)?;
     let mut data = Vec::with_capacity(entries.len() * DIMENSIONS);
     for entry in entries {
         let name = entry["name"].as_str().context("entry name")?;
         let summary = entry["summary"].as_str().unwrap_or_default();
         match found.get(name) {
             Some((hash, vector)) if *hash == text_hash(name, summary) => {
-                data.extend_from_slice(vector);
+                data.extend_from_slice(*vector);
             }
             _ => data.resize(data.len() + DIMENSIONS, 0),
         }
@@ -1278,15 +1228,10 @@ fn encode(
 }
 
 /// Verifies that every `WorkflowId` variant is listed in `WorkflowId::ALL`, round-trips through
-/// `spec()` and `FromStr`, and ships its companion catalog, skill, and (in git checkouts) command
-/// documentation page.
+/// `FromStr`, and that bundled skills are intact.
 fn verify_workflows() -> Result<()> {
     let registry_path = "src/workflow_id.rs";
     println!("cargo:rerun-if-changed={registry_path}");
-    let command_docs = Path::new("website/reference/commands");
-    if command_docs.exists() {
-        println!("cargo:rerun-if-changed={}", command_docs.display());
-    }
 
     let source = fs::read_to_string(registry_path)
         .with_context(|| format!("cannot read {registry_path}"))?;
@@ -1306,19 +1251,9 @@ fn verify_workflows() -> Result<()> {
         );
     }
 
-    let xpd_skill = verify_bundled_skills()?;
+    let _ = verify_bundled_skills()?;
 
-    let check_website_docs = Path::new(".git").exists() || Path::new("website").exists();
     for &id in workflow_registry::WorkflowId::ALL {
-        let spec = id.spec();
-        ensure!(
-            spec.id == id,
-            "{registry_path}: WorkflowId::{id:?}.spec().id does not match"
-        );
-        ensure!(
-            spec.cli_name == id.as_str(),
-            "{registry_path}: WorkflowId::{id:?}.spec().cli_name does not match as_str()"
-        );
         let parsed: workflow_registry::WorkflowId = id.as_str().parse().with_context(|| {
             format!(
                 "{registry_path}: WorkflowId::from_str({:?}) failed",
@@ -1330,42 +1265,6 @@ fn verify_workflows() -> Result<()> {
             "{registry_path}: WorkflowId::from_str({:?}) returned {parsed:?}, expected {id:?}",
             id.as_str()
         );
-
-        let slug = id.as_str();
-        let catalog_path = PathBuf::from(format!("rules/xpd/{slug}.yml"));
-        let catalog = fs::read_to_string(&catalog_path).with_context(|| {
-            format!(
-                "missing workflow catalog {} for WorkflowId::{id:?}",
-                catalog_path.display()
-            )
-        })?;
-        ensure!(
-            !catalog.trim().is_empty(),
-            "empty workflow catalog {} for WorkflowId::{id:?}",
-            catalog_path.display()
-        );
-
-        let route_token = format!("`{slug}`");
-        ensure!(
-            xpd_skill.contains(&route_token),
-            "unified skill skills/xpd/SKILL.md must route `{slug}` for WorkflowId::{id:?}",
-        );
-
-        if check_website_docs {
-            let doc_slug = id.cli_path().replace(' ', "/");
-            let doc_path = command_docs.join(format!("{doc_slug}.md"));
-            let doc = fs::read_to_string(&doc_path).with_context(|| {
-                format!(
-                    "missing command documentation {} for WorkflowId::{id:?}",
-                    doc_path.display()
-                )
-            })?;
-            ensure!(
-                !doc.trim().is_empty(),
-                "empty command documentation {} for WorkflowId::{id:?}",
-                doc_path.display()
-            );
-        }
     }
     Ok(())
 }

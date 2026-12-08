@@ -2,7 +2,11 @@
 //!
 //! All links are [`url::Url`]s, but are highly restricted to prevent abuse.
 
-use std::{borrow::Cow, cell::Cell, collections::HashSet};
+use std::{
+	borrow::Cow,
+	cell::{Cell, RefMut},
+	collections::{HashMap, HashSet},
+};
 
 use derive_where::derive_where;
 use icu_properties::{CodePointMapData, CodePointMapDataBorrowed, props::GeneralCategory};
@@ -343,7 +347,15 @@ fn non_terminal_char(input: &mut Input) -> PResult<()> {
 /// can be given back, since a group only ever rewinds to its own `(`, so the whole run would end
 /// at or past that point: a run that stops short of `reach` is the whole run, and one that does
 /// not reads only as far as it has to.
-fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult<()> {
+///
+/// A masked link's destination is read from and written to `ends`, the run ends its inline loop
+/// has found so far. See [`link_chars_run`].
+fn scan_link_chars(
+	input: &mut Input,
+	context: &Context,
+	reach: usize,
+	mut ends: Option<&mut HashMap<usize, usize>>,
+) -> PResult<()> {
 	// Inside balanced parens, use the stricter variant so ) is never consumed as a link char.
 	// This ensures the group's closing `)` always matches without backtracking. A masked link's
 	// URL is closed by `)` the same way, so punctuation right before it stays in the URL rather
@@ -357,6 +369,11 @@ fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult
 	let delimited = matches!(context.scope, Scope::AutoLink | Scope::MaskedLinkLink);
 
 	let start = input.start;
+	// Only a `(` in the masked-link divider can start a later destination.
+	let bytes = input.content.as_bytes();
+	let is_destination =
+		|open: usize| open > start && bytes[open - start - 1] == masked::TEXT_TERMINAL;
+	let mut suffixes = Vec::new();
 	let mut opens = Vec::new();
 	let mut outermost = *input;
 	let mut unclosed = HashSet::new();
@@ -375,6 +392,21 @@ fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult
 		}
 
 		let at_open = input.peek() == Some('(');
+		// A destination starting just inside this `(` may have been scanned already, on its
+		// own or inside another run. Where it ended says how this group does, unread: `[` is
+		// tried before the `[` it holds, so a masked link's destination can as easily contain
+		// the ones tried before it as the ones tried after.
+		let known_end = ends
+			.as_deref()
+			.filter(|_| at_open && is_destination(input.start))
+			.and_then(|ends| ends.get(&(input.start + 1)).copied());
+		if let Some(end) = known_end {
+			if bytes.get(end - start) == Some(&masked::LINK_TERMINAL) {
+				input.advance(end + 1 - input.start);
+				continue;
+			}
+			unclosed.insert(input.start);
+		}
 		if at_open && !unclosed.contains(&input.start) {
 			if opens.is_empty() {
 				outermost = *input;
@@ -398,11 +430,21 @@ fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult
 			outer_non_terminal
 		};
 		// an unclosed `(` ends the group it is in
-		let ends = (inside_parens && at_open)
+		let ends_here = (inside_parens && at_open)
 			|| (!delimited && opens_destination(input))
 			|| context.at_terminal(input)
 			|| input.attempt(non_terminal)?.is_none();
-		if !ends {
+		if !ends_here {
+			if at_open && ends.is_some() && is_destination(input.start - 1) {
+				// The outer scan consumed an unclosed opener as ordinary text.
+				// A destination starting just after it sees the same remaining run.
+				suffixes.push(input.start);
+				if let Some(end) = known_end {
+					// That run is already known, and this one ends where it did.
+					input.advance(end - input.start);
+					break;
+				}
+			}
 			continue;
 		}
 
@@ -411,10 +453,56 @@ fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult
 		}
 		// an empty pair -- `prepareForReuse()` -- closes too
 		if input.eat(")") {
-			opens.pop();
+			let open = opens.pop().expect("inside a group");
+			if let Some(ends) = ends.as_deref_mut()
+				&& is_destination(open)
+			{
+				ends.insert(open + 1, input.start - 1);
+			}
 		} else {
 			unclosed.extend(opens.drain(..));
 			*input = outermost;
+		}
+	}
+
+	if let Some(ends) = ends {
+		ends.extend(suffixes.into_iter().map(|offset| (offset, input.start)));
+	}
+	Ok(())
+}
+
+/// Consume a run of link characters, at least one, with any balanced `(…)` groups in it; see
+/// [`scan_link_chars`].
+///
+/// The destinations of masked links share what their scans find. Every `](` in a destination
+/// begins another, and they overlap either way round: `[a](x:[b](y:` tries the outer one first,
+/// which reads the inner one on its way, and `[[b](y:](x:` tries the inner one first, which the
+/// outer one then holds. Read independently, a run of either is quadratic.
+///
+/// Inside a group and at the outer level a destination's scan uses the same punctuation rule and
+/// stops at a bare `)`, so the run that starts just inside a `(` is exactly what that group
+/// holds: it ends at the `)` that closes the group, or short of one if nothing does. That makes
+/// one run's end good for every scan that meets it, whichever came first.
+fn link_chars_run(input: &mut Input, context: &Context, reach: usize) -> PResult<()> {
+	let start = input.start;
+	// Only full masked destination scans share these endpoints.
+	let mut ends = context
+		.masked_destinations
+		.as_ref()
+		.filter(|_| context.scope == Scope::MaskedLinkLink && reach == usize::MAX)
+		.map(|destinations| {
+			RefMut::map(destinations.borrow_mut(), |destinations| {
+				&mut destinations.run_ends
+			})
+		});
+
+	if let Some(&end) = ends.as_deref().and_then(|ends| ends.get(&start)) {
+		input.advance(end - start);
+	} else {
+		scan_link_chars(input, context, reach, ends.as_deref_mut())?;
+		if let Some(ends) = ends.as_deref_mut() {
+			// a later run that holds this one need not read it again
+			ends.insert(start, input.start);
 		}
 	}
 
@@ -738,6 +826,122 @@ mod test {
 	/// Validate `s` with every rule allowed.
 	fn validate(s: &str) -> Option<Url> {
 		parse_and_validate_url(s, true)
+	}
+
+	#[test]
+	fn cached_destination_ends_match_independent_scans() {
+		use crate::{Input, context::Context, scope::Scope};
+
+		for text in [
+			"path/[outer](one/[inner](two.))/end)",
+			"path/[outer](one/[inner](two.) trailing",
+			"path/[outer](one/[inner](two",
+			"path/[empty]()/[unicode](é)/end)",
+		] {
+			let cold = Context::default().with_scope(Scope::MaskedLinkLink);
+			let mut warm = cold.clone();
+			warm.masked_destinations = Some(std::rc::Rc::default());
+			super::link_chars(&mut Input::from(text), &warm).unwrap();
+			for (open, _) in text.match_indices("](") {
+				let mut cursor = Input::from(text);
+				cursor.advance(open + 2);
+				let mut independent = cursor;
+				let expected = super::link_chars(&mut independent, &cold);
+				assert_eq!(
+					warm.masked_destinations
+						.as_ref()
+						.unwrap()
+						.borrow()
+						.run_ends
+						.get(&cursor.start),
+					Some(&independent.start),
+					"{text}"
+				);
+				let fuel = warm.remaining_fuel().get();
+				assert_eq!(super::link_chars(&mut cursor, &warm), expected);
+				assert_eq!(cursor, independent);
+				assert_eq!(warm.remaining_fuel().get(), fuel - 1);
+			}
+		}
+	}
+
+	/// A destination scanned before one that contains it is not read again, and the outer run
+	/// ends where it would have had it read everything itself.
+	#[test]
+	fn destinations_scanned_innermost_first_match_independent_scans() {
+		use crate::{Input, context::Context, scope::Scope};
+
+		for text in [
+			"path/[outer](one/[inner](two.))/end)",
+			"path/[outer](one/[inner](two.) trailing",
+			"path/[outer](one/[inner](two",
+			"path/[empty]()/[unicode](é)/end)",
+			"a[x](b[y](c[z](d",
+			"a[x](b[y](c)[z](d e",
+			"a[x]((b[y](c))[z](d",
+			"a[x]((b[y](c)[z](d",
+			"a[x](b[y](c d)[z](e)",
+			"a[x]()[y]( [z](a)",
+			"a[x](b[y](c[z](d)))e",
+			"a[x](b[y](c[z](d))",
+			"a[x](b(c[y](d[z](e f",
+		] {
+			let cold = Context::default().with_scope(Scope::MaskedLinkLink);
+			let mut warm = cold.clone();
+			warm.masked_destinations = Some(std::rc::Rc::default());
+
+			let starts = text.rmatch_indices("](").map(|(open, _)| open + 2);
+			for start in starts.chain([0]) {
+				let mut cursor = Input::from(text);
+				cursor.advance(start);
+				let mut independent = cursor;
+				let expected = super::link_chars(&mut independent, &cold);
+				assert_eq!(
+					super::link_chars(&mut cursor, &warm),
+					expected,
+					"{text} at {start}"
+				);
+				assert_eq!(cursor, independent, "{text} at {start}");
+				// each scan leaves its own end for the ones around it
+				assert_eq!(
+					warm.masked_destinations
+						.as_ref()
+						.unwrap()
+						.borrow()
+						.run_ends
+						.get(&start),
+					Some(&cursor.start),
+					"{text} at {start}"
+				);
+			}
+		}
+	}
+
+	/// A scan takes a run it holds from what is already known rather than reading it again, which
+	/// is what keeps a run of nested destinations linear whichever way round they are tried. The
+	/// ends given here are not the real ones, so the scan only agrees with them if it never looks.
+	#[test]
+	fn known_run_ends_are_not_read_again() {
+		use std::collections::HashMap;
+
+		use crate::{Input, context::Context, scope::Scope};
+
+		let context = Context::default().with_scope(Scope::MaskedLinkLink);
+		let scan = |text: &'static str, known: (usize, usize)| {
+			let mut input = Input::from(text);
+			let mut ends = HashMap::from([known]);
+			super::scan_link_chars(&mut input, &context, usize::MAX, Some(&mut ends)).unwrap();
+			input.start
+		};
+
+		// The group holds a space, so it is unclosed and the run really ends at the space. Told
+		// that the run inside it ends at the `)`, the scan steps over the group whole.
+		assert_eq!(scan("a](b c)d", (3, 6)), 8);
+		// The group closes, so the run really ends with the text. Told that the run inside it
+		// ends short of the `)`, the scan ends there too.
+		assert_eq!(scan("a](bc)d", (3, 4)), 4);
+		// only a `(` after a `]` begins a destination, so nothing is known about any other
+		assert_eq!(scan("a.(bc)d", (3, 4)), 7);
 	}
 
 	#[test]

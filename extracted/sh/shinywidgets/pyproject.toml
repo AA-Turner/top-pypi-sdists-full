@@ -7,7 +7,7 @@ license = { text = "MIT" }
 dynamic = ["version"]
 authors = [{ name = "Carson Sievert", email = "carson@posit.co" }]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Natural Language :: English",
@@ -16,13 +16,15 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
   "anywidget",
-  "ipywidgets>=7.6.5",
+  "ipywidgets>=8.1",
   "jupyter_core",
+  "orjson>=3.10.7",
   "python-dateutil>=2.8.2",
-  "shiny>=0.6.1.9005",
+  "shiny>=1.9.0",
 ]
 
 [project.urls]
@@ -32,32 +34,229 @@ Source = "https://github.com/rstudio/py-shinywidgets/"
 Issues = "https://github.com/rstudio/py-shinywidgets/issues"
 
 [project.optional-dependencies]
+# Per-renderer extras: each installs the packages needed to use the
+# corresponding render decorator (e.g., `pip install 'shinywidgets[plotly]'`).
+# anywidget is already a core dependency, so extras don't need to repeat it.
+altair = ["altair>=5.1", "narwhals"]
+bokeh = ["bokeh", "jupyter_bokeh>=4.1"]
+# embedding-atlas requires Python 3.11+, so it's not installable on 3.10
+embedding_atlas = ["embedding-atlas>=0.26; python_version >= '3.11'"]
+bqplot = ["bqplot", "narwhals"]
+drawdata = ["drawdata>=0.5"]
+# geolibre requires Python 3.11+
+geolibre = ["geolibre>=3.6.0; python_version >= '3.11'"]
+# geoviews 1.15/1.16 break with cartopy 0.26 (KeyError 'lon_0' in project_extents);
+# cartopy 0.25 has no Python 3.14 wheels. Drop the pin and the markers once
+# geoviews supports cartopy>=0.26 (which has 3.14 wheels).
+geoviews = ["shinywidgets[holoviews]", "geoviews; python_version < '3.14'", "cartopy<0.26; python_version < '3.14'"]
+holoviews = ["holoviews", "panel", "jupyter_bokeh>=4.1"]
+ipyaladin = ["ipyaladin"]
+ipycanvas = ["ipycanvas"]
+ipycytoscape = ["ipycytoscape"]
+# ipydatagrid 1.2.0 is the first release that doesn't construct widgets while
+# the package is imported (1.1.x builds `Expr()` widgets in class bodies), so
+# older versions raise "shinywidgets requires that all ipywidgets be
+# constructed within an active Shiny session" on `import ipydatagrid`. (#99)
+ipydatagrid = ["ipydatagrid>=1.2.0"]
+ipyfilechooser = ["ipyfilechooser"]
+ipyleaflet = ["ipyleaflet>=0.20.0"]
+ipysigma = ["ipysigma"]
+# ipyvolume 0.6.3 imports ipython_genutils but doesn't declare it
+ipyvolume = ["ipyvolume", "ipython_genutils"]
+itables = ["itables[widget]"]
+jscatter = ["jupyter-scatter", "narwhals"]
+k3d = ["k3d"]
+# An explicit pre-release specifier, so uv/pip accept it without --pre.
+# keplergl 0.3.x imports pkg_resources (removed in setuptools 82), so 0.4
+# (an anywidget rewrite) is the first version that imports there.
+keplergl = ["keplergl>=0.4.0rc4"]
+# leafmap.plotlymap uses Plotly's Mapbox API, removed in Plotly 7.
+leafmap = ["leafmap", "plotly>=5.12.0,<7"]
+# geoarrow-rust-core (a lonboard dependency) doesn't publish wheels for
+# Python 3.15+ yet, so lonboard can't be installed there
+lonboard = ["lonboard; python_version < '3.15'", "narwhals"]
+maplibre = ["maplibre[anywidget]"]
+matplotlib = ["matplotlib", "ipympl"]
+mols2grid = ["mols2grid>=2.2.0,<3"]
+mosaic_widget = ["mosaic-widget"]
+nglview = ["nglview"]
+niivue = ["ipyniivue>=2.4.0"]
+obsplot = ["pyobsplot>=0.5.0"]
+panel = ["panel", "jupyter_bokeh>=4.1"]
+# 5.9.1 is the first release whose anywidget bundle is safe to evaluate more
+# than once per page (perspective-dev/perspective#3287).
+# pyarrow is required for pandas DataFrame conversion (perspective-python
+# doesn't depend on it)
+perspective = ["perspective-python>=5.9.1", "pyarrow"]
+plotly = ["plotly>=5.12.0", "narwhals", "pandas"]
+plotnine = ["plotnine", "ipympl"]
+pygwalker = ["pygwalker>=0.5.0.3"]
+pythreejs = ["pythreejs"]
+# pyvista needs trame-pyvista 0.3.x, which requires Python 3.11+, and vtk
+# (a pyvista dependency) doesn't publish wheels for Python 3.15+ yet
+pyvista = [
+  "pyvista[jupyter]; python_version >= '3.11' and python_version < '3.15'",
+  "trame-pyvista>=0.3; python_version >= '3.11' and python_version < '3.15'",
+]
+quak = ["quak"]
+# reactable 0.1.6 pins ipyreact<=0.4.1 (unnecessarily -- it works with the
+# ipyreact>=0.6 that the test/dev groups require, verified with 0.4.1 and 0.7.0)
+# and imports great_tables without declaring it. The tool.uv override below
+# relaxes the pin so the lock resolves, but reactable still isn't in the shared
+# test/dev groups: importing it constructs a process-global ipyreact Module
+# widget that order-sensitive unit tests (FakeSession-based) don't expect.
+# Its tests run via an overlay instead: `make test-reactable` (unit) and
+# `make test-playwright-reactable` (see REACTABLE_OVERLAY in the Makefile).
+reactable = ["reactable>=0.1.6"]
+# vizarr pins zarr<3, so it is not in the shared test/dev groups
+vizarr = ["vizarr>=0.1.1"]
+rerun = ["rerun-sdk[notebook]>=0.40; python_version >= '3.11'"]
 test = [
   "altair",
   "bokeh",
+  "bqplot",
   "coverage>=7",
+  # geoviews 1.15 breaks with cartopy 0.26 (KeyError 'lon_0' in project_extents);
+  # cartopy 0.25 has no Python 3.14 wheels. Drop the pin and the markers once
+  # geoviews supports cartopy>=0.26 (which has 3.14 wheels).
+  "cartopy<0.26; python_version < '3.14'",
+  "datashader",
+  "drawdata>=0.5",
+  # duckdb (a dependency of embedding-atlas, mosaic-widget, pygwalker, and
+  # quak) doesn't publish wheels for Python 3.15+ yet, and building it from
+  # source takes ~20 minutes in CI, so skip its dependents there. Drop these
+  # markers once duckdb publishes cp315 wheels.
+  "embedding-atlas>=0.26; python_version >= '3.11' and python_version < '3.15'",
+  "geolibre; python_version >= '3.11'",
+  "geoviews; python_version < '3.14'",
+  "hvplot",
+  "ipyaladin",
+  "ipycanvas",
+  "ipycytoscape",
+  "ipydatagrid>=1.2.0",
+  "ipyfilechooser",
   "ipyleaflet>=0.20.0",
-  "jupyter_bokeh",
+  "ipysigma",
+  "holoviews",
+  # ipyvolume 0.6.3 imports ipython_genutils but doesn't declare it
+  "ipyvolume",
+  "ipython_genutils",
+  "ipympl",
+  "ipyniivue>=2.4.0",
+  "itables[widget]",
+  "matplotlib",
+  "jupyter_bokeh>=4.1",
+  "jupyter_client>=8.8",
+  "jupyter-scatter",
+  "k3d",
+  "keplergl>=0.4.0rc4",
+  # geoarrow-rust-core (a lonboard dependency) doesn't publish wheels for
+  # Python 3.15+ yet, so lonboard can't be installed there
+  "lonboard; python_version < '3.15'",
+  "maplibre[anywidget]",
+  "mols2grid>=2.2.0,<3",
+  "nglview",
+  "pandas",
+  "networkx",
+  "mosaic-widget; python_version < '3.15'",
+  "panel",
+  "perspective-python>=5.9.1",
   "playwright>=1.40.0",
-  "plotly>=5.0.0",
+  "pyobsplot>=0.5.0",
+  "plotly>=5.12.0",
+  "plotnine",
+  "polars",
+  "pyarrow",
   "pydeck",
+  "pygwalker>=0.5.0.3; python_version < '3.15'",
   "pyright>=1.1.284",
   "pytest>=6.2.4",
   "pytest-playwright>=0.3.0",
+  "pytest-rerunfailures>=14.0",
+  "pytest-shard>=0.1.2",
+  "pytest-timeout>=2.2",
+  "pytest-xdist>=3.5",
+  "pythreejs",
+  # pyvista needs trame-pyvista 0.3.x, which requires Python 3.11+, and
+  # vtk (a pyvista dependency) doesn't publish wheels for Python 3.15+ yet
+  "pyvista[jupyter]; python_version >= '3.11' and python_version < '3.15'",
+  "trame-pyvista>=0.3; python_version >= '3.11' and python_version < '3.15'",
+  "quak; python_version < '3.15'",
+  "rerun-sdk[notebook]>=0.40; python_version >= '3.11'",
   "tox-uv>=1",
 ]
 dev = [
   "altair",
   "bokeh",
+  "bqplot",
   "coverage>=7",
+  # geoviews 1.15 breaks with cartopy 0.26 (KeyError 'lon_0' in project_extents);
+  # cartopy 0.25 has no Python 3.14 wheels. Drop the pin and the markers once
+  # geoviews supports cartopy>=0.26 (which has 3.14 wheels).
+  "cartopy<0.26; python_version < '3.14'",
+  "datashader",
+  "drawdata>=0.5",
+  # duckdb (a dependency of embedding-atlas, mosaic-widget, pygwalker, and
+  # quak) doesn't publish wheels for Python 3.15+ yet, and building it from
+  # source takes ~20 minutes in CI, so skip its dependents there. Drop these
+  # markers once duckdb publishes cp315 wheels.
+  "embedding-atlas>=0.26; python_version >= '3.11' and python_version < '3.15'",
+  "geolibre; python_version >= '3.11'",
+  "geoviews; python_version < '3.14'",
+  "hvplot",
+  "ipyaladin",
+  "ipycanvas",
+  "ipycytoscape",
+  "ipydatagrid>=1.2.0",
+  "ipyfilechooser",
   "ipyleaflet>=0.20.0",
-  "jupyter_bokeh",
+  "ipysigma",
+  "holoviews",
+  # ipyvolume 0.6.3 imports ipython_genutils but doesn't declare it
+  "ipyvolume",
+  "ipython_genutils",
+  "ipympl",
+  "ipyniivue>=2.4.0",
+  "itables[widget]",
+  "matplotlib",
+  "jupyter_bokeh>=4.1",
+  "jupyter_client>=8.8",
+  "jupyter-scatter",
+  "k3d",
+  "keplergl>=0.4.0rc4",
+  # geoarrow-rust-core (a lonboard dependency) doesn't publish wheels for
+  # Python 3.15+ yet, so lonboard can't be installed there
+  "lonboard; python_version < '3.15'",
+  "maplibre[anywidget]",
+  "mols2grid>=2.2.0,<3",
+  "nglview",
+  "pandas",
+  "networkx",
+  "mosaic-widget; python_version < '3.15'",
+  "panel",
+  "perspective-python>=5.9.1",
   "playwright>=1.40.0",
-  "plotly>=5.0.0",
+  "pyobsplot>=0.5.0",
+  "plotly>=5.12.0",
+  "plotnine",
+  "polars",
+  "pyarrow",
   "pydeck",
+  "pygwalker>=0.5.0.3; python_version < '3.15'",
   "pyright>=1.1.284",
   "pytest>=6.2.4",
   "pytest-playwright>=0.3.0",
+  "pytest-rerunfailures>=14.0",
+  "pytest-shard>=0.1.2",
+  "pytest-timeout>=2.2",
+  "pytest-xdist>=3.5",
+  "pythreejs",
+  # pyvista needs trame-pyvista 0.3.x, which requires Python 3.11+, and
+  # vtk (a pyvista dependency) doesn't publish wheels for Python 3.15+ yet
+  "pyvista[jupyter]; python_version >= '3.11' and python_version < '3.15'",
+  "trame-pyvista>=0.3; python_version >= '3.11' and python_version < '3.15'",
+  "quak; python_version < '3.15'",
+  "rerun-sdk[notebook]>=0.40; python_version >= '3.11'",
   "ruff>=0.6.5",
   "tox-uv>=1",
 ]
@@ -66,20 +265,134 @@ dev = [
 test = [
   "altair",
   "bokeh",
+  "bqplot",
   "coverage>=7",
+  # geoviews 1.15 breaks with cartopy 0.26 (KeyError 'lon_0' in project_extents);
+  # cartopy 0.25 has no Python 3.14 wheels. Drop the pin and the markers once
+  # geoviews supports cartopy>=0.26 (which has 3.14 wheels).
+  "cartopy<0.26; python_version < '3.14'",
+  "anthropic",
+  "bokeh_sampledata",
+  "chatlas",
+  "querychat",
+  "nibabel",
+  "mdtraj",
+  "mocpy",
+  "scikit-learn",
+  # leafmap stays out of the shared group only via its extra because of
+  # plotlymap's plotly<7 need; the examples don't use plotlymap, so the
+  # group can carry leafmap with the group's plotly
+  "leafmap",
+  "rioxarray",
+  "mapclassify",
+  # leafmap[raster] examples (05_raster_cog, 10_drawn_features_zonal)
+  "localtileserver",
+  "scipy",
+  "datashader",
+  "drawdata>=0.5",
+  # duckdb (a dependency of embedding-atlas, mosaic-widget, pygwalker, and
+  # quak) doesn't publish wheels for Python 3.15+ yet, and building it from
+  # source takes ~20 minutes in CI, so skip its dependents there. Drop these
+  # markers once duckdb publishes cp315 wheels.
+  "embedding-atlas>=0.26; python_version >= '3.11' and python_version < '3.15'",
+  "geolibre; python_version >= '3.11'",
+  "geoviews; python_version < '3.14'",
+  "hvplot",
+  "ipyaladin",
+  "ipycanvas",
+  "ipycytoscape",
+  "ipydatagrid>=1.2.0",
+  "ipydeck",
+  "ipyfilechooser",
   "ipyleaflet>=0.20.0",
-  "jupyter_bokeh",
+  "ipysigma",
+  "ipyreact>=0.6",
+  "ipyvue>=3",
+  "ipyvuetify>=3",
+  "holoviews",
+  # ipyvolume 0.6.3 imports ipython_genutils but doesn't declare it
+  "ipyvolume",
+  "ipython_genutils",
+  "ipympl",
+  "ipyniivue>=2.4.0",
+  "itables[widget]",
+  "matplotlib",
+  "jupyter_bokeh>=4.1",
+  "jupyter_client>=8.8",
+  "jupyter-scatter",
+  "k3d",
+  "keplergl>=0.4.0rc4",
+  # geoarrow-rust-core (a lonboard dependency) doesn't publish wheels for
+  # Python 3.15+ yet, so lonboard can't be installed there
+  "lonboard; python_version < '3.15'",
+  "maplibre[anywidget]",
+  # mapwidget and ipydeck aren't shinywidgets integrations (the any-widget
+  # guide's third-party examples use them via the generic render_widget)
+  "mapwidget",
+  "mols2grid>=2.2.0,<3",
+  "nglview",
+  "pandas",
+  "networkx",
+  "mosaic-widget; python_version < '3.15'",
+  "panel",
+  "perspective-python>=5.9.1",
   "playwright>=1.40.0",
-  "plotly>=5.0.0",
+  "pyobsplot>=0.5.0",
+  "plotly>=5.12.0",
+  "plotnine",
+  "polars",
+  "pyarrow",
   "pydeck",
+  "pygwalker>=0.5.0.3; python_version < '3.15'",
   "pyright>=1.1.284",
   "pytest>=6.2.4",
   "pytest-playwright>=0.3.0",
+  "pytest-rerunfailures>=14.0",
+  "pytest-shard>=0.1.2",
+  "pytest-timeout>=2.2",
+  "pytest-xdist>=3.5",
+  "pythreejs",
+  # pyvista needs trame-pyvista 0.3.x, which requires Python 3.11+, and
+  # vtk (a pyvista dependency) doesn't publish wheels for Python 3.15+ yet
+  "pyvista[jupyter]; python_version >= '3.11' and python_version < '3.15'",
+  "trame-pyvista>=0.3; python_version >= '3.11' and python_version < '3.15'",
+  "pyyaml",
+  "quak; python_version < '3.15'",
+  "rerun-sdk[notebook]>=0.40; python_version >= '3.11'",
+  # tomllib is stdlib from 3.11+; tomli backports it for 3.10
+  "tomli; python_version < '3.11'",
   "tox-uv>=1",
 ]
 dev = [
   "ruff>=0.6.5",
   { include-group = "test" },
+]
+# Builds the website's API reference. quartodoc 0.11.1 crashes on griffe 2.x
+# (parse_numpy() got an unexpected keyword argument 'allow_section_blank_line').
+docs = [
+  "quartodoc==0.11.1",
+  "griffe<2",
+]
+
+[tool.uv]
+# mosaic-widget 0.33.0 declares narwhals>=2.8 but imports is_into_lazyframe,
+# which was added in narwhals 2.22. Drop this once upstream fixes its metadata.
+constraint-dependencies = ["narwhals>=2.22"]
+# embedding_atlas.widget never imports these; only embedding_atlas.projection and the
+# CLI do (litellm is a lazy import inside _create_litellm_embedder). Skipping them
+# keeps torch (and CUDA wheels on Linux) out of the dev/CI env, and keeps litellm's
+# fastuuid dependency (no cp315 wheels) from breaking Python 3.15 installs.
+# uv-only: the published package metadata is unaffected.
+# reactable 0.1.6 pins ipyreact<=0.4.1, but it works with the ipyreact>=0.6 the
+# test/dev groups require (verified with 0.4.1 and 0.7.0). Drop this once
+# upstream relaxes the pin (machow/reactable-py still has it on main).
+# uv-only: the published package metadata is unaffected.
+override-dependencies = [
+  "ipyreact>=0.6",
+  "torch; python_version < '0'",
+  "sentence-transformers; python_version < '0'",
+  "umap-learn; python_version < '0'",
+  "litellm; python_version < '0'",
 ]
 
 [build-system]
@@ -157,7 +470,7 @@ exclude_lines = [
 [tool.tox]
 legacy_tox_ini = """
 [tox]
-env_list = type-py3{10,11,12,13,14}, py3{10,11,12,13,14}
+env_list = type-py3{10,11,12,13,14,15}, py3{10,11,12,13,14,15}
 isolated_build = True
 
 [testenv]

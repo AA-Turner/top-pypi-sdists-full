@@ -494,6 +494,10 @@ def _rule_key(rule_name: str, bus_name: str) -> str:
 
 _RATE_RE = re.compile(r"^rate\(\d+\s+(minute|minutes|hour|hours|day|days)\)$")
 
+# Captured on AWS: PutRule accepts a 2048-character pattern and refuses 2049. It counts the characters of the
+# string as sent, whitespace included; 2048 characters of 2148 UTF-8 bytes pass.
+_EVENT_PATTERN_MAX_SIZE = 2048
+
 
 def _validate_schedule_expression(expr: str) -> bool:
     if not expr:
@@ -528,6 +532,10 @@ def _put_rule(data):
     pattern_error = _event_pattern_error(event_pattern)
     if pattern_error:
         return _invalid_event_pattern(pattern_error)
+    if isinstance(event_pattern, str) and len(event_pattern) > _EVENT_PATTERN_MAX_SIZE:
+        return error_response_json(
+            "InvalidEventPatternException",
+            f"Parameter EventPattern for rule {name} exceeds limit of {_EVENT_PATTERN_MAX_SIZE}.", 400)
 
     arn = _rule_arn(name, bus)
     key = _rule_key(name, bus)
@@ -2640,6 +2648,8 @@ def _invoke_target(target, event, rule, view=None, from_rule=True):
             _dispatch_to_lambda(arn, event_payload)
         elif spec.service == "sqs":
             if _foreign_queue_allows_role(spec, target.get("RoleArn", "")):
+                if from_rule:
+                    _raise_if_queue_denies_events(spec, rule)
                 _dispatch_to_sqs(spec, event_payload, target.get("SqsParameters") or {})
             else:
                 logger.warning("EventBridge: target %s not delivered: its queue policy does not allow %s",
@@ -2653,7 +2663,8 @@ def _invoke_target(target, event, rule, view=None, from_rule=True):
     except _TargetDeliveryError as failure:
         logger.warning("EventBridge: target %s not delivered: %s %s", arn, failure.code, failure.message)
         if from_rule:
-            _send_to_target_dlq(target, json.dumps(view.event_with_detail()), rule, failure)
+            # The DLQ gets what the target would have: Input, InputPath or InputTransformer applied (AWS capture).
+            _send_to_target_dlq(target, event_payload, rule, failure)
     except Exception as e:
         logger.error("EventBridge target dispatch error for %s: %s", arn, e)
 
@@ -2678,6 +2689,25 @@ def _foreign_queue_allows_role(spec, role_arn: str) -> bool:
         region=spec.region,
     )
     return resource_policy_allows(found[0], ctx, same_account=False)
+
+
+def _raise_if_queue_denies_events(spec, rule):
+    """Under AUTH=true a queue in the rule's account takes the event only when its policy allows
+    events.amazonaws.com; otherwise the delivery fails with NO_PERMISSIONS (AWS capture)."""
+    from ministack.services import sqs as _sqs
+
+    account = get_account_id()
+    if spec.account_id != account:
+        return
+    decision = _sqs.queue_policy_decision(str(spec), "events.amazonaws.com", rule.get("Arn", ""), account)
+    if decision == "Allow":
+        return
+    reason = ("with an explicit deny in a resource-based policy" if decision == "Deny"
+              else "because no resource-based policy allows the sqs:sendmessage action")
+    raise _TargetDeliveryError(
+        "NO_PERMISSIONS", "User: events.amazonaws.com is not authorized to perform: sqs:sendmessage on resource: "
+        f"{spec} {reason} (Service: AmazonSQS; Status Code: 403; "
+        f"Error Code: AccessDenied; Request ID: {new_uuid()}; Proxy: null)")
 
 
 def _target_matches_request_scope(spec, target=None) -> bool:

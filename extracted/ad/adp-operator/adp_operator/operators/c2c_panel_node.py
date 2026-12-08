@@ -60,6 +60,7 @@ class C2CPanelNode(PermanentOperator):
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.subscribers: dict[asyncio.Queue, set[str]] = {}
         self.running_tasks: dict[str, int] = {}
+        self.member_running_tasks: dict[tuple[str, str], int] = {}
         self.generation_states: dict[tuple[str, str], dict] = {}
         self.topology = C2CNetworkTopology(client)
         self.topology.add_listener(self._topology_changed)
@@ -436,6 +437,16 @@ class C2CPanelNode(PermanentOperator):
                 running_tasks = max(0, running_tasks - 1)
             self.running_tasks[node_id] = running_tasks
             event["running_tasks"] = running_tasks
+            operator_name = event.get("operator_name")
+            if isinstance(operator_name, str) and operator_name:
+                member_key = (node_id, operator_name)
+                member_tasks = self.member_running_tasks.get(member_key, 0)
+                if event["type"] == "run_start":
+                    member_tasks += 1
+                else:
+                    member_tasks = max(0, member_tasks - 1)
+                self.member_running_tasks[member_key] = member_tasks
+                event["member_running_tasks"] = member_tasks
         self.loop.call_soon_threadsafe(self._publish_message, event)
 
     def _publish_message(self, event: dict, force: bool = False) -> None:

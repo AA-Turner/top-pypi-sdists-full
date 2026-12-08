@@ -3,7 +3,9 @@
 Only the training host reads its trusted native dumps. Hosted readers receive
 inert JSON, including the exact token diagnostics produced by Miles' reader.
 The background worker never raises into the training loop. Its local cursor is
-advanced only after a synchronous, confirmed upload, so failed exports retry.
+advanced once a shard is stored or the outbox holds its bytes (outbox T9.10,
+A20), so an export still lands after the process exits; one neither stored nor
+queued keeps the cursor, and retries.
 """
 
 from __future__ import annotations
@@ -79,22 +81,27 @@ class DashboardPublisher:
     ) -> None:
         if len(raw) > MAX_FILE_BYTES:
             raise ValueError(f"dashboard shard {name} exceeds 16 MiB")
+        from probe.sdk.delivery.sender.resend_rule import is_queueable
+        from probe.sdk.run.files.uploads import queue_staged_file
+
         digest = hashlib.sha256(raw).hexdigest()
         path = self.state_dir / (digest + (".jsonl" if name.endswith(".jsonl") else ".json"))
         path.write_bytes(raw)
+        fields = {
+            "kind": "miles_dashboard",
+            "content_type": "application/x-ndjson" if name.endswith(".jsonl") else "application/json",
+            "step_index": step,
+            "meta": {"rl_dashboard": info or {}},
+        }
         try:
-            result = self.run.log_artifact(
-                name,
-                path=str(path),
-                kind="miles_dashboard",
-                content_type="application/x-ndjson"
-                if name.endswith(".jsonl")
-                else "application/json",
-                step_index=step,
-                meta={"rl_dashboard": info or {}},
-                strict=True,
-                sync=True,
-            )
+            try:
+                result = self.run.log_artifact(name, path=str(path), strict=True, sync=True, **fields)
+            except Exception as exc:
+                # Probe did not answer: the outbox copies the bytes and the cursor moves on (outbox T9.10, A20).
+                # A refusal, or no room to stage, raises as before: no pointer row, and the cursor stays.
+                if is_queueable(exc) and queue_staged_file(self.run, name, str(path), **fields):
+                    return
+                raise
             # Exclusions and the upload inspection gate can refuse an upload
             # without throwing. A path reference is not remotely readable.
             if result is None or (
@@ -350,7 +357,8 @@ class DashboardCapture:
                             token=os.environ.get("PROBE_TOKEN"),
                             fail_open=False,
                         )
-                        run = Run(client, client.get_run(self.run_id))
+                        # No read: a run Probe cannot answer for still gets its export queued (outbox T9.10).
+                        run = Run(client, {"id": self.run_id})
                         publisher = DashboardPublisher(run, self.dump_dir, self.state_dir)
                     publisher.sync_once()
                 except Exception:

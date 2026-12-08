@@ -37,6 +37,7 @@ class AsyncBatchRequestPath(StrEnum):
     CLEAR_RECIPE_OUTPUTS = "recipes/clear_recipe_outputs"
     GRANT_ENTITY_PERMISSIONS = "entity/grant_entity_permissions"
     SET_ENTITY_FIELD_VALUES = "entity/set_entity_field_values"
+    COMPARE_AND_SET_ENTITY_FIELD_VALUES = "entity/compare_and_set_entity_field_values"
     ASSOCIATE_RECIPE_AS_LOT = "recipes/associate_recipe_as_lot"
     CREATE_OR_UPDATE_ENTITY = "entity/create_or_update_entity"
     ADD_TIME_SERIES_DATA = "recipes/add_time_series_data"

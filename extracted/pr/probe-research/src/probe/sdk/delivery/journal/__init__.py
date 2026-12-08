@@ -19,6 +19,7 @@ for _piece in (
     "probe.sdk.delivery.journal.producers",
     "probe.sdk.delivery.journal.receipts.index",
     "probe.sdk.delivery.journal.run_ops",
+    "probe.sdk.delivery.journal.spill.spill",
     "probe.sdk.delivery.journal.status_file",
     "probe.sdk.delivery.ops.classify",
     "probe.sdk.delivery.ops.op_handler",

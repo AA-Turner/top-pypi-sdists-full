@@ -45,11 +45,12 @@ def is_set_aside_alone(op: dict) -> bool:
     uploads, which nothing later depends on. A PATCH replaces whole values (a stale one landing
     after a newer one undoes it) and a span's child needs its parent, so those hold their lane."""
     from probe.sdk import routes
+    from probe.sdk.delivery.ops.ops import KEYED_HTTP
 
     kind = op.get("kind")
     if kind in ("upload", "multipart_upload"):
         return True
-    if kind != "http":
+    if kind not in ("http", KEYED_HTTP):
         return False
     write = routes.classify(str(op.get("method") or ""), str(op.get("path") or "")).op
     return op.get("method") == "POST" and write in (routes.WriteOp.METRICS, routes.WriteOp.STEPS)

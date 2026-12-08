@@ -24,7 +24,7 @@ def internals_error(call: str, exc: BaseException) -> PlaywrightInternalsError |
     except Exception:  # noqa: BLE001
         installed = "(unknown version)"
     return PlaywrightInternalsError(
-        f"Firefox perception needs Playwright 1.57–1.58 internals; installed "
+        f"The aria perception (Firefox, WebKit) needs Playwright 1.57–1.58 internals; installed "
         f"Playwright {installed} does not provide {call}"
     )
 

@@ -7,6 +7,7 @@ from azure.containerapps.sandbox.aio._operations._port_ops import AsyncPortOpera
 from azure.containerapps.sandbox.aio._operations._sandbox_ops import AsyncSandboxOperationsMixin
 from azure.containerapps.sandbox.aio._operations._secret_ops import AsyncSecretOperationsMixin
 from azure.containerapps.sandbox.aio._operations._snapshot_ops import AsyncSnapshotOperationsMixin
+from azure.containerapps.sandbox.aio._operations._stream_ops import AsyncStreamOperationsMixin
 from azure.containerapps.sandbox.aio._operations._volume_ops import AsyncVolumeOperationsMixin
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "AsyncSandboxOperationsMixin",
     "AsyncSecretOperationsMixin",
     "AsyncSnapshotOperationsMixin",
+    "AsyncStreamOperationsMixin",
     "AsyncVolumeOperationsMixin",
 ]

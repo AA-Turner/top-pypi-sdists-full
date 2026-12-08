@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use crate::credentials::models::Action;
 use crate::declarations::models::PoolSlots;
-use crate::runs::constants::{CANCEL_REQUESTED_EVENT, RUN_LAUNCHED_EVENT, SINK_DELIVERIES_EVENT};
+use crate::runs::constants::{
+    CANCEL_REQUESTED_EVENT, RUN_LAUNCHED_EVENT, RUN_TERMINATED_EVENT, SINK_DELIVERIES_EVENT,
+};
 use crate::runs::types::{CommandPlanner, PreparedPublication};
 use crate::snapshots::models::WriterNode;
 
@@ -459,6 +461,9 @@ pub struct RunRecord {
     /// Where a failed run failed outside any node and its error code, as its `run_failed` event says, with the run's status reason as the message; null for every other status and when its failed nodes or audits say why.
     #[serde(default)]
     pub failure: Option<RunFailureCause>,
+    /// Why a run that failed, was cancelled, was skipped or was held back ended that way, from its terminal event; null for other statuses and for a failure reported by a worker of a release before codes.
+    #[serde(default)]
+    pub reason_code: Option<RunReasonCode>,
 }
 
 /// A node a claimed run waits for and the run holding it, unnamed when that run is in another location or target.
@@ -709,6 +714,25 @@ pub struct RunFamily {
     pub run_ids: Vec<Uuid>,
     /// Newest first: every run in a full answer, otherwise each run whose version moved past `since`, and each group run or claimed run that has not ended, which change without moving it. A run waiting in the queue, or ended, changes only by its own events.
     pub runs: Vec<RunRecord>,
+}
+
+/// A run row the store holds but can't read, such as one whose stored request no longer decodes. Listings name it here rather than leave it out or fail whole.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct UnreadableRun {
+    pub run_id: Uuid,
+    /// When it was queued; a page counts it with its runs when it pages on.
+    pub queued_at: DateTime<Utc>,
+    /// Why the row couldn't be read.
+    pub error: String,
+}
+
+/// A listing of runs: those it read, and a marker for each row in the same window it couldn't read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunListing {
+    /// Newest first, or the queue in claim order.
+    pub runs: Vec<RunRecord>,
+    /// Rows of the same window that couldn't be read, in the same order; together with `runs` they hold at most the listing's limit.
+    pub unreadable: Vec<UnreadableRun>,
 }
 
 /// Recall event metadata of a run. Payloads are left out: they can carry SQL, request settings and error text.
@@ -1019,13 +1043,27 @@ pub struct RunExecution {
     /// Whether the server takes a node's warnings on `node_finished`. It travels in the execution response's `x-sqlbuild-accepts` header, never the body, which older workers refuse a new field in; an older server sends no header, so its workers leave warnings out.
     #[serde(skip)]
     pub accepts_node_warnings: bool,
+    /// Whether the server takes a reason code on `finished`, learned from the same header; an older server refuses the field, so its workers leave it out.
+    #[serde(skip)]
+    pub accepts_reason_codes: bool,
 }
 
 impl RunExecution {
-    /// `change` as this run's server takes it: a node's warnings left out when the server never said it accepts them, so an older server still records the node's outcome.
+    /// `change` as this run's server takes it: a node's warnings and a finish's reason code left out when the server never said it accepts them, so an older server still records the outcome.
     #[must_use]
     pub fn reportable(&self, change: RunChange) -> RunChange {
         match change {
+            RunChange::Finished {
+                outcome,
+                reason,
+                reason_code: Some(_),
+                exit_code,
+            } if !self.accepts_reason_codes => RunChange::Finished {
+                outcome,
+                reason,
+                reason_code: None,
+                exit_code,
+            },
             RunChange::NodeFinished { .. } if self.accepts_node_warnings => change,
             RunChange::NodeFinished {
                 node_key,
@@ -1090,6 +1128,43 @@ impl RunOutcome {
             Self::Blocked => "blocked",
         }
     }
+}
+
+/// Why a run ended without succeeding, from a closed set; a failed run always has one, except from a worker of a release before codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunReasonCode {
+    /// A node the run built failed.
+    NodeFailed,
+    /// The command failed outside any node, such as while loading, compiling or planning.
+    CommandFailed,
+    /// The worker refused the run before building anything, such as for a write outside its frozen set, a missing secret or a project that differs from its snapshot.
+    RunRefused,
+    /// The worker couldn't start the run, such as when it couldn't read its execution.
+    WorkerStartFailed,
+    /// The worker lost its control server or its claim while running.
+    ControlLost,
+    /// The server refused the worker's reports, so the run's record stops at the refusal.
+    ReportsRefused,
+    /// The worker stopped or vanished without reporting an outcome.
+    WorkerLost,
+    /// The launcher refused the run's worker configuration, such as an image it can't run.
+    LaunchRejected,
+    /// The launcher couldn't start the worker.
+    LaunchFailed,
+    /// The snapshot the run pinned can't be read.
+    SnapshotUnreadable,
+    /// The run's own stored record can't be read.
+    RunRecordUnreadable,
+    /// A member of the group run failed.
+    MemberFailed,
+    /// A member didn't run because a member it depends on didn't succeed.
+    UpstreamNotSucceeded,
+    /// A person, service account or the server cancelled the run.
+    Cancelled,
+    /// A code from a newer release than this one.
+    #[serde(other)]
+    Other,
 }
 
 /// What a worker's heartbeat learns: whether to stop, and which nodes other runs still hold.
@@ -1198,6 +1273,9 @@ pub enum RunChange {
     Finished {
         outcome: RunOutcome,
         reason: String,
+        /// Why the run didn't succeed; sent only to a server whose execution says it accepts codes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason_code: Option<RunReasonCode>,
         exit_code: Option<i64>,
     },
     /// Nodes whose write claims the run gives up: each has ended, as has every node of the run reading it.
@@ -1266,7 +1344,7 @@ impl RunChange {
             Self::Recovered => "run_recovered",
             Self::CancelRequested { .. } => CANCEL_REQUESTED_EVENT,
             Self::WorkerLost { .. } => "run_worker_lost",
-            Self::Finished { .. } => "run_terminated",
+            Self::Finished { .. } => RUN_TERMINATED_EVENT,
             Self::ClaimsReleased { .. } => "run_claims_released",
             Self::AuditFailuresIgnored { .. } => "run_audit_failures_ignored",
             Self::SinkDeliveries { .. } => SINK_DELIVERIES_EVENT,
@@ -1454,63 +1532,65 @@ pub(crate) struct LimitWaiter {
     pub(crate) limits: BTreeSet<String>,
 }
 
+/// A group member whose stored request no longer decodes, as its own columns say: it counts with the group's other members by its job and status, and runs, retries and admits nothing.
+#[derive(Debug, Deserialize)]
+pub(crate) struct UnreadableMember {
+    pub(crate) run_id: Uuid,
+    pub(crate) job_key: String,
+    #[serde(flatten)]
+    pub(crate) state: ChangingRun,
+}
+
+/// One member of a group as the group's rules read it: its run, job, status and, for a readable member being retried, its attempt.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GroupMember<'a> {
+    pub(crate) run_id: Uuid,
+    pub(crate) job_key: &'a str,
+    pub(crate) status: RunStatus,
+    pub(crate) attempt: Option<u8>,
+}
+
 #[derive(Debug)]
 pub(crate) struct GroupContext {
     pub(crate) parent: GroupRun,
+    /// The members whose stored request decodes.
     pub(crate) children: Vec<GroupRun>,
+    /// The members whose stored request doesn't.
+    pub(crate) unreadable: Vec<UnreadableMember>,
     pub(crate) definitions: crate::declarations::models::Definitions,
 }
 
-/// Differing retries retain conflict evidence while preserving the first output bytes.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct OutputPublication {
-    pub inserted: u32,
-    pub duplicates: u32,
-    pub conflicts: u32,
-}
+impl GroupContext {
+    /// Every member, readable or not, for the rules that read only its job and status: what a member waits for, what held it back, and how the group ends.
+    pub(crate) fn members(&self) -> impl Iterator<Item = GroupMember<'_>> {
+        let readable = self.children.iter().filter_map(|child| {
+            Some(GroupMember {
+                run_id: child.request_json.run_id,
+                job_key: child.request_json.job_key.as_deref()?,
+                status: child.state.status,
+                attempt: child.request_json.member_attempt,
+            })
+        });
+        let unreadable = self.unreadable.iter().map(|member| GroupMember {
+            run_id: member.run_id,
+            job_key: &member.job_key,
+            status: member.state.status,
+            attempt: None,
+        });
+        readable.chain(unreadable)
+    }
 
-/// One invocation's records; the server owns its claim namespace, start time and version.
-#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecallBatch {
-    pub invocation_id: String,
-    pub records: Vec<RecallRecord>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecallRecord {
-    pub table: sqlbuild_recall::schema::models::Table,
-    pub values: BTreeMap<String, sqlbuild_recall::records::models::RecallValue>,
-}
-
-/// A finished run's worker invocation the server still holds, for its location to copy into the target's own Recall store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecallDeliveryInvocation {
-    pub invocation_id: String,
-    /// RFC 3339, as the invocation's rows carry it.
-    pub invocation_started_at: String,
-    pub run_id: Uuid,
-    pub run_ended_at: DateTime<Utc>,
-}
-
-/// Where the next page of an invocation's rows starts: a Recall table and how many of its rows came before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecallDeliveryCursor {
-    pub table: sqlbuild_recall::schema::models::Table,
-    pub offset: u64,
-}
-
-/// One page of an invocation's rows, child tables first and its invocations row last.
-#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecallDeliveryPage {
-    pub producer_version: String,
-    pub records: Vec<RecallRecord>,
-    /// Absent once the page holds the invocation's last row.
-    pub next: Option<RecallDeliveryCursor>,
+    /// Why a person can't retry or cancel `job` in this group run: it isn't a member, or its stored record can't be read.
+    pub(crate) fn no_member(&self, job: &str) -> crate::store::errors::ControlError {
+        let message = if self.unreadable.iter().any(|member| member.job_key == job) {
+            format!(
+                "{job}'s stored run record can't be read, so this group run can't retry or cancel it; start a new run instead"
+            )
+        } else {
+            format!("{job} is not a member of this group run")
+        };
+        crate::store::errors::ControlError::Invalid(message)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1648,10 +1728,7 @@ pub enum PersonRunRequest<'a> {
     Adhoc(&'a dyn CommandPlanner, &'a AdhocRunRequest),
     Cancel(&'a CancelRunRequest),
     /// A build command planned on the location for `(location_id, target)`; it never becomes a run.
-    Plan(
-        &'a dyn CommandPlanner,
-        (Uuid, &'a str, &'a crate::platform::models::PlanRequest),
-    ),
+    Plan(&'a dyn CommandPlanner, (Uuid, &'a str, &'a PlanRequest)),
 }
 
 /// Installation configuration: how long a finished run keeps its worker log, by age and by the number of newer finished runs in its location target, whichever comes first.
@@ -1885,4 +1962,32 @@ pub struct RunChangeBatch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunChangeBatchReceipt {
     pub applied: Vec<bool>,
+}
+
+/// A person's command or job run to plan on the location: a command is frozen like an ad-hoc run, a job like its launch.
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanRequest {
+    pub request_id: Uuid,
+    /// The command to plan; empty when `job` names a job run instead.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// Plan again instead of returning the plan the location kept for the same request.
+    pub fresh: bool,
+    /// A job's run to plan, frozen as launching the job freezes it, so the plan previews what the launch starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<PlanJob>,
+}
+
+/// The job run a plan previews: the job and what a launch of it narrows it to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanJob {
+    pub job_key: String,
+    /// Narrow the job with `sqb build` selectors, as a launch does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub select: Vec<String>,
+    /// Leave nodes out of the job with `sqb build` selectors, as a launch does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
 }

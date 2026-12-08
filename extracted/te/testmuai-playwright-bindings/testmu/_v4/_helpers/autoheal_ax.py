@@ -134,7 +134,7 @@ def _frame_chain_from_info(frame_info) -> list[dict[str, Any]]:
 
 
 async def _heal_target_portable(page, entry, *, want_option_index: bool) -> dict[str, Any] | None:
-    """Portable-handle arm (Firefox): the aria-ref resolves across
+    """Portable-handle arm (Firefox/WebKit): the aria-ref resolves across
     frames by itself, so no per-frame CDP session; the frame chain comes back
     from the same ``resolveSelector`` call that produced the leaf. A native
     option's handle carries its index in its select, so a re-probed select

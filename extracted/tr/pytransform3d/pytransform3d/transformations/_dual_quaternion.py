@@ -1,6 +1,9 @@
 """Dual quaternion operations."""
 
+from __future__ import annotations
+
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._screws import dual_quaternion_from_screw_parameters
@@ -13,7 +16,7 @@ from ..rotations import (
 )
 
 
-def check_dual_quaternion(dq, unit=True):
+def check_dual_quaternion(dq: npt.ArrayLike, unit: bool = True) -> np.ndarray:
     """Input validation of dual quaternion representation.
 
     See http://web.cs.iastate.edu/~cs577/handouts/dual-quaternion.pdf
@@ -62,7 +65,7 @@ def check_dual_quaternion(dq, unit=True):
     if dq.ndim != 1 or dq.shape[0] != 8:
         raise ValueError(
             "Expected dual quaternion with shape (8,), got "
-            "array-like object with shape %s" % (dq.shape,)
+            f"array-like object with shape {dq.shape}"
         )
     if unit:
         # Norm of a dual quaternion only depends on the real part because
@@ -70,12 +73,12 @@ def check_dual_quaternion(dq, unit=True):
         # and dual part being orthogonal, i.e., their product is 0.
         real_norm = np.linalg.norm(dq[:4])
         if real_norm == 0.0:
-            return np.r_[1, 0, 0, 0, dq[4:]]
+            return np.concatenate(([1.0, 0.0, 0.0, 0.0], dq[4:]))
         return dq / real_norm
     return dq
 
 
-def dual_quaternion_squared_norm(dq):
+def dual_quaternion_squared_norm(dq: npt.ArrayLike) -> np.ndarray:
     """Compute squared norm of dual quaternion.
 
     Parameters
@@ -97,7 +100,9 @@ def dual_quaternion_squared_norm(dq):
     return prod[[0, 4]]
 
 
-def dual_quaternion_requires_renormalization(dq, tolerance=1e-6):
+def dual_quaternion_requires_renormalization(
+    dq: npt.ArrayLike, tolerance: float = 1e-6
+) -> bool:
     r"""Check if dual quaternion requires renormalization.
 
     Dual quaternions that represent transformations in 3D should have unit
@@ -141,7 +146,7 @@ def dual_quaternion_requires_renormalization(dq, tolerance=1e-6):
     )
 
 
-def norm_dual_quaternion(dq):
+def norm_dual_quaternion(dq: npt.ArrayLike) -> np.ndarray:
     """Normalize unit dual quaternion.
 
     A unit dual quaternion has a real quaternion with unit norm and an
@@ -185,7 +190,7 @@ def norm_dual_quaternion(dq):
     return np.hstack((real, dual))
 
 
-def assert_unit_dual_quaternion(dq, *args, **kwargs):
+def assert_unit_dual_quaternion(dq: npt.ArrayLike, *args, **kwargs):
     """Raise an assertion if the dual quaternion does not have unit norm.
 
     See numpy.testing.assert_array_almost_equal for a more detailed
@@ -232,7 +237,9 @@ def assert_unit_dual_quaternion(dq, *args, **kwargs):
     )
 
 
-def assert_unit_dual_quaternion_equal(dq1, dq2, *args, **kwargs):
+def assert_unit_dual_quaternion_equal(
+    dq1: npt.ArrayLike, dq2: npt.ArrayLike, *args, **kwargs
+):
     """Raise an assertion if unit dual quaternions are not approximately equal.
 
     Note that unit dual quaternions are equal either if dq1 == dq2 or if
@@ -263,7 +270,7 @@ def assert_unit_dual_quaternion_equal(dq1, dq2, *args, **kwargs):
         assert_array_almost_equal(dq1, -dq2, *args, **kwargs)
 
 
-def dual_quaternion_double(dq):
+def dual_quaternion_double(dq: npt.ArrayLike) -> np.ndarray:
     r"""Create another dual quaternion that represents the same transformation.
 
     The unit dual quaternions
@@ -291,7 +298,7 @@ def dual_quaternion_double(dq):
     return -check_dual_quaternion(dq, unit=True)
 
 
-def dq_conj(dq, unit=True):
+def dq_conj(dq: npt.ArrayLike, unit: bool = True) -> np.ndarray:
     """Conjugate of dual quaternion.
 
     There are three different conjugates for dual quaternions. The one that we
@@ -322,10 +329,10 @@ def dq_conj(dq, unit=True):
         Quaternion conjugate of dual quaternion.
     """
     dq = check_dual_quaternion(dq, unit=unit)
-    return np.r_[dq[0], -dq[1:5], dq[5:]]
+    return np.concatenate((dq[:1], -dq[1:5], dq[5:]))
 
 
-def dq_q_conj(dq, unit=True):
+def dq_q_conj(dq: npt.ArrayLike, unit: bool = True) -> np.ndarray:
     """Quaternion conjugate of dual quaternion.
 
     For unit dual quaternions that represent transformations, this function
@@ -359,10 +366,12 @@ def dq_q_conj(dq, unit=True):
         Conjugate of a dual quaternion.
     """
     dq = check_dual_quaternion(dq, unit=unit)
-    return np.r_[dq[0], -dq[1:4], dq[4], -dq[5:]]
+    return np.concatenate((dq[:1], -dq[1:4], dq[4:5], -dq[5:]))
 
 
-def concatenate_dual_quaternions(dq1, dq2, unit=True):
+def concatenate_dual_quaternions(
+    dq1: npt.ArrayLike, dq2: npt.ArrayLike, unit: bool = True
+) -> np.ndarray:
     r"""Concatenate dual quaternions.
 
     We concatenate two dual quaternions by dual quaternion multiplication
@@ -417,7 +426,7 @@ def concatenate_dual_quaternions(dq1, dq2, unit=True):
     return np.hstack((real, dual))
 
 
-def dq_prod_vector(dq, v):
+def dq_prod_vector(dq: npt.ArrayLike, v: npt.ArrayLike) -> np.ndarray:
     r"""Apply transform represented by a dual quaternion to a vector.
 
     To apply the transformation defined by a unit dual quaternion
@@ -457,14 +466,16 @@ def dq_prod_vector(dq, v):
         3d vector
     """
     dq = check_dual_quaternion(dq)
-    v_dq = np.r_[1, 0, 0, 0, 0, v]
+    v_dq = np.concatenate(([1.0, 0.0, 0.0, 0.0, 0.0], v))
     v_dq_transformed = concatenate_dual_quaternions(
         concatenate_dual_quaternions(dq, v_dq), dq_conj(dq)
     )
     return v_dq_transformed[5:]
 
 
-def dual_quaternion_sclerp(start, end, t):
+def dual_quaternion_sclerp(
+    start: npt.ArrayLike, end: npt.ArrayLike, t: float
+) -> np.ndarray:
     """Screw linear interpolation (ScLERP) for dual quaternions.
 
     Although linear interpolation of dual quaternions is possible, this does
@@ -511,7 +522,7 @@ def dual_quaternion_sclerp(start, end, t):
     return concatenate_dual_quaternions(start, dual_quaternion_power(diff, t))
 
 
-def dual_quaternion_power(dq, t):
+def dual_quaternion_power(dq: npt.ArrayLike, t: float) -> np.ndarray:
     r"""Compute power of unit dual quaternion with respect to scalar.
 
     .. math::
@@ -538,7 +549,7 @@ def dual_quaternion_power(dq, t):
     return dual_quaternion_from_screw_parameters(q, s_axis, h, theta * t)
 
 
-def transform_from_dual_quaternion(dq):
+def transform_from_dual_quaternion(dq: npt.ArrayLike) -> np.ndarray:
     """Compute transformation matrix from dual quaternion.
 
     Parameters
@@ -560,7 +571,7 @@ def transform_from_dual_quaternion(dq):
     return transform_from(R=R, p=p)
 
 
-def pq_from_dual_quaternion(dq):
+def pq_from_dual_quaternion(dq: npt.ArrayLike) -> np.ndarray:
     """Compute position and quaternion from dual quaternion.
 
     Parameters
@@ -581,7 +592,7 @@ def pq_from_dual_quaternion(dq):
     return np.hstack((p, real))
 
 
-def screw_parameters_from_dual_quaternion(dq):
+def screw_parameters_from_dual_quaternion(dq: npt.ArrayLike) -> np.ndarray:
     """Compute screw parameters from dual quaternion.
 
     Parameters

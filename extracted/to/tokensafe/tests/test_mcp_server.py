@@ -101,7 +101,7 @@ class TestMCPServer(unittest.TestCase):
         lean = [t for t in TOOLS if t["name"] in _LEAN_TOOL_NAMES]
         self.assertEqual(
             sorted(t["name"] for t in lean),
-            ["apply_edits", "oumv", "repo_map", "scoped_search", "smart_read_file"],
+            ["apply_edits", "oumv", "repo_map", "scoped_search", "session_context", "smart_read_file"],
         )
         self.assertLess(len(lean), len(TOOLS))
 
@@ -838,9 +838,12 @@ class TestMCPServer(unittest.TestCase):
 
     def test_turn_action_reads_the_current_turn(self):
         from tokensafe.metrics import MetricsTracker
+        from tokensafe.host_session import record_prompt
+        record_prompt("conv-turn", os.getcwd(), "test")
         tracker = MetricsTracker()
         tracker.record_event("conv-turn", "TURN_START", 0, 0, {"root": os.getcwd()})
-        tracker.record_event(_mcp_session_id(), "TOOL_CALL", 0, 0, {"tool": "scoped_search"})
+        tracker.record_event(_mcp_session_id(), "TOOL_CALL", 0, 0,
+                             {"tool": "scoped_search"}, conversation_id="conv-turn")
         tracker.record_event("conv-turn", "PROMPT", 500, 100, measurement="measured")
 
         res = handle_tool_call("session_context", {"action": "turn"})

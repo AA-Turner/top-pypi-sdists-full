@@ -210,15 +210,12 @@ pub struct SurrealdbBackend {
 impl SurrealdbBackend {
     pub fn new(core: SurrealdbCore) -> Self {
         let info = ServiceInfo::new(SURREALDB_SCHEME, "/", &core.table);
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -251,6 +248,12 @@ impl Service for SurrealdbBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
         _ctx: &OperationContext,
@@ -264,16 +267,20 @@ impl Service for SurrealdbBackend {
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-        if p == build_abs_path(&self.root, "") {
+        if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.get_length(&p).await? {
-                Some(length) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(length as u64);
-                    metadata.build()
-                })),
+                Some(length) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(length as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in surrealdb")),
             }
         }
@@ -292,7 +299,7 @@ impl Service for SurrealdbBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: SurrealdbWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(SurrealdbWriter::new(self.core.clone(), p))
         }?;
 
@@ -353,5 +360,66 @@ impl Service for SurrealdbBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn valid_config_entries() -> Vec<(String, String)> {
+        vec![
+            (
+                "connection_string".to_string(),
+                "http://127.0.0.1:8000".to_string(),
+            ),
+            ("namespace".to_string(), "test_ns".to_string()),
+            ("database".to_string(), "test_db".to_string()),
+            ("table".to_string(), "test_table".to_string()),
+        ]
+    }
+
+    #[tokio::test]
+    async fn stat_root_returns_dir() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let cfg = SurrealdbConfig::from_iter(valid_config_entries()).unwrap();
+            let service = cfg.into_builder().build().unwrap();
+            let ctx = OperationContext::default();
+
+            let root_stat = service.stat(&ctx, "/", OpStat::new()).await.unwrap();
+            assert_eq!(root_stat.into_metadata().mode(), EntryMode::DIR);
+
+            let empty_stat = service.stat(&ctx, "", OpStat::new()).await.unwrap();
+            assert_eq!(empty_stat.into_metadata().mode(), EntryMode::DIR);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_root_write_and_delete_succeed_with_record_ids() {
+        use oio::Delete;
+        use oio::Write;
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut entries = valid_config_entries();
+            entries.push(("key_field".to_string(), "id".to_string()));
+            entries.push(("root".to_string(), "/".to_string()));
+
+            let cfg = SurrealdbConfig::from_iter(entries).unwrap();
+            let service = cfg.into_builder().build().unwrap();
+            let ctx = OperationContext::default();
+
+            let mut writer = service.write(&ctx, "/", OpWrite::new()).unwrap();
+            writer.close().await.unwrap();
+
+            let mut deleter = service.delete(&ctx).unwrap();
+            deleter.delete("/", OpDelete::new()).await.unwrap();
+            deleter.close().await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 }

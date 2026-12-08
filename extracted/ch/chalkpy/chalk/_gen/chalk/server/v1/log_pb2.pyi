@@ -2,6 +2,7 @@ from chalk._gen.chalk.auth.v1 import permissions_pb2 as _permissions_pb2
 from chalk._gen.chalk.chart.v1 import densetimeserieschart_pb2 as _densetimeserieschart_pb2
 from chalk._gen.chalk.searchaggregates.v1 import aggregation_pb2 as _aggregation_pb2
 from chalk._gen.chalk.server.v1 import chart_pb2 as _chart_pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as _filter_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
@@ -114,6 +115,7 @@ class AccessLogEntry(_message.Message):
         "grpc_status_number",
         "grpc_status",
         "attributes",
+        "response_outcome",
     )
     class AttributesEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -136,6 +138,7 @@ class AccessLogEntry(_message.Message):
     GRPC_STATUS_NUMBER_FIELD_NUMBER: _ClassVar[int]
     GRPC_STATUS_FIELD_NUMBER: _ClassVar[int]
     ATTRIBUTES_FIELD_NUMBER: _ClassVar[int]
+    RESPONSE_OUTCOME_FIELD_NUMBER: _ClassVar[int]
     timestamp: _timestamp_pb2.Timestamp
     trace_id: str
     authority: str
@@ -149,6 +152,7 @@ class AccessLogEntry(_message.Message):
     grpc_status_number: int
     grpc_status: str
     attributes: _containers.ScalarMap[str, str]
+    response_outcome: str
     def __init__(
         self,
         timestamp: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
@@ -164,6 +168,7 @@ class AccessLogEntry(_message.Message):
         grpc_status_number: _Optional[int] = ...,
         grpc_status: _Optional[str] = ...,
         attributes: _Optional[_Mapping[str, str]] = ...,
+        response_outcome: _Optional[str] = ...,
     ) -> None: ...
 
 class SearchLogEntriesPageToken(_message.Message):

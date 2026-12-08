@@ -1,6 +1,7 @@
 """LDAP protocol server"""
 
 from ldaptor import interfaces, delta
+from ldaptor._encoder import to_unicode
 from ldaptor.protocols import pureldap, pureber
 from ldaptor.protocols.ldap import distinguishedname, ldaperrors
 from twisted.python import log
@@ -9,6 +10,28 @@ from twisted.internet import protocol, defer
 
 class LDAPServerConnectionLostException(ldaperrors.LDAPException):
     pass
+
+
+def _selectAttribute(entry, name):
+    """
+    Return (description, values) for a requested attribute, or None.
+
+    Supports the ;binary transfer option (RFC 4522): "userCertificate;binary"
+    also finds values stored as "userCertificate" and vice versa, and the
+    reply then uses the ;binary description. Stored values are sent as-is,
+    so binary attributes should hold the raw BER/DER bytes.
+    """
+    if name in entry:
+        return name, entry.get(name)
+    text = to_unicode(name)
+    if text.lower().endswith(";binary"):
+        base, binary = text[: -len(";binary")], text
+    else:
+        base, binary = text, text + ";binary"
+    for key in (base, binary):
+        if key in entry:
+            return binary, entry.get(key)
+    return None
 
 
 class BaseLDAPServer(protocol.Protocol):
@@ -49,10 +72,10 @@ class BaseLDAPServer(protocol.Protocol):
         """Called when TCP connection has been lost"""
         self.connected = 0
 
-    def queue(self, id, op):
+    def queue(self, id, op, controls=None):
         if not self.connected:
             raise LDAPServerConnectionLostException()
-        msg = pureldap.LDAPMessage(op, id=id)
+        msg = pureldap.LDAPMessage(op, id=id, controls=controls)
         if self.debug:
             log.msg("S->C %s" % repr(msg), debug=True)
         self.transport.write(msg.toWire())
@@ -85,9 +108,14 @@ class BaseLDAPServer(protocol.Protocol):
             errorMessage=reason.value.message,
         )
 
-    def _cbHandle(self, response, id):
-        if response is not None:
+    def _cbHandle(self, response, id, controls=None):
+        if response is None:
+            return
+        if controls is None:
+            # Keeps subclasses that override queue(id, op) working.
             self.queue(id, response)
+        else:
+            self.queue(id, response, controls)
 
     def failDefault(self, resultCode, errorMessage):
         return pureldap.LDAPExtendedResponse(
@@ -121,7 +149,9 @@ class BaseLDAPServer(protocol.Protocol):
                 handler,
                 msg.value,
                 msg.controls,
-                lambda response: self._cbHandle(response, msg.id),
+                lambda response, controls=None: self._cbHandle(
+                    response, msg.id, controls
+                ),
             )
             d.addErrback(self._cbLDAPError, name)
             d.addErrback(defer.logError)
@@ -258,7 +288,9 @@ class LDAPServer(BaseLDAPServer):
             requested_attribs = request.attributes
             if len(requested_attribs) > 0 and b"*" not in requested_attribs:
                 filtered_attribs = [
-                    (k, entry.get(k)) for k in requested_attribs if k in entry
+                    found
+                    for found in (_selectAttribute(entry, k) for k in requested_attribs)
+                    if found is not None
                 ]
             else:
                 filtered_attribs = entry.items()
@@ -370,10 +402,6 @@ class LDAPServer(BaseLDAPServer):
         dn = distinguishedname.DistinguishedName(request.entry)
         newrdn = distinguishedname.RelativeDistinguishedName(request.newrdn)
         deleteoldrdn = bool(request.deleteoldrdn)
-        if not deleteoldrdn:
-            raise ldaperrors.LDAPUnwillingToPerform(
-                "Cannot handle preserving old RDN yet."
-            )
         newSuperior = request.newSuperior
         if newSuperior is None:
             newSuperior = dn.up()
@@ -386,8 +414,7 @@ class LDAPServer(BaseLDAPServer):
         d = root.lookup(dn)
 
         def _gotEntry(entry):
-            d = entry.move(newdn)
-            return d
+            return entry.move(newdn, deleteOldRDN=deleteoldrdn)
 
         def _report(entry):
             return pureldap.LDAPModifyDNResponse(resultCode=0)

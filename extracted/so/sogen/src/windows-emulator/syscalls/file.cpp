@@ -226,6 +226,119 @@ namespace sogen
                 file_stat = *result;
                 return true;
             }
+
+            NTSTATUS parse_file_id(const std::u16string_view name, uint64_t& file_id)
+            {
+                constexpr size_t id_chars = sizeof(uint64_t) / sizeof(char16_t);
+
+                if (name.empty())
+                {
+                    return STATUS_OBJECT_NAME_INVALID;
+                }
+
+                const size_t leading_chars = name.size() % id_chars == 1 ? 1 : 0;
+                const auto id_part = name.substr(leading_chars);
+                if (id_part.size() != id_chars && id_part.size() != 2 * id_chars)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
+
+                std::array<uint64_t, 2> id{};
+                std::memcpy(id.data(), id_part.data(), id_part.size() * sizeof(char16_t));
+
+                if (id[1] != 0)
+                {
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+
+                if (id[0] == 0)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
+
+                file_id = id[0];
+                return STATUS_SUCCESS;
+            }
+
+            NTSTATUS validate_object_name_length(const syscall_context& c, const OBJECT_ATTRIBUTES<EmulatorTraits<Emu64>>& attributes)
+            {
+                constexpr USHORT rejected_name_length = 0xFFFE;
+
+                const auto name = emulator_object<UNICODE_STRING<EmulatorTraits<Emu64>>>{c.emu, attributes.ObjectName}.try_read();
+                if (name && (name->Length % sizeof(char16_t) != 0 || name->Length == rejected_name_length))
+                {
+                    return STATUS_OBJECT_NAME_INVALID;
+                }
+
+                return STATUS_SUCCESS;
+            }
+
+            NTSTATUS resolve_file_id_name(const syscall_context& c, const OBJECT_ATTRIBUTES<EmulatorTraits<Emu64>>& attributes,
+                                          std::u16string& filename)
+            {
+                char drive{};
+                if (attributes.RootDirectory)
+                {
+                    const auto* volume = c.proc.files.get(attributes.RootDirectory);
+                    if (!volume)
+                    {
+                        handle hint{};
+                        hint.bits = attributes.RootDirectory;
+                        return c.proc.reference_of(hint) ? STATUS_OBJECT_TYPE_MISMATCH : STATUS_INVALID_HANDLE;
+                    }
+
+                    drive = static_cast<char>('a' + volume->drive_number - 1);
+                }
+
+                const auto name = emulator_object<UNICODE_STRING<EmulatorTraits<Emu64>>>{c.emu, attributes.ObjectName}.try_read();
+                if (!name)
+                {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+
+                std::u16string text(name->Length / sizeof(char16_t), u'\0');
+                if (!text.empty() && !c.emu.try_read_memory(name->Buffer, text.data(), text.size() * sizeof(char16_t)))
+                {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+
+                std::u16string_view ntfs_name = text;
+                if (!attributes.RootDirectory)
+                {
+                    constexpr std::u16string_view dos_device_prefix = u"\\??\\";
+                    constexpr size_t drive_prefix_chars = dos_device_prefix.size() + 2;
+
+                    if (!ntfs_name.starts_with(dos_device_prefix) || ntfs_name.size() <= drive_prefix_chars ||
+                        ntfs_name[drive_prefix_chars - 1] != u':' || ntfs_name[drive_prefix_chars] != u'\\')
+                    {
+                        return STATUS_OBJECT_PATH_SYNTAX_BAD;
+                    }
+
+                    const auto letter = ntfs_name[drive_prefix_chars - 2] | 0x20;
+                    if (letter < u'a' || letter > u'z')
+                    {
+                        return STATUS_OBJECT_PATH_SYNTAX_BAD;
+                    }
+
+                    drive = static_cast<char>(letter);
+                    ntfs_name.remove_prefix(drive_prefix_chars);
+                }
+
+                uint64_t file_id{};
+                if (const auto status = parse_file_id(ntfs_name, file_id); status != STATUS_SUCCESS)
+                {
+                    return status;
+                }
+
+                const auto path = c.win_emu.file_sys.find_by_file_id(drive, file_id);
+                if (!path)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
+
+                filename = path->to_spelled_unc_path();
+                return STATUS_SUCCESS;
+            }
         }
 
         NTSTATUS handle_NtGetCachedSigningLevel(const syscall_context&, handle, emulator_object<ULONG>, emulator_object<UCHAR>, uint64_t,
@@ -320,6 +433,38 @@ namespace sogen
 
             if (info_class == FileBasicInformation)
             {
+                return STATUS_SUCCESS;
+            }
+
+            if (info_class == FileStorageReserveIdInformation)
+            {
+                if (length < sizeof(FILE_STORAGE_RESERVE_ID_INFORMATION))
+                {
+                    return STATUS_INFO_LENGTH_MISMATCH;
+                }
+
+                if (!(f->access_mask & (FILE_WRITE_ATTRIBUTES | GENERIC_WRITE | GENERIC_ALL)))
+                {
+                    return STATUS_ACCESS_DENIED;
+                }
+
+                const auto info = emulator_object<FILE_STORAGE_RESERVE_ID_INFORMATION>{c.emu, file_information}.try_read();
+                if (!info)
+                {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+
+                if (info->StorageReserveId >= StorageReserveIdMax)
+                {
+                    constexpr NTSTATUS storage_reserve_id_invalid{0xC00004AD};
+                    return storage_reserve_id_invalid;
+                }
+
+                if (io_status_block && !io_status_block.try_write({}))
+                {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+
                 return STATUS_SUCCESS;
             }
 
@@ -996,6 +1141,17 @@ namespace sogen
                 return ret(STATUS_SUCCESS, required_length);
             }
 
+            if (info_class == FileStorageReserveIdInformation)
+            {
+                if (!(f->access_mask & (FILE_READ_ATTRIBUTES | GENERIC_READ | GENERIC_ALL)))
+                {
+                    return ret(STATUS_ACCESS_DENIED);
+                }
+
+                const FILE_STORAGE_RESERVE_ID_INFORMATION info{StorageReserveIdNone};
+                return write_information(file_information, &info, sizeof(info));
+            }
+
             if (info_class == FileCompressionInformation)
             {
                 FILE_COMPRESSION_INFORMATION info{};
@@ -1010,11 +1166,6 @@ namespace sogen
 
             if (info_class == FileIdInformation)
             {
-                if (!f->handle)
-                {
-                    return ret(STATUS_NOT_SUPPORTED);
-                }
-
                 constexpr auto required_length = sizeof(FILE_ID_INFORMATION);
 
                 if (length < required_length)
@@ -1198,7 +1349,7 @@ namespace sogen
                 }
 
                 struct compat_stat file_stat{};
-                if (f->handle && !read_file_stat(f->handle, file_stat))
+                if (!read_file_stat(f->handle, file_stat) && f->handle)
                 {
                     return STATUS_INVALID_HANDLE;
                 }
@@ -1861,6 +2012,24 @@ namespace sogen
 
                 return cancelled;
             }
+
+            // On Windows the file cache and the file's mapped views share pages, so a write shows in its views.
+            void write_to_mapped_views(const syscall_context& c, const guest_file& file, const int64_t position,
+                                       const std::span<const std::byte> written)
+            {
+                if (written.empty() || position < 0 || !c.proc.section_views.has_file_storages())
+                {
+                    return;
+                }
+
+                const auto identity = file.get_identity();
+                const auto info = file.stat();
+                if (identity && info)
+                {
+                    c.proc.section_views.write_file_storage(*identity, static_cast<uint64_t>(position), written,
+                                                            section_view_manager::get_file_stamp(*info));
+                }
+            }
         }
 
         NTSTATUS handle_NtCancelIoFile(const syscall_context& c, const handle file_handle,
@@ -2017,9 +2186,12 @@ namespace sogen
                 }
             }
 
-            const auto bytes_written = f->handle.write(std::as_bytes(std::span(temp_buffer)));
+            const auto position = f->handle.tell();
+            const auto data = std::as_bytes(std::span(temp_buffer));
+            const auto bytes_written = f->handle.write(data);
             const auto flushed = f->handle.flush();
             const auto status = flushed && bytes_written == temp_buffer.size() ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+            write_to_mapped_views(c, f->handle, position, data.first(bytes_written));
 
             if (io_status_block)
             {
@@ -2074,8 +2246,11 @@ namespace sogen
                 }
             }
 
-            const auto bytes_written = destination->handle.write(std::as_bytes(std::span(temp_buffer).first(bytes_read)));
+            const auto position = destination->handle.tell();
+            const auto chunk = std::as_bytes(std::span(temp_buffer).first(bytes_read));
+            const auto bytes_written = destination->handle.write(chunk);
             (void)destination->handle.flush();
+            write_to_mapped_views(c, destination->handle, position, chunk.first(bytes_written));
 
             if (io_status_block)
             {
@@ -2342,8 +2517,30 @@ namespace sogen
                 return STATUS_INVALID_PARAMETER;
             }
 
-            const auto attributes = object_attributes.read();
-            auto filename = read_unicode_string(c.emu, attributes.ObjectName);
+            auto attributes = object_attributes.read();
+            if (attributes.ObjectName)
+            {
+                if (const auto status = validate_object_name_length(c, attributes); status != STATUS_SUCCESS)
+                {
+                    return status;
+                }
+            }
+
+            std::u16string filename{};
+
+            if (create_options & FILE_OPEN_BY_FILE_ID)
+            {
+                if (const auto status = resolve_file_id_name(c, attributes, filename); status != STATUS_SUCCESS)
+                {
+                    return status;
+                }
+
+                attributes.RootDirectory = 0;
+            }
+            else
+            {
+                filename = read_unicode_string(c.emu, attributes.ObjectName);
+            }
 
             // Check for console device paths
             // Convert to uppercase for case-insensitive comparison

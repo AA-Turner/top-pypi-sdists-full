@@ -213,11 +213,24 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
         except Exception:
             pass
 
+        # Footer audit for the turn that just ended: before the new TURN_START,
+        # so the latest marker is still the previous user turn.
+        try:
+            from tokensafe.protocol_enforcement import audit_footer
+            audit_footer(tracker, session_id)
+        except Exception:
+            pass
+
         # Turn boundary for the proof-of-savings footer; recorded before the
         # quota branch so an exceeded turn still reports its own numbers.
         try:
             from tokensafe.adapter_core import record_turn_start
             record_turn_start(tracker, session_id, root=str(payload.get("cwd") or os.getcwd()), agent=agent)
+        except Exception:
+            pass
+        try:
+            from tokensafe.host_session import record_prompt
+            record_prompt(session_id, str(payload.get("cwd") or os.getcwd()), agent)
         except Exception:
             pass
 
@@ -349,6 +362,19 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
         except Exception:
             pass
 
+        # Footer reminder: previous turn used TokenSafe tools but did not call
+        # session_context(action='turn'). One compact note per missing turn.
+        try:
+            from tokensafe.protocol_enforcement import footer_reminder
+            if tracker is None:
+                from tokensafe.metrics import MetricsTracker
+                tracker = MetricsTracker()
+            footer_note = footer_reminder(tracker, session_id)
+            if footer_note:
+                parts.append(footer_note)
+        except Exception:
+            pass
+
         if parts:
             return {
                 "hookSpecificOutput": {
@@ -359,6 +385,17 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
         return {}
 
     if event == "PreToolUse":
+        try:
+            from tokensafe.host_session import record_tool_call
+            record_tool_call(
+                session_id,
+                str(payload.get("cwd") or os.getcwd()),
+                agent,
+                str(payload.get("tool_name") or ""),
+                payload.get("tool_input") or {},
+            )
+        except Exception:
+            pass
         from tokensafe.adapter_core import evaluate_cc_pre_tool_use
         return evaluate_cc_pre_tool_use(payload, agent=agent)
 
@@ -436,6 +473,11 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
         return {}
 
     if event == "Stop":
+        try:
+            from tokensafe.host_session import clear_conversation
+            clear_conversation(session_id)
+        except Exception:
+            pass
         # Fold-at-rest (opt-in TOKENSAFE_FOLD_AT_REST=1): when the session goes
         # idle, prune superseded intermediate read results from the transcript
         # IN PLACE (structure/UUID-preserving tombstones + one-file backup), so

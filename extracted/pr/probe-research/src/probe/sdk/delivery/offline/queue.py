@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from ... import errors
-from ....foundation.durable.durable import now_iso, write_text_atomic
+from ....foundation.durable.durable import file_lock, now_iso, write_text_atomic
 from ..journal.journal import Journal
 from ..journal.paths import default_root
+from ..journal.spill.spill import count_spilled
 
 OFFLINE_DIRNAME = "offline"
 MAPPING_NAME = "local_runs.json"
@@ -35,10 +36,12 @@ def read_mapping(directory: str | os.PathLike) -> dict:
 
 
 def _write_mapping(directory: Path, key: str, run_id: str, **extra: Any) -> None:
-    """Atomic: a crash leaves the old mapping or the new one, never half."""
-    mapping = read_mapping(directory)
-    mapping[key] = {"id": str(run_id), "synced_at": now_iso(), **extra}
-    write_text_atomic(directory / MAPPING_NAME, json.dumps(mapping, indent=2) + "\n", mode=0o600)
+    """Atomic: a crash leaves the old mapping or the new one, never half. Under the queue's lock: the outbox root's
+    mapping is shared by every deferred run and every lookup (T9.8), and a lost entry is a run nobody beats."""
+    with file_lock(Path(directory) / MANIFEST_LOCK_NAME):
+        mapping = read_mapping(directory)
+        mapping[key] = {"id": str(run_id), "synced_at": now_iso(), **extra}
+        write_text_atomic(directory / MAPPING_NAME, json.dumps(mapping, indent=2) + "\n", mode=0o600)
 
 
 def search_places(root: str | os.PathLike | None = None) -> list[Path]:
@@ -70,7 +73,8 @@ def describe(directory: Path) -> dict:
     """One offline run's state, for `probe sync --list` (no network)."""
     manifest = read_manifest(directory) or {}
     journal = Journal(directory)
-    pending = len(journal.pending()) + len(journal.waiting())
+    # A write a busy lock spilled is not in the queue yet, and not delivered either (Codex on #6809).
+    pending = len(journal.pending()) + len(journal.waiting()) + count_spilled(directory)
     failed = len(journal.failed())
     mapped = read_mapping(directory).get(str(manifest.get("creation_key")))
     state = "synced" if mapped and not pending and not failed else "unsynced"
@@ -98,7 +102,7 @@ def _create_ops(journal: Journal) -> list[tuple[Path, dict]]:
     return [
         (p, op)
         for p, op in [*journal.pending(), *journal.failed()]
-        if op.get("kind") == CREATE_KIND
+        if op.get("kind") in CREATE_KINDS
     ]
 
 
@@ -152,4 +156,4 @@ def amend(
             journal.retry_failed(op.get("op_id"))
         changed += 1
     return changed
-from probe.sdk.delivery.offline.offline import CREATE_KIND, MANIFEST_NAME, MANIFEST_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.offline.offline import CREATE_KINDS, MANIFEST_LOCK_NAME, MANIFEST_NAME, MANIFEST_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first

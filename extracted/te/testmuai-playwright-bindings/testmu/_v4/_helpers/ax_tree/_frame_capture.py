@@ -534,7 +534,7 @@ async def capture_frame_forest(
 ) -> FrameForest:
     """Capture the main frame plus every eligible iframe, merge-ready, with
     the page's perception backend (``_capture_frame_forest_cdp`` on Chromium,
-    the portable aria-snapshot capture on Firefox — same shape)."""
+    the portable aria-snapshot capture on Firefox/WebKit — same shape)."""
     from testmu._v4._helpers._perception import perception_for
     return await perception_for(page).capture_forest(
         viewport_width=viewport_width, viewport_height=viewport_height,

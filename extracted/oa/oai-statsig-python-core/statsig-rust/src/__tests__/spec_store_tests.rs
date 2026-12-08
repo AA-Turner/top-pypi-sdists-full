@@ -159,6 +159,7 @@ impl OutputLogProvider for TestLogProvider {
 struct DeltaOverrides {
     deletions: pb::RulesetsResponseDeletions,
     corrupt_checksums: bool,
+    layer_reference: Option<String>,
 }
 
 fn apply_eval_project(spec_store: &SpecStore) {
@@ -498,14 +499,19 @@ fn protobuf_delta(
     let DeltaOverrides {
         deletions,
         corrupt_checksums,
+        layer_reference,
     } = overrides;
+    let mut rest = common_fields_json(values);
+    if let Some(reference) = layer_reference {
+        rest["experiment_to_layer"] = reference.into();
+    }
     let top_level = pb::SpecsTopLevel {
         has_updates: true,
         time: lcut,
         company_id: values.company_id.clone().unwrap_or_default(),
         response_format: values.response_format.clone().unwrap_or_default(),
         checksum: checksum.to_string(),
-        rest: serde_json::to_vec(&common_fields_json(values)).unwrap(),
+        rest: serde_json::to_vec(&rest).unwrap(),
         may_have_remote_config_metadata: None,
     };
     let mut checksums = empty_field_checksums();
@@ -570,6 +576,104 @@ fn protobuf_delta(
             ("content-encoding".to_string(), "statsig-br".to_string()),
         ])),
     )
+}
+
+#[tokio::test]
+async fn layer_map_references_require_deltas_and_a_matching_baseline() {
+    for deltas in [None, Some(false), Some(true)] {
+        check_layer_map_reuse(deltas);
+    }
+}
+
+fn check_layer_map_reuse(deltas: Option<bool>) {
+    let options = StatsigOptions {
+        enable_dcs_deltas: deltas,
+        ..Default::default()
+    };
+    let store = SpecStore::new(
+        "layer-map",
+        "layer-map".into(),
+        StatsigRuntime::get_runtime(),
+        Arc::new(SdkEventEmitter::default()),
+        Some(&options),
+    );
+    let mut bootstrap: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../tests/data/eval_proj_dcs.json")).unwrap();
+    bootstrap["experiment_to_layer"]["added"] = "x".repeat(4096).into();
+    apply_delta(
+        &store,
+        ResponseData::from_bytes(serde_json::to_vec(&bootstrap).unwrap()),
+        SpecsSource::Network,
+        "initial",
+    )
+    .unwrap();
+    let initial = store.load_data();
+    let cursor = store.get_current_specs_info();
+    assert!(store.experiment_to_layer_sha256(&cursor).is_none());
+    let mut values = store.get_current_values().unwrap();
+    let send = |values: &SpecsResponseFull, overrides| {
+        let time = store.load_data().lcut() + 1;
+        apply_delta(
+            &store,
+            protobuf_delta(values, time, &time.to_string(), overrides),
+            SpecsSource::Network,
+            "proxy",
+        )
+    };
+    // The first inline protobuf map is identical to the JSON snapshot.
+    // Even a cursor-only update must establish the digest for the next poll.
+    send(&values, DeltaOverrides::default()).unwrap();
+    let updated = store.load_data();
+    assert_eq!(updated.lcut(), initial.lcut() + 1);
+    assert!(Arc::ptr_eq(&initial.snapshot, &updated.snapshot));
+    let digest = || store.experiment_to_layer_sha256(&store.get_current_specs_info());
+    if deltas != Some(true) {
+        assert!(digest().is_none());
+        assert_eq!(
+            store.load_data().snapshot.experiment_to_layer,
+            values.experiment_to_layer
+        );
+        return;
+    }
+    let reference = format!(
+        "sha256:{}",
+        crate::hashing::lowercase_hex(&digest().unwrap())
+    );
+    let compact = || DeltaOverrides {
+        layer_reference: Some(reference.clone()),
+        ..Default::default()
+    };
+    assert!(store.experiment_to_layer_sha256(&cursor).is_none());
+    values.default_environment = Some("changed".into());
+    send(&values, compact()).unwrap();
+    let current = store.load_data();
+    assert_eq!(
+        current.snapshot.experiment_to_layer,
+        values.experiment_to_layer
+    );
+    assert_eq!(
+        current.snapshot.default_environment,
+        values.default_environment
+    );
+    assert!(matches!(
+        send(
+            &values,
+            DeltaOverrides {
+                layer_reference: Some(format!("sha256:{}", "0".repeat(64))),
+                ..Default::default()
+            }
+        ),
+        Err(StatsigErr::ChecksumFailure(_))
+    ));
+    assert_eq!(store.load_data().lcut(), current.lcut());
+    let mut removed = compact();
+    removed.deletions.experiment_to_layer.push("added".into());
+    send(&values, removed).unwrap();
+    assert!(digest().is_none());
+    assert!(matches!(
+        send(&values, compact()),
+        Err(StatsigErr::ChecksumFailure(_))
+    ));
 }
 
 fn zstd_delta(mut brotli_delta: ResponseData) -> ResponseData {

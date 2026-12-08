@@ -15,7 +15,8 @@ from yookassa.self_employed import SelfEmployed
 from yookassa.settings import Settings
 from yookassa.webhook import Webhook
 from yookassa.payment_method import PaymentMethod
+from yookassa.mark_code_verification import MarkCodeVerification
 
 __author__ = "YooMoney"
 __email__ = 'cms@yoomoney.ru'
-__version__ = '3.13.0'
+__version__ = '3.14.0'

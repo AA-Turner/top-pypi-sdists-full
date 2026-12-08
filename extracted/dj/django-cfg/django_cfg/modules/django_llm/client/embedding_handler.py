@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 
 from ..core.types import EmbeddingResponse
 from ..embeddings.mock_embedder import is_mock_embedding
+from ..governance import admit
 
 if TYPE_CHECKING:
     from ..embeddings import MockEmbedder, OpenAIEmbedder, OpenRouterEmbedder
@@ -67,6 +68,7 @@ class EmbeddingRequestHandler:
         model: str = "text-embedding-ada-002",
         *,
         dimensions: int | None = None,
+        purpose: Optional[str] = None,
     ) -> EmbeddingResponse:
         """
         Generate embedding with provider-specific logic.
@@ -96,6 +98,10 @@ class EmbeddingRequestHandler:
         if cached_response:
             self.stats_manager.record_cache_hit()
             return cached_response
+
+        # A cache hit spends nothing; a miss is admitted here, outside the
+        # `try` below (which would wrap LLMPurposePaused in a RuntimeError).
+        admission = admit(purpose)
 
         self.stats_manager.record_cache_miss()
         self.stats_manager.record_request()
@@ -138,6 +144,7 @@ class EmbeddingRequestHandler:
                 model=model,
                 provider=provider
             )
+            admission.settle(0 if is_mock_embedding(result) else result.cost, "estimate")
 
             return result
 
@@ -153,6 +160,7 @@ class EmbeddingRequestHandler:
         model: str = "text-embedding-ada-002",
         *,
         dimensions: int | None = None,
+        purpose: Optional[str] = None,
     ) -> list[EmbeddingResponse]:
         """Embed MANY texts, sending only the cache misses, in ONE request.
 
@@ -203,6 +211,7 @@ class EmbeddingRequestHandler:
             return [item for item in resolved if item is not None]
 
         missing_texts = [texts[i] for i in missing_indices]
+        admission = admit(purpose)  # only the misses cost money; outside the wrapping `try`
         self.stats_manager.record_request()
         provider = self.provider_selector.get_provider_for_task("embedding")
 
@@ -246,6 +255,7 @@ class EmbeddingRequestHandler:
                 model=model,
                 provider=provider,
             )
+            admission.settle(sum(0 if is_mock_embedding(item) else item.cost for item in fresh), "estimate")
 
             return [item for item in resolved if item is not None]
 

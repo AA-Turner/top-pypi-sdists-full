@@ -4,7 +4,7 @@ from decimal import Decimal
 from yookassa.domain.common import ResponseObject
 from yookassa.domain.models import Amount, ReceiptItemSupplier
 from yookassa.domain.models.receipt_data.industry_details import IndustryDetails
-from yookassa.domain.models.receipt_data.mark_code_info import MarkCodeInfo
+from yookassa.domain.models.receipt_data.marking_code_info import MarkingCodeInfo
 from yookassa.domain.models.receipt_data.mark_quantity import MarkQuantity
 
 
@@ -296,7 +296,7 @@ class ReceiptItemResponse(ResponseObject):
         Возвращает mark_code_info модели ReceiptItemResponse.
 
         :return: mark_code_info модели ReceiptItemResponse.
-        :rtype: MarkCodeInfo
+        :rtype: MarkingCodeInfo
         """
         return self.__mark_code_info
 
@@ -306,10 +306,10 @@ class ReceiptItemResponse(ResponseObject):
         Устанавливает mark_code_info модели ReceiptItemResponse.
 
         :param value: mark_code_info модели ReceiptItemResponse.
-        :type value: MarkCodeInfo
+        :type value: MarkingCodeInfo
         """
         if isinstance(value, dict):
-            self.__mark_code_info = MarkCodeInfo(value)
+            self.__mark_code_info = MarkingCodeInfo(value)
         else:
             self.__mark_code_info = value
 

@@ -24,6 +24,11 @@ UNSUPPORTED_RELATION_USAGE_REASON: str = "unsupported adapter"
 DUCKDB_STORAGE_VERSION_KEY: str = "storage_compatibility_version"
 LATEST_DUCKDB_STORAGE_VERSION: str = "latest"
 DUCKDB_UTC_TIME_ZONE_SQL: str = "SET GLOBAL TimeZone = 'UTC'"
+DUCKDB_DATABASE_KEY: str = "database"
+DUCKDB_MEMORY_DATABASE: str = ":memory:"
+DUCKDB_MISSING_DATABASE_CODE: str = "A701"
+DUCKDB_INVALIDATED_PATTERN: str = r'Database "([^"]+)" has been invalidated'
+DUCKDB_ATTACH_TYPE: str = "duckdb"
 QUOTED_IDENTIFIER_DELIMITER: str = '"'
 MIN_QUOTED_IDENTIFIER_LENGTH: int = 3
 
@@ -32,3 +37,5 @@ HIGHEST_TIMESTAMP_CURSOR: str = "9999-12-31 23:59:59.999999"
 LOWEST_INTEGER_CURSOR: str = str(-(2**63))
 HIGHEST_INTEGER_CURSOR: str = str(2**63 - 1)
 PHYSICAL_STORAGE_CONFIG_KEY: str = "physical_storage"
+KEY_MATCH: str = "{target} = {source}"
+NULL_SAFE_KEY_MATCH: str = "({target} = {source} OR ({target} IS NULL AND {source} IS NULL))"

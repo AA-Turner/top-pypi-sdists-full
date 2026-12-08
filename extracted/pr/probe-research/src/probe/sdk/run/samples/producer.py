@@ -31,6 +31,7 @@ def attach_producer(
     should_sample_hardware: bool | None = None,
     should_capture_logs: bool = True,
     should_wait_for_server: bool = True,
+    write_epoch: int | None = None,
 ) -> Run:
     """This process's handle on the run, writing samples as ``producer``. A `rank` lease with no
     world size (closure never waits on a slot for it), a terminal status never sent, the lease
@@ -42,8 +43,9 @@ def attach_producer(
     built from the run's id and ``PROBE_RUN_EPOCH`` with no request, so a slow or unreachable
     server never costs the process its writes (they journal); the lease registers on a thread
     once the server answers (`wait_for_lease`). It samples no hardware (the handle holds no
-    `env_ref` to extend). A run named by anything but its id, or no ``PROBE_RUN_EPOCH`` (the
-    attempt is the server's to say), still asks the server first."""
+    `env_ref` to extend). ``write_epoch``: the run's epoch as its opener handed it (TRL's handoff),
+    else ``PROBE_RUN_EPOCH``. A run named by anything but its id (or a deferred run's `local:<key>`),
+    or no epoch (the attempt is the server's to say), still asks the server first."""
     from ..disabled import DisabledRun
     from ...settings.settings import Mode, resolve_mode
 
@@ -62,10 +64,17 @@ def attach_producer(
 
         client = Client()
     from ...client.ids import _is_uuid
+    from ...client import LOCAL_RUN_PREFIX
 
-    write_epoch = _read_epoch()
-    if should_wait_for_server or not _is_uuid(run_ref) or write_epoch is None:
-        handle = _attach_as_rank(client, run_ref)
+    write_epoch = write_epoch if write_epoch is not None else _read_epoch()
+    is_local = run_ref.startswith(LOCAL_RUN_PREFIX)
+    if is_local:
+        # A run whose create waits in an outbox (T9.8, or offline): the server cannot name it until that create lands,
+        # so every producer joins it with no request (its first epoch, a fresh run's) and binds once it does.
+        should_wait_for_server, write_epoch = False, write_epoch if write_epoch is not None else 1
+    is_id = _is_uuid(run_ref) or is_local
+    if should_wait_for_server or not is_id or write_epoch is None:
+        handle = _attach_as_rank(client, run_ref, write_epoch)
     else:
         handle = client.attach_run_without_request(run_ref, write_epoch=write_epoch)
         should_sample_hardware = False
@@ -98,8 +107,7 @@ def _read_epoch() -> int | None:
     return int(raw_epoch) if raw_epoch.isdigit() else None
 
 
-def _attach_as_rank(client: Any, run_ref: str) -> Run:
-    write_epoch = _read_epoch()
+def _attach_as_rank(client: Any, run_ref: str, write_epoch: int | None) -> Run:
     handle = client.attach_run(
         run_ref,
         heartbeat=True,

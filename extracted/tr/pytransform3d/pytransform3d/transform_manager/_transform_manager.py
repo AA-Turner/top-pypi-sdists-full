@@ -1,10 +1,20 @@
 """Transform manager."""
 
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
+import numpy.typing as npt
 import scipy.sparse as sp
 
 from ._transform_graph_base import TransformGraphBase
 from ..transformations import check_transform, plot_transform
+
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Hashable
+    from mpl_toolkits.mplot3d import Axes3D
 
 try:  # pragma: no cover
     import pydot
@@ -63,41 +73,43 @@ class TransformManager(TransformGraphBase):
        pp. 1-6, doi: 10.1109/TePRA.2013.6556373.
     """
 
-    def __init__(self, strict_check=True, check=True):
-        super(TransformManager, self).__init__(strict_check, check)
+    _transforms: dict[tuple[Hashable, Hashable], np.ndarray]
+
+    def __init__(self, strict_check: bool = True, check: bool = True):
+        super().__init__(strict_check, check)
         self._transforms = {}
 
     @property
-    def transforms(self):
+    def transforms(self) -> dict[tuple[Hashable, Hashable], np.ndarray]:
         """Rigid transformations between nodes."""
         return self._transforms
 
-    def _check_transform(self, A2B):
+    def _check_transform(self, A2B: npt.ArrayLike) -> np.ndarray:
         """Check validity of rigid transformation."""
         return check_transform(A2B, strict_check=self.strict_check)
 
-    def _transform_available(self, key):
+    def _transform_available(self, key: tuple[Hashable, Hashable]) -> bool:
         return key in self._transforms
 
-    def _set_transform(self, key, A2B):
+    def _set_transform(self, key: tuple[Hashable, Hashable], A2B: Any):
         self._transforms[key] = A2B
 
-    def _get_transform(self, key):
+    def _get_transform(self, key: tuple[Hashable, Hashable]) -> Any:
         return self._transforms[key]
 
-    def _del_transform(self, key):
+    def _del_transform(self, key: tuple[Hashable, Hashable]):
         del self._transforms[key]
 
     def plot_frames_in(
         self,
-        frame,
-        ax=None,
-        s=1.0,
-        ax_s=1,
-        show_name=True,
-        whitelist=None,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        s: float = 1.0,
+        ax_s: float = 1,
+        show_name: bool = True,
+        whitelist: list[str] | None = None,
         **kwargs,
-    ):  # pragma: no cover
+    ) -> Axes3D:  # pragma: no cover
         """Plot all frames in a given reference frame.
 
         Note that frames that cannot be connected to the reference frame are
@@ -137,7 +149,7 @@ class TransformManager(TransformGraphBase):
             If the frame is unknown
         """
         if frame not in self.nodes:
-            raise KeyError("Unknown frame '%s'" % frame)
+            raise KeyError(f"Unknown frame '{frame}'")
 
         nodes = self._whitelisted_nodes(whitelist)
 
@@ -159,8 +171,13 @@ class TransformManager(TransformGraphBase):
         return ax
 
     def plot_connections_in(
-        self, frame, ax=None, ax_s=1, whitelist=None, **kwargs
-    ):  # pragma: no cover
+        self,
+        frame: Hashable,
+        ax: Axes3D | None = None,
+        ax_s: float = 1,
+        whitelist: list[Hashable] | None = None,
+        **kwargs,
+    ) -> Axes3D:  # pragma: no cover
         """Plot direct frame connections in a given reference frame.
 
         A line between each pair of frames for which a direct transformation
@@ -199,7 +216,7 @@ class TransformManager(TransformGraphBase):
             If the frame is unknown
         """
         if frame not in self.nodes:
-            raise KeyError("Unknown frame '%s'" % frame)
+            raise KeyError(f"Unknown frame '{frame}'")
 
         if ax is None:
             from ..plot_utils import make_3d_axis
@@ -228,7 +245,9 @@ class TransformManager(TransformGraphBase):
 
         return ax
 
-    def _whitelisted_nodes(self, whitelist):
+    def _whitelisted_nodes(
+        self, whitelist: list[Hashable] | None
+    ) -> set[Hashable]:
         """Get whitelisted nodes.
 
         Parameters
@@ -253,12 +272,13 @@ class TransformManager(TransformGraphBase):
             nonwhitlisted_nodes = whitelist.difference(nodes)
             if nonwhitlisted_nodes:
                 raise KeyError(
-                    "Whitelist contains unknown nodes: '%s'"
-                    % nonwhitlisted_nodes
+                    f"Whitelist contains unknown nodes: '{nonwhitlisted_nodes}'"
                 )
         return nodes
 
-    def write_png(self, filename, prog=None):  # pragma: no cover
+    def write_png(
+        self, filename: str, prog: str | None = None
+    ):  # pragma: no cover
         """Create PNG from dot graph of the transformations.
 
         .. warning::
@@ -298,10 +318,9 @@ class TransformManager(TransformGraphBase):
             graph.add_node(node)
         for frames, A2B in self._transforms.items():
             frame_a, frame_b = frames
-            connection_name = "%s to %s\n%s" % (
-                _dot_display_name(str(frame_a)),
-                _dot_display_name(str(frame_b)),
-                str(np.round(A2B, 3)),
+            connection_name = (
+                f"{_dot_display_name(str(frame_a))} to "
+                f"{_dot_display_name(str(frame_b))}\n{np.round(A2B, 3)}"
             )
             node = pydot.Node(
                 connection_name,
@@ -319,7 +338,7 @@ class TransformManager(TransformGraphBase):
 
         graph.write_png(filename, prog=prog)
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         """Convert the transform manager to a dict that is serializable.
 
         Returns
@@ -348,7 +367,7 @@ class TransformManager(TransformGraphBase):
         }
 
     @staticmethod
-    def from_dict(tm_dict):
+    def from_dict(tm_dict: dict[str, Any]) -> TransformManager:
         """Create transform manager from dict.
 
         Parameters
@@ -367,7 +386,7 @@ class TransformManager(TransformGraphBase):
         tm.set_transform_manager_state(tm_dict)
         return tm
 
-    def set_transform_manager_state(self, tm_dict):
+    def set_transform_manager_state(self, tm_dict: dict[str, Any]):
         """Set state of transform manager from dict.
 
         Parameters
@@ -386,14 +405,20 @@ class TransformManager(TransformGraphBase):
             (tuple(k), v) for k, v in tm_dict.get("transform_to_ij_index")
         )
         connections = tm_dict.get("connections")
-        self.connections = sp.csr_matrix(
-            (connections["data"], connections["indices"], connections["indptr"])
-        )
         n_nodes = len(self.nodes)
+        self.connections = sp.csr_matrix(
+            (
+                connections["data"],
+                connections["indices"],
+                connections["indptr"],
+            ),
+            shape=(n_nodes, n_nodes),
+        )
         dist = np.array(tm_dict.get("dist"))
         self.dist = dist.reshape(n_nodes, n_nodes)
         predecessors = np.array(tm_dict.get("predecessors"), dtype=np.int32)
         self.predecessors = predecessors.reshape(n_nodes, n_nodes)
+        self._cached_shortest_paths.clear()
 
 
 def _dot_display_name(name):  # pragma: no cover

@@ -118,6 +118,7 @@ from boat_sdk.models.sandbox_environment_list_response import SandboxEnvironment
 from boat_sdk.models.sandbox_environment_response import SandboxEnvironmentResponse
 from boat_sdk.models.sandbox_info_response import SandboxInfoResponse
 from boat_sdk.models.sandbox_list_response import SandboxListResponse
+from boat_sdk.models.sandbox_metrics_response import SandboxMetricsResponse
 from boat_sdk.models.sandbox_usage_response import SandboxUsageResponse
 from boat_sdk.models.saved_snapshot_deleted_response import SavedSnapshotDeletedResponse
 from boat_sdk.models.saved_snapshot_info_response import SavedSnapshotInfoResponse
@@ -156,6 +157,7 @@ from boat_sdk.models.update_sandbox_environment_request import UpdateSandboxEnvi
 from boat_sdk.models.update_sandbox_request import UpdateSandboxRequest
 from boat_sdk.models.upgrade_sandbox_environment_request import UpgradeSandboxEnvironmentRequest
 from boat_sdk.models.upgrade_sandbox_environment_response import UpgradeSandboxEnvironmentResponse
+from boat_sdk.models.usage_by_label_response import UsageByLabelResponse
 from boat_sdk.models.webhook_create_request import WebhookCreateRequest
 from boat_sdk.models.webhook_delete_response import WebhookDeleteResponse
 from boat_sdk.models.webhook_list_response import WebhookListResponse
@@ -24411,6 +24413,296 @@ class BoatApi:
 
 
     @validate_call
+    def metrics(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        range: Annotated[Optional[StrictStr], Field(description="How far back the series goes.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> SandboxMetricsResponse:
+        """Get boat metrics
+
+        CPU, memory, disk and IO pressure of one sandbox over time, plus the newest sample and its process list. boat takes one sample each 30 seconds and keeps the samples 7 days. The answer has at most 180 points: each point is the mean of the samples in its interval. A sandbox with monitoring off returns `409 monitoring_off`. A deleted sandbox still answers for 30 days with `deletedAt` set. The delete erases its samples in the background, so its series is empty when the deletion operation is `completed`. Read `peakMemoryBytes` and `peakCpu` of `GET /sandboxes/{sandboxId}/usage` for a deleted sandbox.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param range: How far back the series goes.
+        :type range: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._metrics_serialize(
+            sandbox_id=sandbox_id,
+            range=range,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SandboxMetricsResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '404': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def metrics_with_http_info(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        range: Annotated[Optional[StrictStr], Field(description="How far back the series goes.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[SandboxMetricsResponse]:
+        """Get boat metrics
+
+        CPU, memory, disk and IO pressure of one sandbox over time, plus the newest sample and its process list. boat takes one sample each 30 seconds and keeps the samples 7 days. The answer has at most 180 points: each point is the mean of the samples in its interval. A sandbox with monitoring off returns `409 monitoring_off`. A deleted sandbox still answers for 30 days with `deletedAt` set. The delete erases its samples in the background, so its series is empty when the deletion operation is `completed`. Read `peakMemoryBytes` and `peakCpu` of `GET /sandboxes/{sandboxId}/usage` for a deleted sandbox.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param range: How far back the series goes.
+        :type range: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._metrics_serialize(
+            sandbox_id=sandbox_id,
+            range=range,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SandboxMetricsResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '404': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def metrics_without_preload_content(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        range: Annotated[Optional[StrictStr], Field(description="How far back the series goes.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Get boat metrics
+
+        CPU, memory, disk and IO pressure of one sandbox over time, plus the newest sample and its process list. boat takes one sample each 30 seconds and keeps the samples 7 days. The answer has at most 180 points: each point is the mean of the samples in its interval. A sandbox with monitoring off returns `409 monitoring_off`. A deleted sandbox still answers for 30 days with `deletedAt` set. The delete erases its samples in the background, so its series is empty when the deletion operation is `completed`. Read `peakMemoryBytes` and `peakCpu` of `GET /sandboxes/{sandboxId}/usage` for a deleted sandbox.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param range: How far back the series goes.
+        :type range: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._metrics_serialize(
+            sandbox_id=sandbox_id,
+            range=range,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SandboxMetricsResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '404': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _metrics_serialize(
+        self,
+        sandbox_id,
+        range,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if sandbox_id is not None:
+            _path_params['sandboxId'] = sandbox_id
+        # process the query parameters
+        if range is not None:
+            
+            _query_params.append(('range', range))
+            
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/sandboxes/{sandboxId}/metrics',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
     def move_file(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
@@ -38458,6 +38750,7 @@ class BoatApi:
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the sandbox's creation.")] = None,
         until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -38473,7 +38766,7 @@ class BoatApi:
     ) -> SandboxUsageResponse:
         """Get boat usage
 
-        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops.
+        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops. A deleted sandbox still answers for 30 days after the delete. After that the answer is `404`. The labels, `deletedAt`, the peaks and `oomKills` come only when `include` names them.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -38481,6 +38774,8 @@ class BoatApi:
         :type since: str
         :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.
         :type until: str
+        :param include: Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -38507,6 +38802,7 @@ class BoatApi:
             sandbox_id=sandbox_id,
             since=since,
             until=until,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -38536,6 +38832,7 @@ class BoatApi:
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the sandbox's creation.")] = None,
         until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -38551,7 +38848,7 @@ class BoatApi:
     ) -> ApiResponse[SandboxUsageResponse]:
         """Get boat usage
 
-        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops.
+        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops. A deleted sandbox still answers for 30 days after the delete. After that the answer is `404`. The labels, `deletedAt`, the peaks and `oomKills` come only when `include` names them.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -38559,6 +38856,8 @@ class BoatApi:
         :type since: str
         :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.
         :type until: str
+        :param include: Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -38585,6 +38884,7 @@ class BoatApi:
             sandbox_id=sandbox_id,
             since=since,
             until=until,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -38614,6 +38914,7 @@ class BoatApi:
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the sandbox's creation.")] = None,
         until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -38629,7 +38930,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Get boat usage
 
-        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops.
+        Machine time one sandbox consumed, and what it costs, so you can bill your own users per sandbox. Same meter as `GET /limits`: billable seconds with the sandbox type's multiplier applied, paused past a refused stop, never counting time stopped. Narrow it to a billing period with `since` and `until`; a period boundary that falls inside a running stretch splits that stretch pro rata. Works while the sandbox runs and after it stops. A deleted sandbox still answers for 30 days after the delete. After that the answer is `404`. The labels, `deletedAt`, the peaks and `oomKills` come only when `include` names them.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -38637,6 +38938,8 @@ class BoatApi:
         :type since: str
         :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now.
         :type until: str
+        :param include: Fields to add to the answer, separated by commas: `labels`, `deletedAt`, `peakMemoryBytes`, `peakCpu`, `oomKills`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -38663,6 +38966,7 @@ class BoatApi:
             sandbox_id=sandbox_id,
             since=since,
             until=until,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -38687,6 +38991,7 @@ class BoatApi:
         sandbox_id,
         since,
         until,
+        include,
         _request_auth,
         _content_type,
         _headers,
@@ -38719,6 +39024,10 @@ class BoatApi:
             
             _query_params.append(('until', until))
             
+        if include is not None:
+            
+            _query_params.append(('include', include))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -38741,6 +39050,344 @@ class BoatApi:
         return self.api_client.param_serialize(
             method='GET',
             resource_path='/sandboxes/{sandboxId}/usage',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def usage_by_label(
+        self,
+        group_by: Annotated[str, Field(strict=True, description="`label:<key>`, for example `label:run`.")],
+        since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).")] = None,
+        until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.")] = None,
+        org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> UsageByLabelResponse:
+        """Get usage by label
+
+        Machine time and cost of one wallet, summed for each value of one label. Deleted sandboxes count: a run that deletes each sandbox at the end still shows its full cost. Same meter as `GET /sandboxes/{sandboxId}/usage`. The wallet is the organization in scope (`org` or `X-Boat-Org`), else your own. The sandboxes without the label are in the group with `value: null`. So are the sandboxes whose labels boat erased: 30 days after their delete, or at their delete with zero data retention. Needs an API key with `account.read` that is not limited to some sandboxes.
+
+        :param group_by: `label:<key>`, for example `label:run`. (required)
+        :type group_by: str
+        :param since: Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).
+        :type since: str
+        :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.
+        :type until: str
+        :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
+        :type org: str
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._usage_by_label_serialize(
+            group_by=group_by,
+            since=since,
+            until=until,
+            org=org,
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "UsageByLabelResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def usage_by_label_with_http_info(
+        self,
+        group_by: Annotated[str, Field(strict=True, description="`label:<key>`, for example `label:run`.")],
+        since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).")] = None,
+        until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.")] = None,
+        org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[UsageByLabelResponse]:
+        """Get usage by label
+
+        Machine time and cost of one wallet, summed for each value of one label. Deleted sandboxes count: a run that deletes each sandbox at the end still shows its full cost. Same meter as `GET /sandboxes/{sandboxId}/usage`. The wallet is the organization in scope (`org` or `X-Boat-Org`), else your own. The sandboxes without the label are in the group with `value: null`. So are the sandboxes whose labels boat erased: 30 days after their delete, or at their delete with zero data retention. Needs an API key with `account.read` that is not limited to some sandboxes.
+
+        :param group_by: `label:<key>`, for example `label:run`. (required)
+        :type group_by: str
+        :param since: Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).
+        :type since: str
+        :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.
+        :type until: str
+        :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
+        :type org: str
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._usage_by_label_serialize(
+            group_by=group_by,
+            since=since,
+            until=until,
+            org=org,
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "UsageByLabelResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def usage_by_label_without_preload_content(
+        self,
+        group_by: Annotated[str, Field(strict=True, description="`label:<key>`, for example `label:run`.")],
+        since: Annotated[Optional[StrictStr], Field(description="Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).")] = None,
+        until: Annotated[Optional[StrictStr], Field(description="Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.")] = None,
+        org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
+        x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Get usage by label
+
+        Machine time and cost of one wallet, summed for each value of one label. Deleted sandboxes count: a run that deletes each sandbox at the end still shows its full cost. Same meter as `GET /sandboxes/{sandboxId}/usage`. The wallet is the organization in scope (`org` or `X-Boat-Org`), else your own. The sandboxes without the label are in the group with `value: null`. So are the sandboxes whose labels boat erased: 30 days after their delete, or at their delete with zero data retention. Needs an API key with `account.read` that is not limited to some sandboxes.
+
+        :param group_by: `label:<key>`, for example `label:run`. (required)
+        :type group_by: str
+        :param since: Count from this time, ISO 8601 or Unix epoch seconds. Default is the start of this calendar month (UTC).
+        :type since: str
+        :param until: Count up to this time, ISO 8601 or Unix epoch seconds. Default is now. The window is 31 days at most.
+        :type until: str
+        :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
+        :type org: str
+        :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
+        :type x_boat_org: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._usage_by_label_serialize(
+            group_by=group_by,
+            since=since,
+            until=until,
+            org=org,
+            x_boat_org=x_boat_org,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "UsageByLabelResponse",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _usage_by_label_serialize(
+        self,
+        group_by,
+        since,
+        until,
+        org,
+        x_boat_org,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        # process the query parameters
+        if group_by is not None:
+            
+            _query_params.append(('groupBy', group_by))
+            
+        if since is not None:
+            
+            _query_params.append(('since', since))
+            
+        if until is not None:
+            
+            _query_params.append(('until', until))
+            
+        if org is not None:
+            
+            _query_params.append(('org', org))
+            
+        # process the header parameters
+        if x_boat_org is not None:
+            _header_params['X-Boat-Org'] = x_boat_org
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/usage',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,

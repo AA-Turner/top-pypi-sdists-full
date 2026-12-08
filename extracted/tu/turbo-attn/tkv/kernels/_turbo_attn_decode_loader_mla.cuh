@@ -61,6 +61,13 @@ struct MlaDecodeLoader {
         // Bytes of the slab from `cache`: bounds the tensor-core body's
         // 16-byte row copies, which round each slot out to 16 bytes.
         int64_t cache_bytes;
+#if TQ_WINDOW_SPAN
+        // [num_seqs, 2] int32 (offset, count): the verify-window positions
+        // this rank holds (tq_window_span in _turbo_attn_decode.cu). Only a
+        // TQ_WINDOW_SPAN build carries it, so every other build's kernels
+        // keep their parameter list and their code.
+        const int32_t* window_span;
+#endif
     };
 
     template <int K_BW, int V_BW>

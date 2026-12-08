@@ -700,16 +700,39 @@ class GetChartResponse(_message.Message):
     ) -> None: ...
 
 class GetChartOptionsRequest(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("start_time", "end_time")
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
+    start_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
+
+class FilterOptionValue(_message.Message):
+    __slots__ = ("value", "display_name")
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    value: str
+    display_name: str
+    def __init__(self, value: _Optional[str] = ..., display_name: _Optional[str] = ...) -> None: ...
 
 class FilterOptionNamespace(_message.Message):
-    __slots__ = ("namespace", "values")
+    __slots__ = ("namespace", "values", "values_detailed")
     NAMESPACE_FIELD_NUMBER: _ClassVar[int]
     VALUES_FIELD_NUMBER: _ClassVar[int]
+    VALUES_DETAILED_FIELD_NUMBER: _ClassVar[int]
     namespace: str
     values: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, namespace: _Optional[str] = ..., values: _Optional[_Iterable[str]] = ...) -> None: ...
+    values_detailed: _containers.RepeatedCompositeFieldContainer[FilterOptionValue]
+    def __init__(
+        self,
+        namespace: _Optional[str] = ...,
+        values: _Optional[_Iterable[str]] = ...,
+        values_detailed: _Optional[_Iterable[_Union[FilterOptionValue, _Mapping]]] = ...,
+    ) -> None: ...
 
 class FilterOption(_message.Message):
     __slots__ = ("display_name", "kind", "namespaced_values")
@@ -944,10 +967,19 @@ class GetQueryMetricsResponse(_message.Message):
     def __init__(self, metrics: _Optional[_Iterable[_Union[EntityMetrics, _Mapping]]] = ...) -> None: ...
 
 class GetMetricOptionsRequest(_message.Message):
-    __slots__ = ("metric_kind",)
+    __slots__ = ("metric_kind", "start_time", "end_time")
     METRIC_KIND_FIELD_NUMBER: _ClassVar[int]
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
     metric_kind: _chart_pb2.MetricKind
-    def __init__(self, metric_kind: _Optional[_Union[_chart_pb2.MetricKind, str]] = ...) -> None: ...
+    start_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        metric_kind: _Optional[_Union[_chart_pb2.MetricKind, str]] = ...,
+        start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
 
 class GetMetricOptionsResponse(_message.Message):
     __slots__ = ("metric_options",)
@@ -1016,27 +1048,51 @@ class ListRawMetricsResponse(_message.Message):
     ) -> None: ...
 
 class GetRawMetricLabelNamesRequest(_message.Message):
-    __slots__ = ("metric_name",)
+    __slots__ = ("metric_name", "start_time", "end_time")
     METRIC_NAME_FIELD_NUMBER: _ClassVar[int]
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
     metric_name: str
-    def __init__(self, metric_name: _Optional[str] = ...) -> None: ...
+    start_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        metric_name: _Optional[str] = ...,
+        start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
 
 class GetRawMetricLabelNamesResponse(_message.Message):
-    __slots__ = ("label_names",)
+    __slots__ = ("label_names", "end_time")
     LABEL_NAMES_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
     label_names: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, label_names: _Optional[_Iterable[str]] = ...) -> None: ...
+    end_time: _timestamp_pb2.Timestamp
+    def __init__(
+        self,
+        label_names: _Optional[_Iterable[str]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+    ) -> None: ...
 
 class GetRawMetricLabelValuesRequest(_message.Message):
-    __slots__ = ("metric_name", "label_name", "limit")
+    __slots__ = ("metric_name", "label_name", "limit", "start_time", "end_time")
     METRIC_NAME_FIELD_NUMBER: _ClassVar[int]
     LABEL_NAME_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
     metric_name: str
     label_name: str
     limit: int
+    start_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
     def __init__(
-        self, metric_name: _Optional[str] = ..., label_name: _Optional[str] = ..., limit: _Optional[int] = ...
+        self,
+        metric_name: _Optional[str] = ...,
+        label_name: _Optional[str] = ...,
+        limit: _Optional[int] = ...,
+        start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        end_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
     ) -> None: ...
 
 class GetRawMetricLabelValuesResponse(_message.Message):

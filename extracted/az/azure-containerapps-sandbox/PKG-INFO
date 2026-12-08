@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-containerapps-sandbox
-Version: 1.0.0b1
+Version: 1.0.0b2
 Summary: Azure Container Apps Sandbox data-plane SDK for Python. Community preview.
 Author-email: Microsoft <acasupport@microsoft.com>
 License: MIT
@@ -166,6 +166,113 @@ to preserve the other sections. For structured policies, change
 An HTTP default does not configure TDS or TCP/UDP defaults.
 `set_egress_default()` has been removed from both sync and async clients.
 See the [full policy examples and model reference](../../../docs/python-sdk-reference.md#egress-policy).
+
+## Exec, process, and log streams
+
+These APIs use the existing sandbox client's regional endpoint, subscription,
+group scope, API version, credential, and audience. No ARM lookup, local
+listener, or ingress configuration is required. The existing `sandbox.exec()`
+still runs a shell command and returns its buffered result.
+
+### Interactive exec
+
+`start_exec_session()` opens a WebSocket and returns only after the service
+acknowledges `session.session_id`. Unlike `exec()`, `command` is an executable,
+not a shell command line; pass shell arguments explicitly when needed.
+
+```python
+import sys
+
+with sandbox.start_exec_session(
+    "/bin/sh",
+    arguments=["-c", "read line; printf 'received: %s\\n' \"$line\""],
+    allocate_terminal=False,
+) as session:
+    session.send_input(b"hello\n")
+    session.close_input()  # EOF on stdin, not a WebSocket close
+    for event in session:
+        if event.type == "stdout":
+            sys.stdout.buffer.write(event.data)
+        elif event.type == "stderr":
+            sys.stderr.buffer.write(event.data)
+        elif event.type == "error":
+            raise RuntimeError(event.message)
+        elif event.type == "exit_code":
+            print("Exit code:", event.exit_code)
+            break
+```
+
+Terminal allocation and stdin default to enabled; initial dimensions are
+24 rows by 80 columns. Use `session.resize(height, width)` to change them.
+Other start options include `environment`, `working_directory`, `user`,
+`run_detached`, and `container_name`. Stdin accepts bytes, bytearray, or
+memoryview and is sent in chunks of at most 8 KiB. Output is raw bytes:
+decode incrementally if UTF-8 characters may span events.
+
+One reader and one writer can run concurrently. Read output concurrently
+when sending large inputs to avoid backpressure, and serialize `send_input`,
+`resize`, and `close_input` calls. `receive(timeout=...)` returns one
+`SandboxExecEvent`, including a `closed` event at normal EOF; iteration stops
+at that EOF. Protocol failures and abnormal closure raise `SandboxStreamError`.
+
+### Process snapshots
+
+Each message is one complete raw `top` snapshot, not parsed JSON.
+`read_snapshot(timeout=...)` returns a string (possibly empty), or `None`
+at normal EOF.
+
+```python
+with sandbox.open_process_stream(container_name="main") as processes:
+    print(processes.read_snapshot(timeout=30))
+```
+
+### Unbuffered HTTP logs
+
+Logs use HTTP, not WebSocket. `open_log_stream()` returns a `SandboxLogStream`
+that yields bytes as they arrive. Use `with` or `close()` when stopping early.
+`tail_lines` accepts 0-300 (default 100), `log_format` is `"text"` or `"json"`
+(NDJSON), and `follow` defaults to `True`.
+
+```python
+with sandbox.open_log_stream(tail_lines=100, follow=False) as logs:
+    for chunk in logs:
+        sys.stdout.buffer.write(chunk)
+```
+
+Chunks need not align with lines, JSON records, or UTF-8 characters. HTTP
+failures raise the usual Azure Core exceptions.
+
+### Async streaming and cleanup
+
+Use the corresponding `aio.SandboxClient` with an async credential:
+
+```python
+async with await sandbox.start_exec_session("/bin/cat", allocate_terminal=False) as session:
+    await session.send_input(b"hello\n")
+    await session.close_input()
+    async for event in session:
+        if event.type == "stdout":
+            sys.stdout.buffer.write(event.data)
+        elif event.type == "error":
+            raise RuntimeError(event.message)
+        elif event.type == "exit_code":
+            break
+
+async with await sandbox.open_process_stream() as processes:
+    print(await processes.read_snapshot(timeout=30))
+
+async with await sandbox.open_log_stream(log_format="json", follow=False) as logs:
+    async for chunk in logs:
+        sys.stdout.buffer.write(chunk)
+```
+
+WebSocket streams must be closed with their context manager or `close()`
+(`await close()` for `aio`). A read timeout or async I/O cancellation closes
+only that WebSocket, not the shared HTTP pipeline or credential. Setup timeouts
+are in seconds: `connect_timeout=10`, `handshake_timeout=10` (exec only), and
+`close_timeout=5`. They do not bound token acquisition; use `asyncio.timeout`
+to bound the entire async call. Use `async with` for the log stream so it
+closes even if you stop reading early.
 
 ## TCP port forwarding
 

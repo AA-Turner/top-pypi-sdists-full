@@ -46,6 +46,7 @@ def test_all_expected_exceptions_present():
         "RateLimited",
         "RangeNotSatisfied",
         "Conflict",
+        "ChecksumMismatch",
     ]
     for name in expected:
         assert hasattr(exceptions, name), f"exceptions.{name} is missing"
@@ -68,6 +69,10 @@ def test_range_not_satisfied_is_catchable():
     msg = "requested range not satisfiable"
     with pytest.raises(exceptions.RangeNotSatisfied):
         raise exceptions.RangeNotSatisfied(msg)
+
+
+def test_checksum_mismatch_inherits_directly_from_exception():
+    assert exceptions.ChecksumMismatch.__bases__ == (builtins.Exception,)
 
 
 def test_exceptions_are_distinct():

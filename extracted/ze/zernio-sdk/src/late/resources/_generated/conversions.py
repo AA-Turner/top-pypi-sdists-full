@@ -641,6 +641,8 @@ class ConversionsResource:
         value_override: Any | None = None,
         value_condition: Any | None = None,
         event_values: Any | None = None,
+        agent_policy: Any | None = None,
+        agent_event_name: str | None = None,
         api_secret: str | None = None,
     ) -> dict[str, Any]:
         """Add a forwarding rule"""
@@ -655,6 +657,8 @@ class ConversionsResource:
                 "valueOverride": value_override,
                 "valueCondition": value_condition,
                 "eventValues": event_values,
+                "agentPolicy": agent_policy,
+                "agentEventName": agent_event_name,
                 "apiSecret": api_secret,
             }
         )
@@ -669,6 +673,8 @@ class ConversionsResource:
         value_override: Any | None = None,
         value_condition: Any | None = None,
         event_values: Any | None = None,
+        agent_policy: Any | None = None,
+        agent_event_name: Any | None = None,
     ) -> dict[str, Any]:
         """Update a forwarding rule"""
         payload = self._build_body(
@@ -678,6 +684,8 @@ class ConversionsResource:
                 "valueOverride": value_override,
                 "valueCondition": value_condition,
                 "eventValues": event_values,
+                "agentPolicy": agent_policy,
+                "agentEventName": agent_event_name,
             }
         )
         return self._client._patch(
@@ -730,6 +738,7 @@ class ConversionsResource:
         custom_events: Any | None = None,
         capture_leads: bool | None = None,
         capture_widgets: bool | None = None,
+        links_only: bool | None = None,
         custom_hostname: Any | None = None,
         proxy_path: Any | None = None,
         google_tag_ids: Any | None = None,
@@ -747,6 +756,7 @@ class ConversionsResource:
                 "customEvents": custom_events,
                 "captureLeads": capture_leads,
                 "captureWidgets": capture_widgets,
+                "linksOnly": links_only,
                 "customHostname": custom_hostname,
                 "proxyPath": proxy_path,
                 "googleTagIds": google_tag_ids,
@@ -1831,6 +1841,8 @@ class ConversionsResource:
         value_override: Any | None = None,
         value_condition: Any | None = None,
         event_values: Any | None = None,
+        agent_policy: Any | None = None,
+        agent_event_name: str | None = None,
         api_secret: str | None = None,
     ) -> dict[str, Any]:
         """Add a forwarding rule (async)"""
@@ -1845,6 +1857,8 @@ class ConversionsResource:
                 "valueOverride": value_override,
                 "valueCondition": value_condition,
                 "eventValues": event_values,
+                "agentPolicy": agent_policy,
+                "agentEventName": agent_event_name,
                 "apiSecret": api_secret,
             }
         )
@@ -1859,6 +1873,8 @@ class ConversionsResource:
         value_override: Any | None = None,
         value_condition: Any | None = None,
         event_values: Any | None = None,
+        agent_policy: Any | None = None,
+        agent_event_name: Any | None = None,
     ) -> dict[str, Any]:
         """Update a forwarding rule (async)"""
         payload = self._build_body(
@@ -1868,6 +1884,8 @@ class ConversionsResource:
                 "valueOverride": value_override,
                 "valueCondition": value_condition,
                 "eventValues": event_values,
+                "agentPolicy": agent_policy,
+                "agentEventName": agent_event_name,
             }
         )
         return await self._client._apatch(
@@ -1922,6 +1940,7 @@ class ConversionsResource:
         custom_events: Any | None = None,
         capture_leads: bool | None = None,
         capture_widgets: bool | None = None,
+        links_only: bool | None = None,
         custom_hostname: Any | None = None,
         proxy_path: Any | None = None,
         google_tag_ids: Any | None = None,
@@ -1939,6 +1958,7 @@ class ConversionsResource:
                 "customEvents": custom_events,
                 "captureLeads": capture_leads,
                 "captureWidgets": capture_widgets,
+                "linksOnly": links_only,
                 "customHostname": custom_hostname,
                 "proxyPath": proxy_path,
                 "googleTagIds": google_tag_ids,

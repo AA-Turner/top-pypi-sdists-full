@@ -1,26 +1,14 @@
+# IMPROVE: compatibility re-export of unc.serialization; new code imports unc.serialization
 # CLOSED MODULE
-
-from .convert_to_snakecase import convert_dict_to_snake_case
-from .dataclasses import dict_fields as dict_fields, iterate_fields as iterate_fields
-from .serialization_helpers import (
-    JsonValue,
-    convert_decimals_to_strings,
-    serialize_for_api,
-    serialize_for_storage,
-    serialize_for_storage_dict,
+from unc.serialization.serialization_util import (
+    JsonValue as JsonValue,
+    convert_decimals_to_strings as convert_decimals_to_strings,
+    convert_dict_to_snake_case as convert_dict_to_snake_case,
+    dict_fields as dict_fields,
+    iterate_fields as iterate_fields,
+    serialize_for_api as serialize_for_api,
+    serialize_for_api_encoding_reusing_input as serialize_for_api_encoding_reusing_input,
+    serialize_for_source_encoding as serialize_for_source_encoding,
+    serialize_for_storage as serialize_for_storage,
+    serialize_for_storage_dict as serialize_for_storage_dict,
 )
-from .serialize_for_api_encoding import serialize_for_api_encoding_reusing_input
-from .source_encoding_serializer import serialize_for_source_encoding
-
-__all__: list[str] = [
-    "convert_decimals_to_strings",
-    "convert_dict_to_snake_case",
-    "serialize_for_api",
-    "serialize_for_api_encoding_reusing_input",
-    "serialize_for_source_encoding",
-    "serialize_for_storage",
-    "serialize_for_storage_dict",
-    "iterate_fields",
-    "dict_fields",
-    "JsonValue",
-]

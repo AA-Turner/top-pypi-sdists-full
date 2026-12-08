@@ -78,6 +78,9 @@ class Billing(BaseSDK):
         carry_over_usages: Optional[
             Union[models.AttachCarryOverUsages, models.AttachCarryOverUsagesTypedDict]
         ] = None,
+        prorate_balances: Optional[
+            Union[models.AttachProrateBalances, models.AttachProrateBalancesTypedDict]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.AttachLicenseQuantity],
@@ -137,6 +140,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -212,6 +216,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.AttachCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.AttachProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.AttachLicenseQuantity]]
@@ -359,6 +366,9 @@ class Billing(BaseSDK):
         carry_over_usages: Optional[
             Union[models.AttachCarryOverUsages, models.AttachCarryOverUsagesTypedDict]
         ] = None,
+        prorate_balances: Optional[
+            Union[models.AttachProrateBalances, models.AttachProrateBalancesTypedDict]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.AttachLicenseQuantity],
@@ -418,6 +428,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -493,6 +504,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.AttachCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.AttachProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.AttachLicenseQuantity]]
@@ -1307,6 +1321,12 @@ class Billing(BaseSDK):
                 models.PreviewAttachCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.PreviewAttachProrateBalances,
+                models.PreviewAttachProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.PreviewAttachLicenseQuantity],
@@ -1373,6 +1393,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -1449,6 +1470,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewAttachCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.PreviewAttachProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.PreviewAttachLicenseQuantity]]
@@ -1615,6 +1639,12 @@ class Billing(BaseSDK):
                 models.PreviewAttachCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.PreviewAttachProrateBalances,
+                models.PreviewAttachProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.PreviewAttachLicenseQuantity],
@@ -1681,6 +1711,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -1757,6 +1788,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewAttachCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.PreviewAttachProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.PreviewAttachLicenseQuantity]]
@@ -2269,6 +2303,12 @@ class Billing(BaseSDK):
                 models.BillingUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.BillingUpdateProrateBalances,
+                models.BillingUpdateProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.BillingUpdateLicenseQuantity],
@@ -2309,6 +2349,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -2374,6 +2415,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.BillingUpdateCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.BillingUpdateProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.BillingUpdateLicenseQuantity]]
@@ -2529,6 +2573,12 @@ class Billing(BaseSDK):
                 models.BillingUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.BillingUpdateProrateBalances,
+                models.BillingUpdateProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.BillingUpdateLicenseQuantity],
@@ -2569,6 +2619,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -2634,6 +2685,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.BillingUpdateCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.BillingUpdateProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.BillingUpdateLicenseQuantity]]
@@ -2789,6 +2843,12 @@ class Billing(BaseSDK):
                 models.PreviewUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.PreviewUpdateProrateBalances,
+                models.PreviewUpdateProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.PreviewUpdateLicenseQuantity],
@@ -2829,6 +2889,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -2895,6 +2956,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewUpdateCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.PreviewUpdateProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.PreviewUpdateLicenseQuantity]]
@@ -3050,6 +3114,12 @@ class Billing(BaseSDK):
                 models.PreviewUpdateCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.PreviewUpdateProrateBalances,
+                models.PreviewUpdateProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.PreviewUpdateLicenseQuantity],
@@ -3090,6 +3160,7 @@ class Billing(BaseSDK):
         :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
         :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Total seat quantities (inclusive of the license's included count) per license plan offered by this plan. Licenses not listed keep their current paid quantity.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -3156,6 +3227,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.PreviewUpdateCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.PreviewUpdateProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.PreviewUpdateLicenseQuantity]]
@@ -3924,6 +3998,12 @@ class Billing(BaseSDK):
                 models.SetupPaymentCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.SetupPaymentProrateBalances,
+                models.SetupPaymentProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.SetupPaymentLicenseQuantity],
@@ -3981,6 +4061,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -4049,6 +4130,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.SetupPaymentCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.SetupPaymentProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.SetupPaymentLicenseQuantity]]
@@ -4204,6 +4288,12 @@ class Billing(BaseSDK):
                 models.SetupPaymentCarryOverUsagesTypedDict,
             ]
         ] = None,
+        prorate_balances: Optional[
+            Union[
+                models.SetupPaymentProrateBalances,
+                models.SetupPaymentProrateBalancesTypedDict,
+            ]
+        ] = None,
         license_quantities: Optional[
             Union[
                 List[models.SetupPaymentLicenseQuantity],
@@ -4261,6 +4351,7 @@ class Billing(BaseSDK):
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
+        :param prorate_balances: Grant a mid-cycle change's balances in proportion to the time left in each feature's reset cycle, mirroring the prorated charge. Usage of prorated features carries over, and the next reset restores the full allowance. Changes that are not charged prorated grant the full allowance.
         :param license_quantities: Seat quantities for the plan's licenses, keyed by license plan.
         :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session created during this attach flow. Keys prefixed with 'autumn_' are reserved and will be stripped.
         :param no_billing_changes: If true, skips any billing changes for the attach operation.
@@ -4329,6 +4420,9 @@ class Billing(BaseSDK):
             ),
             carry_over_usages=utils.get_pydantic_model(
                 carry_over_usages, Optional[models.SetupPaymentCarryOverUsages]
+            ),
+            prorate_balances=utils.get_pydantic_model(
+                prorate_balances, Optional[models.SetupPaymentProrateBalances]
             ),
             license_quantities=utils.get_pydantic_model(
                 license_quantities, Optional[List[models.SetupPaymentLicenseQuantity]]

@@ -3,13 +3,11 @@ from __future__ import annotations
 import ast
 import builtins
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, final, override
 
 from sarj_python_lint.rule_base import (
     AutofixPolicy,
     Diagnostic,
-    ExampleFile,
     ExampleOutcome,
     ProjectRule,
     RuleCategory,
@@ -17,15 +15,18 @@ from sarj_python_lint.rule_base import (
     RuleExample,
     Severity,
 )
+from sarj_python_lint.rules._annotation_origins import AnnotationOrigins
 from sarj_python_lint.rules._ast_position import AstPosition, ast_position
 from sarj_python_lint.rules._imports import TYPING_SOURCES
-from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
+from sarj_python_lint.rules._project_index import SymbolRef
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rules._project_index import ProjectIndexSet
     from sarj_python_lint.rules._resource_provenance import ResourceProvenance
 
 
@@ -41,6 +42,21 @@ _NESTED_SCOPES = (
     ast.DictComp,
     ast.GeneratorExp,
 )
+_CLOCK_EXAMPLE_PATH = "app/worker.py"
+_CLOCK_EXAMPLE = """from collections.abc import Callable
+from datetime import UTC, datetime
+
+
+class SimulatedTestWorker:
+    def __init__(self, *, now: Callable[[], datetime]{default}) -> None:
+        self.now = now
+
+    def case_date(self) -> datetime:
+        return self.now()
+
+
+worker = SimulatedTestWorker({clock})
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +76,7 @@ class PreferRequiredConstructorParameters(ProjectRule):
     id = "prefer-required-constructor-parameters"
     code = "SARJ468"
     documentation: ClassVar[RuleDocumentation | None] = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Prefer required constructor parameters so callers choose dependencies and configuration explicitly.",
         rationale=(
             "Defaulted constructor parameters hide choices at the composition boundary. Replacing None with an empty "
@@ -76,76 +92,82 @@ class PreferRequiredConstructorParameters(ProjectRule):
         autofix=AutofixPolicy.NONE,
         aliases=("discourage-nullable-constructor-parameters",),
         limitations=(
-            "This architectural preference is advisory: a default is not necessarily a correctness defect.",
+            "A keyword-only UTC clock lambda blocks when a directly defined constructor stores it for use by the class and a resolved first-party production call omits it. Other defaults and required nullable fallbacks remain advisory.",
             "Only directly defined __init__ signatures are checked, including class-suite branches and static/class methods; assigned or generated constructors and dataclass fields are not inferred.",
             "Tests, generated files, stubs, and proven overload declarations are excluded. Ambiguous imports, namespace mutation, or escaped overload handles retain the advisory conservatively.",
             "Dynamic decorator replacement and cross-function mutation timing are not inferred.",
             "Required `T | None` parameters warn only when __init__ replaces None with a call-built fallback, or with a class or function reference retained on self and called. Nullable collaborators typed by a first-party class with operations belong to SARJ751 no-nullable-collaborator. Builtin, typing, collections.abc, datetime, decimal, pathlib and uuid value types, rebound parameters, nested-scope fallbacks, Optional/Union spellings and fallbacks outside __init__ are not inferred.",
             "Removing defaults can break callers, so the rule does not autofix signatures.",
         ),
-        examples=(
-            RuleExample(
-                example_id="defaulted-choice",
+        examples={
+            "defaulted-choice": RuleExample(
                 title="Constructor silently selects an empty configuration",
                 outcome=ExampleOutcome.MATCH,
-                files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        'class Service:\n    def __init__(self, agent_name: str = "") -> None:\n'
-                        "        self.agent_name = agent_name\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("app/service.py"),
+                files={
+                    "app/service.py": 'class Service:\n    def __init__(self, agent_name: str = "") -> None:\n'
+                    "        self.agent_name = agent_name\n"
+                },
+                focus_path="app/service.py",
                 expected_count=1,
                 public=True,
             ),
-            RuleExample(
-                example_id="explicit-absent-choice",
+            "explicit-absent-choice": RuleExample(
                 title="Caller explicitly chooses an absent configuration",
                 outcome=ExampleOutcome.NO_MATCH,
-                files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        "class Service:\n    def __init__(self, agent_name: str | None) -> None:\n        self.agent_name = agent_name\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("app/service.py"),
+                files={
+                    "app/service.py": "class Service:\n    def __init__(self, agent_name: str | None) -> None:\n        self.agent_name = agent_name\n"
+                },
+                focus_path="app/service.py",
                 expected_count=0,
                 public=True,
             ),
-            RuleExample(
-                example_id="nullable-constructed-fallback",
+            "nullable-constructed-fallback": RuleExample(
                 title="Constructor accepts None only to build its own dependency",
                 outcome=ExampleOutcome.MATCH,
-                files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        "class Service:\n    def __init__(self, timing: Timing | None) -> None:\n"
-                        "        self.timing = timing or Timing()\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("app/service.py"),
+                files={
+                    "app/service.py": "class Service:\n    def __init__(self, timing: Timing | None) -> None:\n"
+                    "        self.timing = timing or Timing()\n"
+                },
+                focus_path="app/service.py",
                 expected_count=1,
                 public=True,
                 scenario="nullable-fallback",
             ),
-            RuleExample(
-                example_id="nullable-derived-value",
+            "nullable-derived-value": RuleExample(
                 title="None selects a value derived from the runtime",
                 outcome=ExampleOutcome.NO_MATCH,
-                files=(
-                    ExampleFile.python(
-                        "app/service.py",
-                        "import os\n\nclass Service:\n    def __init__(self, workers: int | None) -> None:\n"
-                        "        self.workers = workers or os.cpu_count()\n",
-                    ),
-                ),
-                focus_path=PurePosixPath("app/service.py"),
+                files={
+                    "app/service.py": "import os\n\nclass Service:\n    def __init__(self, workers: int | None) -> None:\n"
+                    "        self.workers = workers or os.cpu_count()\n"
+                },
+                focus_path="app/service.py",
                 expected_count=0,
                 public=True,
                 scenario="nullable-fallback",
             ),
-        ),
+            "implicit-utc-clock": RuleExample(
+                title="The simulation worker implicitly reads the live UTC clock",
+                outcome=ExampleOutcome.MATCH,
+                files={
+                    "app/worker.py": (_CLOCK_EXAMPLE.format(default=" = lambda: datetime.now(UTC)", clock="")),
+                },
+                focus_path=_CLOCK_EXAMPLE_PATH,
+                expected_count=1,
+                public=True,
+                scenario="utc-clock",
+            ),
+            "explicit-utc-clock": RuleExample(
+                title="The caller supplies the simulation worker's UTC clock",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={
+                    "app/worker.py": (_CLOCK_EXAMPLE.format(default="", clock="now=lambda: datetime.now(UTC)")),
+                },
+                focus_path=_CLOCK_EXAMPLE_PATH,
+                expected_count=0,
+                public=True,
+                scenario="utc-clock",
+            ),
+        },
     )
     description = documentation.summary
 
@@ -155,30 +177,145 @@ class PreferRequiredConstructorParameters(ProjectRule):
             return []
         findings: list[Diagnostic] = []
         provenance: ResourceProvenance | None = None
+        project = self.project_indexes
         for method in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-            if method.name != "__init__" or not isinstance(_scope(context, method), ast.ClassDef):
+            owner = _scope(context, method)
+            if method.name != "__init__" or not isinstance(owner, ast.ClassDef):
                 continue
             if method.decorator_list:
                 if provenance is None:
                     provenance = context.resource_provenance
                 if _is_overload(context, provenance, method):
                     continue
-            findings.extend(
-                Diagnostic(
-                    path=context.path,
-                    line=parameter.lineno,
-                    col=parameter.col_offset + 1,
-                    code=self.code,
-                    severity=Severity.WARNING,
-                    message=(
-                        f"Constructor parameter `{parameter.arg}` has a default; "
-                        "prefer requiring callers to pass their choice explicitly."
-                    ),
-                )
-                for parameter in _defaulted_parameters(method.args)
+            errors: set[str] = (
+                _implicit_utc_clocks(context, owner, method, project)
+                if project is not None and isinstance(method, ast.FunctionDef)
+                else set()
             )
+            findings.extend(_defaulted_findings(context, method.args, self.code, errors))
             findings.extend(_nullable_findings(context, method, self.code))
         return findings
+
+
+def _defaulted_findings(
+    context: PythonFileContext, arguments: ast.arguments, code: str, errors: set[str]
+) -> Iterator[Diagnostic]:
+    for parameter in _defaulted_parameters(arguments):
+        yield Diagnostic(
+            path=context.path,
+            line=parameter.lineno,
+            col=parameter.col_offset + 1,
+            code=code,
+            severity=Severity.ERROR if parameter.arg in errors else Severity.WARNING,
+            message=(
+                f"Constructor parameter `{parameter.arg}` has a default; "
+                "prefer requiring callers to pass their choice explicitly."
+            ),
+        )
+
+
+def _implicit_utc_clocks(
+    context: PythonFileContext,
+    owner: ast.ClassDef,
+    method: ast.FunctionDef,
+    project: ProjectIndexSet,
+) -> set[str]:
+    if (
+        context.parents.get(method) is not owner
+        or context.parents.get(owner) is not context.tree
+        or method.decorator_list
+        or owner.decorator_list
+        or owner.keywords
+    ):
+        return set()
+    clocks = {
+        parameter.arg
+        for parameter, default in zip(method.args.kwonlyargs, method.args.kw_defaults, strict=True)
+        if _utc_clock(context, default)
+    }
+    if not clocks or is_test_support_path(context.path):
+        return set()
+    provenance = context.static_resource_provenance
+    if (
+        provenance.dynamic_namespace
+        or provenance.runtime_binding(owner.name, owner) is not owner
+        or provenance.runtime_binding(method.name, method) is not method
+    ):
+        return set()
+    called = _called_self_attributes(context, method)
+    stored_clocks = clocks & {
+        value.id
+        for statement in method.body
+        if (value := _stored_clock(statement, called)) is not None
+        and isinstance(provenance.runtime_binding(value.id, value), ast.arg)
+    }
+    if not stored_clocks:
+        return set()
+    return _omitted_clocks(context, project, owner, stored_clocks)
+
+
+def _utc_clock(context: PythonFileContext, default: ast.expr | None) -> bool:
+    match default:
+        case ast.Lambda(
+            args=arguments,
+            body=ast.Call(func=ast.Attribute(value=clock_type, attr="now"), args=[zone], keywords=[]),
+        ):
+            if arguments.posonlyargs or arguments.args or arguments.kwonlyargs or arguments.vararg or arguments.kwarg:
+                return False
+            origins = AnnotationOrigins(context)
+            return (
+                origins.qualified(clock_type, clock_type) == "datetime.datetime"
+                and origins.qualified(zone, zone) == "datetime.UTC"
+            )
+        case _:
+            return False
+
+
+def _stored_clock(statement: ast.stmt, called: set[str]) -> ast.Name | None:
+    match statement:
+        case (
+            ast.Assign(targets=[ast.Attribute(value=ast.Name(id="self"), attr=field)], value=ast.Name() as value)
+            | ast.AnnAssign(target=ast.Attribute(value=ast.Name(id="self"), attr=field), value=ast.Name() as value)
+        ) if field in called:
+            return value
+        case _:
+            return None
+
+
+def _omitted_clocks(
+    context: PythonFileContext, project: ProjectIndexSet, owner: ast.ClassDef, clocks: set[str]
+) -> set[str]:
+    unit = project.unit(context.path)
+    if unit is None or unit.module is None or project.source_unit(unit.module) is not unit:
+        return set()
+    symbol = SymbolRef(unit.module, owner.name)
+    qualified = f"{symbol.module}.{symbol.name}"
+    omitted: set[str] = set()
+    for candidate in project.source_units:
+        if candidate is unit:
+            omitted.update(_omitted_clock_arguments(context, owner, qualified, clocks))
+        elif symbol in candidate.imports.values() and candidate.tree is not None:
+            caller = type(context)(candidate.path, candidate.source, context.session)
+            if not (caller.generated or is_test_path(caller.path) or is_test_support_path(caller.path)):
+                omitted.update(_omitted_clock_arguments(caller, None, qualified, clocks))
+        if omitted == clocks:
+            break
+    return omitted
+
+
+def _omitted_clock_arguments(
+    context: PythonFileContext, owner: ast.ClassDef | None, qualified: str, clocks: set[str]
+) -> Iterator[str]:
+    provenance = context.static_resource_provenance
+    for call in context.nodes(ast.Call):
+        if not isinstance(call.func, ast.Name) or any(item.arg is None for item in call.keywords):
+            continue
+        if owner is None:
+            owned = provenance.runtime_import_name(call.func) == qualified
+        else:
+            owned = provenance.runtime_binding(call.func.id, call.func) is owner
+        if owned:
+            yield from clocks.difference(item.arg for item in call.keywords if item.arg is not None)
 
 
 def _nullable_findings(

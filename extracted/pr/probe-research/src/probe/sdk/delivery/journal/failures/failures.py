@@ -184,27 +184,78 @@ class FailuresMixin:
         except OSError:
             pass
 
+    def set_aside_http(self, method: str, path: str, body: dict | None, *, sent: SentWrite,
+                       exc: BaseException) -> dict:
+        """Keep a live write that may have landed and that nothing keeps single if sent again (D1 rule 5:
+        its route is not keyed, the server is not known to key it, or its body is over the keyed cap) as
+        a dead letter with its body, set aside as the drain sets one aside (`KeyNotKept`): never sent by
+        itself, `probe outbox retry` sends it once a person has checked it is not there. Returns the
+        dead letter's record. ``body``: prepared (`Client.write`)."""
+        _refuse_after_removal()
+        path = routes.unplaced_experiment_path(path)
+        kind = KEYED_HTTP if is_covered(method, path) else "http"
+        op = self._base_op(kind, routes.run_ref_of(path), path=path, op_id=sent.op_id)
+        sent_bytes = getattr(exc, "sent_body_bytes", None)
+        if kind != KEYED_HTTP:
+            cause = "Probe keeps no key for its route"
+        elif isinstance(sent_bytes, int) and sent_bytes > MAX_KEYED_BODY_BYTES:
+            cause = f"its {sent_bytes}-byte body is over the 1 MiB Probe keys"
+        else:
+            cause = "this Probe server is not known to keep its key"
+        # As the drain words its own (`KeyNotKept`): what to do first, the server's answer last and short.
+        error = (f"KeyNotKept: {get_set_aside_text(op['op_id'], cause)}. {method} {path}: "
+                 f"{str(sent.error or '')[:80]}")
+        op.update({"method": method, "path": path, "body": body, "attempts": 1, "last_error": error,
+                   FIRST_SENT_KEY: sent.sent_at, KEY_EXPIRED_KEY: True})
+        if kind == KEYED_HTTP:
+            op["idempotency_key"] = sent.key
+        letter = make_dead_letter(op, error=error, reason=errors.KEY_NOT_KEPT, exc=exc)
+        self._ensure()
+        # Bounded as a `log()` append is (`AppendLockBusy`): a wedged lock never hangs a training thread.
+        with self._lock_append_bounded():
+            write_text_atomic(self.failed_dir / self._op_filename(op["op_id"]), json.dumps(op, indent=2) + "\n",
+                              mode=0o600)
+            fsync_directory(self.failed_dir)
+            # The worker's next pass reports it, as a waiting upload's letter (D1).
+            self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
+        return letter
+
     def retry_failed(
-        self, op_id: str | None = None, *, run_ref: str | None = None
+        self, op_id: str | None = None, *, run_ref: str | None = None, waits_for_run: str | None = None
     ) -> int:
-        """Requeue dead letters (one op, one run's, or all). Files keep their names, so a retried
-        op re-enters at its original FIFO position."""
+        """Requeue dead letters (one op, one run's, those waiting for a run that has landed, or all). Files keep their
+        names, so a retried op re-enters at its original FIFO position. A letter set aside because it may already be
+        in Probe (`key_expired`) moves only when ``op_id`` names it: a retry of many would resend it blind."""
         children_moved = sum(
-            child.retry_failed(op_id, run_ref=run_ref) for child in self.namespaces()[1:]
+            child.retry_failed(op_id, run_ref=run_ref, waits_for_run=waits_for_run) for child in self.namespaces()[1:]
         )
         moved = 0
         with file_lock(self.append_lock):
             for path, op in self._read_dir(self.failed_dir):
                 if op_id is not None and op.get("op_id") != op_id:
                     continue
+                if op_id is None and op.get(KEY_EXPIRED_KEY):
+                    # May already be in Probe with no key to keep a resend single: sent again only by
+                    # a retry naming it, after a person checked (`get_set_aside_text`).
+                    continue
                 if run_ref is not None and op.get("run_ref") != run_ref:
                     continue
-                if "first_failed_at" in op or AUTO_RETRY_KEY in op:
+                if waits_for_run is not None and op.get(WAITS_FOR_RUN_KEY) != waits_for_run:
+                    continue
+                if ("first_failed_at" in op or AUTO_RETRY_KEY in op or NOTE_REFUSAL_KEY in op or KEY_EXPIRED_KEY in op
+                        or SETTING_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op):
                     # A human asked for another try: the transient budget's clock restarts, or an op
                     # dead-lettered by the budget would be dead-lettered again by its first failure.
-                    # Its automatic retries' count starts again too.
+                    # Its automatic retries' count starts again too, and a note change's refusal is
+                    # forgotten (a failure before its handler runs must not leave it never retried).
                     op.pop("first_failed_at", None)
                     op.pop(AUTO_RETRY_KEY, None)
+                    op.pop(NOTE_REFUSAL_KEY, None)
+                    op.pop(SETTING_REFUSAL_KEY, None)
+                    op.pop(WAITS_FOR_RUN_KEY, None)
+                    if op.pop(KEY_EXPIRED_KEY, None):
+                        # A person resends a write past its key life: their decision, so its clock restarts.
+                        op.pop(FIRST_SENT_KEY, None)
                     write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
                 os.replace(path, self.ops_dir / path.name)
                 moved += 1
@@ -286,6 +337,9 @@ class FailuresMixin:
                 self.dead_letters_file.unlink(missing_ok=True)
         except OSError:
             pass
-from probe.sdk.delivery.ops.ops import op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, SETTING_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.foundation.idempotency import MAX_KEYED_BODY_BYTES, is_covered  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.append import _refuse_after_removal  # noqa: E402 -- pieces need each other; the front door loads this one first

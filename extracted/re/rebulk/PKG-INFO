@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rebulk
-Version: 6.0.3
+Version: 6.0.4
 Summary: Rebulk - Define simple search patterns in bulk to perform advanced matching on any string.
 Keywords: re,regexp,regular expression,search,pattern,string,match
 Author: Rémi Alvergnat
@@ -19,12 +19,14 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Dist: regex ; extra == 'native'
 Requires-Python: >=3.10
-Project-URL: Homepage, https://github.com/Toilal/rebulk/
+Project-URL: Homepage, https://toilal.github.io/rebulk/
+Project-URL: Documentation, https://toilal.github.io/rebulk/
+Project-URL: Repository, https://github.com/Toilal/rebulk
 Provides-Extra: native
 Description-Content-Type: text/markdown
 
-ReBulk
-======
+<img src="https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/assets/logo.svg" alt="Rebulk logo" height="32" align="absmiddle"> ReBulk
+=============================================================================================================
 
 [![Latest Version](https://img.shields.io/pypi/v/rebulk.svg)](https://pypi.python.org/pypi/rebulk)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Toilal/rebulk/blob/develop/LICENSE)

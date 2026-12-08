@@ -4,7 +4,7 @@ from unittest import TestCase
 import hl7
 from hl7 import Field, Segment
 
-from .samples import sample_hl7
+from .samples import sample_file, sample_hl7
 
 
 class ContainerTest(TestCase):
@@ -22,6 +22,30 @@ class ContainerTest(TestCase):
 
 
 class MessageTest(TestCase):
+    def test_accessor_error_messages(self):
+        # Pin the error messages raised for paths that do not exist. The key
+        # in the message is the normalized accessor key.
+        msg = hl7.parse(sample_hl7)
+        cases = [
+            ("PID.F99.R1.C2", "Field not present: PID.99.1.2"),
+            (
+                "PID.F3.R1.C2",
+                "Field reaches leaf node before completing path: PID.3.1.2",
+            ),
+            ("PID.F5.R1.C9.S2", "Component not present: PID.5.1.9.2"),
+        ]
+        for key, message in cases:
+            with self.subTest(key=key):
+                with self.assertRaises(IndexError) as cm:
+                    msg[key]
+                self.assertEqual(str(cm.exception), message)
+
+    def test_segments_missing_error_message(self):
+        msg = hl7.parse(sample_hl7)
+        with self.assertRaises(KeyError) as cm:
+            msg.segments("ZZZ")
+        self.assertEqual(cm.exception.args[0], "No ZZZ segments")
+
     def test_segments(self):
         msg = hl7.parse(sample_hl7)
         s = msg.segments("OBX")
@@ -63,6 +87,12 @@ class MessageTest(TestCase):
         f = msg["MSH.2"]
         self.assertEqual(len(f), 4)
         self.assertEqual(f, "^~\\&")
+
+    def test_BHS_FHS_2_field(self):
+        file = hl7.parse_file(sample_file)
+        self.assertEqual(file.header.extract_field(field_num=2), "^~\\&")
+        self.assertEqual(file[0].header.extract_field(field_num=2), "^~\\&")
+        self.assertEqual(file[0].header.extract_field(field_num=1), "|")
 
     def test_get_slice(self):
         msg = hl7.parse(sample_hl7)

@@ -61,7 +61,9 @@ class TrackTokensParamsTypedDict(TypedDict):
     cache_read_tokens: NotRequired[int]
     r"""Number of cached input tokens read."""
     cache_write_tokens: NotRequired[int]
-    r"""Number of input tokens written to the cache."""
+    r"""Number of short-lived cache-write tokens. Excludes cache_write_long_tokens."""
+    cache_write_long_tokens: NotRequired[int]
+    r"""Number of long-lived cache-write tokens (e.g. Anthropic 1 hour or OpenAI 12 hours). Uses the published long-lived rate or 2× the applicable input rate if none is listed."""
     audio_input_tokens: NotRequired[int]
     r"""Number of audio input tokens consumed."""
     audio_output_tokens: NotRequired[int]
@@ -101,7 +103,10 @@ class TrackTokensParams(BaseModel):
     r"""Number of cached input tokens read."""
 
     cache_write_tokens: Optional[int] = None
-    r"""Number of input tokens written to the cache."""
+    r"""Number of short-lived cache-write tokens. Excludes cache_write_long_tokens."""
+
+    cache_write_long_tokens: Optional[int] = None
+    r"""Number of long-lived cache-write tokens (e.g. Anthropic 1 hour or OpenAI 12 hours). Uses the published long-lived rate or 2× the applicable input rate if none is listed."""
 
     audio_input_tokens: Optional[int] = None
     r"""Number of audio input tokens consumed."""
@@ -132,6 +137,7 @@ class TrackTokensParams(BaseModel):
                 "feature_id",
                 "cache_read_tokens",
                 "cache_write_tokens",
+                "cache_write_long_tokens",
                 "audio_input_tokens",
                 "audio_output_tokens",
                 "reasoning_tokens",

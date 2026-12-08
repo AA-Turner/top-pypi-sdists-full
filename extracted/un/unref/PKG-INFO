@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unref
-Version: 0.6.5
+Version: 0.7.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Quality Assurance
@@ -69,12 +69,12 @@ Or as a [pre-commit](https://pre-commit.com/) or [prek](https://prek.j178.dev/) 
 ```yaml
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.5
+    rev: v0.17.6
     hooks:
       - id: ruff-check
       - id: ruff-format
   - repo: https://github.com/Apakottur/unref-pre-commit
-    rev: v0.6.5
+    rev: v0.7.0
     hooks:
       - id: unref
 ```

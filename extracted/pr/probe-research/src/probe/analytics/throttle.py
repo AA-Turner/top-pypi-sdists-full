@@ -56,7 +56,7 @@ def report_due(spool_dir: str | None, key: str, *, interval_s: float) -> bool:
     """
     if not spool_dir:
         return False
-    path = os.path.join(os.path.expanduser(spool_dir), f"telemetry-{_safe_key(key)}.stamp")
+    path = _stamp_path(spool_dir, key)
     try:
         # Never-reported: an atomic create decides the single winner.
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -73,6 +73,46 @@ def report_due(spool_dir: str | None, key: str, *, interval_s: float) -> bool:
     except OSError:
         return False
     return True
+
+
+def is_report_due(spool_dir: str | None, key: str, *, interval_s: float) -> bool:
+    """`report_due` without claiming: for a report that claims its window only once it was sent
+    (`claim_report`), so a failed send never mutes the next one (C4). False where it cannot stamp."""
+    if not spool_dir:
+        return False
+    path = _stamp_path(spool_dir, key)
+    try:
+        return datetime.now(timezone.utc).timestamp() - os.stat(path).st_mtime >= interval_s
+    except FileNotFoundError:
+        return os.access(os.path.dirname(path), os.W_OK)
+    except OSError:
+        return False
+
+
+def claim_report(spool_dir: str, key: str) -> None:
+    """Start `key`'s window now: its report was sent (`is_report_due`). Never raises."""
+    path = _stamp_path(spool_dir, key)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            # Windows has no utime on a descriptor (a TypeError there): the path, as `report_due` does.
+            os.utime(fd) if os.utime in os.supports_fd else os.utime(path, None)
+        finally:
+            os.close(fd)
+    except (OSError, NotImplementedError, TypeError):
+        pass
+
+
+def release_report(spool_dir: str, key: str) -> None:
+    """End `key`'s claim now (an in-flight claim whose send settled). Never raises."""
+    try:
+        os.unlink(_stamp_path(spool_dir, key))
+    except OSError:
+        pass
+
+
+def _stamp_path(spool_dir: str, key: str) -> str:
+    return os.path.join(os.path.expanduser(spool_dir), f"telemetry-{_safe_key(key)}.stamp")
 
 
 def _safe_key(key: str) -> str:

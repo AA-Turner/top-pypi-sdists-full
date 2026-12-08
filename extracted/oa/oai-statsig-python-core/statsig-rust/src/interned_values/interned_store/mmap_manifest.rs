@@ -15,9 +15,13 @@ use sha2::{Digest, Sha256};
 use crate::{StatsigErr, log_w, specs_adapter::remote_config_value_hydrator::MmapRemoteValueProof};
 
 use super::{MmapProjectId, TAG};
+use crate::interned_values::mmap_data_v2::MmapDataV2;
 
 #[cfg(target_os = "linux")]
 mod virtiofs;
+
+pub(super) mod direct;
+use direct::DirectReference;
 
 const MAX_MMAP_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_LEGACY_MMAP_REMOTE_VALUES: usize = 512;
@@ -65,6 +69,8 @@ fn provenance_checksum(
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct MmapManifest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format_version: Option<u32>,
     // Serde ignores the retired `v1` identity in previously paired manifests.
     v2: MmapArtifactIdentity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -75,6 +81,7 @@ struct MmapManifest {
 // skips it without allocating a provenance table or a captured JSON value.
 #[derive(serde::Deserialize)]
 struct MmapManifestWithRemoteValues<'a> {
+    format_version: Option<u32>,
     v2: MmapArtifactIdentity,
     #[serde(default)]
     session_update_modes: bool,
@@ -86,9 +93,18 @@ struct MmapManifestWithRemoteValues<'a> {
 
 #[derive(serde::Serialize)]
 struct MmapManifestWithRemoteValuesFileRef<'a> {
-    #[serde(flatten)]
-    manifest: &'a MmapManifest,
-    remote_values_file: MmapRemoteValuesFileRef<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    v2: Option<&'a MmapArtifactIdentity>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    session_update_modes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_values_file: Option<MmapRemoteValuesFileRef<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    v3: Option<&'a DirectReference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    v3_split: Option<&'a DirectReference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lcut: Option<u64>,
 }
 
 #[derive(serde::Deserialize)]
@@ -141,6 +157,7 @@ struct MmapArtifactIdentity {
 
 pub(super) enum MmapV2Publication {
     Absent,
+    V3Only,
     Committed {
         file: File,
         session_update_modes: bool,
@@ -197,6 +214,7 @@ fn windows_file_identity(file: &File) -> Result<(u32, u64), StatsigErr> {
     Ok((information.dwVolumeSerialNumber, file_index))
 }
 
+#[cfg(test)]
 impl MmapManifest {
     fn write(&self, path: &Path) -> Result<(), StatsigErr> {
         let bytes = serde_json::to_vec(self)
@@ -207,18 +225,89 @@ impl MmapManifest {
 
 /// Publishes optional verified-value bindings in a bounded sidecar, preserving
 /// the small manifest and V2 archive understood by existing readers.
+#[cfg(test)]
 pub(super) fn write_mmap_manifest_with_remote_values(
     manifest_path: &Path,
     v2_file: &File,
     project: MmapProjectId,
-    mut values: Vec<MmapRemoteValueProof>,
+    values: Vec<MmapRemoteValueProof>,
 ) -> Result<(), StatsigErr> {
-    let manifest = MmapManifest {
-        v2: MmapArtifactIdentity::from_file(v2_file)?,
-        session_update_modes: true,
+    stage_mmap_manifest(
+        manifest_path,
+        Some((v2_file, values)),
+        project,
+        None,
+        None,
+        None,
+    )?
+    .commit(manifest_path)
+}
+
+pub(super) struct StagedManifest {
+    file: tempfile::NamedTempFile,
+    previous_v3: Option<direct::ArchiveSlot>,
+    active: Option<direct::ArchiveSlot>,
+}
+
+impl StagedManifest {
+    pub(super) fn commit(self, path: &Path) -> Result<(), StatsigErr> {
+        self.file
+            .persist(path)
+            .map_err(|error| StatsigErr::FileError(error.error.to_string()))?;
+        if self.active.is_some() || self.previous_v3.is_some() {
+            direct::retire_unused(path, self.active, self.previous_v3);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn stage_mmap_manifest(
+    manifest_path: &Path,
+    v2: Option<(&File, Vec<MmapRemoteValueProof>)>,
+    project: MmapProjectId,
+    archive: Option<direct::StagedArchive>,
+    previous_v3: Option<direct::ArchiveSlot>,
+    lcut: Option<u64>,
+) -> Result<StagedManifest, StatsigErr> {
+    let identity = v2
+        .as_ref()
+        .map(|(file, _)| MmapArtifactIdentity::from_file(file))
+        .transpose()?;
+    let v3 = archive
+        .map(|a| {
+            a.publish(
+                manifest_path,
+                identity.as_ref(),
+                previous_v3.is_some_and(|slot| !slot.alternate),
+            )
+        })
+        .transpose()?;
+    let stage = |remote_values_file| {
+        let bytes = serde_json::to_vec(&MmapManifestWithRemoteValuesFileRef {
+            v2: identity.as_ref(),
+            session_update_modes: identity.is_some(),
+            remote_values_file,
+            v3: v3.as_ref().filter(|r| !r.split()),
+            v3_split: v3.as_ref().filter(|r| r.split()),
+            lcut,
+        })
+        .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
+        if bytes.len() > MAX_MMAP_MANIFEST_BYTES {
+            return Err(StatsigErr::InvalidOperation(
+                "Mmap manifest exceeds size limit".into(),
+            ));
+        }
+        Ok(StagedManifest {
+            file: stage_json_file(manifest_path, &bytes)?,
+            previous_v3,
+            active: v3.as_ref().map(DirectReference::slot),
+        })
+    };
+    let Some(((v2_file, mut values), identity)) = v2.zip(identity.as_ref()) else {
+        return stage(None);
     };
     if values.is_empty() {
-        return manifest.write(manifest_path);
+        return stage(None);
     }
 
     values.sort_unstable_by(|left, right| left.sha256.cmp(&right.sha256));
@@ -226,7 +315,7 @@ pub(super) fn write_mmap_manifest_with_remote_values(
     let artifact_digest = artifact_sha256(v2_file)?;
     let encode = |count: usize, checksum: &str| {
         serde_json::to_vec(&MmapRemoteValuesSidecarRef {
-            v2: &manifest.v2,
+            v2: identity,
             remote_values: MmapBlobProvenanceRef {
                 version: 1,
                 sdk_key_hash: &project.sdk_key_hash,
@@ -260,22 +349,13 @@ pub(super) fn write_mmap_manifest_with_remote_values(
             }
         }
         if low == 0 {
-            return manifest.write(manifest_path);
+            return stage(None);
         }
         let checksum =
             provenance_checksum(1, &project.sdk_key_hash, &artifact_digest, &values[..low])?;
         encode(low, &checksum)?
     };
     let sidecar_digest = sha256_hex(&sidecar_bytes);
-    let bytes = serde_json::to_vec(&MmapManifestWithRemoteValuesFileRef {
-        manifest: &manifest,
-        remote_values_file: MmapRemoteValuesFileRef {
-            version: 1,
-            sha256: &sidecar_digest,
-        },
-    })
-    .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
-
     // Replace the sidecar before committing its manifest reference. A reader
     // racing this replacement may lose the optimization, but its captured
     // manifest digest and V2 identity prevent using another generation's table.
@@ -286,9 +366,30 @@ pub(super) fn write_mmap_manifest_with_remote_values(
             TAG,
             "Ignoring mmap blob provenance sidecar publication failure: {error}"
         );
-        return manifest.write(manifest_path);
+        return stage(None);
     }
-    write_atomic_json_file(manifest_path, &bytes)
+    stage(Some(MmapRemoteValuesFileRef {
+        version: 1,
+        sha256: &sidecar_digest,
+    }))
+}
+
+// Called under the per-key writer lock after committing a V3-only manifest.
+// Existing mappings remain usable even if unlink succeeds. On filesystems
+// that decline unlinking, the new manifest still excludes the stale files.
+pub(super) fn retire_v2_files(sdk_key: &str, v2_path: &Path, manifest_path: &Path) {
+    let previous = super::previous_mmap_path(sdk_key, v2_path);
+    let sidecar = remote_values_sidecar_path(manifest_path);
+    for path in [v2_path, &sidecar]
+        .into_iter()
+        .chain(previous.as_ref().map(|(_, path)| path.as_path()))
+    {
+        if let Err(error) = std::fs::remove_file(path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log_w!(TAG, "Could not retire {}: {error}", path.display());
+            }
+        }
+    }
 }
 
 fn remote_values_sidecar_path(manifest_path: &Path) -> PathBuf {
@@ -303,13 +404,18 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn write_atomic_json_file(path: &Path, bytes: &[u8]) -> Result<(), StatsigErr> {
+    stage_json_file(path, bytes)?
+        .persist(path)
+        .map(|_| ())
+        .map_err(|error| StatsigErr::FileError(error.error.to_string()))
+}
+
+fn stage_json_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, StatsigErr> {
     let mut file = new_manifest_temp_file(path)?;
     file.write_all(bytes)
         .map_err(|error| StatsigErr::FileError(error.to_string()))?;
     sync_manifest_temp_file(&file)?;
-    file.persist(path)
-        .map(|_| ())
-        .map_err(|error| StatsigErr::FileError(error.error.to_string()))
+    Ok(file)
 }
 
 fn artifact_sha256(file: &File) -> Result<String, StatsigErr> {
@@ -350,18 +456,23 @@ pub(super) fn select_publication(
     current: &Path,
     sdk_key: &str,
     project: Option<MmapProjectId>,
+    mut inspect_v3: impl FnMut(&[u8]) -> Result<(), StatsigErr>,
 ) -> Result<(MmapV2Publication, Option<MmapBlobProvenance>, u32), StatsigErr> {
-    use super::super::mmap_data_v2::MmapDataV2;
-
-    let (publication, proofs) =
-        inspect_mmap_v2_publication_with_remote_values(manifest, current, project)?;
+    let (publication, proofs) = inspect_mmap_v2_publication_with_remote_values(
+        manifest,
+        current,
+        MmapDataV2::FORMAT_VERSION,
+        project,
+        &mut inspect_v3,
+    )?;
     if matches!(
         publication,
         MmapV2Publication::Absent | MmapV2Publication::Incomplete
     ) {
         if let Some((version, previous)) = super::previous_mmap_path(sdk_key, current) {
-            let (fallback, previous_proofs) =
-                inspect_mmap_v2_publication_with_remote_values(manifest, &previous, project)?;
+            let (fallback, previous_proofs) = inspect_mmap_v2_publication_with_remote_values(
+                manifest, &previous, version, project, inspect_v3,
+            )?;
             if !matches!(fallback, MmapV2Publication::Absent) {
                 return Ok((fallback, previous_proofs, version));
             }
@@ -375,15 +486,23 @@ pub(super) fn inspect_mmap_v2_publication(
     manifest_path: &Path,
     v2_path: &Path,
 ) -> Result<MmapV2Publication, StatsigErr> {
-    inspect_mmap_v2_publication_with_remote_values(manifest_path, v2_path, None)
-        .map(|(publication, _)| publication)
+    inspect_mmap_v2_publication_with_remote_values(
+        manifest_path,
+        v2_path,
+        MmapDataV2::FORMAT_VERSION,
+        None,
+        |_| Ok(()),
+    )
+    .map(|(publication, _)| publication)
 }
 
 #[cfg(any(unix, windows))]
 fn inspect_mmap_v2_publication_with_remote_values(
     manifest_path: &Path,
     v2_path: &Path,
+    version: u32,
     project: Option<MmapProjectId>,
+    inspect_v3: impl FnOnce(&[u8]) -> Result<(), StatsigErr>,
 ) -> Result<(MmapV2Publication, Option<MmapBlobProvenance>), StatsigErr> {
     let v2_file = match File::open(v2_path) {
         Ok(file) => Some(file),
@@ -414,11 +533,13 @@ fn inspect_mmap_v2_publication_with_remote_values(
             None,
         ));
     }
+    inspect_v3(&manifest_bytes)?;
     let parsed = if project.is_some() {
         serde_json::from_slice::<MmapManifestWithRemoteValues<'_>>(&manifest_bytes).map(
             |manifest| {
                 (
                     MmapManifest {
+                        format_version: manifest.format_version,
                         v2: manifest.v2,
                         session_update_modes: manifest.session_update_modes,
                     },
@@ -433,6 +554,9 @@ fn inspect_mmap_v2_publication_with_remote_values(
     };
     let (manifest, remote_values, remote_values_file) = match parsed {
         Ok(manifest) => manifest,
+        Err(_) if direct::is_v3_only_manifest(&manifest_bytes)? => {
+            return Ok((MmapV2Publication::V3Only, None));
+        }
         Err(error) => {
             return Ok((MmapV2Publication::Invalid(error.to_string()), None));
         }
@@ -458,6 +582,17 @@ fn inspect_mmap_v2_publication_with_remote_values(
         return Ok((MmapV2Publication::Incomplete, None));
     }
 
+    // The versioned filename selects the layout for unmarked publications.
+    // Check an explicit marker only after finding the matching file so an
+    // uncommitted current file cannot mask the previous generation.
+    if let Some(format) = manifest.format_version.filter(|format| *format != version) {
+        return Ok((
+            MmapV2Publication::Invalid(format!(
+                "Unsupported interned mmap format version {format}; expected {version}"
+            )),
+            None,
+        ));
+    }
     let remote_values = project.and_then(|project| {
         if let Some(reference) = remote_values_file {
             // Bind proofs to the accepted publisher identity. Virtiofs may
@@ -532,8 +667,13 @@ pub(super) fn open_committed_mmap_v2_with_remote_values(
     v2_path: &Path,
     project: MmapProjectId,
 ) -> Result<Option<(File, Option<MmapBlobProvenance>)>, StatsigErr> {
-    let (publication, provenance) =
-        inspect_mmap_v2_publication_with_remote_values(manifest_path, v2_path, Some(project))?;
+    let (publication, provenance) = inspect_mmap_v2_publication_with_remote_values(
+        manifest_path,
+        v2_path,
+        MmapDataV2::FORMAT_VERSION,
+        Some(project),
+        |_| Ok(()),
+    )?;
     Ok(committed_file(publication)?.map(|(file, _)| (file, provenance)))
 }
 
@@ -545,7 +685,7 @@ pub(super) fn committed_file(
             file,
             session_update_modes,
         } => Ok(Some((file, session_update_modes))),
-        MmapV2Publication::Absent => Ok(None),
+        MmapV2Publication::Absent | MmapV2Publication::V3Only => Ok(None),
         MmapV2Publication::Invalid(error) => {
             log_w!(TAG, "Ignoring invalid mmap manifest: {error}");
             Ok(None)
@@ -564,7 +704,9 @@ fn incomplete_v2_publication() -> StatsigErr {
 fn inspect_mmap_v2_publication_with_remote_values(
     _manifest_path: &Path,
     _v2_path: &Path,
+    _version: u32,
     _project: Option<MmapProjectId>,
+    _inspect_v3: impl FnOnce(&[u8]) -> Result<(), StatsigErr>,
 ) -> Result<(MmapV2Publication, Option<MmapBlobProvenance>), StatsigErr> {
     Ok((MmapV2Publication::Absent, None))
 }
@@ -601,6 +743,7 @@ pub(crate) fn write_mmap_manifest_for_test(
 fn write_mmap_manifest(manifest_path: &Path, file: &File) -> Result<(), StatsigErr> {
     // Simulate the unmarked manifests published with the original v2/v3 fixtures.
     MmapManifest {
+        format_version: None,
         v2: MmapArtifactIdentity::from_file(file)?,
         session_update_modes: false,
     }

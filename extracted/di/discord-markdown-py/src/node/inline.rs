@@ -1,7 +1,7 @@
 //! Inline content: the [`Inline`] nodes of the finished tree, and the parsers for inline markdown
 //! content.
 
-use std::{borrow::Cow, mem::take};
+use std::{borrow::Cow, mem::take, rc::Rc};
 
 use derive_where::derive_where;
 use tracing::Level;
@@ -12,7 +12,8 @@ use crate::{
 	error::{Fail, PResult},
 	lossless::TokenKind,
 	range::delim,
-	span::{Span, Syntax, Trace},
+	span::{Span, Syntax as _, Trace},
+	syntax::Syntax,
 };
 
 use self::{
@@ -398,7 +399,11 @@ pub fn inline<'data, S: Span>(
 	context: &Context,
 ) -> PResult<Elements<'data, S>> {
 	context.remaining_fuel().spend()?;
-	let context = context.with_hints(input);
+	let mut context = context.with_hints(input).with_bracket_pairs();
+	if context.syntaxes.contains(Syntax::MaskedLink) && !context.hints.rules_out(Syntax::MaskedLink)
+	{
+		context.masked_destinations = Some(Rc::default());
+	}
 
 	input
 		.spanned(|input| {

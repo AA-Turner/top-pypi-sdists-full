@@ -85,6 +85,14 @@ where
 pub type FutureStat<F> = OperatorFuture<options::StatOptions, Metadata, F>;
 
 impl<F: Future<Output = Result<Metadata>>> FutureStat<F> {
+    /// Set the hint to request full-file checksum metadata.
+    ///
+    /// See [`options::StatOptions::checksum`] for the hint semantics.
+    pub fn checksum(mut self, checksum: bool) -> Self {
+        self.args.checksum = checksum;
+        self
+    }
+
     /// Stat only when the file has this exact ETag.
     ///
     /// Refer to [`options::StatOptions::if_match`] for the full contract.
@@ -199,6 +207,24 @@ pub type FuturePresignRead<F> =
     OperatorFuture<(options::ReadOptions, Duration), PresignedRequest, F>;
 
 impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignRead<F> {
+    /// Set the byte range for a presigned read on services that support it.
+    ///
+    /// See [`options::ReadOptions::range`] for the supported range forms.
+    /// Send the returned headers with the request.
+    pub fn range(mut self, range: impl Into<BytesRange>) -> Self {
+        self.args.0.range = range.into();
+        self
+    }
+
+    /// Presign a read of the specified file version.
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks
+    /// [`Capability::read_with_version`]. See [`options::ReadOptions::version`].
+    pub fn version(mut self, version: &str) -> Self {
+        self.args.0.version = Some(version.to_string());
+        self
+    }
+
     /// Refer to [`options::ReadOptions::override_content_disposition`] for more details.
     pub fn override_content_disposition(mut self, v: &str) -> Self {
         self.args.0.override_content_disposition = Some(v.to_string());
@@ -259,9 +285,59 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignWrite<F> {
         self
     }
 
+    /// Set the Content-Language of the presigned write.
+    ///
+    /// See [`options::WriteOptions::content_language`].
+    pub fn content_language(mut self, value: &str) -> Self {
+        self.args.0.content_language = Some(value.to_string());
+        self
+    }
+
     /// Refer to [`options::WriteOptions::cache_control`] for more details.
     pub fn cache_control(mut self, v: &str) -> Self {
         self.args.0.cache_control = Some(v.to_string());
+        self
+    }
+
+    /// Require that the file does not exist when executing the presigned write.
+    ///
+    /// Pass `false` to clear the condition. Requiring the condition returns
+    /// [`ErrorKind::Unsupported`] if the service lacks [`Capability::write_with_if_not_exists`].
+    /// See [`options::WriteOptions::if_not_exists`].
+    pub fn if_not_exists(mut self, enabled: bool) -> Self {
+        self.args.0.if_not_exists = enabled;
+        self
+    }
+
+    /// Require that the file has this exact ETag when executing the presigned write.
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks
+    /// [`Capability::write_with_if_match`]. See [`options::WriteOptions::if_match`].
+    pub fn if_match(mut self, etag: &str) -> Self {
+        self.args.0.if_match = Some(etag.to_string());
+        self
+    }
+
+    /// Set the user metadata to include in the presigned write.
+    ///
+    /// See [`options::WriteOptions::user_metadata`].
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.0.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Set the precomputed full-file checksum for the presigned write.
+    ///
+    /// Pass the algorithm and raw digest bytes in [`Checksum`]. OpenDAL uses
+    /// [`WriteChecksum::Expected`], the only checksum intent accepted by S3
+    /// presigning. S3 checksum support depends on the service preset and
+    /// algorithm. Send the returned request headers with the matching payload.
+    ///
+    /// Presigning returns [`ErrorKind::ConfigInvalid`] if the digest length
+    /// does not match the algorithm, or [`ErrorKind::Unsupported`] if the
+    /// service cannot use the checksum for a presigned write.
+    pub fn checksum(mut self, checksum: Checksum) -> Self {
+        self.args.0.checksum = Some(WriteChecksum::Expected(checksum));
         self
     }
 }
@@ -272,6 +348,14 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignWrite<F> {
 pub type FutureRead<F> = OperatorFuture<options::ReadOptions, Buffer, F>;
 
 impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
+    /// Set the hint to request full-file checksum metadata.
+    ///
+    /// See [`options::ReadOptions::checksum`] for the hint semantics.
+    pub fn checksum(mut self, checksum: bool) -> Self {
+        self.args.checksum = checksum;
+        self
+    }
+
     /// Set `range` for this `read` request.
     ///
     /// If we have a file with size `n`.
@@ -295,6 +379,17 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
         self
     }
 
+    /// Return at most `limit` bytes from the start of the selected range.
+    ///
+    /// A short read succeeds after a valid starting byte. A zero limit returns
+    /// an empty buffer after option and capability validation, without
+    /// accessing storage. See [`options::ReadOptions::limit`] for EOF and
+    /// option compatibility rules.
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.args.limit = Some(limit);
+        self
+    }
+
     /// Sets known content length as a hint for this `read` request.
     ///
     /// Refer to [`options::ReadOptions::content_length_hint`] for more details.
@@ -305,18 +400,23 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
 
     /// Set `concurrent` for the reader.
     ///
-    /// OpenDAL by default to write file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will read files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the given chunk size.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op.read_with("path/to/file").concurrent(8).await?;
+    /// let r = op
+    ///     .read_with("path/to/file")
+    ///     .chunk(4 * 1024 * 1024)
+    ///     .concurrent(8)
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -325,7 +425,12 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
         self
     }
 
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    /// based on their own needs.
+    /// Pass `0` to use the default read behavior without an explicit chunk size.
+    ///
+    /// Refer to [`options::ReadOptions::chunk`] for the full contract, including when a chunked
+    /// read first stats the file.
     ///
     /// This following example will make opendal read data in 4MiB chunks:
     ///
@@ -460,6 +565,14 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
 pub type FutureReader<F> = OperatorFuture<options::ReaderOptions, Reader, F>;
 
 impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
+    /// Set the hint to request full-file checksum metadata.
+    ///
+    /// See [`options::ReaderOptions::checksum`] for the hint semantics.
+    pub fn checksum(mut self, checksum: bool) -> Self {
+        self.args.checksum = checksum;
+        self
+    }
+
     /// Read the given version of the file instead of the current one.
     ///
     /// Refer to [`options::ReaderOptions::version`] for the full contract.
@@ -480,18 +593,24 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
 
     /// Set `concurrent` for the reader.
     ///
-    /// OpenDAL by default to write file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size.
+    /// the given chunk size. Without `chunk`, only [`Reader::fetch`]
+    /// reads concurrently, with one request per merged range.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op.reader_with("path/to/file").concurrent(8).await?;
+    /// let r = op
+    ///     .reader_with("path/to/file")
+    ///     .chunk(4 * 1024 * 1024)
+    ///     .concurrent(8)
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -500,7 +619,21 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
         self
     }
 
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// Set how many finished reads can free a slot for another concurrent range read.
+    ///
+    /// The default of `0` disables these extra slots. Larger values can
+    /// increase memory use. See [`options::ReaderOptions::prefetch`].
+    pub fn prefetch(mut self, prefetch: usize) -> Self {
+        self.args.prefetch = prefetch;
+        self
+    }
+
+    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+    /// chunk based on their own needs.
+    /// Pass `0` to use the default read behavior without an explicit chunk size.
+    ///
+    /// Refer to [`options::ReaderOptions::chunk`] for the full contract, including when a chunked
+    /// read first stats the file.
     ///
     /// This following example will make opendal read data in 4MiB chunks:
     ///
@@ -688,6 +821,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     }
 
     /// Sets chunk size for buffered writes.
+    /// Pass `0` to use the default buffering behavior.
     ///
     /// Refer to [`options::WriteOptions::chunk`] for more details.
     ///
@@ -846,6 +980,14 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
         self
     }
 
+    /// Set the Content-Language metadata for the object.
+    ///
+    /// Refer to [`options::WriteOptions::content_language`] for support and behavior.
+    pub fn content_language(mut self, value: &str) -> Self {
+        self.args.0.content_language = Some(value.to_string());
+        self
+    }
+
     /// Write only when the file at the write path has this exact ETag.
     ///
     /// Refer to [`options::WriteOptions::if_match`] for the full contract.
@@ -948,6 +1090,34 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
         self
     }
 
+    /// Request native checksum verification for this write.
+    ///
+    /// Pass a [`WriteChecksum`], a [`crate::ChecksumAlgo`] to compute, or a
+    /// caller-supplied [`crate::Checksum`] to verify. Refer to
+    /// [`options::WriteOptions::checksum`] for the full contract.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// # use opendal_core::Result;
+    /// # use opendal_core::Operator;
+    /// use opendal_core::Checksum;
+    /// use opendal_core::ChecksumAlgo;
+    ///
+    /// # async fn test(op: Operator, crc32c: [u8; 4]) -> Result<()> {
+    /// let meta = op
+    ///     .write_with("path/to/file", vec![0; 4096])
+    ///     .checksum(Checksum::new(ChecksumAlgo::Crc32c, crc32c))
+    ///     .await?;
+    /// assert_eq!(meta.checksum().map(|c| c.algo), Some(ChecksumAlgo::Crc32c));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn checksum(mut self, checksum: impl Into<WriteChecksum>) -> Self {
+        self.args.0.checksum = Some(checksum.into());
+        self
+    }
+
     /// Sets user metadata for this write request.
     ///
     /// Refer to [`options::WriteOptions::user_metadata`] for more details.
@@ -974,6 +1144,17 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
         self.args.0.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Sets how long the new file lives after the write commits.
+    ///
+    /// The duration overrides the service's default TTL and requires
+    /// [`crate::Capability::write_with_expires`]. The write returns
+    /// [`crate::ErrorKind::Unsupported`] without that capability or
+    /// [`crate::ErrorKind::ConfigInvalid`] for a zero or unrepresentable duration.
+    pub fn expires(mut self, expires: Duration) -> Self {
+        self.args.0.expires = Some(expires);
         self
     }
 }
@@ -1011,6 +1192,7 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     }
 
     /// Sets chunk size for buffered writes.
+    /// Pass `0` to use the default buffering behavior.
     ///
     /// Refer to [`options::WriteOptions::chunk`] for more details.
     ///
@@ -1189,6 +1371,14 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
         self
     }
 
+    /// Set the Content-Language metadata for the object.
+    ///
+    /// Refer to [`options::WriteOptions::content_language`] for support and behavior.
+    pub fn content_language(mut self, value: &str) -> Self {
+        self.args.content_language = Some(value.to_string());
+        self
+    }
+
     /// Write only when the file at the write path has this exact ETag.
     ///
     /// Refer to [`options::WriteOptions::if_match`] for the full contract.
@@ -1299,6 +1489,16 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
         self
     }
 
+    /// Request native checksum verification for this writer.
+    ///
+    /// Pass a [`WriteChecksum`], a [`crate::ChecksumAlgo`] to compute, or a
+    /// caller-supplied [`crate::Checksum`] to verify. Refer to
+    /// [`options::WriteOptions::checksum`] for the full contract.
+    pub fn checksum(mut self, checksum: impl Into<WriteChecksum>) -> Self {
+        self.args.checksum = Some(checksum.into());
+        self
+    }
+
     /// Sets user metadata for this write request.
     ///
     /// Refer to [`options::WriteOptions::user_metadata`] for more details.
@@ -1327,6 +1527,19 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
         self.args.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Sets how long the new file lives after the writer commits it on close.
+    ///
+    /// The duration overrides the service's default TTL and requires
+    /// [`crate::Capability::write_with_expires`]. Opening the writer returns
+    /// [`crate::ErrorKind::Unsupported`] without that capability or
+    /// [`crate::ErrorKind::ConfigInvalid`] for a zero duration. Durations outside
+    /// the service's supported range return [`crate::ErrorKind::ConfigInvalid`]
+    /// during the write.
+    pub fn expires(mut self, expires: Duration) -> Self {
+        self.args.expires = Some(expires);
         self
     }
 }
@@ -1394,10 +1607,18 @@ impl<F: Future<Output = Result<()>>> FutureDelete<F> {
     }
 }
 
-/// This future creates a [`Deleter`].
-///
-/// Use its methods to configure the operation before awaiting it.
-pub type FutureDeleter<F> = OperatorFuture<OpDeleter, (), F>;
+/// [`Operator::deleter_with`] returns this future.
+pub type FutureDeleter<F> = OperatorFuture<options::DeleterOptions, Deleter, F>;
+
+impl<F: Future<Output = Result<Deleter>>> FutureDeleter<F> {
+    /// Set the maximum number of in-flight backend tasks.
+    ///
+    /// Refer to [`options::DeleterOptions::concurrent`] for more details.
+    pub fn concurrent(mut self, concurrent: usize) -> Self {
+        self.args.concurrent = concurrent.max(1);
+        self
+    }
+}
 
 /// [`Operator::list_with`] and [`Operator::lister_with`] return this future.
 ///
@@ -1414,8 +1635,10 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
         self
     }
 
-    /// The start_after passes to underlying service to specify the specified key
-    /// to start listing from.
+    /// Start listing after this key, excluding the key itself.
+    ///
+    /// Requires [`Capability::list_with_start_after`]; otherwise the operation
+    /// fails with [`ErrorKind::Unsupported`].
     pub fn start_after(mut self, v: &str) -> Self {
         self.args.start_after = Some(v.to_string());
         self
@@ -1432,30 +1655,30 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
         self
     }
 
-    /// Controls whether the `list` operation should return file versions.
+    /// Include file versions when `v` is `true`. Defaults to `false`.
     ///
-    /// This function allows you to specify if the `list` operation, when executed, should include
-    /// information about different versions of files, if versioning is supported and enabled.
-    ///
-    /// If `true`, subsequent `list` operations will include version information for each file.
-    /// If `false`, version information will be omitted from the `list` results.
-    ///
-    /// Default to `false`
+    /// Setting `true` requires [`Capability::list_with_versions`]. Without that
+    /// capability, the operation fails with [`ErrorKind::Unsupported`].
     pub fn versions(mut self, v: bool) -> Self {
         self.args.versions = v;
         self
     }
 
-    /// Controls whether the `list` operation should include deleted files (or versions).
+    /// Include deleted files or versions when `v` is `true`. Defaults to `false`.
     ///
-    /// This function allows you to specify if the `list` operation, when executed, should include
-    /// entries for files or versions that have been marked as deleted. This is particularly relevant
-    /// in object storage systems that support soft deletion or versioning.
-    ///
-    /// If `true`, subsequent `list` operations will include deleted files or versions.
-    /// If `false`, deleted files or versions will be excluded from the `list` results.
+    /// Setting `true` requires [`Capability::list_with_deleted`]. Without that
+    /// capability, the operation fails with [`ErrorKind::Unsupported`].
     pub fn deleted(mut self, v: bool) -> Self {
         self.args.deleted = v;
+        self
+    }
+
+    /// Filter entries using a Unix shell style glob pattern.
+    ///
+    /// See [`options::ListOptions::glob`] for syntax, capability requirements,
+    /// and error behavior.
+    pub fn glob(mut self, v: &str) -> Self {
+        self.args.glob = Some(v.to_string());
         self
     }
 }
@@ -1475,8 +1698,10 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
         self
     }
 
-    /// The start_after passes to underlying service to specify the specified key
-    /// to start listing from.
+    /// Start listing after this key, excluding the key itself.
+    ///
+    /// Requires [`Capability::list_with_start_after`]; otherwise the operation
+    /// fails with [`ErrorKind::Unsupported`].
     pub fn start_after(mut self, v: &str) -> Self {
         self.args.start_after = Some(v.to_string());
         self
@@ -1493,30 +1718,30 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
         self
     }
 
-    /// Controls whether the `list` operation should return file versions.
+    /// Include file versions when `v` is `true`. Defaults to `false`.
     ///
-    /// This function allows you to specify if the `list` operation, when executed, should include
-    /// information about different versions of files, if versioning is supported and enabled.
-    ///
-    /// If `true`, subsequent `list` operations will include version information for each file.
-    /// If `false`, version information will be omitted from the `list` results.
-    ///
-    /// Default to `false`
+    /// Setting `true` requires [`Capability::list_with_versions`]. Without that
+    /// capability, the operation fails with [`ErrorKind::Unsupported`].
     pub fn versions(mut self, v: bool) -> Self {
         self.args.versions = v;
         self
     }
 
-    /// Controls whether the `list` operation should include deleted files (or versions).
+    /// Include deleted files or versions when `v` is `true`. Defaults to `false`.
     ///
-    /// This function allows you to specify if the `list` operation, when executed, should include
-    /// entries for files or versions that have been marked as deleted. This is particularly relevant
-    /// in object storage systems that support soft deletion or versioning.
-    ///
-    /// If `true`, subsequent `list` operations will include deleted files or versions.
-    /// If `false`, deleted files or versions will be excluded from the `list` results.
+    /// Setting `true` requires [`Capability::list_with_deleted`]. Without that
+    /// capability, the operation fails with [`ErrorKind::Unsupported`].
     pub fn deleted(mut self, v: bool) -> Self {
         self.args.deleted = v;
+        self
+    }
+
+    /// Filter entries using a Unix shell style glob pattern.
+    ///
+    /// See [`options::ListOptions::glob`] for syntax, capability requirements,
+    /// and error behavior.
+    pub fn glob(mut self, v: &str) -> Self {
+        self.args.glob = Some(v.to_string());
         self
     }
 }
@@ -1763,6 +1988,38 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.0.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Request this Content-Type when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_type`] for the full contract.
+    pub fn content_type(mut self, v: &str) -> Self {
+        self.args.0.content_type = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Language when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_language`] for the full contract.
+    pub fn content_language(mut self, v: &str) -> Self {
+        self.args.0.content_language = Some(v.to_string());
+        self
+    }
+
     /// Sets concurrent copy operations for this copy.
     ///
     /// Refer to [`options::CopyOptions::concurrent`] for more details.
@@ -1772,6 +2029,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
     }
 
     /// Sets chunk size for segmented copy operations.
+    /// Pass `0` to let the service choose how to copy.
     ///
     /// Refer to [`options::CopyOptions::chunk`] for more details.
     pub fn chunk(mut self, v: usize) -> Self {
@@ -1850,6 +2108,38 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.0.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Request this Content-Type when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_type`] for the full contract.
+    pub fn content_type(mut self, v: &str) -> Self {
+        self.args.0.content_type = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Language when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_language`] for the full contract.
+    pub fn content_language(mut self, v: &str) -> Self {
+        self.args.0.content_language = Some(v.to_string());
+        self
+    }
+
     /// Sets known source content length as a hint for this `copier`.
     ///
     /// Refer to [`options::CopyOptions::source_content_length_hint`] for more details.
@@ -1867,6 +2157,7 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
     }
 
     /// Sets chunk size for segmented copy operations.
+    /// Pass `0` to let the service choose how to copy.
     ///
     /// Refer to [`options::CopyOptions::chunk`] for more details.
     pub fn chunk(mut self, v: usize) -> Self {

@@ -143,8 +143,7 @@ class SpanScope:
     # plan: spans whose extension rows the READING plan holds; no group of
     # this plan extends them
     owned: frozenset[str] = frozenset()
-    # plan: spans of regions nothing in the statement demands; join typing
-    # only, bindings on them stay `~` for source planning
+    # plan: spans of regions nothing in the statement demands
     unextended: frozenset[str] = frozenset()
     # group: spans this group may NOT extend (another group or the plan
     # above owns those extension members)
@@ -153,6 +152,14 @@ class SpanScope:
     # values exists on their regions (`absent_spans`), not because another
     # group holds their rows
     absent: frozenset[str] = frozenset()
+
+    @property
+    def declined(self) -> frozenset[str]:
+        """Spans this group does not extend: another group owns them, or
+        nothing in the statement demands their regions. Join typing anchors
+        the side referencing one, and source search reads a fact's `~` column
+        on one as a full binding."""
+        return self.extent_free | self.unextended
 
     def held_on(self, address: str, spans: set[str] | frozenset[str]) -> bool:
         """`address` is one of `spans`, or an extension row of a region held

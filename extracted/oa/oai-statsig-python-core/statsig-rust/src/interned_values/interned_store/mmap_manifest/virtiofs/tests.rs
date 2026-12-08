@@ -1,6 +1,6 @@
 use std::{fs::File, path::Path};
 
-use super::super::{MmapV2Publication, inspect_mmap_v2_publication};
+use super::super::{MmapDataV2, MmapV2Publication, inspect_mmap_v2_publication};
 use super::{
     MmapArtifactIdentity, MmapManifest, is_translation_candidate, is_v2_only_manifest,
     is_virtiofs_mount,
@@ -20,6 +20,7 @@ fn identity() -> MmapArtifactIdentity {
 fn device_translation_preserves_generation_checks() {
     let manifest = MmapManifest {
         session_update_modes: true,
+        format_version: Some(MmapDataV2::FORMAT_VERSION),
         v2: identity(),
     };
     let mut current = identity();
@@ -103,6 +104,7 @@ fn translated_virtiofs_publication_is_committed() {
         &manifest_path,
         serde_json::to_vec(&MmapManifest {
             session_update_modes: true,
+            format_version: Some(MmapDataV2::FORMAT_VERSION),
             v2: identity,
         })
         .unwrap(),

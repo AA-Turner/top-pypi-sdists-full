@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 # The boat root keys the fleet is signed by (bare-metal-node/trust/release-signers.prod).
-BOAT_ROOT_SIGNERS = "# Production release trust root (OpenSSH allowed_signers format).\n#\n# The public half of the offline root key. A delegated release key is one more\n# line with its own principal. The private half never enters this repository or CI.\nboat-root namespaces=\"boat-release,boat-fleet,boat-harness-policy\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN1aTO3q2LShGZK4GVJzEJPXdHdqMqnRAxQc6e0w9C/V boat-root-2026\n"
+BOAT_ROOT_SIGNERS = "# Production release trust root (OpenSSH allowed_signers format).\n#\n# The public half of the offline root key. A delegated release key is one more\n# line with its own principal. The private half never enters this repository or CI.\nboat-root namespaces=\"boat-release,boat-fleet,boat-harness-policy\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN1aTO3q2LShGZK4GVJzEJPXdHdqMqnRAxQc6e0w9C/V boat-root-2026\nkirill-release namespaces=\"boat-release\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMp3Z+iaCWGUQj4fXr9ZWn+ii2mCjiZOjABJmekLNq4n kirill-release-2026\n"
 
 CUSTOMER_KEYS_ROUTE = "/customer-keys"
 CLIENT_SESSION_SECONDS = 300

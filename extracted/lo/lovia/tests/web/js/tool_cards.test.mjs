@@ -8,6 +8,8 @@ import { test } from 'node:test';
 
 import {
   argEchoed,
+  outputLines,
+  progressLine,
   registerToolCard,
   toolCardField,
   toolInfo,
@@ -65,6 +67,28 @@ test('ToolInfo parses arguments and is frozen', () => {
   assert.equal(toolInfo({ ...base, arguments: undefined }).args, undefined);
 });
 
+test("ToolInfo carries a running call's progress whole, frozen, or null", () => {
+  const base = { id: 'c1', name: 'build', status: 'running', isError: false };
+  assert.equal(toolInfo(base).progress, null);
+  const progress = { message: 'compiling\nlinking', progress: 2, total: 4 };
+  const info = toolInfo({ ...base, progress });
+  assert.deepEqual(info.progress, progress);
+  assert.ok(Object.isFrozen(info.progress));
+  assert.notEqual(info.progress, progress); // a card can't reach the state
+});
+
+test("the card's progress row: the last line, then a share or a count", () => {
+  assert.equal(progressLine(null), '');
+  assert.equal(progressLine({ message: 'a\nb\n\n', progress: null, total: null }), 'b');
+  assert.equal(progressLine({ message: 'indexing', progress: 2, total: 5 }), 'indexing · 40%');
+  assert.equal(progressLine({ message: 'pages', progress: 3, total: null }), 'pages · 3');
+  // A total of zero or past it says nothing a share could.
+  assert.equal(progressLine({ message: 'x', progress: 3, total: 0 }), 'x · 3');
+  assert.equal(progressLine({ message: 'x', progress: 9, total: 4 }), 'x · 100%');
+  assert.equal(progressLine({ message: '', progress: 1, total: 4 }), '25%');
+  assert.equal(progressLine({ message: '', progress: null, total: 4 }), '');
+});
+
 test('a lone argument that ends the summary as a word counts as echoed', () => {
   assert.ok(argEchoed('{"path": "src"}', 'List files src'));
   assert.ok(argEchoed('{"command": "npm test"}', '$ npm test'));
@@ -90,4 +114,15 @@ test('a lone argument that ends the summary as a word counts as echoed', () => {
 test('a value is echoed whatever else the call carries', () => {
   assert.ok(valueEchoed('src/a.py', 'Edit file src/a.py'));
   assert.ok(!valueEchoed('a.py', 'Edit file src/a.py'));
+});
+
+test('running output reads as a terminal shows it', () => {
+  // Colours, a title and a cursor move go; the text stays.
+  assert.deepEqual(outputLines('\x1b[32mok\x1b[0m \x1b]0;title\x07done\x1b[2K'), ['ok done']);
+  // A progress bar redrawn with \r shows its last state, even mid-redraw.
+  assert.deepEqual(outputLines('get  10%\rget  50%\rget 100%\nnext'), ['get 100%', 'next']);
+  assert.deepEqual(outputLines('get  10%\rget  50%\r'), ['get  50%']);
+  // \r\n is a line end; empty lines stay lines.
+  assert.deepEqual(outputLines('a\r\n\r\nb\r\n'), ['a', '', 'b', '']);
+  assert.deepEqual(outputLines(''), ['']);
 });

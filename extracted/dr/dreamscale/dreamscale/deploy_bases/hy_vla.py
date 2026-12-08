@@ -17,7 +17,6 @@ from dreamscale.deploy_bases import (
     CheckpointImport,
     DeployBase,
     ExportedBase,
-    Fact,
     Presentation,
     Session,
     cli,
@@ -59,16 +58,6 @@ def hy_vla_robot_line(checkpoint: dict) -> str:
                      f"{rate_text}")
     parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
-
-
-def _hy_vla_facts(checkpoint: dict) -> list[Fact]:
-    spec = checkpoint.get("embodiment") or {}
-    cameras = ", ".join(f"{c.get('key')} → {c.get('feature')}" for c in spec.get("cameras") or [])
-    return [
-        *([Fact("arms", "arms", ", ".join(spec["arms"]))] if spec.get("arms") else []),
-        *([Fact("cameras", "cameras", cameras)] if cameras else []),
-        Fact("actions", "actions", "end-effector poses (relative, then absolute, per arm)"),
-    ]
 
 
 def hy_vla_found_lines(found: dict) -> list[str]:
@@ -265,7 +254,6 @@ BASE = DeployBase(
     adapter=Adapter(
         presentation=Presentation(
             robot_line=hy_vla_robot_line,
-            facts=_hy_vla_facts,
             found_lines=hy_vla_found_lines,
         ),
         runtime=Session(

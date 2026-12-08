@@ -353,8 +353,9 @@ inline void sparse_index_plan(const TopkVariant& v, const torch::Tensor& cu_seql
 // tensors (each may be None where noted):
 //   0 q (T,H,D)  1 keys (P,D) bf16  2 block_table (R,W) int32  3 head_weights? (T,H) f32
 //   4 key_cos?  5 key_sin? (R|1, W', rot) view, strides honoured  6 q_cos?  7 q_sin? (., rot)
-//   8 q_pos? (T,) int32/int64  9 row_of  10 live  11 tail  12 group_start  13 counters
-//   14 scores (T, >=W) f32  15 ids_in? (T,k) int64  16 ids_out? (T,k) int64
+//   8 q_pos? (T,) int32/int64  9 row_of  10 live  11 tail  12 group_start
+//   13 counters (G * (1 + max_chunks),) for G = len(group_start)
+//   14 workspace: contiguous 4-byte scratch, any width-independent size (see below)  15 ids_in? (T,k) int64  16 ids_out? (T,k) int64
 //   17 indptr?  18 indices?  19 bt_out? (T, k+1) int32
 // floats: scale.  ints: rot, k, group.
 inline void sparse_index_score(const TopkVariant& v,
@@ -475,17 +476,17 @@ inline void sparse_index_score(const TopkVariant& v,
   check_i32_vec(tail, T, "tail");
   check_i32_vec(gs, 1, "group_start");
   check_i32_vec(counters, gs.size(0), "counters");
+  a.max_chunks = (int)(counters.size(0) / gs.size(0) - 1);
   a.row_of = row_of.data_ptr<int>();
   a.live = live.data_ptr<int>();
   a.tail = tail.data_ptr<int>();
   a.group_start = gs.data_ptr<int>();
   a.counters = counters.data_ptr<int>();
-  const auto& scores = req(14, "scores");
-  TORCH_CHECK(scores.scalar_type() == at::kFloat && scores.dim() == 2 && scores.size(0) >= T
-                  && scores.size(1) >= W && scores.stride(1) == 1,
-              "scores must be a float32 (tokens, >= width) scratch, contiguous along width");
-  a.scores = scores.data_ptr<float>();
-  a.sc_s0 = scores.stride(0);
+  const auto& ws = req(14, "workspace");
+  TORCH_CHECK(ws.is_contiguous() && ws.element_size() == 4,
+              "workspace must be a contiguous tensor of 4-byte elements");
+  a.scores = (float*)ws.data_ptr();
+  a.cand = (unsigned int*)ws.data_ptr();
   auto ids_check = [&](const torch::Tensor& x, const char* what) {
     TORCH_CHECK(x.scalar_type() == at::kLong && x.dim() == 2 && x.size(0) >= T && x.size(1) == k
                     && x.stride(1) == 1,
@@ -526,20 +527,87 @@ inline void sparse_index_score(const TopkVariant& v,
   a.num_tokens = (int)T;
   a.k = (int)k;
   a.group = (int)group;
+  {
+    auto al16 = [](const void* p) { return ((uintptr_t)p & 15u) == 0u; };
+    bool ok = al16(a.keys) && a.key_s0 % 8 == 0;
+    if (a.key_cos != nullptr) {
+      const int64_t per = 16 / (a.rope_is_bf16 ? 2 : 4);
+      ok = ok && rot % 16 == 0 && al16(a.key_cos) && al16(a.key_sin) && a.kr_s0 % per == 0
+           && a.kr_s1 % per == 0;
+    }
+    a.vec8 = ok ? 1 : 0;
+  }
   if (T == 0 || W == 0) {
     return;
   }
+  TORCH_CHECK(k <= v.m.max_bins, "k = ", k, " exceeds the ", v.m.max_bins,
+              " survivors a chunk's compaction holds in shared memory");
+  // The group's queries stay staged for the CTA's whole chunk; the key tile,
+  // its accumulators and the compaction's histogram share the space after it.
   const int64_t ld = D + 8;
   const int64_t rows_pad = ((group * H + 15) / 16) * 16;
-  const size_t operands = (size_t)(rows_pad + v.m.score_cols) * ld * 2;
-  const size_t acc = (size_t)rows_pad * (v.m.score_cols + 4) * 4;
-  const size_t hist = (size_t)v.m.max_bins * 4;
-  const size_t smem = std::max(operands, std::max(acc, hist));
+  const size_t qbytes = (size_t)rows_pad * ld * 2;
+  const size_t tile = std::max((size_t)v.m.score_cols * ld * 2,
+                               std::max((size_t)rows_pad * (v.m.score_cols + 4) * 4,
+                                        (size_t)v.m.max_bins * 4));
+  const size_t smem = qbytes + tile;
   TORCH_CHECK(smem <= 48u * 1024u, "the score-select tile needs ", smem,
               " bytes of shared memory, over the 48 KiB a block gets without an opt-in");
-  const int col_tiles = (int)((W + v.m.score_cols - 1) / v.m.score_cols);
+  int resident = 1;
+  {
+    int occ = 0;
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, v.k[kTopkIndexScore], v.m.threads,
+                                                      smem) != cudaSuccess) {
+      (void)cudaGetLastError();
+      occ = 1;
+    }
+    int dev = 0;
+    int sms = 0;
+    cudaGetDevice(&dev);
+    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
+    resident = (occ < 1 ? 1 : occ) * (sms < 1 ? 1 : sms);
+  }
+  a.resident = resident;
+  const int64_t groups = gs.size(0);
+  const int64_t words = ws.numel();
+  if (words >= T * W) {
+    // Every row fits whole: score each tile in a CTA of its own and select
+    // over the materialised rows, which is what a step of few groups needs
+    // to fill the device.
+    a.sc_s0 = W;
+    a.n_chunks = 0;
+    const int col_tiles = (int)((W + v.m.score_cols - 1) / v.m.score_cols);
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(kTopkIndexScore, dim3((int)groups, col_tiles), dim3(v.m.threads), smem, stream, a);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return;
+  }
+  // Streamed. Chunks per group: enough CTAs to fill the device once (more
+  // chunks cost more compactions and a longer merge than a partial wave
+  // idles), none narrower than a chunk's minimum span, as many as the workspace gives
+  // every (token, chunk) slot room for 2k candidates (a compaction frees at
+  // least k). A wider slot only compacts less often, up to 4k.
+  const int64_t min_cap = std::max<int64_t>(2 * k, k + v.m.score_cols);
+  const int64_t max_cap = std::max<int64_t>(4 * k, min_cap);
+  const int64_t min_span = kIndexMinChunkPerK * k;
+  int64_t want = (resident + groups - 1) / groups;
+  want = std::min<int64_t>(want, (W + min_span - 1) / min_span);
+  want = std::max<int64_t>(1, std::min<int64_t>(want, kIndexMaxChunks));
+  int64_t chunks = want;
+  int64_t cap = 0;
+  for (; chunks >= 1; --chunks) {
+    cap = (words / (T * chunks) - 1) / 2;
+    if (cap >= min_cap) {
+      break;
+    }
+  }
+  TORCH_CHECK(chunks >= 1, "workspace holds ", words, " words; ", T, " tokens need at least ",
+              T * (2 * min_cap + 1), " (", 2 * min_cap + 1, " per token) or ", T * W,
+              " to hold every row whole");
+  a.cand_cap = (int)std::min(cap, max_cap);
+  a.n_chunks = (int)chunks;
   cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-  v.launch(kTopkIndexScore, dim3((int)gs.size(0), col_tiles), dim3(v.m.threads), smem, stream, a);
+  v.launch(kTopkIndexScore, dim3((int)groups, a.n_chunks), dim3(v.m.threads), smem, stream, a);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 

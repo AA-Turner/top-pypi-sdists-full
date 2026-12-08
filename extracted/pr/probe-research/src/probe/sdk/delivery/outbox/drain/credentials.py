@@ -164,7 +164,9 @@ def op_credential(op: dict) -> tuple[str | None, bool]:
     stamp = (op.get("context") or {}).get("principal") if isinstance(op, dict) else None
     if not isinstance(stamp, dict):
         return None, False
-    ingest = op.get("kind") == "http" and routes.is_ingest(op.get("path"))
+    from probe.sdk.delivery.ops.ops import is_http_op
+
+    ingest = is_http_op(op) and routes.is_ingest(op.get("path"))
     key = stamp.get("ingest_fingerprint") if ingest else stamp.get("fingerprint")
     return (str(key) if key else None), ingest
 

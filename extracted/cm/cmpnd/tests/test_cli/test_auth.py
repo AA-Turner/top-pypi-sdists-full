@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 
 import pytest
 
-from cmpnd.cli import credentials
+from cmpnd.cli import api_client, credentials
 from cmpnd.cli.commands import auth
 
 EP = "https://example.com"
@@ -83,3 +84,47 @@ class TestAuthNotifications:
         for bad in (["update", "optimizations", "--email", "maybe"], ["update", "optimizations"]):
             with pytest.raises(SystemExit):
                 parser.parse_args(["auth", "notifications", *bad])
+
+
+class TestAuthTerms:
+    TERMS = {
+        "version": "1",
+        "path": "/legal/terms",
+        "accepted": False,
+        "accepted_version": None,
+    }
+
+    def test_show_reads_the_terms(self, mock_client):
+        mock_client.get.return_value = self.TERMS
+        assert auth.handle_terms(mock_client, None) == self.TERMS
+        mock_client.get.assert_called_once_with("/api/v1/auth/terms")
+
+    def test_accept_with_yes_posts_the_version_shown(self, mock_client):
+        mock_client._endpoint = EP
+        mock_client.get.return_value = self.TERMS
+        mock_client.post.return_value = {**self.TERMS, "accepted": True, "accepted_version": "1"}
+
+        auth.handle_terms_accept(mock_client, argparse.Namespace(yes=True))
+
+        mock_client.post.assert_called_once_with("/api/v1/auth/terms", json={"accepted": True, "version": "1"})
+
+    def test_accept_off_a_terminal_without_yes_refuses_and_names_the_terms(self, mock_client, monkeypatch):
+        mock_client._endpoint = EP
+        mock_client.get.return_value = self.TERMS
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        with pytest.raises(api_client.CliError) as err:
+            auth.handle_terms_accept(mock_client, argparse.Namespace(yes=False))
+
+        assert f"{EP}/legal/terms" in str(err.value)
+        mock_client.post.assert_not_called()
+
+    def test_accept_needs_an_explicit_yes(self, mock_client, monkeypatch):
+        mock_client._endpoint = EP
+        mock_client.get.return_value = self.TERMS
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+
+        with pytest.raises(api_client.CliError):
+            auth.handle_terms_accept(mock_client, argparse.Namespace(yes=False))
+        mock_client.post.assert_not_called()

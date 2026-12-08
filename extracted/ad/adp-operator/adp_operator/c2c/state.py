@@ -118,6 +118,17 @@ class RuntimeState:
             with self._parent_requests_lock:
                 self._parent_requests.pop(request_id, None)
 
+    def publish_parent_event(self, envelope: dict) -> None:
+        with self._identity_lock:
+            connection = self._business_connection
+        if connection is None:
+            raise ConnectionError("Generation 与父层控制通道尚未建立")
+        self.send_business_message(connection, {
+            "type": "generation_parent_event",
+            "session": True,
+            "envelope": envelope,
+        })
+
     def resolve_parent_request(self, message: dict) -> bool:
         request_id = message.get("request_id")
         if not isinstance(request_id, str) or not request_id:

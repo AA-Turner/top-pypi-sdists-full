@@ -15,6 +15,16 @@ class SchedulerServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.ListScheduledJobs = channel.unary_unary(
+            "/chalk.server.v1.SchedulerService/ListScheduledJobs",
+            request_serializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsResponse.FromString,
+        )
+        self.SetScheduledJobState = channel.unary_unary(
+            "/chalk.server.v1.SchedulerService/SetScheduledJobState",
+            request_serializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateResponse.FromString,
+        )
         self.ManualTriggerCronResolver = channel.unary_unary(
             "/chalk.server.v1.SchedulerService/ManualTriggerCronResolver",
             request_serializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ManualTriggerCronResolverRequest.SerializeToString,
@@ -69,6 +79,18 @@ class SchedulerServiceStub(object):
 
 class SchedulerServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
+
+    def ListScheduledJobs(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def SetScheduledJobState(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
 
     def ManualTriggerCronResolver(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -133,6 +155,16 @@ class SchedulerServiceServicer(object):
 
 def add_SchedulerServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+        "ListScheduledJobs": grpc.unary_unary_rpc_method_handler(
+            servicer.ListScheduledJobs,
+            request_deserializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsResponse.SerializeToString,
+        ),
+        "SetScheduledJobState": grpc.unary_unary_rpc_method_handler(
+            servicer.SetScheduledJobState,
+            request_deserializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateResponse.SerializeToString,
+        ),
         "ManualTriggerCronResolver": grpc.unary_unary_rpc_method_handler(
             servicer.ManualTriggerCronResolver,
             request_deserializer=chalk_dot_server_dot_v1_dot_scheduler__pb2.ManualTriggerCronResolverRequest.FromString,
@@ -191,6 +223,64 @@ def add_SchedulerServiceServicer_to_server(servicer, server):
 # This class is part of an EXPERIMENTAL API.
 class SchedulerService(object):
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def ListScheduledJobs(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.SchedulerService/ListScheduledJobs",
+            chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_scheduler__pb2.ListScheduledJobsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def SetScheduledJobState(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.SchedulerService/SetScheduledJobState",
+            chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_scheduler__pb2.SetScheduledJobStateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
 
     @staticmethod
     def ManualTriggerCronResolver(

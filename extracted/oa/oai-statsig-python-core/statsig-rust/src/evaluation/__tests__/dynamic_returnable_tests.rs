@@ -3,6 +3,25 @@ use serial_test::serial;
 use std::collections::HashMap;
 
 #[test]
+fn archived_object_equality_rejects_extra_owned_keys() {
+    use crate::evaluation::{dynamic_returnable::DynamicReturnableValue, rkyv_value::RkyvValue};
+    use rkyv::rancor::Error;
+
+    let mut values = HashMap::from([("a".to_owned(), RkyvValue::Bool(true))]);
+    let bytes = Box::leak(Box::new(rkyv::to_bytes::<Error>(&values).unwrap()));
+    let archived = DynamicReturnableValue::JsonArchived(rkyv::access::<_, Error>(bytes).unwrap());
+    assert_eq!(
+        archived,
+        DynamicReturnableValue::JsonPointer(values.clone().into())
+    );
+
+    values.insert("b".to_owned(), RkyvValue::Null);
+    let owned = DynamicReturnableValue::JsonPointer(values.into());
+    assert_ne!(archived, owned);
+    assert_ne!(owned, archived);
+}
+
+#[test]
 #[serial]
 fn test_jsonify_object_two_ways() {
     let raw = r#"{"test":{"key":"value"}}"#;

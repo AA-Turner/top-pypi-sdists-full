@@ -16,6 +16,10 @@ from tkv.runtime.sparse_selection import sparse_topk_ids
 MAX_STAGED_ROWS = 64
 #: Widest index head the fused kernel stages (``TQ_INDEX_MAX_DIM``).
 MAX_INDEX_DIM = 128
+#: Chunks the fused kernel may split one group's columns into; a materialised
+#: split takes a counter per chunk (``TqIndexScoreArgs.max_chunks``), a
+#: streamed one at most ``kIndexMaxChunks``.
+MAX_INDEX_CHUNKS = 32
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ class SparseIndexBuffers:
         self.cu_seqlens_k = vec(n + 1)
         self.last_page_len = vec(n)
         self.group_start = vec(n)
-        self.counters = vec(n)
+        self.counters = vec(n * (1 + MAX_INDEX_CHUNKS))
 
     def nbytes(self) -> int:
         """Device bytes these buffers hold."""
@@ -129,7 +133,7 @@ def plan_sparse_index(
         cu_seqlens_k=buffers.cu_seqlens_k[: num_tokens + 1],
         last_page_len=buffers.last_page_len[:num_tokens],
         group_start=buffers.group_start[: max(1, groups)],
-        counters=buffers.counters[: max(1, groups)],
+        counters=buffers.counters[: max(1, groups) * (1 + MAX_INDEX_CHUNKS)],
         num_tokens=num_tokens,
         page_size=buffers.page_size,
         k=buffers.k,
@@ -214,6 +218,70 @@ class SparseIndexCsr:
     block_table: torch.Tensor | None = None
 
 
+#: A streamed chunk spans at least this many budgets of columns (``kIndexMinChunkPerK``).
+MIN_INDEX_CHUNK_PER_K = 8
+#: Resident score-select CTAs per SM: its launch bound (``TQ_INDEX_MIN_CTAS``), which
+#: its shared memory (staged queries plus a key tile) holds it to on every arch.
+INDEX_CTAS_PER_SM = 2
+
+
+@lru_cache(maxsize=8)
+def _sms(device: torch.device) -> int:
+    return int(torch.cuda.get_device_properties(device).multi_processor_count)
+
+
+def _slot_words(k: int) -> int:
+    # keys and columns for the widest slot the host gives (4 k), then the count
+    return 2 * 4 * int(k) + 1
+
+
+def score_workspace_numel(
+    num_tokens: int,
+    k: int,
+    *,
+    width: int | None = None,
+    group: int = 1,
+    device: torch.device | str | None = None,
+    chunks: int | None = None,
+) -> int:
+    """Words of the :func:`score_select` workspace a step of ``num_tokens`` tokens
+    over ``width`` block-table columns uses on ``device``, and no more.
+
+    A step streams its columns through per-(token, chunk) candidate slots, in as
+    many chunks per group as fill the device once (the count the launch picks), so
+    the size depends on the step, the budget and the card, never on the context.
+    A step the stream cannot serve better (its scores take no more words than
+    its slots, or its few groups cannot fill the device even at the most chunks a
+    group may split into: decode and verify) materialises ``tokens * width``
+    words instead. Without ``width`` the size is the streaming one for any width.
+    ``chunks`` overrides the device's count.
+    """
+    t, k = int(num_tokens), int(k)
+    if t <= 0:
+        return 0
+    groups = -(-t // max(1, int(group)))
+    span = MIN_INDEX_CHUNK_PER_K * k
+    most = (
+        MAX_INDEX_CHUNKS if width is None else max(1, min(MAX_INDEX_CHUNKS, -(-int(width) // span)))
+    )
+    if chunks is None:
+        dev = (
+            torch.device("cuda", torch.cuda.current_device())
+            if device is None
+            else torch.device(device)
+        )
+        resident = INDEX_CTAS_PER_SM * _sms(dev) if dev.type == "cuda" else groups
+        n = max(1, min(-(-resident // groups), most))
+    else:
+        resident, n = 0, max(1, min(int(chunks), MAX_INDEX_CHUNKS))
+    stream = t * n * _slot_words(k)
+    if width is not None:
+        whole = t * int(width)
+        if whole <= stream or groups * most < resident:
+            return whole
+    return stream
+
+
 def score_select(
     q: torch.Tensor,
     keys: torch.Tensor,
@@ -221,7 +289,7 @@ def score_select(
     plan: SparseIndexPlan,
     *,
     scale: float,
-    scores: torch.Tensor,
+    workspace: torch.Tensor,
     key_rope: tuple[torch.Tensor, torch.Tensor] | None = None,
     query_rope: tuple[torch.Tensor, torch.Tensor] | None = None,
     query_positions: torch.Tensor | None = None,
@@ -230,7 +298,12 @@ def score_select(
     ids_out: torch.Tensor | None = None,
     csr: SparseIndexCsr | None = None,
 ) -> None:
-    "Scores and selects sparse index pages for each token."
+    """Scores and selects sparse index pages for each token.
+
+    ``workspace`` is any contiguous 4-byte tensor (see :func:`score_workspace_numel`):
+    rows that fit it whole are scored into it, wider ones are streamed through it,
+    so it never has to grow with the context.
+    """
     if (ids_in is not None) != plan.held:
         raise ValueError("score_select: ids_in needs a plan made with held, and only it")
     if q.dim() != 3 or q.shape[0] < plan.num_tokens:
@@ -268,7 +341,7 @@ def score_select(
                 plan.tail,
                 plan.group_start,
                 plan.counters,
-                scores,
+                workspace,
                 ids_in,
                 ids_out,
                 plan.indptr if csr is not None else None,
@@ -287,7 +360,6 @@ def score_select(
         block_table,
         plan,
         scale=scale,
-        scores=scores,
         key_rope=key_rope,
         query_rope=query_rope,
         query_positions=query_positions,
@@ -356,7 +428,6 @@ def _score_select_reference(
     plan,
     *,
     scale,
-    scores,
     key_rope,
     query_rope,
     query_positions,
@@ -393,7 +464,6 @@ def _score_select_reference(
                 head_weights=head_weights,
                 rot=rot,
             )
-            scores[t, :table_live] = s
             ids = sparse_topk_ids(s.unsqueeze(0), k=k, order="index")[0]
             chosen = ids[ids >= 0]
         kept = int(chosen.numel())
@@ -428,4 +498,5 @@ __all__ = [
     "plan_sparse_index",
     "reference_scores",
     "score_select",
+    "score_workspace_numel",
 ]

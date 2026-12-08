@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
 from probe.sdk import errors
+from probe.sdk.delivery.ops.ops import DIAGNOSTIC_BUNDLE
 from probe.sdk.secret_gate import CredentialBlocked
 
 
@@ -23,6 +24,11 @@ MIN_TRANSIENT_ATTEMPTS = 50
 #: How soon a pass looks again at a run another drain is sending (holds its lock): a ceiling
 #: on that run's backoff, not a failure.
 _RUN_BUSY_RECHECK_SECONDS = 5.0
+#: How soon a pass looks again at a `local:` run whose create has no server id yet (T9.8).
+LOCAL_RUN_RECHECK_SECONDS = 30.0
+#: Kinds whose op holds staged bytes in `blobs/`: once one settles, a pass ends with `gc_blobs`. A tuple: an
+#: op's kind may be anything on disk (a list), and a tuple compares it, never hashes it.
+BLOB_KINDS = ("upload", DIAGNOSTIC_BUNDLE)
 #: A lane's note while the server holds its run's close for queued data (I15d).
 SERVER_STORING_NOTE = "the server is storing this run's queued data; the close is sent again shortly"
 #: Called with the run ref of each write set aside because a newer attempt owns its run (B-2): the run layer counts
@@ -48,9 +54,9 @@ def _is_own_run_in_trash(op: dict, exc: Exception) -> bool:
     """The server's trash notice (410 `in_trash`, never another 410) names this op's OWN run. Not a
     project or experiment it resolves, not another run, and never a run's create (`probe sync
     --project` refiles one)."""
-    from probe.sdk.delivery.offline.offline import CREATE_KIND
+    from probe.sdk.delivery.offline.offline import CREATE_KINDS
 
-    if not (isinstance(exc, errors.RosError) and exc.in_trash) or op.get("kind") == CREATE_KIND:
+    if not (isinstance(exc, errors.RosError) and exc.in_trash) or op.get("kind") in CREATE_KINDS:
         return False
     run_id = exc.in_trash_id
     if exc.in_trash_kind != "run" or not run_id:
@@ -60,6 +66,19 @@ def _is_own_run_in_trash(op: dict, exc: Exception) -> bool:
     upload = op.get("upload")
     anchor = upload.get("anchor_id") if isinstance(upload, dict) else None
     return run_id in (op.get("run_ref"), anchor) or re.search(rf"/runs/{re.escape(run_id)}(?:[/?]|$)", path) is not None
+
+
+def stamp_first_sent(op: dict, exc: BaseException) -> None:
+    """Stamp when a keyed op first may have reached the server (T9.1, D2), once: the server's key life
+    runs from then, and past it the op is set aside, never resent blind (`_refuse_expired_key`)."""
+    if not isinstance(op.get("idempotency_key"), str) or FIRST_SENT_KEY in op:
+        return
+    # Lazily, as `drain/lock.py` loads the transport: it imports httpx, and the machine service loads this
+    # module through the journal (`test_rss_after_a_hundred_requests_is_under_budget`).
+    from ...transport.failures import is_possibly_landed
+
+    if is_possibly_landed(exc):
+        op[FIRST_SENT_KEY] = time.time()
 
 
 def _is_refused_for_good(exc: Exception) -> bool:
@@ -84,6 +103,16 @@ def _stamp_trash_refusal(op: dict, exc: Exception) -> None:
     op[TRASH_REFUSAL_KEY] = {
         "kind": exc.in_trash_kind, "id": exc.in_trash_id, "own_run": _is_own_run_in_trash(op, exc),
     }
+
+
+def _stamp_waits_for_run(op: dict, exc: Exception) -> None:
+    """Mark a write set aside because the deferred run it needs was refused with that run (`WAITS_FOR_RUN_KEY`), so
+    the run's landing requeues it (`create_run.deliver_create`); any other failure clears it."""
+    waits = getattr(exc, "waits_for_run", None)
+    if isinstance(waits, str) and waits:
+        op[WAITS_FOR_RUN_KEY] = waits
+    else:
+        op.pop(WAITS_FOR_RUN_KEY, None)
 
 
 class DrainSettleMixin:
@@ -138,7 +167,7 @@ class DrainSettleMixin:
         report.progressed_runs.add(lane)
         report.note_run_progress(op, delivered=True)
         self.notify_delivered(op)
-        self.settled_upload = self.settled_upload or op.get("kind") == "upload"
+        self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
 
     # -- settling -------------------------------------------------------------------------------
     def count_delivered(self, op: dict) -> None:
@@ -268,16 +297,26 @@ class DrainSettleMixin:
         single path and a coalesced batch (plan 1.2) both come here, so a merged op fails
         as it would alone."""
         report = self.report
-        if isinstance(exc, errors.OfflineRunNotCreated) or getattr(exc, "offline", False):
-            # An offline run's op ahead of its run (plan 2.12: its create was refused or is
-            # queued behind a transient stop), or an in-process drain of the run's own queue
-            # (`flush()`) meeting its refusing transport. Not this op's fault:
-            # no attempt charged, it keeps its place; `probe sync` delivers it.
+        if isinstance(exc, errors.OfflineRunNotCreated):
+            # A `local:` run's op ahead of its run: its create was refused, waits behind a transient stop, or is
+            # another node's (T9.8). Not this op's fault: no attempt charged, it keeps its place. Only its run
+            # waits: in the outbox itself, a run whose create was refused must not hold every other run's writes.
+            report.stopped_transient = True
+            report.errors.append(_redact(str(exc)))
+            self.stalled[lane] = LaneStall(_redact(str(exc)), held=True, wake_by=LOCAL_RUN_RECHECK_SECONDS)
+            return "continue"
+        if getattr(exc, "offline", False):
+            # An in-process drain of an offline run's own queue (`flush()`) meeting its refusing transport:
+            # nothing can be sent from here; `probe sync` delivers it.
             report.stopped_transient = True
             report.errors.append(_redact(str(exc)))
             return "break"
         if isinstance(exc, errors.DeadlineExceeded):
             return self._settle_deadline(path, op, exc)
+        if isinstance(exc, errors.TeamWriteSlowedError):
+            from ...ops.slowed_mark import save_slowed_mark
+
+            save_slowed_mark(self.journal.dir)  # at the 429, so a waiting finish() reads it (O5)
         pending_points = get_data_pending_points(exc)
         if pending_points is not None:
             self._record_server_storing(pending_points, getattr(exc, "retry_after", None), lane, op)
@@ -290,6 +329,7 @@ class DrainSettleMixin:
             _send_superseded(op)
             return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED)
         _stamp_trash_refusal(op, exc)
+        _stamp_waits_for_run(op, exc)
         verdict = classify(exc)
         if _edge_already_there(op, exc) or (
             verdict == "idempotent"
@@ -301,6 +341,7 @@ class DrainSettleMixin:
             return self._settle_already_there(path, op, exc, lane)
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        stamp_first_sent(op, exc)
         if verdict == "transient" and is_auto_retry(op):
             # An automatic retry is one attempt: back to failed/, never parked; a server down for
             # everyone still ends the pass, or a pass would try the whole due backlog. Before the
@@ -323,6 +364,7 @@ class DrainSettleMixin:
         its own earlier delivery, not a first-attempt conflict."""
         if getattr(exc, "sent", False):
             op["attempts"] = _attempts(op) + 1
+            stamp_first_sent(op, exc)
             write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
             self.known[path.name] = _meta_of(op)  # the recount's cache follows
         self.report.deadline_reached = True
@@ -348,7 +390,7 @@ class DrainSettleMixin:
             self.report.set_aside_refs.add(op["run_ref"])
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=False)
-        self.settled_upload = self.settled_upload or op.get("kind") == "upload"
+        self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
         return "continue"
 
     def _settle_already_there(self, path: Path, op: dict, exc: Exception, lane: Any) -> str:
@@ -368,7 +410,7 @@ class DrainSettleMixin:
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=True)
         self.notify_delivered(op)
-        self.settled_upload = self.settled_upload or op.get("kind") == "upload"
+        self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
         return "continue"
 
     @staticmethod
@@ -502,7 +544,7 @@ class DrainSettleMixin:
         else:
             report.dead_lettered += 1
             report.dead_letter_records.append(record)
-        self.settled_upload = self.settled_upload or op.get("kind") == "upload"
+        self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
         return "continue"
 
     def _set_best_effort_aside(self, path: Path, op: dict, lane: Any) -> bool:
@@ -676,3 +718,5 @@ from probe.sdk.delivery.journal.failures.dead_letters import (  # noqa: E402 -- 
     make_dead_letter,
 )
 from probe.sdk.delivery.journal.failures.auto_retries import RETRIED_KEY, is_auto_retry, stamp_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

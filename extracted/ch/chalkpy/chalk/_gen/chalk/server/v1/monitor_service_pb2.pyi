@@ -5,6 +5,7 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from typing import (
@@ -16,6 +17,18 @@ from typing import (
 )
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class MonitorStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MONITOR_STATUS_UNSPECIFIED: _ClassVar[MonitorStatus]
+    MONITOR_STATUS_OK: _ClassVar[MonitorStatus]
+    MONITOR_STATUS_FAILING: _ClassVar[MonitorStatus]
+    MONITOR_STATUS_MUTED: _ClassVar[MonitorStatus]
+
+MONITOR_STATUS_UNSPECIFIED: MonitorStatus
+MONITOR_STATUS_OK: MonitorStatus
+MONITOR_STATUS_FAILING: MonitorStatus
+MONITOR_STATUS_MUTED: MonitorStatus
 
 class GetMonitorRequest(_message.Message):
     __slots__ = ("monitor_id", "read_mask")
@@ -129,18 +142,21 @@ class MuteMonitorResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class ListMonitorsFilters(_message.Message):
-    __slots__ = ("name_search", "types", "created_by")
+    __slots__ = ("name_search", "types", "created_by", "statuses")
     NAME_SEARCH_FIELD_NUMBER: _ClassVar[int]
     TYPES_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
+    STATUSES_FIELD_NUMBER: _ClassVar[int]
     name_search: str
     types: _containers.RepeatedScalarFieldContainer[_monitor_pb2.MonitorType]
     created_by: _containers.RepeatedScalarFieldContainer[str]
+    statuses: _containers.RepeatedScalarFieldContainer[MonitorStatus]
     def __init__(
         self,
         name_search: _Optional[str] = ...,
         types: _Optional[_Iterable[_Union[_monitor_pb2.MonitorType, str]]] = ...,
         created_by: _Optional[_Iterable[str]] = ...,
+        statuses: _Optional[_Iterable[_Union[MonitorStatus, str]]] = ...,
     ) -> None: ...
 
 class ListMonitorsRequest(_message.Message):

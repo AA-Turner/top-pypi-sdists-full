@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing_extensions import Required, TypedDict
 
-from .._types import SequenceNotStr
+from .._types import FileTypes, SequenceNotStr
 
 __all__ = ["KnowledgeBaseUploadFilesParams"]
 
@@ -14,7 +14,7 @@ class KnowledgeBaseUploadFilesParams(TypedDict, total=False):
 
     data_source_config: Required[str]
 
-    files: Required[SequenceNotStr[str]]
+    files: Required[SequenceNotStr[FileTypes]]
 
     force_reupload: Required[bool]
 

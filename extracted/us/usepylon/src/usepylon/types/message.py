@@ -6,8 +6,10 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .email_message_info import EmailMessageInfo
+from .google_chat_info import GoogleChatInfo
 from .message_author import MessageAuthor
 from .message_reaction import MessageReaction
+from .microsoft_teams_info import MicrosoftTeamsInfo
 from .slack_message_info import SlackMessageInfo
 
 
@@ -24,6 +26,12 @@ class Message(UniversalBaseModel):
     The URLs of the files in the message, if any. Signed download URLs. Fetch with a plain GET, no Authorization header.
     """
 
+    google_chat_info: typing.Optional[GoogleChatInfo] = None
+    has_full_body: bool = pydantic.Field()
+    """
+    Whether the full original email has visible text that message_html omits, such as quoted history or answers typed inline inside it. Fetch the full email with GET /issues/{id}/messages/{message_id}. Always false for messages that are not emails. Some older emails read false here; the single-message endpoint checks them directly.
+    """
+
     id: str = pydantic.Field()
     """
     The top-level Pylon message ID. Use this value as message_id when replying or when targeting an internal note's thread.
@@ -36,9 +44,10 @@ class Message(UniversalBaseModel):
 
     message_html: str = pydantic.Field()
     """
-    The HTML body of the message.
+    The HTML body of the message. For emails, this is the newest reply only; quoted history below it is removed.
     """
 
+    microsoft_teams_info: typing.Optional[MicrosoftTeamsInfo] = None
     reactions: typing.Optional[typing.List[MessageReaction]] = pydantic.Field(default=None)
     """
     The emoji reactions currently on the message, grouped by emoji.

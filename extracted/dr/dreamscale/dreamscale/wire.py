@@ -369,7 +369,7 @@ def build_robocasa_window_observation(*, session_id: str, observation_id: int,
     oldest first, as one lossless strip (``CameraFrame.frames``), and the current state."""
     from io import BytesIO
 
-    from dreamscale_transport.robocasa import CAMERA_KEYS
+    from dreamscale_core.robocasa import CAMERA_KEYS
     from PIL import Image, features
 
     if set(images) != set(CAMERA_KEYS):

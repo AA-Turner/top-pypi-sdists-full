@@ -995,6 +995,8 @@ class UpdateCustomerParamsTypedDict(TypedDict):
     r"""Whether to send email receipts to this customer"""
     currency: NotRequired[Nullable[str]]
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
+    billing_account_id: NotRequired[Nullable[str]]
+    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
     billing_controls: NotRequired[UpdateCustomerBillingControlsRequestBodyTypedDict]
     config: NotRequired[UpdateCustomerConfigRequestBodyTypedDict]
     r"""Miscellaneous configurations for the customer."""
@@ -1031,6 +1033,9 @@ class UpdateCustomerParams(BaseModel):
     currency: OptionalNullable[str] = UNSET
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
 
+    billing_account_id: OptionalNullable[str] = UNSET
+    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
+
     billing_controls: Optional[UpdateCustomerBillingControlsRequestBody] = None
 
     config: Optional[UpdateCustomerConfigRequestBody] = None
@@ -1056,6 +1061,7 @@ class UpdateCustomerParams(BaseModel):
                 "stripe_id",
                 "send_email_receipts",
                 "currency",
+                "billing_account_id",
                 "billing_controls",
                 "config",
                 "billing_details",
@@ -1071,6 +1077,7 @@ class UpdateCustomerParams(BaseModel):
                 "metadata",
                 "stripe_id",
                 "currency",
+                "billing_account_id",
                 "discounts",
             ]
         )
@@ -2941,6 +2948,8 @@ class UpdateCustomerResponseTypedDict(TypedDict):
     r"""Whether to send email receipts to the customer."""
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
+    billing_account_id: str
+    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
     billing_controls: UpdateCustomerBillingControlsResponseTypedDict
     r"""Billing controls for the customer (auto top-ups, etc.)"""
     subscriptions: List[UpdateCustomerSubscriptionTypedDict]
@@ -2991,6 +3000,9 @@ class UpdateCustomerResponse(BaseModel):
 
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
+
+    billing_account_id: str
+    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
 
     billing_controls: UpdateCustomerBillingControlsResponse
     r"""Billing controls for the customer (auto top-ups, etc.)"""

@@ -26,6 +26,7 @@ from uncountable.core.query.row import QueryRow
 from uncountable.types import (
     async_jobs_t,
     base_t,
+    client_config_t,
     entity_t,
     identifier_t,
     listing_t,
@@ -46,6 +47,11 @@ _MAX_FILTER_VALUES = 50
 _MAX_TOTAL_FILTER_VALUES = 100
 _RANGE_FILTER_VALUE_COUNT = 2
 _MAX_SPLIT_REQUESTS = 100
+# IMPROVE: copy of the platform's UNMANAGED_EXTERNAL_MAX_FILTER_WIDTH
+# (main/unc/materials/external/listing_filter_allowance_validation.py)
+_MAX_FILTER_WIDTH = 10
+_CURSOR_FILTER_VALUE_COUNT = 1
+_CURSOR_FILTER_WIDTH = 1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -73,6 +79,51 @@ def _scalar_filter_value_count(*, filter_spec: listing_t.FilterSpec) -> int:
     if isinstance(filter_spec, listing_t.FilterSpecDatetimeRange):
         return _RANGE_FILTER_VALUE_COUNT
     return 1
+
+
+def _column_width(*, column: listing_t.ColumnIdentifier) -> int:
+    match column:
+        case listing_t.ColumnIdentifierEntityRefName():
+            return 1
+        case (
+            listing_t.ColumnIdentifierTransitive()
+            | listing_t.ColumnIdentifierTransitiveAggregate()
+        ):
+            return (
+                _column_width(column=column.via)
+                + _column_width(column=column.target)
+                + 1
+            )
+        case listing_t.ColumnIdentifierIdResolving():
+            return _column_width(column=column.source)
+
+
+def _filter_width(*, filters: tuple[listing_t.FilterSpec, ...]) -> int:
+    return sum(_column_width(column=filter_spec.column) for filter_spec in filters)
+
+
+def _require_page_filter_room(*, filters: tuple[listing_t.FilterSpec, ...]) -> None:
+    budget = _filter_budget(filters=filters)
+    value_counts = [len(includes.values) for includes in budget.includes_filters]
+    value_count = (
+        budget.scalar_value_count + sum(value_counts) + _CURSOR_FILTER_VALUE_COUNT
+    )
+    if value_count > _MAX_TOTAL_FILTER_VALUES:
+        raise ValueError(
+            f"Filters with the page cursor have {value_count} values, more than the"
+            f" {_MAX_TOTAL_FILTER_VALUES} the API allows"
+        )
+    if max(value_counts, default=0) > _MAX_FILTER_VALUES:
+        raise ValueError(
+            f"An includes filter has more than the {_MAX_FILTER_VALUES} values the API allows"
+        )
+    width = _filter_width(filters=filters) + _CURSOR_FILTER_WIDTH
+    if width > _MAX_FILTER_WIDTH:
+        raise ValueError(
+            f"Filters with the page cursor have width {width}, more than the"
+            f" {_MAX_FILTER_WIDTH} the API allows. A transitive column counts its via"
+            " column, its target, and itself"
+        )
 
 
 def _filter_budget(*, filters: tuple[listing_t.FilterSpec, ...]) -> _FilterBudget:
@@ -188,13 +239,16 @@ class QueryBuilder[QueryRowT: QueryRow]:
             column.identifier for column in column_definitions.values()
         )
         self._property_names: tuple[str, ...] = tuple(column_definitions.keys())
+        primary_key_columns = [
+            (name, column)
+            for name, column in column_definitions.items()
+            if isinstance(column, PrimaryKeyColumn)
+        ]
         self._primary_key_property: str | None = next(
-            (
-                name
-                for name, column in column_definitions.items()
-                if isinstance(column, PrimaryKeyColumn)
-            ),
-            None,
+            (name for name, _ in primary_key_columns), None
+        )
+        self._primary_key_columns: tuple[listing_t.ColumnIdentifier, ...] = tuple(
+            column.identifier for _, column in primary_key_columns
         )
         json_property_names = {
             name
@@ -232,6 +286,14 @@ class QueryBuilder[QueryRowT: QueryRow]:
             )
         )
 
+    def filter_specs(self, *specs: listing_t.FilterSpec) -> Self:
+        for spec in specs:
+            if get_column_base(spec.column) != self._base_type:
+                raise ValueError(
+                    "Filter column base type does not match query base type"
+                )
+        return self._with_filters(filters=(*self._filters, *specs))
+
     def _with_filters(self, *, filters: tuple[listing_t.FilterSpec, ...]) -> Self:
         branch = copy(self)
         branch._filters = filters
@@ -252,6 +314,48 @@ class QueryBuilder[QueryRowT: QueryRow]:
             filters=listing_t.FilterNodeColumnAnd(filters=tuple(self._filters)),
             limit=limit,
             offset=offset,
+        ).results
+        return [self._parse_row(row.column_values) for row in rows]
+
+    def fetch_page(
+        self,
+        *,
+        limit: int,
+        after_id: base_t.ObjectId | None = None,
+        sort: list[listing_t.SortSpec] | None = None,
+        _request_options: client_config_t.RequestOptions | None = None,
+    ) -> list[QueryRowT]:
+        if not 1 <= limit <= _FETCH_ROW_LIMIT:
+            raise ValueError(f"Page limit must be between 1 and {_FETCH_ROW_LIMIT}")
+        if self._primary_key_property != "id" or len(self._primary_key_columns) != 1:
+            raise ValueError(
+                f"fetch_page requires exactly one PrimaryKeyColumn named id on {self._model.__name__}"
+            )
+        _require_page_filter_room(filters=self._filters)
+        filters = self._filters
+        if after_id is not None:
+            if sort is not None:
+                raise ValueError("fetch_page with after_id sorts by the primary key")
+            primary_key_column = self._primary_key_columns[0]
+            filters = (
+                *filters,
+                listing_t.FilterSpecGreater(
+                    column=primary_key_column, value=Decimal(after_id)
+                ),
+            )
+            sort = [
+                listing_t.SortSpec(
+                    column=primary_key_column,
+                    direction=listing_t.SortDirection.ASCENDING,
+                )
+            ]
+        rows = self._client.fetch_listing(
+            entity_type=self._base_type,
+            columns=list(self._column_identifiers),
+            filters=listing_t.FilterNodeColumnAnd(filters=filters),
+            sort=sort,
+            limit=limit,
+            _request_options=_request_options,
         ).results
         return [self._parse_row(row.column_values) for row in rows]
 

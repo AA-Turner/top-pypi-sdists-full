@@ -18,6 +18,8 @@ from azure.containerapps.sandbox._sandboxgroup_client import SandboxGroupClient
 from azure.containerapps.sandbox._sandbox_client import SandboxClient
 from azure.containerapps.sandbox._port_forward import PortForwardSession
 from azure.containerapps.sandbox._port_forward_helpers import PortForwardError
+from azure.containerapps.sandbox._stream_helpers import SandboxExecEvent, SandboxStreamError
+from azure.containerapps.sandbox._streams import SandboxExecSession, SandboxLogStream, SandboxProcessStream
 from azure.containerapps.sandbox._api_version import ApiVersion
 from azure.containerapps.sandbox._helpers import (
     DATA_PLANE_BASE,
@@ -142,6 +144,11 @@ __all__ = [
     "SandboxClient",
     "PortForwardSession",
     "PortForwardError",
+    "SandboxExecEvent",
+    "SandboxExecSession",
+    "SandboxLogStream",
+    "SandboxProcessStream",
+    "SandboxStreamError",
     "ApiVersion",
     "__version__",
     # Constants / helpers

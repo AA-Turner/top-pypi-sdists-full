@@ -122,6 +122,20 @@ async fn hydrated_store_update_with_mode(
     data: &mut crate::networking::ResponseData,
     preserve_session_update_mode: bool,
 ) -> Result<ProtobufUpdate, StatsigErr> {
+    let options = if preserve_session_update_mode {
+        SpecsResponseParseOptions::preserving_session_update_mode()
+    } else {
+        SpecsResponseParseOptions::default()
+    };
+    hydrated_store_update_with_options(current, next, data, options).await
+}
+
+async fn hydrated_store_update_with_options(
+    current: &SpecsResponseFull,
+    next: &mut SpecsResponseFull,
+    data: &mut crate::networking::ResponseData,
+    options: SpecsResponseParseOptions,
+) -> Result<ProtobufUpdate, StatsigErr> {
     let ops_stats = Arc::new(OpsStatsForInstance::new());
     let hydrator = super::RemoteConfigValueHydrator::new_with_ops_stats(
         Arc::new(crate::networking::NetworkClient::new(
@@ -142,7 +156,7 @@ async fn hydrated_store_update_with_mode(
             "https://statsigcdn.openai.com/v2/download_config_specs/key.json",
             super::MmapProjectId::for_sdk_key("parser-protocol-tests"),
         )
-        .with_session_update_mode(preserve_session_update_mode),
+        .with_parse_options(options),
     )
     .await
     .map(|result| result.update)
@@ -485,6 +499,39 @@ async fn matching_gate_or_layer_checksum_cannot_hide_forbidden_metadata() {
     }
 }
 
+#[tokio::test]
+async fn matching_config_checksum_cannot_hide_unmarked_remote_rule() {
+    let mut envelope = entity_envelope(pb::SpecsEnvelopeKind::DynamicConfig, "cached", 7);
+    let mut current = SpecsResponseFull::default();
+    let mut initial = full_dynamic_config_response(std::slice::from_ref(&envelope), 1);
+    hydrated_store_update(&SpecsResponseFull::default(), &mut current, &mut initial)
+        .await
+        .unwrap();
+
+    let mut spec = pb::Spec::decode(envelope.data.as_deref().unwrap()).unwrap();
+    spec.rules.push(pb::Rule {
+        remote_config_metadata: Some(Default::default()),
+        ..Default::default()
+    });
+    envelope.data = Some(spec.encode_to_vec());
+    let mut update = full_dynamic_config_response(&[envelope], 2);
+    let sync = deserialize_protobuf(
+        &OpsStatsForInstance::new(),
+        &current,
+        &mut SpecsResponseFull::default(),
+        &mut update,
+    );
+    update.rewind().unwrap();
+    let hydrated =
+        hydrated_store_update(&current, &mut SpecsResponseFull::default(), &mut update).await;
+    for error in [sync.unwrap_err(), hydrated.unwrap_err()] {
+        assert!(
+            super::is_unhydrated_remote_config_metadata_error(&error),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn protobuf_session_update_mode_bypasses_matching_preloaded_spec() {
     let existing = SpecsHashMap::default();
@@ -496,7 +543,7 @@ fn protobuf_session_update_mode_bypasses_matching_preloaded_spec() {
         &existing,
         &mut next,
         matching_preloaded_spec,
-        true,
+        SpecsResponseParseOptions::preserving_session_update_mode(),
     )
     .unwrap();
 
@@ -530,8 +577,8 @@ fn protobuf_preserving_parser_reuses_matching_existing_session_update_mode_spec(
         session_update_mode_envelope(Some("live")),
         &existing,
         &mut next,
-        no_preloaded_spec,
-        true,
+        matching_preloaded_spec,
+        SpecsResponseParseOptions::preserving_session_update_mode(),
     )
     .unwrap();
 
@@ -550,7 +597,7 @@ fn protobuf_default_parser_reuses_matching_preloaded_spec_with_session_update_mo
         &existing,
         &mut next,
         matching_preloaded_spec,
-        false,
+        SpecsResponseParseOptions::default(),
     )
     .unwrap();
 
@@ -575,7 +622,7 @@ fn protobuf_preserving_parser_reuses_matching_existing_spec_without_session_upda
         &existing,
         &mut next,
         no_preloaded_spec,
-        true,
+        SpecsResponseParseOptions::preserving_session_update_mode(),
     )
     .unwrap();
 
@@ -654,6 +701,64 @@ fn entity_envelope(kind: pb::SpecsEnvelopeKind, name: &str, checksum: u32) -> pb
 }
 
 #[test]
+fn checksum_only_spec_keeps_published_version_over_preload() {
+    let name = InternedString::from_str_ref("test_gate");
+    let mut envelope = session_update_mode_envelope(None);
+    let mut spec = pb::Spec::decode(envelope.data.take().unwrap().as_slice()).unwrap();
+    spec.served_version = Some(9);
+    let mut current = SpecsHashMap::default();
+    current.insert(
+        name.clone(),
+        SpecPointer::from_spec(spec_from_pb(envelope.checksum.clone(), spec).unwrap()),
+    );
+    let mut next = SpecsHashMap::default();
+    SpecsResponseFull::handle_individual_spec_update(
+        "FeatureGate",
+        envelope,
+        &current,
+        &mut next,
+        matching_preloaded_spec,
+        SpecsResponseParseOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(next.get(&name).unwrap().view().served_version(), Some(9));
+}
+
+#[test]
+fn empty_checksum_cannot_substitute_for_missing_entity_data() {
+    let mut current = SpecsResponseFull::default();
+    let mut checksums = SpecsFieldChecksums::default();
+    for kind in [
+        pb::SpecsEnvelopeKind::FeatureGate,
+        pb::SpecsEnvelopeKind::Condition,
+        pb::SpecsEnvelopeKind::ParamStore,
+    ] {
+        let mut envelope = entity_envelope(kind, "cached", 7);
+        envelope.checksum.clear();
+        apply_entity_update(
+            kind,
+            envelope.clone(),
+            &SpecsResponseFull::default(),
+            &mut current,
+            SpecsResponseParseOptions::default(),
+            &mut checksums,
+        )
+        .unwrap();
+        envelope.data = None;
+        let error = apply_entity_update(
+            kind,
+            envelope,
+            &current,
+            &mut SpecsResponseFull::default(),
+            SpecsResponseParseOptions::default(),
+            &mut checksums,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("No data"), "{error}");
+    }
+}
+
+#[test]
 fn incremental_field_checksums_track_replacements_and_deletions() {
     let cases = [
         (
@@ -697,7 +802,7 @@ fn incremental_field_checksums_track_replacements_and_deletions() {
             entity_envelope(kind, name, old_checksum),
             &empty,
             &mut current,
-            false,
+            SpecsResponseParseOptions::default(),
             &mut field_checksums,
         )
         .unwrap();
@@ -707,6 +812,7 @@ fn incremental_field_checksums_track_replacements_and_deletions() {
     assert_eq!(
         field_checksums,
         SpecsFieldChecksums {
+            experiment_to_layer_sha256: None,
             condition_map: 15,
             dynamic_configs: 12,
             feature_gates: 11,
@@ -723,7 +829,7 @@ fn incremental_field_checksums_track_replacements_and_deletions() {
             entity_envelope(kind, name, new_checksum),
             &current,
             &mut next,
-            false,
+            SpecsResponseParseOptions::default(),
             &mut field_checksums,
         )
         .unwrap();
@@ -733,6 +839,7 @@ fn incremental_field_checksums_track_replacements_and_deletions() {
     assert_eq!(
         field_checksums,
         SpecsFieldChecksums {
+            experiment_to_layer_sha256: None,
             condition_map: 105,
             dynamic_configs: 102,
             feature_gates: 101,
@@ -784,6 +891,7 @@ async fn checksum_only_delta_defers_copy_prev_for_the_store() {
         ProtobufUpdate::CursorOnly {
             lcut: next_lcut,
             checksum: "next-checksum".to_string(),
+            field_checksums: SpecsFieldChecksums::from_specs(&current),
         }
     );
     assert!(next.feature_gates.is_empty());
@@ -821,7 +929,7 @@ fn incremental_checksums_match_full_scan_across_update_sequences() {
             entity_envelope(kind, "untouched-entity", 100),
             &SpecsResponseFull::default(),
             &mut current,
-            false,
+            SpecsResponseParseOptions::default(),
             &mut checksums,
         )
         .unwrap();
@@ -835,8 +943,15 @@ fn incremental_checksums_match_full_scan_across_update_sequences() {
             for checksum in ["0", "4294967295", "not-numeric", "", "42"] {
                 let mut envelope = entity_envelope(kind, "sequence-entity", generation);
                 envelope.checksum = checksum.to_string();
-                apply_entity_update(kind, envelope, &current, &mut next, false, &mut checksums)
-                    .unwrap();
+                apply_entity_update(
+                    kind,
+                    envelope,
+                    &current,
+                    &mut next,
+                    SpecsResponseParseOptions::default(),
+                    &mut checksums,
+                )
+                .unwrap();
                 assert_eq!(checksums, SpecsFieldChecksums::from_specs(&next));
             }
 
@@ -844,8 +959,15 @@ fn incremental_checksums_match_full_scan_across_update_sequences() {
             malformed.data = None;
             let before = checksums;
             assert!(
-                apply_entity_update(kind, malformed, &current, &mut next, false, &mut checksums,)
-                    .is_err()
+                apply_entity_update(
+                    kind,
+                    malformed,
+                    &current,
+                    &mut next,
+                    SpecsResponseParseOptions::default(),
+                    &mut checksums,
+                )
+                .is_err()
             );
             assert_eq!(checksums, before);
             assert_eq!(checksums, SpecsFieldChecksums::from_specs(&next));
@@ -1184,6 +1306,14 @@ pub(crate) fn full_dynamic_config_response(
     envelopes: &[pb::SpecsEnvelope],
     time: u64,
 ) -> ResponseData {
+    full_response_with_rest(envelopes, time, br#"{"experiment_to_layer":{}}"#.to_vec())
+}
+
+fn full_response_with_rest(
+    envelopes: &[pb::SpecsEnvelope],
+    time: u64,
+    rest: Vec<u8>,
+) -> ResponseData {
     let mut response = vec![pb::SpecsEnvelope {
         kind: pb::SpecsEnvelopeKind::TopLevel as i32,
         data: Some(
@@ -1191,7 +1321,7 @@ pub(crate) fn full_dynamic_config_response(
                 time,
                 has_updates: true,
                 may_have_remote_config_metadata: Some(false),
-                rest: br#"{"experiment_to_layer":{}}"#.to_vec(),
+                rest,
                 ..Default::default()
             }
             .encode_to_vec(),
@@ -1204,6 +1334,330 @@ pub(crate) fn full_dynamic_config_response(
         ..Default::default()
     });
     compressed_response(response)
+}
+
+#[tokio::test]
+async fn prepared_protobuf_rejects_unrepresentable_top_level_returnables() {
+    use serde_json::json;
+    let current = SpecsResponseFull::default();
+    for (key, spec, field) in [
+        (
+            "override_rules",
+            json!({
+                "name": "rule", "id": "rule", "idType": "userID", "conditions": [],
+                "passPercentage": 100, "returnValue": ["invalid"]
+            }),
+            "returnValue",
+        ),
+        (
+            "cmab_configs",
+            json!({
+                "salt": "cmab", "idType": "userID", "enabled": true, "version": 1,
+                "sampleRate": 1, "higherIsBetter": true, "groups": [], "defaultValue": 42
+            }),
+            "defaultValue",
+        ),
+    ] {
+        let rest = json!({"experiment_to_layer": {}, key: {"invalid": spec}});
+        let response = || full_response_with_rest(&[], 1, serde_json::to_vec(&rest).unwrap());
+        let mut ordinary = SpecsResponseFull::default();
+        hydrated_store_update(&current, &mut ordinary, &mut response())
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(ordinary).unwrap()[key]["invalid"][field],
+            json!({})
+        );
+
+        let error = hydrated_store_update_with_options(
+            &current,
+            &mut SpecsResponseFull::default(),
+            &mut response(),
+            SpecsResponseParseOptions::for_full_snapshot(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, StatsigErr::ProtobufParseError(tag, _) if tag == "proto::SpecsResponsePartial")
+        );
+    }
+}
+
+#[test]
+fn archived_field_checksums_preserve_the_v3_wire_order() {
+    let checksums = SpecsFieldChecksums {
+        experiment_to_layer_sha256: Some([7; 32]),
+        condition_map: 11,
+        dynamic_configs: 22,
+        feature_gates: 33,
+        layer_configs: 44,
+        param_stores: 55,
+    };
+    let original = rkyv::to_bytes::<rkyv::rancor::Error>(&[11u64, 22, 33, 44, 55]).unwrap();
+    let named = rkyv::to_bytes::<rkyv::rancor::Error>(&checksums).unwrap();
+    assert_eq!(original.as_slice(), named.as_slice());
+}
+
+#[test]
+fn prepared_protobuf_accepts_an_omitted_format() {
+    let mut response = full_dynamic_config_response(&[], 1);
+    let mut specs = SpecsResponseFull::default();
+    deserialize_protobuf_with_options(
+        &OpsStatsForInstance::new(),
+        &SpecsResponseFull::default(),
+        &mut specs,
+        &mut response,
+        SpecsResponseParseOptions::for_full_snapshot(),
+    )
+    .unwrap();
+    assert_eq!(specs.response_format, None);
+}
+
+#[tokio::test]
+async fn prepared_protobuf_requires_present_control_checksums_to_agree() {
+    let current = SpecsResponseFull::default();
+    for (nested, top, done, conflict) in [
+        ("", "", "", false),
+        ("a", "", "", false),
+        ("", "a", "", false),
+        ("", "", "a", false),
+        ("", "a", "a", false),
+        ("a", "a", "a", false),
+        ("a", "b", "", true),
+        ("a", "", "b", true),
+        ("", "a", "b", true),
+        ("a", "a", "b", true),
+    ] {
+        let mut response = compressed_response([
+            pb::SpecsEnvelope {
+                kind: pb::SpecsEnvelopeKind::TopLevel as i32,
+                checksum: top.into(),
+                data: Some(
+                    pb::SpecsTopLevel {
+                        checksum: nested.into(),
+                        rest: br#"{"experiment_to_layer":{}}"#.to_vec(),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                ),
+                ..Default::default()
+            },
+            pb::SpecsEnvelope {
+                kind: pb::SpecsEnvelopeKind::Done as i32,
+                checksum: done.into(),
+                ..Default::default()
+            },
+        ]);
+        for (options, reject_conflicts) in [
+            (SpecsResponseParseOptions::for_full_snapshot(), true),
+            (SpecsResponseParseOptions::default(), false),
+            (SpecsResponseParseOptions::for_shared_preload(), false),
+        ] {
+            let mut sync_specs = SpecsResponseFull::default();
+            let mut hydrated_specs = SpecsResponseFull::default();
+            response.rewind().unwrap();
+            let sync = deserialize_protobuf_with_options(
+                &OpsStatsForInstance::new(),
+                &current,
+                &mut sync_specs,
+                &mut response,
+                options,
+            );
+            let hydrated = hydrated_store_update_with_options(
+                &current,
+                &mut hydrated_specs,
+                &mut response,
+                options,
+            )
+            .await
+            .map(|_| ());
+            for (result, specs) in [(sync, sync_specs), (hydrated, hydrated_specs)] {
+                if reject_conflicts && conflict {
+                    assert!(
+                        matches!(result, Err(StatsigErr::ProtobufParseError(_, message))
+                        if message == "Conflicting full snapshot checksums")
+                    );
+                } else {
+                    result.unwrap();
+                    assert_eq!(specs.checksum.as_deref(), Some(nested));
+                }
+            }
+        }
+    }
+}
+
+rusty_fork_test! {
+    #[test]
+    fn prepared_protobuf_validates_wire_bytes_with_matching_mmap_checksum() {
+        use crate::interned_values::interned_store::{
+            preload_mmap_v2_for_test, write_mmap_v2_for_test,
+        };
+        let ops = OpsStatsForInstance::new();
+        let empty = SpecsResponseFull::default();
+        let mut envelope = entity_envelope(pb::SpecsEnvelopeKind::DynamicConfig, "config", 5);
+        let mut artifact = SpecsResponseFull::default();
+        deserialize_protobuf(
+            &ops, &empty, &mut artifact,
+            &mut full_dynamic_config_response(std::slice::from_ref(&envelope), 1),
+        ).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prepared.mmap");
+        write_mmap_v2_for_test(&serde_json::to_vec(&artifact).unwrap(), &path).unwrap();
+        preload_mmap_v2_for_test(&path).unwrap();
+
+        // The metadata probe skips salt (field 1). A full decode rejects invalid UTF-8.
+        envelope.data = Some(vec![0x0a, 1, 0xff]);
+        let mut ordinary = SpecsResponseFull::default();
+        deserialize_protobuf(
+            &ops, &empty, &mut ordinary,
+            &mut full_dynamic_config_response(std::slice::from_ref(&envelope), 2),
+        ).unwrap();
+        let name = InternedString::from_str_ref("config");
+        assert!(ordinary.dynamic_configs.get(&name).unwrap().is_mmap());
+
+        let error = deserialize_protobuf_with_options(
+            &ops, &artifact, &mut SpecsResponseFull::default(),
+            &mut full_dynamic_config_response(&[envelope], 2),
+            SpecsResponseParseOptions::for_full_snapshot(),
+        ).unwrap_err();
+        assert!(matches!(error, StatsigErr::ProtobufParseError(tag, _) if tag == "proto::DynamicConfig"));
+    }
+}
+
+rusty_fork_test! {
+    #[test]
+    fn prepared_specs_preserve_wire_session_modes_with_matching_v2_specs() {
+        use crate::interned_values::interned_store::{
+            preload_mmap_v2_for_test, write_mmap_v2_for_test,
+        };
+        use crate::specs_response::parse_options::with_parse_options;
+        let ops = OpsStatsForInstance::new();
+        let empty = SpecsResponseFull::default();
+        let mut envelopes = [
+            entity_envelope(pb::SpecsEnvelopeKind::FeatureGate, "gate", 1),
+            entity_envelope(pb::SpecsEnvelopeKind::DynamicConfig, "config", 2),
+            entity_envelope(pb::SpecsEnvelopeKind::LayerConfig, "layer", 3),
+        ];
+        for envelope in &mut envelopes {
+            let mut spec = pb::Spec::decode(envelope.data.as_deref().unwrap()).unwrap();
+            spec.session_update_mode = Some("live".to_owned());
+            envelope.data = Some(spec.encode_to_vec());
+        }
+        let mut original = SpecsResponseFull::default();
+        deserialize_protobuf(
+            &ops,
+            &empty,
+            &mut original,
+            &mut full_dynamic_config_response(&envelopes, 1),
+        ).unwrap();
+        let json = serde_json::to_vec(&original).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session-mode.mmap");
+        write_mmap_v2_for_test(&json, &path).unwrap();
+        preload_mmap_v2_for_test(&path).unwrap();
+
+        let options = SpecsResponseParseOptions::for_full_snapshot();
+        let prepared_json: SpecsResponseFull =
+            with_parse_options(options, || serde_json::from_slice(&json)).unwrap();
+        let mut prepared_proto = SpecsResponseFull::default();
+        deserialize_protobuf_with_options(
+            &ops,
+            &original,
+            &mut prepared_proto,
+            &mut full_dynamic_config_response(&envelopes, 1),
+            options,
+        ).unwrap();
+        for snapshot in [prepared_json, prepared_proto] {
+            for (map, name) in [
+                (snapshot.feature_gates, "gate"),
+                (snapshot.dynamic_configs, "config"),
+                (snapshot.layer_configs, "layer"),
+            ] {
+                let spec = map.get(&InternedString::from_str_ref(name)).unwrap();
+                assert_eq!(spec.session_update_mode(), Some("live"), "{name}");
+                assert!(!spec.is_mmap(), "{name}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn prepared_specs_reject_unrepresentable_returnables() {
+    use crate::specs_response::parse_options::with_parse_options;
+    let empty = SpecsResponseFull::default();
+    let options = SpecsResponseParseOptions::for_full_snapshot();
+    for (kind, map, value, in_rule) in [
+        (
+            pb::SpecsEnvelopeKind::FeatureGate,
+            "feature_gates",
+            "12",
+            false,
+        ),
+        (
+            pb::SpecsEnvelopeKind::DynamicConfig,
+            "dynamic_configs",
+            r#"["x"]"#,
+            true,
+        ),
+        (
+            pb::SpecsEnvelopeKind::LayerConfig,
+            "layer_configs",
+            r#""x""#,
+            false,
+        ),
+        (
+            pb::SpecsEnvelopeKind::DynamicConfig,
+            "dynamic_configs",
+            r#"{"x":1e10000}"#,
+            false,
+        ),
+    ] {
+        let mut envelope = entity_envelope(kind, "invalid", 1);
+        let mut spec = pb::Spec::decode(envelope.data.as_deref().unwrap()).unwrap();
+        let raw = Some(pb::ReturnValue {
+            value: Some(pb::return_value::Value::RawValue(value.as_bytes().to_vec())),
+        });
+        if in_rule {
+            spec.rules.push(pb::Rule {
+                return_value: raw,
+                ..Default::default()
+            });
+        } else {
+            spec.default_value = raw;
+        }
+        envelope.data = Some(spec.encode_to_vec());
+        let response = || full_dynamic_config_response(std::slice::from_ref(&envelope), 1);
+        let mut ordinary = SpecsResponseFull::default();
+        hydrated_store_update(&empty, &mut ordinary, &mut response())
+            .await
+            .unwrap();
+        let mut json = serde_json::to_value(&ordinary).unwrap();
+        let field = if in_rule {
+            &mut json[map]["invalid"]["rules"][0]["returnValue"]
+        } else {
+            &mut json[map]["invalid"]["defaultValue"]
+        };
+        assert_eq!(*field, serde_json::json!({}));
+        *field = serde_json::from_str(value).unwrap();
+        let bytes = serde_json::to_vec(&json).unwrap();
+        assert!(serde_json::from_slice::<SpecsResponseFull>(&bytes).is_ok());
+        assert!(
+            with_parse_options(options, || serde_json::from_slice::<SpecsResponseFull>(
+                &bytes
+            ))
+            .is_err(),
+            "{map}: {value}"
+        );
+        let mut strict = SpecsResponseFull::default();
+        let error =
+            hydrated_store_update_with_options(&ordinary, &mut strict, &mut response(), options)
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(&error, StatsigErr::ProtobufParseError(tag, _) if tag == "proto::ReturnValue"),
+            "{map}: {value}: {error:?}"
+        );
+    }
 }
 
 rusty_fork::rusty_fork_test! {
@@ -1269,6 +1723,33 @@ fn async_protobuf_mmap_reuse_preserves_session_mode() {
         assert_eq!(updated.dynamic_configs.get(&config_name).unwrap().as_spec_ref().version, Some(9));
     });
 }
+}
+
+#[tokio::test]
+async fn protobuf_refresh_updates_served_version_even_with_the_same_checksum() {
+    let name = InternedString::from_str_ref("config");
+    let mut envelope = entity_envelope(pb::SpecsEnvelopeKind::DynamicConfig, "config", 7);
+    let mut spec = pb::Spec::decode(envelope.data.as_deref().unwrap()).unwrap();
+    let mut current = SpecsResponseFull::default();
+    for (i, version) in [Some(1), Some(2), None].into_iter().enumerate() {
+        spec.served_version = version;
+        envelope.data = Some(spec.encode_to_vec());
+        let mut response =
+            full_dynamic_config_response(std::slice::from_ref(&envelope), i as u64 + 1);
+        let mut next = SpecsResponseFull::default();
+        hydrated_store_update(&current, &mut next, &mut response)
+            .await
+            .unwrap();
+        assert_eq!(
+            next.dynamic_configs
+                .get(&name)
+                .unwrap()
+                .view()
+                .served_version(),
+            version
+        );
+        current = next;
+    }
 }
 
 #[tokio::test]

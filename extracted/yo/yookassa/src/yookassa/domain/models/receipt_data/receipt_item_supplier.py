@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
+import re
 
 from yookassa.domain.common import BaseObject
 
 
 class ReceiptItemSupplier(BaseObject):
     """
-    Информация о поставщике товара или услуги (тег в 54 ФЗ — 1224). Можно передавать, если вы отправляете данные для формирования чека по сценарию %[Сначала платеж, потом чек](/developers/payment-acceptance/receipts/54fz/other-services/basics#receipt-after-payment).
+    Информация о поставщике товара или услуги (тег в 54 ФЗ — 1224). Обязательный параметр, если передан `agent_type`.
+    Можно передавать, если вы используете [стороннюю онлайн-кассу](/developers/payment-acceptance/receipts/54fz/other-services/basics).
     """  # noqa: E501
 
     __name = None
@@ -15,7 +17,7 @@ class ReceiptItemSupplier(BaseObject):
     """ИНН пользователя (10 или 12 цифр)."""  # noqa: E501
 
     __phone = None
-    """Телефон пользователя. Указывается в формате ITU-T E.164."""  # noqa: E501
+    """Телефон поставщика (тег в 54 ФЗ — 1171). Номер телефона можно передать с плюсом или без него. Не более 19 символов, включая плюс. Например ~`79000000000` или ~`+79000000000`. Параметр предусмотрен форматом фискальных документов (ФФД) и является обязательным, начиная с версии 1.1. """  # noqa: E501
 
     @property
     def name(self):
@@ -75,5 +77,10 @@ class ReceiptItemSupplier(BaseObject):
         :param value: phone модели ReceiptItemSupplier.
         :type value: str
         """
+        if value is None:
+            self.__phone = None
+            return
+        if not re.search(r'^\+?[0-9]{4,18}$', str(value)):  # noqa: E501
+            raise ValueError(r"Invalid value for `phone`, must be a follow pattern or equal to `/+?[0-9]{4,18}/`")  # noqa: E501
         self.__phone = str(value)
 

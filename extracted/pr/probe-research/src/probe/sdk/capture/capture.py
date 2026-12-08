@@ -83,6 +83,8 @@ class CaptureState(StrEnum):
     intentionally_skipped = "intentionally_skipped"
     #: The upload gate refused the bytes (over its limit, a credential): final, it answers the same every retry.
     refused = "refused"
+    #: Probe did not answer: the outbox holds the bytes and sends them (outbox T9.10). Not uploaded again.
+    queued = "queued"
 
 
 _COLLECTED_STATES = {
@@ -91,6 +93,7 @@ _COLLECTED_STATES = {
     CaptureState.confirmed.value,
     CaptureState.upload_failed.value,
     CaptureState.refused.value,
+    CaptureState.queued.value,
 }
 _FAILURE_STATES = {
     CaptureState.missing.value,

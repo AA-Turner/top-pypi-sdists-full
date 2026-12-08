@@ -124,15 +124,12 @@ pub struct TikvBackend {
 impl TikvBackend {
     fn new(core: TikvCore) -> Self {
         let info = ServiceInfo::new(TIKV_SCHEME, "/", "TiKV");
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -159,6 +156,12 @@ impl Service for TikvBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
         _ctx: &OperationContext,
@@ -172,17 +175,15 @@ impl Service for TikvBackend {
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-        if p == build_abs_path(&self.root, "") {
+        if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             let bs = self.core.get(&p).await?;
             match bs {
-                Some(bs) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(bs.len() as u64);
-                    metadata.build()
-                })),
+                Some(_) if p.ends_with('/') => Ok(RpStat::new(MetadataBuilder::dir().build())),
+                Some(bs) => Ok(RpStat::new(MetadataBuilder::file(bs.len() as u64).build())),
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in tikv")),
             }
         }
@@ -201,7 +202,7 @@ impl Service for TikvBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: TikvWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(TikvWriter::new(self.core.clone(), p))
         }?;
 

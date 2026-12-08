@@ -28,6 +28,13 @@ class Runtime(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RUNTIME_VM: _ClassVar[Runtime]
     RUNTIME_RUNC: _ClassVar[Runtime]
 
+class HostOs(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    HOST_OS_UNSPECIFIED: _ClassVar[HostOs]
+    HOST_OS_LINUX: _ClassVar[HostOs]
+    HOST_OS_MACOS: _ClassVar[HostOs]
+    HOST_OS_WINDOWS: _ClassVar[HostOs]
+
 class ExecutionBackend(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     EXECUTION_BACKEND_UNSPECIFIED: _ClassVar[ExecutionBackend]
@@ -70,6 +77,13 @@ class ProcessState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PROCESS_STATE_FAILED: _ClassVar[ProcessState]
     PROCESS_STATE_TIMED_OUT: _ClassVar[ProcessState]
 
+class HostType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    HOST_TYPE_UNSPECIFIED: _ClassVar[HostType]
+    HOST_TYPE_CHALK_MANAGED: _ClassVar[HostType]
+    HOST_TYPE_CHALK_EXTERNAL: _ClassVar[HostType]
+    HOST_TYPE_CUSTOMER_EXTERNAL: _ClassVar[HostType]
+
 class IdentityMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     IDENTITY_MODE_UNSPECIFIED: _ClassVar[IdentityMode]
@@ -80,6 +94,10 @@ RUNTIME_UNSPECIFIED: Runtime
 RUNTIME_GVISOR: Runtime
 RUNTIME_VM: Runtime
 RUNTIME_RUNC: Runtime
+HOST_OS_UNSPECIFIED: HostOs
+HOST_OS_LINUX: HostOs
+HOST_OS_MACOS: HostOs
+HOST_OS_WINDOWS: HostOs
 EXECUTION_BACKEND_UNSPECIFIED: ExecutionBackend
 EXECUTION_BACKEND_ENVIRONMENT: ExecutionBackend
 EXECUTION_BACKEND_SERVERLESS: ExecutionBackend
@@ -101,6 +119,10 @@ PROCESS_STATE_RUNNING: ProcessState
 PROCESS_STATE_EXITED: ProcessState
 PROCESS_STATE_FAILED: ProcessState
 PROCESS_STATE_TIMED_OUT: ProcessState
+HOST_TYPE_UNSPECIFIED: HostType
+HOST_TYPE_CHALK_MANAGED: HostType
+HOST_TYPE_CHALK_EXTERNAL: HostType
+HOST_TYPE_CUSTOMER_EXTERNAL: HostType
 IDENTITY_MODE_UNSPECIFIED: IdentityMode
 IDENTITY_MODE_CREATOR_IDENTITY: IdentityMode
 IDENTITY_MODE_WORKLOAD_PRINCIPAL: IdentityMode
@@ -219,7 +241,9 @@ class ChalkContainerSpec(_message.Message):
         "execution_target",
         "resource_detection",
         "runtime",
+        "host_os",
         "group_limits",
+        "trace_syscalls",
     )
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -275,7 +299,9 @@ class ChalkContainerSpec(_message.Message):
     EXECUTION_TARGET_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_DETECTION_FIELD_NUMBER: _ClassVar[int]
     RUNTIME_FIELD_NUMBER: _ClassVar[int]
+    HOST_OS_FIELD_NUMBER: _ClassVar[int]
     GROUP_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    TRACE_SYSCALLS_FIELD_NUMBER: _ClassVar[int]
     name: str
     image: str
     entrypoint: _containers.RepeatedScalarFieldContainer[str]
@@ -304,7 +330,9 @@ class ChalkContainerSpec(_message.Message):
     execution_target: ExecutionTarget
     resource_detection: ResourceDetectionConfig
     runtime: Runtime
+    host_os: HostOs
     group_limits: SandboxGroupLimits
+    trace_syscalls: _containers.RepeatedScalarFieldContainer[str]
     def __init__(
         self,
         name: _Optional[str] = ...,
@@ -337,7 +365,9 @@ class ChalkContainerSpec(_message.Message):
         execution_target: _Optional[_Union[ExecutionTarget, _Mapping]] = ...,
         resource_detection: _Optional[_Union[ResourceDetectionConfig, _Mapping]] = ...,
         runtime: _Optional[_Union[Runtime, str]] = ...,
+        host_os: _Optional[_Union[HostOs, str]] = ...,
         group_limits: _Optional[_Union[SandboxGroupLimits, _Mapping]] = ...,
+        trace_syscalls: _Optional[_Iterable[str]] = ...,
     ) -> None: ...
 
 class ResourceDetectionConfig(_message.Message):
@@ -1038,12 +1068,19 @@ class ListSessionsResponse(_message.Message):
     def __init__(self, sessions: _Optional[_Iterable[_Union[SessionInfo, _Mapping]]] = ...) -> None: ...
 
 class ContainerHostInfo(_message.Message):
-    __slots__ = ("host_id", "host_pool_id")
+    __slots__ = ("host_id", "host_pool_id", "host_type")
     HOST_ID_FIELD_NUMBER: _ClassVar[int]
     HOST_POOL_ID_FIELD_NUMBER: _ClassVar[int]
+    HOST_TYPE_FIELD_NUMBER: _ClassVar[int]
     host_id: str
     host_pool_id: str
-    def __init__(self, host_id: _Optional[str] = ..., host_pool_id: _Optional[str] = ...) -> None: ...
+    host_type: HostType
+    def __init__(
+        self,
+        host_id: _Optional[str] = ...,
+        host_pool_id: _Optional[str] = ...,
+        host_type: _Optional[_Union[HostType, str]] = ...,
+    ) -> None: ...
 
 class UpdateContainerStatusRequest(_message.Message):
     __slots__ = (

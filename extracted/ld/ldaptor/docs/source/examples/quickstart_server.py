@@ -63,7 +63,6 @@ userPassword: eekretsay
 
 class Tree:
     def __init__(self):
-        global LDIF
         self.f = io.BytesIO(LDIF)
         d = fromLDIFFile(self.f)
         d.addCallback(self.ldifRead)
@@ -106,7 +105,7 @@ if __name__ == "__main__":
     factory.debug = True
     application = service.Application("ldaptor-server")
     myService = service.IServiceCollection(application)
-    serverEndpointStr = "tcp:{}".format(port)
+    serverEndpointStr = f"tcp:{port}"
     e = serverFromString(reactor, serverEndpointStr)
     d = e.listen(factory)
     reactor.run()

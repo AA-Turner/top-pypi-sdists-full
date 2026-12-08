@@ -78,7 +78,7 @@ async def snapshotPerformanceTrace(page) -> CoreWebVitals:
 
 
 async def _unsupported_vitals_portable(page) -> list[str]:
-    """Firefox: the vitals this engine's PerformanceObserver can't measure."""
+    """Firefox/WebKit: the vitals this engine's PerformanceObserver can't measure."""
     try:
         unsupported = await page.evaluate(_UNSUPPORTED_JS)
     except Exception:  # noqa: BLE001 — best-effort; the vitals stand

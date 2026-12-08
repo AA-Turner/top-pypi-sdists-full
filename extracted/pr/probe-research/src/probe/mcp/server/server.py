@@ -57,6 +57,7 @@ from probe.mcp.server.pool import _leased_service
 from probe.mcp.server.retired import _RetiringMCP
 from probe.mcp.server.tool_runner import _tool
 from probe.mcp.server.tool_text import (
+    set_session_agents_doc,
     EVENTS_DESCRIPTION,
     MCP_INSTRUCTIONS,
     EPISODES_DESCRIPTION,
@@ -532,6 +533,7 @@ def _register_entity_and_metrics(mcp, svc):
     """Register `entity` and `metrics` (with the metrics read they share)."""
     @mcp.tool()
     @_tool
+    @set_session_agents_doc
     # The view and option glosses are REPEATED in the description on purpose:
     # Codex drops parameter descriptions, so `_VIEW_DOC` / `_VIEW_OPTIONS_DOC`
     # never reach those sessions. The description is capped at 2,048; the
@@ -582,7 +584,7 @@ def _register_entity_and_metrics(mcp, svc):
 
         ### CONSTRUCTED FORMS:
         - `artifact:<name>` for the shared-registry reuse check
-        - `session:<agent>/<session_id>` `agent` = claude_code|codex|pi|kimi_code
+        - `session:<agent>/<session_id>` `agent` = {session_agents}
         - `dataset:`, `source:`, `checkpoint:` - forms in `refs`
 
         ### FYI:

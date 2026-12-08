@@ -413,7 +413,9 @@ async fn only_complementary_rules_for_the_same_lookup_guarantee_membership() {
         let sdk = setup(|specs| {
             specs["condition_map"]["not_listed"]["targetValue"] = json!(list);
             specs["condition_map"]["not_listed"]["idType"] = json!(id_type);
-            let listed = rule("members", "listed", 100, json!(true));
+            let mut listed = rule("members", "listed", 100, json!(true));
+            // Repeating the check still leaves only one unknown: membership in blocklist.
+            listed["conditions"] = json!(["listed", "listed"]);
             let mut outside = rule("nonmembers", "not_listed", 100, json!(true));
             if extra_condition {
                 outside["conditions"] = json!(["not_listed", "invited"]);
@@ -438,6 +440,28 @@ async fn only_complementary_rules_for_the_same_lookup_guarantee_membership() {
         );
         sdk.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn only_the_unresolved_conditions_matter_on_fallthrough() {
+    let sdk = setup(|specs| {
+        specs["condition_map"]["us"] = country_is("US");
+        let mut listed_us = rule("listed US", "listed", 100, json!(true));
+        listed_us["conditions"] = json!(["listed", "us"]);
+        let unlisted = rule("unlisted", "not_listed", 100, json!(true));
+        add_segment(specs, "segment:covered", vec![listed_us, unlisted]);
+    })
+    .await;
+
+    // A US user who didn't match the first rule must be unlisted. For a
+    // Canadian, the first rule could have failed solely on country.
+    let us = sdk.get_feature_gate(&user_in("US"), "members");
+    assert!(us.value, "{}", us.details.reason);
+    assert!(us.details.reason.ends_with(":Recognized"));
+    let ca = sdk.get_feature_gate(&user_in("CA"), "members");
+    assert!(!ca.value);
+    assert!(ca.details.reason.ends_with(REASON));
+    sdk.shutdown().await.unwrap();
 }
 
 #[tokio::test]

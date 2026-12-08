@@ -230,11 +230,35 @@ class IcebergGlueS3CatalogConfig(_message.Message):
         region: _Optional[str] = ...,
     ) -> None: ...
 
+class IcebergHmsHdfsCatalogConfig(_message.Message):
+    __slots__ = ("hms_uri", "warehouse_uri", "namespace", "kerberos_service_principal")
+    HMS_URI_FIELD_NUMBER: _ClassVar[int]
+    WAREHOUSE_URI_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    KERBEROS_SERVICE_PRINCIPAL_FIELD_NUMBER: _ClassVar[int]
+    hms_uri: str
+    warehouse_uri: str
+    namespace: str
+    kerberos_service_principal: str
+    def __init__(
+        self,
+        hms_uri: _Optional[str] = ...,
+        warehouse_uri: _Optional[str] = ...,
+        namespace: _Optional[str] = ...,
+        kerberos_service_principal: _Optional[str] = ...,
+    ) -> None: ...
+
 class IcebergOfflineStoreConnectionConfig(_message.Message):
-    __slots__ = ("glue_s3",)
+    __slots__ = ("glue_s3", "hms_hdfs")
     GLUE_S3_FIELD_NUMBER: _ClassVar[int]
+    HMS_HDFS_FIELD_NUMBER: _ClassVar[int]
     glue_s3: IcebergGlueS3CatalogConfig
-    def __init__(self, glue_s3: _Optional[_Union[IcebergGlueS3CatalogConfig, _Mapping]] = ...) -> None: ...
+    hms_hdfs: IcebergHmsHdfsCatalogConfig
+    def __init__(
+        self,
+        glue_s3: _Optional[_Union[IcebergGlueS3CatalogConfig, _Mapping]] = ...,
+        hms_hdfs: _Optional[_Union[IcebergHmsHdfsCatalogConfig, _Mapping]] = ...,
+    ) -> None: ...
 
 class OfflineStoreConnectionConfigInput(_message.Message):
     __slots__ = ("snowflake", "bigquery", "iceberg", "databricks", "upload_bucket_uri")

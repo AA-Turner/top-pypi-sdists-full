@@ -1,5 +1,7 @@
 """LDAP protocol client"""
 
+import warnings
+
 from ldaptor.protocols import pureldap, pureber
 from ldaptor.protocols.ldap import ldaperrors
 
@@ -39,6 +41,7 @@ class LDAPClient(protocol.Protocol):
         self.onwire = {}
         self.buffer = b""
         self.connected = None
+        self._disconnect_deferreds = []
 
     berdecoder = pureldap.LDAPBERDecoderContext_TopLevel(
         inherit=pureldap.LDAPBERDecoderContext_LDAPMessage(
@@ -75,6 +78,21 @@ class LDAPClient(protocol.Protocol):
             k, v = self.onwire.popitem()
             d, _, _, _, _ = v
             d.errback(reason)
+        # fire any notifyOnDisconnect / unbind Deferreds
+        pending = self._disconnect_deferreds
+        self._disconnect_deferreds = []
+        for d in pending:
+            d.callback(reason)
+
+    def notifyOnDisconnect(self):
+        """
+        Return a Deferred that fires with the disconnect reason once the
+        transport has actually been closed. Useful for waiting on a clean
+        TLS shutdown after unbind() (#225).
+        """
+        d = defer.Deferred()
+        self._disconnect_deferreds.append(d)
+        return d
 
     def _send(self, op, controls=None):
         if not self.connected:
@@ -109,10 +127,11 @@ class LDAPClient(protocol.Protocol):
 
         If `handler` is provided, it will receive a LDAP response as
         its first argument. The Deferred returned by this function will
-        never fire.
+        fire with a result of `None` when the handler returns True to indicate
+        the final response has been handled.
 
         If `handler` is not provided, the Deferred returned by this
-        function will fire with the final LDAP response.
+        function will fire with the first LDAP response.
 
         @param op: the operation to send
         @type op: LDAPProtocolRequest
@@ -137,9 +156,10 @@ class LDAPClient(protocol.Protocol):
         Send an LDAP operation to the server, expecting one or more
         responses.
 
-        If `handler` is provided, it will receive a LDAP response *and*
+        If `handler` is provided, it will receive an LDAP response *and*
         response controls as its first 2 arguments. The Deferred returned
-        by this function will never fire.
+        by this function will fire with a result of `None` when the handler
+        returns True to indicate the final response has been handled.
 
         If `handler` is not provided, the Deferred returned by this
         function will fire with a tuple of the first LDAP response
@@ -204,9 +224,11 @@ class LDAPClient(protocol.Protocol):
                 # Return true to mark request as fully handled
                 if return_controls:
                     if handler(msg.value, msg.controls, *args, **kwargs):
+                        d.callback(None)
                         del self.onwire[msg.id]
                 else:
                     if handler(msg.value, *args, **kwargs):
+                        d.callback(None)
                         del self.onwire[msg.id]
 
     def bind(self, dn="", auth=""):
@@ -231,11 +253,21 @@ class LDAPClient(protocol.Protocol):
         return (msg.matchedDN, msg.serverSaslCreds)
 
     def unbind(self):
+        """
+        Send an LDAP unbind and close the connection.
+
+        Returns a Deferred that fires with the connection-lost reason
+        once the transport has actually closed. Callers that don't need
+        to wait can ignore the return value; callers that do (e.g.
+        cleanup after a TLS shutdown) can chain on it.
+        """
         if not self.connected:
             raise Exception("Not connected (TODO)")  # TODO make this a real object
         r = pureldap.LDAPUnbindRequest()
         self.send_noResponse(r)
+        d = self.notifyOnDisconnect()
         self.transport.loseConnection()
+        return d
 
     def _cbStartTLS(self, msg, ctx):
         assert isinstance(msg, pureldap.LDAPExtendedResponse)
@@ -251,19 +283,37 @@ class LDAPClient(protocol.Protocol):
         self.transport.startTLS(ctx)
         return self
 
-    def startTLS(self, ctx=None):
+    def startTLS(self, ctx=None, hostname=None):
         """
         Start Transport Layer Security.
 
         It is the callers responsibility to make sure other things
         are not happening at the same time.
 
-        @todo: server hostname check, see rfc2830 section 3.6.
+        @param ctx: TLS client connection creator / context factory to
+        use, e.g. from L{twisted.internet.ssl.optionsForClientTLS}.
+        Takes precedence over C{hostname}.
+        @param hostname: the server's hostname. When given (and C{ctx}
+        isn't), the server certificate is verified against the
+        platform trust store and must match this name
+        (RFC 4513 section 3.1.3).
         @return: a deferred that will complete when the TLS handshake is
         complete.
         """
         if ctx is None:
-            ctx = ssl.ClientContextFactory()
+            if hostname is not None:
+                ctx = ssl.optionsForClientTLS(hostname)
+            else:
+                # ponytail: kept for compatibility; make this an error in a
+                # later release once callers pass hostname or ctx.
+                warnings.warn(
+                    "startTLS() without ctx or hostname does not verify the "
+                    "server certificate and is open to man-in-the-middle "
+                    "attacks; pass hostname= (or ctx=) to verify it.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                ctx = ssl.ClientContextFactory()
         # we always delay by one event loop iteration to make
         # sure the previous handler has exited and self.onwire
         # has been cleaned up

@@ -32,7 +32,7 @@ from azure.containerapps.sandbox._helpers import (
     DATA_PLANE_SCOPE,
     _build_pipeline,
     _validate_endpoint,
-    _validate_segment,
+    _validate_sandbox_scope_segment,
 )
 from azure.containerapps.sandbox._operations import (
     ImageOperationsMixin,
@@ -119,8 +119,9 @@ class SandboxGroupClient(
         if not sandbox_group:
             raise ValueError("sandbox_group is required.")
 
-        _validate_segment(resource_group, "resource_group")
-        _validate_segment(sandbox_group, "sandbox_group")
+        _validate_sandbox_scope_segment(subscription_id, "subscription_id")
+        _validate_sandbox_scope_segment(resource_group, "resource_group")
+        _validate_sandbox_scope_segment(sandbox_group, "sandbox_group")
 
         self._credential = credential
         self._subscription_id = subscription_id
@@ -183,7 +184,6 @@ class SandboxGroupClient(
         """
         from azure.containerapps.sandbox._sandbox_client import SandboxClient
 
-        _validate_segment(sandbox_id, "sandbox_id")
         return SandboxClient(
             self._endpoint,
             self._credential,

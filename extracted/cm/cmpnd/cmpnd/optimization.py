@@ -45,6 +45,7 @@ from . import (
     helpers,
     lm_settings,
     packaging,
+    provider_failures,
     retry,
 )
 from . import labels as trace_labels
@@ -163,6 +164,8 @@ class OptimizationPaused(OptimizeError):
         self.pause_detail = pause_detail or {}
         reason = pause_reason or "no reason given"
         detail = _pause_detail_sentence(self.pause_detail)
+        if (cause := provider_failures.cause_message(self.pause_detail)) is not None:
+            detail += f". {cause}"
         super().__init__(
             f"optimization {optimization_id} is paused ({reason}){detail}. It spends nothing until it is "
             f"resumed or cancelled. Fix the cause, then resume it with "
@@ -188,10 +191,14 @@ class OptimizeFailed(RuntimeError):
     message surfaced after the async upload path runs).
     """
 
-    def __init__(self, error: str | None, optimization_id: str | None = None) -> None:
+    def __init__(self, error: str | None, optimization_id: str | None = None, cause: str | None = None) -> None:
         self.error = error
         self.optimization_id = optimization_id
+        #: The cause serve names for the provider status behind the failure, or None.
+        self.cause = cause
         detail = error or "no structured error returned by the server"
+        if cause:
+            detail += f". {cause}"
         if optimization_id:
             msg = f"Optimization {optimization_id} failed: {detail}"
         else:
@@ -1217,6 +1224,16 @@ def _run_optimization(
     )
 
 
+def _report_failed_calls(optimization_id: str, answer: dict[str, Any] | None) -> None:
+    """Tell the caller which of the run's model calls a provider refused or failed.
+
+    A program that catches a provider's error and goes on completes with nothing else to
+    say why its scores are low, so the lines go to stderr whatever the run's status.
+    """
+    for line in provider_failures.failed_call_lines(answer):
+        print(f"optimize: optimization {optimization_id}: {line}", file=sys.stderr)
+
+
 def _report_accepted(optimization_id: str) -> None:
     """Tell the caller the run's id, and the command that watches it, once serve holds its bundle.
 
@@ -2106,13 +2123,20 @@ def _poll_until_terminal(
         status = status_data.get("status")
         last_status = status
         if status == "completed":
+            _report_failed_calls(optimization_id, status_data)
             return status_data
         if status == "failed":
-            raise OptimizeFailed(status_data.get("error"), optimization_id=optimization_id)
+            _report_failed_calls(optimization_id, status_data)
+            raise OptimizeFailed(
+                status_data.get("error"),
+                optimization_id=optimization_id,
+                cause=provider_failures.cause_message(status_data),
+            )
         if status == "paused":
             # A paused run waits for its user, so polling it until the timeout would only
             # hide what the user has to do.
             detail = status_data.get("pause_detail")
+            _report_failed_calls(optimization_id, detail if isinstance(detail, dict) else None)
             raise OptimizationPaused(
                 optimization_id, status_data.get("pause_reason"), detail if isinstance(detail, dict) else None
             )

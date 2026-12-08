@@ -1,3 +1,4 @@
+use crate::specs_response::parse_options::SpecsResponseParseOptions;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, atomic::AtomicBool};
 use std::time::{Duration, Instant};
@@ -94,7 +95,7 @@ pub(crate) struct StoreHydrationOptions<'a> {
     pub(crate) pending_proofs: PendingBlobProofs<'a>,
     pub(crate) mmap_project_id: MmapProjectId,
     pub(crate) sync_trigger: Option<SpecsSyncTrigger>,
-    pub(crate) preserve_session_update_mode: bool,
+    pub(crate) parse_options: SpecsResponseParseOptions,
     pub(crate) capture_data_store_bytes: bool,
     pub(crate) allow_partial_full_response: bool,
 }
@@ -106,7 +107,7 @@ impl<'a> StoreHydrationOptions<'a> {
             pending_proofs: PendingBlobProofs::default(),
             mmap_project_id,
             sync_trigger: None,
-            preserve_session_update_mode: false,
+            parse_options: SpecsResponseParseOptions::default(),
             capture_data_store_bytes: false,
             allow_partial_full_response: false,
         }
@@ -117,8 +118,8 @@ impl<'a> StoreHydrationOptions<'a> {
         self
     }
 
-    pub(crate) fn with_session_update_mode(mut self, preserve: bool) -> Self {
-        self.preserve_session_update_mode = preserve;
+    pub(crate) fn with_parse_options(mut self, options: SpecsResponseParseOptions) -> Self {
+        self.parse_options = options;
         self
     }
 

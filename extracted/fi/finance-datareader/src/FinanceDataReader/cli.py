@@ -30,10 +30,6 @@ def cmd_price(args):
     from FinanceDataReader import DataReader
 
     df = DataReader(args.symbol, start=args.start, end=args.end)
-    if args.head:
-        df = df.head(args.head)
-    if args.tail:
-        df = df.tail(args.tail)
     print(_format_output(df, args.format))
 
 
@@ -42,10 +38,6 @@ def cmd_snap(args):
     from FinanceDataReader import SnapDataReader
 
     df = SnapDataReader(args.ticker)
-    if args.head:
-        df = df.head(args.head)
-    if args.tail:
-        df = df.tail(args.tail)
     print(_format_output(df, args.format))
 
 
@@ -54,10 +46,6 @@ def cmd_listing(args):
     from FinanceDataReader.data import StockListing
 
     df = StockListing(args.market)
-    if args.head:
-        df = df.head(args.head)
-    if args.tail:
-        df = df.tail(args.tail)
     print(_format_output(df, args.format))
 
 
@@ -93,12 +81,10 @@ def main(argv=None):
     p_price.add_argument("-s", "--start", default=None, help="Start date (e.g. 2024-01-01)")
     p_price.add_argument("-e", "--end", default=None, help="End date (e.g. 2024-12-31)")
     p_price.add_argument(
-        "-f", "--format", default="markdown",
+        "-f", "--format", default="table",
         choices=["table", "csv", "json", "markdown"],
-        help="Output format (default: markdown)",
+        help="Output format (default: table)",
     )
-    p_price.add_argument("--head", type=int, help="Show first N rows")
-    p_price.add_argument("--tail", type=int, help="Show last N rows")
     p_price.set_defaults(func=cmd_price)
 
     # ── snap ───────────────────────────────────────────────────
@@ -109,19 +95,17 @@ def main(argv=None):
             "Fetch snapshot data.\n"
             "Examples:\n"
             "  fdr snap KRX/INDEX/LIST\n"
-            "  fdr snap NAVER/STOCK/005930/FINSTATE\n"
+            "  fdr snap NAVER/FINSTATE/005930\n"
             "  fdr snap ECOS/KEYSTAT/LIST\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_snap.add_argument("ticker", help="Snapshot ticker path (e.g. KRX/INDEX/LIST)")
     p_snap.add_argument(
-        "-f", "--format", default="markdown",
+        "-f", "--format", default="table",
         choices=["table", "csv", "json", "markdown"],
-        help="Output format (default: markdown)",
+        help="Output format (default: table)",
     )
-    p_snap.add_argument("--head", type=int, help="Show first N rows")
-    p_snap.add_argument("--tail", type=int, help="Show last N rows")
     p_snap.set_defaults(func=cmd_snap)
 
     # ── listing ────────────────────────────────────────────────
@@ -144,12 +128,10 @@ def main(argv=None):
         help="Market code (KRX, KOSPI, KOSDAQ, NASDAQ, NYSE, S&P500, ETF/KR, ...)",
     )
     p_listing.add_argument(
-        "-f", "--format", default="markdown",
+        "-f", "--format", default="table",
         choices=["table", "csv", "json", "markdown"],
-        help="Output format (default: markdown)",
+        help="Output format (default: table)",
     )
-    p_listing.add_argument("--head", type=int, help="Show first N rows")
-    p_listing.add_argument("--tail", type=int, help="Show last N rows")
     p_listing.set_defaults(func=cmd_listing)
 
 

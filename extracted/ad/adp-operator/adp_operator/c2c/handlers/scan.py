@@ -33,8 +33,15 @@ def collect_scan(
 
     operators = []
     errors = []
-    scan_handler = vars(executor).get("scan") if executor is not None else None
-    if callable(scan_handler):
+    local_executors = (
+        executor.executors() if executor is not None
+        and callable(getattr(executor, "executors", None))
+        else (executor,) if executor is not None else ()
+    )
+    for candidate in local_executors:
+        scan_handler = vars(candidate).get("scan")
+        if not callable(scan_handler):
+            continue
         try:
             operators.extend(scan_handler())
         except Exception as error:

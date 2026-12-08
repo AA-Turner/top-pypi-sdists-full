@@ -7,6 +7,7 @@ from ..models.update_app_json_body_execution_mode import UpdateAppJsonBodyExecut
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.update_app_json_body_icon import UpdateAppJsonBodyIcon
     from ..models.update_app_json_body_policy import UpdateAppJsonBodyPolicy
 
 
@@ -31,6 +32,7 @@ class UpdateAppJsonBody:
         preserve_on_behalf_of (Union[Unset, bool]): When true and the caller is a member of the 'wm_deployers' group,
             preserves the original on_behalf_of value in the policy instead of overwriting it.
         labels (Union[Unset, List[str]]):
+        icon (Union[Unset, None, UpdateAppJsonBodyIcon]): Absent keeps the icon; null removes it.
         skip_draft_deletion (Union[Unset, bool]): When true (set by the CLI / git sync), deploying this app does not
             delete an existing user draft at the same path.
         allow_kind_change (Union[Unset, bool]): When true, this deploy may switch the app between low-code and raw.
@@ -46,6 +48,7 @@ class UpdateAppJsonBody:
     custom_path: Union[Unset, str] = UNSET
     preserve_on_behalf_of: Union[Unset, bool] = UNSET
     labels: Union[Unset, List[str]] = UNSET
+    icon: Union[Unset, None, "UpdateAppJsonBodyIcon"] = UNSET
     skip_draft_deletion: Union[Unset, bool] = UNSET
     allow_kind_change: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -68,6 +71,10 @@ class UpdateAppJsonBody:
         labels: Union[Unset, List[str]] = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels
+
+        icon: Union[Unset, None, Dict[str, Any]] = UNSET
+        if not isinstance(self.icon, Unset):
+            icon = self.icon.to_dict() if self.icon else None
 
         skip_draft_deletion = self.skip_draft_deletion
         allow_kind_change = self.allow_kind_change
@@ -93,6 +100,8 @@ class UpdateAppJsonBody:
             field_dict["preserve_on_behalf_of"] = preserve_on_behalf_of
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if icon is not UNSET:
+            field_dict["icon"] = icon
         if skip_draft_deletion is not UNSET:
             field_dict["skip_draft_deletion"] = skip_draft_deletion
         if allow_kind_change is not UNSET:
@@ -102,6 +111,7 @@ class UpdateAppJsonBody:
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.update_app_json_body_icon import UpdateAppJsonBodyIcon
         from ..models.update_app_json_body_policy import UpdateAppJsonBodyPolicy
 
         d = src_dict.copy()
@@ -133,6 +143,15 @@ class UpdateAppJsonBody:
 
         labels = cast(List[str], d.pop("labels", UNSET))
 
+        _icon = d.pop("icon", UNSET)
+        icon: Union[Unset, None, UpdateAppJsonBodyIcon]
+        if _icon is None:
+            icon = None
+        elif isinstance(_icon, Unset):
+            icon = UNSET
+        else:
+            icon = UpdateAppJsonBodyIcon.from_dict(_icon)
+
         skip_draft_deletion = d.pop("skip_draft_deletion", UNSET)
 
         allow_kind_change = d.pop("allow_kind_change", UNSET)
@@ -147,6 +166,7 @@ class UpdateAppJsonBody:
             custom_path=custom_path,
             preserve_on_behalf_of=preserve_on_behalf_of,
             labels=labels,
+            icon=icon,
             skip_draft_deletion=skip_draft_deletion,
             allow_kind_change=allow_kind_change,
         )

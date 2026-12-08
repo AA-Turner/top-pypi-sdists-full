@@ -5,12 +5,15 @@ import http.server
 import logging
 import pathlib
 import pickle
+import socket
 import subprocess
 import sys
 import threading
 import time
 import weakref
 from collections.abc import Iterator
+from typing import Any
+from unittest.mock import MagicMock
 
 import psutil
 import pytest
@@ -22,7 +25,10 @@ from tests.conftest import CreateBrowser
 from tests.sample_data import sample_file
 from zendriver import cdp
 from zendriver.core import util
-from zendriver.core.connection import ProtocolException
+from zendriver.core.browser import HTTPApi
+from zendriver.core.connection import ProtocolException, _get_connect_address
+
+logger = logging.getLogger(__name__)
 
 # these tests exercise the browser lifecycle (e.g. stopping it)
 pytestmark = pytest.mark.fresh_browser
@@ -64,7 +70,7 @@ async def test_process_stderr_keeps_end_of_large_output_without_blocking() -> No
     )
     process = start_python_process(script)
     assert process.stderr is not None
-    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    stderr = util._ProcessStderr(process.stderr, logger)
     try:
         returncode = await asyncio.to_thread(process.wait, 5)
         captured = await stderr.get_text(timeout=5)
@@ -88,7 +94,7 @@ async def test_process_stderr_returns_output_from_running_process() -> None:
     )
     process = start_python_process(script)
     assert process.stderr is not None
-    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    stderr = util._ProcessStderr(process.stderr, logger)
     try:
         text = ""
         for _ in range(50):
@@ -111,11 +117,10 @@ async def test_process_stderr_logs_each_line_at_debug_after_buffering_stops(
         "time.sleep(0.05); "
         "sys.stderr.write('warning\\n'); sys.stderr.flush()"
     )
-    output_logger = logging.getLogger(__name__)
     with caplog.at_level("DEBUG", logger=__name__):
         process = start_python_process(script)
         assert process.stderr is not None
-        stderr = util._ProcessStderr(process.stderr, output_logger)
+        stderr = util._ProcessStderr(process.stderr, logger)
         stderr.stop_buffering()
         try:
             returncode = await asyncio.to_thread(process.wait, 5)
@@ -513,6 +518,35 @@ async def test_pending_commands_fail_when_connection_is_closed(
         process.resume()
 
 
+async def test_send_timeout_when_browser_does_not_respond(
+    browser: zd.Browser,
+) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    assert browser.connection is not None
+    assert browser._process_pid is not None
+
+    browser_pending = set(browser.connection.mapper)
+    tab_pending = set(tab.mapper)
+    process = Process(browser._process_pid)
+    process.suspend()
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await browser.connection.send(cdp.browser.get_version(), timeout=0.5)
+        with pytest.raises(asyncio.TimeoutError):
+            await tab.send(cdp.page.get_frame_tree(), timeout=0.5)
+        assert set(browser.connection.mapper) <= browser_pending
+        assert set(tab.mapper) <= tab_pending
+    finally:
+        process.resume()
+
+    _, product, *_ = await asyncio.wait_for(
+        browser.connection.send(cdp.browser.get_version()), timeout=10
+    )
+    frame_tree = await asyncio.wait_for(tab.send(cdp.page.get_frame_tree()), timeout=10)
+    assert product
+    assert frame_tree.frame.url == sample_file("groceries.html")
+
+
 async def test_get_tab_matches_url_and_title(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
     await tab.wait_for_ready_state("complete")
@@ -566,7 +600,7 @@ def navigation_edge_case_url() -> Iterator[str]:
             self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:
-            pass
+            logger.debug(format, *args)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -748,3 +782,108 @@ async def test_browser_get_same_document_navigation_updates_url(
     )
 
     assert tab.url == f"{navigation_edge_case_url}/page#section"
+
+
+@pytest.mark.parametrize(
+    "host, expected",
+    [
+        ("127.0.0.1", True),
+        ("::1", True),
+        ("192.168.1.10", True),
+        ("localhost", True),
+        ("LOCALHOST.", True),
+        ("chrome.localhost", True),
+        ("host.docker.internal", False),
+        ("chrome", False),
+        ("notlocalhost", False),
+    ],
+)
+def test_is_ip_or_localhost(host: str, expected: bool) -> None:
+    assert util.is_ip_or_localhost(host) is expected
+
+
+@pytest.mark.parametrize(
+    "reported_url",
+    [
+        "ws://localhost/devtools/browser/abc",
+        "ws://127.0.0.1:9222/devtools/browser/abc",
+        "ws://host.docker.internal:9222/devtools/browser/abc",
+    ],
+)
+async def test_websocket_url_uses_configured_host_and_port(reported_url: str) -> None:
+    browser = zd.Browser(zd.Config(host="host.docker.internal", port=9222))
+    browser.info = zd.ContraDict({"webSocketDebuggerUrl": reported_url}, silent=True)
+
+    assert (
+        browser.websocket_url == "ws://host.docker.internal:9222/devtools/browser/abc"
+    )
+
+
+@pytest.mark.parametrize(
+    "host, expected_host_header",
+    [
+        ("127.0.0.1", "127.0.0.1:9222"),
+        ("localhost", "localhost:9222"),
+        ("host.docker.internal", "localhost:9222"),
+    ],
+)
+async def test_http_api_sends_host_header_accepted_by_chrome(
+    mocker: MockerFixture, host: str, expected_host_header: str
+) -> None:
+    urlopen = mocker.patch(
+        "urllib.request.urlopen",
+        return_value=MagicMock(read=MagicMock(return_value=b"{}")),
+    )
+
+    await HTTPApi((host, 9222)).get("version")
+
+    request = urlopen.call_args.args[0]
+    assert request.full_url == f"http://{host}:9222/json/version"
+    assert (request.get_header("Host") or request.host) == expected_host_header
+
+
+@pytest.mark.parametrize(
+    "websocket_url, expected",
+    [
+        (
+            "ws://127.0.0.1:9222/devtools/browser/abc",
+            ("ws://127.0.0.1:9222/devtools/browser/abc", {}),
+        ),
+        (
+            "ws://localhost:9222/devtools/page/abc",
+            ("ws://localhost:9222/devtools/page/abc", {}),
+        ),
+        (
+            "ws://host.docker.internal:9222/devtools/browser/abc",
+            (
+                "ws://localhost:9222/devtools/browser/abc",
+                {"host": "host.docker.internal", "port": 9222},
+            ),
+        ),
+    ],
+)
+def test_get_connect_address(
+    websocket_url: str, expected: tuple[str, dict[str, Any]]
+) -> None:
+    assert _get_connect_address(websocket_url) == expected
+
+
+async def test_start_connects_to_existing_browser_by_host_name(
+    browser: zd.Browser, mocker: MockerFixture
+) -> None:
+    getaddrinfo = socket.getaddrinfo
+
+    def resolve_test_host(host: str, *args: Any, **kwargs: Any) -> Any:
+        return getaddrinfo(
+            "127.0.0.1" if host == "devtools.test" else host, *args, **kwargs
+        )
+
+    mocker.patch("socket.getaddrinfo", side_effect=resolve_test_host)
+    port = browser.config.port
+    remote = await zd.start(zd.Config(host="devtools.test", port=port))
+
+    assert remote.websocket_url.startswith(f"ws://devtools.test:{port}/devtools/")
+    tab = await remote.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
+    assert await tab.evaluate("document.title") == "Grocery List"
+    await remote.stop()

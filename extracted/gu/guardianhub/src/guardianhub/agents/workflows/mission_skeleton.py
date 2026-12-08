@@ -107,24 +107,24 @@ class SpecialistMissionWorkflow:
         self.active_category: str = "GENERAL_RECON"
         self.active_profile: str = "default"
 
-        # =====================================================================
-        # 🔍 TEMPORAL QUERIES
-        # =====================================================================
+    # =====================================================================
+    # 🔍 TEMPORAL QUERIES (class level: defined inside __init__ they were never registered)
+    # =====================================================================
 
-        @workflow.query(name="get_current_gates")
-        def get_current_gates(self) -> List[Dict[str, Any]]:
-            """Allows external HTTP services to inspect ordered gate states."""
-            return self.gate_statuses
+    @workflow.query(name="get_current_gates")
+    def get_current_gates(self) -> List[Dict[str, Any]]:
+        """Allows external HTTP services to inspect ordered gate states."""
+        return self.gate_statuses
 
-        @workflow.query(name="all_gates_cleared")
-        def all_gates_cleared(self) -> bool:
-            """Returns True if all required gates are strictly in 'APPROVED' state."""
-            return all(item.get("status") == "APPROVED" for item in self.gate_statuses)
+    @workflow.query(name="all_gates_cleared")
+    def all_gates_cleared(self) -> bool:
+        """Returns True if all required gates are strictly in 'APPROVED' state."""
+        return all(item.get("status") == "APPROVED" for item in self.gate_statuses)
 
-        @workflow.query(name="find_all_blocking_gates")
-        def find_all_blocking_gates(self) -> List[Dict[str, Any]]:
-            """Returns a list of all gate items currently blocking (status != APPROVED)."""
-            return [item for item in self.gate_statuses if item.get("status") != "APPROVED"]
+    @workflow.query(name="find_all_blocking_gates")
+    def find_all_blocking_gates(self) -> List[Dict[str, Any]]:
+        """Returns a list of all gate items currently blocking (status != APPROVED)."""
+        return [item for item in self.gate_statuses if item.get("status") != "APPROVED"]
 
     # =====================================================================
     # ⚡ SIGNAL HANDLER
@@ -179,6 +179,13 @@ class SpecialistMissionWorkflow:
             # Match gate name and optional actor
             if item.get("gateway") == gate and item.get("status") != "APPROVED":
                 gateway_actor = item.get("actor")
+                if item.get("actor_expression") and actor and not payload.get("approval_checked"):
+                    # A gate cleared by role (the gateway's runtime expression) takes a person's approval only from
+                    # consent-management's clearance, which checked that person against the expression
+                    workflow.logger.warn(
+                        f"🛑 [GATE UPDATE SIGNAL] {actor} cannot clear {gate} here: it needs "
+                        f"{item.get('actor_expression')}, checked by consent-management's gateway clearance")
+                    break
                 if actor and gateway_actor != actor:
                     workflow.logger.warn(f"[GATE UPDATE SIGNAL] Could not clear gateway , Please amke sure you are trying from autrherized user \n"
                                          f"For current gate - {gate},{actor} is not autherized user \n"

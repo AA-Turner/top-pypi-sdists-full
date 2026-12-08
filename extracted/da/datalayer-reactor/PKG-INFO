@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: datalayer_reactor
-Version: 1.5.1
+Version: 1.5.2
 Summary: FastAPI + pluggy extension reactor for modular SaaS applications
 License: BSD-3-Clause
 License-File: LICENSE
@@ -8,6 +8,7 @@ Requires-Python: >=3.10
 Requires-Dist: fastapi>=0.115.0
 Requires-Dist: pluggy>=1.5.0
 Requires-Dist: pydantic>=2.8.0
+Requires-Dist: rich>=13.0.0
 Requires-Dist: typer>=0.12.0
 Requires-Dist: uvicorn>=0.30.0
 Provides-Extra: agui
@@ -17,6 +18,7 @@ Requires-Dist: ag-ui-protocol>=0.1.10; extra == 'dev'
 Requires-Dist: hatch-nodejs-version>=0.3.2; extra == 'dev'
 Requires-Dist: hatchling>=1.21; extra == 'dev'
 Requires-Dist: httpx>=0.27.0; extra == 'dev'
+Requires-Dist: prompt-toolkit>=3.0.0; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.24.0; extra == 'dev'
 Requires-Dist: pytest>=8.3.0; extra == 'dev'
 Provides-Extra: repl

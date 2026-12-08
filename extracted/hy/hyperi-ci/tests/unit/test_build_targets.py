@@ -14,6 +14,7 @@ from hyperi_ci.build_targets import (
     ci_targets,
     declared_targets,
     os_legs,
+    os_targets,
     os_test_runners,
     read_rust_targets,
     unbuilt_targets,
@@ -71,6 +72,9 @@ _MAC_ARM = "aarch64-apple-darwin"
 _MAC_INTEL = "x86_64-apple-darwin"
 
 
+_LABELS = {"windows-x64": "ns-win", "macos-arm64": "ns-mac", "macos-x64": "ns-mac"}
+
+
 @pytest.mark.parametrize(
     ("targets", "legs", "unbuilt"),
     [
@@ -78,14 +82,14 @@ _MAC_INTEL = "x86_64-apple-darwin"
         ([_AMD64, _ARM64], [], []),
         (
             [_WINDOWS, _AMD64, _WINDOWS],
-            [(_WINDOWS, "windows-2025", "windows-amd64")],
+            [(_WINDOWS, "ns-win", "windows-amd64")],
             [],
         ),
         (
             [_MAC_ARM, _MAC_INTEL],
             [
-                (_MAC_ARM, "macos-26", "darwin-arm64"),
-                (_MAC_INTEL, "macos-26-intel", "darwin-amd64"),
+                (_MAC_ARM, "ns-mac", "darwin-arm64"),
+                (_MAC_INTEL, "ns-mac", "darwin-amd64"),
             ],
             [],
         ),
@@ -100,77 +104,19 @@ def test_os_legs_cover_windows_and_macos_only(
     targets: list[str], legs: list[tuple[str, str, str]], unbuilt: list[str]
 ) -> None:
     expected = [{"target": t, "runner": r, "os_arch": o} for t, r, o in legs]
-    assert os_legs(targets) == expected
+    assert os_targets(targets) == [leg[0] for leg in legs]
+    assert os_legs(targets, _LABELS) == expected
     assert unbuilt_targets(targets) == unbuilt
 
 
-@pytest.mark.parametrize(
-    ("override", "runner"),
-    [
-        ("", "windows-2025"),
-        ("self-hosted-windows", "self-hosted-windows"),
-        (" ", "windows-2025"),
-    ],
-)
-def test_windows_runner_override_moves_only_the_windows_leg(
-    override: str, runner: str
-) -> None:
-    legs = os_legs([_WINDOWS, _MAC_ARM], override.strip())
-    assert [leg["runner"] for leg in legs] == [runner, "macos-26"]
+def test_a_target_with_no_resolved_label_fails() -> None:
+    with pytest.raises(KeyError, match="windows-x64"):
+        os_legs([_WINDOWS], {"macos-arm64": "ns-mac"})
 
 
-_LEGS = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], "self-hosted-windows")
-
-
-@pytest.mark.parametrize(
-    ("private", "event", "ref", "runners"),
-    [
-        (True, "pull_request", "refs/pull/7/merge", ["self-hosted-windows"]),
-        (True, "push", "refs/heads/feature", ["self-hosted-windows"]),
-        (
-            True,
-            "push",
-            "refs/heads/main",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
-        ),
-        (
-            True,
-            "merge_group",
-            "refs/heads/gh-readonly-queue/main/x",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
-        ),
-        (
-            True,
-            "schedule",
-            "refs/heads/main",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
-        ),
-        (
-            True,
-            "workflow_dispatch",
-            "refs/heads/feature",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
-        ),
-        (
-            False,
-            "pull_request",
-            "refs/pull/7/merge",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
-        ),
-    ],
-)
-def test_hosted_os_test_legs_skip_per_commit_runs_on_a_private_repo(
-    private: bool, event: str, ref: str, runners: list[str]
-) -> None:
-    assert os_test_runners(_LEGS, private=private, event=event, ref=ref) == runners
-
-
-@pytest.mark.parametrize(
-    "label", ["windows-latest", "windows-2025", "macos-latest", "macos-15"]
-)
-def test_every_hosted_label_skips_a_private_pull_request(label: str) -> None:
-    legs = [{"target": _WINDOWS, "runner": label, "os_arch": "x"}]
-    assert os_test_runners(legs, private=True, event="pull_request", ref="") == []
+def test_two_targets_on_one_runner_get_one_test_leg() -> None:
+    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], _LABELS)
+    assert os_test_runners(legs) == ["ns-win", "ns-mac"]
 
 
 class TestReadRustTargets:

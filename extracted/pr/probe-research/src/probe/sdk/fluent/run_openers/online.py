@@ -1,6 +1,7 @@
 """Open or attach the run through the client and bind it, falling back offline when PROBE_INIT_FALLBACK=offline and the API failed."""
 
 from __future__ import annotations
+import os
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -84,6 +85,19 @@ def _open_and_bind(
 
                     mark_run_opened_during(fallback, in_flight=caller_in_flight)
                 return fallback
+        elif _should_defer_create(exc, client):
+            deferred = _defer_create(
+                kw,
+                client,
+                reinit_mode=reinit_mode,
+                capture={"capture_reads": capture_reads, "capture_outputs": capture_outputs, "ignore": ignore},
+            )
+            if deferred is not None:
+                if caller_in_flight is not None:
+                    from ...diagnostics import mark_run_opened_during
+
+                    mark_run_opened_during(deferred, in_flight=caller_in_flight)
+                return deferred
         raise
     binding = _Binding(run=run, close_client=owned, attached=attached)
     _bind_new(binding, reinit_mode)
@@ -145,6 +159,35 @@ def _falls_back_offline(exc: BaseException) -> bool:
     if not fallback_enabled() or env_run_id():
         return False
     return isinstance(exc, (errors.TransportError, errors.ServerError))
+
+
+def _should_defer_create(exc: BaseException, client: Any) -> bool:
+    """Whether init opens the run DEFERRED (outbox T9.8): Probe did not answer the create within init's budget,
+    by D1's rule (unreachable, a 5xx, 408 or 429; a create is replay-safe by its 0268 key). Never a refusal, never
+    a join (PROBE_RUN_ID names a run only the server has), never under `PROBE_INIT_FALLBACK=offline`."""
+    from ...settings.settings import env_run_id
+    from ...delivery.offline.offline import fallback_enabled
+    from ...delivery.offline.deferred import is_deferrable
+
+    if fallback_enabled() or env_run_id() or os.environ.get("PROBE_RUN_ID", "").strip():
+        return False
+    return is_deferrable(exc, client)
+
+
+def _defer_create(kw: dict, client: "Client", *, reinit_mode: str, capture: dict) -> "Run | None":
+    """Open the run init could not create, in the outbox, for its drain to create once Probe answers. None (init
+    raises its own failure) when the create LANDED (a second run would be wrong) or the run cannot wait for Probe
+    (an `on_conflict` only the server settles, an argument a queued create cannot carry)."""
+    from ....foundation.safe_warn import safe_warn
+
+    sent_create = getattr(client, "_last_run_create", None)
+    try:
+        return _init_offline(
+            kw, sent=sent_create, reinit_mode=reinit_mode, capture=capture, deferred_client=client
+        )
+    except errors.ValidationError as why:
+        safe_warn.warn(f"probe: Probe could not be reached and this run cannot wait for it ({why}); raising the failure")
+        return None
 
 
 def _fall_back_offline(

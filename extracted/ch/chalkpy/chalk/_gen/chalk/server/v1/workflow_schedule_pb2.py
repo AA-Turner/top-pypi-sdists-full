@@ -15,6 +15,7 @@ _sym_db = _symbol_database.Default()
 
 from chalk._gen.chalk.auth.v1 import audit_pb2 as chalk_dot_auth_dot_v1_dot_audit__pb2
 from chalk._gen.chalk.auth.v1 import permissions_pb2 as chalk_dot_auth_dot_v1_dot_permissions__pb2
+from chalk._gen.chalk.utils.v1 import filter_pb2 as chalk_dot_utils_dot_v1_dot_filter__pb2
 from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 from google.protobuf import field_mask_pb2 as google_dot_protobuf_dot_field__mask__pb2
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
@@ -22,7 +23,7 @@ from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__
 
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n\'chalk/server/v1/workflow_schedule.proto\x12\x0f\x63halk.server.v1\x1a\x19\x63halk/auth/v1/audit.proto\x1a\x1f\x63halk/auth/v1/permissions.proto\x1a\x1egoogle/protobuf/duration.proto\x1a google/protobuf/field_mask.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto"\xe9\x01\n\x16WorkflowInvocationSpec\x12#\n\rworkflow_name\x18\x01 \x01(\tR\x0cworkflowName\x12"\n\ntask_queue\x18\x02 \x01(\tH\x00R\ttaskQueue\x88\x01\x01\x12/\n\x06inputs\x18\x03 \x01(\x0b\x32\x17.google.protobuf.StructR\x06inputs\x12\x46\n\x11\x65xecution_timeout\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationR\x10\x65xecutionTimeoutB\r\n\x0b_task_queue"\x96\x02\n\x14WorkflowScheduleSpec\x12\x43\n\x08workflow\x18\x01 \x01(\x0b\x32\'.chalk.server.v1.WorkflowInvocationSpecR\x08workflow\x12\x1a\n\x08schedule\x18\x02 \x01(\tR\x08schedule\x12U\n\x0eoverlap_policy\x18\x03 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleOverlapPolicyR\roverlapPolicy\x12\x46\n\x06status\x18\x04 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusR\x06status"\x96\x03\n\x10WorkflowSchedule\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x39\n\x04spec\x18\x04 \x01(\x0b\x32%.chalk.server.v1.WorkflowScheduleSpecR\x04spec\x12\x1d\n\ncreated_by\x18\x05 \x01(\tR\tcreatedBy\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x39\n\nupdated_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x39\n\ndeleted_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tdeletedAt\x12"\n\ndeleted_by\x18\t \x01(\tH\x00R\tdeletedBy\x88\x01\x01\x42\r\n\x0b_deleted_by"~\n\x1aWorkflowExecutionReference\x12\x1f\n\x0bworkflow_id\x18\x01 \x01(\tR\nworkflowId\x12+\n\x0fworkflow_run_id\x18\x02 \x01(\tH\x00R\rworkflowRunId\x88\x01\x01\x42\x12\n\x10_workflow_run_id"\xa5\x05\n\x13WorkflowScheduleRun\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x30\n\x14workflow_schedule_id\x18\x02 \x01(\tR\x12workflowScheduleId\x12O\n\x0ctrigger_kind\x18\x03 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindR\x0btriggerKind\x12\x42\n\x06status\x18\x04 \x01(\x0e\x32*.chalk.server.v1.WorkflowScheduleRunStatusR\x06status\x12*\n\x0estatus_message\x18\x05 \x01(\tH\x00R\rstatusMessage\x88\x01\x01\x12\'\n\rsource_job_id\x18\x06 \x01(\x03H\x01R\x0bsourceJobId\x88\x01\x01\x12=\n\x0ctriggered_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x0btriggeredAt\x12I\n\texecution\x18\x08 \x01(\x0b\x32+.chalk.server.v1.WorkflowExecutionReferenceR\texecution\x12\x39\n\ncreated_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x39\n\nupdated_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tupdatedAt\x12=\n\x0c\x63ompleted_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x0b\x63ompletedAtB\x11\n\x0f_status_messageB\x10\n\x0e_source_job_id"\x90\x01\n\x1d\x43reateWorkflowScheduleRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12 \n\x0b\x64\x65scription\x18\x02 \x01(\tR\x0b\x64\x65scription\x12\x39\n\x04spec\x18\x03 \x01(\x0b\x32%.chalk.server.v1.WorkflowScheduleSpecR\x04spec"_\n\x1e\x43reateWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule",\n\x1aGetWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id"\\\n\x1bGetWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule"\xd2\x02\n\x1cListWorkflowSchedulesFilters\x12"\n\ntask_queue\x18\x01 \x01(\tH\x00R\ttaskQueue\x88\x01\x01\x12K\n\x06status\x18\x02 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusH\x01R\x06status\x88\x01\x01\x12T\n\x0ctrigger_kind\x18\x03 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindH\x02R\x0btriggerKind\x88\x01\x01\x12,\n\x0finclude_deleted\x18\x04 \x01(\x08H\x03R\x0eincludeDeleted\x88\x01\x01\x42\r\n\x0b_task_queueB\t\n\x07_statusB\x0f\n\r_trigger_kindB\x12\n\x10_include_deleted"\xb4\x01\n\x1cListWorkflowSchedulesRequest\x12G\n\x07\x66ilters\x18\x01 \x01(\x0b\x32-.chalk.server.v1.ListWorkflowSchedulesFiltersR\x07\x66ilters\x12\x1b\n\x06\x63ursor\x18\x02 \x01(\tH\x00R\x06\x63ursor\x88\x01\x01\x12\x19\n\x05limit\x18\x03 \x01(\x05H\x01R\x05limit\x88\x01\x01\x42\t\n\x07_cursorB\x08\n\x06_limit"\x96\x01\n\x1dListWorkflowSchedulesResponse\x12?\n\tschedules\x18\x01 \x03(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\tschedules\x12$\n\x0bnext_cursor\x18\x02 \x01(\tH\x00R\nnextCursor\x88\x01\x01\x42\x0e\n\x0c_next_cursor"\x8b\x02\n!UpdateWorkflowInvocationOperation\x12(\n\rworkflow_name\x18\x01 \x01(\tH\x00R\x0cworkflowName\x88\x01\x01\x12"\n\ntask_queue\x18\x02 \x01(\tH\x01R\ttaskQueue\x88\x01\x01\x12/\n\x06inputs\x18\x03 \x01(\x0b\x32\x17.google.protobuf.StructR\x06inputs\x12\x46\n\x11\x65xecution_timeout\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationR\x10\x65xecutionTimeoutB\x10\n\x0e_workflow_nameB\r\n\x0b_task_queue"\xea\x02\n#UpdateWorkflowScheduleSpecOperation\x12N\n\x08workflow\x18\x01 \x01(\x0b\x32\x32.chalk.server.v1.UpdateWorkflowInvocationOperationR\x08workflow\x12\x1f\n\x08schedule\x18\x02 \x01(\tH\x00R\x08schedule\x88\x01\x01\x12Z\n\x0eoverlap_policy\x18\x03 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleOverlapPolicyH\x01R\roverlapPolicy\x88\x01\x01\x12K\n\x06status\x18\x04 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusH\x02R\x06status\x88\x01\x01\x42\x0b\n\t_scheduleB\x11\n\x0f_overlap_policyB\t\n\x07_status"\xc4\x01\n\x1fUpdateWorkflowScheduleOperation\x12\x17\n\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12%\n\x0b\x64\x65scription\x18\x02 \x01(\tH\x01R\x0b\x64\x65scription\x88\x01\x01\x12H\n\x04spec\x18\x03 \x01(\x0b\x32\x34.chalk.server.v1.UpdateWorkflowScheduleSpecOperationR\x04specB\x07\n\x05_nameB\x0e\n\x0c_description"\xb6\x01\n\x1dUpdateWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12H\n\x06update\x18\x02 \x01(\x0b\x32\x30.chalk.server.v1.UpdateWorkflowScheduleOperationR\x06update\x12;\n\x0bupdate_mask\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.FieldMaskR\nupdateMask"_\n\x1eUpdateWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule"/\n\x1d\x44\x65leteWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id" \n\x1e\x44\x65leteWorkflowScheduleResponse"0\n\x1eTriggerWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id"Y\n\x1fTriggerWorkflowScheduleResponse\x12\x36\n\x03run\x18\x01 \x01(\x0b\x32$.chalk.server.v1.WorkflowScheduleRunR\x03run"\xdc\x01\n\x1fListWorkflowScheduleRunsFilters\x12G\n\x06status\x18\x01 \x01(\x0e\x32*.chalk.server.v1.WorkflowScheduleRunStatusH\x00R\x06status\x88\x01\x01\x12T\n\x0ctrigger_kind\x18\x02 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindH\x01R\x0btriggerKind\x88\x01\x01\x42\t\n\x07_statusB\x0f\n\r_trigger_kind"\xec\x01\n\x1fListWorkflowScheduleRunsRequest\x12\x30\n\x14workflow_schedule_id\x18\x01 \x01(\tR\x12workflowScheduleId\x12J\n\x07\x66ilters\x18\x02 \x01(\x0b\x32\x30.chalk.server.v1.ListWorkflowScheduleRunsFiltersR\x07\x66ilters\x12\x1b\n\x06\x63ursor\x18\x03 \x01(\tH\x00R\x06\x63ursor\x88\x01\x01\x12\x19\n\x05limit\x18\x04 \x01(\x05H\x01R\x05limit\x88\x01\x01\x42\t\n\x07_cursorB\x08\n\x06_limit"\x92\x01\n ListWorkflowScheduleRunsResponse\x12\x38\n\x04runs\x18\x01 \x03(\x0b\x32$.chalk.server.v1.WorkflowScheduleRunR\x04runs\x12$\n\x0bnext_cursor\x18\x02 \x01(\tH\x00R\nnextCursor\x88\x01\x01\x42\x0e\n\x0c_next_cursor*\xac\x01\n\x1dWorkflowScheduleOverlapPolicy\x12\x30\n,WORKFLOW_SCHEDULE_OVERLAP_POLICY_UNSPECIFIED\x10\x00\x12)\n%WORKFLOW_SCHEDULE_OVERLAP_POLICY_SKIP\x10\x01\x12.\n*WORKFLOW_SCHEDULE_OVERLAP_POLICY_ALLOW_ALL\x10\x02*\xa8\x01\n\x1dWorkflowScheduleControlStatus\x12\x30\n,WORKFLOW_SCHEDULE_CONTROL_STATUS_UNSPECIFIED\x10\x00\x12)\n%WORKFLOW_SCHEDULE_CONTROL_STATUS_PLAY\x10\x01\x12*\n&WORKFLOW_SCHEDULE_CONTROL_STATUS_PAUSE\x10\x02*\xa6\x01\n\x1bWorkflowScheduleTriggerKind\x12.\n*WORKFLOW_SCHEDULE_TRIGGER_KIND_UNSPECIFIED\x10\x00\x12,\n(WORKFLOW_SCHEDULE_TRIGGER_KIND_SCHEDULED\x10\x01\x12)\n%WORKFLOW_SCHEDULE_TRIGGER_KIND_MANUAL\x10\x02*\xa8\x04\n\x19WorkflowScheduleRunStatus\x12,\n(WORKFLOW_SCHEDULE_RUN_STATUS_UNSPECIFIED\x10\x00\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_SCHEDULED\x10\x01\x12-\n)WORKFLOW_SCHEDULE_RUN_STATUS_INITIALIZING\x10\x02\x12,\n(WORKFLOW_SCHEDULE_RUN_STATUS_INIT_FAILED\x10\x03\x12(\n$WORKFLOW_SCHEDULE_RUN_STATUS_SKIPPED\x10\x04\x12\'\n#WORKFLOW_SCHEDULE_RUN_STATUS_QUEUED\x10\x05\x12(\n$WORKFLOW_SCHEDULE_RUN_STATUS_RUNNING\x10\x06\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_COMPLETED\x10\x07\x12\'\n#WORKFLOW_SCHEDULE_RUN_STATUS_FAILED\x10\x08\x12)\n%WORKFLOW_SCHEDULE_RUN_STATUS_CANCELED\x10\t\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_TIMED_OUT\x10\n\x12+\n\'WORKFLOW_SCHEDULE_RUN_STATUS_TERMINATED\x10\x0b\x32\xd5\x08\n\x17WorkflowScheduleService\x12\xa5\x01\n\x16\x43reateWorkflowSchedule\x12..chalk.server.v1.CreateWorkflowScheduleRequest\x1a/.chalk.server.v1.CreateWorkflowScheduleResponse"*\x80}H\x92}\x01\x0c\x8a\xd3\x0e\x1f\x08\x02\x12\x1b\x43reated a workflow schedule\x12|\n\x13GetWorkflowSchedule\x12+.chalk.server.v1.GetWorkflowScheduleRequest\x1a,.chalk.server.v1.GetWorkflowScheduleResponse"\n\x90\x02\x01\x80}F\x92}\x01\x10\x12\x82\x01\n\x15ListWorkflowSchedules\x12-.chalk.server.v1.ListWorkflowSchedulesRequest\x1a..chalk.server.v1.ListWorkflowSchedulesResponse"\n\x90\x02\x01\x80}F\x92}\x01\x10\x12\xa8\x01\n\x16UpdateWorkflowSchedule\x12..chalk.server.v1.UpdateWorkflowScheduleRequest\x1a/.chalk.server.v1.UpdateWorkflowScheduleResponse"-\x90\x02\x02\x80}H\x92}\x01\x0c\x8a\xd3\x0e\x1f\x08\x02\x12\x1bUpdated a workflow schedule\x12\xa8\x01\n\x16\x44\x65leteWorkflowSchedule\x12..chalk.server.v1.DeleteWorkflowScheduleRequest\x1a/.chalk.server.v1.DeleteWorkflowScheduleResponse"-\x90\x02\x02\x80}H\x92}\x01\x0c\x8a\xd3\x0e\x1f\x08\x02\x12\x1b\x44\x65leted a workflow schedule\x12\xaa\x01\n\x17TriggerWorkflowSchedule\x12/.chalk.server.v1.TriggerWorkflowScheduleRequest\x1a\x30.chalk.server.v1.TriggerWorkflowScheduleResponse",\x80}G\x92}\x01\x0c\x8a\xd3\x0e!\x08\x02\x12\x1dTriggered a workflow schedule\x12\x8b\x01\n\x18ListWorkflowScheduleRuns\x12\x30.chalk.server.v1.ListWorkflowScheduleRunsRequest\x1a\x31.chalk.server.v1.ListWorkflowScheduleRunsResponse"\n\x90\x02\x01\x80}F\x92}\x01\x10\x42\x9e\x01\n\x13\x63om.chalk.server.v1B\x15WorkflowScheduleProtoP\x01Z\x12server/v1;serverv1\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V1\xca\x02\x0f\x43halk\\Server\\V1\xe2\x02\x1b\x43halk\\Server\\V1\\GPBMetadata\xea\x02\x11\x43halk::Server::V1b\x06proto3'
+    b'\n\'chalk/server/v1/workflow_schedule.proto\x12\x0f\x63halk.server.v1\x1a\x19\x63halk/auth/v1/audit.proto\x1a\x1f\x63halk/auth/v1/permissions.proto\x1a\x1b\x63halk/utils/v1/filter.proto\x1a\x1egoogle/protobuf/duration.proto\x1a google/protobuf/field_mask.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto"\xe9\x01\n\x16WorkflowInvocationSpec\x12#\n\rworkflow_name\x18\x01 \x01(\tR\x0cworkflowName\x12"\n\ntask_queue\x18\x02 \x01(\tH\x00R\ttaskQueue\x88\x01\x01\x12/\n\x06inputs\x18\x03 \x01(\x0b\x32\x17.google.protobuf.StructR\x06inputs\x12\x46\n\x11\x65xecution_timeout\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationR\x10\x65xecutionTimeoutB\r\n\x0b_task_queue"\xce\x01\n\x0cScheduledSql\x12\x1c\n\tstatement\x18\x01 \x01(\tR\tstatement\x12*\n\x0eresource_group\x18\x02 \x01(\tH\x00R\rresourceGroup\x88\x01\x01\x12\x1f\n\x0bmax_retries\x18\x03 \x01(\rR\nmaxRetries\x12,\n\x0fpersist_results\x18\x04 \x01(\x08H\x01R\x0epersistResults\x88\x01\x01\x42\x11\n\x0f_resource_groupB\x12\n\x10_persist_results"\xc7\x02\n\x14WorkflowScheduleSpec\x12\x43\n\x08workflow\x18\x01 \x01(\x0b\x32\'.chalk.server.v1.WorkflowInvocationSpecR\x08workflow\x12\x1a\n\x08schedule\x18\x02 \x01(\tR\x08schedule\x12U\n\x0eoverlap_policy\x18\x03 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleOverlapPolicyR\roverlapPolicy\x12\x46\n\x06status\x18\x04 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusR\x06status\x12/\n\x03sql\x18\x05 \x01(\x0b\x32\x1d.chalk.server.v1.ScheduledSqlR\x03sql"\x96\x03\n\x10WorkflowSchedule\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x39\n\x04spec\x18\x04 \x01(\x0b\x32%.chalk.server.v1.WorkflowScheduleSpecR\x04spec\x12\x1d\n\ncreated_by\x18\x05 \x01(\tR\tcreatedBy\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x39\n\nupdated_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x39\n\ndeleted_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tdeletedAt\x12"\n\ndeleted_by\x18\t \x01(\tH\x00R\tdeletedBy\x88\x01\x01\x42\r\n\x0b_deleted_by"~\n\x1aWorkflowExecutionReference\x12\x1f\n\x0bworkflow_id\x18\x01 \x01(\tR\nworkflowId\x12+\n\x0fworkflow_run_id\x18\x02 \x01(\tH\x00R\rworkflowRunId\x88\x01\x01\x42\x12\n\x10_workflow_run_id"\xe9\x05\n\x13WorkflowScheduleRun\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x30\n\x14workflow_schedule_id\x18\x02 \x01(\tR\x12workflowScheduleId\x12O\n\x0ctrigger_kind\x18\x03 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindR\x0btriggerKind\x12\x42\n\x06status\x18\x04 \x01(\x0e\x32*.chalk.server.v1.WorkflowScheduleRunStatusR\x06status\x12*\n\x0estatus_message\x18\x05 \x01(\tH\x00R\rstatusMessage\x88\x01\x01\x12\'\n\rsource_job_id\x18\x06 \x01(\x03H\x01R\x0bsourceJobId\x88\x01\x01\x12=\n\x0ctriggered_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x0btriggeredAt\x12I\n\texecution\x18\x08 \x01(\x0b\x32+.chalk.server.v1.WorkflowExecutionReferenceR\texecution\x12\x39\n\ncreated_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x39\n\nupdated_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tupdatedAt\x12=\n\x0c\x63ompleted_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x0b\x63ompletedAt\x12-\n\x10sql_operation_id\x18\x0c \x01(\tH\x02R\x0esqlOperationId\x88\x01\x01\x42\x11\n\x0f_status_messageB\x10\n\x0e_source_job_idB\x13\n\x11_sql_operation_id"\xe1\x01\n\x1d\x43reateWorkflowScheduleRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12 \n\x0b\x64\x65scription\x18\x02 \x01(\tR\x0b\x64\x65scription\x12\x39\n\x04spec\x18\x03 \x01(\x0b\x32%.chalk.server.v1.WorkflowScheduleSpecR\x04spec\x12O\n\x10sql_job_conflict\x18\x04 \x01(\x0e\x32%.chalk.server.v1.SqlJobCreateConflictR\x0esqlJobConflict"_\n\x1e\x43reateWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule",\n\x1aGetWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id"\\\n\x1bGetWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule"\xd2\x02\n\x1cListWorkflowSchedulesFilters\x12"\n\ntask_queue\x18\x01 \x01(\tH\x00R\ttaskQueue\x88\x01\x01\x12K\n\x06status\x18\x02 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusH\x01R\x06status\x88\x01\x01\x12T\n\x0ctrigger_kind\x18\x03 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindH\x02R\x0btriggerKind\x88\x01\x01\x12,\n\x0finclude_deleted\x18\x04 \x01(\x08H\x03R\x0eincludeDeleted\x88\x01\x01\x42\r\n\x0b_task_queueB\t\n\x07_statusB\x0f\n\r_trigger_kindB\x12\n\x10_include_deleted"\xb4\x01\n\x1cListWorkflowSchedulesRequest\x12G\n\x07\x66ilters\x18\x01 \x01(\x0b\x32-.chalk.server.v1.ListWorkflowSchedulesFiltersR\x07\x66ilters\x12\x1b\n\x06\x63ursor\x18\x02 \x01(\tH\x00R\x06\x63ursor\x88\x01\x01\x12\x19\n\x05limit\x18\x03 \x01(\x05H\x01R\x05limit\x88\x01\x01\x42\t\n\x07_cursorB\x08\n\x06_limit"\x96\x01\n\x1dListWorkflowSchedulesResponse\x12?\n\tschedules\x18\x01 \x03(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\tschedules\x12$\n\x0bnext_cursor\x18\x02 \x01(\tH\x00R\nnextCursor\x88\x01\x01\x42\x0e\n\x0c_next_cursor"\x8b\x02\n!UpdateWorkflowInvocationOperation\x12(\n\rworkflow_name\x18\x01 \x01(\tH\x00R\x0cworkflowName\x88\x01\x01\x12"\n\ntask_queue\x18\x02 \x01(\tH\x01R\ttaskQueue\x88\x01\x01\x12/\n\x06inputs\x18\x03 \x01(\x0b\x32\x17.google.protobuf.StructR\x06inputs\x12\x46\n\x11\x65xecution_timeout\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationR\x10\x65xecutionTimeoutB\x10\n\x0e_workflow_nameB\r\n\x0b_task_queue"\xb4\x03\n#UpdateWorkflowScheduleSpecOperation\x12N\n\x08workflow\x18\x01 \x01(\x0b\x32\x32.chalk.server.v1.UpdateWorkflowInvocationOperationR\x08workflow\x12\x1f\n\x08schedule\x18\x02 \x01(\tH\x00R\x08schedule\x88\x01\x01\x12Z\n\x0eoverlap_policy\x18\x03 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleOverlapPolicyH\x01R\roverlapPolicy\x88\x01\x01\x12K\n\x06status\x18\x04 \x01(\x0e\x32..chalk.server.v1.WorkflowScheduleControlStatusH\x02R\x06status\x88\x01\x01\x12\x31\n\x12sql_resource_group\x18\x05 \x01(\tH\x03R\x10sqlResourceGroup\x88\x01\x01\x42\x0b\n\t_scheduleB\x11\n\x0f_overlap_policyB\t\n\x07_statusB\x15\n\x13_sql_resource_group"\xc4\x01\n\x1fUpdateWorkflowScheduleOperation\x12\x17\n\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12%\n\x0b\x64\x65scription\x18\x02 \x01(\tH\x01R\x0b\x64\x65scription\x88\x01\x01\x12H\n\x04spec\x18\x03 \x01(\x0b\x32\x34.chalk.server.v1.UpdateWorkflowScheduleSpecOperationR\x04specB\x07\n\x05_nameB\x0e\n\x0c_description"\xb6\x01\n\x1dUpdateWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12H\n\x06update\x18\x02 \x01(\x0b\x32\x30.chalk.server.v1.UpdateWorkflowScheduleOperationR\x06update\x12;\n\x0bupdate_mask\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.FieldMaskR\nupdateMask"_\n\x1eUpdateWorkflowScheduleResponse\x12=\n\x08schedule\x18\x01 \x01(\x0b\x32!.chalk.server.v1.WorkflowScheduleR\x08schedule"/\n\x1d\x44\x65leteWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id" \n\x1e\x44\x65leteWorkflowScheduleResponse"0\n\x1eTriggerWorkflowScheduleRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id"Y\n\x1fTriggerWorkflowScheduleResponse\x12\x36\n\x03run\x18\x01 \x01(\x0b\x32$.chalk.server.v1.WorkflowScheduleRunR\x03run"/\n\x1dGetWorkflowScheduleRunRequest\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id"X\n\x1eGetWorkflowScheduleRunResponse\x12\x36\n\x03run\x18\x01 \x01(\x0b\x32$.chalk.server.v1.WorkflowScheduleRunR\x03run"\xdc\x01\n\x1fListWorkflowScheduleRunsFilters\x12G\n\x06status\x18\x01 \x01(\x0e\x32*.chalk.server.v1.WorkflowScheduleRunStatusH\x00R\x06status\x88\x01\x01\x12T\n\x0ctrigger_kind\x18\x02 \x01(\x0e\x32,.chalk.server.v1.WorkflowScheduleTriggerKindH\x01R\x0btriggerKind\x88\x01\x01\x42\t\n\x07_statusB\x0f\n\r_trigger_kind"\xc9\x08\n\x1fListWorkflowScheduleRunsRequest\x12\x30\n\x14workflow_schedule_id\x18\x01 \x01(\tR\x12workflowScheduleId\x12J\n\x07\x66ilters\x18\x02 \x01(\x0b\x32\x30.chalk.server.v1.ListWorkflowScheduleRunsFiltersR\x07\x66ilters\x12\x1b\n\x06\x63ursor\x18\x03 \x01(\tH\x00R\x06\x63ursor\x88\x01\x01\x12\x19\n\x05limit\x18\x04 \x01(\x05H\x01R\x05limit\x88\x01\x01\x12.\n\x13include_sql_history\x18\x05 \x01(\x08R\x11includeSqlHistory\x12\xe3\x01\n\x06\x66ilter\x18\x06 \x01(\tB\xc5\x01\xf2\xa1\'\xc0\x01\ny\n\x06status\x12mRun status. Use uppercase WorkflowScheduleRunStatus names without the protobuf prefix, excluding UNSPECIFIED.\x18\x01\nC\n\x0ctrigger_kind\x12\x31How the run started. Accepts MANUAL or SCHEDULED.\x18\x01H\x02R\x06\x66ilter\x88\x01\x01\x12\xa2\x04\n\x12sql_history_filter\x18\x07 \x01(\tB\xee\x03\xf2\xa1\'\xe9\x03\nN\n\x06status\x12\x42\x44isplayed SQL history status, such as Success, Failed, or Skipped.\x18\x01\nF\n\x06origin\x12:Displayed SQL history origin, such as Scheduled or Manual.\x18\x01\n:\n\x08\x61gent_id\x12,ID of the agent that executed the SQL query.\x18\x01\nA\n\x0eresource_group\x12-Resource group used to execute the SQL query.\x18\x01\nR\n\x06search\x12\x46\x43\x61se-insensitive substring of SQL text, query ID, run ID, or agent ID.\x18\x01\n?\n\x05start\x12\x34Inclusive earliest creation time in RFC 3339 format.\x18\x01\n;\n\x03\x65nd\x12\x32Inclusive latest creation time in RFC 3339 format.\x18\x01H\x03R\x10sqlHistoryFilter\x88\x01\x01\x42\t\n\x07_cursorB\x08\n\x06_limitB\t\n\x07_filterB\x15\n\x13_sql_history_filter"\xea\x03\n\x18ScheduledSqlQuerySummary\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n\nquery_text\x18\x02 \x01(\tR\tqueryText\x12\x16\n\x06status\x18\x03 \x01(\x05R\x06status\x12\x39\n\ncreated_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x1f\n\x08\x64uration\x18\x05 \x01(\x01H\x00R\x08\x64uration\x88\x01\x01\x12\x1e\n\x08\x61gent_id\x18\x06 \x01(\tH\x01R\x07\x61gentId\x88\x01\x01\x12*\n\x0eresource_group\x18\x07 \x01(\tH\x02R\rresourceGroup\x88\x01\x01\x12$\n\x0b\x65xternal_id\x18\x08 \x01(\tH\x03R\nexternalId\x88\x01\x01\x12*\n\x0e\x63orrelation_id\x18\t \x01(\tH\x04R\rcorrelationId\x88\x01\x01\x12*\n\x0equery_metadata\x18\n \x01(\tH\x05R\rqueryMetadata\x88\x01\x01\x42\x0b\n\t_durationB\x0b\n\t_agent_idB\x11\n\x0f_resource_groupB\x0e\n\x0c_external_idB\x11\n\x0f_correlation_idB\x11\n\x0f_query_metadata"\x98\x03\n ListWorkflowScheduleRunsResponse\x12\x38\n\x04runs\x18\x01 \x03(\x0b\x32$.chalk.server.v1.WorkflowScheduleRunR\x04runs\x12$\n\x0bnext_cursor\x18\x02 \x01(\tH\x00R\nnextCursor\x88\x01\x01\x12\x62\n\x0bsql_queries\x18\x03 \x03(\x0b\x32\x41.chalk.server.v1.ListWorkflowScheduleRunsResponse.SqlQueriesEntryR\nsqlQueries\x12\x36\n\x17sql_queries_unavailable\x18\x04 \x01(\x08R\x15sqlQueriesUnavailable\x1ah\n\x0fSqlQueriesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12?\n\x05value\x18\x02 \x01(\x0b\x32).chalk.server.v1.ScheduledSqlQuerySummaryR\x05value:\x02\x38\x01\x42\x0e\n\x0c_next_cursor*\xac\x01\n\x1dWorkflowScheduleOverlapPolicy\x12\x30\n,WORKFLOW_SCHEDULE_OVERLAP_POLICY_UNSPECIFIED\x10\x00\x12)\n%WORKFLOW_SCHEDULE_OVERLAP_POLICY_SKIP\x10\x01\x12.\n*WORKFLOW_SCHEDULE_OVERLAP_POLICY_ALLOW_ALL\x10\x02*\xa8\x01\n\x1dWorkflowScheduleControlStatus\x12\x30\n,WORKFLOW_SCHEDULE_CONTROL_STATUS_UNSPECIFIED\x10\x00\x12)\n%WORKFLOW_SCHEDULE_CONTROL_STATUS_PLAY\x10\x01\x12*\n&WORKFLOW_SCHEDULE_CONTROL_STATUS_PAUSE\x10\x02*\xa6\x01\n\x1bWorkflowScheduleTriggerKind\x12.\n*WORKFLOW_SCHEDULE_TRIGGER_KIND_UNSPECIFIED\x10\x00\x12,\n(WORKFLOW_SCHEDULE_TRIGGER_KIND_SCHEDULED\x10\x01\x12)\n%WORKFLOW_SCHEDULE_TRIGGER_KIND_MANUAL\x10\x02*\xa8\x04\n\x19WorkflowScheduleRunStatus\x12,\n(WORKFLOW_SCHEDULE_RUN_STATUS_UNSPECIFIED\x10\x00\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_SCHEDULED\x10\x01\x12-\n)WORKFLOW_SCHEDULE_RUN_STATUS_INITIALIZING\x10\x02\x12,\n(WORKFLOW_SCHEDULE_RUN_STATUS_INIT_FAILED\x10\x03\x12(\n$WORKFLOW_SCHEDULE_RUN_STATUS_SKIPPED\x10\x04\x12\'\n#WORKFLOW_SCHEDULE_RUN_STATUS_QUEUED\x10\x05\x12(\n$WORKFLOW_SCHEDULE_RUN_STATUS_RUNNING\x10\x06\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_COMPLETED\x10\x07\x12\'\n#WORKFLOW_SCHEDULE_RUN_STATUS_FAILED\x10\x08\x12)\n%WORKFLOW_SCHEDULE_RUN_STATUS_CANCELED\x10\t\x12*\n&WORKFLOW_SCHEDULE_RUN_STATUS_TIMED_OUT\x10\n\x12+\n\'WORKFLOW_SCHEDULE_RUN_STATUS_TERMINATED\x10\x0b*\x88\x01\n\x14SqlJobCreateConflict\x12\'\n#SQL_JOB_CREATE_CONFLICT_UNSPECIFIED\x10\x00\x12"\n\x1eSQL_JOB_CREATE_CONFLICT_IGNORE\x10\x01\x12#\n\x1fSQL_JOB_CREATE_CONFLICT_REPLACE\x10\x02\x32\xbc\t\n\x17WorkflowScheduleService\x12\xa1\x01\n\x16\x43reateWorkflowSchedule\x12..chalk.server.v1.CreateWorkflowScheduleRequest\x1a/.chalk.server.v1.CreateWorkflowScheduleResponse"&\x80}H\x8a\xd3\x0e\x1f\x08\x02\x12\x1b\x43reated a workflow schedule\x12x\n\x13GetWorkflowSchedule\x12+.chalk.server.v1.GetWorkflowScheduleRequest\x1a,.chalk.server.v1.GetWorkflowScheduleResponse"\x06\x90\x02\x01\x80}F\x12~\n\x15ListWorkflowSchedules\x12-.chalk.server.v1.ListWorkflowSchedulesRequest\x1a..chalk.server.v1.ListWorkflowSchedulesResponse"\x06\x90\x02\x01\x80}F\x12\xa4\x01\n\x16UpdateWorkflowSchedule\x12..chalk.server.v1.UpdateWorkflowScheduleRequest\x1a/.chalk.server.v1.UpdateWorkflowScheduleResponse")\x90\x02\x02\x80}H\x8a\xd3\x0e\x1f\x08\x02\x12\x1bUpdated a workflow schedule\x12\xa4\x01\n\x16\x44\x65leteWorkflowSchedule\x12..chalk.server.v1.DeleteWorkflowScheduleRequest\x1a/.chalk.server.v1.DeleteWorkflowScheduleResponse")\x90\x02\x02\x80}H\x8a\xd3\x0e\x1f\x08\x02\x12\x1b\x44\x65leted a workflow schedule\x12\xa6\x01\n\x17TriggerWorkflowSchedule\x12/.chalk.server.v1.TriggerWorkflowScheduleRequest\x1a\x30.chalk.server.v1.TriggerWorkflowScheduleResponse"(\x80}G\x8a\xd3\x0e!\x08\x02\x12\x1dTriggered a workflow schedule\x12\x81\x01\n\x16GetWorkflowScheduleRun\x12..chalk.server.v1.GetWorkflowScheduleRunRequest\x1a/.chalk.server.v1.GetWorkflowScheduleRunResponse"\x06\x90\x02\x01\x80}F\x12\x87\x01\n\x18ListWorkflowScheduleRuns\x12\x30.chalk.server.v1.ListWorkflowScheduleRunsRequest\x1a\x31.chalk.server.v1.ListWorkflowScheduleRunsResponse"\x06\x90\x02\x01\x80}FB\x9e\x01\n\x13\x63om.chalk.server.v1B\x15WorkflowScheduleProtoP\x01Z\x12server/v1;serverv1\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V1\xca\x02\x0f\x43halk\\Server\\V1\xe2\x02\x1b\x43halk\\Server\\V1\\GPBMetadata\xea\x02\x11\x43halk::Server::V1b\x06proto3'
 )
 
 _globals = globals()
@@ -33,94 +34,116 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _globals[
         "DESCRIPTOR"
     ]._serialized_options = b"\n\023com.chalk.server.v1B\025WorkflowScheduleProtoP\001Z\022server/v1;serverv1\242\002\003CSX\252\002\017Chalk.Server.V1\312\002\017Chalk\\Server\\V1\342\002\033Chalk\\Server\\V1\\GPBMetadata\352\002\021Chalk::Server::V1"
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"].fields_by_name["filter"]._options = None
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"].fields_by_name[
+        "filter"
+    ]._serialized_options = b"\362\241'\300\001\ny\n\006status\022mRun status. Use uppercase WorkflowScheduleRunStatus names without the protobuf prefix, excluding UNSPECIFIED.\030\001\nC\n\014trigger_kind\0221How the run started. Accepts MANUAL or SCHEDULED.\030\001"
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"].fields_by_name["sql_history_filter"]._options = None
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"].fields_by_name[
+        "sql_history_filter"
+    ]._serialized_options = b"\362\241'\351\003\nN\n\006status\022BDisplayed SQL history status, such as Success, Failed, or Skipped.\030\001\nF\n\006origin\022:Displayed SQL history origin, such as Scheduled or Manual.\030\001\n:\n\010agent_id\022,ID of the agent that executed the SQL query.\030\001\nA\n\016resource_group\022-Resource group used to execute the SQL query.\030\001\nR\n\006search\022FCase-insensitive substring of SQL text, query ID, run ID, or agent ID.\030\001\n?\n\005start\0224Inclusive earliest creation time in RFC 3339 format.\030\001\n;\n\003end\0222Inclusive latest creation time in RFC 3339 format.\030\001"
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE_SQLQUERIESENTRY"]._options = None
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE_SQLQUERIESENTRY"]._serialized_options = b"8\001"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["CreateWorkflowSchedule"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "CreateWorkflowSchedule"
-    ]._serialized_options = b"\200}H\222}\001\014\212\323\016\037\010\002\022\033Created a workflow schedule"
+    ]._serialized_options = b"\200}H\212\323\016\037\010\002\022\033Created a workflow schedule"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["GetWorkflowSchedule"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "GetWorkflowSchedule"
-    ]._serialized_options = b"\220\002\001\200}F\222}\001\020"
+    ]._serialized_options = b"\220\002\001\200}F"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["ListWorkflowSchedules"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "ListWorkflowSchedules"
-    ]._serialized_options = b"\220\002\001\200}F\222}\001\020"
+    ]._serialized_options = b"\220\002\001\200}F"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["UpdateWorkflowSchedule"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "UpdateWorkflowSchedule"
-    ]._serialized_options = (
-        b"\220\002\002\200}H\222}\001\014\212\323\016\037\010\002\022\033Updated a workflow schedule"
-    )
+    ]._serialized_options = b"\220\002\002\200}H\212\323\016\037\010\002\022\033Updated a workflow schedule"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["DeleteWorkflowSchedule"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "DeleteWorkflowSchedule"
-    ]._serialized_options = (
-        b"\220\002\002\200}H\222}\001\014\212\323\016\037\010\002\022\033Deleted a workflow schedule"
-    )
+    ]._serialized_options = b"\220\002\002\200}H\212\323\016\037\010\002\022\033Deleted a workflow schedule"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["TriggerWorkflowSchedule"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "TriggerWorkflowSchedule"
-    ]._serialized_options = b"\200}G\222}\001\014\212\323\016!\010\002\022\035Triggered a workflow schedule"
+    ]._serialized_options = b"\200}G\212\323\016!\010\002\022\035Triggered a workflow schedule"
+    _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["GetWorkflowScheduleRun"]._options = None
+    _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
+        "GetWorkflowScheduleRun"
+    ]._serialized_options = b"\220\002\001\200}F"
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name["ListWorkflowScheduleRuns"]._options = None
     _globals["_WORKFLOWSCHEDULESERVICE"].methods_by_name[
         "ListWorkflowScheduleRuns"
-    ]._serialized_options = b"\220\002\001\200}F\222}\001\020"
-    _globals["_WORKFLOWSCHEDULEOVERLAPPOLICY"]._serialized_start = 4996
-    _globals["_WORKFLOWSCHEDULEOVERLAPPOLICY"]._serialized_end = 5168
-    _globals["_WORKFLOWSCHEDULECONTROLSTATUS"]._serialized_start = 5171
-    _globals["_WORKFLOWSCHEDULECONTROLSTATUS"]._serialized_end = 5339
-    _globals["_WORKFLOWSCHEDULETRIGGERKIND"]._serialized_start = 5342
-    _globals["_WORKFLOWSCHEDULETRIGGERKIND"]._serialized_end = 5508
-    _globals["_WORKFLOWSCHEDULERUNSTATUS"]._serialized_start = 5511
-    _globals["_WORKFLOWSCHEDULERUNSTATUS"]._serialized_end = 6063
-    _globals["_WORKFLOWINVOCATIONSPEC"]._serialized_start = 250
-    _globals["_WORKFLOWINVOCATIONSPEC"]._serialized_end = 483
-    _globals["_WORKFLOWSCHEDULESPEC"]._serialized_start = 486
-    _globals["_WORKFLOWSCHEDULESPEC"]._serialized_end = 764
-    _globals["_WORKFLOWSCHEDULE"]._serialized_start = 767
-    _globals["_WORKFLOWSCHEDULE"]._serialized_end = 1173
-    _globals["_WORKFLOWEXECUTIONREFERENCE"]._serialized_start = 1175
-    _globals["_WORKFLOWEXECUTIONREFERENCE"]._serialized_end = 1301
-    _globals["_WORKFLOWSCHEDULERUN"]._serialized_start = 1304
-    _globals["_WORKFLOWSCHEDULERUN"]._serialized_end = 1981
-    _globals["_CREATEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 1984
-    _globals["_CREATEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 2128
-    _globals["_CREATEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 2130
-    _globals["_CREATEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 2225
-    _globals["_GETWORKFLOWSCHEDULEREQUEST"]._serialized_start = 2227
-    _globals["_GETWORKFLOWSCHEDULEREQUEST"]._serialized_end = 2271
-    _globals["_GETWORKFLOWSCHEDULERESPONSE"]._serialized_start = 2273
-    _globals["_GETWORKFLOWSCHEDULERESPONSE"]._serialized_end = 2365
-    _globals["_LISTWORKFLOWSCHEDULESFILTERS"]._serialized_start = 2368
-    _globals["_LISTWORKFLOWSCHEDULESFILTERS"]._serialized_end = 2706
-    _globals["_LISTWORKFLOWSCHEDULESREQUEST"]._serialized_start = 2709
-    _globals["_LISTWORKFLOWSCHEDULESREQUEST"]._serialized_end = 2889
-    _globals["_LISTWORKFLOWSCHEDULESRESPONSE"]._serialized_start = 2892
-    _globals["_LISTWORKFLOWSCHEDULESRESPONSE"]._serialized_end = 3042
-    _globals["_UPDATEWORKFLOWINVOCATIONOPERATION"]._serialized_start = 3045
-    _globals["_UPDATEWORKFLOWINVOCATIONOPERATION"]._serialized_end = 3312
-    _globals["_UPDATEWORKFLOWSCHEDULESPECOPERATION"]._serialized_start = 3315
-    _globals["_UPDATEWORKFLOWSCHEDULESPECOPERATION"]._serialized_end = 3677
-    _globals["_UPDATEWORKFLOWSCHEDULEOPERATION"]._serialized_start = 3680
-    _globals["_UPDATEWORKFLOWSCHEDULEOPERATION"]._serialized_end = 3876
-    _globals["_UPDATEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 3879
-    _globals["_UPDATEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4061
-    _globals["_UPDATEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4063
-    _globals["_UPDATEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4158
-    _globals["_DELETEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 4160
-    _globals["_DELETEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4207
-    _globals["_DELETEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4209
-    _globals["_DELETEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4241
-    _globals["_TRIGGERWORKFLOWSCHEDULEREQUEST"]._serialized_start = 4243
-    _globals["_TRIGGERWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4291
-    _globals["_TRIGGERWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4293
-    _globals["_TRIGGERWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4382
-    _globals["_LISTWORKFLOWSCHEDULERUNSFILTERS"]._serialized_start = 4385
-    _globals["_LISTWORKFLOWSCHEDULERUNSFILTERS"]._serialized_end = 4605
-    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"]._serialized_start = 4608
-    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"]._serialized_end = 4844
-    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE"]._serialized_start = 4847
-    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE"]._serialized_end = 4993
-    _globals["_WORKFLOWSCHEDULESERVICE"]._serialized_start = 6066
-    _globals["_WORKFLOWSCHEDULESERVICE"]._serialized_end = 7175
+    ]._serialized_options = b"\220\002\001\200}F"
+    _globals["_WORKFLOWSCHEDULEOVERLAPPOLICY"]._serialized_start = 7261
+    _globals["_WORKFLOWSCHEDULEOVERLAPPOLICY"]._serialized_end = 7433
+    _globals["_WORKFLOWSCHEDULECONTROLSTATUS"]._serialized_start = 7436
+    _globals["_WORKFLOWSCHEDULECONTROLSTATUS"]._serialized_end = 7604
+    _globals["_WORKFLOWSCHEDULETRIGGERKIND"]._serialized_start = 7607
+    _globals["_WORKFLOWSCHEDULETRIGGERKIND"]._serialized_end = 7773
+    _globals["_WORKFLOWSCHEDULERUNSTATUS"]._serialized_start = 7776
+    _globals["_WORKFLOWSCHEDULERUNSTATUS"]._serialized_end = 8328
+    _globals["_SQLJOBCREATECONFLICT"]._serialized_start = 8331
+    _globals["_SQLJOBCREATECONFLICT"]._serialized_end = 8467
+    _globals["_WORKFLOWINVOCATIONSPEC"]._serialized_start = 279
+    _globals["_WORKFLOWINVOCATIONSPEC"]._serialized_end = 512
+    _globals["_SCHEDULEDSQL"]._serialized_start = 515
+    _globals["_SCHEDULEDSQL"]._serialized_end = 721
+    _globals["_WORKFLOWSCHEDULESPEC"]._serialized_start = 724
+    _globals["_WORKFLOWSCHEDULESPEC"]._serialized_end = 1051
+    _globals["_WORKFLOWSCHEDULE"]._serialized_start = 1054
+    _globals["_WORKFLOWSCHEDULE"]._serialized_end = 1460
+    _globals["_WORKFLOWEXECUTIONREFERENCE"]._serialized_start = 1462
+    _globals["_WORKFLOWEXECUTIONREFERENCE"]._serialized_end = 1588
+    _globals["_WORKFLOWSCHEDULERUN"]._serialized_start = 1591
+    _globals["_WORKFLOWSCHEDULERUN"]._serialized_end = 2336
+    _globals["_CREATEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 2339
+    _globals["_CREATEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 2564
+    _globals["_CREATEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 2566
+    _globals["_CREATEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 2661
+    _globals["_GETWORKFLOWSCHEDULEREQUEST"]._serialized_start = 2663
+    _globals["_GETWORKFLOWSCHEDULEREQUEST"]._serialized_end = 2707
+    _globals["_GETWORKFLOWSCHEDULERESPONSE"]._serialized_start = 2709
+    _globals["_GETWORKFLOWSCHEDULERESPONSE"]._serialized_end = 2801
+    _globals["_LISTWORKFLOWSCHEDULESFILTERS"]._serialized_start = 2804
+    _globals["_LISTWORKFLOWSCHEDULESFILTERS"]._serialized_end = 3142
+    _globals["_LISTWORKFLOWSCHEDULESREQUEST"]._serialized_start = 3145
+    _globals["_LISTWORKFLOWSCHEDULESREQUEST"]._serialized_end = 3325
+    _globals["_LISTWORKFLOWSCHEDULESRESPONSE"]._serialized_start = 3328
+    _globals["_LISTWORKFLOWSCHEDULESRESPONSE"]._serialized_end = 3478
+    _globals["_UPDATEWORKFLOWINVOCATIONOPERATION"]._serialized_start = 3481
+    _globals["_UPDATEWORKFLOWINVOCATIONOPERATION"]._serialized_end = 3748
+    _globals["_UPDATEWORKFLOWSCHEDULESPECOPERATION"]._serialized_start = 3751
+    _globals["_UPDATEWORKFLOWSCHEDULESPECOPERATION"]._serialized_end = 4187
+    _globals["_UPDATEWORKFLOWSCHEDULEOPERATION"]._serialized_start = 4190
+    _globals["_UPDATEWORKFLOWSCHEDULEOPERATION"]._serialized_end = 4386
+    _globals["_UPDATEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 4389
+    _globals["_UPDATEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4571
+    _globals["_UPDATEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4573
+    _globals["_UPDATEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4668
+    _globals["_DELETEWORKFLOWSCHEDULEREQUEST"]._serialized_start = 4670
+    _globals["_DELETEWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4717
+    _globals["_DELETEWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4719
+    _globals["_DELETEWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4751
+    _globals["_TRIGGERWORKFLOWSCHEDULEREQUEST"]._serialized_start = 4753
+    _globals["_TRIGGERWORKFLOWSCHEDULEREQUEST"]._serialized_end = 4801
+    _globals["_TRIGGERWORKFLOWSCHEDULERESPONSE"]._serialized_start = 4803
+    _globals["_TRIGGERWORKFLOWSCHEDULERESPONSE"]._serialized_end = 4892
+    _globals["_GETWORKFLOWSCHEDULERUNREQUEST"]._serialized_start = 4894
+    _globals["_GETWORKFLOWSCHEDULERUNREQUEST"]._serialized_end = 4941
+    _globals["_GETWORKFLOWSCHEDULERUNRESPONSE"]._serialized_start = 4943
+    _globals["_GETWORKFLOWSCHEDULERUNRESPONSE"]._serialized_end = 5031
+    _globals["_LISTWORKFLOWSCHEDULERUNSFILTERS"]._serialized_start = 5034
+    _globals["_LISTWORKFLOWSCHEDULERUNSFILTERS"]._serialized_end = 5254
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"]._serialized_start = 5257
+    _globals["_LISTWORKFLOWSCHEDULERUNSREQUEST"]._serialized_end = 6354
+    _globals["_SCHEDULEDSQLQUERYSUMMARY"]._serialized_start = 6357
+    _globals["_SCHEDULEDSQLQUERYSUMMARY"]._serialized_end = 6847
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE"]._serialized_start = 6850
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE"]._serialized_end = 7258
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE_SQLQUERIESENTRY"]._serialized_start = 7138
+    _globals["_LISTWORKFLOWSCHEDULERUNSRESPONSE_SQLQUERIESENTRY"]._serialized_end = 7242
+    _globals["_WORKFLOWSCHEDULESERVICE"]._serialized_start = 8470
+    _globals["_WORKFLOWSCHEDULESERVICE"]._serialized_end = 9682
 # @@protoc_insertion_point(module_scope)

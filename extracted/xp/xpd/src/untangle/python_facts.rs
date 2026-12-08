@@ -31,6 +31,10 @@ pub(super) struct ModuleFacts {
     pub(super) zone: Zone,
     pub(super) module_name: Option<String>,
     pub(super) loc: usize,
+    #[serde(default)]
+    pub(super) statements: usize,
+    #[serde(default)]
+    pub(super) doc: Option<String>,
     pub(super) has_dunder_all: bool,
     pub(super) has_main_guard: bool,
     pub(super) is_facade: bool,
@@ -62,6 +66,9 @@ pub(super) struct TopLevelDefinition {
     pub(super) parameters: Option<Vec<FunctionParameter>>,
     /// Identifiers referenced inside this definition or its decorators.
     pub(super) references: HashSet<String>,
+    /// Target callee name when this top-level function is a single-statement call wrapper.
+    #[serde(default)]
+    pub(super) thin_wrapper_callee: Option<String>,
 }
 
 /// One formal parameter of a top-level Python function.
@@ -95,6 +102,63 @@ pub(super) fn node_line(node: &Node<'_>) -> usize {
     node.start_pos().line() + 1
 }
 
+/// Counts executable Python statements in a parsed module, skipping comments and docstrings.
+fn count_module_statements(root: &Node<'_>) -> usize {
+    let mut total = 0;
+    for node in root.dfs() {
+        let kind = node.kind();
+        if matches!(
+            kind.as_ref(),
+            "expression_statement"
+                | "return_statement"
+                | "delete_statement"
+                | "raise_statement"
+                | "pass_statement"
+                | "break_statement"
+                | "continue_statement"
+                | "global_statement"
+                | "nonlocal_statement"
+                | "assert_statement"
+                | "import_statement"
+                | "import_from_statement"
+                | "future_import_statement"
+                | "type_alias_statement"
+                | "exec_statement"
+                | "print_statement"
+                | "if_statement"
+                | "for_statement"
+                | "while_statement"
+                | "with_statement"
+                | "try_statement"
+                | "match_statement"
+                | "function_definition"
+                | "class_definition"
+        ) && !crate::python_ast::is_docstring(&node)
+        {
+            total += 1;
+        }
+    }
+    total
+}
+
+/// Extracts the first non-empty summary line of a module's leading docstring, if present.
+fn module_doc_summary(root: &Node<'_>) -> Option<String> {
+    let first = root
+        .named_children()
+        .find(|child| !child.kind().contains("comment"))?;
+    if first.kind() != "expression_statement" {
+        return None;
+    }
+    let string_node = first.named_children().next()?;
+    let raw = crate::syntax::python_string_literal(&string_node)?;
+    let line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let mut summary: String = line.chars().take(88).collect();
+    if line.chars().count() > 88 {
+        summary.push_str("...");
+    }
+    Some(summary)
+}
+
 /// Extracts syntax, import, call, branch, and local finding facts for one Python module.
 pub(super) fn extract_module_facts(
     path: &Path,
@@ -110,6 +174,8 @@ pub(super) fn extract_module_facts(
         zone,
         module_name: imports::module_name(path, &exists),
         loc: text.lines().count(),
+        statements: count_module_statements(&module_root),
+        doc: module_doc_summary(&module_root),
         has_dunder_all: top_summary.has_dunder_all,
         has_main_guard: top_summary.has_main_guard,
         is_facade: top_summary.is_facade,
@@ -186,6 +252,7 @@ pub(super) fn cross_module_findings(
     findings.extend(graph.orphaned(entry_points, &project));
     findings.extend(graph.single_use(entry_points));
     findings.extend(project.unreferenced(entry_points));
+    findings.extend(project.single_use_wrappers(entry_points));
     findings
 }
 
@@ -363,19 +430,93 @@ fn definitions(root: &Root) -> Vec<TopLevelDefinition> {
                     references.insert(node.text().into_owned());
                 }
             }
+            let parsed_params = if is_class {
+                None
+            } else {
+                parse_parameters(&definition)
+            };
+            let thin_wrapper_callee = if is_class || decorated {
+                None
+            } else {
+                thin_wrapper_target(&definition, &name, parsed_params.as_deref())
+            };
             Some(TopLevelDefinition {
                 name,
                 line: node_line(&definition),
                 decorated,
-                parameters: if is_class {
-                    None
-                } else {
-                    parse_parameters(&definition)
-                },
+                parameters: parsed_params,
                 references,
+                thin_wrapper_callee,
             })
         })
         .collect()
+}
+
+/// Returns the wrapped callee name when `definition` is a single-statement call wrapper that
+/// accepts at least one parameter and adds or rearranges arguments (not pure pass-through).
+fn thin_wrapper_target(
+    definition: &Node<'_>,
+    fn_name: &str,
+    parameters: Option<&[FunctionParameter]>,
+) -> Option<String> {
+    let params = parameters?;
+    if params.is_empty() {
+        return None;
+    }
+    let body = definition.field("body")?;
+    let mut executable: Vec<Node<'_>> = Vec::new();
+    let mut seen_code = false;
+    for child in body.named_children() {
+        if child.kind().contains("comment") {
+            continue;
+        }
+        if !seen_code && crate::python_ast::is_docstring(&child) {
+            seen_code = true;
+            continue;
+        }
+        seen_code = true;
+        executable.push(child);
+    }
+    let [only] = executable.as_slice() else {
+        return None;
+    };
+    let call = match only.kind().as_ref() {
+        "return_statement" | "expression_statement" => only.named_children().next()?,
+        _ => return None,
+    };
+    if call.kind() != "call" {
+        return None;
+    }
+    let callee_node = call.field("function")?;
+    let callee = callee_node.text().into_owned();
+    let callee_leaf = callee.rsplit('.').next().unwrap_or(&callee);
+    if callee_leaf == fn_name {
+        return None;
+    }
+    let arguments = call.field("arguments")?;
+    if arguments.kind() != "argument_list" {
+        return None;
+    }
+    let args: Vec<Node<'_>> = arguments
+        .named_children()
+        .filter(|arg| !arg.kind().contains("comment"))
+        .collect();
+    if args.is_empty() {
+        return None;
+    }
+    let pure_forwarding = args.len() == params.len()
+        && args.iter().zip(params.iter()).all(|(arg, param)| {
+            (arg.kind() == "identifier" && arg.text() == param.name)
+                || (arg.kind() == "keyword_argument"
+                    && arg.field("name").is_some_and(|n| n.text() == param.name)
+                    && arg
+                        .field("value")
+                        .is_some_and(|v| v.kind() == "identifier" && v.text() == param.name))
+        });
+    if pure_forwarding {
+        return None;
+    }
+    Some(callee)
 }
 
 /// The parameters of the function `definition`. `None` when it takes `*args` or `**kwargs`.
@@ -416,7 +557,7 @@ fn literal(node: &Node<'_>) -> Option<String> {
     let plain = matches!(
         kind.as_ref(),
         "integer" | "float" | "true" | "false" | "none"
-    ) || (kind == "string" && crate::syntax::string_literal(node).is_some())
+    ) || (kind == "string" && crate::syntax::python_string_literal(node).is_some())
         || (kind == "unary_operator" && node.field("argument").is_some_and(|n| number(&n)));
     plain.then(|| node.text().into_owned())
 }

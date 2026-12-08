@@ -1,12 +1,10 @@
+import asyncio
 import signal
-import threading
 from types import TracebackType
 from typing import Self, assert_never
 
-from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.schedulers.base import BaseScheduler
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from opentelemetry.trace import get_current_span
 from sqlalchemy.engine.base import Engine
@@ -14,8 +12,8 @@ from sqlalchemy.engine.base import Engine
 from pkgs.serialization_util import serialize_for_storage_dict
 from uncountable.core.environment import get_local_admin_server_port
 from uncountable.integration.cron import CronJobArgs, cron_job_executor
-from uncountable.integration.queue_runner.command_server.command_client import (
-    send_vaccuum_queued_jobs_message,
+from uncountable.integration.queue_runner.command_server import (
+    send_vaccuum_queued_jobs_message_async,
 )
 from uncountable.integration.telemetry import Logger
 from uncountable.types import base_t, job_definition_t
@@ -24,28 +22,25 @@ from uncountable.types.job_definition_t import (
     HttpJobDefinitionBase,
 )
 
-_MAX_APSCHEDULER_CONCURRENT_JOBS = 1
-
 VACCUUM_QUEUED_JOBS_JOB_ID = "vacuum_queued_jobs"
 
 STATIC_JOB_IDS = {VACCUUM_QUEUED_JOBS_JOB_ID}
 
 
-def vaccuum_queued_jobs() -> None:
-    send_vaccuum_queued_jobs_message(port=get_local_admin_server_port())
+async def vaccuum_queued_jobs() -> None:
+    await send_vaccuum_queued_jobs_message_async(port=get_local_admin_server_port())
 
 
 class IntegrationServer:
-    _scheduler: BaseScheduler
+    _scheduler: AsyncIOScheduler
     _engine: Engine
     _server_logger: Logger
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._scheduler = BackgroundScheduler(
+        self._scheduler = AsyncIOScheduler(
             timezone="UTC",
             jobstores={"default": SQLAlchemyJobStore(engine=engine)},
-            executors={"default": ThreadPoolExecutor(_MAX_APSCHEDULER_CONCURRENT_JOBS)},
         )
         self._server_logger = Logger(get_current_span())
 
@@ -125,30 +120,29 @@ class IntegrationServer:
         for job_id in invalid_job_ids:
             self._scheduler.remove_job(job_id)
 
-    def serve_forever(self) -> None:
-        shutdown_event = threading.Event()
-
-        def _sigterm_handler(signum: int, frame: object) -> None:
-            shutdown_event.set()
-
-        signal.signal(signal.SIGTERM, _sigterm_handler)
-        shutdown_event.wait()
+    async def serve_forever(self) -> None:
+        shutdown_event = asyncio.Event()
+        asyncio.get_running_loop().add_signal_handler(
+            signal.SIGTERM, shutdown_event.set
+        )
+        await shutdown_event.wait()
 
     def _start_apscheduler(self) -> None:
         self._scheduler.start()
 
-    def _stop_apscheduler(self) -> None:
+    async def _stop_apscheduler(self) -> None:
         self._scheduler.shutdown()
+        await asyncio.sleep(0)
 
-    def __enter__(self) -> Self:
+    async def __aenter__(self) -> Self:
         self._start_apscheduler()
         self._register_static_jobs()
         return self
 
-    def __exit__(
+    async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self._stop_apscheduler()
+        await self._stop_apscheduler()

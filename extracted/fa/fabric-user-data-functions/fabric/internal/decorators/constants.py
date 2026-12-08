@@ -41,6 +41,7 @@ class UDFExceptionCodes:
     TIMEOUT = "Timeout"
     USER_THROWN = "UserThrown"
     INTERNAL_ERROR = "InternalError"
+    UPSTREAM_REQUEST_FAILED = "UpstreamRequestFailed"
 
 
 class BatchErrorMessages:

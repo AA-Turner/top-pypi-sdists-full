@@ -89,7 +89,6 @@ class AsyncSandboxOperationsMixin:
         ports: list[AddPortRequest | int] | None = None,
         entrypoint: list[str] | None = None,
         cmd: list[str] | None = None,
-        skip_egress_proxy: bool | None = None,
         customer_vnet_connection_name: str | None = None,
         vmm_type: str | None = None,
         **kwargs: Any,
@@ -117,7 +116,7 @@ class AsyncSandboxOperationsMixin:
             auto_suspend_mode=auto_suspend_mode,
             labels=labels, environment=environment, connections=connections,
             egress_policy=egress_policy, volumes=volumes, ports=ports,
-            entrypoint=entrypoint, cmd=cmd, skip_egress_proxy=skip_egress_proxy,
+            entrypoint=entrypoint, cmd=cmd,
             customer_vnet_connection_name=customer_vnet_connection_name,
             vmm_type=vmm_type, **kwargs,
         )
@@ -144,7 +143,6 @@ class AsyncSandboxOperationsMixin:
         ports: list[AddPortRequest | int] | None = None,
         entrypoint: list[str] | None = None,
         cmd: list[str] | None = None,
-        skip_egress_proxy: bool | None = None,
         customer_vnet_connection_name: str | None = None,
         vmm_type: str | None = None,
         polling_timeout: int = 300,
@@ -175,7 +173,7 @@ class AsyncSandboxOperationsMixin:
             auto_suspend_mode=auto_suspend_mode,
             labels=labels, environment=environment, connections=connections,
             egress_policy=egress_policy, volumes=volumes, ports=ports,
-            entrypoint=entrypoint, cmd=cmd, skip_egress_proxy=skip_egress_proxy,
+            entrypoint=entrypoint, cmd=cmd,
             customer_vnet_connection_name=customer_vnet_connection_name,
             vmm_type=vmm_type, **kwargs,
         )
@@ -200,11 +198,16 @@ class AsyncSandboxOperationsMixin:
         auto_suspend_mode,
         labels, environment, connections,
         egress_policy, volumes, ports,
-        entrypoint, cmd, skip_egress_proxy,
+        entrypoint, cmd,
         customer_vnet_connection_name, vmm_type,
         **kwargs,
     ):
         """Async: validate, create via generated REST, return ``(SandboxClient, Sandbox)``."""
+        if "skip_egress_proxy" in kwargs:
+            raise TypeError(
+                "skip_egress_proxy is no longer supported. Use egress_policy.http.traffic_inspection instead."
+            )
+
         explicit = [k for k, v in (
             ("preset", preset),
             ("snapshot_id", snapshot_id),
@@ -222,18 +225,17 @@ class AsyncSandboxOperationsMixin:
         if snapshot_id:
             forbidden = {
                 "labels": labels, "environment": environment, "connections": connections,
-                "egress_policy": egress_policy, "volumes": volumes, "ports": ports,
+                "volumes": volumes, "ports": ports,
                 "entrypoint": entrypoint, "cmd": cmd,
-                "skip_egress_proxy": skip_egress_proxy,
                 "customer_vnet_connection_name": customer_vnet_connection_name,
                 "vmm_type": vmm_type,
             }
-            bad = [k for k, v in forbidden.items() if v or (k == "egress_policy" and v is not None)]
+            bad = [k for k, v in forbidden.items() if v]
             if bad:
                 raise ValueError(
                     f"create_sandbox(snapshot_id=...): the following options are "
                     f"not supported when restoring from a snapshot: {bad}. "
-                    "Snapshot restore replays the captured sandbox state as-is."
+                    "Only egress_policy can be specified when restoring from a snapshot."
                 )
 
         body: dict = {}
@@ -251,6 +253,11 @@ class AsyncSandboxOperationsMixin:
             if disk_size:
                 resources["disk"] = disk_size
             body["resources"] = resources
+
+        if egress_policy is not None:
+            validate_egress_policy(egress_policy)
+            body["egressPolicy"] = egress_policy
+
         if not snapshot_id:
             body["lifecycle"] = {
                 "autoSuspendPolicy": {"enabled": True, "interval": auto_suspend_seconds, "mode": auto_suspend_mode}
@@ -261,9 +268,6 @@ class AsyncSandboxOperationsMixin:
                 body["environment"] = environment
             if connections:
                 body["connections"] = connections
-            if egress_policy is not None:
-                validate_egress_policy(egress_policy)
-                body["egressPolicy"] = egress_policy
             if volumes:
                 body["volumes"] = volumes
             if ports:
@@ -272,8 +276,6 @@ class AsyncSandboxOperationsMixin:
                 body["entrypoint"] = entrypoint
             if cmd:
                 body["cmd"] = cmd
-            if skip_egress_proxy is not None:
-                body["skipEgressProxy"] = skip_egress_proxy
             if customer_vnet_connection_name:
                 body["vnetConnectionName"] = customer_vnet_connection_name
             if vmm_type:

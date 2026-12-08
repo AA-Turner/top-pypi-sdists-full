@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any, Mapping
 
 from .. import errors
+from probe.generated.artifact_names import HOSTED_DATASET_PREFIX
 from probe.sdk.catalog.manifest import ManifestFile
 from probe.sdk.catalog.refs import CatalogRefused
 from probe.sdk.catalog.server import human_bytes
@@ -28,7 +29,8 @@ DOOR_SPARE_CALLS = 4
 #: How long hosting waits for the server verifier (it hashes each large upload) per round, and the poll interval.
 HOSTED_VERIFY_SECONDS = 3600.0
 HOSTED_VERIFY_POLL_SECONDS = 5.0
-HOSTED_PREFIX = ".probe/datasets/"
+#: Hosted blobs' names; the server refuses it from any client name (probe-contracts, generated).
+HOSTED_PREFIX = HOSTED_DATASET_PREFIX
 
 
 # Hosting (C8)

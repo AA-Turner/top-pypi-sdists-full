@@ -22,6 +22,7 @@ use super::REDB_SCHEME;
 use super::config::RedbConfig;
 use super::core::*;
 use super::deleter::RedbDeleter;
+use super::lister::RedbLister;
 use super::reader::*;
 use super::writer::RedbWriter;
 use opendal_core::raw::*;
@@ -82,7 +83,11 @@ impl RedbBuilder {
 
     /// Set the table name for Redb. Will create if not exists.
     pub fn table(mut self, table: &str) -> Self {
-        self.config.table = Some(table.into());
+        self.config.table = if table.is_empty() {
+            None
+        } else {
+            Some(table.into())
+        };
         self
     }
 
@@ -97,7 +102,7 @@ impl Builder for RedbBuilder {
     type Config = RedbConfig;
 
     fn build(self) -> Result<impl Service> {
-        let table_name = self.config.table.ok_or_else(|| {
+        let table_name = self.config.table.filter(|v| !v.is_empty()).ok_or_else(|| {
             Error::new(ErrorKind::ConfigInvalid, "table is required but not set")
                 .with_context("service", REDB_SCHEME)
         })?;
@@ -142,14 +147,15 @@ pub struct RedbBackend {
 impl RedbBackend {
     pub fn new(core: RedbCore) -> Self {
         let info = ServiceInfo::new(REDB_SCHEME, "/", &core.table);
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -169,7 +175,7 @@ impl RedbBackend {
 impl Service for RedbBackend {
     type Reader = oio::StreamReader<RedbReader>;
     type Writer = RedbWriter;
-    type Lister = ();
+    type Lister = oio::HierarchyLister<RedbLister>;
     type Deleter = oio::OneShotDeleter<RedbDeleter>;
     type Copier = ();
     type Composer = ();
@@ -182,30 +188,35 @@ impl Service for RedbBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new().with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-        if p == build_abs_path(&self.root, "") {
+        if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             let bs = self.core.get(&p)?;
             match bs {
-                Some(bs) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(bs.len() as u64);
-                    metadata.build()
-                })),
+                Some(bs) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(bs.len() as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in redb")),
             }
         }
@@ -224,7 +235,7 @@ impl Service for RedbBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let output: RedbWriter = {
-            let p = build_abs_path(&self.root, path);
+            let p = build_absolute_path(&self.root, path);
             Ok(RedbWriter::new(self.core.clone(), p))
         }?;
 
@@ -242,11 +253,11 @@ impl Service for RedbBackend {
         Ok(output)
     }
 
-    fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+    fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        let prefix = build_absolute_path(&self.root, path);
+        let range = self.core.scan(&prefix)?;
+        let lister = RedbLister::new(self.root.clone(), prefix, range);
+        Ok(oio::HierarchyLister::new(lister, path, args.recursive()))
     }
 
     fn copy(
@@ -285,5 +296,144 @@ impl Service for RedbBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opendal_core::raw::oio::Write as _;
+
+    #[tokio::test]
+    async fn test_create_dir_root_and_list() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let dir = tempfile::tempdir().expect("create tempdir");
+            let db_path = dir.path().join("test.redb");
+            let builder = RedbBuilder::default()
+                .datadir(db_path.to_str().expect("valid utf-8 path"))
+                .table("test");
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+
+            op.create_dir("/").await?;
+
+            for entries in [
+                op.list("/").await?,
+                op.list_with("/").recursive(true).await?,
+            ] {
+                assert!(entries.is_empty(), "root {root}");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_root_stat() -> Result<()> {
+        let ctx = OperationContext::default();
+        for root in ["/", "/sub/"] {
+            let dir = tempfile::tempdir().expect("create tempdir");
+            let db_path = dir.path().join("test.redb");
+            let builder = RedbBuilder::default()
+                .datadir(db_path.to_str().expect("valid utf-8 path"))
+                .table("test");
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let service = builder.build()?;
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+
+            let mut writer = service.write(&ctx, "/", OpWrite::default())?;
+            writer.close().await?;
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_dir_marker_stat_metadata() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let dir = tempfile::tempdir().expect("create tempdir");
+            let db_path = dir.path().join("test.redb");
+            let builder = RedbBuilder::default()
+                .datadir(db_path.to_str().expect("valid utf-8 path"))
+                .table("test");
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let srv: Servicer = Arc::new(builder.build()?);
+            let op = Operator::from_parts(OperationContext::default(), srv)
+                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+
+            op.create_dir("a/").await?;
+            assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR, "root {root}");
+
+            op.write("a/file.txt", "hello").await?;
+            let meta = op.stat("a/file.txt").await?;
+            assert_eq!(meta.mode(), EntryMode::FILE, "root {root}");
+            assert_eq!(meta.content_length(), 5, "root {root}");
+
+            let err = op.stat("missing/").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound, "root {root}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_empty_table() -> Result<()> {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let db_path = dir.path().join("test.redb");
+        let db_path = db_path.to_str().expect("valid utf-8 path");
+
+        let err = RedbBuilder::default()
+            .datadir(db_path)
+            .table("")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = RedbBuilder::default()
+            .datadir(db_path)
+            .table("test")
+            .table("")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = RedbConfig::from_iter([
+            ("datadir".to_string(), db_path.to_string()),
+            ("table".to_string(), String::new()),
+        ])?
+        .into_builder()
+        .build()
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        Ok(())
     }
 }

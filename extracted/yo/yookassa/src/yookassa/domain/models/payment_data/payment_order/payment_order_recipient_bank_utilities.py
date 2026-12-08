@@ -38,6 +38,8 @@ class PaymentOrderRecipientBankUtilities(BaseObject):
             raise ValueError("Invalid value for `name`, must not be `None`")  # noqa: E501
         if value is not None and len(value) > 45:
             raise ValueError("Invalid value for `name`, length must be less than or equal to `45`")  # noqa: E501
+        if value is not None and len(value) < 1:
+            raise ValueError("Invalid value for `name`, length must be greater than or equal to `1`")  # noqa: E501
         self.__name = value
 
     @property

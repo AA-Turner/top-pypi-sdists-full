@@ -12,6 +12,10 @@ login_check = "claude-code"
 default_state = "idle"
 auto_approve_states = ["needs_permission", "needs_trust"]
 resume = ["--resume"]
+lookup_continued_transcript = true
+rename_command = "/rename"
+bang_commands = true
+left_backgrounds = true
 option_values = [
   "--model", "--fallback-model", "--permission-mode", "--settings", "--setting-sources", "--mcp-config",
   "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
@@ -27,6 +31,12 @@ name_options = ["-n", "--name"]
 # above quotes.
 prompt = '^─{8,}[^\n]*\n❯[^\n]*(?:\n[^─\n][^\n]*)*\n─{8,}|^>[^\n]*\n\s*\?\s+for\s+shortcuts'
 panel_rule = '^─{8,}\s*$'
+# No Stop hook comes after an interrupt (Esc, ctrl+c) or a turn a dialog ended (/login, then Esc): a "working"
+# hook is believed until the box has shown with no spinner and no "esc to interrupt" for this long. Both show
+# through the whole turn (tool runs, subagents, compaction, API retries); the margin is for a redraw between.
+busy_stale_seconds = 60
+# Without the box (its transcript view, ctrl+o, hides work; or it is gone to a shell): far longer, but not forever.
+busy_stale_hidden_seconds = 600
 
 [[rules]]
 # Both /login and first start replace the composer with a framed field under this cue.

@@ -1,6 +1,9 @@
 """Random trajectory generation."""
 
+from __future__ import annotations
+
 import numpy as np
+import numpy.typing as npt
 
 from ._dual_quaternions import (
     transforms_from_dual_quaternions,
@@ -18,13 +21,13 @@ _N_EXP_COORDINATE_DIMS = 6
 
 
 def random_trajectories(
-    rng=np.random.default_rng(0),
-    n_trajectories=10,
-    n_steps=101,
-    start=np.eye(4),
-    goal=np.eye(4),
-    scale=100.0 * np.ones(6),
-):
+    rng: int | np.random.Generator | None = None,
+    n_trajectories: int = 10,
+    n_steps: int = 101,
+    start: npt.ArrayLike | None = None,
+    goal: npt.ArrayLike | None = None,
+    scale: npt.ArrayLike | None = None,
+) -> np.ndarray:
     """Generate random trajectories.
 
     Create a smooth random trajectory with low accelerations.
@@ -36,8 +39,9 @@ def random_trajectories(
 
     Parameters
     ----------
-    rng : np.random.Generator, optional (default: random seed 0)
-        Random number generator
+    rng : int, np.random.Generator or None, optional (default: None)
+        Random number generator or seed. None creates a new generator with
+        fresh, unpredictable entropy from the operating system.
 
     n_trajectories : int, optional (default: 10)
         Number of trajectories that should be generated.
@@ -60,6 +64,13 @@ def random_trajectories(
     trajectories : array, shape (n_trajectories, n_steps, 4, 4)
         Random trajectories between start and goal.
     """
+    rng = np.random.default_rng(rng)
+    if start is None:
+        start = np.eye(4)
+    if goal is None:
+        goal = np.eye(4)
+    if scale is None:
+        scale = 100.0 * np.ones(6)
     dt = 1.0 / (n_steps - 1)
     linear_component = _linear_movement(start, goal, n_steps, dt)
 
@@ -80,7 +91,9 @@ def random_trajectories(
     return trajectories
 
 
-def _linear_movement(start, goal, n_steps, dt):
+def _linear_movement(
+    start: npt.ArrayLike, goal: npt.ArrayLike, n_steps: int, dt: float
+) -> np.ndarray:
     """Linear movement from start to goal.
 
     Parameters
@@ -114,7 +127,7 @@ def _linear_movement(start, goal, n_steps, dt):
     )
 
 
-def _acceleration_L(n_dims, n_steps, dt):
+def _acceleration_L(n_dims: int, n_steps: int, dt: float) -> np.ndarray:
     """Cholesky decomposition of a smooth trajectory covariance.
 
     Parameters
@@ -147,7 +160,7 @@ def _acceleration_L(n_dims, n_steps, dt):
     return L
 
 
-def _create_fd_matrix_1d(n_steps, dt):
+def _create_fd_matrix_1d(n_steps: int, dt: float) -> np.ndarray:
     r"""Create one-dimensional finite difference matrix for second derivative.
 
     The finite difference matrix A for the second derivative with respect to

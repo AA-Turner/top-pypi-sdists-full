@@ -1,12 +1,12 @@
 //! Expected queue outcomes for each real control-store backend.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uuid::Uuid;
 
 use crate::credentials::models::BuiltinRole;
 use crate::runs::models::{
-    GroupRootFailure, NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunStatus,
+    GroupRootFailure, NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunReasonCode, RunStatus,
 };
 
 pub(crate) use crate::store::tests::fault_types::TransactionFault;
@@ -1133,7 +1133,11 @@ pub(crate) struct ResumedMemberRetryTestCase {
     ),
     /// The nodes the blocked member's next attempt skips, with their causes.
     pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
-    pub(crate) expected_group: crate::runs::models::RunStatus,
+    /// The group's status and reason code once it ends.
+    pub(crate) expected_group: (
+        crate::runs::models::RunStatus,
+        Option<crate::runs::models::RunReasonCode>,
+    ),
 }
 
 /// A person who may retry the failed member but not a member its failure blocked.
@@ -1196,4 +1200,57 @@ pub(crate) struct GroupDatabaseFileTestCase {
     pub(crate) backend: Backend,
     pub(crate) expected_claimed_together: usize,
     pub(crate) expected_jobs: BTreeSet<&'static str>,
+}
+
+/// Listings of four runs on one backend, run 3's row unreadable: the run numbers listed and marked, newest first unless the queue.
+pub(crate) struct UnreadableRunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_newest: (Vec<u128>, Vec<u128>),
+    pub(crate) expected_window_of_two: (Vec<u128>, Vec<u128>),
+    pub(crate) expected_queue: (Vec<u128>, Vec<u128>),
+    /// The newest run after the marker's queue time and ID.
+    pub(crate) expected_after_marker: Vec<u128>,
+    pub(crate) expected_error: &'static str,
+}
+
+/// Three queued runs on one backend, the first in claim order unreadable: the queue as listed, the runs claimed in order, and how the unreadable one ends.
+pub(crate) struct UnreadableQueuedRunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_queue: (Vec<u128>, Vec<u128>),
+    /// Each of four claim calls in turn: the run it claimed, or none.
+    pub(crate) expected_claims: Vec<Option<u128>>,
+    pub(crate) expected_status: &'static str,
+    pub(crate) expected_reason: &'static str,
+    pub(crate) expected_reason_code: Option<RunReasonCode>,
+}
+
+/// Three queued runs on SQLite and, first in claim order, a copy of the first stored under a run ID that doesn't parse: the runs claimed in order, and the run IDs left queued.
+pub(crate) struct UnaddressableQueuedRunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each of four claim calls in turn: the run it claimed, or none.
+    pub(crate) expected_claims: Vec<Option<u128>>,
+    pub(crate) expected_queued: Vec<&'static str>,
+}
+
+/// A running group whose first member's stored record is unreadable, beside an unrelated ad hoc run, with its dependant's policy on a failed dependency: the runs claimed, the nodes the dependant's execution skips when it is claimed, and each member's and the group's job, status and reason once the group has finished.
+pub(crate) struct UnreadableGroupMemberTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group's `dependency_failure` document: the dependant's policy unless `partial`.
+    pub(crate) dependency_failure: serde_json::Value,
+    pub(crate) expected_claimed: BTreeSet<&'static str>,
+    /// For each claim of the dependant, the nodes its execution skips and why.
+    pub(crate) expected_skipped_nodes: Vec<BTreeMap<&'static str, &'static str>>,
+    pub(crate) expected_ended: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+/// A running group member whose stored record becomes unreadable, then the group or the member itself is cancelled: whether the cancel reached the member, its status, and the group's status once the group has finished.
+pub(crate) struct UnreadableCancelTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) cancel_group: bool,
+    pub(crate) expected_cancel: (bool, &'static str, &'static str),
 }

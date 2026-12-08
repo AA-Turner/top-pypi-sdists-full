@@ -5,7 +5,6 @@ use wiremock::{
 };
 
 use crate::{
-    StatsigOptions,
     interned_string::{InternedString, InternedStringValue},
     interned_values::InternedStore,
 };
@@ -30,12 +29,8 @@ fn fetch_mmap_from_mock_specs(sdk_key: &'static str) {
                 .mount(&server)
                 .await;
 
-            let options = StatsigOptions {
-                specs_url: Some(format!("{}/v2/download_config_specs", server.uri())),
-                ..StatsigOptions::default()
-            };
-
-            InternedStore::fetch_and_write_mmap_with_options(sdk_key, Some(&options))
+            let url = format!("{}/v2/download_config_specs", server.uri());
+            InternedStore::fetch_and_write_mmap_with_specs_url(sdk_key, &url)
                 .await
                 .unwrap();
         });

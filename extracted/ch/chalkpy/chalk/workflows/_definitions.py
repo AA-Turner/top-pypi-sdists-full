@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextvars
 import inspect
 from datetime import timedelta
 from typing import Any, Callable, Coroutine, Generic, Mapping, Sequence, TypeVar, cast, overload
@@ -8,13 +7,7 @@ from typing import Any, Callable, Coroutine, Generic, Mapping, Sequence, TypeVar
 from typing_extensions import ParamSpec
 
 from chalk.utils.duration import Duration, parse_chalk_duration
-from chalk.workflows._context import (
-    LocalOrchestrator,
-    TaskHandle,
-    current_orchestrator,
-    current_orchestrator_var,
-    local_workflow_id,
-)
+from chalk.workflows._context import TaskHandle, current_orchestrator, local_workflow_id, run_locally
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -41,6 +34,7 @@ class TaskDefinition(Generic[P, R]):
         timeout: timedelta,
         description: str | None,
         image: object | None = None,
+        heartbeat_timeout: timedelta | None = None,
     ):
         super().__init__()
         self.fn = fn
@@ -48,6 +42,7 @@ class TaskDefinition(Generic[P, R]):
         self.retries = retries
         self.retry_delay = retry_delay
         self.timeout = timeout
+        self.heartbeat_timeout = heartbeat_timeout
         self.description = description
         # Opaque here: the deploy tooling (e.g. `chalkcompute`) reads it to give the task a worker of its own.
         self.image = image
@@ -124,13 +119,7 @@ class WorkflowDefinition(Generic[P, R]):
             # Calling one workflow from another: run it inline in the caller's
             # orchestration context, so its tasks remain durable task invocations.
             return await self.fn(*args, **kwargs)
-        orchestrator = LocalOrchestrator(local_workflow_id(self.name))
-        token: contextvars.Token[Any] = current_orchestrator_var.set(orchestrator)
-        try:
-            return await self.fn(*args, **kwargs)
-        finally:
-            current_orchestrator_var.reset(token)
-            await orchestrator.close()
+        return await run_locally(self.fn, args, kwargs, workflow_id=local_workflow_id(self.name))
 
     def __repr__(self) -> str:
         return f"chalk.workflows.workflow(name={self.name!r})"
@@ -165,6 +154,7 @@ def task(
     retries: int = 0,
     retry_delay: Duration | None = None,
     timeout: Duration | None = None,
+    heartbeat_timeout: Duration | None = None,
     description: str | None = None,
     image: object | None = None,
 ) -> Callable[[Callable[P, Any]], TaskDefinition[P, Any]]: ...
@@ -178,6 +168,7 @@ def task(
     retries: int = 0,
     retry_delay: Duration | None = None,
     timeout: Duration | None = None,
+    heartbeat_timeout: Duration | None = None,
     description: str | None = None,
     image: object | None = None,
 ) -> Any:
@@ -198,6 +189,14 @@ def task(
         Delay between attempts, as a Chalk duration (e.g. `"30s"`) or `timedelta`.
     timeout
         Maximum duration of a single attempt. Defaults to 10 minutes.
+    heartbeat_timeout
+        How long the orchestrator waits without hearing from a running attempt before it
+        treats the attempt as lost (for example because its worker died) and fails it, which
+        starts the next attempt if `retries` allows one. The worker heartbeats for the task
+        on its own while the task runs, so the task code does not need to; call
+        `chalk.workflows.heartbeat(...)` only to save progress for the next attempt. Without
+        it, an attempt on a dead worker is failed only once `timeout` passes. A few tens of
+        seconds suits most tasks.
     description
         Human-readable description; defaults to the function's docstring.
     image
@@ -214,6 +213,10 @@ def task(
     ...     return 0.5
     """
 
+    parsed_heartbeat_timeout = parse_chalk_duration(heartbeat_timeout) if heartbeat_timeout is not None else None
+    if parsed_heartbeat_timeout is not None and parsed_heartbeat_timeout <= timedelta(0):
+        raise ValueError(f"heartbeat_timeout must be positive, not {heartbeat_timeout!r}")
+
     def decorator(f: Callable[..., Any]) -> TaskDefinition[Any, Any]:
         definition = TaskDefinition(
             f,
@@ -221,6 +224,7 @@ def task(
             retries=retries,
             retry_delay=parse_chalk_duration(retry_delay) if retry_delay is not None else None,
             timeout=parse_chalk_duration(timeout) if timeout is not None else _DEFAULT_TASK_TIMEOUT,
+            heartbeat_timeout=parsed_heartbeat_timeout,
             description=description if description is not None else inspect.getdoc(f),
             image=image,
         )

@@ -41,6 +41,9 @@ class IntegrationKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     INTEGRATION_KIND_MSSQL: _ClassVar[IntegrationKind]
     INTEGRATION_KIND_HUGGINGFACE: _ClassVar[IntegrationKind]
     INTEGRATION_KIND_TURBOPUFFER: _ClassVar[IntegrationKind]
+    INTEGRATION_KIND_LINEAR: _ClassVar[IntegrationKind]
+    INTEGRATION_KIND_SALESFORCE: _ClassVar[IntegrationKind]
+    INTEGRATION_KIND_ICEBERG: _ClassVar[IntegrationKind]
 
 class IntegrationWarningCode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -70,6 +73,9 @@ INTEGRATION_KIND_TRINO: IntegrationKind
 INTEGRATION_KIND_MSSQL: IntegrationKind
 INTEGRATION_KIND_HUGGINGFACE: IntegrationKind
 INTEGRATION_KIND_TURBOPUFFER: IntegrationKind
+INTEGRATION_KIND_LINEAR: IntegrationKind
+INTEGRATION_KIND_SALESFORCE: IntegrationKind
+INTEGRATION_KIND_ICEBERG: IntegrationKind
 INTEGRATION_WARNING_CODE_UNSPECIFIED: IntegrationWarningCode
 INTEGRATION_WARNING_CODE_SNOWFLAKE_UNLOAD_NOT_CONFIGURED: IntegrationWarningCode
 INTEGRATION_WARNING_CODE_SNOWFLAKE_PASSWORD_AUTHENTICATION: IntegrationWarningCode

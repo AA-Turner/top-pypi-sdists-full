@@ -240,6 +240,12 @@ _HOMES = {
     "normalize_chart_title": "probe.sdk.client.resources.charts",
     "to_key_metrics": "probe.sdk.client.resources.charts",
     "ProjectFromEnv": "probe.sdk.client.resources.runs.home",
+    # outbox T9.8: a run opened while Probe is down (`delivery/offline/deferred.py`), its ranks and its rename
+    "resolve_run_home": "probe.sdk.client.resources.runs.home",
+    "RunHome": "probe.sdk.client.resources.runs.home",
+    "print_notice": "probe.sdk.client.resources.runs.home",
+    "LOCAL_RUN_PREFIX": "probe.sdk.client.resources.runs.attach",
+    "make_script_name_patch": "probe.sdk.client.resources.runs.reads",
     # probe.sdk.delivery.notices
     "_telemetry": "probe.sdk.delivery.notices",
     "_age_seconds": "probe.sdk.delivery.notices",

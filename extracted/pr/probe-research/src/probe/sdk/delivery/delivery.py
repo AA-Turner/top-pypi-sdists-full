@@ -15,6 +15,7 @@ from . import sink as _sink
 from .. import routes
 from .sink import HeldClient, Sink
 from .sender import Sender, resolve_policy
+from .notices import DropCause
 from .sinks.fanout import FanOutSink
 from .sinks.queued import QueuedSink, _usable_journal  # noqa: F401 -- Client picks its journal here
 
@@ -51,11 +52,12 @@ UNINSTALLED_WARNING = (
 _HAS_WARNED_UNINSTALL = False
 
 
-def _warn_uninstalled(client: Any) -> None:
+def _warn_uninstalled(client: Any, path: str) -> None:
     """Count the dropped write; say why once per process."""
     global _HAS_WARNED_UNINSTALL
     with contextlib.suppress(Exception):
         client.dropped_writes += 1
+        client._count_drop_cause(DropCause.UNINSTALLED, routes.run_ref_of(path))
     if not _HAS_WARNED_UNINSTALL:
         _HAS_WARNED_UNINSTALL = True
         _diagnostics.warn(UNINSTALLED_WARNING)
@@ -149,7 +151,7 @@ class Delivery:
             # keeps its own copy.
             if resolve_policy(client, strict=strict, sync=sync, durable=durable, raise_permanent=raise_permanent).strict:
                 raise errors.ProbeUninstalled(UNINSTALLED_WARNING)
-            _warn_uninstalled(client)
+            _warn_uninstalled(client, path)
             return None
         # Renew a DETACHED run's auto-update lease off its own traffic: every SDK write
         # passes here. A detached run (heartbeat=False) holds no flock, so its 30-minute
@@ -212,9 +214,11 @@ class Delivery:
         # on seeing no exception, so a queued write erased the only copy).
         return self.sink.land(method, path, body, policy=policy, blocking=blocking, admitted=admitted)
 
-    def note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool) -> None:
+    def note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool,
+                         set_aside_op: str | None = None) -> None:
         """Hand a write that fell back to the outbox (`queued`) or was lost with it to
-        `on_undelivered`, and keep it; nothing without a hook. Never raises (fail-open path)."""
+        `on_undelivered`, and keep it; nothing without a hook. Never raises (fail-open path).
+        ``set_aside_op``: not queued, yet kept as that set-aside dead letter (it may already be in Probe)."""
         client = self._client
         report = getattr(client, "on_undelivered", None)
         if report is None:
@@ -223,7 +227,14 @@ class Delivery:
             text = str(exc).strip()
             # httpx timeouts stringify EMPTY: the type is then all there is to say.
             error = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
-            entry = {"method": method, "path": path, "error": error[:300], "queued": bool(queued)}
+            from .sender.resend_rule import is_resend_single
+            from .transport.failures import is_possibly_landed
+
+            entry = {"method": method, "path": path, "error": error[:300], "queued": bool(queued),
+                     "is_possibly_landed": is_possibly_landed(exc),
+                     "is_resend_single": is_resend_single(client, method, path)}
+            if set_aside_op is not None:
+                entry.update(set_aside=True, op_id=set_aside_op)
             client.undelivered_writes.append(entry)
             client.undelivered_count += 1
             report(entry)

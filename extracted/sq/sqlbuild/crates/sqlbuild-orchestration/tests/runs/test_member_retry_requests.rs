@@ -11,8 +11,9 @@ use crate::runs::main::execution::{
 use crate::runs::main::listings::list_runs::list_runs;
 use crate::runs::main::requests::request_member_retry::request_member_retry;
 use crate::runs::main::requests::request_rerun::request_rerun;
+use crate::runs::models::RunListing;
 use crate::runs::models::{
-    NodeOutcome, QueueWait, RetryMemberScope, RunChange, RunOutcome, RunStatus,
+    NodeOutcome, QueueWait, RetryMemberScope, RunChange, RunOutcome, RunReasonCode, RunStatus,
 };
 use crate::runs::models::{RerunRequest, RetryMemberRequest};
 use crate::runs::tests::claim_helpers::{finish, wait_out_retry_delay};
@@ -96,9 +97,10 @@ fn given_a_member_waiting_out_its_retry_delay_when_a_person_retries_it_then_thei
                 test_case.description
             );
             let transaction = begin(store, TransactionMode::Read).await.expect("begin");
-            let (transaction, queued) = list_runs_in(transaction, scope, RunsListing::Queue(20))
-                .await
-                .expect("queue");
+            let (transaction, RunListing { runs: queued, .. }) =
+                list_runs_in(transaction, scope, RunsListing::Queue(20))
+                    .await
+                    .expect("queue");
             commit(transaction).await.expect("commit");
             let staging: Vec<_> = queued
                 .iter()
@@ -198,7 +200,7 @@ fn given_a_member_waiting_out_its_retry_delay_when_a_person_retries_it_then_thei
                     .await
                     .expect("finish group");
             }
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             assert_eq!(
                 runs.iter()
                     .find(|record| record.run_id == started.group)
@@ -286,6 +288,7 @@ fn given_a_failed_member_when_a_person_retries_it_then_the_scope_decides_its_nod
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "customers failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -488,6 +491,7 @@ fn given_an_automatic_member_retry_that_ends_before_it_starts_when_it_fails_then
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "the worker refused the run".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             )
@@ -549,6 +553,7 @@ fn given_a_person_who_may_rerun_only_a_narrowed_retry_when_they_retry_the_whole_
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "customers and inventory failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -723,28 +728,28 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_a_person_retrie
             backend: Backend::Sqlite,
             upstream: (NodeOutcome::Success, RunOutcome::Success),
             expected_skipped: &[],
-            expected_group: RunStatus::Success,
+            expected_group: (RunStatus::Success, None),
         },
         ResumedMemberRetryTestCase {
             description: "PostgreSQL, the retry succeeds",
             backend: Backend::Postgres,
             upstream: (NodeOutcome::Success, RunOutcome::Success),
             expected_skipped: &[],
-            expected_group: RunStatus::Success,
+            expected_group: (RunStatus::Success, None),
         },
         ResumedMemberRetryTestCase {
             description: "SQLite, the retry fails again",
             backend: Backend::Sqlite,
             upstream: (NodeOutcome::Failed, RunOutcome::Failed),
             expected_skipped: SKIPPED,
-            expected_group: RunStatus::Failed,
+            expected_group: (RunStatus::Failed, Some(RunReasonCode::MemberFailed)),
         },
         ResumedMemberRetryTestCase {
             description: "PostgreSQL, the retry fails again",
             backend: Backend::Postgres,
             upstream: (NodeOutcome::Failed, RunOutcome::Failed),
             expected_skipped: SKIPPED,
-            expected_group: RunStatus::Failed,
+            expected_group: (RunStatus::Failed, Some(RunReasonCode::MemberFailed)),
         },
     ];
     let mut completed = 0;
@@ -800,9 +805,10 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_a_person_retrie
                 test_case.description
             );
             let transaction = begin(store, TransactionMode::Read).await.expect("begin");
-            let (transaction, queued) = list_runs_in(transaction, scope, RunsListing::Queue(20))
-                .await
-                .expect("queue");
+            let (transaction, RunListing { runs: queued, .. }) =
+                list_runs_in(transaction, scope, RunsListing::Queue(20))
+                    .await
+                    .expect("queue");
             commit(transaction).await.expect("commit");
             let resumed = queued
                 .iter()
@@ -877,14 +883,15 @@ fn given_a_member_that_skipped_nodes_because_another_failed_when_a_person_retrie
                     .await
                     .expect("finish group");
             }
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
+            let group = runs
+                .iter()
+                .find(|record| record.run_id == started.group)
+                .expect("group");
             assert_eq!(
-                runs.iter()
-                    .find(|record| record.run_id == started.group)
-                    .expect("group")
-                    .status,
+                (group.status, group.reason_code),
                 test_case.expected_group,
-                "{}: the group ends on the latest attempts",
+                "{}: the group ends on the latest attempts, saying why when it failed",
                 test_case.description
             );
             assert!(
@@ -970,6 +977,7 @@ fn given_a_blocked_member_with_a_failure_of_its_own_when_a_person_retries_the_up
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "orders failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -1140,6 +1148,7 @@ fn given_a_member_whose_own_retry_left_a_skip_on_its_earlier_attempt_when_a_pers
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "orders failed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
             ] {
@@ -1272,6 +1281,7 @@ fn given_a_blocked_member_still_running_when_a_person_retries_the_upstream_then_
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "worker finished".into(),
+                    reason_code: None,
                     exit_code: Some(0),
                 },
             )
@@ -1295,9 +1305,10 @@ fn given_a_blocked_member_still_running_when_a_person_retries_the_upstream_then_
                 test_case.description
             );
             let transaction = begin(store, TransactionMode::Read).await.expect("begin");
-            let (transaction, queued) = list_runs_in(transaction, scope, RunsListing::Queue(20))
-                .await
-                .expect("queue");
+            let (transaction, RunListing { runs: queued, .. }) =
+                list_runs_in(transaction, scope, RunsListing::Queue(20))
+                    .await
+                    .expect("queue");
             commit(transaction).await.expect("commit");
             let resumed = queued
                 .iter()
@@ -1360,7 +1371,7 @@ fn given_a_blocked_member_still_running_when_a_person_retries_the_upstream_then_
                     .await
                     .expect("finish group");
             }
-            let runs = list_runs(store, scope, 100).await.expect("runs");
+            let runs = list_runs(store, scope, 100).await.expect("runs").runs;
             assert_eq!(
                 (
                     runs.iter()
@@ -1524,6 +1535,7 @@ fn given_a_running_member_blocked_by_two_failures_when_a_person_retries_both_the
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "worker finished".into(),
+                    reason_code: None,
                     exit_code: None,
                 },
             ] {

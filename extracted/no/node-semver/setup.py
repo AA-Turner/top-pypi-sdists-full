@@ -38,7 +38,7 @@ class PyTest(TestCommand):
 
 setup(
     name="node-semver",
-    version="0.9.1",
+    version="0.9.2",
     description="port of node-semver",
     classifiers=[
         "Programming Language :: Python",
@@ -51,6 +51,7 @@ setup(
     url="https://github.com/podhmo/python-node-semver",
     packages=find_packages(exclude=["nodesemver.tests"]),
     include_package_data=True,
+    exclude_package_data={"nodesemver": ["tests/*"]},
     zip_safe=False,
     install_requires=install_requires,
     extras_require={"testing": testing_extras, "docs": docs_extras},

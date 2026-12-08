@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: casparser
-Version: 1.4.1
+Version: 1.5.0
 Summary: (CAMS/KFintech/NSDL/CDSL) Consolidated Account Statement (CAS) PDF parser
 Project-URL: Homepage, https://github.com/codereverser/casparser
 Author-email: Sandeep Somasekharan <codereverser@gmail.com>
@@ -18,7 +18,7 @@ Requires-Dist: click<10,>=8.0
 Requires-Dist: colorama<1,>=0.4.6
 Requires-Dist: pydantic<3,>=2.3.0
 Requires-Dist: pypdfium2<7,>=5.0
-Requires-Dist: python-dateutil<3,>=2.8.2
+Requires-Dist: python-dateutil<5,>=2.8.2
 Requires-Dist: rich<16,>=13.5.2
 Description-Content-Type: text/markdown
 
@@ -89,6 +89,7 @@ Since v1.0 the parser is built on [pypdfium2](https://github.com/pypdfium2-team/
 
 ```python
 import casparser
+
 data = casparser.read_cas_pdf("/path/to/cas/file.pdf", "password")
 
 # Get data in json format
@@ -96,7 +97,6 @@ json_str = casparser.read_cas_pdf("/path/to/cas/file.pdf", "password", output="j
 
 # Get transactions data in csv string format
 csv_str = casparser.read_cas_pdf("/path/to/cas/file.pdf", "password", output="csv")
-
 ```
 
 ### Data structure
@@ -155,6 +155,7 @@ Serialisation notes:
         amount: decimal | null,
         units: decimal | null,           // null for non-unit rows (taxes)
         nav: decimal | null,
+        nav_derived: boolean,            // true: no NAV printed, nav = amount / units
         balance: decimal | null,         // running unit balance
         type: string,                    // see transaction types below
         dividend_rate: decimal | null,   // DIVIDEND_* rows only
@@ -255,7 +256,9 @@ still returns, but the flagged scheme's data should not be trusted blindly.
 | `STT_TAX` / `STAMP_DUTY_TAX` / `TDS_TAX`| Tax rows — `amount` only, no units                            |
 | `SEGREGATION`                           | Units allotted in a segregated (side-pocketed) portfolio      |
 | `GIFT_IN` / `GIFT_OUT`                  | Units gifted in / out via inter-folio transfer                |
-| `REVERSAL`                              | Reversed / rejected transaction                               |
+| `TRANSMISSION_IN` / `TRANSMISSION_OUT`  | Units passed to a nominee or heir (transmission)              |
+| `BONUS`                                 | Bonus units, allotted without a payment                       |
+| `REVERSAL`                              | Reversed / rejected transaction, or units restored by one     |
 | `MISC` / `UNKNOWN`                      | Anything that doesn't match the above                         |
 
 #### NSDL / CDSL — `NSDLCASData`

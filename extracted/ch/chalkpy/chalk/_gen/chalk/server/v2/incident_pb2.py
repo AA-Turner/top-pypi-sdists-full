@@ -13,12 +13,14 @@ from google.protobuf.internal import builder as _builder
 _sym_db = _symbol_database.Default()
 
 
+from chalk._gen.chalk.kubernetes.v1 import nodes_pb2 as chalk_dot_kubernetes_dot_v1_dot_nodes__pb2
+from chalk._gen.chalk.kubernetes.v1 import pods_pb2 as chalk_dot_kubernetes_dot_v1_dot_pods__pb2
 from chalk._gen.chalk.server.v1 import incident_pb2 as chalk_dot_server_dot_v1_dot_incident__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n\x1e\x63halk/server/v2/incident.proto\x12\x0f\x63halk.server.v2\x1a\x1e\x63halk/server/v1/incident.proto\x1a\x1fgoogle/protobuf/timestamp.proto"L\n\x12MetricIncidentBody\x12\x36\n\x06groups\x18\x01 \x03(\x0b\x32\x1e.chalk.server.v1.IncidentGroupR\x06groups"\x19\n\x17HealthcheckIncidentBody"\x12\n\x10LogsIncidentBody"\x18\n\x16SqlBadRowsIncidentBody"\x18\n\x16\x44\x61taSourceIncidentBody"\x1a\n\x18\x46\x65\x61tureDriftIncidentBody"\x87\x08\n\x0fMonitorIncident\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n\nmonitor_id\x18\x02 \x01(\tR\tmonitorId\x12\x39\n\nstarted_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12<\n\tclosed_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01R\x08\x63losedAt\x88\x01\x01\x12\x1d\n\ndedupe_key\x18\x05 \x01(\tR\tdedupeKey\x12N\n\x0flinked_entities\x18\x06 \x03(\x0b\x32%.chalk.server.v1.IncidentLinkedEntityR\x0elinkedEntities\x12N\n\x0fmetric_incident\x18\x07 \x01(\x0b\x32#.chalk.server.v2.MetricIncidentBodyH\x00R\x0emetricIncident\x12S\n\x0fhealth_incident\x18\x08 \x01(\x0b\x32(.chalk.server.v2.HealthcheckIncidentBodyH\x00R\x0ehealthIncident\x12H\n\rlogs_incident\x18\t \x01(\x0b\x32!.chalk.server.v2.LogsIncidentBodyH\x00R\x0clogsIncident\x12\\\n\x15sql_bad_rows_incident\x18\n \x01(\x0b\x32\'.chalk.server.v2.SqlBadRowsIncidentBodyH\x00R\x12sqlBadRowsIncident\x12[\n\x14\x64\x61ta_source_incident\x18\x0b \x01(\x0b\x32\'.chalk.server.v2.DataSourceIncidentBodyH\x00R\x12\x64\x61taSourceIncident\x12\x61\n\x16\x66\x65\x61ture_drift_incident\x18\x0f \x01(\x0b\x32).chalk.server.v2.FeatureDriftIncidentBodyH\x00R\x14\x66\x65\x61tureDriftIncident\x12\x17\n\x04name\x18\x0c \x01(\tH\x02R\x04name\x88\x01\x01\x12=\n\x08snapshot\x18\r \x01(\x0b\x32!.chalk.server.v1.IncidentSnapshotR\x08snapshot\x12@\n\x0b\x61rchived_at\x18\x0e \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x03R\narchivedAt\x88\x01\x01\x42\x0f\n\rincident_bodyB\x0c\n\n_closed_atB\x07\n\x05_nameB\x0e\n\x0c_archived_atB\x96\x01\n\x13\x63om.chalk.server.v2B\rIncidentProtoP\x01Z\x12server/v2;serverv2\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V2\xca\x02\x0f\x43halk\\Server\\V2\xe2\x02\x1b\x43halk\\Server\\V2\\GPBMetadata\xea\x02\x11\x43halk::Server::V2b\x06proto3'
+    b'\n\x1e\x63halk/server/v2/incident.proto\x12\x0f\x63halk.server.v2\x1a\x1f\x63halk/kubernetes/v1/nodes.proto\x1a\x1e\x63halk/kubernetes/v1/pods.proto\x1a\x1e\x63halk/server/v1/incident.proto\x1a\x1fgoogle/protobuf/timestamp.proto"L\n\x12MetricIncidentBody\x12\x36\n\x06groups\x18\x01 \x03(\x0b\x32\x1e.chalk.server.v1.IncidentGroupR\x06groups"\xaa\x01\n\x17HealthcheckIncidentBody\x12R\n\x08metadata\x18\x01 \x03(\x0b\x32\x36.chalk.server.v2.HealthcheckIncidentBody.MetadataEntryR\x08metadata\x1a;\n\rMetadataEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01"\x12\n\x10LogsIncidentBody"\x18\n\x16SqlBadRowsIncidentBody"n\n\x16\x44\x61taSourceIncidentBody\x12\x1d\n\x07summary\x18\x01 \x01(\tH\x00R\x07summary\x88\x01\x01\x12)\n\x10\x66\x61iling_findings\x18\x02 \x03(\tR\x0f\x66\x61ilingFindingsB\n\n\x08_summary"\x1a\n\x18\x46\x65\x61tureDriftIncidentBody"\x9c\x04\n\x10IncidentSnapshot\x12L\n\x0emetric_monitor\x18\x01 \x01(\x0b\x32#.chalk.server.v2.MetricIncidentBodyH\x00R\rmetricMonitor\x12[\n\x13healthcheck_monitor\x18\x05 \x01(\x0b\x32(.chalk.server.v2.HealthcheckIncidentBodyH\x00R\x12healthcheckMonitor\x12Y\n\x13\x64\x61ta_source_monitor\x18\x06 \x01(\x0b\x32\'.chalk.server.v2.DataSourceIncidentBodyH\x00R\x11\x64\x61taSourceMonitor\x12\x35\n\x14\x61\x63tive_deployment_id\x18\x02 \x01(\tH\x01R\x12\x61\x63tiveDeploymentId\x88\x01\x01\x12X\n\x10\x63luster_snapshot\x18\x03 \x01(\x0b\x32(.chalk.server.v2.IncidentClusterSnapshotH\x02R\x0f\x63lusterSnapshot\x88\x01\x01\x12;\n\x05items\x18\x04 \x03(\x0b\x32%.chalk.server.v2.IncidentSnapshotItemR\x05itemsB\x06\n\x04\x62odyB\x17\n\x15_active_deployment_idB\x13\n\x11_cluster_snapshot"\x84\x01\n\x14IncidentSnapshotItem\x12\x64\n\x11\x65xternal_function\x18\x01 \x01(\x0b\x32\x35.chalk.server.v2.IncidentExternalFunctionSnapshotItemH\x00R\x10\x65xternalFunctionB\x06\n\x04item"j\n$IncidentExternalFunctionSnapshotItem\x12\x1d\n\nversion_id\x18\x01 \x01(\tR\tversionId\x12#\n\rfunction_name\x18\x02 \x01(\tR\x0c\x66unctionName"\xb3\x01\n\x17IncidentClusterSnapshot\x12=\n\x05nodes\x18\x01 \x03(\x0b\x32\'.chalk.kubernetes.v1.KubernetesNodeDataR\x05nodes\x12:\n\x04pods\x18\x02 \x03(\x0b\x32&.chalk.kubernetes.v1.KubernetesPodDataR\x04pods\x12\x1d\n\ntotal_pods\x18\x03 \x01(\x05R\ttotalPods"\x87\x08\n\x0fMonitorIncident\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n\nmonitor_id\x18\x02 \x01(\tR\tmonitorId\x12\x39\n\nstarted_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12<\n\tclosed_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01R\x08\x63losedAt\x88\x01\x01\x12\x1d\n\ndedupe_key\x18\x05 \x01(\tR\tdedupeKey\x12N\n\x0flinked_entities\x18\x06 \x03(\x0b\x32%.chalk.server.v1.IncidentLinkedEntityR\x0elinkedEntities\x12N\n\x0fmetric_incident\x18\x07 \x01(\x0b\x32#.chalk.server.v2.MetricIncidentBodyH\x00R\x0emetricIncident\x12S\n\x0fhealth_incident\x18\x08 \x01(\x0b\x32(.chalk.server.v2.HealthcheckIncidentBodyH\x00R\x0ehealthIncident\x12H\n\rlogs_incident\x18\t \x01(\x0b\x32!.chalk.server.v2.LogsIncidentBodyH\x00R\x0clogsIncident\x12\\\n\x15sql_bad_rows_incident\x18\n \x01(\x0b\x32\'.chalk.server.v2.SqlBadRowsIncidentBodyH\x00R\x12sqlBadRowsIncident\x12[\n\x14\x64\x61ta_source_incident\x18\x0b \x01(\x0b\x32\'.chalk.server.v2.DataSourceIncidentBodyH\x00R\x12\x64\x61taSourceIncident\x12\x61\n\x16\x66\x65\x61ture_drift_incident\x18\x0f \x01(\x0b\x32).chalk.server.v2.FeatureDriftIncidentBodyH\x00R\x14\x66\x65\x61tureDriftIncident\x12\x17\n\x04name\x18\x0c \x01(\tH\x02R\x04name\x88\x01\x01\x12=\n\x08snapshot\x18\r \x01(\x0b\x32!.chalk.server.v2.IncidentSnapshotR\x08snapshot\x12@\n\x0b\x61rchived_at\x18\x0e \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x03R\narchivedAt\x88\x01\x01\x42\x0f\n\rincident_bodyB\x0c\n\n_closed_atB\x07\n\x05_nameB\x0e\n\x0c_archived_atB\x96\x01\n\x13\x63om.chalk.server.v2B\rIncidentProtoP\x01Z\x12server/v2;serverv2\xa2\x02\x03\x43SX\xaa\x02\x0f\x43halk.Server.V2\xca\x02\x0f\x43halk\\Server\\V2\xe2\x02\x1b\x43halk\\Server\\V2\\GPBMetadata\xea\x02\x11\x43halk::Server::V2b\x06proto3'
 )
 
 _globals = globals()
@@ -29,18 +31,30 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _globals[
         "DESCRIPTOR"
     ]._serialized_options = b"\n\023com.chalk.server.v2B\rIncidentProtoP\001Z\022server/v2;serverv2\242\002\003CSX\252\002\017Chalk.Server.V2\312\002\017Chalk\\Server\\V2\342\002\033Chalk\\Server\\V2\\GPBMetadata\352\002\021Chalk::Server::V2"
-    _globals["_METRICINCIDENTBODY"]._serialized_start = 116
-    _globals["_METRICINCIDENTBODY"]._serialized_end = 192
-    _globals["_HEALTHCHECKINCIDENTBODY"]._serialized_start = 194
-    _globals["_HEALTHCHECKINCIDENTBODY"]._serialized_end = 219
-    _globals["_LOGSINCIDENTBODY"]._serialized_start = 221
-    _globals["_LOGSINCIDENTBODY"]._serialized_end = 239
-    _globals["_SQLBADROWSINCIDENTBODY"]._serialized_start = 241
-    _globals["_SQLBADROWSINCIDENTBODY"]._serialized_end = 265
-    _globals["_DATASOURCEINCIDENTBODY"]._serialized_start = 267
-    _globals["_DATASOURCEINCIDENTBODY"]._serialized_end = 291
-    _globals["_FEATUREDRIFTINCIDENTBODY"]._serialized_start = 293
-    _globals["_FEATUREDRIFTINCIDENTBODY"]._serialized_end = 319
-    _globals["_MONITORINCIDENT"]._serialized_start = 322
-    _globals["_MONITORINCIDENT"]._serialized_end = 1353
+    _globals["_HEALTHCHECKINCIDENTBODY_METADATAENTRY"]._options = None
+    _globals["_HEALTHCHECKINCIDENTBODY_METADATAENTRY"]._serialized_options = b"8\001"
+    _globals["_METRICINCIDENTBODY"]._serialized_start = 181
+    _globals["_METRICINCIDENTBODY"]._serialized_end = 257
+    _globals["_HEALTHCHECKINCIDENTBODY"]._serialized_start = 260
+    _globals["_HEALTHCHECKINCIDENTBODY"]._serialized_end = 430
+    _globals["_HEALTHCHECKINCIDENTBODY_METADATAENTRY"]._serialized_start = 371
+    _globals["_HEALTHCHECKINCIDENTBODY_METADATAENTRY"]._serialized_end = 430
+    _globals["_LOGSINCIDENTBODY"]._serialized_start = 432
+    _globals["_LOGSINCIDENTBODY"]._serialized_end = 450
+    _globals["_SQLBADROWSINCIDENTBODY"]._serialized_start = 452
+    _globals["_SQLBADROWSINCIDENTBODY"]._serialized_end = 476
+    _globals["_DATASOURCEINCIDENTBODY"]._serialized_start = 478
+    _globals["_DATASOURCEINCIDENTBODY"]._serialized_end = 588
+    _globals["_FEATUREDRIFTINCIDENTBODY"]._serialized_start = 590
+    _globals["_FEATUREDRIFTINCIDENTBODY"]._serialized_end = 616
+    _globals["_INCIDENTSNAPSHOT"]._serialized_start = 619
+    _globals["_INCIDENTSNAPSHOT"]._serialized_end = 1159
+    _globals["_INCIDENTSNAPSHOTITEM"]._serialized_start = 1162
+    _globals["_INCIDENTSNAPSHOTITEM"]._serialized_end = 1294
+    _globals["_INCIDENTEXTERNALFUNCTIONSNAPSHOTITEM"]._serialized_start = 1296
+    _globals["_INCIDENTEXTERNALFUNCTIONSNAPSHOTITEM"]._serialized_end = 1402
+    _globals["_INCIDENTCLUSTERSNAPSHOT"]._serialized_start = 1405
+    _globals["_INCIDENTCLUSTERSNAPSHOT"]._serialized_end = 1584
+    _globals["_MONITORINCIDENT"]._serialized_start = 1587
+    _globals["_MONITORINCIDENT"]._serialized_end = 2618
 # @@protoc_insertion_point(module_scope)

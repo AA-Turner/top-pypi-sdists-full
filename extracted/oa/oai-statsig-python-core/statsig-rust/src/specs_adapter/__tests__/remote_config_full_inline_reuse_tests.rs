@@ -114,7 +114,11 @@ async fn parse_hydrated_update(
             &format!("{}/v2/download_config_specs/key.json", server.uri()),
             MmapProjectId::for_sdk_key("inline-full-reuse-update"),
         )
-        .with_session_update_mode(preserve_session_update_mode)
+        .with_parse_options(
+            crate::specs_response::parse_options::SpecsResponseParseOptions::for_store(
+                preserve_session_update_mode,
+            ),
+        )
         .with_data_store_capture(capture_sidecar),
     )
     .await?;

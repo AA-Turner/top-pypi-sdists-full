@@ -17,6 +17,8 @@ class StateSource(StrEnum):
     SCREEN = "screen"  # a screen rule matched
     DEFAULT = "default"  # nothing matched; the runtime's default state
     REMOTE = "remote"  # reported by the agent's own controller protocol (Remote Control)
+    # The screen's, once a hook's "working" no turn end followed was dropped (`busy_stale_seconds`): no finished turn
+    STALE_HOOK = "stale_hook"
 
 
 class NotifyLevel(StrEnum):
@@ -101,6 +103,20 @@ class Capabilities(BaseModel):
         default=False, description="where it runs can be set by the owner or detected from its log (/placement)"
     )
     images: bool = Field(default=False, description="a message to it may carry images (SendInput.images)")
+    holds_dialog_input: bool = Field(
+        default=False,
+        description="a message sent while a choice dialog shows is held until it closes (input answers 202, "
+        "`held_inputs`)",
+    )
+    bang_commands: bool = Field(default=False, description="its prompt runs a line starting with ! as a shell command")
+    left_backgrounds: bool = Field(
+        default=False, description="the Left key at its empty prompt moves the conversation to the background"
+    )
+    linked_thread: bool = Field(
+        default=False,
+        description="with `remote_id`: the link is a thread of the agent's own shared server (messages go there, "
+        "archiving closes only the pane), not Remote Control",
+    )
     resume: bool = Field(
         default=False,
         description="an archived session that can be started again with its conversation (POST /resume); when it "
@@ -152,6 +168,14 @@ class HeldInputView(BaseModel):
     delivery: HeldInputDelivery
 
 
+class UnansweredPrompt(BaseModel):
+    """The owner's last message, whose turn ended with no reply (Remote Control's log): sent again by Retry."""
+
+    text: str
+    at: datetime | None = None
+    images: int = Field(default=0, description="pictures sent with it, which Retry does not send again")
+
+
 class Session(BaseModel):
     id: str
     name: str
@@ -195,6 +219,9 @@ class Session(BaseModel):
     held_inputs: list[HeldInputView] = Field(default_factory=list, description="the owner's messages held for a dialog")
 
     login_input_notice_id: str | None = Field(default=None, description="identifies a login discard notice")
+    unanswered: UnansweredPrompt | None = Field(
+        default=None, description="its last turn ended with no reply to the owner's last message: that message"
+    )
     role: SessionRole | None = None
     remote_id: str | None = Field(
         default=None,

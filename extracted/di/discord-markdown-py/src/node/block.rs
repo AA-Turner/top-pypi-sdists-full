@@ -186,6 +186,8 @@ pub fn block<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
 ) -> PResult<Elements<'data, S>> {
+	// started here so that every line of the content shares it
+	let context = &context.with_bracket_pairs();
 	input
 		.spanned_with_syntax(|input| {
 			let mut nodes = Vec::new();

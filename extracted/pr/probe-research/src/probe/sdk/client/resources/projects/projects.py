@@ -142,7 +142,9 @@ class ProjectsMixin:
         if metadata is not None:
             body["metadata"] = metadata
         try:
-            row = self.transport.post("/v1/projects", body)
+            row = post_keyed(
+                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+            )
         except errors.WorkspaceRequired:
             # No workspace on this computer: pin the person's home here, then send
             # it again (every time, unless they ran `probe workspace use --clear`).
@@ -150,7 +152,9 @@ class ProjectsMixin:
             if home is None:
                 raise
             body["workspace_id"] = home
-            row = self.transport.post("/v1/projects", body)
+            row = post_keyed(
+                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+            )
         except errors.ValidationError as exc:
             # This computer's pin (or this session's, D68) names a deleted workspace (A6):
             # drop it and send once more as a fresh computer would, into the home when
@@ -167,7 +171,9 @@ class ProjectsMixin:
                 del body["workspace_id"]  # the server files a lone workspace, else 422s
             else:
                 body["workspace_id"] = home
-            row = self.transport.post("/v1/projects", body)
+            row = post_keyed(
+                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+            )
         if tags is not None:
             self._verify_tags_written(tags, row, "POST /v1/projects")
         return row
@@ -397,5 +403,6 @@ class ProjectsResource(ProjectDetailsReads, Resource):
         """`Client.list_project_artifacts` as `ArtifactOut`s."""
         return self._to_models(ArtifactOut, self._client.list_project_artifacts(project_id))
 
+from probe.sdk.delivery.sender.resend_rule import post_keyed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.ids import _BARE_ID, _id_ref  # noqa: E402 -- pieces need each other; the front door loads this one first

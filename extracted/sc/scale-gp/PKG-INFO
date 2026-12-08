@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: scale-gp
-Version: 0.1.0a62
+Version: 0.1.0a63
 Summary: The official Python library for the SGPClient API
 Project-URL: Homepage, https://github.com/scaleapi/sgp-python
 Project-URL: Repository, https://github.com/scaleapi/sgp-python
@@ -298,6 +298,26 @@ create_knowledge_base_response = client.knowledge_bases.create(
 )
 print(create_knowledge_base_response.kb_index_configuration)
 ```
+
+## File uploads
+
+Request parameters that correspond to file uploads can be passed as `bytes`, or a [`PathLike`](https://docs.python.org/3/library/os.html#os.PathLike) instance or a tuple of `(filename, contents, media type)`.
+
+```python
+from pathlib import Path
+from scale_gp import SGPClient
+
+client = SGPClient()
+
+client.training_datasets.create(
+    account_id="account_id",
+    file=Path("/path/to/file"),
+    name="name",
+    schema_type="GENERATION",
+)
+```
+
+The async client uses the exact same interface. If you pass a [`PathLike`](https://docs.python.org/3/library/os.html#os.PathLike) instance, the file contents will be read asynchronously automatically.
 
 ## Handling errors
 

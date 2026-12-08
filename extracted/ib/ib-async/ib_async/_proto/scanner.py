@@ -14,15 +14,13 @@ Wire-shape notes:
   ``ContractDetails(contract=..., marketName=...)`` since the wrapper
   takes ``ContractDetails``. The wire ``comboKey`` field maps to the
   wrapper's ``legsStr`` argument.
-* ``PnLSingle.position`` is wire ``string`` (Decimal precision) but the
-  wrapper expects ``pos: int``. Coercion is via
-  ``int(safe_decimal(...) or 0)`` — fractional / nan / empty values
-  collapse to ``0`` rather than raise.
+* ``PnLSingle.position`` is a wire ``string`` and becomes a ``Decimal``,
+  or None when unset. An unset P&L amount is None too.
 * ``ScannerSubscription`` send-side mirrors the full ~21-field domain
   dataclass plus both wire map fields:
   ``scannerSubscriptionFilterOptions`` (the documented per-instrument
-  generic filter options shipped on TWS >= MIN_SERVER_VER_SCANNER_GENERIC_OPTS)
-  and ``scannerSubscriptionOptions`` (IBKR-internal).
+  generic filter options) and ``scannerSubscriptionOptions``
+  (IBKR-internal).
 * The news-side requests (article / historical news) carry trailing
   ``map<string, string>`` option fields
   — these are TagValue lists on the public surface; pass-through must
@@ -100,9 +98,9 @@ class PnLArgs:
     """Args for ``Wrapper.pnl(reqId, dailyPnL, unrealizedPnL, realizedPnL)``."""
 
     reqId: int
-    dailyPnL: float
-    unrealizedPnL: float
-    realizedPnL: float
+    dailyPnL: float | None
+    unrealizedPnL: float | None
+    realizedPnL: float | None
 
 
 @dataclass(slots=True, frozen=True)
@@ -111,10 +109,10 @@ class PnLSingleArgs:
 
     reqId: int
     pos: Decimal | None
-    dailyPnL: float
-    unrealizedPnL: float
-    realizedPnL: float
-    value: float
+    dailyPnL: float | None
+    unrealizedPnL: float | None
+    realizedPnL: float | None
+    value: float | None
 
 
 # ---------------------------------------------------------------------------
@@ -188,14 +186,16 @@ def createScannerParametersXml(proto: ScannerParameters_pb2.ScannerParameters) -
 def createPnLArgs(proto: PnL_pb2.PnL) -> PnLArgs:
     """``Wrapper.pnl(reqId, dailyPnL, unrealizedPnL, realizedPnL)`` args.
 
-    All three numeric fields are wire ``double`` and stay ``float`` —
-    the wrapper's signature takes ``float`` and downstream
-    ``PnL`` domain dataclass stores floats today.
+    All three numeric fields are wire ``double``. IBKR leaves a field
+    unset when it has no value for it, for example a daily P&L it
+    cannot compute at the moment (TWS shows an empty cell); such a
+    field is ``None``, the ``PnL`` domain default, and not ``0.0``,
+    which would read as a real zero.
     """
     reqId = proto.reqId if proto.HasField("reqId") else 0
-    dailyPnL = proto.dailyPnL if proto.HasField("dailyPnL") else 0.0
-    unrealizedPnL = proto.unrealizedPnL if proto.HasField("unrealizedPnL") else 0.0
-    realizedPnL = proto.realizedPnL if proto.HasField("realizedPnL") else 0.0
+    dailyPnL = proto.dailyPnL if proto.HasField("dailyPnL") else None
+    unrealizedPnL = proto.unrealizedPnL if proto.HasField("unrealizedPnL") else None
+    realizedPnL = proto.realizedPnL if proto.HasField("realizedPnL") else None
     return PnLArgs(
         reqId=reqId,
         dailyPnL=dailyPnL,
@@ -234,17 +234,16 @@ def createCancelPnLProto(reqId: int) -> CancelPnL_pb2.CancelPnL:
 def createPnLSingleArgs(proto: PnLSingle_pb2.PnLSingle) -> PnLSingleArgs:
     """``Wrapper.pnlSingle(reqId, pos, dailyPnL, unrealizedPnL, realizedPnL, value)`` args.
 
-    ``position`` is wire ``string`` (Decimal precision). v3.0 preserves
-    that through to the domain ``PnLSingle.position: Decimal | None``
-    so fractional positions on crypto / FRACTIONAL_SIZE_SUPPORT
-    instruments don't silently truncate.
+    ``position`` is a wire ``string``, fractional for crypto and other
+    fractional-size instruments; it becomes an exact ``Decimal``. An
+    unset P&L or ``value`` field is ``None``, as in ``createPnLArgs``.
     """
     reqId = proto.reqId if proto.HasField("reqId") else 0
     pos = safe_decimal(proto.position) if proto.HasField("position") else None
-    dailyPnL = proto.dailyPnL if proto.HasField("dailyPnL") else 0.0
-    unrealizedPnL = proto.unrealizedPnL if proto.HasField("unrealizedPnL") else 0.0
-    realizedPnL = proto.realizedPnL if proto.HasField("realizedPnL") else 0.0
-    value = proto.value if proto.HasField("value") else 0.0
+    dailyPnL = proto.dailyPnL if proto.HasField("dailyPnL") else None
+    unrealizedPnL = proto.unrealizedPnL if proto.HasField("unrealizedPnL") else None
+    realizedPnL = proto.realizedPnL if proto.HasField("realizedPnL") else None
+    value = proto.value if proto.HasField("value") else None
     return PnLSingleArgs(
         reqId=reqId,
         pos=pos,
@@ -304,9 +303,9 @@ def createScannerSubscriptionProto(
 
     Both option lists are TagValue trailers written verbatim into the
     proto's ``map<string, string>`` fields. The *filter* options carry
-    the documented per-instrument generic filter settings (server >=
-    MIN_SERVER_VER_SCANNER_GENERIC_OPTS); the other is IBKR-internal but
-    accepted. Empty / ``None`` lists leave the wire fields unset.
+    the documented per-instrument generic filter settings; the other is
+    IBKR-internal but accepted. Empty / ``None`` lists leave the wire
+    fields unset.
     """
     # Wire-boundary coalesce: if a caller stomps ``None`` onto a plain-
     # scalar field (e.g. ``sub.numberOfRows = None``), restore the

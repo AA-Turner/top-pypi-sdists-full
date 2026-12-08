@@ -62,8 +62,8 @@ def jacobi(
     maxgrad : int, optional
         Maximum degree of the extrapolation polynomial.
     step : tuple of float or None, optional
-        Factors that reduce the step size in each iteration relative to the previous
-        step.
+        Initial step size relative to `x` and the factor by which the step size is
+        reduced in each iteration. If `x` is zero, the initial step is absolute.
     diagnostic : dict or None, optional
         If an empty dict is passed to this keyword, it is filled with diagnostic
         information produced by the algorithm. This reduces performance and is only
@@ -225,7 +225,7 @@ def jacobi(
 
 def _steps(p: Any, step: tuple[float, float], maxiter: int) -> NDArray[Any]:
     h0, factor = step
-    h = p * h0
+    h = abs(p) * h0
     if h == 0:  # if p is NaN, h stays NaN
         h = h0
     return np.asarray(h * factor ** np.arange(maxiter))
@@ -285,7 +285,7 @@ def _first(
             else:
                 method = 0
     if method == 0:
-        return fn, method, None, (f1 - f2) * norm
+        return fn, method, None, (f2 - f1) * norm
     if f0 is None:
         f0 = fn(x, *args)
         fn, f0 = _wrap_function_if_needed(fn, f0)

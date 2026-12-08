@@ -88,8 +88,7 @@ class TestBilling:
     OFFER = {
         "plan": "pro",
         "price": {"lookup_key": "pro_monthly", "unit_amount": 3000, "currency": "usd", "interval": "month"},
-        "terms_version": "2026-12-07",
-        "terms_provisional": True,
+        "terms_version": "1",
         "auto_renews": True,
         "cancel_takes_effect": "period_end",
         "refundable": False,
@@ -120,7 +119,7 @@ class TestBilling:
             "accepted": True,
             "auto_renew": auto_renew,
             "plan": "pro",
-            "terms_version": "2026-12-07",
+            "terms_version": "1",
             "price": self.OFFER["price"],
         }
 
@@ -151,7 +150,7 @@ class TestBilling:
             "non-refundable",
             "renews automatically",
             "AI provider charges are separate",
-            "2026-12-07 (provisional",
+            "Terms version: 1",
             "--yes",
         ]:
             assert fact in text

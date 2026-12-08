@@ -27,9 +27,9 @@ jobs:
   # in-repo app build. Building the example app itself isn't needed here: publishing only
   # needs the resulting shared libraries in android/prebuilt/, not an APK.
   build_android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -58,7 +58,7 @@ jobs:
             cp "target/$triple/release/libdiscord_markdown_jni.so" "lib/react-native/android/prebuilt/$abi/"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: react-native-android-prebuilt
           path: lib/react-native/android/prebuilt
@@ -68,9 +68,9 @@ jobs:
   # comment in lib/react-native/DiscordMarkdown.podspec ("or at publish time for npm
   # consumers").
   build_ios:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -81,14 +81,14 @@ jobs:
       - name: Build xcframework
         run: lib/react-native/ios/build-rust.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: react-native-ios-xcframework
           path: lib/react-native/ios/DiscordMarkdownC.xcframework
 
   publish:
     needs: [build_android, build_ios]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment: npm
     permissions:
       id-token: write  # Required for OIDC
@@ -99,21 +99,21 @@ jobs:
       PUBLISH: ${{ inputs.publish }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: react-native-android-prebuilt
           path: lib/react-native/android/prebuilt
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: react-native-ios-xcframework
           path: lib/react-native/ios/DiscordMarkdownC.xcframework
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: 26
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false  # never use caching in release builds
 

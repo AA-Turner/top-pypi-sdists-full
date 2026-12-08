@@ -210,7 +210,7 @@ class MTPFusedAttend:
         # A verify DecodeAttend keeps on the tensor-core body arrives rotated.
         keep = getattr(getattr(core, "_decode_attend", None), "keeps_verify_on_mma", None)
         fuse_qr = bool(getattr(core, "_fuse_q_rot", False)) and not (
-            keep is not None and keep(int(tokens_per_seq))
+            keep is not None and keep(int(tokens_per_seq), pick_num_seqs(num_seqs, tokens_per_seq))
         )
         prescale_t = None
         if fuse_qr:

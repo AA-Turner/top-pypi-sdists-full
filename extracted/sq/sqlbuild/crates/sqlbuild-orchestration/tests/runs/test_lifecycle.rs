@@ -119,6 +119,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("runs")
+                    .runs
                     .iter()
                     .find(|run| run.run_id == claim.request.run_id)
                     .expect("started run")
@@ -203,6 +204,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("live run")
+                    .runs
                     .into_iter()
                     .find(|run| run.run_id == started.run_id)
                     .expect("original run")
@@ -219,6 +221,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
                 change: RunChange::Finished {
                     outcome: RunOutcome::Success,
                     reason: "worker complete".into(),
+                    reason_code: None,
                     exit_code: Some(0),
                 },
                 ..started.clone()
@@ -313,6 +316,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
                 change: RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "independent customer work completed".into(),
+                    reason_code: None,
                     exit_code: Some(1),
                 },
                 ..started.clone()
@@ -413,6 +417,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
             changed.change = RunChange::Finished {
                 outcome: RunOutcome::Success,
                 reason: "changed retry".into(),
+                reason_code: None,
                 exit_code: Some(0),
             };
             assert!(
@@ -428,6 +433,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
             let projected = list_runs(store, (location, "development"), 100)
                 .await
                 .expect("terminal projection")
+                .runs
                 .into_iter()
                 .find(|run| run.run_id == started.run_id)
                 .expect("original run");
@@ -632,6 +638,7 @@ fn given_a_claimed_worker_when_reports_are_retried_and_fail_between_writes_then_
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("unchanged terminal projection")
+                    .runs
                     .into_iter()
                     .find(|run| run.run_id == started.run_id)
                     .expect("original run"),
@@ -758,6 +765,7 @@ fn given_unclaimed_work_when_an_operator_cancels_then_a_terminal_fact_prevents_l
                 list_runs(store, (location, "development"), 100)
                     .await
                     .expect("cancel rollback")
+                    .runs
                     .remove(0)
                     .status,
                 RunStatus::Queued
@@ -802,6 +810,7 @@ fn given_unclaimed_work_when_an_operator_cancels_then_a_terminal_fact_prevents_l
             let projected = list_runs(store, (location, "development"), 100)
                 .await
                 .expect("cancelled projection")
+                .runs
                 .remove(0);
             assert_eq!(
                 projected.status, test_case.expected_status,
@@ -957,6 +966,7 @@ fn given_node_facts_when_a_worker_finishes_then_the_server_accepts_only_the_outc
                 report(RunChange::Finished {
                     outcome,
                     reason: reason.clone().unwrap_or_else(|| "completed".into()),
+                    reason_code: None,
                     exit_code: Some(0),
                 })
             };

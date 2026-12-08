@@ -3523,6 +3523,33 @@ class read_settings(Command):
         file_name=file_name_1_12,
     )
 
+class file_name_10(Filename, _OutputFile):
+    """
+    The name of the file to write fluent settings to.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'file-name'
+    _python_name = 'file_name'
+
+class write_settings(Command):
+    """
+    Write boundary conditions to specified file.
+    
+    Parameters
+    ----------
+        file_name : str
+            The name of the file to write fluent settings to.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'write-settings'
+    _python_name = 'write_settings'
+    argument_names = ['file_name']
+    _child_classes = dict(
+        file_name=file_name_10,
+    )
+
 class file_name_1_13(Filename, _InputFile):
     """
     The name of the file containing custom field-function definitions.
@@ -3676,7 +3703,7 @@ class stop_macro(Command):
     fluent_name = 'stop-macro'
     _python_name = 'stop_macro'
 
-class file_name_10(Filename, _OutputFile):
+class file_name_11(Filename, _OutputFile):
     """
     The name of the transcript file to write.
     """
@@ -3700,7 +3727,7 @@ class start_transcript(Command):
     _python_name = 'start_transcript'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_10,
+        file_name=file_name_11,
     )
 
 class stop_transcript(Command):
@@ -3796,7 +3823,7 @@ class file(Group):
     fluent_name = 'file'
     _python_name = 'file'
     child_names = ['single_precision_coordinates', 'binary_legacy_files', 'cff_files', 'auto_merge_zones', 'convert_hanging_nodes_during_read', 'async_optimize', 'write_pdat', 'export', 'import_', 'parametric_project', 'project', 'cffio_options', 'batch_options', 'interpolate', 'table_file_manager']
-    command_names = ['define_macro', 'execute_macro', 'read_macros', 'read', 'read_case', 'read_case_data', 'read_case_lightweight', 'read_data', 'read_mesh', 'read_surface_mesh', 'read_journal', 'start_journal', 'start_python_journal', 'stop_journal', 'replace_mesh', 'write', 'write_case', 'write_data', 'write_case_data', 'write_profile', 'read_settings', 'read_field_functions', 'read_injections', 'read_profile', 'read_pdf', 'read_isat_table', 'show_configuration', 'stop_macro', 'start_transcript', 'stop_transcript', 'data_file_options', 'beta_settings']
+    command_names = ['define_macro', 'execute_macro', 'read_macros', 'read', 'read_case', 'read_case_data', 'read_case_lightweight', 'read_data', 'read_mesh', 'read_surface_mesh', 'read_journal', 'start_journal', 'start_python_journal', 'stop_journal', 'replace_mesh', 'write', 'write_case', 'write_data', 'write_case_data', 'write_profile', 'read_settings', 'write_settings', 'read_field_functions', 'read_injections', 'read_profile', 'read_pdf', 'read_isat_table', 'show_configuration', 'stop_macro', 'start_transcript', 'stop_transcript', 'data_file_options', 'beta_settings']
     query_names = ['get_cleanup_filename']
     _child_classes = dict(
         single_precision_coordinates=single_precision_coordinates,
@@ -3835,6 +3862,7 @@ class file(Group):
         write_case_data=write_case_data,
         write_profile=write_profile,
         read_settings=read_settings,
+        write_settings=write_settings,
         read_field_functions=read_field_functions,
         read_injections=read_injections,
         read_profile=read_profile,
@@ -3851,6 +3879,7 @@ class file(Group):
     _child_aliases = dict(
         auto_save=('../solution/calculation_activity/auto_save', 'auto-save'),
         read_case_setting=('read_case_lightweight', 'read-case-setting'),
+        write_bc=('write_settings', 'write-bc'),
     )
 
 class refinement_criteria(String):
@@ -9156,7 +9185,7 @@ class web_server(Group):
         get_server_info=get_server_info,
     )
 
-class file_name_11(Filename, _OutputFile):
+class file_name_12(Filename, _OutputFile):
     """
     Name of the file which will store gRPC server information.
     """
@@ -9180,7 +9209,7 @@ class start_1(Command):
     _python_name = 'start'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_11,
+        file_name=file_name_12,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -9239,7 +9268,7 @@ class write_or_reset_info(Command):
     _python_name = 'write_or_reset_info'
     argument_names = ['file_name', 'reset_info']
     _child_classes = dict(
-        file_name=file_name_11,
+        file_name=file_name_12,
         reset_info=reset_info,
     )
     _child_aliases = dict(
@@ -15218,6 +15247,539 @@ class mass_transfer_list(ListObject[mass_transfer_list_item]):
     )
     child_object_type = mass_transfer_list_item
 
+class transitioning_phase(String, AllowedValuesMixin):
+    """
+    The (Eulerian) VOF phase that directly participates in the model transition.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'transitioning-phase'
+    _python_name = 'transitioning_phase'
+
+class balancing_phase(String, AllowedValuesMixin):
+    """
+    The (Eulerian) VOF phase that compensates changes in volume fraction.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'balancing-phase'
+    _python_name = 'balancing_phase'
+
+class balancing_species(String, AllowedValuesMixin):
+    """
+    The species to add the mass to in the volume-balancing VOF phase.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'balancing-species'
+    _python_name = 'balancing_species'
+
+class mechanism(String, AllowedValuesMixin):
+    """
+    The model transition mechanism type.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'mechanism'
+    _python_name = 'mechanism'
+
+class solver_interval(Integer):
+    """
+    Specifies whether to perform lump detection and characterisation, and transition lumps that fulfil the criteria, every N time steps.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'solver-interval'
+    _python_name = 'solver_interval'
+
+class injection(String, AllowedValuesMixin):
+    """
+    The DPM injection to which particles / parcels are added from transitioned lumps.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'injection'
+    _python_name = 'injection'
+
+class mesh_coarsening(Boolean):
+    """
+    Whether to coarsen adapted mesh immediately where lumps are transitioned into DPM particles / parcels.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'mesh-coarsening?'
+    _python_name = 'mesh_coarsening'
+
+class parcel_split_cell_volume_factor(Real):
+    """
+    Split every newly created DPM parcel whose volume exceeds the cell volume by at least this factor.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'parcel-split-cell-volume-factor'
+    _python_name = 'parcel_split_cell_volume_factor'
+
+class minimum_1(Real):
+    """
+    Minimum volume-equivalent sphere diameter for lumps to transition.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'minimum'
+    _python_name = 'minimum'
+
+class maximum_1(Real):
+    """
+    Maximum volume-equivalent sphere diameter for lumps to transition.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'maximum'
+    _python_name = 'maximum'
+
+class equivalent_diameter(Group):
+    """
+    Volume-equivalent diameter range for VOF lumps to transition.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'equivalent-diameter'
+    _python_name = 'equivalent_diameter'
+    child_names = ['minimum', 'maximum']
+    _child_classes = dict(
+        minimum=minimum_1,
+        maximum=maximum_1,
+    )
+
+class radius_std_deviation(Real):
+    """
+    Upper asphericity limit for lumps to transition, as calculated from the radius standard deviation.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'radius-std-deviation'
+    _python_name = 'radius_std_deviation'
+
+class radius_surface_orthogonality(Real):
+    """
+    Upper asphericity limit for lumps to transition, as calculated from radius-surface orthogonality.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'radius-surface-orthogonality'
+    _python_name = 'radius_surface_orthogonality'
+
+class asphericity_limits(Group):
+    """
+    Lump asphericity limits for VOF lumps to transition.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'asphericity-limits'
+    _python_name = 'asphericity_limits'
+    child_names = ['radius_std_deviation', 'radius_surface_orthogonality']
+    _child_classes = dict(
+        radius_std_deviation=radius_std_deviation,
+        radius_surface_orthogonality=radius_surface_orthogonality,
+    )
+
+class lump_criteria(Group):
+    """
+    Conditions that a VOF lump must satisfy for transitioning.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'lump-criteria'
+    _python_name = 'lump_criteria'
+    child_names = ['equivalent_diameter', 'asphericity_limits']
+    _child_classes = dict(
+        equivalent_diameter=equivalent_diameter,
+        asphericity_limits=asphericity_limits,
+    )
+
+class transcript_file(Filename, _OutputFile):
+    """
+    Lump transition transcript file name; leave empty for no transcript.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'transcript-file'
+    _python_name = 'transcript_file'
+
+class lump_postprocessing(Boolean):
+    """
+    Whether to use this mechanism for lump postprocessing. Clears this flag for all other VOF-to-DPM mechanisms.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'lump-postprocessing?'
+    _python_name = 'lump_postprocessing'
+
+class enabled_1(Boolean):
+    """
+    Whether to consider diffuse lumps for transition. If yes, additional user inputs become available to specify the criteria by which to select lumps for transition. If no, these parameters are reset to their default values.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'enabled?'
+    _python_name = 'enabled'
+
+class minimum_2(Real):
+    """
+    Minimum required highest liquid volume fraction anywhere in the lump.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'minimum'
+    _python_name = 'minimum'
+
+class maximum_2(Real):
+    """
+    Maximum allowed liquid volume fraction anywhere in the lump.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'maximum'
+    _python_name = 'maximum'
+
+class lump_core_volume_fraction(Group):
+    """
+    Limits for selecting lumps by the highest liquid volume fraction anywhere in the lump.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'lump-core-volume-fraction'
+    _python_name = 'lump_core_volume_fraction'
+    child_names = ['minimum', 'maximum']
+    _child_classes = dict(
+        minimum=minimum_2,
+        maximum=maximum_2,
+    )
+
+class lump_vol_frac_lower_limit(Real):
+    """
+    Accept all cells above this liquid volume fraction during lump construction.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'lump-vol-frac-lower-limit'
+    _python_name = 'lump_vol_frac_lower_limit'
+
+class surf_vol_frac_upper_limit(Real):
+    """
+    Treat lump cells below this volume fraction as surface cells for radius calculation.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'surf-vol-frac-upper-limit'
+    _python_name = 'surf_vol_frac_upper_limit'
+
+class diffuse_lump_transition(Group):
+    """
+    Volume-fraction criteria for detecting and characterising diffuse lumps.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'diffuse-lump-transition?'
+    _python_name = 'diffuse_lump_transition'
+    child_names = ['enabled', 'lump_core_volume_fraction', 'lump_vol_frac_lower_limit', 'surf_vol_frac_upper_limit']
+    _child_classes = dict(
+        enabled=enabled_1,
+        lump_core_volume_fraction=lump_core_volume_fraction,
+        lump_vol_frac_lower_limit=lump_vol_frac_lower_limit,
+        surf_vol_frac_upper_limit=surf_vol_frac_upper_limit,
+    )
+
+class force_over_invalid_setup(Boolean):
+    """
+    Whether to override the program's denial to proceed when a mechanism is reported as invalid. Applies to all VOF-to-DPM mechanisms uniformly.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'force-over-invalid-setup?'
+    _python_name = 'force_over_invalid_setup'
+
+class enthalpy_averaging(Boolean):
+    """
+    Whether to average enthalpy, not temperature when converting lumps. Applies to all VOF-to-DPM mechanisms uniformly.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'enthalpy-averaging?'
+    _python_name = 'enthalpy_averaging'
+
+class vof_slope_calc_from_node_values(Boolean):
+    """
+    Whether to calculate the VOF slope from node values. Applies to all VOF-to-DPM mechanisms uniformly.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'vof-slope-calc-from-node-values?'
+    _python_name = 'vof_slope_calc_from_node_values'
+
+class significant_figures_in_report(Integer):
+    """
+    Number of significant figures to use in VOF-to-DPM reports. Applies to all VOF-to-DPM mechanisms uniformly.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'significant-figures-in-report'
+    _python_name = 'significant_figures_in_report'
+
+class vof_to_dpm_parameters(Group):
+    """
+    Parameters for transitioning selected VOF lumps to DPM parcels.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'vof-to-dpm-parameters'
+    _python_name = 'vof_to_dpm_parameters'
+    child_names = ['solver_interval', 'injection', 'mesh_coarsening', 'parcel_split_cell_volume_factor', 'lump_criteria', 'transcript_file', 'lump_postprocessing', 'diffuse_lump_transition', 'force_over_invalid_setup', 'enthalpy_averaging', 'vof_slope_calc_from_node_values', 'significant_figures_in_report']
+    _child_classes = dict(
+        solver_interval=solver_interval,
+        injection=injection,
+        mesh_coarsening=mesh_coarsening,
+        parcel_split_cell_volume_factor=parcel_split_cell_volume_factor,
+        lump_criteria=lump_criteria,
+        transcript_file=transcript_file,
+        lump_postprocessing=lump_postprocessing,
+        diffuse_lump_transition=diffuse_lump_transition,
+        force_over_invalid_setup=force_over_invalid_setup,
+        enthalpy_averaging=enthalpy_averaging,
+        vof_slope_calc_from_node_values=vof_slope_calc_from_node_values,
+        significant_figures_in_report=significant_figures_in_report,
+    )
+
+class injections(StringList, AllowedValuesMixin):
+    """
+    DPM injections whose particles are transitioned into VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'injections'
+    _python_name = 'injections'
+
+class enabled_2(Boolean):
+    """
+    Whether to adapt the mesh immediately where particles are transitioned.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'enabled?'
+    _python_name = 'enabled'
+
+class coarsening_enabled(Boolean):
+    """
+    Whether to allow mesh coarsening in the immediate mesh adaption.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'coarsening-enabled?'
+    _python_name = 'coarsening_enabled'
+
+class mesh_adaption(Group):
+    """
+    About automatic mesh adaption (refinement) when particles are transitioned.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'mesh-adaption'
+    _python_name = 'mesh_adaption'
+    child_names = ['enabled', 'coarsening_enabled']
+    _child_classes = dict(
+        enabled=enabled_2,
+        coarsening_enabled=coarsening_enabled,
+    )
+
+class rigid_particles(Real):
+    """
+    Local surrounding VOF phase volume fraction threshold above which free-stream particles are transitioned.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'rigid-particles'
+    _python_name = 'rigid_particles'
+
+class with_breakup_model(Real):
+    """
+    Local surrounding VOF phase volume fraction threshold for transitioning particles with secondary breakup.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'with-breakup-model'
+    _python_name = 'with_breakup_model'
+
+class wall_film_parcels(Real):
+    """
+    Local surrounding VOF phase volume fraction threshold for transitioning Lagrangian wall film particles.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'wall-film-parcels'
+    _python_name = 'wall_film_parcels'
+
+class volume_fraction_thresholds(Group):
+    """
+    Surrounding VOF phase volume fraction thresholds above which DPM particles will transition to VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'volume-fraction-thresholds'
+    _python_name = 'volume_fraction_thresholds'
+    child_names = ['rigid_particles', 'with_breakup_model', 'wall_film_parcels']
+    _child_classes = dict(
+        rigid_particles=rigid_particles,
+        with_breakup_model=with_breakup_model,
+        wall_film_parcels=wall_film_parcels,
+    )
+
+class enabled_3(Boolean):
+    """
+    Whether to transition Lagrangian wall film into VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'enabled?'
+    _python_name = 'enabled'
+
+class film_height_threshold(Real):
+    """
+    Wall film height upper threshold. Any LWF-modelled film exceeding this is transitioned into VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'film-height-threshold'
+    _python_name = 'film_height_threshold'
+
+class max_film_cell_volume_ratio(Real):
+    """
+    Wall film-to-cell volume ratio threshold for film-to-VOF transition. If the volume of all LWF-modelled film in a cell exceeds the given fraction of the cell's volume, the LWF-modelled film is transitioned into VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'max-film-cell-volume-ratio'
+    _python_name = 'max_film_cell_volume_ratio'
+
+class film_to_vof_transition(Group):
+    """
+    About transitioning Lagrangian wall film to VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'film-to-vof-transition'
+    _python_name = 'film_to_vof_transition'
+    child_names = ['enabled', 'film_height_threshold', 'max_film_cell_volume_ratio']
+    _child_classes = dict(
+        enabled=enabled_3,
+        film_height_threshold=film_height_threshold,
+        max_film_cell_volume_ratio=max_film_cell_volume_ratio,
+    )
+
+class enabled_4(Boolean):
+    """
+    Whether to transition wall-adjacent VOF liquid into Lagrangian wall film.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'enabled?'
+    _python_name = 'enabled'
+
+class min_vof_volume_fraction(Real):
+    """
+    VOF volume fraction lower threshold in a wall-adjacent cell below which the VOF liquid is transitioned into an Lagrangian wall-film parcel.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'min-vof-volume-fraction'
+    _python_name = 'min_vof_volume_fraction'
+
+class vof_to_film_transition(Group):
+    """
+    About transitioning wall-adjacent VOF liquid to Lagrangian wall film.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'vof-to-film-transition'
+    _python_name = 'vof_to_film_transition'
+    child_names = ['enabled', 'min_vof_volume_fraction']
+    _child_classes = dict(
+        enabled=enabled_4,
+        min_vof_volume_fraction=min_vof_volume_fraction,
+    )
+
+class wall_film_transition(Group):
+    """
+    About transitioning between Lagrangian wall film and VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'wall-film-transition'
+    _python_name = 'wall_film_transition'
+    child_names = ['film_to_vof_transition', 'vof_to_film_transition']
+    _child_classes = dict(
+        film_to_vof_transition=film_to_vof_transition,
+        vof_to_film_transition=vof_to_film_transition,
+    )
+
+class search_radius_factor(Real):
+    """
+    The search radius factor used by DPM-to-VOF. If the VOF liquid that must be added to represent the transitioned DPM parcel's total volume cannot be placed in the cells within the DPM parcel radius multipled by this factor, mass will be lost.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'search-radius-factor'
+    _python_name = 'search_radius_factor'
+
+class dpm_to_vof_parameters(Group):
+    """
+    Parameters for transitioning DPM particles (and Lagrangian wall-film parcels) to VOF liquid.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'dpm-to-vof-parameters'
+    _python_name = 'dpm_to_vof_parameters'
+    child_names = ['injections', 'mesh_adaption', 'volume_fraction_thresholds', 'wall_film_transition', 'search_radius_factor']
+    _child_classes = dict(
+        injections=injections,
+        mesh_adaption=mesh_adaption,
+        volume_fraction_thresholds=volume_fraction_thresholds,
+        wall_film_transition=wall_film_transition,
+        search_radius_factor=search_radius_factor,
+    )
+
+class model_transition_list_item(Group):
+    """
+    'child_object_type' of model_transition_list.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'child-object-type'
+    _python_name = 'model_transition_list_item'
+    child_names = ['transitioning_phase', 'balancing_phase', 'balancing_species', 'mechanism', 'vof_to_dpm_parameters', 'dpm_to_vof_parameters']
+    _child_classes = dict(
+        transitioning_phase=transitioning_phase,
+        balancing_phase=balancing_phase,
+        balancing_species=balancing_species,
+        mechanism=mechanism,
+        vof_to_dpm_parameters=vof_to_dpm_parameters,
+        dpm_to_vof_parameters=dpm_to_vof_parameters,
+    )
+
+class model_transition_list(ListObject[model_transition_list_item]):
+    """
+    Model transition mechanisms between VOF liquid and DPM particles.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'model-transition-list'
+    _python_name = 'model_transition_list'
+    command_names = ['list_properties', 'resize']
+    _child_classes = dict(
+        list_properties=list_properties_2,
+        resize=resize,
+    )
+    child_object_type = model_transition_list_item
+
 class ht_method(String, AllowedValuesMixin):
     """
     Heat transfer method selection.
@@ -15951,10 +16513,11 @@ class phase_interaction(Group):
     exposure_level = ExposureLevel.STABLE
     fluent_name = 'phase-interaction'
     _python_name = 'phase_interaction'
-    child_names = ['forces', 'mass_transfer_list', 'heat_transfer_list', 'reactions_list', 'intf_area', 'interfacial_discretization']
+    child_names = ['forces', 'mass_transfer_list', 'model_transition_list', 'heat_transfer_list', 'reactions_list', 'intf_area', 'interfacial_discretization']
     _child_classes = dict(
         forces=forces,
         mass_transfer_list=mass_transfer_list,
+        model_transition_list=model_transition_list,
         heat_transfer_list=heat_transfer_list,
         reactions_list=reactions_list,
         intf_area=intf_area,
@@ -16210,7 +16773,7 @@ class multiphase_1(Group):
         vof_sub_models=('model_options', 'vof-sub-models'),
     )
 
-class enabled_1(Boolean):
+class enabled_5(Boolean):
     """
     Enable the energy transport model.
     """
@@ -16431,7 +16994,7 @@ class energy(Group):
     _python_name = 'energy'
     child_names = ['enabled', 'viscous_work', 'pressure_work', 'kinetic_energy', 'inlet_diffusion', 'two_temperature']
     _child_classes = dict(
-        enabled=enabled_1,
+        enabled=enabled_5,
         viscous_work=viscous_work,
         pressure_work=pressure_work,
         kinetic_energy=kinetic_energy,
@@ -16822,7 +17385,7 @@ class k_omega_model(String, AllowedValuesMixin):
     WJ_BSL_EARSM = _FlStringConstant('wj-bsl-earsm')
     _allowed_values = ['standard', 'geko', 'bsl', 'sst', 'easm', 'wj-geko-earsm', 'wj-bsl-earsm']
 
-class enabled_2(Boolean):
+class enabled_6(Boolean):
     """
     Enable/disable the k-omega low Re option.
     """
@@ -16877,7 +17440,7 @@ class k_omega_low_re_correction(Group):
     _python_name = 'k_omega_low_re_correction'
     child_names = ['enabled', 'alpha_0', 'r_beta', 'r_k', 'r_w']
     _child_classes = dict(
-        enabled=enabled_2,
+        enabled=enabled_6,
         alpha_0=alpha_0,
         r_beta=r_beta,
         r_k=r_k,
@@ -18208,7 +18771,7 @@ class low_pressure_boundary_slip(Boolean):
     fluent_name = 'low-pressure-boundary-slip?'
     _python_name = 'low_pressure_boundary_slip'
 
-class enabled_3(Boolean):
+class enabled_7(Boolean):
     """
     Enable/disable the curvature correction.
     """
@@ -18284,12 +18847,12 @@ class curvature_correction(Group):
     _python_name = 'curvature_correction'
     child_names = ['enabled', 'ccurv']
     _child_classes = dict(
-        enabled=enabled_3,
+        enabled=enabled_7,
         ccurv=ccurv,
     )
     _has_migration_adapter = True
 
-class enabled_4(Boolean):
+class enabled_8(Boolean):
     """
     Enable/disable the corner flow correction.
     """
@@ -18365,7 +18928,7 @@ class corner_flow_correction(Group):
     _python_name = 'corner_flow_correction'
     child_names = ['enabled', 'ccorner']
     _child_classes = dict(
-        enabled=enabled_4,
+        enabled=enabled_8,
         ccorner=ccorner,
     )
     _has_migration_adapter = True
@@ -18388,7 +18951,7 @@ class production_kato_launder_enabled(Boolean):
     fluent_name = 'production-kato-launder-enabled?'
     _python_name = 'production_kato_launder_enabled'
 
-class enabled_5(Boolean):
+class enabled_9(Boolean):
     """
     Enable/disable the Production Limiter.
     """
@@ -18416,7 +18979,7 @@ class production_limiter(Group):
     _python_name = 'production_limiter'
     child_names = ['enabled', 'clip_factor']
     _child_classes = dict(
-        enabled=enabled_5,
+        enabled=enabled_9,
         clip_factor=clip_factor,
     )
 
@@ -18837,7 +19400,7 @@ class turbulence_expert(Group):
         kw_vorticity_based_production=('k_omega_vorticity_based_production', 'kw-vorticity-based-production?'),
     )
 
-class enabled_6(Boolean):
+class enabled_10(Boolean):
     """
     Enable/disable crossflow transition for the intermittency transition model.
     """
@@ -18865,7 +19428,7 @@ class crossflow_transition(Group):
     _python_name = 'crossflow_transition'
     child_names = ['enabled', 'crsf']
     _child_classes = dict(
-        enabled=enabled_6,
+        enabled=enabled_10,
         crsf=crsf,
     )
     _has_migration_adapter = True
@@ -19120,7 +19683,7 @@ class transition(Group):
         csb=csb,
     )
 
-class enabled_7(Boolean):
+class enabled_11(Boolean):
     """
     Enable/Disable Transition-SST roughness correlation?.
     """
@@ -19184,7 +19747,7 @@ class roughness_correlation(Group):
     _python_name = 'roughness_correlation'
     child_names = ['enabled', 'geometric_roughness_height']
     _child_classes = dict(
-        enabled=enabled_7,
+        enabled=enabled_11,
         geometric_roughness_height=geometric_roughness_height,
     )
 
@@ -20180,7 +20743,7 @@ class ambient_radiation_modeling(Group):
         ambient_temperature=ambient_temperature,
     )
 
-class file_name_12(Filename, _OutputFile):
+class file_name_13(Filename, _OutputFile):
     """
     Name of output file for updated surface clusters and view factors.
     """
@@ -20204,7 +20767,7 @@ class compute_write_vf(Command):
     _python_name = 'compute_write_vf'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_12,
+        file_name=file_name_13,
     )
 
 class compute_vf_accelerated(Command):
@@ -20222,7 +20785,7 @@ class compute_vf_accelerated(Command):
     _python_name = 'compute_vf_accelerated'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_12,
+        file_name=file_name_13,
     )
 
 class compute_vf_only(Command):
@@ -20240,7 +20803,7 @@ class compute_vf_only(Command):
     _python_name = 'compute_vf_only'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_12,
+        file_name=file_name_13,
     )
 
 class file_name_1_23(Filename, _InputFile):
@@ -21300,7 +21863,7 @@ class read_table(Command):
         file_name=file_name_1_24,
     )
 
-class file_name_13(Filename, _OutputFile):
+class file_name_14(Filename, _OutputFile):
     """
     File name for writing.
     """
@@ -21324,7 +21887,7 @@ class write_table(Command):
     _python_name = 'write_table'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_13,
+        file_name=file_name_14,
     )
 
 class print_table(Command):
@@ -21433,7 +21996,7 @@ class write_table_1(Command):
     _python_name = 'write_table'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_13,
+        file_name=file_name_14,
     )
 
 class print_table_1(Command):
@@ -21696,7 +22259,7 @@ class write_to_file(Boolean):
     fluent_name = 'write-to-file?'
     _python_name = 'write_to_file'
 
-class file_name_14(Filename, _OutputFile):
+class file_name_15(Filename, _OutputFile):
     """
     Path to the output file for the per-macro report.
     """
@@ -21723,7 +22286,7 @@ class heat_exchanger_macro_report(Command):
     argument_names = ['write_to_file', 'file_name']
     _child_classes = dict(
         write_to_file=write_to_file,
-        file_name=file_name_14,
+        file_name=file_name_15,
     )
 
 class plot_ntu(Command):
@@ -21735,7 +22298,7 @@ class plot_ntu(Command):
     fluent_name = 'plot-ntu'
     _python_name = 'plot_ntu'
 
-class file_name_15(Filename, _OutputFile):
+class file_name_16(Filename, _OutputFile):
     """
     Path to the output NTU file.
     """
@@ -21759,7 +22322,7 @@ class write_ntu(Command):
     _python_name = 'write_ntu'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_15,
+        file_name=file_name_16,
     )
 
 class get_plot_data(Query):
@@ -26400,7 +26963,7 @@ class species(Group):
         turb_chem_interaction_model_options=('turb_chem_interaction_options', 'turb-chem-interaction-model-options'),
     )
 
-class enabled_8(Boolean):
+class enabled_12(Boolean):
     """
     Enables two-way coupling so that particles affect the continuous phase. Disable for one-way coupling.
     """
@@ -26433,7 +26996,7 @@ class interaction(Group):
     _python_name = 'interaction'
     child_names = ['enabled', 'iteration_interval']
     _child_classes = dict(
-        enabled=enabled_8,
+        enabled=enabled_12,
         iteration_interval=iteration_interval_1,
     )
     _child_aliases = dict(
@@ -26441,7 +27004,7 @@ class interaction(Group):
         update_sources_every_iteration=('../../numerics/source_term_settings/update_every_iteration_enabled', 'update-sources-every-iteration?'),
     )
 
-class enabled_9(Boolean):
+class enabled_13(Boolean):
     """
     Enables unsteady particle tracking.
     """
@@ -26507,7 +27070,7 @@ class unsteady_tracking(Group):
     child_names = ['enabled', 'option', 'create_particles_at', 'dpm_time_step_size', 'number_of_time_steps']
     command_names = ['clear_all_particles']
     _child_classes = dict(
-        enabled=enabled_9,
+        enabled=enabled_13,
         option=option_30,
         create_particles_at=create_particles_at,
         dpm_time_step_size=dpm_time_step_size,
@@ -26580,7 +27143,7 @@ class pressure_force_enabled(Boolean):
     fluent_name = 'pressure-force-enabled?'
     _python_name = 'pressure_force_enabled'
 
-class enabled_10(Boolean):
+class enabled_14(Boolean):
     """
     Includes virtual mass force (important when particle density is close to fluid density).
     """
@@ -26608,7 +27171,7 @@ class virtual_mass_force(Group):
     _python_name = 'virtual_mass_force'
     child_names = ['enabled', 'virtual_mass_factor']
     _child_classes = dict(
-        enabled=enabled_10,
+        enabled=enabled_14,
         virtual_mass_factor=virtual_mass_factor,
     )
 
@@ -26713,7 +27276,7 @@ class secondary_breakup_enabled(Boolean):
     fluent_name = 'secondary-breakup-enabled?'
     _python_name = 'secondary_breakup_enabled'
 
-class enabled_11(Boolean):
+class enabled_15(Boolean):
     """
     Accounts for fluid volume displaced by particles.
     """
@@ -26777,7 +27340,7 @@ class volume_displacement(Group):
     _python_name = 'volume_displacement'
     child_names = ['enabled', 'max_particle_phase_volume_fraction', 'drag_scaling_enabled', 'momentum_source_scaling_enabled', 'other_source_scaling_enabled', 'source_scaling_min_particle_phase_volume_fraction']
     _child_classes = dict(
-        enabled=enabled_11,
+        enabled=enabled_15,
         max_particle_phase_volume_fraction=max_particle_phase_volume_fraction,
         drag_scaling_enabled=drag_scaling_enabled,
         momentum_source_scaling_enabled=momentum_source_scaling_enabled,
@@ -26790,7 +27353,7 @@ class volume_displacement(Group):
         mom_source_scaling_enabled=('momentum_source_scaling_enabled', 'mom-source-scaling-enabled?'),
     )
 
-class enabled_12(Boolean):
+class enabled_16(Boolean):
     """
     Enables convection and conduction in film-to-wall heat transfer.
     """
@@ -26827,7 +27390,7 @@ class convective_heat_transfer(Group):
     _python_name = 'convective_heat_transfer'
     child_names = ['enabled', 'turbulent_approximation', 'unheated_length']
     _child_classes = dict(
-        enabled=enabled_12,
+        enabled=enabled_16,
         turbulent_approximation=turbulent_approximation,
         unheated_length=unheated_length,
     )
@@ -26901,7 +27464,7 @@ class leidenfrost_temp_postproc_enabled(Boolean):
     fluent_name = 'leidenfrost-temp-postproc-enabled?'
     _python_name = 'leidenfrost_temp_postproc_enabled'
 
-class enabled_13(Boolean):
+class enabled_17(Boolean):
     """
     Enables the Leidenfrost temperature limiter.
     """
@@ -26930,11 +27493,11 @@ class temperature_limiter(Group):
     child_names = ['leidenfrost_temp_postproc_enabled', 'enabled', 'temp_limit_rel_to_boil_point']
     _child_classes = dict(
         leidenfrost_temp_postproc_enabled=leidenfrost_temp_postproc_enabled,
-        enabled=enabled_13,
+        enabled=enabled_17,
         temp_limit_rel_to_boil_point=temp_limit_rel_to_boil_point,
     )
 
-class enabled_14(Boolean):
+class enabled_18(Boolean):
     """
     Enables solution of the wall-film continuity equation for wall film flow.
     """
@@ -26980,7 +27543,7 @@ class lwf_continuity_formulation(Group):
     _python_name = 'lwf_continuity_formulation'
     child_names = ['enabled', 'single', 'film_flow_stabilization_factor', 'radial_spreading_term']
     _child_classes = dict(
-        enabled=enabled_14,
+        enabled=enabled_18,
         single=single,
         film_flow_stabilization_factor=film_flow_stabilization_factor,
         radial_spreading_term=radial_spreading_term,
@@ -27195,7 +27758,7 @@ class tracking(Group):
         track_in_absolute_frame_enabled=('advanced/reference_frame', 'track-in-absolute-frame-enabled?'),
     )
 
-class enabled_15(Boolean):
+class enabled_19(Boolean):
     """
     Enables automatic numerical accuracy control of particle tracking.
     """
@@ -27241,7 +27804,7 @@ class accuracy_control(Group):
     _python_name = 'accuracy_control'
     child_names = ['enabled', 'tolerance', 'max_num_refinements', 'step_size_fraction']
     _child_classes = dict(
-        enabled=enabled_15,
+        enabled=enabled_19,
         tolerance=tolerance_1,
         max_num_refinements=max_num_refinements,
         step_size_fraction=step_size_fraction,
@@ -27404,7 +27967,7 @@ class update_every_iteration_enabled(Boolean):
     fluent_name = 'update-every-iteration-enabled?'
     _python_name = 'update_every_iteration_enabled'
 
-class enabled_16(Boolean):
+class enabled_20(Boolean):
     """
     Enables linearization of DPM source terms to improve solver stability.
     """
@@ -27453,7 +28016,7 @@ class linearization(Group):
     _python_name = 'linearization'
     child_names = ['enabled', 'enhanced_formulation_enabled', 'constant_during_iterations', 'limiter']
     _child_classes = dict(
-        enabled=enabled_16,
+        enabled=enabled_20,
         enhanced_formulation_enabled=enhanced_formulation_enabled,
         constant_during_iterations=constant_during_iterations,
         limiter=limiter,
@@ -27528,7 +28091,7 @@ class source_term_settings(Group):
         linear_change_enabled=linear_change_enabled,
     )
 
-class enabled_17(Boolean):
+class enabled_21(Boolean):
     """
     Enables node-based averaging of DPM variables.
     """
@@ -27606,7 +28169,7 @@ class node_based_averaging(Group):
     _python_name = 'node_based_averaging'
     child_names = ['enabled', 'source_avg_enabled', 'average_every_step', 'kernel', 'kernel_type', 'gaussian_factor', 'ddpm_var_avg_enabled']
     _child_classes = dict(
-        enabled=enabled_17,
+        enabled=enabled_21,
         source_avg_enabled=source_avg_enabled,
         average_every_step=average_every_step,
         kernel=kernel,
@@ -27672,7 +28235,7 @@ class parcel_count_control(Group):
         data_reduction=data_reduction,
     )
 
-class enabled_18(Boolean):
+class enabled_22(Boolean):
     """
     Enables high-resolution tracking (recommended for improved robustness and accuracy).
     """
@@ -27891,7 +28454,7 @@ class high_res_tracking(Group):
     _python_name = 'high_res_tracking'
     child_names = ['enabled', 'always_use_face_centroid_with_periodics', 'flow_interpolation', 'boundary_layer_tracking_enabled', 'subtet_validity_checking_enabled', 'auto_intersect_tol_enabled', 'barycentric_intersection_enabled', 'particle_relocation', 'stuck_particle_removal_enabled', 'barycentric_sampling_enabled', 'quad_face_centroid_enabled']
     _child_classes = dict(
-        enabled=enabled_18,
+        enabled=enabled_22,
         always_use_face_centroid_with_periodics=always_use_face_centroid_with_periodics,
         flow_interpolation=flow_interpolation,
         boundary_layer_tracking_enabled=boundary_layer_tracking_enabled,
@@ -27945,7 +28508,7 @@ class ordered_accumulation(Boolean):
     fluent_name = 'ordered-accumulation?'
     _python_name = 'ordered_accumulation'
 
-class enabled_19(Boolean):
+class enabled_23(Boolean):
     """
     Enables the dedicated DPM domain for hybrid tracking based on a DPM-specific domain decomposition.
     """
@@ -27973,7 +28536,7 @@ class dpm_domain(Group):
     _python_name = 'dpm_domain'
     child_names = ['enabled', 'partitioning_method']
     _child_classes = dict(
-        enabled=enabled_19,
+        enabled=enabled_23,
         partitioning_method=partitioning_method,
     )
 
@@ -28228,7 +28791,7 @@ class continuous_phase(String, AllowedValuesMixin):
     fluent_name = 'continuous-phase'
     _python_name = 'continuous_phase'
 
-class enabled_20(Boolean, AllowedValuesMixin):
+class enabled_24(Boolean, AllowedValuesMixin):
     """
     Specifies whether the injection particles are accounted for in terms of volume displacement (DDPM).
     """
@@ -28256,7 +28819,7 @@ class volume_displacement_1(Group):
     _python_name = 'volume_displacement'
     child_names = ['enabled', 'ddpm_phase']
     _child_classes = dict(
-        enabled=enabled_20,
+        enabled=enabled_24,
         ddpm_phase=ddpm_phase,
     )
 
@@ -28588,7 +29151,7 @@ class azimuthal_stop_angle(Real, AllowedValuesMixin):
     fluent_name = 'azimuthal-stop-angle'
     _python_name = 'azimuthal_stop_angle'
 
-class enabled_21(Boolean, AllowedValuesMixin):
+class enabled_25(Boolean, AllowedValuesMixin):
     """
     Specifies whether spatial staggering shall be applied to the injection locations of this injection.
     """
@@ -28625,7 +29188,7 @@ class spatial_staggering(Group):
     _python_name = 'spatial_staggering'
     child_names = ['enabled', 'max_distance', 'only_in_plane']
     _child_classes = dict(
-        enabled=enabled_21,
+        enabled=enabled_25,
         max_distance=max_distance,
         only_in_plane=only_in_plane,
     )
@@ -29518,7 +30081,7 @@ class accumulated_mass_fraction(Boolean, AllowedValuesMixin):
     fluent_name = 'accumulated-mass-fraction?'
     _python_name = 'accumulated_mass_fraction'
 
-class enabled_22(Boolean, AllowedValuesMixin):
+class enabled_26(Boolean, AllowedValuesMixin):
     """
     Use accumulated mass fraction?.
     """
@@ -29546,7 +30109,7 @@ class randomized_sampling(Group):
     _python_name = 'randomized_sampling'
     child_names = ['enabled', 'option']
     _child_classes = dict(
-        enabled=enabled_22,
+        enabled=enabled_26,
         option=option_36,
     )
 
@@ -29777,7 +30340,7 @@ class particle_drag(Group):
         brownian_motion_enabled=brownian_motion_enabled,
     )
 
-class enabled_23(Boolean, AllowedValuesMixin):
+class enabled_27(Boolean, AllowedValuesMixin):
     """
     Specifies whether turbulent dispersion of the particles should be modelled or not.
     """
@@ -29841,7 +30404,7 @@ class turbulent_dispersion(Group):
     _python_name = 'turbulent_dispersion'
     child_names = ['enabled', 'option', 'random_eddy_lifetime', 'number_of_tries', 'time_scale_constant', 'length_scale_constant']
     _child_classes = dict(
-        enabled=enabled_23,
+        enabled=enabled_27,
         option=option_38,
         random_eddy_lifetime=random_eddy_lifetime,
         number_of_tries=number_of_tries,
@@ -29891,7 +30454,7 @@ class heat_exchange(Group):
         const_nu=const_nu,
     )
 
-class enabled_24(Boolean, AllowedValuesMixin):
+class enabled_28(Boolean, AllowedValuesMixin):
     """
     Specifies whether secondary breakup should be modelled for this injection or not.
     """
@@ -30081,7 +30644,7 @@ class droplet_breakup(Group):
     _python_name = 'droplet_breakup'
     child_names = ['enabled', 'option', 'y0', 'number_of_child_droplets', 'b1', 'b0', 'cl', 'ctau', 'crt', 'critical_weber_number', 'core_b1', 'xi', 'target_number_in_parcel', 'c0', 'column_drag_coeff', 'ligament_factor', 'jet_diameter', 'k1', 'k2', 'tb']
     _child_classes = dict(
-        enabled=enabled_24,
+        enabled=enabled_28,
         option=option_40,
         y0=y0,
         number_of_child_droplets=number_of_child_droplets,
@@ -30103,7 +30666,7 @@ class droplet_breakup(Group):
         tb=tb,
     )
 
-class enabled_25(Boolean, AllowedValuesMixin):
+class enabled_29(Boolean, AllowedValuesMixin):
     """
     Enable particle rotation?.
     """
@@ -30140,7 +30703,7 @@ class particle_rotation(Group):
     _python_name = 'particle_rotation'
     child_names = ['enabled', 'drag_law', 'lift_law']
     _child_classes = dict(
-        enabled=enabled_25,
+        enabled=enabled_29,
         drag_law=drag_law,
         lift_law=lift_law,
     )
@@ -30163,7 +30726,7 @@ class flash_boiling_enabled(Boolean, AllowedValuesMixin):
     fluent_name = 'flash-boiling-enabled?'
     _python_name = 'flash_boiling_enabled'
 
-class enabled_26(Boolean, AllowedValuesMixin):
+class enabled_30(Boolean, AllowedValuesMixin):
     """
     In e.g. the Web UI, open access to the individual particle laws and the switcher function.
     """
@@ -30291,7 +30854,7 @@ class custom_laws(Group):
     child_names = ['enabled', 'law_1', 'law_2', 'law_3', 'law_4', 'law_5', 'law_6', 'law_7', 'law_8', 'law_9', 'law_10', 'switch']
     command_names = ['reset_laws']
     _child_classes = dict(
-        enabled=enabled_26,
+        enabled=enabled_30,
         law_1=law_1,
         law_2=law_2,
         law_3=law_3,
@@ -30413,7 +30976,7 @@ class user_defined_functions_2(Group):
         heat_mass_transfer=heat_mass_transfer,
     )
 
-class injections_item(Group):
+class injections_1_item(Group):
     """
     'child_object_type' of injections.
     """
@@ -30439,7 +31002,7 @@ class injections_item(Group):
         reference_frame=('initial_values/reference_frame', 'reference-frame'),
     )
 
-class injections(_NamedObjectCommands, NamedObject[injections_item], CreatableNamedObjectMixin[injections_item]):
+class injections_1(_NamedObjectCommands, NamedObject[injections_1_item], CreatableNamedObjectMixin[injections_1_item]):
     """
     Injection named object container.
     """
@@ -30447,7 +31010,7 @@ class injections(_NamedObjectCommands, NamedObject[injections_item], CreatableNa
     exposure_level = ExposureLevel.STABLE
     fluent_name = 'injections'
     _python_name = 'injections'
-    child_object_type = injections_item
+    child_object_type = injections_1_item
 
 class discrete_phase(Group):
     """
@@ -30470,14 +31033,14 @@ class discrete_phase(Group):
         numerics=numerics,
         parallel=parallel_1,
         user_defined_functions=user_defined_functions_1,
-        injections=injections,
+        injections=injections_1,
         clear_all_particles=clear_all_particles,
     )
     _child_aliases = dict(
         user_functions=('user_defined_functions', 'user-functions'),
     )
 
-class enabled_27(Boolean):
+class enabled_31(Boolean):
     """
     Enable/disable vbm model.
     """
@@ -31205,7 +31768,7 @@ class virtual_blade_model(Group):
     child_names = ['enabled', 'mode', 'rotor']
     command_names = ['apply']
     _child_classes = dict(
-        enabled=enabled_27,
+        enabled=enabled_31,
         mode=mode,
         rotor=rotor,
         apply=apply,
@@ -31792,7 +32355,7 @@ class structure(Group):
         expert=expert_4,
     )
 
-class enabled_28(Boolean):
+class enabled_32(Boolean):
     """
     Enable ablation model.
     """
@@ -31811,10 +32374,10 @@ class ablation(Group):
     _python_name = 'ablation'
     child_names = ['enabled']
     _child_classes = dict(
-        enabled=enabled_28,
+        enabled=enabled_32,
     )
 
-class enabled_29(Boolean):
+class enabled_33(Boolean):
     """
     Enable the electric potential model.
     """
@@ -35051,7 +35614,7 @@ class echemistry(Group):
     _python_name = 'echemistry'
     child_names = ['enabled', 'joule_heating', 'li_battery_enabled', 'electrochemical_devices_enabled', 'lithium_battery', 'electrolysis']
     _child_classes = dict(
-        enabled=enabled_29,
+        enabled=enabled_33,
         joule_heating=joule_heating,
         li_battery_enabled=li_battery_enabled,
         electrochemical_devices_enabled=electrochemical_devices_enabled,
@@ -35063,7 +35626,7 @@ class echemistry(Group):
         potential=('enabled', 'potential'),
     )
 
-class enabled_30(Boolean):
+class enabled_34(Boolean):
     """
     Enable battery model.
     """
@@ -35374,7 +35937,7 @@ class table_label_1(String):
     fluent_name = 'table-label'
     _python_name = 'table_label'
 
-class file_name_16(Filename, _OutputFile):
+class file_name_17(Filename, _OutputFile):
     """
     File name in 2D table writting.
     """
@@ -35393,7 +35956,7 @@ class write_table_2(Command):
     _python_name = 'write_table'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_16,
+        file_name=file_name_17,
     )
 
 class file_name_1_25(Filename, _InputFile):
@@ -35477,7 +36040,7 @@ class y_table(Group):
         print_table=print_table_2,
     )
 
-class file_name_17(Filename, _OutputFile):
+class file_name_18(Filename, _OutputFile):
     """
     File name in the 3D table-writing command.
     """
@@ -35496,7 +36059,7 @@ class write_table_3(Command):
     _python_name = 'write_table'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_17,
+        file_name=file_name_18,
     )
 
 class file_name_1_26(Filename, _InputFile):
@@ -36381,7 +36944,7 @@ class table_voc_c(Group):
         print_table=print_table_2,
     )
 
-class enabled_31(Boolean):
+class enabled_35(Boolean):
     """
     Read all ECM data tables.
     """
@@ -36416,11 +36979,11 @@ class read_all_data_table(Command):
     _python_name = 'read_all_data_table'
     argument_names = ['enabled', 'file_name']
     _child_classes = dict(
-        enabled=enabled_31,
+        enabled=enabled_35,
         file_name=file_name_1_27,
     )
 
-class enabled_32(Boolean):
+class enabled_36(Boolean):
     """
     Write all ECM data tables.
     """
@@ -36429,7 +36992,7 @@ class enabled_32(Boolean):
     fluent_name = 'enabled'
     _python_name = 'enabled'
 
-class file_name_18(Filename, _OutputFile):
+class file_name_19(Filename, _OutputFile):
     """
     File name in writing ECM tables.
     """
@@ -36455,8 +37018,8 @@ class write_all_data_table(Command):
     _python_name = 'write_all_data_table'
     argument_names = ['enabled', 'file_name']
     _child_classes = dict(
-        enabled=enabled_32,
-        file_name=file_name_18,
+        enabled=enabled_36,
+        file_name=file_name_19,
     )
 
 class ecm_model_settings(Group):
@@ -38227,7 +38790,7 @@ class option_settings(Group):
         entropic_heat=entropic_heat,
     )
 
-class enabled_33(Boolean):
+class enabled_37(Boolean):
     """
     Enable cell clustering.
     """
@@ -38316,7 +38879,7 @@ class cell_clustering(Group):
     _python_name = 'cell_clustering'
     child_names = ['enabled', 'clustering_type', 'nx', 'ny', 'nz', 'cluster_number', 'target_variable', 'udf_name']
     _child_classes = dict(
-        enabled=enabled_33,
+        enabled=enabled_37,
         clustering_type=clustering_type,
         nx=nx,
         ny=ny,
@@ -38489,7 +39052,7 @@ class contact_resistance_locations(_NamedObjectCommands_3, NamedObject[contact_r
     _python_name = 'contact_resistance_locations'
     child_object_type = contact_resistance_locations_item
 
-class enabled_34(Boolean):
+class enabled_38(Boolean):
     """
     Enable orthotropic thermal conductivity.
     """
@@ -38576,7 +39139,7 @@ class orthotropic_k(Group):
     _python_name = 'orthotropic_k'
     child_names = ['enabled', 'cell_type', 'cyl_axis_vec', 'prism_axis_vec', 'prism_vec2', 'pouch_normal_vec', 'thermal_conductivity', 'udf_name']
     _child_classes = dict(
-        enabled=enabled_34,
+        enabled=enabled_38,
         cell_type=cell_type,
         cyl_axis_vec=cyl_axis_vec,
         prism_axis_vec=prism_axis_vec,
@@ -38586,7 +39149,7 @@ class orthotropic_k(Group):
         udf_name=udf_name_2,
     )
 
-class enabled_35(Boolean):
+class enabled_39(Boolean):
     """
     Enable thermal abuse model.
     """
@@ -39092,7 +39655,7 @@ class read_abuse_rate_file(Command):
         file_name=file_name_1_29,
     )
 
-class file_name_19(Filename, _OutputFile):
+class file_name_20(Filename, _OutputFile):
     """
     Write abuse reaction rate into a file in the N-eqn abuse model.
     """
@@ -39116,7 +39679,7 @@ class write_abuse_rate_file(Command):
     _python_name = 'write_abuse_rate_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_19,
+        file_name=file_name_20,
     )
 
 class n_equation(Group):
@@ -39135,7 +39698,7 @@ class n_equation(Group):
         write_abuse_rate_file=write_abuse_rate_file,
     )
 
-class enabled_36(Boolean):
+class enabled_40(Boolean):
     """
     Enable short reaction.
     """
@@ -39199,7 +39762,7 @@ class internal_short(Group):
     _python_name = 'internal_short'
     child_names = ['enabled', 'h', 'a', 'e', 'trigger_t', 'e0']
     _child_classes = dict(
-        enabled=enabled_36,
+        enabled=enabled_40,
         h=h,
         a=a_1,
         e=e_1,
@@ -39217,7 +39780,7 @@ class thermal_abuse_model(Group):
     _python_name = 'thermal_abuse_model'
     child_names = ['enabled', 'model_type', 'only_abuse', 'one_equation', 'four_equation', 'n_equation', 'internal_short']
     _child_classes = dict(
-        enabled=enabled_35,
+        enabled=enabled_39,
         model_type=model_type,
         only_abuse=only_abuse,
         one_equation=one_equation,
@@ -39226,7 +39789,7 @@ class thermal_abuse_model(Group):
         internal_short=internal_short,
     )
 
-class enabled_37(Boolean):
+class enabled_41(Boolean):
     """
     Enable capacity fade model.
     """
@@ -39270,11 +39833,11 @@ class capacity_fade_model(Group):
     _python_name = 'capacity_fade_model'
     child_names = ['enabled', 'capacity_fade_table']
     _child_classes = dict(
-        enabled=enabled_37,
+        enabled=enabled_41,
         capacity_fade_table=capacity_fade_table,
     )
 
-class enabled_38(Boolean):
+class enabled_42(Boolean):
     """
     Enable empirical battery life model.
     """
@@ -39397,7 +39960,7 @@ class life_model(Group):
     _python_name = 'life_model'
     child_names = ['enabled', 'calendar_time', 'cycle_number', 'operation_temperature', 'calendar_life_params', 'cycle_life_table']
     _child_classes = dict(
-        enabled=enabled_38,
+        enabled=enabled_42,
         calendar_time=calendar_time,
         cycle_number=cycle_number,
         operation_temperature=operation_temperature,
@@ -39405,7 +39968,7 @@ class life_model(Group):
         cycle_life_table=cycle_life_table,
     )
 
-class enabled_39(Boolean):
+class enabled_43(Boolean):
     """
     Enable battery swelling model.
     """
@@ -39573,7 +40136,7 @@ class swelling_model_1(Group):
     _python_name = 'swelling_model'
     child_names = ['enabled', 'omega', 'omega_pe', 'omega_ne', 'e_elastic_pe', 'e_elastic_sp', 'e_elastic_ne', 'soc_ref', 'cell_type', 'axis_vec', 'origin_vec', 'normal_vec', 'prism_axis_vec', 'prism_vec2', 'orientation_udf_name', 'customize_swelling_strain_enabled', 'strain_udf_name']
     _child_classes = dict(
-        enabled=enabled_39,
+        enabled=enabled_43,
         omega=omega,
         omega_pe=omega_pe,
         omega_ne=omega_ne,
@@ -39592,7 +40155,7 @@ class swelling_model_1(Group):
         strain_udf_name=strain_udf_name_1,
     )
 
-class enabled_40(Boolean):
+class enabled_44(Boolean):
     """
     Enable battery venting model.
     """
@@ -39735,7 +40298,7 @@ class venting_model(Group):
     _python_name = 'venting_model'
     child_names = ['enabled', 'venting_gas_phase', 'gas_release_faces', 'reacting_model', 'rate_method', 'one_mass', 'four_sei', 'four_pe', 'four_ne', 'four_e', 'n_eqn_mass', 'trigger_t', 'rate_file', 'gas_composition']
     _child_classes = dict(
-        enabled=enabled_40,
+        enabled=enabled_44,
         venting_gas_phase=venting_gas_phase,
         gas_release_faces=gas_release_faces,
         reacting_model=reacting_model,
@@ -39751,7 +40314,7 @@ class venting_model(Group):
         gas_composition=gas_composition,
     )
 
-class enabled_41(Boolean):
+class enabled_45(Boolean):
     """
     Enable particle ejecta model.
     """
@@ -39861,7 +40424,7 @@ class particle_ejecta_model(Group):
     child_names = ['enabled', 'one_mass', 'four_sei', 'four_pe', 'four_ne', 'four_e', 'n_eqn_mass', 'mass_ratio', 'velocity_ratio', 'temperature_ratio']
     command_names = ['create_ejecta_injections']
     _child_classes = dict(
-        enabled=enabled_41,
+        enabled=enabled_45,
         one_mass=one_mass_1,
         four_sei=four_sei_1,
         four_pe=four_pe_1,
@@ -39978,7 +40541,7 @@ class advanced_models(Group):
         udf_hooks=udf_hooks,
     )
 
-class enabled_42(Boolean):
+class enabled_46(Boolean):
     """
     Enable standalone echem model.
     """
@@ -40272,7 +40835,7 @@ class standalone_echem_model(Group):
     child_names = ['enabled', 'life_model_enabled', 'report_time_step', 'total_run_num_cycles', 'total_run_time', 'ref_temp', 'load_type', 'external_p', 'total_deformation', 'external_stiff', 'ce_ec', 'diff_ec', 'rho_sei', 'm_sei', 'kappa_sei', 'k0_sei', 'ac_sei', 'u_sei', 'lithium_plating_enabled', 'rho_li', 'm_li', 'i0_lpl', 'ac_lpl', 'u_lpl', 'beta', 'multiplier', 'save_interval', 'restart_enabled', 'restart_file_name', 'restart_profile']
     command_names = ['run_echem_standalone']
     _child_classes = dict(
-        enabled=enabled_42,
+        enabled=enabled_46,
         life_model_enabled=life_model_enabled,
         report_time_step=report_time_step,
         total_run_num_cycles=total_run_num_cycles,
@@ -40653,7 +41216,7 @@ class thermal_abuse_fitting(Group):
         filename=('file_name', 'filename'),
     )
 
-class file_name_20(FilenameList):
+class file_name_21(FilenameList):
     """
     File names used in the NTGK model fitting.
     """
@@ -40732,7 +41295,7 @@ class ntgk_curve_fitting(Command):
     _python_name = 'ntgk_curve_fitting'
     argument_names = ['file_name', 'capacity', 'number_dod_level', 'min_dod', 'max_dod', 'capacity_fade_enabled']
     _child_classes = dict(
-        file_name=file_name_20,
+        file_name=file_name_21,
         capacity=capacity,
         number_dod_level=number_dod_level,
         min_dod=min_dod,
@@ -40743,7 +41306,7 @@ class ntgk_curve_fitting(Command):
         filename=('file_name', 'filename'),
     )
 
-class file_name_21(FilenameList):
+class file_name_22(FilenameList):
     """
     File names used in ECM model parameter fitting.
     """
@@ -40861,7 +41424,7 @@ class ecm_curve_fitting(Command):
     _python_name = 'ecm_curve_fitting'
     argument_names = ['file_name', 'capacity', 'circuit_model', 'fitting_method', 'rs_fix', 'capacity_fade_enabled', 'read_discharge_file_enabled', 'number_discharge_file', 'discharge_filename']
     _child_classes = dict(
-        file_name=file_name_21,
+        file_name=file_name_22,
         capacity=capacity_1,
         circuit_model=circuit_model,
         fitting_method=fitting_method,
@@ -41061,7 +41624,7 @@ class file_saving_frequency(Group):
         joule_heat_run=joule_heat_run,
     )
 
-class enabled_43(Boolean):
+class enabled_47(Boolean):
     """
     Add joule heating as input parameter in ROM.
     """
@@ -41089,7 +41652,7 @@ class joule_heat_parameter(Group):
     _python_name = 'joule_heat_parameter'
     child_names = ['enabled', 'value']
     _child_classes = dict(
-        enabled=enabled_43,
+        enabled=enabled_47,
         value=value_23,
     )
 
@@ -41496,7 +42059,7 @@ class read_location_file(Command):
         file_name=file_name_1_33,
     )
 
-class file_name_22(Filename, _OutputFile):
+class file_name_23(Filename, _OutputFile):
     """
     Write location information into a file in the pack builder.
     """
@@ -41520,7 +42083,7 @@ class write_location_file(Command):
     _python_name = 'write_location_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_22,
+        file_name=file_name_23,
     )
 
 class construct_battery_pack(Command):
@@ -41598,7 +42161,7 @@ class battery(Group):
     child_names = ['enabled', 'solution_method', 'echem_model', 'zone_assignment', 'ntgk_model_settings', 'ecm_model_settings', 'p2d_model_settings', 'customized_echem_model_settings', 'pybamm_model_settings', 'cht_model_settings', 'fmu_model_settings', 'eload_condition', 'solution_option', 'advanced_models', 'tool_kits']
     command_names = ['init_battery_model']
     _child_classes = dict(
-        enabled=enabled_30,
+        enabled=enabled_34,
         solution_method=solution_method_1,
         echem_model=echem_model,
         zone_assignment=zone_assignment_1,
@@ -41893,7 +42456,7 @@ class sc_set_output_parameters_names(StringList, AllowedValuesMixin):
     fluent_name = 'sc-set-output-parameters-names'
     _python_name = 'sc_set_output_parameters_names'
 
-class file_name_23(Filename, _OutputFile):
+class file_name_24(Filename, _OutputFile):
     """
     The name of the Fluent input file to be written for system coupling.
     """
@@ -41917,7 +42480,7 @@ class write_scp_file(Command):
     _python_name = 'write_scp_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_23,
+        file_name=file_name_24,
     )
 
 class schost(String):
@@ -42272,7 +42835,7 @@ class system_coupling(Group):
         get_attribute_value=get_attribute_value,
     )
 
-class enabled_44(Boolean):
+class enabled_48(Boolean):
     """
     Enable/diable SOFC model.
     """
@@ -42980,7 +43543,7 @@ class electric_field(Group):
         contact_resistance_regions=contact_resistance_regions,
     )
 
-class enabled_45(Boolean):
+class enabled_49(Boolean):
     """
     Enable/disable customized SOFC module.
     """
@@ -43027,7 +43590,7 @@ class customized_udf(Group):
     child_names = ['enabled', 'source_file']
     command_names = ['create_customized_addon_lib', 'copy_user_source_file']
     _child_classes = dict(
-        enabled=enabled_45,
+        enabled=enabled_49,
         source_file=source_file,
         create_customized_addon_lib=create_customized_addon_lib,
         copy_user_source_file=copy_user_source_file,
@@ -43043,7 +43606,7 @@ class sofc(Group):
     _python_name = 'sofc'
     child_names = ['enabled', 'model_parameters', 'electrochemistry', 'electrolyte_porous', 'electric_field', 'customized_udf']
     _child_classes = dict(
-        enabled=enabled_44,
+        enabled=enabled_48,
         model_parameters=model_parameters,
         electrochemistry=electrochemistry,
         electrolyte_porous=electrolyte_porous,
@@ -43051,7 +43614,7 @@ class sofc(Group):
         customized_udf=customized_udf,
     )
 
-class enabled_46(Boolean):
+class enabled_50(Boolean):
     """
     Enable-fc-model?.
     """
@@ -45075,7 +45638,7 @@ class contact_resis_1(ListObject[contact_resis_1_item]):
     )
     child_object_type = contact_resis_1_item
 
-class enabled_47(Boolean):
+class enabled_51(Boolean):
     """
     Enable Coolant Channels.
     """
@@ -45121,7 +45684,7 @@ class coolant_channel(Group):
     _python_name = 'coolant_channel'
     child_names = ['enabled', 'coolant_zone_list', 'coolant_locations', 'coolant_density']
     _child_classes = dict(
-        enabled=enabled_47,
+        enabled=enabled_51,
         coolant_zone_list=coolant_zone_list,
         coolant_locations=coolant_locations,
         coolant_density=coolant_density,
@@ -45537,7 +46100,7 @@ class degradation(Group):
         coupled_calculate=coupled_calculate,
     )
 
-class enabled_48(Boolean):
+class enabled_52(Boolean):
     """
     Enable Predefined Workflow.
     """
@@ -45565,7 +46128,7 @@ class predefined_workflow(Group):
     _python_name = 'predefined_workflow'
     child_names = ['enabled', 'num_init_iter']
     _child_classes = dict(
-        enabled=enabled_48,
+        enabled=enabled_52,
         num_init_iter=num_init_iter,
     )
 
@@ -45628,7 +46191,7 @@ class report_1(Group):
         monitor_frequency=monitor_frequency,
     )
 
-class enabled_49(Boolean):
+class enabled_53(Boolean):
     """
     Enable/disable customized PEMFC module.
     """
@@ -45648,7 +46211,7 @@ class customized_udf_1(Group):
     child_names = ['enabled', 'source_file']
     command_names = ['create_customized_addon_lib', 'copy_user_source_file']
     _child_classes = dict(
-        enabled=enabled_49,
+        enabled=enabled_53,
         source_file=source_file,
         create_customized_addon_lib=create_customized_addon_lib,
         copy_user_source_file=copy_user_source_file,
@@ -45664,7 +46227,7 @@ class pemfc(Group):
     _python_name = 'pemfc'
     child_names = ['enabled', 'options', 'parameters', 'anode', 'membrane', 'cathode', 'electrical_tab', 'advanced', 'report', 'customized_udf']
     _child_classes = dict(
-        enabled=enabled_46,
+        enabled=enabled_50,
         options=options_7,
         parameters=parameters_5,
         anode=anode_1,
@@ -58156,7 +58719,7 @@ class read_polar_dist_func_from_file(Command):
         file_name=file_name_1_34,
     )
 
-class file_name_24(Filename, _OutputFile):
+class file_name_25(Filename, _OutputFile):
     """
     Name of output CSV file.
     """
@@ -58180,7 +58743,7 @@ class write_polar_dist_func_to_file(Command):
     _python_name = 'write_polar_dist_func_to_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_24,
+        file_name=file_name_25,
     )
 
 class polar_distribution_function_settings(Group):
@@ -59336,7 +59899,7 @@ class film_separation(Group):
         dpm_film_separation_model=('model', 'dpm/film-separation-model'),
     )
 
-class enabled_50(Boolean):
+class enabled_54(Boolean):
     """
     Enable Particle Stripping?.
     """
@@ -59364,7 +59927,7 @@ class film_particle_stripping(Group):
     _python_name = 'film_particle_stripping'
     child_names = ['enabled', 'critical_shear_stress']
     _child_classes = dict(
-        enabled=enabled_50,
+        enabled=enabled_54,
         critical_shear_stress=critical_shear_stress,
     )
     _child_aliases = dict(
@@ -59372,7 +59935,7 @@ class film_particle_stripping(Group):
         dpm_film_stripping=('enabled', 'dpm/film-stripping?'),
     )
 
-class enabled_51(Boolean):
+class enabled_55(Boolean):
     """
     Initialize Wall Film?.
     """
@@ -59423,7 +59986,7 @@ class film_temperature(Real):
     fluent_name = 'film-temperature'
     _python_name = 'film_temperature'
 
-class injection(String, AllowedValuesMixin):
+class injection_1(String, AllowedValuesMixin):
     """
     Initialize From Injection .
     """
@@ -59470,11 +60033,11 @@ class film_initialization(Group):
     child_names = ['enabled', 'film_height', 'film_velocity', 'film_temperature', 'injection', 'min_parcels_per_unit_area', 'min_parcels_per_facet']
     command_names = ['do_initialization_now']
     _child_classes = dict(
-        enabled=enabled_51,
+        enabled=enabled_55,
         film_height=film_height,
         film_velocity=film_velocity,
         film_temperature=film_temperature,
-        injection=injection,
+        injection=injection_1,
         min_parcels_per_unit_area=min_parcels_per_unit_area,
         min_parcels_per_facet=min_parcels_per_facet,
         do_initialization_now=do_initialization_now,
@@ -59489,7 +60052,7 @@ class film_initialization(Group):
         dpm_minimum_number_of_parcels=('min_parcels_per_facet', 'dpm/minimum-number-of-parcels'),
     )
 
-class enabled_52(Boolean):
+class enabled_56(Boolean):
     """
     Apply in situ data reduction to this film wall?.
     """
@@ -59573,7 +60136,7 @@ class film_in_situ_data_reduction(Group):
     _python_name = 'film_in_situ_data_reduction'
     child_names = ['enabled', 'time_of_first_execution', 'execution_time_interval', 'per_face_parameters']
     _child_classes = dict(
-        enabled=enabled_52,
+        enabled=enabled_56,
         time_of_first_execution=time_of_first_execution,
         execution_time_interval=execution_time_interval,
         per_face_parameters=per_face_parameters,
@@ -59587,7 +60150,7 @@ class film_in_situ_data_reduction(Group):
         target_num_parcels_per_face=('per_face_parameters/number_of_coordinate_intervals', 'target-num-parcels-per-face'),
     )
 
-class enabled_53(Boolean):
+class enabled_57(Boolean):
     """
     Generic Model.
     """
@@ -59663,7 +60226,7 @@ class generic(Group):
     _python_name = 'generic'
     child_names = ['enabled', 'impact_angle_function', 'diameter_function', 'velocity_exponent_function']
     _child_classes = dict(
-        enabled=enabled_53,
+        enabled=enabled_57,
         impact_angle_function=impact_angle_function,
         diameter_function=diameter_function,
         velocity_exponent_function=velocity_exponent_function,
@@ -59675,7 +60238,7 @@ class generic(Group):
         dpm_bc_erosion_n=('velocity_exponent_function', 'dpm/bc-erosion-n'),
     )
 
-class enabled_54(Boolean):
+class enabled_58(Boolean):
     """
     Finnie.
     """
@@ -59721,7 +60284,7 @@ class finnie(Group):
     _python_name = 'finnie'
     child_names = ['enabled', 'model_constant_k', 'velocity_exponent', 'angle_of_max_erosion']
     _child_classes = dict(
-        enabled=enabled_54,
+        enabled=enabled_58,
         model_constant_k=model_constant_k,
         velocity_exponent=velocity_exponent,
         angle_of_max_erosion=angle_of_max_erosion,
@@ -59733,7 +60296,7 @@ class finnie(Group):
         dpm_bc_erosion_finnie=('enabled', 'dpm/bc-erosion-finnie?'),
     )
 
-class enabled_55(Boolean):
+class enabled_59(Boolean):
     """
     McLaury.
     """
@@ -59815,7 +60378,7 @@ class mclaury(Group):
     _python_name = 'mclaury'
     child_names = ['enabled', 'model_constant_a', 'velocity_exponent', 'transition_angle', 'impact_angle_constant_b', 'impact_angle_constant_c', 'impact_angle_constant_w', 'impact_angle_constant_x', 'impact_angle_constant_y']
     _child_classes = dict(
-        enabled=enabled_55,
+        enabled=enabled_59,
         model_constant_a=model_constant_a,
         velocity_exponent=velocity_exponent,
         transition_angle=transition_angle,
@@ -59837,7 +60400,7 @@ class mclaury(Group):
         dpm_bc_erosion_mclaury=('enabled', 'dpm/bc-erosion-mclaury?'),
     )
 
-class enabled_56(Boolean):
+class enabled_60(Boolean):
     """
     Oka.
     """
@@ -59928,7 +60491,7 @@ class oka(Group):
     _python_name = 'oka'
     child_names = ['enabled', 'reference_erosion_rate_e90', 'wall_vickers_hardness_hv', 'model_constant_n1', 'model_constant_n2', 'velocity_exponent_k2', 'diameter_exponent_k3', 'reference_diameter_dref', 'reference_velocity_vref']
     _child_classes = dict(
-        enabled=enabled_56,
+        enabled=enabled_60,
         reference_erosion_rate_e90=reference_erosion_rate_e90,
         wall_vickers_hardness_hv=wall_vickers_hardness_hv,
         model_constant_n1=model_constant_n1,
@@ -59950,7 +60513,7 @@ class oka(Group):
         dpm_bc_erosion_oka=('enabled', 'dpm/bc-erosion-oka?'),
     )
 
-class enabled_57(Boolean):
+class enabled_61(Boolean):
     """
     DNV.
     """
@@ -59987,7 +60550,7 @@ class dnv(Group):
     _python_name = 'dnv'
     child_names = ['enabled', 'model_constant_k', 'model_constant_n', 'ductile_material_enabled']
     _child_classes = dict(
-        enabled=enabled_57,
+        enabled=enabled_61,
         model_constant_k=model_constant_k,
         model_constant_n=model_constant_n,
         ductile_material_enabled=ductile_material_enabled,
@@ -59999,7 +60562,7 @@ class dnv(Group):
         dpm_bc_erosion_dnv=('enabled', 'dpm/bc-erosion-dnv?'),
     )
 
-class enabled_58(Boolean):
+class enabled_62(Boolean):
     """
     Shear Stress.
     """
@@ -60054,7 +60617,7 @@ class shear_erosion(Group):
     _python_name = 'shear_erosion'
     child_names = ['enabled', 'velocity_exponent_v', 'model_constant_c', 'packing_limit', 'shielding_enabled']
     _child_classes = dict(
-        enabled=enabled_58,
+        enabled=enabled_62,
         velocity_exponent_v=velocity_exponent_v,
         model_constant_c=model_constant_c,
         packing_limit=packing_limit,
@@ -65941,6 +66504,35 @@ class momentum_2(Group):
         static_p=('gauge_static_pressure', 'static-p'),
     )
 
+class les_spec(String, AllowedValuesMixin):
+    """
+    Pre-R18.1 Fluctuating Velocity Algorithm Choice.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'les-spec'
+    _python_name = 'les_spec'
+    NO_PERTURBATIONS = _FlStringConstant('No Perturbations')
+    VORTEX_METHOD = _FlStringConstant('Vortex Method')
+    SPECTRAL_SYNTHESIZER = _FlStringConstant('Spectral Synthesizer')
+    RANDOM_PERTURBATIONS = _FlStringConstant('Random Perturbations')
+    _allowed_values = ['No Perturbations', 'Vortex Method', 'Spectral Synthesizer', 'Random Perturbations']
+
+class fluctuating_velocity_algorithm(String, AllowedValuesMixin):
+    """
+    Fluctuating Velocity Algorithm.
+    """
+    _version = '271'
+    exposure_level = ExposureLevel.STABLE
+    fluent_name = 'fluctuating-velocity-algorithm'
+    _python_name = 'fluctuating_velocity_algorithm'
+    NO_PERTURBATIONS = _FlStringConstant('No Perturbations')
+    VORTEX_METHOD = _FlStringConstant('Vortex Method')
+    SPECTRAL_SYNTHESIZER = _FlStringConstant('Spectral Synthesizer')
+    RANDOM_PERTURBATIONS = _FlStringConstant('Random Perturbations')
+    SYNTHETIC_TURBULENCE_GENERATOR = _FlStringConstant('Synthetic Turbulence Generator')
+    _allowed_values = ['No Perturbations', 'Vortex Method', 'Spectral Synthesizer', 'Random Perturbations', 'Synthetic Turbulence Generator']
+
 class number_of_vortices(Integer):
     """
     Number of Vortices.
@@ -66038,35 +66630,6 @@ class volumetric_thickness(Real):
     exposure_level = ExposureLevel.STABLE
     fluent_name = 'volumetric-thickness'
     _python_name = 'volumetric_thickness'
-
-class les_spec(String, AllowedValuesMixin):
-    """
-    Pre-R18.1 Fluctuating Velocity Algorithm Choice.
-    """
-    _version = '271'
-    exposure_level = ExposureLevel.STABLE
-    fluent_name = 'les-spec'
-    _python_name = 'les_spec'
-    NO_PERTURBATIONS = _FlStringConstant('No Perturbations')
-    VORTEX_METHOD = _FlStringConstant('Vortex Method')
-    SPECTRAL_SYNTHESIZER = _FlStringConstant('Spectral Synthesizer')
-    RANDOM_PERTURBATIONS = _FlStringConstant('Random Perturbations')
-    _allowed_values = ['No Perturbations', 'Vortex Method', 'Spectral Synthesizer', 'Random Perturbations']
-
-class fluctuating_velocity_algorithm(String, AllowedValuesMixin):
-    """
-    Fluctuating Velocity Algorithm.
-    """
-    _version = '271'
-    exposure_level = ExposureLevel.STABLE
-    fluent_name = 'fluctuating-velocity-algorithm'
-    _python_name = 'fluctuating_velocity_algorithm'
-    NO_PERTURBATIONS = _FlStringConstant('No Perturbations')
-    VORTEX_METHOD = _FlStringConstant('Vortex Method')
-    SPECTRAL_SYNTHESIZER = _FlStringConstant('Spectral Synthesizer')
-    RANDOM_PERTURBATIONS = _FlStringConstant('Random Perturbations')
-    SYNTHETIC_TURBULENCE_GENERATOR = _FlStringConstant('Synthetic Turbulence Generator')
-    _allowed_values = ['No Perturbations', 'Vortex Method', 'Spectral Synthesizer', 'Random Perturbations', 'Synthetic Turbulence Generator']
 
 class modified_turbulent_viscosity(Group):
     """
@@ -66401,8 +66964,10 @@ class turbulence_3(Group):
     exposure_level = ExposureLevel.STABLE
     fluent_name = 'turbulence'
     _python_name = 'turbulence'
-    child_names = ['number_of_vortices', 'streamwise_fluctuations', 'satisfy_mass_conservation', 'scale_search_limiter', 'stg_turbulent_intensity', 'stg_turbulent_viscosity_ratio', 'wall_distance', 'volumetric_forcing', 'forcing_zone_thickness', 'volumetric_thickness', 'les_spec', 'fluctuating_velocity_algorithm', 'turbulence_specification', 'modified_turbulent_viscosity', 'laminar_kinetic_energy', 'intermittency', 'turbulent_kinetic_energy', 'turbulent_dissipation_rate', 'specific_dissipation_rate', 'velocity_variance_scale', 'turbulent_intensity', 'turbulent_length_scale', 'hydraulic_diameter', 'turbulent_viscosity_ratio', 'turbulent_viscosity_ratio_profile', 'subgrid_kinetic_energy_specification', 'subgrid_kinetic_energy', 'subgrid_turbulent_intensity', 'number_of_fourier_modes', 'reynolds_stress_specification', 'uu_reynolds_stresses', 'vv_reynolds_stresses', 'ww_reynolds_stresses', 'uv_reynolds_stresses', 'vw_reynolds_stresses', 'uw_reynolds_stresses']
+    child_names = ['les_spec', 'fluctuating_velocity_algorithm', 'number_of_vortices', 'streamwise_fluctuations', 'satisfy_mass_conservation', 'scale_search_limiter', 'stg_turbulent_intensity', 'stg_turbulent_viscosity_ratio', 'wall_distance', 'volumetric_forcing', 'forcing_zone_thickness', 'volumetric_thickness', 'turbulence_specification', 'modified_turbulent_viscosity', 'laminar_kinetic_energy', 'intermittency', 'turbulent_kinetic_energy', 'turbulent_dissipation_rate', 'specific_dissipation_rate', 'velocity_variance_scale', 'turbulent_intensity', 'turbulent_length_scale', 'hydraulic_diameter', 'turbulent_viscosity_ratio', 'turbulent_viscosity_ratio_profile', 'subgrid_kinetic_energy_specification', 'subgrid_kinetic_energy', 'subgrid_turbulent_intensity', 'number_of_fourier_modes', 'reynolds_stress_specification', 'uu_reynolds_stresses', 'vv_reynolds_stresses', 'ww_reynolds_stresses', 'uv_reynolds_stresses', 'vw_reynolds_stresses', 'uw_reynolds_stresses']
     _child_classes = dict(
+        les_spec=les_spec,
+        fluctuating_velocity_algorithm=fluctuating_velocity_algorithm,
         number_of_vortices=number_of_vortices,
         streamwise_fluctuations=streamwise_fluctuations,
         satisfy_mass_conservation=satisfy_mass_conservation,
@@ -66413,8 +66978,6 @@ class turbulence_3(Group):
         volumetric_forcing=volumetric_forcing,
         forcing_zone_thickness=forcing_zone_thickness,
         volumetric_thickness=volumetric_thickness,
-        les_spec=les_spec,
-        fluctuating_velocity_algorithm=fluctuating_velocity_algorithm,
         turbulence_specification=turbulence_specification,
         modified_turbulent_viscosity=modified_turbulent_viscosity,
         laminar_kinetic_energy=laminar_kinetic_energy,
@@ -75817,7 +76380,7 @@ class static_setup(Group):
         static_injection=static_injection,
     )
 
-class injection_1_item(Group):
+class injection_2_item(Group):
     """
     'child_object_type' of injection.
     """
@@ -75841,7 +76404,7 @@ class injection_1_item(Group):
         static_setup=static_setup,
     )
 
-class injection_1(ListObject[injection_1_item]):
+class injection_2(ListObject[injection_2_item]):
     """
     The injection parameters for the perforated wall model.
     """
@@ -75854,7 +76417,7 @@ class injection_1(ListObject[injection_1_item]):
         list_properties=list_properties_2,
         resize=resize,
     )
-    child_object_type = injection_1_item
+    child_object_type = injection_2_item
 
 class model_setup(Group):
     """
@@ -75868,7 +76431,7 @@ class model_setup(Group):
     _child_classes = dict(
         ninjections=ninjections,
         urf=urf,
-        injection=injection_1,
+        injection=injection_2,
     )
 
 class file_name_1_35(Filename, _InputFile):
@@ -78400,7 +78963,7 @@ class make_phaselag_from_periodic(Command):
         periodic_zone_name=periodic_zone_name_1,
     )
 
-class enabled_59(Boolean):
+class enabled_63(Boolean):
     """
     Enable motion transfer across mesh interfaces?.
     """
@@ -78438,7 +79001,7 @@ class transfer_motion_across_interfaces(Command):
     _python_name = 'transfer_motion_across_interfaces'
     argument_names = ['enabled', 'option_name']
     _child_classes = dict(
-        enabled=enabled_59,
+        enabled=enabled_63,
         option_name=option_name,
     )
 
@@ -78566,7 +79129,7 @@ class mesh_interfaces(Group):
         reset=('delete_all', 'reset'),
     )
 
-class enabled_60(Boolean):
+class enabled_64(Boolean):
     """
     Enable dynamic mesh.
     """
@@ -78575,7 +79138,7 @@ class enabled_60(Boolean):
     fluent_name = 'enabled?'
     _python_name = 'enabled'
 
-class enabled_61(Boolean):
+class enabled_65(Boolean):
     """
     Enable smoothing of dynamic meshes.
     """
@@ -78978,7 +79541,7 @@ class smoothing_1(Group):
     _python_name = 'smoothing'
     child_names = ['enabled', 'method', 'spring_settings', 'diffusion_settings', 'linelast_settings', 'radial_settings']
     _child_classes = dict(
-        enabled=enabled_61,
+        enabled=enabled_65,
         method=method_11,
         spring_settings=spring_settings,
         diffusion_settings=diffusion_settings,
@@ -78986,7 +79549,7 @@ class smoothing_1(Group):
         radial_settings=radial_settings,
     )
 
-class enabled_62(Boolean):
+class enabled_66(Boolean):
     """
     Enable remeshing.
     """
@@ -79077,11 +79640,11 @@ class remeshing(Group):
     _python_name = 'remeshing'
     child_names = ['enabled', 'settings']
     _child_classes = dict(
-        enabled=enabled_62,
+        enabled=enabled_66,
         settings=settings_2,
     )
 
-class enabled_63(Boolean):
+class enabled_67(Boolean):
     """
     Enable layering.
     """
@@ -79142,7 +79705,7 @@ class layering(Group):
     _python_name = 'layering'
     child_names = ['enabled', 'settings']
     _child_classes = dict(
-        enabled=enabled_63,
+        enabled=enabled_67,
         settings=settings_3,
     )
 
@@ -79161,7 +79724,7 @@ class methods(Group):
         layering=layering,
     )
 
-class enabled_64(Boolean):
+class enabled_68(Boolean):
     """
     'enabled' child.
     """
@@ -79345,7 +79908,7 @@ class volumes_1(StringList, AllowedValuesMixin):
     fluent_name = 'volumes'
     _python_name = 'volumes'
 
-class file_name_25(String):
+class file_name_26(String):
     """
     'file_name' child.
     """
@@ -79364,7 +79927,7 @@ class write_in_cylinder_ouput(Group):
     _python_name = 'write_in_cylinder_ouput'
     child_names = ['enabled', 'write_freq', 'swirl_center_method', 'swirl_origin', 'user_defined_function', 'swirl_axis', 'tumble_x', 'tumble_y', 'threads', 'volumes', 'file_name']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         write_freq=write_freq,
         swirl_center_method=swirl_center_method,
         swirl_origin=swirl_origin,
@@ -79374,7 +79937,7 @@ class write_in_cylinder_ouput(Group):
         tumble_y=tumble_y,
         threads=threads,
         volumes=volumes_1,
-        file_name=file_name_25,
+        file_name=file_name_26,
     )
 
 class in_cylinder(Group):
@@ -79387,7 +79950,7 @@ class in_cylinder(Group):
     _python_name = 'in_cylinder'
     child_names = ['enabled', 'crank_shaft_speed', 'starting_crank_angle', 'crank_period', 'crank_angle_step', 'max_crank_angle_step', 'crank_radius', 'connecting_rod_length', 'piston_pin_offset', 'piston_stroke_cutoff', 'minimum_valve_lift', 'write_in_cylinder_ouput']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         crank_shaft_speed=crank_shaft_speed,
         starting_crank_angle=starting_crank_angle,
         crank_period=crank_period,
@@ -79552,7 +80115,7 @@ class constraint(Group):
     _python_name = 'constraint'
     child_names = ['enabled', 'reference_location', 'reference_minimum', 'reference_maximum']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         reference_location=reference_location,
         reference_minimum=reference_minimum,
         reference_maximum=reference_maximum,
@@ -79568,7 +80131,7 @@ class one_dof_translation(Group):
     _python_name = 'one_dof_translation'
     child_names = ['enabled', 'direction', 'preload', 'spring_stiffness', 'constraint']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         direction=direction_6,
         preload=preload,
         spring_stiffness=spring_stiffness,
@@ -79630,7 +80193,7 @@ class constraint_1(Group):
     _python_name = 'constraint'
     child_names = ['enabled', 'reference_angle', 'angle_minimum', 'angle_maximum']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         reference_angle=reference_angle,
         angle_minimum=angle_minimum,
         angle_maximum=angle_maximum,
@@ -79655,7 +80218,7 @@ class one_dof_rotation(Group):
     _python_name = 'one_dof_rotation'
     child_names = ['enabled', 'axis', 'center_of_rotation', 'preload', 'spring_stiffness', 'constraint', 'moment_of_inertia']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         axis=axis_8,
         center_of_rotation=center_of_rotation,
         preload=preload,
@@ -79782,7 +80345,7 @@ class six_dof(Group):
     _python_name = 'six_dof'
     child_names = ['enabled', 'gravity', 'write_motion_history', 'basename', 'second_order', 'sdof_properties']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         gravity=gravity_1,
         write_motion_history=write_motion_history,
         basename=basename,
@@ -79827,7 +80390,7 @@ class implicit_update(Group):
     _python_name = 'implicit_update'
     child_names = ['enabled', 'update_interval', 'relaxation_factor', 'residual_criterion']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         update_interval=update_interval,
         relaxation_factor=relaxation_factor_1,
         residual_criterion=residual_criterion,
@@ -79869,7 +80432,7 @@ class contact_udf(String, AllowedValuesMixin):
     fluent_name = 'contact-udf'
     _python_name = 'contact_udf'
 
-class enabled_65(Boolean):
+class enabled_69(Boolean):
     """
     Enable/disable flow control.
     """
@@ -80004,7 +80567,7 @@ class flow_control(Group):
     child_names = ['enabled', 'method', 'solution_stabilization']
     command_names = ['create_zone', 'delete_zone', 'update_contact_marks', 'render_contact_cells']
     _child_classes = dict(
-        enabled=enabled_65,
+        enabled=enabled_69,
         method=method_12,
         solution_stabilization=solution_stabilization,
         create_zone=create_zone,
@@ -80032,7 +80595,7 @@ class contact_detection(Group):
     _python_name = 'contact_detection'
     child_names = ['enabled', 'face_zones', 'boundaries', 'proximity_threshold', 'contact_udf', 'flow_control', 'verbosity']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         face_zones=face_zones_2,
         boundaries=boundaries_1,
         proximity_threshold=proximity_threshold,
@@ -82135,7 +82698,7 @@ class periodic_displacements(Group):
     child_names = ['enabled', 'fast_mesh_smoothing', 'perdisp_group_properties', 'perdisp_properties']
     command_names = ['create_group', 'create_displacement', 'edit_displacement', 'list_displacements', 'copy_displacement', 'delete_displacement', 'delete_all_displacements', 'list_groups', 'edit_group', 'delete_group', 'delete_all_groups', 'set_active_displacement', 'set_motion_type', 'set_fast_mesh_smoothing', 'set_forced_motion', 'set_pluck_test', 'newmark_integration_parameters']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         fast_mesh_smoothing=fast_mesh_smoothing,
         perdisp_group_properties=perdisp_group_properties,
         perdisp_properties=perdisp_properties,
@@ -82276,7 +82839,7 @@ class six_dof_1(Group):
     _python_name = 'six_dof'
     child_names = ['enabled', 'passive']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         passive=passive,
     )
 
@@ -82317,7 +82880,7 @@ class relative_motion(Group):
     _python_name = 'relative_motion'
     child_names = ['enabled', 'relative_zone', 'relative_physics_region']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         relative_zone=relative_zone,
         relative_physics_region=relative_physics_region,
     )
@@ -82491,7 +83054,7 @@ class remeshing_1(Group):
     _python_name = 'remeshing'
     child_names = ['enabled', 'parameters']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         parameters=parameters_6,
     )
 
@@ -82546,7 +83109,7 @@ class smoothing_2(Group):
     _python_name = 'smoothing'
     child_names = ['enabled', 'methods', 'elements']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         methods=methods_1,
         elements=elements,
     )
@@ -82639,7 +83202,7 @@ class udf_deform(Group):
     _python_name = 'udf_deform'
     child_names = ['enabled', 'max_skew']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         max_skew=max_skew,
     )
 
@@ -82783,7 +83346,7 @@ class feature_detection(Group):
     _python_name = 'feature_detection'
     child_names = ['enabled', 'feature_angle']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         feature_angle=feature_angle,
     )
 
@@ -82805,7 +83368,7 @@ class geometry_11(Group):
         feature_detection=feature_detection,
     )
 
-class enabled_66(Boolean):
+class enabled_70(Boolean):
     """
     Enable/Disable solution stabilization.
     """
@@ -82859,7 +83422,7 @@ class stabilization(Group):
     _python_name = 'stabilization'
     child_names = ['enabled', 'parameters']
     _child_classes = dict(
-        enabled=enabled_66,
+        enabled=enabled_70,
         parameters=parameters_7,
     )
 
@@ -83090,7 +83653,7 @@ class dynamic_mesh(Group):
     child_names = ['enabled', 'methods', 'options', 'dynamic_zones']
     command_names = ['mesh_motion']
     _child_classes = dict(
-        enabled=enabled_60,
+        enabled=enabled_64,
         methods=methods,
         options=options_8,
         dynamic_zones=dynamic_zones,
@@ -83793,7 +84356,7 @@ class check_cfl_condition(Boolean):
     fluent_name = 'check-cfl-condition?'
     _python_name = 'check_cfl_condition'
 
-class enabled_67(Boolean):
+class enabled_71(Boolean):
     """
     Extend gap regions for better convergence.
     """
@@ -83830,7 +84393,7 @@ class extend_gap_regions(Group):
     _python_name = 'extend_gap_regions'
     child_names = ['enabled', 'blocking_gap_layers', 'modeling_gap_layers']
     _child_classes = dict(
-        enabled=enabled_67,
+        enabled=enabled_71,
         blocking_gap_layers=blocking_gap_layers,
         modeling_gap_layers=modeling_gap_layers,
     )
@@ -85283,7 +85846,7 @@ class named_expressions(_NamedObjectCommands, NamedObject[named_expressions_item
     )
     child_object_type = named_expressions_item
 
-class enabled_68(Boolean):
+class enabled_72(Boolean):
     """
     Enable/disable turbo model object.
     """
@@ -85292,7 +85855,7 @@ class enabled_68(Boolean):
     fluent_name = 'enabled'
     _python_name = 'enabled'
 
-class enabled_69(Boolean):
+class enabled_73(Boolean):
     """
     Enable/Disable enhanced discretization for the mixing-plane.
     """
@@ -85316,7 +85879,7 @@ class pre_24r2_mp_discretization(Command):
     _python_name = 'pre_24r2_mp_discretization'
     argument_names = ['enabled']
     _child_classes = dict(
-        enabled=enabled_69,
+        enabled=enabled_73,
     )
 
 class backward_compatibility_1(Group):
@@ -85647,7 +86210,7 @@ class general_turbo_interface(Group):
         mixing_plane_model=mixing_plane_model,
     )
 
-class enabled_70(Boolean):
+class enabled_74(Boolean):
     """
     Enable or disable Generalized Forces calculation.
     """
@@ -86490,7 +87053,7 @@ class generalized_forces(Group):
     _python_name = 'generalized_forces'
     child_names = ['enabled', 'objects']
     _child_classes = dict(
-        enabled=enabled_70,
+        enabled=enabled_74,
         objects=objects,
     )
     _child_aliases = dict(
@@ -86498,7 +87061,7 @@ class generalized_forces(Group):
         force_objects=('objects', 'force-objects'),
     )
 
-class file_name_26(Filename, _OutputFile):
+class file_name_27(Filename, _OutputFile):
     """
     Output file name.
     """
@@ -86544,7 +87107,7 @@ class export_boundary_mesh(Command):
     _python_name = 'export_boundary_mesh'
     argument_names = ['file_name', 'boundary_list', 'global_']
     _child_classes = dict(
-        file_name=file_name_26,
+        file_name=file_name_27,
         boundary_list=boundary_list_2,
         global_=global_,
     )
@@ -86563,7 +87126,7 @@ class models_1(Group):
     child_names = ['enabled', 'general_turbo_interface', 'generalized_forces']
     command_names = ['export_boundary_mesh']
     _child_classes = dict(
-        enabled=enabled_68,
+        enabled=enabled_72,
         general_turbo_interface=general_turbo_interface,
         generalized_forces=generalized_forces,
         export_boundary_mesh=export_boundary_mesh,
@@ -94260,7 +94823,7 @@ class stabilization_tools(Group):
         contingency_tools=contingency_tools,
     )
 
-class enabled_71(Boolean):
+class enabled_75(Boolean):
     """
     Enable Direct Simulation Monte Carlo (DSMC) model.
     """
@@ -94406,7 +94969,7 @@ class dsmc(Group):
     child_names = ['enabled', 'reference_mean_collision_time', 'time_step', 'sampling_begin_iteration', 'real_to_simulated_particle_ratio', 'collision_scheme', 'collision_pair_selection', 'target_number_of_particle_per_subcell', 'advanced']
     command_names = ['reset_macroscopic_solution']
     _child_classes = dict(
-        enabled=enabled_71,
+        enabled=enabled_75,
         reference_mean_collision_time=reference_mean_collision_time,
         time_step=time_step_1,
         sampling_begin_iteration=sampling_begin_iteration,
@@ -97154,7 +97717,7 @@ class uds_3(Boolean):
     fluent_name = 'uds?'
     _python_name = 'uds'
 
-class minimum_1(Real):
+class minimum_3(Real):
     """
     Minimum mesh quality limit.
     """
@@ -97163,7 +97726,7 @@ class minimum_1(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_1(Real):
+class maximum_3(Real):
     """
     Maximum mesh quality limit.
     """
@@ -97182,8 +97745,8 @@ class mesh_quality_limits(Group):
     _python_name = 'mesh_quality_limits'
     child_names = ['minimum', 'maximum']
     _child_classes = dict(
-        minimum=minimum_1,
-        maximum=maximum_1,
+        minimum=minimum_3,
+        maximum=maximum_3,
     )
 
 class secondary_gradient_limiting(Group):
@@ -98476,7 +99039,7 @@ class inj_mass_rate_last_tstp(Real):
     fluent_name = 'inj-mass-rate-last-tstp'
     _python_name = 'inj_mass_rate_last_tstp'
 
-class injection_2_item(Group):
+class injection_3_item(Group):
     """
     'child_object_type' of injection.
     """
@@ -98516,7 +99079,7 @@ class injection_2_item(Group):
         per_zone=('per_selection', 'per-zone?'),
     )
 
-class injection_2(_NamedObjectCommands, NamedObject[injection_2_item], CreatableNamedObjectMixin[injection_2_item]):
+class injection_3(_NamedObjectCommands, NamedObject[injection_3_item], CreatableNamedObjectMixin[injection_3_item]):
     """
     Create a new or edit an existing report definition.
     """
@@ -98524,7 +99087,7 @@ class injection_2(_NamedObjectCommands, NamedObject[injection_2_item], Creatable
     exposure_level = ExposureLevel.STABLE
     fluent_name = 'injection'
     _python_name = 'injection'
-    child_object_type = injection_2_item
+    child_object_type = injection_3_item
 
 class function_name_1(String, AllowedValuesMixin):
     """
@@ -98985,7 +99548,7 @@ class report_definitions(Group, _ChildNamedObjectAccessorMixin):
         time=time_1,
         flux=flux_1,
         vbm=vbm,
-        injection=injection_2,
+        injection=injection_3,
         user_defined=user_defined_21,
         aeromechanics=aeromechanics,
         icing=icing_4,
@@ -99756,7 +100319,7 @@ class plot(Command):
     fluent_name = 'plot'
     _python_name = 'plot'
 
-class file_name_27(Filename, _OutputFile):
+class file_name_28(Filename, _OutputFile):
     """
     The name you want the file saved with.
     """
@@ -99780,7 +100343,7 @@ class write_3(Command):
     _python_name = 'write'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -101021,7 +101584,7 @@ class volume_change(Real):
     fluent_name = 'volume-change'
     _python_name = 'volume_change'
 
-class minimum_2(Real):
+class minimum_4(Real):
     """
     Minimum value of the range.
     """
@@ -101030,7 +101593,7 @@ class minimum_2(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_2(Real):
+class maximum_4(Real):
     """
     Maximum value of the range.
     """
@@ -101059,8 +101622,8 @@ class range_1(Group):
     child_names = ['minimum', 'maximum']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_2,
-        maximum=maximum_2,
+        minimum=minimum_4,
+        maximum=maximum_4,
         compute=compute_5,
     )
 
@@ -101092,7 +101655,7 @@ class option_70(String, AllowedValuesMixin):
     YSTAR = _FlStringConstant('ystar')
     _allowed_values = ['yplus', 'ystar']
 
-class minimum_3(Real):
+class minimum_5(Real):
     """
     'minimum' child.
     """
@@ -101101,7 +101664,7 @@ class minimum_3(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_3(Real):
+class maximum_5(Real):
     """
     'maximum' child.
     """
@@ -101121,8 +101684,8 @@ class range_2(Group):
     child_names = ['minimum', 'maximum']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_3,
-        maximum=maximum_3,
+        minimum=minimum_5,
+        maximum=maximum_5,
         compute=compute_4,
     )
 
@@ -101488,7 +102051,7 @@ class defaults(_NamedObjectCommands, NamedObject[defaults_item], CreatableNamedO
     _python_name = 'defaults'
     child_object_type = defaults_item
 
-class enabled_72(Boolean):
+class enabled_76(Boolean):
     """
     Enable/disable localized initialization of turbulent flow variables.
     """
@@ -101525,7 +102088,7 @@ class localized_turb_init(Group):
     _python_name = 'localized_turb_init'
     child_names = ['enabled', 'turbulent_intensity', 'turbulent_viscosity_ratio']
     _child_classes = dict(
-        enabled=enabled_72,
+        enabled=enabled_76,
         turbulent_intensity=turbulent_intensity_1,
         turbulent_viscosity_ratio=turbulent_viscosity_ratio_1,
     )
@@ -103525,7 +104088,7 @@ class command_list(StringList, AllowedValuesMixin):
     fluent_name = 'command-list'
     _python_name = 'command_list'
 
-class file_name_28(Filename, _OutputFile):
+class file_name_29(Filename, _OutputFile):
     """
     The default filename.
     """
@@ -103545,7 +104108,7 @@ class export_modifications(Command):
     argument_names = ['command_list', 'file_name']
     _child_classes = dict(
         command_list=command_list,
-        file_name=file_name_28,
+        file_name=file_name_29,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -103887,7 +104450,7 @@ class flow_frequency_1(Real):
     fluent_name = 'flow-frequency'
     _python_name = 'flow_frequency'
 
-class file_name_29(Filename, _OutputFile):
+class file_name_30(Filename, _OutputFile):
     """
     The file name to export.
     """
@@ -103915,7 +104478,7 @@ class ascii_1_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class ascii_1(_NamedObjectCommands, NamedObject[ascii_1_item], CreatableNamedObjectMixin[ascii_1_item]):
@@ -103960,7 +104523,7 @@ class cgns_1_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class cgns_1(_NamedObjectCommands, NamedObject[cgns_1_item], CreatableNamedObjectMixin[cgns_1_item]):
@@ -103992,7 +104555,7 @@ class visualize_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class visualize(_NamedObjectCommands, NamedObject[visualize_item], CreatableNamedObjectMixin[visualize_item]):
@@ -104061,7 +104624,7 @@ class mapdl_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class mapdl(_NamedObjectCommands, NamedObject[mapdl_item], CreatableNamedObjectMixin[mapdl_item]):
@@ -104093,7 +104656,7 @@ class nastran_1_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class nastran_1(_NamedObjectCommands, NamedObject[nastran_1_item], CreatableNamedObjectMixin[nastran_1_item]):
@@ -104122,7 +104685,7 @@ class tecplot_1_item(Group):
         frequency_of=frequency_of_3,
         frequency=frequency_9,
         flow_frequency=flow_frequency_1,
-        file_name=file_name_29,
+        file_name=file_name_30,
     )
 
 class tecplot_1(_NamedObjectCommands, NamedObject[tecplot_1_item], CreatableNamedObjectMixin[tecplot_1_item]):
@@ -104597,7 +105160,7 @@ class pseudo_time_settings(Group):
         verbosity=('time_step_method/verbosity', 'verbosity'),
     )
 
-class enabled_73(Boolean):
+class enabled_77(Boolean):
     """
     Enable/disable adaptive time stepping.
     """
@@ -104670,7 +105233,7 @@ class adaptive_time_stepping(Group):
     _python_name = 'adaptive_time_stepping'
     child_names = ['enabled', 'user_defined_timestep', 'error_tolerance', 'time_end', 'min_time_step', 'max_time_step', 'min_step_change_factor', 'max_step_change_factor', 'fixed_time_step_count']
     _child_classes = dict(
-        enabled=enabled_73,
+        enabled=enabled_77,
         user_defined_timestep=user_defined_timestep,
         error_tolerance=error_tolerance_3,
         time_end=time_end,
@@ -104681,7 +105244,7 @@ class adaptive_time_stepping(Group):
         fixed_time_step_count=fixed_time_step_count,
     )
 
-class enabled_74(Boolean):
+class enabled_78(Boolean):
     """
     Enable/disable CFL-based adaptive time stepping.
     """
@@ -104736,7 +105299,7 @@ class cfl_based_adaptive_time_stepping(Group):
     _python_name = 'cfl_based_adaptive_time_stepping'
     child_names = ['enabled', 'user_defined_timestep', 'desired_cfl', 'time_end', 'initial_time_step', 'max_fixed_time_step', 'update_interval_time_step_size', 'min_time_step', 'max_time_step', 'min_step_change_factor', 'max_step_change_factor']
     _child_classes = dict(
-        enabled=enabled_74,
+        enabled=enabled_78,
         user_defined_timestep=user_defined_timestep,
         desired_cfl=desired_cfl,
         time_end=time_end,
@@ -105128,7 +105691,7 @@ class rotating_mesh_flow_predictor(Boolean):
     fluent_name = 'rotating-mesh-flow-predictor?'
     _python_name = 'rotating_mesh_flow_predictor'
 
-class enabled_75(Boolean):
+class enabled_79(Boolean):
     """
     Enable/disable multiphase-specific adaptive time stepping.
     """
@@ -105226,7 +105789,7 @@ class mp_specific_time_stepping(Group):
     _python_name = 'mp_specific_time_stepping'
     child_names = ['enabled', 'time_constraints']
     _child_classes = dict(
-        enabled=enabled_75,
+        enabled=enabled_79,
         time_constraints=time_constraints,
     )
     _child_aliases = dict(
@@ -105250,7 +105813,7 @@ class udf_hook(String, AllowedValuesMixin):
     fluent_name = 'udf-hook'
     _python_name = 'udf_hook'
 
-class enabled_76(Boolean):
+class enabled_80(Boolean):
     """
     Enable/disable period- or frequency-based fixed time stepping.
     """
@@ -105281,7 +105844,7 @@ class fixed_periodic(Group):
     _python_name = 'fixed_periodic'
     child_names = ['enabled', 'fixed_periodic_type']
     _child_classes = dict(
-        enabled=enabled_76,
+        enabled=enabled_80,
         fixed_periodic_type=fixed_periodic_type,
     )
     _child_aliases = dict(
@@ -105479,7 +106042,7 @@ class pollutants(Group):
         num_of_post_iter_per_timestep=num_of_post_iter_per_timestep,
     )
 
-class enabled_77(Boolean):
+class enabled_81(Boolean):
     """
     Specifies whether to include data sampling.
     """
@@ -105606,7 +106169,7 @@ class data_sampling(Group):
     _python_name = 'data_sampling'
     child_names = ['enabled', 'sampling_interval', 'time_sampled', 'flow_shear_stresses', 'flow_heat_fluxes', 'wall_statistics', 'force_statistics', 'dpm_variables', 'species_list', 'statistics_mixture_fraction', 'statistics_reaction_progress', 'enable_custom_field_functions', 'custom_field_functions']
     _child_classes = dict(
-        enabled=enabled_77,
+        enabled=enabled_81,
         sampling_interval=sampling_interval,
         time_sampled=time_sampled,
         flow_shear_stresses=flow_shear_stresses,
@@ -107457,7 +108020,7 @@ class save_2(Command):
     _python_name = 'save'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -108008,7 +108571,7 @@ class iso_values(RealList):
     fluent_name = 'iso-values'
     _python_name = 'iso_values'
 
-class minimum_4(Real):
+class minimum_6(Real):
     """
     Indicates the minimum value of the selected field variable in the selected surfaces and/or cell zones.
     """
@@ -108017,7 +108580,7 @@ class minimum_4(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_4(Real):
+class maximum_6(Real):
     """
     Indicates the maximum value of the selected field variable in the selected surfaces and/or cell zones.
     """
@@ -108046,8 +108609,8 @@ class range_3(Group):
     child_names = ['minimum', 'maximum']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_4,
-        maximum=maximum_4,
+        minimum=minimum_6,
+        maximum=maximum_6,
         compute=compute_6,
     )
 
@@ -108145,7 +108708,7 @@ class surfaces_12(StringList, AllowedValuesMixin):
     fluent_name = 'surfaces'
     _python_name = 'surfaces'
 
-class minimum_5(Real):
+class minimum_7(Real):
     """
     Indicates the minimum value of the selected field variable in the selected surfaces.
     """
@@ -108154,7 +108717,7 @@ class minimum_5(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_5(Real):
+class maximum_7(Real):
     """
     Indicates the maximum value of the selected field variable in the selected surfaces.
     """
@@ -108183,8 +108746,8 @@ class range_4(Group):
     child_names = ['minimum', 'maximum']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_5,
-        maximum=maximum_5,
+        minimum=minimum_7,
+        maximum=maximum_7,
         compute=compute_7,
     )
 
@@ -109919,7 +110482,7 @@ class clip_to_range(Boolean):
     fluent_name = 'clip-to-range?'
     _python_name = 'clip_to_range'
 
-class minimum_6(Real):
+class minimum_8(Real):
     """
     The minimum field value, which can be computed when you click Compute.
     """
@@ -109928,7 +110491,7 @@ class minimum_6(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_6(Real):
+class maximum_8(Real):
     """
     The maximum field value, which can be computed when you click Compute.
     """
@@ -109949,8 +110512,8 @@ class auto_range_off(Group):
     child_names = ['clip_to_range', 'minimum', 'maximum']
     _child_classes = dict(
         clip_to_range=clip_to_range,
-        minimum=minimum_6,
-        maximum=maximum_6,
+        minimum=minimum_8,
+        maximum=maximum_8,
     )
 
 class range_option(Group):
@@ -110019,8 +110582,8 @@ class range_options(Group):
         global_range=global_range_1,
         auto_range=auto_range_1,
         clip_to_range=clip_to_range_1,
-        minimum=minimum_6,
-        maximum=maximum_6,
+        minimum=minimum_8,
+        maximum=maximum_8,
         compute=compute_8,
     )
 
@@ -110835,8 +111398,8 @@ class range_options_1(Group):
     command_names = ['compute']
     _child_classes = dict(
         auto_range=auto_range_1,
-        minimum=minimum_6,
-        maximum=maximum_6,
+        minimum=minimum_8,
+        maximum=maximum_8,
         compute=compute_8,
     )
 
@@ -111103,7 +111666,7 @@ class auto_range_3(Boolean):
     fluent_name = 'auto-range?'
     _python_name = 'auto_range'
 
-class minimum_7(Real):
+class minimum_9(Real):
     """
     Minimum for Range.
     """
@@ -111112,7 +111675,7 @@ class minimum_7(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_7(Real):
+class maximum_9(Real):
     """
     Maximum for Range.
     """
@@ -111142,12 +111705,12 @@ class range_sphere(Group):
     command_names = ['compute']
     _child_classes = dict(
         auto_range=auto_range_3,
-        minimum=minimum_7,
-        maximum=maximum_7,
+        minimum=minimum_9,
+        maximum=maximum_9,
         compute=compute_9,
     )
 
-class minimum_8(Real):
+class minimum_10(Real):
     """
     Minimum for Twist Range.
     """
@@ -111185,7 +111748,7 @@ class range_ribbon(Group):
     child_names = ['minimum', 'maximun']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_8,
+        minimum=minimum_10,
         maximun=maximun,
         compute=compute_10,
     )
@@ -111492,7 +112055,7 @@ class on_location(Group):
         surfaces=surfaces_9,
     )
 
-class enabled_78(Boolean):
+class enabled_82(Boolean):
     """
     Specifies whether you would like to write the XY plot data to a file.
     """
@@ -111522,7 +112085,7 @@ class to_file_enabled(Boolean):
     fluent_name = 'to-file-enabled?'
     _python_name = 'to_file_enabled'
 
-class file_name_30(String, AllowedValuesMixin):
+class file_name_31(String, AllowedValuesMixin):
     """
     The name of a file to write the XY plot data to.
     """
@@ -111541,10 +112104,10 @@ class plot_6(Group):
     _python_name = 'plot'
     child_names = ['enabled', 'x_axis_function', 'to_file_enabled', 'file_name']
     _child_classes = dict(
-        enabled=enabled_78,
+        enabled=enabled_82,
         x_axis_function=x_axis_function,
         to_file_enabled=to_file_enabled,
-        file_name=file_name_30,
+        file_name=file_name_31,
     )
 
 class label_1(String, AllowedValuesMixin):
@@ -112259,8 +112822,8 @@ class range_options_2(Group):
     command_names = ['compute']
     _child_classes = dict(
         auto_range=auto_range_1,
-        minimum=minimum_6,
-        maximum=maximum_6,
+        minimum=minimum_8,
+        maximum=maximum_8,
         compute=compute_8,
     )
 
@@ -112407,7 +112970,7 @@ class constant_color(Group):
     _python_name = 'constant_color'
     child_names = ['enabled', 'color']
     _child_classes = dict(
-        enabled=enabled_64,
+        enabled=enabled_68,
         color=color_10,
     )
 
@@ -112577,7 +113140,7 @@ class track_pdf_particles_1(Boolean):
     fluent_name = 'track-pdf-particles?'
     _python_name = 'track_pdf_particles'
 
-class enabled_79(Boolean):
+class enabled_83(Boolean):
     """
     Enable track single particle stream.
     """
@@ -112605,7 +113168,7 @@ class track_single_particle_stream_1(Group):
     _python_name = 'track_single_particle_stream'
     child_names = ['enabled', 'stream_id']
     _child_classes = dict(
-        enabled=enabled_79,
+        enabled=enabled_83,
         stream_id=stream_id,
     )
 
@@ -112687,7 +113250,7 @@ class options_22(Group):
         outside=outside,
     )
 
-class enabled_80(Boolean):
+class enabled_84(Boolean):
     """
     Enable or disable the particle filter.
     """
@@ -112727,12 +113290,12 @@ class filter_settings(Group):
     _child_classes = dict(
         field=field_9,
         options=options_22,
-        enabled=enabled_80,
+        enabled=enabled_84,
         filter_minimum=filter_minimum,
         filter_maximum=filter_maximum,
     )
 
-class enabled_81(Boolean):
+class enabled_85(Boolean):
     """
     Enable Filter?.
     """
@@ -112759,7 +113322,7 @@ class option_83(Boolean):
     fluent_name = 'option'
     _python_name = 'option'
 
-class minimum_9(Real):
+class minimum_11(Real):
     """
     The Minimum for filter.
     """
@@ -112768,7 +113331,7 @@ class minimum_9(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_8(Real):
+class maximum_10(Real):
     """
     The Maximum for filter.
     """
@@ -112797,8 +113360,8 @@ class range_6(Group):
     child_names = ['minimum', 'maximum']
     command_names = ['compute']
     _child_classes = dict(
-        minimum=minimum_9,
-        maximum=maximum_8,
+        minimum=minimum_11,
+        maximum=maximum_10,
         compute=compute_11,
     )
 
@@ -112812,7 +113375,7 @@ class filter_setting(Group):
     _python_name = 'filter_setting'
     child_names = ['enabled', 'field', 'option', 'range']
     _child_classes = dict(
-        enabled=enabled_81,
+        enabled=enabled_85,
         field=field_10,
         option=option_83,
         range=range_6,
@@ -112831,7 +113394,7 @@ class options_20(Group):
         node_values=node_values_2,
     )
 
-class enabled_82(Boolean):
+class enabled_86(Boolean):
     """
     Whether to enable or disable track single particle stream.
     """
@@ -112860,7 +113423,7 @@ class track_single_particle_stream(Group):
     _python_name = 'track_single_particle_stream'
     child_names = ['enabled', 'stream_id']
     _child_classes = dict(
-        enabled=enabled_82,
+        enabled=enabled_86,
         stream_id=stream_id_1,
     )
 
@@ -113313,8 +113876,8 @@ class range_options_3(Group):
     child_names = ['type', 'minimum', 'maximum']
     _child_classes = dict(
         type=type_26,
-        minimum=minimum_6,
-        maximum=maximum_6,
+        minimum=minimum_8,
+        maximum=maximum_8,
     )
 
 class color_density(Real):
@@ -114755,7 +115318,7 @@ class preview(Command):
     fluent_name = 'preview'
     _python_name = 'preview'
 
-class file_name_31(Filename, _OutputFile):
+class file_name_32(Filename, _OutputFile):
     """
     The output filename for the exported image.
     """
@@ -114779,7 +115342,7 @@ class save_picture_1(Command):
     _python_name = 'save_picture'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_31,
+        file_name=file_name_32,
     )
 
 class list_color_mode(Command):
@@ -115182,7 +115745,7 @@ class read_4(Command):
         file_name=file_name_1_39,
     )
 
-class file_name_32(Filename, _OutputFile):
+class file_name_33(Filename, _OutputFile):
     """
     File name to write display states to.
     """
@@ -115217,7 +115780,7 @@ class write_4(Command):
     _python_name = 'write'
     argument_names = ['file_name', 'state_name']
     _child_classes = dict(
-        file_name=file_name_32,
+        file_name=file_name_33,
         state_name=state_name_3,
     )
 
@@ -116007,7 +116570,7 @@ class save_view(Command):
         view_name=view_name_3,
     )
 
-class file_name_33(Filename, _OutputFile):
+class file_name_34(Filename, _OutputFile):
     """
     The name of the file to write views to.
     """
@@ -116042,7 +116605,7 @@ class write_views(Command):
     _python_name = 'write_views'
     argument_names = ['file_name', 'view_list']
     _child_classes = dict(
-        file_name=file_name_33,
+        file_name=file_name_34,
         view_list=view_list,
     )
 
@@ -117404,7 +117967,7 @@ class write_format(String, AllowedValuesMixin):
     PICTURE_FILES = _FlStringConstant('picture-files')
     _allowed_values = ['video', 'picture-files']
 
-class file_name_34(String):
+class file_name_35(String):
     """
     The file name for saving PULSE visualizations.
     """
@@ -117434,7 +117997,7 @@ class write_5(Command):
     _child_classes = dict(
         object_name=object_name_5,
         write_format=write_format,
-        file_name=file_name_34,
+        file_name=file_name_35,
     )
 
 class pulse(Group):
@@ -118237,7 +118800,7 @@ class display_16(Command):
     fluent_name = 'display'
     _python_name = 'display'
 
-class file_name_35(Filename, _OutputFile):
+class file_name_36(Filename, _OutputFile):
     """
     Type in the desired file name to save.
     """
@@ -118261,7 +118824,7 @@ class write_to_file_1(Command):
     _python_name = 'write_to_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_35,
+        file_name=file_name_36,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -118388,7 +118951,7 @@ class auto_range_5(Boolean):
     fluent_name = 'auto-range?'
     _python_name = 'auto_range'
 
-class minimum_10(Real):
+class minimum_12(Real):
     """
     The minimum value of the field variable to be plotted.
     """
@@ -118397,7 +118960,7 @@ class minimum_10(Real):
     fluent_name = 'minimum'
     _python_name = 'minimum'
 
-class maximum_9(Real):
+class maximum_11(Real):
     """
     The maximum value of the field variable to be plotted.
     """
@@ -118473,7 +119036,7 @@ class write_6(Command):
     _python_name = 'write'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -118502,8 +119065,8 @@ class histogram(Group):
     _child_classes = dict(
         cell_function=cell_function,
         auto_range=auto_range_5,
-        minimum=minimum_10,
-        maximum=maximum_9,
+        minimum=minimum_12,
+        maximum=maximum_11,
         num_divisions=num_divisions,
         zones=zones_7,
         physics=physics_4,
@@ -118569,7 +119132,7 @@ class write_7(Command):
     argument_names = ['object_name', 'file_name']
     _child_classes = dict(
         object_name=object_name_8,
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
 
 class print_7(Command):
@@ -118696,7 +119259,7 @@ class write_to_file_2(Command):
     _python_name = 'write_to_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -118822,7 +119385,7 @@ class write_8(Command):
     _python_name = 'write'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -118994,7 +119557,7 @@ class plot_12(Command):
     argument_names = ['node_values', 'file_name', 'order_points', 'y_axis_direction_vector', 'direction_along_y_axis', 'y_axis_curve_length', 'y_axis_function', 'reverse_direction_along_y_axis', 'x_axis_direction_vector', 'direction_along_x_axis', 'x_axis_curve_length', 'x_axis_function', 'reverse_direction_along_x_axis', 'surfaces', 'geometry']
     _child_classes = dict(
         node_values=node_values_7,
-        file_name=file_name_27,
+        file_name=file_name_28,
         order_points=order_points,
         y_axis_direction_vector=y_axis_direction_vector,
         direction_along_y_axis=direction_along_y_axis,
@@ -119297,7 +119860,7 @@ class circum_avg_axial(Command):
         surface=surface_4,
         number_of_bands=number_of_bands_1,
         method=method_21,
-        file_name=file_name_35,
+        file_name=file_name_36,
         order_point=order_point,
     )
 
@@ -119330,7 +119893,7 @@ class circum_avg_radial(Command):
         surface=surface_4,
         number_of_bands=number_of_bands_1,
         method=method_21,
-        file_name=file_name_35,
+        file_name=file_name_36,
         order_point=order_point,
     )
 
@@ -120971,7 +121534,7 @@ class format_name_1(String, AllowedValuesMixin):
     VIDEO = _FlStringConstant('video')
     _allowed_values = ['keyframes', 'picture-files', 'video']
 
-class file_name_36(String):
+class file_name_37(String):
     """
     The file name for saving scene animation.
     """
@@ -120998,7 +121561,7 @@ class write_animation_1(Command):
     argument_names = ['format_name', 'file_name']
     _child_classes = dict(
         format_name=format_name_1,
-        file_name=file_name_36,
+        file_name=file_name_37,
     )
 
 class key(Integer):
@@ -121266,7 +121829,7 @@ class register_with_project_1(Boolean):
     fluent_name = 'register-with-project?'
     _python_name = 'register_with_project'
 
-class file_name_37(Filename, _OutputFile):
+class file_name_38(Filename, _OutputFile):
     """
     File name to export the simulation report as a PDF file. If saving with an active Fluent project, provide only a file name; otherwise include the path.
     """
@@ -121296,7 +121859,7 @@ class export_simulation_report_as_pdf(Command):
     _child_classes = dict(
         report_name=report_name_3,
         register_with_project=register_with_project_1,
-        file_name=file_name_37,
+        file_name=file_name_38,
     )
 
 class report_name_4(String):
@@ -121350,7 +121913,7 @@ class report_name_5(String):
     fluent_name = 'report-name'
     _python_name = 'report_name'
 
-class file_name_38(Filename, _OutputFile):
+class file_name_39(Filename, _OutputFile):
     """
     File name to export the simulation report as a PPTX file. If saving with an active Fluent project, provide only a file name; otherwise include the path.
     """
@@ -121380,10 +121943,10 @@ class export_simulation_report_as_pptx(Command):
     _child_classes = dict(
         report_name=report_name_5,
         register_with_project=register_with_project_1,
-        file_name=file_name_38,
+        file_name=file_name_39,
     )
 
-class file_name_39(Filename, _OutputFile):
+class file_name_40(Filename, _OutputFile):
     """
     File name to write the simulation report names to a text file. If saving with an active Fluent project, provide only a file name; otherwise include the path.
     """
@@ -121410,7 +121973,7 @@ class write_simulation_report_names_to_file(Command):
     argument_names = ['register_with_project', 'file_name']
     _child_classes = dict(
         register_with_project=register_with_project_1,
-        file_name=file_name_39,
+        file_name=file_name_40,
     )
 
 class report_name_6(String):
@@ -121533,7 +122096,7 @@ class delete_simulation_report(Command):
         report_name=report_name_9,
     )
 
-class file_name_40(Filename, _OutputFile):
+class file_name_41(Filename, _OutputFile):
     """
     File name to write the simulation report template file to. If saving with an active Fluent project, provide only a file name; otherwise include the path.
     """
@@ -121560,7 +122123,7 @@ class write_simulation_report_template_file(Command):
     argument_names = ['register_with_project', 'file_name']
     _child_classes = dict(
         register_with_project=register_with_project_1,
-        file_name=file_name_40,
+        file_name=file_name_41,
     )
 
 class file_name_1_43(Filename, _InputFile):
@@ -121822,7 +122385,7 @@ class histogram_options(Group):
         cumulation_curve=('cumulative_curve', 'cumulation-curve?'),
     )
 
-class file_name_41(Filename, _OutputFile):
+class file_name_42(Filename, _OutputFile):
     """
     A name for a file to write the distribution histogram data to.
     """
@@ -121846,7 +122409,7 @@ class plot_histogram(Command):
     _python_name = 'plot_histogram'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_41,
+        file_name=file_name_42,
     )
 
 class write_histogram(Command):
@@ -121864,7 +122427,7 @@ class write_histogram(Command):
     _python_name = 'write_histogram'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_41,
+        file_name=file_name_42,
     )
 
 class plot_hist_with_args(Command):
@@ -121894,7 +122457,7 @@ class plot_hist_with_args(Command):
         variable_to_sample=variable_to_sample,
         weighting_variable=weighting_variable,
         correlation_variable=correlation_variable,
-        file_name=file_name_41,
+        file_name=file_name_42,
     )
 
 class write_hist_with_args(Command):
@@ -121924,7 +122487,7 @@ class write_hist_with_args(Command):
         variable_to_sample=variable_to_sample,
         weighting_variable=weighting_variable,
         correlation_variable=correlation_variable,
-        file_name=file_name_41,
+        file_name=file_name_42,
     )
 
 class plot_write_histogram(Group):
@@ -122302,7 +122865,7 @@ class check_reduction_wt(Boolean):
     fluent_name = 'check-reduction-wt?'
     _python_name = 'check_reduction_wt'
 
-class file_name_42(Filename, _OutputFile):
+class file_name_43(Filename, _OutputFile):
     """
     A name for the file to which to write the data-reduced sample.
     """
@@ -122329,7 +122892,7 @@ class reduce_picked_sample(Command):
     argument_names = ['check_reduction_wt', 'file_name']
     _child_classes = dict(
         check_reduction_wt=check_reduction_wt,
-        file_name=file_name_42,
+        file_name=file_name_43,
     )
 
 class reduction(Group):
@@ -122573,7 +123136,7 @@ class number_of_passes_done(Integer):
     fluent_name = 'number-of-passes-done'
     _python_name = 'number_of_passes_done'
 
-class injections_1(StringList, AllowedValuesMixin):
+class injections_2(StringList, AllowedValuesMixin):
     """
     Pick injections for DPM particle sampling.
     """
@@ -122676,7 +123239,7 @@ class compute_samples(Command):
     _python_name = 'compute_samples'
     argument_names = ['injections', 'boundaries', 'lines', 'planes', 'op_udf', 'append_sample', 'accumulate_rates', 'sort_sample']
     _child_classes = dict(
-        injections=injections_1,
+        injections=injections_2,
         boundaries=boundaries_3,
         lines=lines,
         planes=planes,
@@ -122715,7 +123278,7 @@ class start_file_write(Command):
     _python_name = 'start_file_write'
     argument_names = ['injections', 'boundaries', 'lines', 'planes', 'op_udf', 'append_sample', 'accumulate_rates', 'sort_sample']
     _child_classes = dict(
-        injections=injections_1,
+        injections=injections_2,
         boundaries=boundaries_3,
         lines=lines,
         planes=planes,
@@ -122749,7 +123312,7 @@ class compute_erosion_accretion_rates(Command):
     _python_name = 'compute_erosion_accretion_rates'
     argument_names = ['injections']
     _child_classes = dict(
-        injections=injections_1,
+        injections=injections_2,
     )
 
 class reset_erosion_accretion_rates(Command):
@@ -122820,7 +123383,7 @@ class exch_details_in_dpm_summ_rep_enabled(Boolean, AllowedValuesMixin):
     fluent_name = 'exch-details-in-dpm-summ-rep-enabled?'
     _python_name = 'exch_details_in_dpm_summ_rep_enabled'
 
-class enabled_83(Boolean, AllowedValuesMixin):
+class enabled_87(Boolean, AllowedValuesMixin):
     """
     Enable reporting of injected particles statistics.
     """
@@ -122858,7 +123421,7 @@ class injected_particles_statistics(Group):
     child_names = ['enabled', 'accumulated_statistics_enabled']
     command_names = ['reset_accumulated_statistics']
     _child_classes = dict(
-        enabled=enabled_83,
+        enabled=enabled_87,
         accumulated_statistics_enabled=accumulated_statistics_enabled,
         reset_accumulated_statistics=reset_accumulated_statistics,
     )
@@ -122905,7 +123468,7 @@ class write_to_file_3(Boolean):
     fluent_name = 'write-to-file?'
     _python_name = 'write_to_file'
 
-class file_name_43(Filename, _OutputFile):
+class file_name_44(Filename, _OutputFile):
     """
     The file name to which the extended summary will be written.
     """
@@ -122932,7 +123495,7 @@ class pick_injection(Boolean):
     fluent_name = 'pick-injection?'
     _python_name = 'pick_injection'
 
-class injection_3(String, AllowedValuesMixin):
+class injection_4(String, AllowedValuesMixin):
     """
     Which injection to include in the extended summary.
     """
@@ -122965,10 +123528,10 @@ class extended_summary(Command):
     argument_names = ['write_to_file', 'file_name', 'include_in_domain_particles', 'pick_injection', 'injection']
     _child_classes = dict(
         write_to_file=write_to_file_3,
-        file_name=file_name_43,
+        file_name=file_name_44,
         include_in_domain_particles=include_in_domain_particles,
         pick_injection=pick_injection,
-        injection=injection_3,
+        injection=injection_4,
     )
     _child_aliases = dict(
         include_in_domains_particles=('include_in_domain_particles', 'include-in-domains-particles?'),
@@ -123117,7 +123680,7 @@ class mass_flow_2(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123150,7 +123713,7 @@ class heat_transfer(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123183,7 +123746,7 @@ class heat_transfer_sensible(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123216,7 +123779,7 @@ class radiation_heat_transfer(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123249,7 +123812,7 @@ class film_mass_flow(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123282,7 +123845,7 @@ class film_heat_transfer(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123315,7 +123878,7 @@ class electric_current(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123348,7 +123911,7 @@ class pressure_work_1(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123381,7 +123944,7 @@ class viscous_work_2(Command):
         zones=zones_13,
         locations=locations,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -123735,7 +124298,7 @@ class modified_setting(Command):
         setting_type=setting_type,
     )
 
-class file_name_44(Filename, _OutputFile):
+class file_name_45(Filename, _OutputFile):
     """
     Writes all user-modified settings to the specified file.
     """
@@ -123759,7 +124322,7 @@ class write_user_setting(Command):
     _python_name = 'write_user_setting'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_44,
+        file_name=file_name_45,
     )
 
 class modified_setting_options(Group):
@@ -123855,7 +124418,7 @@ class histogram_2(Command):
     fluent_name = 'histogram'
     _python_name = 'histogram'
 
-class file_name_45(Filename, _OutputFile):
+class file_name_46(Filename, _OutputFile):
     """
     File name to write number density report.
     """
@@ -123879,7 +124442,7 @@ class write_to_file_5(Command):
     _python_name = 'write_to_file'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_45,
+        file_name=file_name_46,
     )
 
 class number_density(Group):
@@ -123940,7 +124503,7 @@ class moments(Command):
         volume_list=volume_list,
         num_of_moments=num_of_moments,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
     )
     _child_aliases = dict(
         filename=('file_name', 'filename'),
@@ -124012,7 +124575,7 @@ class write_to_file_6(Boolean):
     fluent_name = 'write-to-file?'
     _python_name = 'write_to_file'
 
-class file_name_46(Filename, _OutputFile):
+class file_name_47(Filename, _OutputFile):
     """
     File name for output.
     """
@@ -124062,7 +124625,7 @@ class computed_heat_rejection(Command):
         boundary_zone=boundary_zone_1,
         report_type=report_type_2,
         write_to_file=write_to_file_6,
-        file_name=file_name_46,
+        file_name=file_name_47,
         append_file=append_file,
     )
 
@@ -124098,7 +124661,7 @@ class inlet_temperature_1(Command):
         boundary_zone=boundary_zone_1,
         report_type=report_type_2,
         write_to_file=write_to_file_6,
-        file_name=file_name_46,
+        file_name=file_name_47,
         append_file=append_file,
     )
 
@@ -124134,7 +124697,7 @@ class outlet_temperature(Command):
         boundary_zone=boundary_zone_1,
         report_type=report_type_2,
         write_to_file=write_to_file_6,
-        file_name=file_name_46,
+        file_name=file_name_47,
         append_file=append_file,
     )
 
@@ -124170,7 +124733,7 @@ class mass_flow_rate_5(Command):
         boundary_zone=boundary_zone_1,
         report_type=report_type_2,
         write_to_file=write_to_file_6,
-        file_name=file_name_46,
+        file_name=file_name_47,
         append_file=append_file,
     )
 
@@ -124206,7 +124769,7 @@ class specific_heat_6(Command):
         boundary_zone=boundary_zone_1,
         report_type=report_type_2,
         write_to_file=write_to_file_6,
-        file_name=file_name_46,
+        file_name=file_name_47,
         append_file=append_file,
     )
 
@@ -124365,7 +124928,7 @@ class area_3(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124404,7 +124967,7 @@ class area_weighted_avg(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124443,7 +125006,7 @@ class vector_based_flux(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124482,7 +125045,7 @@ class vector_flux(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124521,7 +125084,7 @@ class vector_weighted_average(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124560,7 +125123,7 @@ class facet_avg(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124599,7 +125162,7 @@ class facet_min(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124638,7 +125201,7 @@ class facet_max(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124677,7 +125240,7 @@ class flow_rate_1(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124716,7 +125279,7 @@ class integral(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124755,7 +125318,7 @@ class mass_flow_rate_6(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124794,7 +125357,7 @@ class mass_weighted_avg(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124833,7 +125396,7 @@ class standard_deviation(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124872,7 +125435,7 @@ class sum(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124911,7 +125474,7 @@ class uniformity_index_area_weighted(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124950,7 +125513,7 @@ class uniformity_index_mass_weighted(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -124989,7 +125552,7 @@ class vertex_avg(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125028,7 +125591,7 @@ class vertex_min(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125067,7 +125630,7 @@ class vertex_max(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125106,7 +125669,7 @@ class volume_flow_rate(Command):
         report_of=report_of,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125813,7 +126376,7 @@ class mass_average(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125849,7 +126412,7 @@ class mass_integral(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125885,7 +126448,7 @@ class mass_2(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125921,7 +126484,7 @@ class sum_1(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -125957,11 +126520,11 @@ class twopisum(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
-class minimum_11(Command):
+class minimum_13(Command):
     """
     Print minimum of scalar over specified cell zones.
     
@@ -125993,11 +126556,11 @@ class minimum_11(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
-class maximum_10(Command):
+class maximum_12(Command):
     """
     Print maximum of scalar over specified cell zones.
     
@@ -126029,7 +126592,7 @@ class maximum_10(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -126065,7 +126628,7 @@ class volume_5(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -126101,7 +126664,7 @@ class volume_average(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -126137,7 +126700,7 @@ class volume_integral(Command):
         cell_function=cell_function_1,
         current_domain=current_domain,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -126427,8 +126990,8 @@ class volume_integrals(Group):
         mass=mass_2,
         sum=sum_1,
         twopisum=twopisum,
-        minimum=minimum_11,
-        maximum=maximum_10,
+        minimum=minimum_13,
+        maximum=maximum_12,
         volume=volume_5,
         volume_average=volume_average,
         volume_integral=volume_integral,
@@ -126762,7 +127325,7 @@ class forces_1(Command):
         pressure_coordinate=pressure_coordinate,
         coordinate_value=coordinate_value,
         write_to_file=write_to_file_4,
-        file_name=file_name_27,
+        file_name=file_name_28,
         append_data=append_data,
     )
 
@@ -126859,7 +127422,7 @@ class write_to_file_7(Boolean):
     fluent_name = 'write-to-file?'
     _python_name = 'write_to_file'
 
-class file_name_47(Filename, _OutputFile):
+class file_name_48(Filename, _OutputFile):
     """
     The name you want the report summary file saved with.
     """
@@ -126886,7 +127449,7 @@ class summary(Command):
     argument_names = ['write_to_file', 'file_name']
     _child_classes = dict(
         write_to_file=write_to_file_7,
-        file_name=file_name_47,
+        file_name=file_name_48,
     )
 
 class output_quantity(String, AllowedValuesMixin):
@@ -126933,7 +127496,7 @@ class write_to_file_8(Boolean):
     fluent_name = 'write-to-file?'
     _python_name = 'write_to_file'
 
-class file_name_48(Filename, _OutputFile):
+class file_name_49(Filename, _OutputFile):
     """
     Specifies the output file name for saving VBM report data.
     """
@@ -126980,7 +127543,7 @@ class vbm_1(Command):
         rotor_name=rotor_name,
         scale_output=scale_output,
         write_to_file=write_to_file_8,
-        file_name=file_name_48,
+        file_name=file_name_49,
         append=append_1,
     )
 
@@ -127087,7 +127650,7 @@ class results(Group):
         reports=('report', 'reports'),
     )
 
-class enabled_84(Boolean):
+class enabled_88(Boolean):
     """
     Toggle to enable adjoint module.
     """
@@ -127921,7 +128484,7 @@ class evaluate(Command):
     fluent_name = 'evaluate'
     _python_name = 'evaluate'
 
-class file_name_49(Filename, _OutputFile):
+class file_name_50(Filename, _OutputFile):
     """
     File name.
     """
@@ -127956,7 +128519,7 @@ class write_to_file_9(Command):
     _python_name = 'write_to_file'
     argument_names = ['file_name', 'append_data']
     _child_classes = dict(
-        file_name=file_name_49,
+        file_name=file_name_50,
         append_data=append_data_1,
     )
 
@@ -128697,7 +129260,7 @@ class initialize_stabilization(Group):
         scheme=scheme_1,
     )
 
-class file_name_50(String):
+class file_name_51(String):
     """
     File name prefix for auto-saved files.
     """
@@ -128734,7 +129297,7 @@ class autosave(Group):
     _python_name = 'autosave'
     child_names = ['file_name', 'frequency', 'max_files']
     _child_classes = dict(
-        file_name=file_name_50,
+        file_name=file_name_51,
         frequency=frequency_11,
         max_files=max_files_1,
     )
@@ -128937,7 +129500,7 @@ class report_3(Command):
     fluent_name = 'report'
     _python_name = 'report'
 
-class file_name_51(Filename):
+class file_name_52(Filename):
     """
     File name.
     """
@@ -128963,7 +129526,7 @@ class write_to_file_10(Command):
     _python_name = 'write_to_file'
     argument_names = ['file_name', 'append_data']
     _child_classes = dict(
-        file_name=file_name_51,
+        file_name=file_name_52,
         append_data=append_data_1,
     )
 
@@ -129072,7 +129635,7 @@ class output_to_file(Boolean):
     fluent_name = 'output-to-file'
     _python_name = 'output_to_file'
 
-class file_name_52(Filename):
+class file_name_53(Filename):
     """
     Path of the output file used for report output.
     """
@@ -129101,7 +129664,7 @@ class file_output(Group):
     child_names = ['output_to_file', 'file_name', 'overwrite']
     _child_classes = dict(
         output_to_file=output_to_file,
-        file_name=file_name_52,
+        file_name=file_name_53,
         overwrite=overwrite_1,
     )
 
@@ -129340,7 +129903,7 @@ class freeform_scaling_scheme(String, AllowedValuesMixin):
     CONTROL_POINT_SPACING = _FlStringConstant('control-point-spacing')
     _allowed_values = ['objective-reference-change', 'control-point-spacing']
 
-class file_name_53(Filename):
+class file_name_54(Filename):
     """
     Sensitivities file output name.
     """
@@ -129364,10 +129927,10 @@ class export_sensitivity(Command):
     _python_name = 'export_sensitivity'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_53,
+        file_name=file_name_54,
     )
 
-class file_name_54(Filename):
+class file_name_55(Filename):
     """
     Sensitivities file input name.
     """
@@ -129391,7 +129954,7 @@ class import_sensitivity(Command):
     _python_name = 'import_sensitivity'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_54,
+        file_name=file_name_55,
     )
 
 class file_list_1(StringList, AllowedValuesMixin):
@@ -130103,7 +130666,7 @@ class symmetric(Boolean):
     fluent_name = 'symmetric'
     _python_name = 'symmetric'
 
-class enabled_85(Boolean):
+class enabled_89(Boolean):
     """
     Enable custom symmetry plane.
     """
@@ -130131,7 +130694,7 @@ class custom_plane(Group):
     _python_name = 'custom_plane'
     child_names = ['enabled', 'plane']
     _child_classes = dict(
-        enabled=enabled_85,
+        enabled=enabled_89,
         plane=plane_1,
     )
 
@@ -130258,7 +130821,7 @@ class axial(Group):
         periodicity=periodicity_1,
     )
 
-class enabled_86(Boolean):
+class enabled_90(Boolean):
     """
     Enable region boundary continuity.
     """
@@ -130450,7 +131013,7 @@ class boundary_continuity(Group):
     _python_name = 'boundary_continuity'
     child_names = ['enabled', 'definition', 'continuity_order', 'specify_boundary']
     _child_classes = dict(
-        enabled=enabled_86,
+        enabled=enabled_90,
         definition=definition_4,
         continuity_order=continuity_order,
         specify_boundary=specify_boundary,
@@ -130915,7 +131478,7 @@ class orientation_2(Group):
         reverse_surfaces=reverse_surfaces,
     )
 
-class file_name_55(Filename):
+class file_name_56(Filename):
     """
     Path to surface mesh file.
     """
@@ -130941,7 +131504,7 @@ class import_surfaces(Command):
     _python_name = 'import_surfaces'
     argument_names = ['file_name', 'unit']
     _child_classes = dict(
-        file_name=file_name_55,
+        file_name=file_name_56,
         unit=unit,
     )
 
@@ -131819,7 +132382,7 @@ class parameters_12(_NamedObjectCommands, NamedObject[parameters_12_item], Creat
     _python_name = 'parameters'
     child_object_type = parameters_12_item
 
-class file_name_56(String):
+class file_name_57(String):
     """
     File Name.
     """
@@ -131856,7 +132419,7 @@ class results_1_item(Group):
     _python_name = 'results_item'
     child_names = ['file_name', 'observable', 'value', 'weight', 'expected_change']
     _child_classes = dict(
-        file_name=file_name_56,
+        file_name=file_name_57,
         observable=observable_3,
         value=value_40,
         weight=weight_7,
@@ -131873,7 +132436,7 @@ class results_1(_NamedObjectCommands, NamedObject[results_1_item], CreatableName
     _python_name = 'results'
     child_object_type = results_1_item
 
-class file_name_57(Filename):
+class file_name_58(Filename):
     """
     Expected changes report name.
     """
@@ -131899,11 +132462,11 @@ class expected_changes(Command):
     _python_name = 'expected_changes'
     argument_names = ['file_name', 'append_data']
     _child_classes = dict(
-        file_name=file_name_57,
+        file_name=file_name_58,
         append_data=append_data_1,
     )
 
-class file_name_58(Filename):
+class file_name_59(Filename):
     """
     Displacements file name.
     """
@@ -131927,7 +132490,7 @@ class optimal_displacements(Command):
     _python_name = 'optimal_displacements'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_58,
+        file_name=file_name_59,
     )
 
 class surfaces_22(StringList, AllowedValuesMixin):
@@ -131939,7 +132502,7 @@ class surfaces_22(StringList, AllowedValuesMixin):
     fluent_name = 'surfaces'
     _python_name = 'surfaces'
 
-class file_name_59(Filename):
+class file_name_60(Filename):
     """
     Export specified surfaces from 3D cases as an .stl file.
     """
@@ -131977,7 +132540,7 @@ class stl_surfaces(Command):
     argument_names = ['surfaces', 'file_name', 'merge_surfaces']
     _child_classes = dict(
         surfaces=surfaces_22,
-        file_name=file_name_59,
+        file_name=file_name_60,
         merge_surfaces=merge_surfaces,
     )
 
@@ -132217,7 +132780,7 @@ class export_stl(Command):
     _python_name = 'export_stl'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_59,
+        file_name=file_name_60,
     )
 
 class preview_1(Group):
@@ -132284,7 +132847,7 @@ class export_displacements(Command):
     _python_name = 'export_displacements'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_58,
+        file_name=file_name_59,
     )
 
 class history(Group):
@@ -133268,7 +133831,7 @@ class training_data_files(StringList, AllowedValuesMixin):
     fluent_name = 'training-data-files'
     _python_name = 'training_data_files'
 
-class file_name_60(Filename):
+class file_name_61(Filename):
     """
     Training data file name.
     """
@@ -133292,7 +133855,7 @@ class export_data_1(Command):
     _python_name = 'export_data'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_60,
+        file_name=file_name_61,
     )
 
 class import_data(Command):
@@ -133310,7 +133873,7 @@ class import_data(Command):
     _python_name = 'import_data'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_60,
+        file_name=file_name_61,
     )
 
 class files_1(StringList, AllowedValuesMixin):
@@ -133433,7 +133996,7 @@ class clear_model(Command):
     fluent_name = 'clear-model'
     _python_name = 'clear_model'
 
-class file_name_61(Filename):
+class file_name_62(Filename):
     """
     Model data file name.
     """
@@ -133457,7 +134020,7 @@ class export_model_1(Command):
     _python_name = 'export_model'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_61,
+        file_name=file_name_62,
     )
 
 class import_model(Command):
@@ -133475,7 +134038,7 @@ class import_model(Command):
     _python_name = 'import_model'
     argument_names = ['file_name']
     _child_classes = dict(
-        file_name=file_name_61,
+        file_name=file_name_62,
     )
 
 class model_prefix(String):
@@ -133713,7 +134276,7 @@ class frequency_13(Integer):
     fluent_name = 'frequency'
     _python_name = 'frequency'
 
-class maximum_11(Integer):
+class maximum_13(Integer):
     """
     Maximum files to be retained.
     """
@@ -133733,7 +134296,7 @@ class save_files(Group):
     child_names = ['frequency', 'maximum']
     _child_classes = dict(
         frequency=frequency_13,
-        maximum=maximum_11,
+        maximum=maximum_13,
     )
 
 class save_optimal(Boolean):
@@ -133778,7 +134341,7 @@ class autosave_1(Group):
     _python_name = 'autosave'
     child_names = ['file_name', 'save_files', 'save_optimal', 'export_stl']
     _child_classes = dict(
-        file_name=file_name_51,
+        file_name=file_name_52,
         save_files=save_files,
         save_optimal=save_optimal,
         export_stl=export_stl_1,
@@ -134129,7 +134692,7 @@ class field_14(String, AllowedValuesMixin):
     fluent_name = 'field'
     _python_name = 'field'
 
-class file_name_62(Filename):
+class file_name_63(Filename):
     """
     Interpolated data file name.
     """
@@ -134156,7 +134719,7 @@ class export_data_2(Command):
     argument_names = ['field', 'file_name']
     _child_classes = dict(
         field=field_14,
-        file_name=file_name_62,
+        file_name=file_name_63,
     )
 
 class memory_id(Integer):
@@ -134199,7 +134762,7 @@ class import_data_1(Command):
     argument_names = ['memory_id', 'file_name', 'ok_to_discard_data']
     _child_classes = dict(
         memory_id=memory_id,
-        file_name=file_name_62,
+        file_name=file_name_63,
         ok_to_discard_data=ok_to_discard_data,
     )
 
@@ -134337,7 +134900,7 @@ class gradient_based(Group):
     child_names = ['enabled', 'observables', 'design_tool', 'optimizer', 'utilities']
     command_names = ['enable']
     _child_classes = dict(
-        enabled=enabled_84,
+        enabled=enabled_88,
         observables=observables,
         design_tool=design_tool,
         optimizer=optimizer,
@@ -134366,7 +134929,7 @@ class geometry_14(Group):
     child_names = ['enabled']
     command_names = ['enable']
     _child_classes = dict(
-        enabled=enabled_84,
+        enabled=enabled_88,
         enable=enable_54,
     )
     _child_aliases = dict(
@@ -134384,7 +134947,7 @@ class design(Group):
     child_names = ['enabled', 'observables', 'sensitivity_analysis', 'design_tool', 'optimizer', 'parameterize_and_explore', 'utilities', 'gradient_based', 'geometry']
     command_names = ['enable']
     _child_classes = dict(
-        enabled=enabled_84,
+        enabled=enabled_88,
         observables=observables,
         sensitivity_analysis=sensitivity_analysis,
         design_tool=design_tool,
@@ -134645,7 +135208,7 @@ class write_to_file_11(Command):
     argument_names = ['param_name', 'file_name', 'append_data']
     _child_classes = dict(
         param_name=param_name,
-        file_name=file_name_49,
+        file_name=file_name_50,
         append_data=append_data_2,
     )
 
@@ -134771,7 +135334,7 @@ class print_all_to_console(Command):
     fluent_name = 'print-all-to-console'
     _python_name = 'print_all_to_console'
 
-class file_name_63(Filename, _OutputFile):
+class file_name_64(Filename, _OutputFile):
     """
     Specifies the file name to write all output parameter values to.
     """
@@ -134806,7 +135369,7 @@ class write_all_to_file(Command):
     _python_name = 'write_all_to_file'
     argument_names = ['file_name', 'append_data']
     _child_classes = dict(
-        file_name=file_name_63,
+        file_name=file_name_64,
         append_data=append_data_3,
     )
 
@@ -136750,7 +137313,7 @@ class origin_14(RealList):
     fluent_name = 'origin'
     _python_name = 'origin'
 
-class enabled_87(Boolean):
+class enabled_91(Boolean):
     """
     Use Laplace smoothing for mesh with stretched cells.
     """
@@ -136778,7 +137341,7 @@ class laplace_smoothing(Group):
     _python_name = 'laplace_smoothing'
     child_names = ['enabled', 'set']
     _child_classes = dict(
-        enabled=enabled_87,
+        enabled=enabled_91,
         set=set_4,
     )
 
@@ -137657,7 +138220,7 @@ class threshold_8(Real):
     fluent_name = 'threshold'
     _python_name = 'threshold'
 
-class mesh_adaption(Group):
+class mesh_adaption_1(Group):
     """
     Use load balancing for mesh adaption?.
     """
@@ -137683,10 +138246,10 @@ class load_balance(Group):
     _child_classes = dict(
         physical_models=physical_models_2,
         dynamic_mesh=dynamic_mesh_1,
-        mesh_adaption=mesh_adaption,
+        mesh_adaption=mesh_adaption_1,
     )
 
-class enabled_88(Boolean):
+class enabled_92(Boolean):
     """
     Enable/disable loosely coupled conjugate heat transfer.
     """
@@ -137891,7 +138454,7 @@ class conjugate_heat_transfer(Group):
     _python_name = 'conjugate_heat_transfer'
     child_names = ['enabled', 'set']
     _child_classes = dict(
-        enabled=enabled_88,
+        enabled=enabled_92,
         set=set_5,
     )
 
@@ -138432,7 +138995,7 @@ class timestep_selector(Group):
         all=all_1,
     )
 
-class enabled_89(Boolean):
+class enabled_93(Boolean):
     """
     Enable/Disable transient postprocessing?.
     """
@@ -138456,7 +139019,7 @@ class enable_55(Command):
     _python_name = 'enable'
     argument_names = ['enabled']
     _child_classes = dict(
-        enabled=enabled_89,
+        enabled=enabled_93,
     )
 
 class display_22(String, AllowedValuesMixin):

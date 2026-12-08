@@ -88,13 +88,17 @@ class _Join:
     def __call__(self, producer: str) -> _Writer:
         if self.is_main:
             return _Writer(self.run.samples.as_producer(producer))
-        run_id = self.handoff.wait(should_stop=lambda: self.is_closed)
-        if run_id is None:
+        handed = self.handoff.wait(should_stop=lambda: self.is_closed)
+        if handed is None:
             raise RuntimeError("the main process left no run id (it has no run, did not call track(), or this process "
                                "finished first)")  # fmt: skip
         from probe.sdk.run.samples import attach_producer
 
-        attached = attach_producer(producer, run_id=run_id, should_sample_hardware=False, should_capture_logs=False)
+        # The run's epoch came with its id: no request first, so an unreachable Probe never costs this rank its
+        # writes (T9.8, A17); they queue, and its lease registers once Probe answers.
+        attached = attach_producer(producer, run_id=handed.run_id, write_epoch=handed.write_epoch,
+                                   should_wait_for_server=False, should_sample_hardware=False,
+                                   should_capture_logs=False)
         with self._lock:
             is_closed = self.is_closed
             if not is_closed:
@@ -361,7 +365,9 @@ class TrainingRecorder:
             self.join.run = self.tracker.run if is_main else None
             self.sender.start(self._get_producer())
             if is_main:
-                self.guard.call("the run id handoff", self.join.handoff.save, str(self.tracker.run.id))
+                run = self.tracker.run
+                self.guard.call("the run id handoff", self.join.handoff.save, str(run.id),
+                                getattr(run, "write_epoch", None))
         return not self.sender.is_disabled
 
     def _get_producer(self) -> str:

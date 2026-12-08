@@ -4,7 +4,7 @@ DRF Spectacular configuration for OpenAPI/Swagger documentation.
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .redoc import RedocUISettings
 from .swagger import SwaggerUISettings
@@ -16,6 +16,8 @@ class SpectacularConfig(BaseModel):
 
     Handles DRF Spectacular settings for OpenAPI/Swagger documentation.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     # API Information
     title: str = Field(default="API Documentation", description="API title")
@@ -86,6 +88,13 @@ class SpectacularConfig(BaseModel):
             'OAuthErrorCodeEnum': (
                 'django_cfg.apps.system.accounts.services.oauth.base.oauth_error_choices'
             ),
+            # OAuthProvider feeds three fields (OAuthConnection.provider,
+            # OAuthDisconnectRequest.provider, OAuthProviderInfo.id). Auto-
+            # discovery skips a value set two TextChoices share, so a project
+            # with its own github/google choices got a hash-suffixed
+            # Provider…Enum plus an IdEnum "multiple names" warning, and
+            # `make gen` (warnings fatal) refused to run. Pin it here.
+            'OAuthProviderEnum': 'django_cfg.apps.system.accounts.models.oauth.OAuthProvider',
         },
         description="Enum name overrides"
     )

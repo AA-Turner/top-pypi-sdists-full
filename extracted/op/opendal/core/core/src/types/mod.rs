@@ -28,6 +28,7 @@ mod http_transport;
 pub use http_transport::HttpBody;
 pub use http_transport::HttpRedirect;
 pub use http_transport::HttpTransport;
+pub(crate) use http_transport::HttpTransportDyn;
 pub use http_transport::HttpTransporter;
 pub use http_transport::HttpUri;
 
@@ -64,6 +65,7 @@ pub use execute::*;
 mod operator;
 pub use operator::IntoOperatorUri;
 pub use operator::Operator;
+#[allow(deprecated)]
 pub use operator::OperatorFactory;
 pub use operator::OperatorInfo;
 pub use operator::OperatorRegistry;
@@ -81,6 +83,13 @@ pub use error::Result;
 
 mod capability;
 pub use capability::Capability;
+pub use capability::Hints;
+pub(crate) use capability::{OverrideField, override_field};
+
+mod checksum;
+pub use checksum::Checksum;
+pub use checksum::ChecksumAlgo;
+pub use checksum::WriteChecksum;
 
 mod bytes_range;
 pub use bytes_range::BytesRange;

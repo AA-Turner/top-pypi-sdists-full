@@ -1,14 +1,17 @@
 """Modified Rodrigues parameters."""
 
+from __future__ import annotations
+
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_array_almost_equal
 
 from ._angle import norm_angle
 from ._axis_angle import mrp_from_axis_angle
-from ._constants import two_pi, eps
+from ._constants import two_pi, numerical_tolerance
 
 
-def check_mrp(mrp):
+def check_mrp(mrp: npt.ArrayLike) -> np.ndarray:
     """Input validation of modified Rodrigues parameters.
 
     Parameters
@@ -30,12 +33,12 @@ def check_mrp(mrp):
     if mrp.ndim != 1 or mrp.shape[0] != 3:
         raise ValueError(
             "Expected modified Rodrigues parameters with shape (3,), got "
-            "array-like object with shape %s" % (mrp.shape,)
+            f"array-like object with shape {mrp.shape}"
         )
     return mrp
 
 
-def norm_mrp(mrp):
+def norm_mrp(mrp: npt.ArrayLike) -> np.ndarray:
     """Normalize angle of modified Rodrigues parameters to range [-pi, pi].
 
     Normalization of modified Rodrigues parameters is required to avoid the
@@ -57,7 +60,7 @@ def norm_mrp(mrp):
     return mrp_from_axis_angle(a)
 
 
-def mrp_near_singularity(mrp, tolerance=1e-6):
+def mrp_near_singularity(mrp: npt.ArrayLike, tolerance: float = 1e-6) -> bool:
     """Check if modified Rodrigues parameters are close to singularity.
 
     MRPs have a singularity at 2 * pi, i.e., the norm approaches infinity as
@@ -82,7 +85,7 @@ def mrp_near_singularity(mrp, tolerance=1e-6):
     return abs(angle - two_pi) < tolerance
 
 
-def mrp_double(mrp):
+def mrp_double(mrp: npt.ArrayLike) -> np.ndarray:
     r"""Other modified Rodrigues parameters representing the same orientation.
 
     MRPs have two representations for the same rotation:
@@ -117,7 +120,7 @@ def mrp_double(mrp):
     return mrp / -norm
 
 
-def assert_mrp_equal(mrp1, mrp2, *args, **kwargs):
+def assert_mrp_equal(mrp1: npt.ArrayLike, mrp2: npt.ArrayLike, *args, **kwargs):
     """Raise an assertion if two MRPs are not approximately equal.
 
     There are two MRPs that represent the same orientation (double cover). See
@@ -129,7 +132,7 @@ def assert_mrp_equal(mrp1, mrp2, *args, **kwargs):
     mrp1 : array-like, shape (3,)
         Modified Rodrigues parameters.
 
-    mrp1 : array-like, shape (3,)
+    mrp2 : array-like, shape (3,)
         Modified Rodrigues parameters.
 
     args : tuple
@@ -146,7 +149,7 @@ def assert_mrp_equal(mrp1, mrp2, *args, **kwargs):
         assert_array_almost_equal(mrp1, mrp_double(mrp2), *args, **kwargs)
 
 
-def concatenate_mrp(mrp1, mrp2):
+def concatenate_mrp(mrp1: npt.ArrayLike, mrp2: npt.ArrayLike) -> np.ndarray:
     r"""Concatenate two rotations defined by modified Rodrigues parameters.
 
     Suppose we want to apply two extrinsic rotations given by modified
@@ -199,13 +202,22 @@ def concatenate_mrp(mrp1, mrp2):
     ) / (1.0 + norm2_sq * norm1_sq - 2.0 * scalar_product)
 
 
-def mrp_prod_vector(mrp, v):
+def mrp_prod_vector(mrp: npt.ArrayLike, v: npt.ArrayLike) -> np.ndarray:
     r"""Apply rotation represented by MRPs to a vector.
 
-    To apply the rotation defined by modified Rodrigues parameters
-    :math:`\boldsymbol{\psi} \in \mathbb{R}^3` to a vector
-    :math:`\boldsymbol{v} \in \mathbb{R}^3`, we left-concatenate the original
-    MRPs and then right-concatenate its inverted (negative) version.
+    The MRP sandwich product can be simplified to a direct vector expression:
+
+    .. math::
+
+        \boldsymbol{w} = \boldsymbol{v} +
+        \frac{4(1 - ||\boldsymbol{\psi}||^2)
+        (\boldsymbol{\psi} \times \boldsymbol{v})
+        + 8\boldsymbol{\psi} \times
+        (\boldsymbol{\psi} \times \boldsymbol{v})}
+        {(1 + ||\boldsymbol{\psi}||^2)^2}.
+
+    This avoids the singular intermediate MRP representation that can occur
+    when evaluating the two concatenations separately.
 
     Parameters
     ----------
@@ -225,11 +237,26 @@ def mrp_prod_vector(mrp, v):
     concatenate_mrp : Concatenates MRPs.
     q_prod_vector : The same operation with a quaternion.
     """
-    mrp = check_mrp(mrp)
-    return concatenate_mrp(concatenate_mrp(mrp, v), -mrp)
+    mrp = check_mrp(np.asarray(mrp, dtype=float))
+    v = np.asarray(v, dtype=float)
+    if v.shape != (3,):
+        raise ValueError(
+            "Expected vector with shape (3,), got array-like object "
+            f"with shape {v.shape}"
+        )
+    norm_sq = np.dot(mrp, mrp)
+    denominator = 1.0 + norm_sq
+    # Scale before taking cross products to avoid squaring the denominator.
+    mrp_scaled = mrp / denominator
+    cross = np.cross(mrp_scaled, v)
+    return (
+        v
+        + 4.0 * ((1.0 - norm_sq) / denominator) * cross
+        + 8.0 * np.cross(mrp_scaled, cross)
+    )
 
 
-def quaternion_from_mrp(mrp):
+def quaternion_from_mrp(mrp: npt.ArrayLike) -> np.ndarray:
     """Compute quaternion from modified Rodrigues parameters.
 
     Parameters
@@ -250,7 +277,7 @@ def quaternion_from_mrp(mrp):
     return q
 
 
-def axis_angle_from_mrp(mrp):
+def axis_angle_from_mrp(mrp: npt.ArrayLike) -> np.ndarray:
     """Compute axis-angle representation from modified Rodrigues parameters.
 
     Parameters
@@ -267,7 +294,7 @@ def axis_angle_from_mrp(mrp):
 
     mrp_norm = np.linalg.norm(mrp)
     angle = np.arctan(mrp_norm) * 4.0
-    if abs(angle) < eps:
+    if abs(angle) < numerical_tolerance:
         return np.array([1.0, 0.0, 0.0, 0.0])
 
     axis = mrp / mrp_norm

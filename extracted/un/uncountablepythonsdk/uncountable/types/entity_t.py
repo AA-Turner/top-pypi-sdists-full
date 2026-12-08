@@ -88,6 +88,7 @@ __all__: list[str] = [
         "control_type": "Control Type",
         "controlled_entity_record": "Controlled Entity Record",
         "credit_balance": "Credit Balance",
+        "curve_peak": "Curve Peak",
         "curve_settings": "Curve Settings",
         "custom_entity": "Custom Entity",
         "custom_entity_audit_log": "Custom Entity Audit Log",
@@ -300,6 +301,7 @@ __all__: list[str] = [
         "platform_notification": "Platform Notification",
         "portal_form": "Portal Form",
         "predictive_model": "Predictive Model",
+        "process_operation": "Process Operation",
         "product": "Product",
         "product_material_family": "Product Material Family",
         "product_relationship": "Product Relationship",
@@ -332,6 +334,7 @@ __all__: list[str] = [
         "recipe_calculation_actual": "Recipe Calculation Actual",
         "recipe_check": "Experiment Check",
         "recipe_check_recipe_metadata_field": "Recipe Check Recipe Metadata Field",
+        "recipe_check_regulation_result": "Experiment Check Regulation Result",
         "recipe_check_result_regulation_detail": "Recipe Check Result Regulation Detail",
         "recipe_component_witness": "Recipe Component Witness",
         "recipe_export": "Recipe Export",
@@ -589,6 +592,7 @@ class EntityType(StrEnum):
     CONTROL_TYPE = "control_type"
     CONTROLLED_ENTITY_RECORD = "controlled_entity_record"
     CREDIT_BALANCE = "credit_balance"
+    CURVE_PEAK = "curve_peak"
     CURVE_SETTINGS = "curve_settings"
     CUSTOM_ENTITY = "custom_entity"
     CUSTOM_ENTITY_AUDIT_LOG = "custom_entity_audit_log"
@@ -801,6 +805,7 @@ class EntityType(StrEnum):
     PLATFORM_NOTIFICATION = "platform_notification"
     PORTAL_FORM = "portal_form"
     PREDICTIVE_MODEL = "predictive_model"
+    PROCESS_OPERATION = "process_operation"
     PRODUCT = "product"
     PRODUCT_MATERIAL_FAMILY = "product_material_family"
     PRODUCT_RELATIONSHIP = "product_relationship"
@@ -833,6 +838,7 @@ class EntityType(StrEnum):
     RECIPE_CALCULATION_ACTUAL = "recipe_calculation_actual"
     RECIPE_CHECK = "recipe_check"
     RECIPE_CHECK_RECIPE_METADATA_FIELD = "recipe_check_recipe_metadata_field"
+    RECIPE_CHECK_REGULATION_RESULT = "recipe_check_regulation_result"
     RECIPE_CHECK_RESULT_REGULATION_DETAIL = "recipe_check_result_regulation_detail"
     RECIPE_COMPONENT_WITNESS = "recipe_component_witness"
     RECIPE_EXPORT = "recipe_export"

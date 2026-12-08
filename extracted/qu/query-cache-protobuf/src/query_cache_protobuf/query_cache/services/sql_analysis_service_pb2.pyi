@@ -18,8 +18,12 @@ class ExtractTableReferencesRequest(google.protobuf.message.Message):
 
     DIALECT_FIELD_NUMBER: builtins.int
     SQLS_FIELD_NUMBER: builtins.int
+    DEFAULT_CATALOG_FIELD_NUMBER: builtins.int
+    DEFAULT_SCHEMA_FIELD_NUMBER: builtins.int
     dialect: builtins.str
     """sqlglot dialect used to parse the SQL"""
+    default_catalog: builtins.str
+    default_schema: builtins.str
     @property
     def sqls(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.str]:
         """Rendered SQL strings; each may hold several statements"""
@@ -29,8 +33,12 @@ class ExtractTableReferencesRequest(google.protobuf.message.Message):
         *,
         dialect: builtins.str = ...,
         sqls: collections.abc.Iterable[builtins.str] | None = ...,
+        default_catalog: builtins.str = ...,
+        default_schema: builtins.str | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["dialect", b"dialect", "sqls", b"sqls"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_default_schema", b"_default_schema", "default_schema", b"default_schema"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_default_schema", b"_default_schema", "default_catalog", b"default_catalog", "default_schema", b"default_schema", "dialect", b"dialect", "sqls", b"sqls"]) -> None: ...
+    def WhichOneof(self, oneof_group: typing.Literal["_default_schema", b"_default_schema"]) -> typing.Literal["default_schema"] | None: ...
 
 global___ExtractTableReferencesRequest = ExtractTableReferencesRequest
 
@@ -62,17 +70,21 @@ class SqlTableReferences(google.protobuf.message.Message):
 
     PARSED_FIELD_NUMBER: builtins.int
     REFERENCES_FIELD_NUMBER: builtins.int
+    UNRESOLVED_REFERENCES_FIELD_NUMBER: builtins.int
     parsed: builtins.bool
     """False if the SQL could not be parsed"""
     @property
     def references(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___TableReference]: ...
+    @property
+    def unresolved_references(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.str]: ...
     def __init__(
         self,
         *,
         parsed: builtins.bool = ...,
         references: collections.abc.Iterable[global___TableReference] | None = ...,
+        unresolved_references: collections.abc.Iterable[builtins.str] | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["parsed", b"parsed", "references", b"references"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["parsed", b"parsed", "references", b"references", "unresolved_references", b"unresolved_references"]) -> None: ...
 
 global___SqlTableReferences = SqlTableReferences
 

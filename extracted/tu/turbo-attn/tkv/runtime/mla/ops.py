@@ -232,12 +232,19 @@ def fused_decode(
     max_seq_len: int | None = None,
     return_lse: bool = False,
     page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+    window_span: torch.Tensor | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-    "Run fused MLA decoding with codec-side query and output rotations."
+    """Run fused MLA decoding with codec-side query and output rotations.
+
+    ``window_span`` (4D verify queries only) is this rank's (offset, count) of
+    the verify window under sequence-sharded KV
+    (:func:`tkv.kernels.turbo_attn_decode_mla.tq_mla_batch_mtp_decode`)."""
     from tkv.kernels.turbo_attn_decode_mla import tq_mla_batch_decode, tq_mla_batch_mtp_decode
 
     if ql_nope.dim() not in (3, 4):
         raise RuntimeError(f"fused_decode: expected 3D or 4D ql_nope, got {tuple(ql_nope.shape)}")
+    if window_span is not None and ql_nope.dim() != 4:
+        raise ValueError("fused_decode: window_span applies to 4D (verify) queries only")
     if (
         ql_nope.ndim == q_pe.ndim == 3
         and supports_k4_latent(codec._k_bw, ql_nope.shape[-1], q_pe.shape[-1])
@@ -282,6 +289,7 @@ def fused_decode(
         max_seq_len=max_seq_len,
         lse_out=lse,
         **({"page_metadata": page_metadata} if page_metadata is not None else {}),
+        **({"window_span": window_span} if window_span is not None else {}),
     )
     # Un-rotate NoPE output: out_orig = (out_rot.float() @ k_R_inv) * s_k.
     # codec.unrotate_output is V-side; shared K=V so both the rotation and

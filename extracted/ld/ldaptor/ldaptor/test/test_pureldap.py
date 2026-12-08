@@ -1,6 +1,7 @@
 """
 Test cases for ldaptor.protocols.pureldap module.
 """
+
 from twisted.trial import unittest
 
 from ldaptor.protocols import pureldap, pureber
@@ -419,8 +420,8 @@ class KnownValues(unittest.TestCase):
                 "controls": [
                     ("1.2.3.4", None, None),
                     ("2.3.4.5", False),
-                    ("3.4.5.6", True, b"\x00\x01\x02\xFF"),
-                    ("4.5.6.7", None, b"\x00\x01\x02\xFF"),
+                    ("3.4.5.6", True, b"\x00\x01\x02\xff"),
+                    ("4.5.6.7", None, b"\x00\x01\x02\xff"),
                 ],
             },
             pureldap.LDAPBERDecoderContext_TopLevel(
@@ -447,12 +448,12 @@ class KnownValues(unittest.TestCase):
                         pureldap.LDAPControl(
                             controlType="3.4.5.6",
                             criticality=True,
-                            controlValue=b"\x00\x01\x02\xFF",
+                            controlValue=b"\x00\x01\x02\xff",
                         ),
                         pureldap.LDAPControl(
                             controlType="4.5.6.7",
                             criticality=None,
-                            controlValue=b"\x00\x01\x02\xFF",
+                            controlValue=b"\x00\x01\x02\xff",
                         ),
                     ]
                 ).toWire()
@@ -833,7 +834,7 @@ class TestEquality(unittest.TestCase):
                     j_class, j_args = self.valuesToTest[j]
                     x = i_class(*i_args)
                     y = j_class(*j_args)
-                    self.assertNotEquals(x, y)
+                    self.assertNotEqual(x, y)
 
 
 class Substrings(unittest.TestCase):
@@ -894,49 +895,49 @@ class TestEscaping(unittest.TestCase):
         self.assertEqual(expected, result)
 
     def test_default_escaper(self):
-        chars = "\\*()\0"
+        chars = b"\\*()\0"
         escaped_chars = "\\5c\\2a\\28\\29\\00"
 
         filters = [
             (
                 pureldap.LDAPFilter_equalityMatch(
-                    attributeDesc=pureldap.LDAPAttributeDescription("key"),
+                    attributeDesc=pureldap.LDAPAttributeDescription(b"key"),
                     assertionValue=pureldap.LDAPAttributeValue(chars),
                 ),
-                "(key={})".format(escaped_chars),
+                f"(key={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_substrings_initial(value=chars),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_substrings_any(value=chars),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_substrings_final(value=chars),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_greaterOrEqual(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                 ),
-                "(key>={})".format(escaped_chars),
+                f"(key>={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_lessOrEqual(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                 ),
-                "(key<={})".format(escaped_chars),
+                f"(key<={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_approxMatch(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                 ),
-                "(key~={})".format(escaped_chars),
+                f"(key~={escaped_chars})",
             ),
         ]
 
@@ -945,7 +946,7 @@ class TestEscaping(unittest.TestCase):
             self.assertEqual(expected, result)
 
     def test_custom_escaper(self):
-        chars = "HELLO"
+        chars = b"HELLO"
         escaped_chars = "0b10010000b10001010b10011000b10011000b1001111"
 
         def custom_escaper(s):
@@ -954,51 +955,51 @@ class TestEscaping(unittest.TestCase):
         filters = [
             (
                 pureldap.LDAPFilter_equalityMatch(
-                    attributeDesc=pureldap.LDAPAttributeDescription("key"),
+                    attributeDesc=pureldap.LDAPAttributeDescription(b"key"),
                     assertionValue=pureldap.LDAPAttributeValue(chars),
                     escaper=custom_escaper,
                 ),
-                "(key={})".format(escaped_chars),
+                f"(key={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_substrings_initial(
                     value=chars, escaper=custom_escaper
                 ),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_substrings_any(value=chars, escaper=custom_escaper),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_substrings_final(
                     value=chars, escaper=custom_escaper
                 ),
-                "{}".format(escaped_chars),
+                f"{escaped_chars}",
             ),
             (
                 pureldap.LDAPFilter_greaterOrEqual(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                     escaper=custom_escaper,
                 ),
-                "(key>={})".format(escaped_chars),
+                f"(key>={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_lessOrEqual(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                     escaper=custom_escaper,
                 ),
-                "(key<={})".format(escaped_chars),
+                f"(key<={escaped_chars})",
             ),
             (
                 pureldap.LDAPFilter_approxMatch(
-                    attributeDesc=pureldap.LDAPString("key"),
+                    attributeDesc=pureldap.LDAPString(b"key"),
                     assertionValue=pureldap.LDAPString(chars),
                     escaper=custom_escaper,
                 ),
-                "(key~={})".format(escaped_chars),
+                f"(key~={escaped_chars})",
             ),
         ]
 

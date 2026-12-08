@@ -19,13 +19,14 @@ import urllib.parse
 import urllib.request
 import warnings
 from collections import defaultdict
-from typing import Any, List, Literal, Tuple, Union, overload
+from typing import Any, List, Literal, Tuple, Union, cast, overload
 
 import asyncio_atexit
 
 from .. import cdp
 from . import tab, util
 from ._contradict import ContraDict
+from ._types import JsonValue
 from .config import BrowserType, Config, PathLike, Screen, is_posix
 from .connection import Connection, ProtocolException
 from .proxy import ProxyForwarder, UpstreamProxy
@@ -301,7 +302,8 @@ class Browser:
         if not self.info:
             raise RuntimeError("Browser not yet started. use await browser.start()")
 
-        return str(self.info.webSocketDebuggerUrl)
+        url = urllib.parse.urlsplit(str(self.info.webSocketDebuggerUrl))
+        return url._replace(netloc=f"{self.config.host}:{self.config.port}").geturl()
 
     @property
     def main_tab(self) -> tab.Tab | None:
@@ -384,13 +386,12 @@ class Browser:
 
                 if logger.getEffectiveLevel() <= 10:
                     changes = util.compare_target_info(current_target, target_info)
-                    changes_string = ""
-                    for change in changes:
-                        key, old, new = change
-                        changes_string += f"\n{key}: {old} => {new}\n"
                     logger.debug(
-                        "target #%d has changed: %s"
-                        % (self.targets.index(current_tab), changes_string)
+                        "target %s changed: %s",
+                        target_info.target_id,
+                        ", ".join(
+                            f"{key}: {old!r} => {new!r}" for key, old, new in changes
+                        ),
                     )
 
                 current_tab.target = target_info
@@ -404,7 +405,7 @@ class Browser:
                 self.targets.append(new_target)
                 self._unlisted_target_ids.add(target_info.target_id)
 
-                logger.debug("target #%d created => %s", len(self.targets), new_target)
+                logger.debug("target created: %s", new_target)
 
             elif isinstance(event, cdp.target.TargetDestroyed):
                 self._unlisted_target_ids.discard(event.target_id)
@@ -413,10 +414,7 @@ class Browser:
                 )
                 if current_tab is None:
                     return
-                logger.debug(
-                    "target removed. id # %d => %s"
-                    % (self.targets.index(current_tab), current_tab)
-                )
+                logger.debug("target destroyed: %s", current_tab)
                 self.targets.remove(current_tab)
 
     async def _adopt_target(self, target_info: cdp.target.TargetInfo) -> Connection:
@@ -431,12 +429,15 @@ class Browser:
             new_target = self._create_tab(target_info)
             self.targets.append(new_target)
             self._unlisted_target_ids.add(target_info.target_id)
-            logger.debug("target #%d adopted => %s", len(self.targets), new_target)
+            logger.debug("target adopted: %s", new_target)
             return new_target
 
     async def _remove_target(self, target_id: cdp.target.TargetID) -> None:
         async with self._update_target_info_mutex:
             self._unlisted_target_ids.discard(target_id)
+            for target in self.targets:
+                if target.target_id == target_id:
+                    logger.debug("target removed: %s", target)
             self.targets[:] = [t for t in self.targets if t.target_id != target_id]
 
     async def get(
@@ -846,7 +847,7 @@ class Browser:
         if self._process_stderr is not None:
             self._process_stderr.stop_buffering()
 
-        self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
+        self.connection = Connection(self.websocket_url, _owner=self)
 
         if self.config.autodiscover_targets:
             logger.info("enabling autodiscover targets")
@@ -1066,10 +1067,12 @@ class Browser:
             targets = await self._get_targets()
             target_ids = {t.target_id for t in targets}
             self._unlisted_target_ids -= target_ids
+            known_target_ids = target_ids | self._unlisted_target_ids
+            for target in self.targets:
+                if target.target_id not in known_target_ids:
+                    logger.debug("target no longer listed by Chrome: %s", target)
             self.targets[:] = [
-                t
-                for t in self.targets
-                if t.target_id in target_ids or t.target_id in self._unlisted_target_ids
+                t for t in self.targets if t.target_id in known_target_ids
             ]
             for t in targets:
                 for existing_tab in self.targets:
@@ -1371,16 +1374,21 @@ class HTTPApi:
     def __init__(self, addr: Tuple[str, int]):
         self.host, self.port = addr
         self.api = "http://%s:%d" % (self.host, self.port)
+        self.headers = (
+            {}
+            if util.is_ip_or_localhost(self.host)
+            else {"Host": f"localhost:{self.port}"}
+        )
 
-    async def get(self, endpoint: str) -> Any:
+    async def get(self, endpoint: str) -> JsonValue:
         return await self._request(endpoint)
 
-    async def post(self, endpoint: str, data: dict[str, str]) -> Any:
+    async def post(self, endpoint: str, data: dict[str, str]) -> JsonValue:
         return await self._request(endpoint, method="POST", data=data)
 
     async def _request(
         self, endpoint: str, method: str = "GET", data: dict[str, str] | None = None
-    ) -> Any:
+    ) -> JsonValue:
         url = urllib.parse.urljoin(
             self.api, f"json/{endpoint}" if endpoint else "/json"
         )
@@ -1388,7 +1396,7 @@ class HTTPApi:
             raise ValueError("get requests cannot contain data")
         if not url:
             url = self.api + endpoint
-        request = urllib.request.Request(url)
+        request = urllib.request.Request(url, headers=self.headers)
         request.method = method
         request.data = None
         if data:
@@ -1397,7 +1405,7 @@ class HTTPApi:
         response = await asyncio.get_running_loop().run_in_executor(
             None, lambda: urllib.request.urlopen(request, timeout=10)
         )
-        return json.loads(response.read())
+        return cast(JsonValue, json.loads(response.read()))
 
 
 def _to_cookiejar_cookie(cookie: cdp.network.Cookie) -> http.cookiejar.Cookie:

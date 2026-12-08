@@ -7,7 +7,7 @@ use serde_json::{Value as JsonValue, value::to_raw_value};
 use crate::{
     evaluation::{
         raw_json::RawJson,
-        rkyv_value::{ArchivedRkyvValue, RkyvValue, stable_object_hash},
+        rkyv_value::{ArchivedRkyvValue, RkyvValue, archived_object_eq, stable_object_hash},
     },
     hashing,
     interned_values::InternedStore,
@@ -193,6 +193,10 @@ impl<'de> Deserialize<'de> for DynamicReturnable {
         D: Deserializer<'de>,
     {
         let raw_value = RawJson::deserialize(deserializer)?;
+        if crate::specs_response::parse_options::is_strict_full() {
+            return InternedStore::parse_snapshot_returnable(&raw_value.0)
+                .map_err(serde::de::Error::custom);
+        }
         Ok(InternedStore::get_or_intern_returnable_json(&raw_value.0))
     }
 }
@@ -231,64 +235,26 @@ pub enum DynamicReturnableValue {
 
 impl PartialEq for DynamicReturnableValue {
     fn eq(&self, other: &Self) -> bool {
+        use DynamicReturnableValue::{Bool, JsonArchived, JsonPointer, JsonStatic, Null};
         match (self, other) {
-            (DynamicReturnableValue::Null, DynamicReturnableValue::Null) => return true,
-            (DynamicReturnableValue::Bool(a), DynamicReturnableValue::Bool(b)) => return *a == *b,
-            _ => {}
-        };
-
-        if let DynamicReturnableValue::JsonPointer(a) = self {
-            match other {
-                DynamicReturnableValue::JsonPointer(b) => return a.as_ref() == b.as_ref(),
-                DynamicReturnableValue::JsonStatic(b) => return a.as_ref() == *b,
-                DynamicReturnableValue::JsonArchived(b) => return eq_check(b, a.as_ref()),
-                _ => return false,
+            (Null, Null) => true,
+            (Bool(a), Bool(b)) => a == b,
+            (JsonPointer(a), JsonPointer(b)) => a.as_ref() == b.as_ref(),
+            (JsonStatic(a), JsonStatic(b)) => a == b,
+            (JsonArchived(a), JsonArchived(b)) => std::ptr::eq(*a, *b) || a == b,
+            (JsonPointer(a), JsonStatic(b)) | (JsonStatic(b), JsonPointer(a)) => a.as_ref() == *b,
+            (JsonPointer(a), JsonArchived(b)) | (JsonArchived(b), JsonPointer(a)) => {
+                archived_object_eq(a, b)
             }
-        }
-
-        if let DynamicReturnableValue::JsonStatic(a) = self {
-            match other {
-                DynamicReturnableValue::JsonPointer(b) => return *a == b.as_ref(),
-                DynamicReturnableValue::JsonStatic(b) => return a == b,
-                DynamicReturnableValue::JsonArchived(b) => return eq_check(b, a),
-                _ => return false,
+            (JsonStatic(a), JsonArchived(b)) | (JsonArchived(b), JsonStatic(a)) => {
+                archived_object_eq(a, b)
             }
+            _ => false,
         }
-
-        if let DynamicReturnableValue::JsonArchived(a) = self {
-            match other {
-                DynamicReturnableValue::JsonPointer(b) => return eq_check(a, b.as_ref()),
-                DynamicReturnableValue::JsonStatic(b) => return eq_check(a, b),
-                DynamicReturnableValue::JsonArchived(b) => return a == b,
-                _ => return false,
-            }
-        }
-
-        false
     }
 }
 
 // ------------------------------------------------------------------------------- [ Rkyv Helper ]
-
-fn eq_check(
-    left: &ArchivedHashMap<ArchivedString, ArchivedRkyvValue>,
-    right: &HashMap<String, RkyvValue>,
-) -> bool {
-    for (key, value) in left.iter() {
-        match right.get_key_value(key.as_str()) {
-            Some((left_key, left_value)) => {
-                if left_key != key {
-                    return false;
-                }
-                if left_value != value {
-                    return false;
-                }
-            }
-            None => return false,
-        };
-    }
-    true
-}
 
 fn rkyv_hashmap_to_owned_json(
     raw: &HashMap<String, RkyvValue>,

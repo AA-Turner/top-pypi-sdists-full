@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "guardianhub"
-version = "0.1.780"  # This will be overridden by Hatch's dynamic version
+version = "0.1.783"  # This will be overridden by Hatch's dynamic version
 # Note: Keep _version.py as the source of truth for version
 description = "Unified SDK for YantramOps Operating System"
 authors = [

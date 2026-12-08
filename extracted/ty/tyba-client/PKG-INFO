@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tyba-client
-Version: 0.6.1
+Version: 0.6.3
 Summary: A Python API client for the Tyba Public API
 Author: Tyler Nisonoff
 Author-email: Tyler Nisonoff <tyler@tybaenergy.com>
@@ -14,7 +14,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Dist: requests>=2.32.5,<3
 Requires-Dist: pandas>=2.3.2,<4
-Requires-Dist: structlog>=25.4.0,<26
+Requires-Dist: structlog>=25.4.0,<27
 Requires-Dist: generation-models>=0.10.8,<1.0.0
 Requires-Python: >=3.10, <4.0
 Description-Content-Type: text/markdown

@@ -168,8 +168,9 @@ class CustomHttpJob(Job[GenericHttpRequest], HttpJob):
         profile_meta: ProfileMetadata,
     ) -> GenericHttpResponse:
         """
-        Handle the request synchronously. Normally this should just enqueue a job
-        and return immediately (see WebhookJob as an example).
+        Handle the request synchronously on the single request worker, which also
+        serves /health. To do work that waits on another service, subclass
+        QueuedCustomHttpJob instead, so the queue runner does the work.
         """
         ...
 

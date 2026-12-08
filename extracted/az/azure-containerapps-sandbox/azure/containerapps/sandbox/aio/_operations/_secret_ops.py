@@ -15,6 +15,7 @@ from azure.containerapps.sandbox._helpers import (
 )
 from azure.containerapps.sandbox._models import SecretMetadata, SecretValuePeek
 from azure.containerapps.sandbox._response_helpers import _normalize_page
+from azure.containerapps.sandbox.models import CreateSecretContent
 
 if TYPE_CHECKING:
     pass
@@ -38,10 +39,17 @@ class AsyncSecretOperationsMixin:
         )
 
     @distributed_trace_async
-    async def upsert_secret(self, secret_id: str, values: dict[str, str], **kwargs: Any) -> SecretValuePeek:
-        """Create or update a secret."""
+    async def upsert_secret(
+        self, secret_id: str, values: dict[str, str] | CreateSecretContent, **kwargs: Any,
+    ) -> SecretValuePeek:
+        """Create or update a secret with inline values or a Key Vault reference source.
+
+        Pass a dictionary for inline values, or ``CreateSecretContent`` to
+        specify Key Vault references and their shared source.
+        """
         _validate_segment(secret_id, "secret_id")
-        result = await self._generated.secrets.set(secret_id, {"values": values}, **{"error_map": _ERROR_MAP, **kwargs})
+        body = values if isinstance(values, CreateSecretContent) else {"values": values}
+        result = await self._generated.secrets.set(secret_id, body, **{"error_map": _ERROR_MAP, **kwargs})
         return SecretValuePeek._from_dict(dict(result)) or SecretValuePeek()
 
     @distributed_trace_async
@@ -59,7 +67,7 @@ class AsyncSecretOperationsMixin:
 
     @distributed_trace_async
     async def peek_secret(self, secret_id: str, **kwargs: Any) -> SecretValuePeek:
-        """Peek at secret values."""
+        """Get inline values and Key Vault reference metadata, without resolved Key Vault values."""
         _validate_segment(secret_id, "secret_id")
         result = await self._generated.secrets.peek(secret_id, **{"error_map": _ERROR_MAP, **kwargs})
         return SecretValuePeek._from_dict(dict(result)) or SecretValuePeek()

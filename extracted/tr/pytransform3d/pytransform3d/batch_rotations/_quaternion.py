@@ -1,6 +1,12 @@
 """Batch operations for quaternions."""
 
+from __future__ import annotations
+
+from itertools import pairwise
+from typing import AnyStr
+
 import numpy as np
+import numpy.typing as npt
 
 from ._axis_angle import norm_axis_angles
 from ._utils import norm_vectors
@@ -11,7 +17,9 @@ from ..rotations import (
 )
 
 
-def smooth_quaternion_trajectory(Q, start_component_positive="x"):
+def smooth_quaternion_trajectory(
+    Q: npt.ArrayLike, start_component_positive: AnyStr = "x"
+) -> np.ndarray:
     """Smooth quaternion trajectory.
 
     Quaternion q and -q represent the same rotation but cannot be
@@ -61,15 +69,15 @@ def smooth_quaternion_trajectory(Q, start_component_positive="x"):
     ).tolist()
     before_jump_indices.append(len(Q) - 1)
 
-    slices_to_correct = np.array(
-        list(zip(before_jump_indices[:-1], before_jump_indices[1:]))
-    )[::2]
+    slices_to_correct = np.array(list(pairwise(before_jump_indices)))[::2]
     for i, j in slices_to_correct:
         Q[i + 1 : j + 1] *= -1.0
     return Q
 
 
-def batch_concatenate_quaternions(Q1, Q2, out=None):
+def batch_concatenate_quaternions(
+    Q1: npt.ArrayLike, Q2: npt.ArrayLike, out: np.ndarray | None = None
+) -> np.ndarray:
     """Concatenate two batches of quaternions.
 
     We use Hamilton's quaternion multiplication.
@@ -105,23 +113,23 @@ def batch_concatenate_quaternions(Q1, Q2, out=None):
     if Q1.ndim != Q2.ndim:
         raise ValueError(
             "Number of dimensions must be the same. "
-            "Got %d for Q1 and %d for Q2." % (Q1.ndim, Q2.ndim)
+            f"Got {Q1.ndim} for Q1 and {Q2.ndim} for Q2."
         )
     for d in range(Q1.ndim - 1):
         if Q1.shape[d] != Q2.shape[d]:
             raise ValueError(
-                "Size of dimension %d does not match: %d != %d"
-                % (d + 1, Q1.shape[d], Q2.shape[d])
+                f"Size of dimension {d + 1} does not match: "
+                f"{Q1.shape[d]} != {Q2.shape[d]}"
             )
     if Q1.shape[-1] != 4:
         raise ValueError(
             "Last dimension of first argument does not match. A quaternion "
-            "must have 4 entries, got %d" % Q1.shape[-1]
+            f"must have 4 entries, got {Q1.shape[-1]}"
         )
     if Q2.shape[-1] != 4:
         raise ValueError(
             "Last dimension of second argument does not match. A quaternion "
-            "must have 4 entries, got %d" % Q2.shape[-1]
+            f"must have 4 entries, got {Q2.shape[-1]}"
         )
 
     if out is None:
@@ -137,7 +145,7 @@ def batch_concatenate_quaternions(Q1, Q2, out=None):
     return out
 
 
-def batch_q_conj(Q):
+def batch_q_conj(Q: npt.ArrayLike) -> np.ndarray:
     """Conjugate of quaternions.
 
     The conjugate of a unit quaternion inverts the rotation represented by
@@ -161,7 +169,12 @@ def batch_q_conj(Q):
     return out
 
 
-def quaternion_slerp_batch(start, end, t, shortest_path=False):
+def quaternion_slerp_batch(
+    start: npt.ArrayLike,
+    end: npt.ArrayLike,
+    t: npt.ArrayLike,
+    shortest_path: bool = False,
+) -> np.ndarray:
     """Spherical linear interpolation for a batch of steps.
 
     Parameters
@@ -183,11 +196,25 @@ def quaternion_slerp_batch(start, end, t, shortest_path=False):
     -------
     Q : array, shape (n_steps, 4)
         Interpolated unit quaternions
+
+    Raises
+    ------
+    ValueError
+        If the two quaternions are antipodal and ``shortest_path`` is False.
+        Antipodal quaternions describe the same rotation, so the path to
+        interpolate along is not unique.
     """
     t = np.asarray(t)
     if shortest_path:
         end = pick_closest_quaternion(end, start)
     angle = angle_between_vectors(start, end)
+    antipodal = np.pi - angle < np.finfo(float).eps
+    if antipodal:
+        raise ValueError(
+            "Cannot interpolate antipodal quaternions with "
+            "shortest_path=False, because the rotation path is not unique. "
+            "Pass shortest_path=True to interpolate along the shorter path."
+        )
     w1, w2 = slerp_weights(angle, t)
     return (
         w1[:, np.newaxis] * start[np.newaxis]
@@ -195,7 +222,7 @@ def quaternion_slerp_batch(start, end, t, shortest_path=False):
     )
 
 
-def axis_angles_from_quaternions(qs):
+def axis_angles_from_quaternions(qs: npt.ArrayLike) -> np.ndarray:
     """Compute axis-angle from quaternion.
 
     This operation is called logarithmic map.
@@ -237,7 +264,11 @@ def axis_angles_from_quaternions(qs):
     return result
 
 
-def matrices_from_quaternions(Q, normalize_quaternions=True, out=None):
+def matrices_from_quaternions(
+    Q: npt.ArrayLike,
+    normalize_quaternions: bool = True,
+    out: np.ndarray | None = None,
+) -> np.ndarray:
     """Compute rotation matrices from quaternions.
 
     Parameters
@@ -292,7 +323,9 @@ def matrices_from_quaternions(Q, normalize_quaternions=True, out=None):
     return out
 
 
-def batch_quaternion_wxyz_from_xyzw(Q_xyzw, out=None):
+def batch_quaternion_wxyz_from_xyzw(
+    Q_xyzw: npt.ArrayLike, out: np.ndarray | None = None
+) -> np.ndarray:
     """Converts from x, y, z, w to w, x, y, z convention.
 
     Parameters
@@ -318,7 +351,9 @@ def batch_quaternion_wxyz_from_xyzw(Q_xyzw, out=None):
     return out
 
 
-def batch_quaternion_xyzw_from_wxyz(Q_wxyz, out=None):
+def batch_quaternion_xyzw_from_wxyz(
+    Q_wxyz: npt.ArrayLike, out: np.ndarray | None = None
+) -> np.ndarray:
     """Converts from w, x, y, z to x, y, z, w convention.
 
     Parameters

@@ -28,7 +28,7 @@ REGION_CHOICE = "region_choice"
 # "auto" is "nearest" by its new name: the same request on the wire.
 _REGION_MODES = frozenset(("auto", "nearest", "available"))
 _REGION_ID = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
-# The region record's permanent aliases (dreamscale_transport.regions): sent in their AWS-style
+# The region record's permanent aliases (dreamscale_serving.regions): sent in their AWS-style
 # spelling so control planes that know only those accept the new names too.
 _WIRE_NAMES = {
     "us-west": "us-west-2",

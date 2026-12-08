@@ -2,20 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from typing import Any, Awaitable, Callable, Iterable, Mapping, Sequence
+from typing import Any, Awaitable, Callable, Iterable, Mapping, NoReturn, Sequence
 
 from temporalio import activity as temporal_activity
 from temporalio import workflow as temporal_workflow
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import WorkflowAlreadyStartedError as TemporalWorkflowAlreadyStartedError
 from temporalio.worker import Worker
-from temporalio.workflow import ParentClosePolicy
+from temporalio.workflow import ActivityCancellationType, ParentClosePolicy
 
 from chalk.workflows._context import ChildWorkflowHandle, TaskHandle, current_orchestrator_var
 from chalk.workflows._definitions import TASK_REGISTRY, WORKFLOW_REGISTRY, TaskDefinition, WorkflowDefinition
+from chalk.workflows._errors import WorkflowAlreadyStartedError
+from chalk.workflows._heartbeat import current_task_heartbeat_var
 from chalk.workflows._messages import (
     WORKFLOW_MESSAGE_SIGNAL,
     WorkflowMessage,
@@ -67,7 +71,12 @@ def _start_task_activity(
         args=[list(args), dict(kwargs)],
         start_to_close_timeout=task.timeout,
         schedule_to_close_timeout=schedule_to_close_timeout,
+        heartbeat_timeout=task.heartbeat_timeout,
         retry_policy=_task_retry_policy(task),
+        # A cancelled workflow closes only once its running tasks have stopped, so its `finally`
+        # blocks never race the tasks they clean up after. Every task heartbeats (see
+        # build_activity), which is how the cancellation reaches it.
+        cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
     )
 
 
@@ -86,6 +95,11 @@ def _workflow_message_envelope(name: str, payload: Any) -> dict[str, Any]:
         "sender": {"kind": "workflow", "id": temporal_workflow.info().workflow_id},
         "sent_at": temporal_workflow.now().isoformat(),
     }
+
+
+# Key, in the second argument of a run started by continue_as_new, of the messages the previous
+# run had received but not taken.
+_CARRIED_MESSAGES = "messages"
 
 
 class _TemporalOrchestrator:
@@ -154,6 +168,15 @@ class _TemporalOrchestrator:
         parent = temporal_workflow.info().parent
         return parent.workflow_id if parent is not None else None
 
+    def continue_as_new(self, kwargs: Mapping[str, Any]) -> NoReturn:
+        # Messages not yet taken would be lost with this run's buffer; the next run's `run`
+        # puts them back ahead of anything it receives itself.
+        pending = [envelope for queue in self._messages.values() for envelope in queue]
+        temporal_workflow.continue_as_new(args=[dict(kwargs), {_CARRIED_MESSAGES: pending}])
+
+    def continue_as_new_suggested(self) -> bool:
+        return temporal_workflow.info().is_continue_as_new_suggested()
+
     def _start(self, task: TaskDefinition[Any, Any], args: Sequence[Any], kwargs: Mapping[str, Any]) -> Any:
         if task.task_queue is None:
             return _start_task_activity(task, args, kwargs)
@@ -200,8 +223,13 @@ def build_workflow_class(definition: WorkflowDefinition[Any, Any]) -> type:
         self._chalk_messages.setdefault(str(envelope.get("name", "")), deque()).append(envelope)
 
     # Temporal invokes workflows with positional payloads; the SDK convention here is
-    # a single JSON object holding the workflow function's keyword arguments.
-    async def run(self: Any, kwargs: dict[str, Any]) -> Any:
+    # a single JSON object holding the workflow function's keyword arguments. A run started by
+    # continue_as_new also gets the state the previous run carried over; other starts omit it.
+    async def run(self: Any, kwargs: dict[str, Any], carried: dict[str, Any] | None = None) -> Any:
+        if carried is not None:
+            # Carried messages arrived before any this run has buffered already, so they go first.
+            for envelope in reversed(carried.get(_CARRIED_MESSAGES, [])):
+                self._chalk_messages.setdefault(str(envelope.get("name", "")), deque()).appendleft(envelope)
         token: contextvars.Token[Any] = current_orchestrator_var.set(_TemporalOrchestrator(self._chalk_messages))
         try:
             return await definition.fn(**kwargs)
@@ -243,19 +271,97 @@ def build_task_runner_workflow(task: TaskDefinition[Any, Any]) -> type:
     return temporal_workflow.defn(name=f"{TASK_RUNNER_PREFIX}{task.name}", sandboxed=False)(cls)
 
 
+# How often a running task heartbeats. The orchestrator answers a heartbeat with any pending
+# cancellation, so this also bounds how long a cancelled task keeps running. Keep it at or below
+# create_worker's heartbeat throttle interval, which caps how often heartbeats are sent.
+_MAX_HEARTBEAT_INTERVAL = timedelta(seconds=5)
+
+
+def _heartbeat_interval(task: TaskDefinition[Any, Any]) -> timedelta:
+    if task.heartbeat_timeout is None:
+        return _MAX_HEARTBEAT_INTERVAL
+    return min(task.heartbeat_timeout / 3, _MAX_HEARTBEAT_INTERVAL)
+
+
+class _ActivityHeartbeat:
+    """One task attempt's heartbeat. Every heartbeat carries the details the task last recorded,
+    since the orchestrator keeps only the latest heartbeat's details for the next attempt."""
+
+    def __init__(self, previous: Sequence[Any]):
+        super().__init__()
+        self._previous = tuple(previous)
+        self._details = self._previous
+
+    def record(self, details: Sequence[Any]) -> None:
+        self._details = tuple(details)
+        self.send()
+
+    def last_details(self) -> Sequence[Any]:
+        return self._previous
+
+    def send(self) -> None:
+        temporal_activity.heartbeat(*self._details)
+
+
+async def _heartbeat_until_cancelled(heartbeat: _ActivityHeartbeat, interval: timedelta) -> None:
+    while True:
+        await asyncio.sleep(interval.total_seconds())
+        heartbeat.send()
+
+
+def _heartbeat_until_stopped(
+    context: contextvars.Context, heartbeat: _ActivityHeartbeat, interval: timedelta, stop: threading.Event
+) -> None:
+    # Runs in a thread of its own, beside the sync task's thread, so a task that never yields
+    # still heartbeats; the copied context is the task's, where the activity API resolves.
+    while not stop.wait(interval.total_seconds()):
+        try:
+            context.run(heartbeat.send)
+        except RuntimeError:
+            # The activity finished between the wait and the send.
+            return
+
+
 def build_activity(task: TaskDefinition[Any, Any]) -> Callable[..., Any]:
-    """Compile a Chalk task definition into a Temporal activity callable."""
+    """Compile a Chalk task definition into a Temporal activity callable.
+
+    The activity heartbeats on its own for as long as the task runs. That lets a task with a
+    `heartbeat_timeout` be retried soon after its worker dies, and delivers a cancellation of
+    the workflow to the running task: an async task gets `asyncio.CancelledError` at its next
+    await, and a sync task gets `temporalio.exceptions.CancelledError` raised in its thread.
+    """
+    interval = _heartbeat_interval(task)
     if task.is_async:
 
         @temporal_activity.defn(name=task.name)
         async def run_activity_async(args: list[Any], kwargs: dict[str, Any]) -> Any:
-            return await task.fn(*args, **kwargs)
+            heartbeat = _ActivityHeartbeat(temporal_activity.info().heartbeat_details)
+            token = current_task_heartbeat_var.set(heartbeat)
+            beating = asyncio.ensure_future(_heartbeat_until_cancelled(heartbeat, interval))
+            try:
+                return await task.fn(*args, **kwargs)
+            finally:
+                beating.cancel()
+                current_task_heartbeat_var.reset(token)
 
         return run_activity_async
 
     @temporal_activity.defn(name=task.name)
     def run_activity(args: list[Any], kwargs: dict[str, Any]) -> Any:
-        return task.fn(*args, **kwargs)
+        heartbeat = _ActivityHeartbeat(temporal_activity.info().heartbeat_details)
+        token = current_task_heartbeat_var.set(heartbeat)
+        stop = threading.Event()
+        threading.Thread(
+            target=_heartbeat_until_stopped,
+            args=(contextvars.copy_context(), heartbeat, interval, stop),
+            name=f"chalk-task-heartbeat-{task.name}",
+            daemon=True,
+        ).start()
+        try:
+            return task.fn(*args, **kwargs)
+        finally:
+            stop.set()
+            current_task_heartbeat_var.reset(token)
 
     return run_activity
 
@@ -314,6 +420,8 @@ def create_worker(
         ],
         activities=[build_activity(t) for t in task_definitions],
         activity_executor=ThreadPoolExecutor(max_workers=max_concurrent_tasks),
+        # Applies to tasks without a heartbeat_timeout; see _MAX_HEARTBEAT_INTERVAL.
+        default_heartbeat_throttle_interval=_MAX_HEARTBEAT_INTERVAL,
     )
 
 
@@ -325,13 +433,21 @@ async def start_workflow(
     workflow_id: str,
     task_queue: str,
 ) -> WorkflowHandle[Any, Any]:
-    return await client.start_workflow(
-        workflow_name,
-        dict(input) if input is not None else {},
-        id=workflow_id,
-        task_queue=task_queue,
-        retry_policy=_NO_WORKFLOW_RETRIES,
-    )
+    """Start a top-level workflow run.
+
+    Raises `WorkflowAlreadyStartedError` while a run with `workflow_id` is open; the id can be
+    reused once that run has closed.
+    """
+    try:
+        return await client.start_workflow(
+            workflow_name,
+            dict(input) if input is not None else {},
+            id=workflow_id,
+            task_queue=task_queue,
+            retry_policy=_NO_WORKFLOW_RETRIES,
+        )
+    except TemporalWorkflowAlreadyStartedError:
+        raise WorkflowAlreadyStartedError(workflow_id) from None
 
 
 # Backoff bounds for `wait_for_result`. Each poll is one DescribeWorkflowExecution.

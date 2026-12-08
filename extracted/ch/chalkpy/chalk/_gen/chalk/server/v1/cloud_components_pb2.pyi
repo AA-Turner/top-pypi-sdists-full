@@ -623,6 +623,7 @@ class CloudComponentCluster(_message.Message):
         "dynamic_config",
         "deploy_auxiliary_components",
         "chalk_dataplane_version",
+        "externally_managed",
     )
     class DeployAuxiliaryComponents(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
@@ -651,6 +652,7 @@ class CloudComponentCluster(_message.Message):
     DYNAMIC_CONFIG_FIELD_NUMBER: _ClassVar[int]
     DEPLOY_AUXILIARY_COMPONENTS_FIELD_NUMBER: _ClassVar[int]
     CHALK_DATAPLANE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    EXTERNALLY_MANAGED_FIELD_NUMBER: _ClassVar[int]
     name: str
     designator: str
     kubernetes_version: str
@@ -662,6 +664,7 @@ class CloudComponentCluster(_message.Message):
     dynamic_config: DataplaneDynamicConfig
     deploy_auxiliary_components: CloudComponentCluster.DeployAuxiliaryComponents
     chalk_dataplane_version: CloudComponentCluster.ChalkDataplaneVersion
+    externally_managed: bool
     def __init__(
         self,
         name: _Optional[str] = ...,
@@ -675,6 +678,7 @@ class CloudComponentCluster(_message.Message):
         dynamic_config: _Optional[_Union[DataplaneDynamicConfig, _Mapping]] = ...,
         deploy_auxiliary_components: _Optional[_Union[CloudComponentCluster.DeployAuxiliaryComponents, str]] = ...,
         chalk_dataplane_version: _Optional[_Union[CloudComponentCluster.ChalkDataplaneVersion, str]] = ...,
+        externally_managed: bool = ...,
     ) -> None: ...
 
 class DataPlaneRedis(_message.Message):
